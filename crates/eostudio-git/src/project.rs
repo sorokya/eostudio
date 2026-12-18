@@ -240,8 +240,11 @@ pub fn readable_name(project: &Project, path: &str) -> Option<String> {
             if let Some(rest) = relative.strip_prefix("strings/")
                 && let Some(stem) = rest.strip_suffix(".toml")
             {
-                return match edf_display_name(stem) {
-                    Some(name) => name.to_owned(),
+                if let Some((group, _)) = project.string_schema.group_for_file(stem) {
+                    return group.title.clone();
+                }
+                return match project.string_schema.table(stem) {
+                    Some(table) => table.title.clone(),
                     None => humanize_slug(stem),
                 };
             }
@@ -313,25 +316,6 @@ fn table_title(table: &str) -> String {
         "inns" => "Inns".to_owned(),
         "skill_masters" => "Skill Masters".to_owned(),
         other => humanize_slug(other),
-    }
-}
-
-fn edf_display_name(stem: &str) -> Option<&'static str> {
-    match stem {
-        "dat001" => Some("Credits"),
-        "dat002" => Some("Credits Check"),
-        "dat003" => Some("Word Filter"),
-        "dat004" => Some("Song Names"),
-        "dat005" => Some("English Dialog Texts"),
-        "dat006" => Some("English UI Texts"),
-        "dat007" => Some("Dutch Dialog Texts"),
-        "dat008" => Some("Dutch UI Texts"),
-        "dat009" => Some("Swedish Dialog Texts"),
-        "dat010" => Some("Swedish UI Texts"),
-        "dat011" => Some("Portuguese Dialog Texts"),
-        "dat012" => Some("Portuguese UI Texts"),
-        "dat013" => Some("Captcha"),
-        _ => None,
     }
 }
 

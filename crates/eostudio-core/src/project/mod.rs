@@ -45,7 +45,7 @@ use crate::record::toml::{
     record_from_toml_with_owner_and_warnings, record_from_toml_with_warnings, record_to_toml,
 };
 use crate::record::{Record, Value, default_record};
-use crate::schema::{EnumAttrValue, PreviewPane, Role, Schema, presets};
+use crate::schema::{ClientStringSchema, EnumAttrValue, PreviewPane, Role, Schema, presets};
 use crate::text::decode_cp1252;
 use eostudio_quest::Catalog;
 
@@ -69,6 +69,8 @@ pub const CLIENT_DIR: &str = "client";
 pub const BACKUP_DIR: &str = ".eostudio/backup";
 pub const GITIGNORE_FILE: &str = ".gitignore";
 pub const GITATTRIBUTES_FILE: &str = ".gitattributes";
+/// Schema table name and project file for client string table definitions.
+pub const STRINGS_SCHEMA_TABLE: &str = "strings";
 
 /// The two quest source dialects (DESIGN.md D13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -295,6 +297,8 @@ pub struct Project {
     /// Notes from `Project::load` for the Output pane (for example a repaired
     /// conflicted id lock or schema warnings).
     pub load_notes: Vec<String>,
+    /// Client string table definitions (`schema/strings.toml`).
+    pub string_schema: ClientStringSchema,
     /// Raw schema source bytes, keyed by table name.
     pub schema_files: IndexMap<String, Vec<u8>>,
     /// Staged backup files under `.eostudio/backup/`, keyed by their path
@@ -337,10 +341,23 @@ impl Project {
             .into_iter()
             .map(|schema| (schema.table.clone(), schema))
             .collect::<IndexMap<_, _>>();
-        let schema_files = presets::preset_sources(preset)
+        let mut schema_files = presets::preset_sources(preset)
             .into_iter()
             .map(|(table, source)| (table.to_owned(), source.as_bytes().to_vec()))
             .collect::<IndexMap<_, _>>();
+        let strings_source = presets::string_schema_source(preset);
+        let string_schema = Schema::parse(
+            &format!("presets/{preset}/{STRINGS_SCHEMA_TABLE}.toml"),
+            strings_source,
+            &[],
+        )
+        .unwrap_or_else(|errors| panic!("invalid built-in strings schema for {preset}: {errors}"))
+        .strings
+        .unwrap_or_default();
+        schema_files.insert(
+            STRINGS_SCHEMA_TABLE.to_owned(),
+            strings_source.as_bytes().to_vec(),
+        );
         let mut tables = IndexMap::new();
         let mut attached = IndexMap::new();
         for schema in schemas.values() {
@@ -377,6 +394,7 @@ impl Project {
             quest_catalog: Catalog::default_catalog(),
             quest_catalog_override: None,
             load_notes: Vec::new(),
+            string_schema,
             schema_files,
             schema_backups: IndexMap::new(),
             revision: 0,
@@ -967,6 +985,7 @@ impl Project {
         let schema_dir = join(root, SCHEMA_DIR);
         let mut schema_entries: Vec<(String, String)> = Vec::new();
         let mut quest_catalog_path: Option<String> = None;
+        let mut strings_schema_path: Option<String> = None;
         if fs.exists(&schema_dir)? {
             for entry in fs.list_dir(&schema_dir)? {
                 if entry.is_dir || !entry.name.ends_with(".toml") {
@@ -978,6 +997,11 @@ impl Project {
                     // schema/quests.toml is the D37 override for the quest signature
                     // catalogue, not a record schema.
                     quest_catalog_path = Some(path);
+                    continue;
+                }
+                if table == STRINGS_SCHEMA_TABLE {
+                    // schema/strings.toml defines client string tables, not records.
+                    strings_schema_path = Some(path);
                     continue;
                 }
                 schema_entries.push((table, path));
@@ -1078,6 +1102,19 @@ impl Project {
                 sources.get(table).cloned().unwrap_or_default().into_bytes(),
             );
             schemas.insert(table.clone(), schema);
+        }
+        let mut string_schema = ClientStringSchema::default();
+        if let Some(path) = strings_schema_path {
+            let bytes = fs.read(&path)?;
+            let source = utf8(&path, &bytes)?;
+            let parsed = Schema::parse(&path, &source, &known_refs).map_err(|errors| {
+                ProjectError::Schema {
+                    path: path.clone(),
+                    message: errors.to_string(),
+                }
+            })?;
+            string_schema = parsed.strings.unwrap_or_default();
+            schema_files.insert(STRINGS_SCHEMA_TABLE.to_owned(), bytes);
         }
 
         let lock_path = join(root, LOCK_FILE);
@@ -1343,6 +1380,7 @@ impl Project {
             quest_catalog,
             quest_catalog_override,
             load_notes,
+            string_schema,
             schema_files,
             schema_backups: IndexMap::new(),
             revision: 0,
@@ -1894,6 +1932,11 @@ pub fn create_project_files_with_lfs(
         let path = join(&schema_dir, &format!("{table}.toml"));
         write_if_changed(fs, &path, source.as_bytes())?;
     }
+    write_if_changed(
+        fs,
+        &join(&schema_dir, &format!("{STRINGS_SCHEMA_TABLE}.toml")),
+        presets::string_schema_source(&manifest.preset).as_bytes(),
+    )?;
     write_if_changed(
         fs,
         &join(root, MANIFEST_FILE),

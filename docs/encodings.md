@@ -593,10 +593,13 @@ The EoPub client data uses the vanilla `dat001.eif`, `dtn001.enf`, `dsl001.esf` 
 
 - No binary header; the file number selects the meaning and encoding:
   dat001 credits (plain CP1252 lines, no trailing CRLF in the reference
-  data), dat002 credits check (plain CP1252 text with `DAT001.ID{...}`),
-  dat003 word filter (whole-file scramble divisor 26, then `:`-separated
-  words), dat004 song names and dat005..dat012 English/Dutch/Swedish/
-  Portuguese dialog and UI texts (per-line scramble divisor 7)
+  data), dat002 credits check (plain CP1252 `DAT001.ID{size*3013-11:145:
+  aeo_count:size*21}`, generated from dat001 on export and never stored as
+  an editable table), dat003 word filter (whole-file scramble divisor 26,
+  then `:`-terminated words edited as a list), dat004 song names and
+  dat005..dat012 English/Dutch/Swedish/Portuguese dialog and UI texts
+  grouped into two schema-defined multilingual documents (per-line scramble
+  divisor 7)
   (`../eo-verity/client/game/Datafile.h:4-19`;
   `../eo-verity/client/game/Ctrl_credits.cpp:59-110`, `141-180`;
   `../eo-verity/client/game-0.3.29k/Packetcontrols.cpp:52-79`;
@@ -610,8 +613,10 @@ The EoPub client data uses the vanilla `dat001.eif`, `dtn001.enf`, `dsl001.esf` 
   each step and preserves CRLF layout and the trailing newline (`edf.rs:89-105`).
   dat013 (captcha) is listed in `Datafile.h:18` but absent from the 0.0.28
   test data and unmapped (`edf.rs:108-127`; `M0-survey.md:185`).
-- This is a file-level text transform, not a record layout; today it is a
-  fixed codec in code (`edf.rs`), as DESIGN §4.8 specifies for EDF.
+- This is a file-level text transform, not a record layout; the byte
+  transform lives in `edf.rs`, while the tables' titles, encodings, list
+  layouts, derived credits-check rule and language groups are declared in the
+  project's `schema/strings.toml` (`docs/schema.md`).
 
 ### 3.3 EHF — help pages (`help/*.ehf`)
 

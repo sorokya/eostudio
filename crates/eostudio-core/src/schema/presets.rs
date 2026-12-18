@@ -30,6 +30,16 @@ pub const TABLE_NAMES: &[&str] = &[
 /// presets (`quests`).
 const EXTRA_REF_TABLES: &[&str] = &["maps", "quests"];
 
+/// The embedded client string table schema (`schema/strings.toml`) of a
+/// built-in preset. Both presets share the 0.0.28/0.3.29K EDF file numbering.
+pub fn string_schema_source(preset: &str) -> &'static str {
+    match preset {
+        "0.3.x" => include_str!("../../presets/0.3.x/strings.toml"),
+        "0.0.28" => include_str!("../../presets/0.0.28/strings.toml"),
+        other => panic!("unknown schema preset `{other}`"),
+    }
+}
+
 /// Returns the built-in preset names, default first.
 pub fn preset_names() -> &'static [&'static str] {
     PRESET_NAMES

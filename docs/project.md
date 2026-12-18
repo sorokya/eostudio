@@ -12,6 +12,7 @@ folder.
 eostudio.toml              manifest (this document)
 formulas.toml              project formulas and class stat groups (M4.5 F6)
 schema/<table>.toml        record schemas copied from a preset
+schema/strings.toml        client string tables: EDF layouts, groups and languages
 ids.lock.toml              key -> numeric id lock, per table
 items/<key>.toml           records, one file per key
 npcs/<key>.toml            records; drops and talk are attached sections
@@ -175,9 +176,15 @@ minimal PE files via `write_egf`.
 
 ## Client text data
 
-- EDF string tables are stored as `client/strings/datNNN.toml` with an
-  `encoding` name (`plain`, `line_scramble_7`, `whole_file_scramble_26`), the
-  array of decoded `lines` and `trailing_newline`.
+- EDF string tables are driven by `schema/strings.toml` and stored as
+  `client/strings/datNNN.toml` with an `encoding` name (`plain`,
+  `line_scramble_7`, `whole_file_scramble_26`), the array of decoded `lines`
+  and `trailing_newline`. `dat002.edf` (the credits check) is derived from
+  `dat001` at export and is not stored as an editable table. `dat003` is
+  edited as a word list and written as one `:`-terminated line. Files
+  `dat005`/`dat007`/`dat009`/`dat011` (dialog) and
+  `dat006`/`dat008`/`dat010`/`dat012` (UI) are presented as two multilingual
+  documents with one column per schema-defined language.
 - EHF pages are stored as `client/help/<name>.txt`, UTF-8 with LF line endings
   and tags kept verbatim. `client/help/_meta.toml` records each page's source
   encoding, line ending, trailing newline and any odd (untagged/multi-tag) line

@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, Project};
 use eostudio_core::record::{Record, Value, refs_to_ids};
-use eostudio_core::schema::Schema;
+use eostudio_core::schema::{ClientStringSchema, Schema, StringDerived, StringLayout};
 use eostudio_core::text::encode_cp1252;
 use eostudio_egf::bitmap::{BitmapError, BitmapFormat, decode_dib, encode_dib};
 use eostudio_egf::png::encode_png;
@@ -351,7 +351,10 @@ fn client_pub_table(path: &str) -> Option<&'static str> {
     matches!(table, "items" | "npcs" | "spells" | "classes").then_some(table)
 }
 
-fn parse_client_files(files: &[ClientFile]) -> ParsedClientFiles {
+fn parse_client_files(
+    files: &[ClientFile],
+    string_schema: &ClientStringSchema,
+) -> ParsedClientFiles {
     let mut normalized: Vec<(String, &[u8])> = files
         .iter()
         .map(|file| (file.path.replace('\\', "/"), file.bytes.as_slice()))
@@ -383,8 +386,8 @@ fn parse_client_files(files: &[ClientFile]) -> ParsedClientFiles {
         } else if let Some(rest) = path.strip_prefix("data/") {
             let name = rest.rsplit('/').next().unwrap_or(rest);
             if !rest.contains('/')
-                && edf::encoding_for_file(name).is_some()
                 && let Some(stem) = name.strip_suffix(".edf")
+                && string_schema.table(stem).is_some()
             {
                 parsed.edfs.push((stem.to_owned(), path, bytes.to_vec()));
             } else {
@@ -587,7 +590,7 @@ pub fn import_with_policy(
     project: &mut Project,
     policy: ConflictPolicy,
 ) -> Result<ClientImportReport, ClientError> {
-    let parsed = parse_client_files(files);
+    let parsed = parse_client_files(files, &project.string_schema);
     let mut report = ClientImportReport::default();
 
     // 1. Client pubs: decode all groups first so empty-table imports and
@@ -656,12 +659,21 @@ pub fn import_with_policy(
     }
 
     // 2. EDF string tables -> client/strings/datNNN.toml.
+    // Derived tables (the credits check) are generated at export from their
+    // source table and are not stored as editable project files.
     let mut edf_count = 0usize;
     for (stem, path, bytes) in &parsed.edfs {
-        let decoded = edf::decode_file(path, bytes).map_err(|source| ClientError::Edf {
-            path: path.clone(),
-            source,
-        })?;
+        let Some(table) = project.string_schema.table(stem).cloned() else {
+            continue;
+        };
+        if table.is_derived() {
+            continue;
+        }
+        let decoded =
+            EdfFile::decode(table.encoding, bytes).map_err(|source| ClientError::Edf {
+                path: path.clone(),
+                source,
+            })?;
         let project_path = format!("strings/{stem}.toml");
         let exists = project.client_files.contains_key(&project_path);
         if !report.conflicts.decide(exists, policy) {
@@ -836,30 +848,54 @@ pub fn export(
         });
     }
 
-    // 2. EDF string tables.
-    let mut edf_paths: Vec<(String, String)> = project
-        .client_files
-        .keys()
-        .filter_map(|relative| {
-            let stem = relative.strip_prefix("strings/")?.strip_suffix(".toml")?;
-            Some((relative.clone(), stem.to_owned()))
-        })
-        .collect();
-    edf_paths.sort();
-    for (relative, stem) in edf_paths {
-        let bytes = project
-            .client_files
-            .get(&relative)
-            .cloned()
-            .unwrap_or_default();
+    // 2. EDF string tables, driven by the project's client string schema.
+    // Derived tables are generated from the encoded bytes of their source
+    // table (eo-verity client/game/Ctrl_credits.cpp:141-214).
+    let string_schema = project.string_schema.clone();
+    let mut edf_outputs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for table in &string_schema.tables {
+        if table.is_derived() {
+            continue;
+        }
+        let relative = format!("strings/{}.toml", table.file);
+        let Some(bytes) = project.client_files.get(&relative).cloned() else {
+            continue;
+        };
         let file = edf_from_toml(&relative, &bytes)?;
         let encoded = edf::encode_file(&file).map_err(|source| ClientError::Edf {
-            path: format!("data/{stem}.edf"),
+            path: format!("data/{}.edf", table.file),
             source,
         })?;
+        edf_outputs.insert(table.file.clone(), encoded);
+    }
+    for table in &string_schema.tables {
+        let StringLayout::Derived { kind, source } = &table.layout else {
+            continue;
+        };
+        let Some(source_bytes) = edf_outputs.get(source).cloned() else {
+            return Err(invalid(
+                format!("data/{}.edf", table.file),
+                format!("derived string table source `{source}` is missing"),
+            ));
+        };
+        let text = match kind {
+            StringDerived::CreditsCheck => edf::credits_check_text(&source_bytes),
+        };
+        let file = EdfFile {
+            encoding: table.encoding,
+            lines: vec![text],
+            trailing_newline: false,
+        };
+        let encoded = edf::encode_file(&file).map_err(|source| ClientError::Edf {
+            path: format!("data/{}.edf", table.file),
+            source,
+        })?;
+        edf_outputs.insert(table.file.clone(), encoded);
+    }
+    for (stem, bytes) in edf_outputs {
         out.push(ClientFile {
             path: format!("data/{stem}.edf"),
-            bytes: encoded,
+            bytes,
         });
     }
 

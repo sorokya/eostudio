@@ -1057,7 +1057,13 @@ impl App {
         line: u32,
         preview: bool,
     ) {
-        let doc = DocKey::Text(file.to_owned());
+        let original = file.to_owned();
+        let file = self
+            .open
+            .as_ref()
+            .and_then(|open| crate::strings_doc::canonical_string_document(&open.project, file))
+            .unwrap_or_else(|| file.to_owned());
+        let doc = DocKey::Text(file);
         let index = if let Some(index) = self
             .documents
             .iter()
@@ -1084,7 +1090,24 @@ impl App {
             index
         };
         if self.documents[index].strings.is_some() {
-            crate::strings_doc::focus_strings_line(self, ui, &doc, line);
+            let column = self
+                .open
+                .as_ref()
+                .and_then(|open| {
+                    let stem = original.strip_prefix("strings/")?.strip_suffix(".toml")?;
+                    let group = open.project.string_schema.group_for_file(stem)?.0;
+                    group
+                        .columns
+                        .iter()
+                        .position(|candidate| candidate.file == stem)
+                        .map(|index| index + 1)
+                })
+                .unwrap_or(1);
+            if column == 1 {
+                crate::strings_doc::focus_strings_line(self, ui, &doc, line);
+            } else {
+                crate::strings_doc::focus_strings_cell(self, ui, &doc, line, column);
+            }
             return;
         }
         let Some(memo) = self.documents[index].text else {

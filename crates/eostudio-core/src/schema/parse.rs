@@ -12,13 +12,14 @@ use super::error::{
     SchemaError, SchemaErrorKind, SchemaErrors, SchemaWarning, SchemaWarningKind, location,
 };
 use super::model::{
-    Anchor, AnimationRule, ArrayCount, Attachment, Condition, ConditionValue, DefaultValue,
-    DrawPass, ENTITY_LAYER_ROLES, ENUM_ATTR_NAMES, EQUIP_SLOT_ATTR_VALUES, EditorHints, Encoding,
-    EntityLayerDef, EntityRequirement, EnumAttrValue, EnumDef, Field, FieldCase, FieldLookup,
-    FieldRef, FieldType, GRID_LAYER_ROLE_SPEC, GraphicLayerDef, GridLayerDef, GroupHints, Header,
-    HeaderItem, HeaderRole, Layout, LayoutItem, LayoutKind, LengthPrefix, MapSchema, NamedEncoding,
-    PAPERDOLL_ATTR_VALUES, PREVIEW_ATTR_VALUES, Role, ScalarEncoding, Schema, StringLength,
-    TextLength, TextTransform,
+    Anchor, AnimationRule, ArrayCount, Attachment, ClientStringSchema, Condition, ConditionValue,
+    DefaultValue, DrawPass, ENTITY_LAYER_ROLES, ENUM_ATTR_NAMES, EQUIP_SLOT_ATTR_VALUES,
+    EditorHints, Encoding, EntityLayerDef, EntityRequirement, EnumAttrValue, EnumDef, Field,
+    FieldCase, FieldLookup, FieldRef, FieldType, GRID_LAYER_ROLE_SPEC, GraphicLayerDef,
+    GridLayerDef, GroupHints, Header, HeaderItem, HeaderRole, Layout, LayoutItem, LayoutKind,
+    LengthPrefix, MapSchema, NamedEncoding, PAPERDOLL_ATTR_VALUES, PREVIEW_ATTR_VALUES, Role,
+    ScalarEncoding, Schema, StringDerived, StringEncoding, StringGroupColumn, StringGroupDef,
+    StringLayout, StringLength, StringTableDef, TextLength, TextTransform,
 };
 
 type RawEnumFlags = IndexMap<String, Spanned<IndexMap<String, Spanned<Vec<Spanned<String>>>>>>;
@@ -49,6 +50,41 @@ struct RawSchema {
     layouts: IndexMap<String, Spanned<RawLayout>>,
     #[serde(default)]
     map: Option<Spanned<RawMapSchema>>,
+    #[serde(default, rename = "string_tables")]
+    string_tables: Vec<Spanned<RawStringTable>>,
+    #[serde(default, rename = "string_groups")]
+    string_groups: Vec<Spanned<RawStringGroup>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStringTable {
+    file: Spanned<String>,
+    title: Spanned<String>,
+    encoding: Spanned<String>,
+    layout: Spanned<String>,
+    #[serde(default)]
+    delimiter: Option<Spanned<String>>,
+    #[serde(default)]
+    derived: Option<Spanned<String>>,
+    #[serde(default)]
+    source: Option<Spanned<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStringGroup {
+    id: Spanned<String>,
+    title: Spanned<String>,
+    #[serde(default)]
+    columns: Vec<Spanned<RawStringGroupColumn>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStringGroupColumn {
+    language: Spanned<String>,
+    file: Spanned<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -992,6 +1028,11 @@ impl<'a> Validator<'a> {
             layouts.insert(format.clone(), layout);
         }
 
+        let strings = if raw.string_tables.is_empty() && raw.string_groups.is_empty() {
+            None
+        } else {
+            Some(self.build_strings_schema(&raw.table, &raw.string_tables, &raw.string_groups))
+        };
         let schema = Schema {
             table: raw.table.into_inner(),
             description: raw.description.map(|value| value.into_inner()),
@@ -1001,10 +1042,360 @@ impl<'a> Validator<'a> {
             groups,
             layouts,
             map,
+            strings,
             warnings: std::mem::take(&mut self.warnings),
         };
         self.validate_case_bounds(&schema);
         schema
+    }
+
+    fn build_strings_schema(
+        &mut self,
+        table: &Spanned<String>,
+        raw_tables: &[Spanned<RawStringTable>],
+        raw_groups: &[Spanned<RawStringGroup>],
+    ) -> ClientStringSchema {
+        if table.get_ref() != "strings" {
+            self.error(
+                table.span(),
+                "table",
+                SchemaErrorKind::InvalidStringsSchema {
+                    message: "client string tables require `table = \"strings\"`".to_owned(),
+                },
+            );
+        }
+        let mut tables: Vec<StringTableDef> = Vec::new();
+        for (index, spanned) in raw_tables.iter().enumerate() {
+            let raw = spanned.get_ref();
+            let base = format!("string_tables[{index}]");
+            let file = raw.file.get_ref().clone();
+            let title = raw.title.get_ref().clone();
+            if file.trim().is_empty()
+                || file.contains('/')
+                || file.contains('\\')
+                || file.contains('.')
+            {
+                self.error(
+                    raw.file.span(),
+                    format!("{base}.file"),
+                    SchemaErrorKind::InvalidStringsSchema {
+                        message: "expected a non-empty file stem without a path or extension"
+                            .to_owned(),
+                    },
+                );
+            }
+            if tables.iter().any(|candidate| candidate.file == file) {
+                self.error(
+                    raw.file.span(),
+                    format!("{base}.file"),
+                    SchemaErrorKind::InvalidStringsSchema {
+                        message: format!("duplicate string table `{file}`"),
+                    },
+                );
+            }
+            if title.trim().is_empty() {
+                self.error(
+                    raw.title.span(),
+                    format!("{base}.title"),
+                    SchemaErrorKind::InvalidStringsSchema {
+                        message: "title must not be empty".to_owned(),
+                    },
+                );
+            }
+            let encoding_name = raw.encoding.get_ref().clone();
+            let Some(encoding) = StringEncoding::parse(&encoding_name) else {
+                self.error(
+                    raw.encoding.span(),
+                    format!("{base}.encoding"),
+                    SchemaErrorKind::InvalidStringsSchema {
+                        message: format!("unknown EDF encoding `{encoding_name}`"),
+                    },
+                );
+                continue;
+            };
+            let layout_name = raw.layout.get_ref().clone();
+            let layout = match layout_name.as_str() {
+                "lines" => {
+                    if raw.delimiter.is_some() || raw.derived.is_some() || raw.source.is_some() {
+                        self.error(
+                            raw.layout.span(),
+                            format!("{base}.layout"),
+                            SchemaErrorKind::InvalidStringsSchema {
+                                message: "line layout does not take delimiter, derived or source"
+                                    .to_owned(),
+                            },
+                        );
+                    }
+                    StringLayout::Lines
+                }
+                "list" => {
+                    let delimiter = match &raw.delimiter {
+                        Some(value) => {
+                            let text = value.get_ref();
+                            let mut chars = text.chars();
+                            match (chars.next(), chars.next()) {
+                                (Some(ch), None) if ch != '\r' && ch != '\n' => Some(ch),
+                                _ => {
+                                    self.error(
+                                        value.span(),
+                                        format!("{base}.delimiter"),
+                                        SchemaErrorKind::InvalidStringsSchema {
+                                            message: "list delimiter must be a single character"
+                                                .to_owned(),
+                                        },
+                                    );
+                                    None
+                                }
+                            }
+                        }
+                        None => {
+                            self.error(
+                                raw.layout.span(),
+                                format!("{base}.delimiter"),
+                                SchemaErrorKind::InvalidStringsSchema {
+                                    message: "list layout requires a delimiter".to_owned(),
+                                },
+                            );
+                            None
+                        }
+                    };
+                    if raw.derived.is_some() || raw.source.is_some() {
+                        self.error(
+                            raw.layout.span(),
+                            format!("{base}.layout"),
+                            SchemaErrorKind::InvalidStringsSchema {
+                                message: "list layout does not take derived or source".to_owned(),
+                            },
+                        );
+                    }
+                    match delimiter {
+                        Some(delimiter) => StringLayout::List { delimiter },
+                        None => continue,
+                    }
+                }
+                "derived" => {
+                    let kind = match &raw.derived {
+                        Some(value) => match StringDerived::parse(value.get_ref()) {
+                            Some(kind) => Some(kind),
+                            None => {
+                                self.error(
+                                    value.span(),
+                                    format!("{base}.derived"),
+                                    SchemaErrorKind::InvalidStringsSchema {
+                                        message: format!(
+                                            "unknown derived string rule `{}`",
+                                            value.get_ref()
+                                        ),
+                                    },
+                                );
+                                None
+                            }
+                        },
+                        None => {
+                            self.error(
+                                raw.layout.span(),
+                                format!("{base}.derived"),
+                                SchemaErrorKind::InvalidStringsSchema {
+                                    message:
+                                        "derived layout requires `derived = \"credits_check\"`"
+                                            .to_owned(),
+                                },
+                            );
+                            None
+                        }
+                    };
+                    let source = match &raw.source {
+                        Some(value) if !value.get_ref().trim().is_empty() => {
+                            Some(value.get_ref().clone())
+                        }
+                        Some(value) => {
+                            self.error(
+                                value.span(),
+                                format!("{base}.source"),
+                                SchemaErrorKind::InvalidStringsSchema {
+                                    message: "source must name a string table file".to_owned(),
+                                },
+                            );
+                            None
+                        }
+                        None => {
+                            self.error(
+                                raw.layout.span(),
+                                format!("{base}.source"),
+                                SchemaErrorKind::InvalidStringsSchema {
+                                    message: "derived layout requires a source table".to_owned(),
+                                },
+                            );
+                            None
+                        }
+                    };
+                    if raw.delimiter.is_some() {
+                        self.error(
+                            raw.layout.span(),
+                            format!("{base}.layout"),
+                            SchemaErrorKind::InvalidStringsSchema {
+                                message: "derived layout does not take a delimiter".to_owned(),
+                            },
+                        );
+                    }
+                    match (kind, source) {
+                        (Some(kind), Some(source)) => StringLayout::Derived { kind, source },
+                        _ => continue,
+                    }
+                }
+                other => {
+                    self.error(
+                        raw.layout.span(),
+                        format!("{base}.layout"),
+                        SchemaErrorKind::InvalidStringsSchema {
+                            message: format!(
+                                "unknown string layout `{other}` (expected lines, list or derived)"
+                            ),
+                        },
+                    );
+                    continue;
+                }
+            };
+            tables.push(StringTableDef {
+                file,
+                title,
+                encoding,
+                layout,
+            });
+        }
+        for (index, table) in tables.iter().enumerate() {
+            if let StringLayout::Derived { source, .. } = &table.layout {
+                match tables.iter().find(|candidate| candidate.file == *source) {
+                    None => self.error(
+                        raw_tables[index].span(),
+                        format!("string_tables[{index}].source"),
+                        SchemaErrorKind::InvalidStringsSchema {
+                            message: format!("derived source table `{source}` is not declared"),
+                        },
+                    ),
+                    Some(source_table) if !matches!(source_table.layout, StringLayout::Lines) => {
+                        self.error(
+                            raw_tables[index].span(),
+                            format!("string_tables[{index}].source"),
+                            SchemaErrorKind::InvalidStringsSchema {
+                                message: format!(
+                                    "derived source table `{source}` must use the lines layout"
+                                ),
+                            },
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut groups: Vec<StringGroupDef> = Vec::new();
+        let mut grouped_files: Vec<(String, String)> = Vec::new();
+        for (index, spanned) in raw_groups.iter().enumerate() {
+            let raw = spanned.get_ref();
+            let base = format!("string_groups[{index}]");
+            let id = raw.id.get_ref().clone();
+            let title = raw.title.get_ref().clone();
+            if id.trim().is_empty() {
+                self.error(
+                    raw.id.span(),
+                    format!("{base}.id"),
+                    SchemaErrorKind::InvalidStringsSchema {
+                        message: "group id must not be empty".to_owned(),
+                    },
+                );
+            } else if groups.iter().any(|group| group.id == id) {
+                self.error(
+                    raw.id.span(),
+                    format!("{base}.id"),
+                    SchemaErrorKind::InvalidStringsSchema {
+                        message: format!("duplicate string group `{id}`"),
+                    },
+                );
+            }
+            if title.trim().is_empty() {
+                self.error(
+                    raw.title.span(),
+                    format!("{base}.title"),
+                    SchemaErrorKind::InvalidStringsSchema {
+                        message: "group title must not be empty".to_owned(),
+                    },
+                );
+            }
+            if raw.columns.is_empty() {
+                self.error(
+                    spanned.span(),
+                    format!("{base}.columns"),
+                    SchemaErrorKind::InvalidStringsSchema {
+                        message: "a string group needs at least one language column".to_owned(),
+                    },
+                );
+                continue;
+            }
+            let mut columns = Vec::new();
+            for (col_index, raw_column) in raw.columns.iter().enumerate() {
+                let column = raw_column.get_ref();
+                let column_base = format!("{base}.columns[{col_index}]");
+                let language = column.language.get_ref().clone();
+                let file = column.file.get_ref().clone();
+                if language.trim().is_empty() {
+                    self.error(
+                        column.language.span(),
+                        format!("{column_base}.language"),
+                        SchemaErrorKind::InvalidStringsSchema {
+                            message: "language name must not be empty".to_owned(),
+                        },
+                    );
+                }
+                if columns
+                    .iter()
+                    .any(|existing: &StringGroupColumn| existing.language == language)
+                {
+                    self.error(
+                        column.language.span(),
+                        format!("{column_base}.language"),
+                        SchemaErrorKind::InvalidStringsSchema {
+                            message: format!("duplicate language column `{language}`"),
+                        },
+                    );
+                }
+                match tables.iter().find(|table| table.file == file) {
+                    None => self.error(
+                        column.file.span(),
+                        format!("{column_base}.file"),
+                        SchemaErrorKind::InvalidStringsSchema {
+                            message: format!("unknown string table `{file}`"),
+                        },
+                    ),
+                    Some(table) if !matches!(table.layout, StringLayout::Lines) => self.error(
+                        column.file.span(),
+                        format!("{column_base}.file"),
+                        SchemaErrorKind::InvalidStringsSchema {
+                            message: format!("grouped table `{file}` must use the lines layout"),
+                        },
+                    ),
+                    Some(_) => {
+                        if let Some((other_group, _)) =
+                            grouped_files.iter().find(|(existing, _)| existing == &file)
+                        {
+                            self.error(
+                                column.file.span(),
+                                format!("{column_base}.file"),
+                                SchemaErrorKind::InvalidStringsSchema {
+                                    message: format!(
+                                        "string table `{file}` already belongs to group `{other_group}`"
+                                    ),
+                                },
+                            );
+                        } else {
+                            grouped_files.push((file.clone(), id.clone()));
+                        }
+                        columns.push(StringGroupColumn { language, file });
+                    }
+                }
+            }
+            groups.push(StringGroupDef { id, title, columns });
+        }
+        ClientStringSchema { tables, groups }
     }
 
     fn build_map_schema(

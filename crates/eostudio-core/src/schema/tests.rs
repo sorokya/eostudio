@@ -3386,3 +3386,92 @@ items = [
         Some("Skill requirements".to_owned())
     );
 }
+
+#[test]
+fn preset_string_schemas_define_tables_layouts_and_groups() {
+    for preset in super::presets::preset_names() {
+        let source = super::presets::string_schema_source(preset);
+        let schema = Schema::parse("schema/strings.toml", source, &[])
+            .unwrap_or_else(|error| panic!("{preset}: {error}"));
+        assert_eq!(schema.table, "strings");
+        let strings = schema.strings.as_ref().expect("strings definitions");
+        assert_eq!(strings.tables.len(), 12);
+        let credits = strings.table("dat001").expect("credits");
+        assert_eq!(credits.title, "Credits");
+        assert_eq!(credits.encoding, super::StringEncoding::Plain);
+        assert_eq!(credits.layout, super::StringLayout::Lines);
+        let check = strings.table("dat002").expect("credits check");
+        assert!(matches!(
+            check.layout,
+            super::StringLayout::Derived {
+                kind: super::StringDerived::CreditsCheck,
+                ref source,
+            } if source == "dat001"
+        ));
+        let filter = strings.table("dat003").expect("word filter");
+        assert_eq!(
+            filter.encoding,
+            super::StringEncoding::WholeFileScramble(26)
+        );
+        assert_eq!(filter.layout, super::StringLayout::List { delimiter: ':' });
+        assert_eq!(strings.groups.len(), 2);
+        let dialog = strings.group("dialog").expect("dialog group");
+        assert_eq!(dialog.title, "Dialog Texts");
+        assert_eq!(
+            dialog
+                .columns
+                .iter()
+                .map(|column| (column.language.as_str(), column.file.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("English", "dat005"),
+                ("Dutch", "dat007"),
+                ("Swedish", "dat009"),
+                ("Portuguese", "dat011"),
+            ]
+        );
+        let ui = strings.group("ui").expect("ui group");
+        assert_eq!(ui.title, "UI Texts");
+        assert_eq!(ui.columns.len(), 4);
+        assert_eq!(strings.derived_tables().count(), 1);
+        // Canonical writing preserves the schema.
+        let written = schema.to_toml();
+        let reparsed = Schema::parse("schema/strings.toml", &written, &[]).expect("rewritten");
+        assert_eq!(reparsed, schema);
+    }
+}
+
+#[test]
+fn string_schema_errors_report_file_and_path() {
+    let bad = r#"
+table = "strings"
+[[string_tables]]
+file = "dat003"
+title = "Word Filter"
+encoding = "plain"
+layout = "list"
+delimiter = "::"
+"#;
+    let errors = Schema::parse("schema/strings.toml", bad, &[]).expect_err("bad delimiter");
+    let text = errors.to_string();
+    assert!(text.contains("schema/strings.toml"), "{text}");
+    assert!(text.contains("string_tables[0].delimiter"), "{text}");
+
+    let bad = r#"
+table = "strings"
+[[string_tables]]
+file = "dat001"
+title = "Credits"
+encoding = "plain"
+layout = "lines"
+[[string_groups]]
+id = "dialog"
+title = "Dialog Texts"
+[[string_groups.columns]]
+language = "English"
+file = "dat999"
+"#;
+    let errors = Schema::parse("schema/strings.toml", bad, &[]).expect_err("unknown group file");
+    let text = errors.to_string();
+    assert!(text.contains("string_groups[0].columns[0].file"), "{text}");
+}

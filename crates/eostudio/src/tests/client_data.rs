@@ -37,6 +37,22 @@ fn type_into(h: &mut Harness<App>, edit: Handle<Edit<Msg>>, text: &str) {
 }
 
 fn load_fixture(label: &str) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
+    load_fixture_with(label, |_| {})
+}
+
+fn load_fixture_with(
+    label: &str,
+    modify: impl FnOnce(&mut Project),
+) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
+    load_fixture_at(label, 1100, 720, modify)
+}
+
+fn load_fixture_at(
+    label: &str,
+    width: u32,
+    height: u32,
+    modify: impl FnOnce(&mut Project),
+) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
     let server = eostudio_testdata::server()?;
     let client_dir = eostudio_testdata::client()?;
     let temp = TempDir::new(label);
@@ -49,13 +65,60 @@ fn load_fixture(label: &str) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Pr
     vanilla::import(&server_files, &mut project).expect("import vanilla");
     let client_files = read_client_tree(&client_dir);
     client::import(&client_files, &mut project).expect("import client");
+    modify(&mut project);
     let root = project_dir.to_string_lossy().into_owned();
     project.save(&NativeFs, &root).expect("save project");
     let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
-    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     load_project(&mut h, &project_dir);
     let project = h.app().open.as_ref().expect("open").project.clone();
     Some((h, temp, hooks, project))
+}
+
+fn project_edf(project: &Project, file: &str) -> eostudio_formats::edf::EdfFile {
+    let bytes = project
+        .client_files
+        .get(file)
+        .unwrap_or_else(|| panic!("missing project client file {file}"));
+    edf_project_from_toml(file, bytes).unwrap_or_else(|error| panic!("parse {file}: {error}"))
+}
+
+fn client_source(name: &str) -> Vec<u8> {
+    let dir = eostudio_testdata::client()
+        .expect("client test data")
+        .join("data");
+    fs::read(dir.join(name)).unwrap_or_else(|error| panic!("read {name}: {error}"))
+}
+
+fn document_panel_title(h: &mut Harness<App>, doc: &DocKey) -> String {
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .unwrap_or_else(|| panic!("document {doc:?} open"))
+        .panel;
+    h.ui()[panel].title().to_owned()
+}
+
+fn expand_tree_section(h: &mut Harness<App>, section: &str) {
+    let tree = h.app().project_tree;
+    let node = h.ui()[tree]
+        .find(section)
+        .unwrap_or_else(|| panic!("tree section {section}"));
+    h.send(Msg::Tree(TreeMsg::Expand(node)));
+    let _ = h.render();
+}
+
+fn export_client_map(temp: &TempDir) -> BTreeMap<String, Vec<u8>> {
+    let root = temp.path.join("project");
+    let root_text = root.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root_text).expect("load saved project");
+    client::export(&mut project, &NativeFs, &root_text)
+        .expect("export client project")
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect()
 }
 
 fn current_project(h: &Harness<App>) -> Arc<Project> {
@@ -970,4 +1033,560 @@ fn m11_final_strings_editor_opens_at_first_line() {
         Some(0),
         "opening selects the first line without scrolling away from it"
     );
+}
+
+#[test]
+fn fb5_client_credits_check_is_generated_read_only_and_round_trips() {
+    let Some((mut h, temp, _hooks, project)) = load_fixture("fb5-client-credits") else {
+        eprintln!("skipping fb5_client_credits_check: test data is missing");
+        return;
+    };
+    // The generated check is not stored as an editable string table, and the
+    // tree still shows it read-only.
+    assert!(
+        !project.client_files.contains_key("strings/dat002.toml"),
+        "dat002 is derived and not stored as an editable table"
+    );
+    expand_tree_section(&mut h, "table:strings");
+    let tree = h.app().project_tree;
+    let derived_node = h.ui()[tree]
+        .find("string:strings/dat002.toml")
+        .expect("Credits Check tree row");
+    assert_eq!(h.ui()[tree].caption(derived_node), Some("Credits Check"));
+
+    let doc = DocKey::Text("strings/dat002.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let (grid, info, add_button, sort_button, undo_len) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("credits check document");
+        let strings = document.strings.as_ref().expect("strings state");
+        assert!(strings.read_only, "credits check is read-only");
+        (
+            strings.grid,
+            strings.info,
+            strings.add_button,
+            strings.sort_button,
+            document.undo.len(),
+        )
+    };
+    assert_eq!(document_panel_title(&mut h, &doc), "Credits Check");
+    let detail = h.ui()[info].caption().to_owned();
+    assert!(
+        detail.contains("Generated from Credits") && detail.contains("Read-only"),
+        "plain explanation: {detail}"
+    );
+    assert!(!h.ui()[add_button].is_visible());
+    assert!(!h.ui()[sort_button].is_visible());
+    let expected_check = String::from_utf8(client_source("dat002.edf")).expect("UTF-8 check");
+    assert_eq!(h.ui()[grid].cell(0, 1), expected_check);
+    assert_eq!(
+        eostudio_formats::edf::credits_check_text(&client_source("dat001.edf")),
+        expected_check,
+        "computed checksum of the real credits equals the real check file"
+    );
+
+    // Trying to edit the generated document changes nothing and records no undo.
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: doc.clone(),
+        row: 0,
+        col: 1,
+        text: "TAMPERED".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[grid].cell(0, 1), expected_check);
+    assert_eq!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .map(|document| document.undo.len()),
+        Some(undo_len)
+    );
+    assert!(
+        !current_project(&h)
+            .client_files
+            .contains_key("strings/dat002.toml")
+    );
+
+    // Export regenerates dat002 byte-identically from the current credits.
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let exported = export_client_map(&temp);
+    assert_eq!(
+        exported.get("data/dat002.edf"),
+        Some(&client_source("dat002.edf")),
+        "generated credits check exports byte-identically"
+    );
+}
+
+#[test]
+fn fb5_client_credits_check_tracks_edited_credits_on_export() {
+    let Some((mut h, temp, _hooks, _project)) = load_fixture("fb5-client-credits-edit") else {
+        eprintln!("skipping fb5_client_credits_check_tracks_edited_credits: test data is missing");
+        return;
+    };
+    let credits = DocKey::Text("strings/dat005.toml".to_owned());
+    // Edit a regular string table to make sure its own export is preserved.
+    h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
+    let _ = h.render();
+    let derived = DocKey::Text("strings/dat002.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(derived.clone())));
+    let _ = h.render();
+    let derived_grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == derived)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.grid)
+        .expect("derived document");
+    let call = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(call.clone())));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: call.clone(),
+        row: 0,
+        col: 1,
+        text: "Endless Online AEO".to_owned(),
+    }));
+    let _ = h.render();
+    let raw = eostudio_formats::edf::encode_file(&project_edf(
+        &current_project(&h),
+        "strings/dat001.toml",
+    ))
+    .expect("encode credits");
+    let expected = eostudio_formats::edf::credits_check_text(&raw);
+    assert_eq!(
+        h.ui()[derived_grid].cell(0, 1),
+        expected,
+        "open read-only credits check refreshes when credits change"
+    );
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let exported = export_client_map(&temp);
+    let credits_bytes = exported.get("data/dat001.edf").expect("exported credits");
+    let expected_export = eostudio_formats::edf::credits_check_text(credits_bytes);
+    assert_eq!(expected_export, expected);
+    assert_eq!(
+        exported.get("data/dat002.edf"),
+        Some(&expected.into_bytes()),
+        "derived check follows the edited credits content"
+    );
+}
+
+#[test]
+fn fb5_client_word_filter_edits_as_a_word_list() {
+    let Some((mut h, temp, _hooks, project)) = load_fixture("fb5-client-word-filter") else {
+        eprintln!("skipping fb5_client_word_filter: test data is missing");
+        return;
+    };
+    let baseline_bytes = project
+        .client_files
+        .get("strings/dat003.toml")
+        .cloned()
+        .expect("dat003 TOML");
+    let baseline_words =
+        eostudio_formats::edf::decode_file("dat003.edf", &client_source("dat003.edf"))
+            .expect("decode source dat003")
+            .lines;
+    assert_eq!(baseline_words.len(), 1);
+    assert!(baseline_words[0].ends_with(':'));
+    let mut expected_words: Vec<String> = baseline_words[0].split(':').map(str::to_owned).collect();
+    expected_words.pop();
+    let word_count = expected_words.len();
+    assert!(word_count > 100);
+
+    let doc = DocKey::Text("strings/dat003.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let (grid, info, sort_button) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("word filter document");
+        let strings = document.strings.as_ref().expect("strings state");
+        assert_eq!(
+            strings.mode,
+            crate::strings_doc::StringsMode::List { delimiter: ':' }
+        );
+        (strings.grid, strings.info, strings.sort_button)
+    };
+    assert_eq!(h.ui()[grid].rows(), word_count);
+    assert_eq!(h.ui()[grid].columns()[1].caption(), "Word");
+    assert_eq!(h.ui()[grid].cell(0, 1), expected_words[0]);
+    assert_eq!(h.ui()[grid].cell(1, 1), expected_words[1]);
+    let detail = h.ui()[info].caption().to_owned();
+    assert!(
+        detail.contains("Word list") && detail.contains(&format!("{word_count} words")),
+        "{detail}"
+    );
+    assert!(h.ui()[sort_button].is_visible());
+
+    // Add a word, edit it, sort, remove a word, checking the persisted format.
+    h.send(Msg::Strings(StringsMsg::AddLine { doc: doc.clone() }));
+    let _ = h.render();
+    assert_eq!(h.ui()[grid].rows(), word_count + 1);
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: doc.clone(),
+        row: word_count,
+        col: 1,
+        text: "zznonsense".to_owned(),
+    }));
+    let _ = h.render();
+    expected_words.push("zznonsense".to_owned());
+    let parse_words = |h: &Harness<App>| -> Vec<String> {
+        let project = current_project(h);
+        let bytes = project
+            .client_files
+            .get("strings/dat003.toml")
+            .expect("dat003 TOML");
+        let edf = edf_project_from_toml("strings/dat003.toml", bytes).expect("parse dat003");
+        let line = edf.lines.first().expect("one word list line");
+        assert!(
+            line.ends_with(':'),
+            "words are delimiter-terminated: {line:?}"
+        );
+        assert!(!line.contains("\r\n"));
+        let mut words: Vec<String> = line.split(':').map(str::to_owned).collect();
+        words.pop();
+        words
+    };
+    assert_eq!(parse_words(&h), expected_words);
+    h.send(Msg::Strings(StringsMsg::SortWords { doc: doc.clone() }));
+    let _ = h.render();
+    let mut sorted = expected_words.clone();
+    sorted.sort_by_key(|word| word.to_lowercase());
+    assert_eq!(parse_words(&h), sorted);
+    assert_eq!(h.ui()[grid].cell(0, 1), sorted[0]);
+    assert_eq!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .map(|document| document.undo.len()),
+        Some(3),
+        "add, edit and sort are three undo steps"
+    );
+
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    h.send(Msg::Strings(StringsMsg::RemoveLine { doc: doc.clone() }));
+    let _ = h.render();
+    sorted.remove(0);
+    assert_eq!(parse_words(&h), sorted);
+
+    // Undo every action: the original bytes and single-line colon format return.
+    for _ in 0..4 {
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+    }
+    assert_eq!(
+        current_project(&h).client_files.get("strings/dat003.toml"),
+        Some(&baseline_bytes)
+    );
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let exported = export_client_map(&temp);
+    assert_eq!(
+        exported.get("data/dat003.edf"),
+        Some(&client_source("dat003.edf")),
+        "word filter exports byte-identically when unchanged"
+    );
+}
+
+#[test]
+fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
+    let Some((mut h, temp, _hooks, project)) = load_fixture("fb5-client-multilingual") else {
+        eprintln!("skipping fb5_client_multilingual: test data is missing");
+        return;
+    };
+    expand_tree_section(&mut h, "table:strings");
+    let tree = h.app().project_tree;
+    let dialog_node = h.ui()[tree]
+        .find("string:strings/dat005.toml")
+        .expect("Dialog Texts tree row");
+    assert_eq!(h.ui()[tree].caption(dialog_node), Some("Dialog Texts"));
+    let ui_node = h.ui()[tree]
+        .find("string:strings/dat006.toml")
+        .expect("UI Texts tree row");
+    assert_eq!(h.ui()[tree].caption(ui_node), Some("UI Texts"));
+    for grouped in ["dat007", "dat008", "dat009", "dat010", "dat011", "dat012"] {
+        assert!(
+            h.ui()[tree]
+                .find(&format!("string:strings/{grouped}.toml"))
+                .is_none(),
+            "grouped language file {grouped} has no per-file tree row"
+        );
+    }
+
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    assert_eq!(document_panel_title(&mut h, &dialog), "Dialog Texts");
+    let (grid, info) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == dialog)
+            .expect("Dialog Texts document");
+        let strings = document.strings.as_ref().expect("strings state");
+        (strings.grid, strings.info)
+    };
+    let columns = h.ui()[grid].columns().to_vec();
+    assert_eq!(columns.len(), 5, "ID plus four language columns");
+    assert_eq!(
+        columns
+            .iter()
+            .map(|column| column.caption())
+            .collect::<Vec<_>>(),
+        vec!["ID", "English", "Dutch", "Swedish", "Portuguese"]
+    );
+    assert_eq!(h.ui()[grid].rows(), 276);
+    let english = project_edf(&project, "strings/dat005.toml");
+    let dutch = project_edf(&project, "strings/dat007.toml");
+    let swedish = project_edf(&project, "strings/dat009.toml");
+    let portuguese = project_edf(&project, "strings/dat011.toml");
+    assert_eq!(h.ui()[grid].cell(0, 0), "1");
+    assert_eq!(h.ui()[grid].cell(0, 1), english.lines[0]);
+    assert_eq!(h.ui()[grid].cell(0, 2), dutch.lines[0]);
+    assert_eq!(h.ui()[grid].cell(0, 3), swedish.lines[0]);
+    assert_eq!(h.ui()[grid].cell(0, 4), portuguese.lines[0]);
+    assert_eq!(h.ui()[grid].cell(0, 1), "Server busy");
+    assert_eq!(h.ui()[grid].cell(0, 2), "Server bezet");
+    assert_eq!(h.ui()[grid].cell(0, 3), "Servern upptagen");
+    assert_eq!(h.ui()[grid].cell(0, 4), "Servidor ocupado");
+    let detail = h.ui()[info].caption().to_owned();
+    assert!(
+        detail.contains("4 languages") && detail.contains("276 strings"),
+        "{detail}"
+    );
+
+    // Editing the Dutch cell writes only the Dutch file.
+    let english_before = current_project(&h)
+        .client_files
+        .get("strings/dat005.toml")
+        .cloned()
+        .expect("English file");
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: dialog.clone(),
+        row: 0,
+        col: 2,
+        text: "Server bezet!".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat007.toml").lines[0],
+        "Server bezet!"
+    );
+    assert_eq!(
+        current_project(&h).client_files.get("strings/dat005.toml"),
+        Some(&english_before),
+        "editing Dutch leaves English untouched"
+    );
+    assert_eq!(h.ui()[grid].cell(0, 2), "Server bezet!");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat007.toml").lines[0],
+        dutch.lines[0]
+    );
+
+    // UI texts is its own group with the same schema-defined language columns.
+    let ui = DocKey::Text("strings/dat006.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(ui.clone())));
+    let _ = h.render();
+    assert_eq!(document_panel_title(&mut h, &ui), "UI Texts");
+    let ui_grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == ui)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.grid)
+        .expect("UI Texts grid");
+    assert_eq!(h.ui()[ui_grid].rows(), 434);
+    assert_eq!(
+        h.ui()[ui_grid]
+            .columns()
+            .iter()
+            .map(|column| column.caption())
+            .collect::<Vec<_>>(),
+        vec!["ID", "English", "Dutch", "Swedish", "Portuguese"]
+    );
+    assert_eq!(h.ui()[ui_grid].cell(0, 1), "Exit game and go back to menu");
+    assert_eq!(
+        h.ui()[ui_grid].cell(0, 2),
+        "Spel verlaten en terug naar menu"
+    );
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let exported = export_client_map(&temp);
+    assert_eq!(
+        exported.get("data/dat007.edf"),
+        Some(&client_source("dat007.edf"))
+    );
+}
+
+#[test]
+fn fb5_client_multilingual_missing_entries_show_empty_and_edit_creates_line() {
+    let Some((mut h, _temp, _hooks, _project)) =
+        load_fixture_with("fb5-client-missing-language", |project| {
+            let file = "strings/dat007.toml";
+            let bytes = project.client_files.get(file).cloned().expect("Dutch file");
+            let mut edf = edf_project_from_toml(file, &bytes).expect("parse Dutch");
+            edf.lines.pop();
+            let shortened = edf_project_to_toml(&edf).expect("serialise Dutch");
+            project.insert_client_file(file.to_owned(), shortened);
+        })
+    else {
+        eprintln!("skipping fb5_client_multilingual_missing: test data is missing");
+        return;
+    };
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    let grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == dialog)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.grid)
+        .expect("Dialog grid");
+    assert_eq!(h.ui()[grid].rows(), 276);
+    assert!(
+        !h.ui()[grid].cell(275, 1).is_empty(),
+        "English entry exists"
+    );
+    assert_eq!(
+        h.ui()[grid].cell(275, 2),
+        "",
+        "missing Dutch entry shows empty"
+    );
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: dialog,
+        row: 275,
+        col: 2,
+        text: "Aangevuld".to_owned(),
+    }));
+    let _ = h.render();
+    let dutch = project_edf(&current_project(&h), "strings/dat007.toml");
+    assert_eq!(dutch.lines.len(), 276);
+    assert_eq!(dutch.lines[275], "Aangevuld");
+}
+
+#[test]
+fn fb5_client_string_schema_drives_group_title_and_languages() {
+    let Some((mut h, _temp, _hooks, _project)) =
+        load_fixture_with("fb5-client-schema-driven", |project| {
+            let source = eostudio_core::schema::presets::string_schema_source("0.0.28")
+                .replace("title = \"Dialog Texts\"", "title = \"Gesprekken\"")
+                .replace(
+                    "language = \"Dutch\"\nfile = \"dat007\"",
+                    "language = \"Nederlands\"\nfile = \"dat007\"",
+                );
+            let parsed = eostudio_core::schema::Schema::parse("schema/strings.toml", &source, &[])
+                .expect("modified string schema parses");
+            project.string_schema = parsed.strings.expect("string tables and groups");
+            project
+                .schema_files
+                .insert("strings".to_owned(), source.into_bytes());
+        })
+    else {
+        eprintln!("skipping fb5_client_schema_drives: test data is missing");
+        return;
+    };
+    expand_tree_section(&mut h, "table:strings");
+    let tree = h.app().project_tree;
+    let node = h.ui()[tree]
+        .find("string:strings/dat005.toml")
+        .expect("group tree row");
+    assert_eq!(h.ui()[tree].caption(node), Some("Gesprekken"));
+
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    assert_eq!(document_panel_title(&mut h, &dialog), "Gesprekken");
+    let grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == dialog)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.grid)
+        .expect("dialog grid");
+    assert_eq!(
+        h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.caption())
+            .collect::<Vec<_>>(),
+        vec!["ID", "English", "Nederlands", "Swedish", "Portuguese"],
+        "group title and language names come from schema/strings.toml"
+    );
+}
+
+#[test]
+fn fb5_client_string_screenshots() {
+    for (width, height, suffix) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let label = format!("fb5-client-shots-{suffix}");
+        let Some((mut h, _temp, _hooks, _project)) = load_fixture_at(&label, width, height, |_| {})
+        else {
+            eprintln!("skipping fb5_client_string_screenshots: test data is missing");
+            return;
+        };
+        let main_form = h.app().form;
+        h.ui().set_form_size(main_form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+
+        let credits_check = DocKey::Text("strings/dat002.toml".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(credits_check)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("fb5-client-credits-check-{suffix}.png"));
+
+        let word_filter = DocKey::Text("strings/dat003.toml".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(word_filter)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("fb5-client-word-filter-{suffix}.png"));
+
+        let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(dialog)));
+        let _ = h.render();
+        let grid = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::Text("strings/dat005.toml".to_owned()))
+            .and_then(|document| document.strings.as_ref())
+            .map(|strings| strings.grid)
+            .expect("dialog grid");
+        let column_widths: Vec<i32> = h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        assert_eq!(column_widths.len(), 5, "ID + four language columns");
+        assert_eq!(column_widths[0], 58, "ID column is compact");
+        assert!(
+            column_widths[1..].iter().all(|width_col| *width_col >= 80),
+            "language columns fit at {width}x{height}: {column_widths:?}"
+        );
+        save_app_screenshot(&mut h, &format!("fb5-client-dialog-texts-{suffix}.png"));
+
+        let ui = DocKey::Text("strings/dat006.toml".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(ui)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("fb5-client-ui-texts-{suffix}.png"));
+    }
 }

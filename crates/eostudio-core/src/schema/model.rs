@@ -44,6 +44,8 @@ pub struct Schema {
     /// Map-specific definitions when this is the `maps` schema (M7): graphic
     /// layers, grid layers and entity layers. Header fields live in `fields`.
     pub map: Option<MapSchema>,
+    /// Client string table definitions when this is the `strings` schema.
+    pub strings: Option<ClientStringSchema>,
     /// Non-fatal parse/validation warnings (for example an unknown enum
     /// attribute name that is preserved for round-tripping).
     pub warnings: Vec<SchemaWarning>,
@@ -305,6 +307,163 @@ impl Schema {
         }
         triples
     }
+}
+
+/// Client string table definitions declared by `schema/strings.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClientStringSchema {
+    pub tables: Vec<StringTableDef>,
+    pub groups: Vec<StringGroupDef>,
+}
+
+impl ClientStringSchema {
+    /// Looks up a table definition by EDF file stem (`dat001`).
+    pub fn table(&self, file: &str) -> Option<&StringTableDef> {
+        self.tables.iter().find(|table| table.file == file)
+    }
+
+    /// Looks up a group definition by id.
+    pub fn group(&self, id: &str) -> Option<&StringGroupDef> {
+        self.groups.iter().find(|group| group.id == id)
+    }
+
+    /// Looks up the group containing an EDF file stem, with its column.
+    pub fn group_for_file(&self, file: &str) -> Option<(&StringGroupDef, &StringGroupColumn)> {
+        self.groups.iter().find_map(|group| {
+            group
+                .columns
+                .iter()
+                .find(|column| column.file == file)
+                .map(|column| (group, column))
+        })
+    }
+
+    /// Whether `file` belongs to a grouped multilingual document.
+    pub fn is_grouped(&self, file: &str) -> bool {
+        self.group_for_file(file).is_some()
+    }
+
+    /// Looks up the source table of a derived table.
+    pub fn derived_source(&self, file: &str) -> Option<&str> {
+        match &self.table(file)?.layout {
+            StringLayout::Derived { source, .. } => Some(source.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Every table with a derived (generated) layout.
+    pub fn derived_tables(&self) -> impl Iterator<Item = &StringTableDef> {
+        self.tables
+            .iter()
+            .filter(|table| matches!(table.layout, StringLayout::Derived { .. }))
+    }
+}
+
+/// One EDF string table declared in the schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StringTableDef {
+    /// File stem, e.g. `dat001` (`data/dat001.edf` / `strings/dat001.toml`).
+    pub file: String,
+    /// User-facing table title.
+    pub title: String,
+    /// How the file bytes are encoded.
+    pub encoding: StringEncoding,
+    /// How the decoded lines map to entries.
+    pub layout: StringLayout,
+}
+
+impl StringTableDef {
+    pub fn is_derived(&self) -> bool {
+        matches!(self.layout, StringLayout::Derived { .. })
+    }
+}
+
+/// One EDF file encoding name accepted in the schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StringEncoding {
+    /// Plain Windows-1252 CRLF text (`plain`).
+    Plain,
+    /// Each line is scrambled independently with this divisor (`line_scramble_N`).
+    LineScramble(u8),
+    /// The whole file is one scrambled byte stream (`whole_file_scramble_N`).
+    WholeFileScramble(u8),
+}
+
+impl StringEncoding {
+    /// Parses the project/schema encoding name.
+    pub fn parse(name: &str) -> Option<Self> {
+        if name == "plain" {
+            return Some(Self::Plain);
+        }
+        if let Some(digits) = name.strip_prefix("line_scramble_") {
+            return digits
+                .parse::<u8>()
+                .ok()
+                .filter(|divisor| *divisor != 0)
+                .map(Self::LineScramble);
+        }
+        if let Some(digits) = name.strip_prefix("whole_file_scramble_") {
+            return digits
+                .parse::<u8>()
+                .ok()
+                .filter(|divisor| *divisor != 0)
+                .map(Self::WholeFileScramble);
+        }
+        None
+    }
+
+    /// The canonical schema/TOML encoding name.
+    pub fn name(self) -> String {
+        match self {
+            Self::Plain => "plain".to_owned(),
+            Self::LineScramble(divisor) => format!("line_scramble_{divisor}"),
+            Self::WholeFileScramble(divisor) => format!("whole_file_scramble_{divisor}"),
+        }
+    }
+}
+
+/// The generation rule for a read-only, derived string table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StringDerived {
+    /// `DAT001.ID{...}` credits check generated from the credits table.
+    CreditsCheck,
+}
+
+impl StringDerived {
+    pub fn parse(name: &str) -> Option<Self> {
+        (name == "credits_check").then_some(Self::CreditsCheck)
+    }
+}
+
+/// How a decoded string table's logical entries are laid out in its lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StringLayout {
+    /// One logical entry per line (normal EDF text table).
+    Lines,
+    /// One line holding values each followed by `delimiter` (word filter).
+    List { delimiter: char },
+    /// A generated, read-only file computed from `source` (credits check).
+    Derived { kind: StringDerived, source: String },
+}
+
+/// One language column in a grouped multilingual document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StringGroupColumn {
+    /// Language display name, e.g. `English`.
+    pub language: String,
+    /// Source EDF file stem, e.g. `dat005`.
+    pub file: String,
+}
+
+/// A grouped document presenting the same string ids in several languages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StringGroupDef {
+    /// Stable group id, e.g. `dialog`.
+    pub id: String,
+    /// User-facing document title, e.g. `Dialog Texts`.
+    pub title: String,
+    /// Language columns in display order.
+    pub columns: Vec<StringGroupColumn>,
 }
 
 /// Map-specific schema definitions (M7, D37).

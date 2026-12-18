@@ -165,7 +165,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         DocKey::Gfx(file) => project
             .map(|project| project.gfx_display_name(file))
             .unwrap_or_else(|| file.clone()),
-        DocKey::Text(file) => client_document_title(file),
+        DocKey::Text(file) => client_document_title_in(project, file),
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Simulator => "Combat Simulator".to_owned(),
         DocKey::Schema(table) => format!("Schema: {}", crate::display::table_title(table)),
@@ -244,16 +244,22 @@ pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
         DocKey::Map(key) => project.map_documents.contains_key(key),
         DocKey::Quest(key) => project.quests.contains_key(key),
         DocKey::Gfx(file) => project.graphics.files.contains_key(file),
-        DocKey::Text(file) => project.client_files.contains_key(file),
+        DocKey::Text(file) => {
+            if file.starts_with("strings/") && file.ends_with(".toml") {
+                crate::strings_doc::string_document_available(project, file)
+            } else {
+                project.client_files.contains_key(file)
+            }
+        }
         DocKey::Formulas | DocKey::Simulator => true,
         DocKey::Schema(table) => project.schemas.contains_key(table),
         DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => false,
     }
 }
 
-/// The tab title for a client data document key.
-pub fn client_document_title(file: &str) -> String {
-    crate::display::client_file_title(file)
+/// The tab title for a client data document key with the project's schema.
+pub fn client_document_title_in(project: Option<&Project>, file: &str) -> String {
+    crate::display::client_file_title_in(project, file)
 }
 
 /// The document key for a project-root-relative client file path.

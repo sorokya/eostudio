@@ -1278,21 +1278,70 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
 
     let mut string_rows: Vec<(String, Row)> = Vec::new();
     let mut help_rows: Vec<(String, Row)> = Vec::new();
-    for relative in project.client_files.keys() {
-        if let Some(rest) = relative.strip_prefix("strings/")
-            && let Some(stem) = rest.strip_suffix(".toml")
-        {
-            let caption = crate::display::edf_title(stem);
+    // Client string documents come from the project's schema: one row per
+    // multilingual group (e.g. Dialog Texts, UI Texts) and one per standalone
+    // or generated table. Per-language files inside a group are columns of the
+    // group document, not separate tree rows.
+    if !project.string_schema.tables.is_empty() || !project.string_schema.groups.is_empty() {
+        for table in &project.string_schema.tables {
+            if project.string_schema.group_for_file(&table.file).is_some() {
+                continue;
+            }
+            let relative = format!("strings/{}.toml", table.file);
+            let caption = table.title.clone();
             let row = Row {
                 node_key: format!("string:{relative}"),
                 caption: caption.clone(),
-                lower_name: format!("{caption} {stem}").to_lowercase(),
+                lower_name: format!("{caption} {}", table.file).to_lowercase(),
                 lower_key: relative.to_lowercase(),
                 id_text: None,
                 thumb: None,
             };
-            string_rows.push((relative.clone(), row));
-        } else if let Some(rest) = relative.strip_prefix("help/")
+            string_rows.push((format!("{}:{}", table.file, relative), row));
+        }
+        for group in &project.string_schema.groups {
+            let Some(first) = group.columns.first() else {
+                continue;
+            };
+            let relative = format!("strings/{}.toml", first.file);
+            let caption = group.title.clone();
+            let languages = group
+                .columns
+                .iter()
+                .map(|column| column.language.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let row = Row {
+                node_key: format!("string:{relative}"),
+                caption: caption.clone(),
+                lower_name: format!("{caption} {languages}").to_lowercase(),
+                lower_key: format!("{} {relative}", group.id).to_lowercase(),
+                id_text: None,
+                thumb: None,
+            };
+            string_rows.push((format!("group:{}", group.id), row));
+        }
+    } else {
+        // Schema-less fallback: show stored string files by their humanised stem.
+        for relative in project.client_files.keys() {
+            if let Some(rest) = relative.strip_prefix("strings/")
+                && let Some(stem) = rest.strip_suffix(".toml")
+            {
+                let caption = crate::display::edf_title_in(Some(project), stem);
+                let row = Row {
+                    node_key: format!("string:{relative}"),
+                    caption: caption.clone(),
+                    lower_name: format!("{caption} {stem}").to_lowercase(),
+                    lower_key: relative.to_lowercase(),
+                    id_text: None,
+                    thumb: None,
+                };
+                string_rows.push((relative.clone(), row));
+            }
+        }
+    }
+    for relative in project.client_files.keys() {
+        if let Some(rest) = relative.strip_prefix("help/")
             && let Some(stem) = rest.strip_suffix(".txt")
         {
             let caption = crate::display::help_page_title(stem);
@@ -1300,11 +1349,10 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             help_rows.push((relative.clone(), row));
         }
     }
-    string_rows.sort_by(|left, right| left.0.cmp(&right.0));
     help_rows.sort_by(|left, right| left.0.cmp(&right.0));
 
     let mut schema_rows: Vec<(String, Row)> = project
-        .schema_files
+        .schemas
         .keys()
         .map(|table| {
             let caption = format!("{} schema", crate::git_diff_doc::table_title(table));

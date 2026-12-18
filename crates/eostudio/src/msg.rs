@@ -1141,6 +1141,10 @@ pub enum StringsMsg {
         doc: DocKey,
         delta: i32,
     },
+    /// Sort the words of a list layout table alphabetically.
+    SortWords {
+        doc: DocKey,
+    },
     Resize {
         doc: DocKey,
         width: i32,
