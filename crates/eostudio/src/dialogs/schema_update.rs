@@ -10,10 +10,11 @@ use bevel::{
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;
 use eostudio_core::schema::presets;
-use eostudio_core::schema_update::{self, SchemaUpdatePlan};
+use eostudio_core::schema_update::{self, SchemaUpdateItem, SchemaUpdatePlan};
 
 use crate::app::App;
 use crate::dialogs::messages::WorkMsg;
+use crate::display;
 use crate::msg::{HelpMsg, Msg};
 use crate::shell::status;
 
@@ -149,11 +150,26 @@ pub fn show_schema_update_dialog(
         checks: Vec::new(),
         headings: Vec::new(),
     };
-    populate(ui, &mut dialog);
+    populate(ui, &mut dialog, project);
     dialog
 }
 
-fn populate(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog) {
+fn kind_rank(category: &str) -> usize {
+    match category {
+        "Description" => 0,
+        "Fields" => 1,
+        "Hints" => 2,
+        "Enums" => 3,
+        "Flags" => 4,
+        "Attributes" => 5,
+        "Groups" => 6,
+        "Layouts" => 7,
+        "Maps" => 8,
+        _ => 9,
+    }
+}
+
+fn populate(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog, project: &Project) {
     for handle in dialog.checks.drain(..) {
         ui.remove(handle);
     }
@@ -173,10 +189,10 @@ fn populate(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog) {
         dialog.headings.push(label);
     }
     for (table, entries) in grouped {
-        let title = crate::git_diff_doc::table_title(table);
+        let title = display::table_title(table);
         let heading = ui.add(
             dialog.scroll,
-            Label::new(format!("{title} ({table})"))
+            Label::new(title)
                 .show_accel_char(false)
                 .bold(true)
                 .bounds(6, y, 812, 18)
@@ -184,25 +200,52 @@ fn populate(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog) {
         );
         dialog.headings.push(heading);
         y += 22;
+        let mut kinds: Vec<(&'static str, Vec<(usize, &SchemaUpdateItem)>)> = Vec::new();
         for (index, item) in entries {
-            let mut caption = format!("{}: {}", item.category, item.description);
-            if item.warning.is_some() {
-                caption.push_str(" \u{2014} alters or removes existing data");
+            if let Some((_, group)) = kinds.iter_mut().find(|(kind, _)| *kind == item.category) {
+                group.push((index, item));
+            } else {
+                kinds.push((item.category, vec![(index, item)]));
             }
-            let checked = dialog.selected.get(index).copied().unwrap_or(false);
-            let check = ui.add(
+        }
+        kinds.sort_by_key(|(category, _)| kind_rank(category));
+        for (category, entries) in kinds {
+            let kind_heading = ui.add(
                 dialog.scroll,
-                CheckBox::new(caption.clone())
-                    .hint(caption)
-                    .checked(checked)
-                    .bounds(18, y, 800, 17)
-                    .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
-                    .on_change(move |checked| {
-                        Msg::Work(WorkMsg::SchemaUpdateToggle(index, checked))
-                    }),
+                Label::new(display::schema_update_kind(category))
+                    .show_accel_char(false)
+                    .bold(true)
+                    .bounds(18, y, 800, 16)
+                    .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
             );
-            dialog.checks.push(check);
-            y += 20;
+            dialog.headings.push(kind_heading);
+            y += 18;
+            for (index, item) in entries {
+                let mut caption = display::schema_update_description(project, item);
+                if item.warning.is_some() {
+                    caption.push_str(" \u{2014} alters or removes existing data");
+                }
+                let mut detail = item.description.clone();
+                if let Some(warning) = &item.warning {
+                    detail.push('\n');
+                    detail.push_str(warning);
+                }
+                let checked = dialog.selected.get(index).copied().unwrap_or(false);
+                let check = ui.add(
+                    dialog.scroll,
+                    CheckBox::new(caption)
+                        .hint(detail)
+                        .checked(checked)
+                        .bounds(32, y, 786, 17)
+                        .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
+                        .on_change(move |checked| {
+                            Msg::Work(WorkMsg::SchemaUpdateToggle(index, checked))
+                        }),
+                );
+                dialog.checks.push(check);
+                y += 20;
+            }
+            y += 4;
         }
         y += 6;
     }
@@ -242,10 +285,10 @@ fn rebuild_for_preset(app: &App, ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDial
         .get(dialog.preset_index)
         .copied()
         .unwrap_or(presets::DEFAULT_PRESET);
-    let plan = match app.open.as_ref() {
-        Some(open) => schema_update::plan(&open.project, preset),
-        None => return,
+    let Some(open) = app.open.as_ref() else {
+        return;
     };
+    let plan = schema_update::plan(&open.project, preset);
     match plan {
         Ok(plan) => {
             dialog.selected = plan.default_selection();
@@ -260,7 +303,7 @@ fn rebuild_for_preset(app: &App, ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDial
             ui[dialog.summary].set_caption(error.to_string());
         }
     }
-    populate(ui, dialog);
+    populate(ui, dialog, &open.project);
 }
 
 fn apply_selected(app: &mut App, ui: &mut Ui<Msg>, all: bool) {

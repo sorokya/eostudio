@@ -16,8 +16,8 @@ use crate::index::RefIndex;
 use crate::project::Project;
 use crate::schema::presets;
 use crate::schema::{
-    DefaultValue, EditorHints, EnumAttrValue, EnumDef, Field, FieldCase, FieldRef, FieldType,
-    GroupHints, Header, Layout, LayoutItem, MapSchema, Role, Schema,
+    DefaultValue, EditorHints, Encoding, EnumAttrValue, EnumDef, Field, FieldCase, FieldRef,
+    FieldType, GroupHints, Header, Layout, LayoutItem, MapSchema, Role, Schema,
 };
 use crate::schema_edit::{SchemaCommand, SchemaEditError};
 
@@ -193,12 +193,81 @@ pub fn plan(project: &Project, preset: &str) -> Result<SchemaUpdatePlan, SchemaU
         let Some(then) = target.get(table) else {
             continue;
         };
-        diff_schema(table, current, then, &mut items);
+        diff_schema(
+            table,
+            &without_spans(current),
+            &without_spans(then),
+            &mut items,
+        );
     }
     Ok(SchemaUpdatePlan {
         preset: preset.to_owned(),
         items,
     })
+}
+
+/// Returns a schema copy with every source byte span cleared. Spans are
+/// diagnostic positions in a particular TOML source, not model data: a
+/// canonical rewrite (`Schema::to_toml` -> `Schema::parse`) moves them, and
+/// the diff must not report those moves as schema changes.
+fn without_spans(schema: &Schema) -> Schema {
+    let mut schema = schema.clone();
+    clear_field_spans(&mut schema.fields);
+    if let Some(map) = &mut schema.map {
+        for layer in &mut map.graphic_layers {
+            layer.span = None;
+        }
+        for layer in &mut map.grid_layers {
+            layer.span = None;
+        }
+        for layer in &mut map.entity_layers {
+            layer.span = None;
+            clear_field_spans(&mut layer.fields);
+        }
+    }
+    for layout in schema.layouts.values_mut() {
+        clear_layout_item_spans(&mut layout.header.fields);
+        clear_layout_item_spans(&mut layout.items);
+        for encoding in layout.encodings.values_mut() {
+            clear_encoding_spans(&mut encoding.encoding);
+        }
+    }
+    schema
+}
+
+fn clear_field_spans(fields: &mut [Field]) {
+    for field in fields {
+        field.span = None;
+        for case in &mut field.hints.cases {
+            case.span = None;
+        }
+        clear_field_type_spans(&mut field.ty);
+    }
+}
+
+fn clear_field_type_spans(ty: &mut FieldType) {
+    match ty {
+        FieldType::Struct(fields) => clear_field_spans(fields),
+        FieldType::List { item, .. } => clear_field_type_spans(item),
+        _ => {}
+    }
+}
+
+fn clear_layout_item_spans(items: &mut [LayoutItem]) {
+    for item in items {
+        item.span = None;
+        clear_encoding_spans(&mut item.encoding);
+    }
+}
+
+fn clear_encoding_spans(encoding: &mut Encoding) {
+    match encoding {
+        Encoding::Array { items, .. } | Encoding::Struct { items } => {
+            clear_layout_item_spans(items);
+        }
+        Encoding::Named { encoding, .. } => clear_encoding_spans(encoding),
+        _ => {}
+    }
 }
 
 fn push(
@@ -1197,6 +1266,75 @@ mod tests {
         project.schemas.insert("items".to_owned(), items);
         project.schema_files.insert("items".to_owned(), source);
         project
+    }
+
+    #[test]
+    fn canonical_schemas_match_their_preset_even_after_reparsing_spans() {
+        let known = [
+            "items",
+            "npcs",
+            "spells",
+            "classes",
+            "shops",
+            "skill_masters",
+            "drops",
+            "inns",
+            "talk",
+            "maps",
+            "quests",
+        ];
+        for preset in presets::preset_names() {
+            let mut project =
+                Project::from_preset(preset, "Canonical Schema Plan", preset).expect("preset");
+            let names: Vec<String> = project.schemas.keys().cloned().collect();
+            for table in &names {
+                let canonical = project.schema(table).expect("schema").to_toml();
+                let owner = project
+                    .schema(table)
+                    .and_then(|schema| schema.attach_to.as_ref())
+                    .map(|attachment| attachment.table.clone());
+                let reparsed = match owner.as_deref().and_then(|owner| project.schema(owner)) {
+                    Some(owner_schema) => Schema::parse_with_owner(
+                        &format!("schema/{table}.toml"),
+                        &canonical,
+                        &known,
+                        owner_schema,
+                    ),
+                    None => Schema::parse(&format!("schema/{table}.toml"), &canonical, &known),
+                }
+                .expect("canonical schema reparses");
+                project.schemas.insert(table.clone(), reparsed);
+            }
+            let plan = plan(&project, preset).expect("plan");
+            assert!(
+                plan.items.is_empty(),
+                "canonical {preset} schemas have no pending changes: {:?}",
+                plan.items
+            );
+        }
+    }
+
+    #[test]
+    fn fresh_preset_project_has_no_pending_changes() {
+        for preset in presets::preset_names() {
+            let temp = std::env::temp_dir().join(format!(
+                "eostudio-schema-update-fresh-{preset}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&temp);
+            let root = temp.to_string_lossy().into_owned();
+            let mut project =
+                Project::from_preset(preset, "Fresh Preset Project", preset).expect("preset");
+            project.save(&NativeFs, &root).expect("save");
+            let loaded = Project::load(&NativeFs, &root).expect("load");
+            let plan = plan(&loaded, preset).expect("plan");
+            assert!(
+                plan.items.is_empty(),
+                "fresh {preset} project has no pending changes: {:?}",
+                plan.items
+            );
+            let _ = std::fs::remove_dir_all(&temp);
+        }
     }
 
     #[test]

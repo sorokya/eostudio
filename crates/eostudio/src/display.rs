@@ -10,7 +10,10 @@
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Project, ServerSchema};
 use eostudio_core::record::Value;
-use eostudio_core::schema::{EntityLayerDef, Field, FieldType, Schema};
+use eostudio_core::schema::{
+    EntityLayerDef, EnumAttrValue, Field, FieldRef, FieldType, Role, Schema, Stat,
+};
+use eostudio_core::schema_update::{SchemaUpdateItem, SchemaUpdateOp};
 use eostudio_core::search::{SearchLocation, SearchMatch};
 use eostudio_core::validate::{
     BEHAVIOR_TARGET_MISSING, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF, ENTITY_REQUIRES,
@@ -511,6 +514,412 @@ pub fn formula_label(field: &eostudio_core::formulas::FormulaField) -> String {
             format!("Class group {id} · {}", stat.label())
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Schema update dialog descriptions
+// ---------------------------------------------------------------------------
+
+/// Plain heading for one schema-update change kind (the core category).
+pub fn schema_update_kind(category: &str) -> String {
+    match category {
+        "Description" => "Description",
+        "Fields" => "Fields",
+        "Hints" => "Field Labels",
+        "Enums" => "Choices",
+        "Flags" => "Choice Groups",
+        "Attributes" => "Settings",
+        "Groups" => "Form Sections",
+        "Layouts" => "File Layouts",
+        "Maps" => "Map Layers",
+        other => return title_case_label(&other.replace('_', " ")),
+    }
+    .to_owned()
+}
+
+/// Plain sentence describing one schema-update change, using display names
+/// for enums, values, fields, roles and layouts. The raw developer detail
+/// stays in [`SchemaUpdateItem::description`] for the row tooltip.
+pub fn schema_update_description(project: &Project, item: &SchemaUpdateItem) -> String {
+    let table = item.table.as_str();
+    let schema = project.schema(table);
+    let field_at = |path: &[String]| field_path_label(schema, &path.join("."));
+    match &item.op {
+        SchemaUpdateOp::SetDescription(description) => {
+            if description.is_none() {
+                "Remove schema description".to_owned()
+            } else if item.additive {
+                "Add schema description".to_owned()
+            } else {
+                "Change schema description".to_owned()
+            }
+        }
+        SchemaUpdateOp::AddField { field, .. } => format!("New field {}", field_label(field)),
+        SchemaUpdateOp::RemoveField { path } => format!("Remove field {}", field_at(path)),
+        SchemaUpdateOp::SetFieldType { path, ty } => {
+            format!("Change {} to {}", field_at(path), field_type_plain(ty))
+        }
+        SchemaUpdateOp::SetFieldReserved { path, reserved } => {
+            let field = field_at(path);
+            if *reserved {
+                format!("Mark {field} as reserved hidden data")
+            } else {
+                format!("Make {field} visible again")
+            }
+        }
+        SchemaUpdateOp::SetFieldRoles { path, roles } => {
+            let field = field_at(path);
+            if roles.is_empty() {
+                format!("Clear special uses of {field}")
+            } else {
+                let names: Vec<String> = roles.iter().map(role_label).collect();
+                format!("Change how {field} is used: {}", names.join(", "))
+            }
+        }
+        SchemaUpdateOp::SetFieldReference { path, reference } => {
+            let field = field_at(path);
+            match reference {
+                Some(FieldRef::Table(target)) => {
+                    format!("Point {field} at {}", table_title(target))
+                }
+                Some(FieldRef::Polymorphic { by, .. }) => {
+                    format!("Change {field} choices by {}", field_path_label(schema, by))
+                }
+                None => format!("Remove reference from {field}"),
+            }
+        }
+        SchemaUpdateOp::SetFieldElementReference { path, reference } => {
+            let field = field_at(path);
+            match reference {
+                Some(FieldRef::Table(target)) => {
+                    format!("Point {field} list items at {}", table_title(target))
+                }
+                Some(FieldRef::Polymorphic { by, .. }) => {
+                    format!(
+                        "Change {field} list item choices by {}",
+                        field_path_label(schema, by)
+                    )
+                }
+                None => format!("Remove list item reference from {field}"),
+            }
+        }
+        SchemaUpdateOp::SetFieldDefault { path, .. } => {
+            format!("Change default value of {}", field_at(path))
+        }
+        SchemaUpdateOp::SetFieldHints { path, .. } => {
+            format!("Update labels and help for {}", field_at(path))
+        }
+        SchemaUpdateOp::AddEnum { name, .. } => {
+            format!("New choice list: {}", schema_enum_label(name))
+        }
+        SchemaUpdateOp::RemoveEnum { name } => {
+            format!("Remove choice list: {}", schema_enum_label(name))
+        }
+        SchemaUpdateOp::AddEnumValue {
+            enum_name,
+            label,
+            value,
+        } => format!(
+            "{}: new choice {} ({value})",
+            schema_enum_label(enum_name),
+            enum_variant_plain(project, table, enum_name, label)
+        ),
+        SchemaUpdateOp::RemoveEnumValue { enum_name, label } => format!(
+            "{}: remove choice {}",
+            schema_enum_label(enum_name),
+            enum_variant_plain(project, table, enum_name, label)
+        ),
+        SchemaUpdateOp::SetEnumValue {
+            enum_name,
+            label,
+            value,
+        } => format!(
+            "{}: change choice {} value to {value}",
+            schema_enum_label(enum_name),
+            enum_variant_plain(project, table, enum_name, label)
+        ),
+        SchemaUpdateOp::SetEnumFlag {
+            enum_name,
+            flag,
+            labels,
+        } => {
+            let enum_plain = schema_enum_label(enum_name);
+            let flag_plain = title_case_label(&flag.replace('_', " "));
+            if labels.is_none() {
+                format!("{enum_plain}: remove group {flag_plain}")
+            } else if item.additive {
+                format!("{enum_plain}: new group {flag_plain}")
+            } else {
+                format!("{enum_plain}: update group {flag_plain}")
+            }
+        }
+        SchemaUpdateOp::SetEnumAttr {
+            enum_name,
+            label,
+            attr,
+            value,
+        } => {
+            let enum_plain = schema_enum_label(enum_name);
+            let variant = enum_variant_plain(project, table, enum_name, label);
+            let setting = enum_attr_label(attr);
+            match value {
+                Some(value) => {
+                    let plain_value = enum_attr_value_label(project, table, attr, value);
+                    if item.additive {
+                        format!("{enum_plain} {variant}: new setting {setting} = {plain_value}")
+                    } else {
+                        format!("{enum_plain} {variant}: change setting {setting} to {plain_value}")
+                    }
+                }
+                None => format!("{enum_plain} {variant}: remove setting {setting}"),
+            }
+        }
+        SchemaUpdateOp::SetGroup { name, hints } => {
+            let group = title_case_label(&name.replace('_', " "));
+            if hints.is_none() {
+                format!("Remove form section {group}")
+            } else if item.additive {
+                format!("New form section {group}")
+            } else {
+                format!("Update form section {group}")
+            }
+        }
+        SchemaUpdateOp::AddLayout { format, .. } => {
+            format!("New {}", layout_plain(format))
+        }
+        SchemaUpdateOp::RemoveLayout { format } => {
+            format!("Remove {}", layout_plain(format))
+        }
+        SchemaUpdateOp::SetLayoutItems { format, .. } => {
+            format!("Update {} field order", layout_plain(format))
+        }
+        SchemaUpdateOp::SetLayoutHeader { format, .. } => {
+            format!("Update {} header", layout_plain(format))
+        }
+        SchemaUpdateOp::SetLayoutEncodings { format, .. } => {
+            format!("Update {} text encodings", layout_plain(format))
+        }
+        SchemaUpdateOp::SetMapSchema { .. } => "Update map layers".to_owned(),
+    }
+}
+
+/// Plain display label for a schema enum name (`ItemType` -> `Item type`,
+/// `NpcType` -> `NPC type`).
+pub fn schema_enum_label(name: &str) -> String {
+    match name {
+        "ItemType" => "Item type".to_owned(),
+        "ItemSubtype" => "Item subtype".to_owned(),
+        "ItemSpecial" => "Item special".to_owned(),
+        "ItemSize" => "Item size".to_owned(),
+        "NpcType" => "NPC type".to_owned(),
+        "NpcSpawnType" => "NPC spawn type".to_owned(),
+        "SkillType" => "Skill type".to_owned(),
+        "SkillNature" => "Skill nature".to_owned(),
+        "SkillTargetType" => "Skill target type".to_owned(),
+        "SkillTargetRestrict" => "Skill target restriction".to_owned(),
+        "MapType" => "Map type".to_owned(),
+        "TimedEffect" => "Timed effect".to_owned(),
+        "MusicControl" => "Music control".to_owned(),
+        "TileSpec" => "Tile spec".to_owned(),
+        "Element" => "Element".to_owned(),
+        other => camel_words_label(other),
+    }
+}
+
+fn camel_words_label(name: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut previous_lower_or_digit = false;
+    for ch in name.chars() {
+        if ch == '_' || ch == '-' || ch.is_whitespace() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            previous_lower_or_digit = false;
+            continue;
+        }
+        if ch.is_uppercase() && previous_lower_or_digit && !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+        previous_lower_or_digit = ch.is_lowercase() || ch.is_ascii_digit();
+        current.push(ch);
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    if words.is_empty() {
+        return name.to_owned();
+    }
+    words
+        .into_iter()
+        .enumerate()
+        .map(|(index, word)| {
+            let acronym = match word.as_str() {
+                "Npc" | "NPC" => "NPC",
+                "Hp" | "HP" => "HP",
+                "Tp" | "TP" => "TP",
+                "Sp" | "SP" => "SP",
+                "Id" | "ID" => "ID",
+                _ => "",
+            };
+            if !acronym.is_empty() {
+                acronym.to_owned()
+            } else if index == 0 {
+                let mut chars = word.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            } else {
+                word.to_lowercase()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn enum_variant_plain(project: &Project, table: &str, enum_name: &str, label: &str) -> String {
+    match project.schema(table) {
+        Some(schema) if schema.enum_def(enum_name).is_some() => {
+            enum_label(schema, enum_name, label)
+        }
+        _ => title_case_label(&label.replace('_', " ")),
+    }
+}
+
+fn enum_attr_label(attr: &str) -> String {
+    match attr {
+        "equip_slot" => "Equipment slot",
+        "paperdoll" => "Worn graphic",
+        "doll_field" => "Worn graphic field",
+        "gender_field" => "Gender field",
+        "previews" => "Previews",
+        "icon" => "Icon",
+        "color" => "Colour",
+        "glyph" => "Glyph",
+        "label" => "Label",
+        "cursor" => "Cursor",
+        "trap" => "Trap",
+        "hidden" => "Hidden",
+        "marker" => "Marker",
+        other => return humanize_slug(other),
+    }
+    .to_owned()
+}
+
+fn enum_attr_value_label(
+    project: &Project,
+    table: &str,
+    attr: &str,
+    value: &EnumAttrValue,
+) -> String {
+    match value {
+        EnumAttrValue::Int(number) => number.to_string(),
+        EnumAttrValue::String(text) => enum_attr_text(project, table, attr, text),
+        EnumAttrValue::List(values) => values
+            .iter()
+            .map(|value| enum_attr_text(project, table, attr, value))
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+fn enum_attr_text(project: &Project, table: &str, attr: &str, text: &str) -> String {
+    match attr {
+        "equip_slot" | "paperdoll" | "previews" => title_case_label(text),
+        "doll_field" | "gender_field" => project
+            .schema(table)
+            .and_then(|schema| schema.field(text))
+            .map(field_label)
+            .unwrap_or_else(|| humanize_slug(text)),
+        "icon" => match text.split_once(':') {
+            Some((file, _id)) => format!("{} graphic", project.gfx_display_name(file)),
+            None => humanize_slug(text),
+        },
+        "label" | "glyph" | "marker" => title_case_label(&text.replace('_', " ")),
+        _ => {
+            if text.contains('_') {
+                humanize_slug(text)
+            } else {
+                title_case_label(text)
+            }
+        }
+    }
+}
+
+fn layout_plain(format: &str) -> String {
+    match format {
+        "vanilla" => "Vanilla layout".to_owned(),
+        "deep" => "Deep layout".to_owned(),
+        "emf" => "EMF map layout".to_owned(),
+        other => format!("{} layout", title_case_label(&other.replace('_', " "))),
+    }
+}
+
+fn field_type_plain(ty: &FieldType) -> String {
+    match ty {
+        FieldType::Int { .. } => "whole number".to_owned(),
+        FieldType::String { .. } => "text".to_owned(),
+        FieldType::Bool => "yes/no".to_owned(),
+        FieldType::Enum { name } => format!("{} choice", schema_enum_label(name)),
+        FieldType::List { .. } => "list".to_owned(),
+        FieldType::Struct(_) => "group of fields".to_owned(),
+    }
+}
+
+fn role_label(role: &Role) -> String {
+    match role {
+        Role::Name => "name",
+        Role::Graphic(_) => "graphic",
+        Role::Ref => "reference",
+        Role::NpcType => "NPC type",
+        Role::BehaviorId => "behaviour id",
+        Role::ItemType => "item type",
+        Role::EquipSlot => "equipment slot",
+        Role::DollGraphic => "worn graphic",
+        Role::CoordMap(_) => "map",
+        Role::CoordX(_) => "map X",
+        Role::CoordY(_) => "map Y",
+        Role::Owner => "owner",
+        Role::Id => "record id",
+        Role::DropRate => "drop rate",
+        Role::TalkRate => "talk rate",
+        Role::Amount => "amount",
+        Role::StatGroup => "stat group",
+        Role::Stat(stat) => match stat {
+            Stat::Str => "strength stat",
+            Stat::Intl => "intelligence stat",
+            Stat::Wis => "wisdom stat",
+            Stat::Agi => "agility stat",
+            Stat::Con => "constitution stat",
+            Stat::Cha => "charisma stat",
+        },
+        Role::MinLevel => "minimum level",
+        Role::MaxLevel => "maximum level",
+        Role::TradeList => "trades",
+        Role::BuyPrice => "buy price",
+        Role::SellPrice => "sell price",
+        Role::MaxAmount => "maximum amount",
+        Role::CraftList => "crafting",
+        Role::IngredientList => "ingredients",
+        Role::Price => "price",
+        Role::SkillList => "skills",
+        Role::LevelRequirement => "level requirement",
+        Role::SkillRequirements => "skill requirements",
+        Role::MinAmount => "minimum amount",
+        Role::SleepCost => "sleep cost",
+        Role::AlternateSpawnLevel => "alternate spawn level",
+        Role::QuestionList => "questions",
+        Role::Question => "question",
+        Role::Answer => "answer",
+        Role::TalkMessages => "talk messages",
+        Role::TalkMessage => "talk message",
+        Role::MapWidth => "map width",
+        Role::MapHeight => "map height",
+        Role::MapMusic => "map music",
+        Role::Direction => "direction",
+    }
+    .to_owned()
 }
 
 // ---------------------------------------------------------------------------
