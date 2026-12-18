@@ -8,6 +8,7 @@ use eostudio_core::project::Project;
 use crate::editor::record::RecordEditor;
 use crate::formula_doc::FormulaDoc;
 use crate::gfx_doc::GfxDocument;
+use crate::gfx_sheet_doc::GfxSheetDocument;
 use crate::map_doc::MapDocument;
 use crate::msg::Msg;
 use crate::schema_doc::SchemaDoc;
@@ -23,6 +24,11 @@ pub enum DocKey {
     Map(Key),
     Quest(Key),
     Gfx(String),
+    /// One graphics entry opened as a frame grid sheet document.
+    GfxSheet {
+        file: String,
+        id: u32,
+    },
     /// A client data document: an EDF string table (`strings/*.toml`) or an
     /// EHF help page (`help/*.txt`).
     Text(String),
@@ -52,6 +58,7 @@ impl DocKey {
             Self::Map(key) => format!("map:{key}"),
             Self::Quest(key) => format!("quest:{key}"),
             Self::Gfx(file) => format!("gfx:{file}"),
+            Self::GfxSheet { file, id } => format!("gfxs:{file}:{id}"),
             Self::Text(file) => format!("text:{file}"),
             Self::Formulas => "formulas".to_owned(),
             Self::Schema(table) => format!("schema:{table}"),
@@ -94,6 +101,8 @@ pub struct Document {
     pub formula: Option<FormulaDoc>,
     /// The state of a graphics library document.
     pub gfx: Option<GfxDocument>,
+    /// The state of a frame grid sheet document.
+    pub sheet: Option<GfxSheetDocument>,
     /// The source memo of an EHF help page document.
     pub text: Option<Handle<Memo<Msg>>>,
     /// The state of an EDF string table document.
@@ -133,6 +142,7 @@ impl Document {
             map,
             formula,
             gfx: None,
+            sheet: None,
             text: None,
             strings: None,
             help: None,
@@ -159,6 +169,10 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         DocKey::Gfx(file) => project
             .map(|project| project.gfx_display_name(file))
             .unwrap_or_else(|| file.clone()),
+        DocKey::GfxSheet { file, id } => match project {
+            Some(project) => format!("{} #{id}", project.gfx_display_name(file)),
+            None => format!("{file} #{id}"),
+        },
         DocKey::Text(file) => client_document_title_in(project, file),
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Schema(table) => format!("Schema: {}", crate::display::table_title(table)),
@@ -183,6 +197,7 @@ pub fn encode_document_key(key: &DocKey) -> String {
         DocKey::Map(key) => format!("map\t{key}"),
         DocKey::Quest(key) => format!("quest\t{key}"),
         DocKey::Gfx(file) => format!("gfx\t{file}"),
+        DocKey::GfxSheet { file, id } => format!("gfxs\t{file}\t{id}"),
         DocKey::Text(file) => format!("text\t{file}"),
         DocKey::Formulas => "formulas".to_owned(),
         DocKey::Schema(table) => format!("schema\t{table}"),
@@ -208,6 +223,10 @@ pub fn decode_document_key(text: &str) -> Option<DocKey> {
         "map" if parts.len() == 2 => Some(DocKey::Map(Key::new(parts[1]).ok()?)),
         "quest" if parts.len() == 2 => Some(DocKey::Quest(Key::new(parts[1]).ok()?)),
         "gfx" if parts.len() == 2 => Some(DocKey::Gfx(parts[1].to_owned())),
+        "gfxs" if parts.len() == 3 => Some(DocKey::GfxSheet {
+            file: parts[1].to_owned(),
+            id: parts[2].parse().ok()?,
+        }),
         "text" if parts.len() == 2 => Some(DocKey::Text(parts[1].to_owned())),
         "formulas" if parts.len() == 1 => Some(DocKey::Formulas),
         "schema" if parts.len() == 2 => Some(DocKey::Schema(parts[1].to_owned())),
@@ -242,6 +261,7 @@ pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
                 project.client_files.contains_key(file)
             }
         }
+        DocKey::GfxSheet { file, .. } => project.graphics.files.contains_key(file),
         DocKey::Formulas => true,
         DocKey::Schema(table) => project.schemas.contains_key(table),
         DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => false,
@@ -286,6 +306,7 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
                 .unwrap_or_else(|| file.clone());
             format!("gfx/{file}\n{name}\n\nGraphics browsing arrives in a later milestone.")
         }
+        DocKey::GfxSheet { file, id } => format!("gfx/{file}\nFrame grid #{id}"),
         DocKey::Text(file) => format!("{file}\n\nClient text."),
         DocKey::Formulas => "Formulas\n\nProject formulas.".to_owned(),
         DocKey::Schema(table) => format!("schema/{table}.toml\n\nSchema editor."),

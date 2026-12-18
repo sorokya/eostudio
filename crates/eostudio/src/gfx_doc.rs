@@ -281,6 +281,16 @@ pub fn build_gfx_document(
                 })),
         );
     }
+    ui.add(
+        toolbar,
+        Button::new("Open Sheet")
+            .hint("Open the selected graphic as a frame grid")
+            .bounds(6 + 4 * 78, 38, 96, 21)
+            .on_click(Msg::Gfx(GfxMsg::OpenSheet {
+                doc: doc_key.clone(),
+                row: None,
+            })),
+    );
 
     let kind = GfxDocKind::for_library(file);
     let iso_ground = (matches!(
@@ -359,6 +369,15 @@ pub fn build_gfx_document(
                     Msg::Gfx(GfxMsg::DocGridHover {
                         doc: doc.clone(),
                         row,
+                    })
+                }
+            })
+            .on_activate({
+                let doc = doc_key.clone();
+                move |row| {
+                    Msg::Gfx(GfxMsg::OpenSheet {
+                        doc: doc.clone(),
+                        row: Some(row),
                     })
                 }
             })

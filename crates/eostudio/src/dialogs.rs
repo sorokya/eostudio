@@ -1349,6 +1349,10 @@ pub enum GfxFilePurpose {
         file: String,
         resource: u32,
     },
+    /// Replace the selected frame(s) of an open frame grid sheet document.
+    SheetReplace {
+        doc: crate::documents::DocKey,
+    },
 }
 
 pub struct GfxFilePick {
@@ -1373,12 +1377,25 @@ impl GfxExportFormat {
     }
 }
 
+/// What a sheet frame-grid folder picker writes.
+#[derive(Debug, Clone)]
+pub enum GfxSheetFolderPurpose {
+    /// Export the selected frame images as PNG files.
+    Frames {
+        doc: crate::documents::DocKey,
+        frames: Vec<usize>,
+    },
+    /// Export every underlying sheet/resource bitmap as PNG files.
+    Resources { doc: crate::documents::DocKey },
+}
+
 pub struct GfxFolderPick {
     pub dialog: FolderDialog<Msg>,
     pub file: String,
     pub entry_id: u32,
     pub resources: Vec<u32>,
     pub format: GfxExportFormat,
+    pub sheet: Option<GfxSheetFolderPurpose>,
 }
 
 /// The format choice shown before exporting a multi-resource entry to a folder.
@@ -2156,6 +2173,76 @@ pub fn show_gfx_remove_dialog(
         usages,
         links,
     }
+}
+
+/// The size-mismatch choice dialog for replacing a sheet frame: Scale,
+/// Crop or Pad (or Cancel). The result comes back as
+/// [`GfxMsg::SheetFitResult`] so the sheet can finish the pending import.
+pub struct GfxSheetFitDialog {
+    pub form: FormId,
+}
+
+pub fn show_gfx_sheet_fit_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    doc: crate::documents::DocKey,
+    title: &str,
+    message: &str,
+) -> GfxSheetFitDialog {
+    let width = 540;
+    let lines = message.lines().count().max(1) as i32;
+    let text_height = (lines * 16 + 10).clamp(56, 150);
+    let height = 12 + text_height + 16 + 23 + 16;
+    let doc_d = doc;
+    let mut form = ui
+        .form()
+        .caption(title)
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(move |result| {
+            Msg::Gfx(GfxMsg::SheetFitResult {
+                doc: doc_d.clone(),
+                result,
+            })
+        });
+    form.add(
+        Label::new(message)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, 12, width - 24, text_height),
+    );
+    let button_w = 92;
+    let gap = 8;
+    let total = button_w * 3 + gap * 2;
+    let x = (width - total) / 2;
+    let y = 12 + text_height + 16;
+    form.add(
+        Button::new("&Scale")
+            .default(true)
+            .modal_result(ModalResult::Yes)
+            .bounds(x, y, button_w, 23),
+    );
+    form.add(Button::new("&Crop").modal_result(ModalResult::No).bounds(
+        x + button_w + gap,
+        y,
+        button_w,
+        23,
+    ));
+    form.add(Button::new("&Pad").modal_result(ModalResult::Retry).bounds(
+        x + (button_w + gap) * 2,
+        y,
+        button_w,
+        23,
+    ));
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 12 - 78, y, 78, 23),
+    );
+    GfxSheetFitDialog { form: form.id() }
 }
 
 /// The active graphics editing dialog.
