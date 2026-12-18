@@ -102,6 +102,117 @@ pub fn record_name_opt(project: Option<&Project>, table: &str, key: &Key) -> Str
     }
 }
 
+/// Plain noun phrase naming one graphics entry's role, without its number
+/// (`NPC graphic`, `item graphic`, `equipment graphic`, ...). Used for the
+/// fallback caption in the Graphics library grid and the sheet editor title.
+fn gfx_entry_noun(file: &str) -> String {
+    match eostudio_core::gfx_lib::library_number(file) {
+        Some(1) => "Menu interface graphic".to_owned(),
+        Some(2) => "Game interface graphic".to_owned(),
+        Some(3) => "Map tile".to_owned(),
+        Some(4) => "Map object".to_owned(),
+        Some(5) => "Map mask".to_owned(),
+        Some(6) => "Map wall".to_owned(),
+        Some(7) => "Map top".to_owned(),
+        Some(8) => "Skin".to_owned(),
+        Some(9) => "Male hair style".to_owned(),
+        Some(10) => "Female hair style".to_owned(),
+        Some(11) => "Male boots".to_owned(),
+        Some(12) => "Female boots".to_owned(),
+        Some(13) => "Male armor".to_owned(),
+        Some(14) => "Female armor".to_owned(),
+        Some(15) => "Male hat".to_owned(),
+        Some(16) => "Female hat".to_owned(),
+        Some(17) => "Male weapon".to_owned(),
+        Some(18) => "Female weapon".to_owned(),
+        Some(19) => "Male shield".to_owned(),
+        Some(20) => "Female shield".to_owned(),
+        Some(21) => "NPC graphic".to_owned(),
+        Some(22) => "Map shadow".to_owned(),
+        Some(23) => "Item graphic".to_owned(),
+        Some(24) => "Spell effect".to_owned(),
+        Some(25) => "Spell icon".to_owned(),
+        Some(26) => "Visual document".to_owned(),
+        _ => format!(
+            "{} graphic",
+            eostudio_core::gfx_lib::library_name_or_file(file)
+        ),
+    }
+}
+
+/// What a record uses one graphics entry as, in the middle of a sheet title
+/// (`Goat — NPC graphic`, `Ablo Staff — equipment graphic`).
+fn gfx_usage_noun(file: &str) -> &'static str {
+    match eostudio_core::gfx_lib::library_number(file) {
+        Some(1 | 2) => "interface graphic",
+        Some(3) => "map tile",
+        Some(4) => "map object",
+        Some(5) => "map mask",
+        Some(6) => "map wall",
+        Some(7) => "map top",
+        Some(8) => "skin",
+        Some(9 | 10) => "hair style",
+        Some(11..=20) => "equipment graphic",
+        Some(21) => "NPC graphic",
+        Some(22) => "map shadow",
+        Some(23) => "item graphic",
+        Some(24) => "spell effect",
+        Some(25) => "spell icon",
+        Some(26) => "visual document",
+        _ => "graphic",
+    }
+}
+
+/// The caption the Graphics library grid shows for one entry when no record
+/// name is involved: `Skin 0`, `NPC graphic 1`, `Spell icon 5`, ...
+pub fn gfx_entry_caption(file: &str, entry_id: u32) -> String {
+    format!("{} {entry_id}", gfx_entry_noun(file))
+}
+
+/// Every record/map using one graphics entry, in the same order the Graphics
+/// library's Used by list shows (records by table and key, maps by name).
+fn gfx_sheet_usages(project: &Project, file: &str, entry_id: u32) -> Vec<crate::gfx_doc::GfxUsage> {
+    let mut usages = crate::gfx_doc::records_using(project, file, entry_id);
+    if eostudio_core::gfx_usage::is_map_library(project, file) {
+        let index = eostudio_core::gfx_usage::MapUsageIndex::build(project);
+        for usage in index.usage(file, entry_id) {
+            usages.push(crate::gfx_doc::GfxUsage {
+                table: "maps".to_owned(),
+                key: usage.map.clone(),
+                name: usage.name.clone(),
+                position: Some((usage.x, usage.y)),
+            });
+        }
+    }
+    usages.sort_by(|left, right| {
+        left.table
+            .cmp(&right.table)
+            .then_with(|| left.key.as_str().cmp(right.key.as_str()))
+            .then_with(|| left.position.cmp(&right.position))
+    });
+    usages
+}
+
+/// Plain title of a sheet (frame grid) entry: the first record using it and
+/// what it is (`Goat — NPC graphic`, `Ablo Staff — equipment graphic`,
+/// `Fierce Rat and 2 more — NPC graphic`), else the Graphics library caption
+/// (`NPC graphic 1`). Never includes a `#id` raw id; file and resource ids
+/// live in tooltips.
+pub fn gfx_sheet_title(project: Option<&Project>, file: &str, entry_id: u32) -> String {
+    let Some(project) = project else {
+        return gfx_entry_caption(file, entry_id);
+    };
+    let usages = gfx_sheet_usages(project, file, entry_id);
+    let Some(first) = usages.first() else {
+        return gfx_entry_caption(file, entry_id);
+    };
+    let subject = match usages.len() {
+        1 => first.name.clone(),
+        count => format!("{} and {} more", first.name, count - 1),
+    };
+    format!("{subject} \u{2014} {}", gfx_usage_noun(file))
+}
+
 /// Plain humanised text for a key-like slug (`getting_started` -> `Getting
 /// started`, `wooden_sword` -> `Wooden sword`).
 pub fn humanize_slug(text: &str) -> String {

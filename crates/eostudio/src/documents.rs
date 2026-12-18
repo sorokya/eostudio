@@ -169,10 +169,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         DocKey::Gfx(file) => project
             .map(|project| project.gfx_display_name(file))
             .unwrap_or_else(|| file.clone()),
-        DocKey::GfxSheet { file, id } => match project {
-            Some(project) => format!("{} #{id}", project.gfx_display_name(file)),
-            None => format!("{file} #{id}"),
-        },
+        DocKey::GfxSheet { file, id } => crate::display::gfx_sheet_title(project, file, *id),
         DocKey::Text(file) => client_document_title_in(project, file),
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Schema(table) => format!("Schema: {}", crate::display::table_title(table)),
@@ -306,7 +303,10 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
                 .unwrap_or_else(|| file.clone());
             format!("gfx/{file}\n{name}\n\nGraphics browsing arrives in a later milestone.")
         }
-        DocKey::GfxSheet { file, id } => format!("gfx/{file}\nFrame grid #{id}"),
+        DocKey::GfxSheet { file, id } => format!(
+            "gfx/{file}\n{}",
+            crate::display::gfx_sheet_title(project, file, *id)
+        ),
         DocKey::Text(file) => format!("{file}\n\nClient text."),
         DocKey::Formulas => "Formulas\n\nProject formulas.".to_owned(),
         DocKey::Schema(table) => format!("schema/{table}.toml\n\nSchema editor."),

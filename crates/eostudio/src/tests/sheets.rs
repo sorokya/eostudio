@@ -21,6 +21,20 @@ fn solid_png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
     make_png(width, height, |_, _| color)
 }
 
+fn has_hash_digits(text: &str) -> bool {
+    text.as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'#' && pair[1].is_ascii_digit())
+}
+
+fn assert_plain_sheet_text(label: &str, text: &str) {
+    assert!(!has_hash_digits(text), "{label} shows a raw id: {text:?}");
+    assert!(
+        !text.contains("(s)"),
+        "{label} shows an unexpanded plural: {text:?}"
+    );
+}
+
 fn sheet_doc<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::gfx_sheet_doc::GfxSheetDocument {
     let index = doc_index(h, doc);
     h.app().documents[index]
@@ -497,18 +511,266 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
 }
 
 #[test]
-fn fb5_sheets_screenshots_npc_character_effect_both_sizes() {
+fn fb5_sheetwords_titles_detail_selection_and_tooltips() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("fb5-sheetwords-text") else {
+        eprintln!(
+            "skipping fb5_sheetwords_titles_detail_selection_and_tooltips: test data missing"
+        );
+        return;
+    };
+    let title = |file: &str, id: u32| {
+        document_title(
+            Some(&project),
+            &DocKey::GfxSheet {
+                file: file.to_owned(),
+                id,
+            },
+        )
+    };
+
+    // Record-named titles, several users, and fallbacks for every sheet kind.
+    assert_eq!(title("gfx021", 7), "Goat \u{2014} NPC graphic");
+    assert_eq!(title("gfx017", 55), "Ablo Staff \u{2014} equipment graphic");
+    assert_eq!(title("gfx018", 55), "Ablo Staff \u{2014} equipment graphic");
+    assert_eq!(
+        title("gfx021", 2),
+        "Fierce Rat and 1 more \u{2014} NPC graphic"
+    );
+    assert_eq!(title("gfx008", 0), "Skin 0");
+    for (file, id, expected) in [
+        ("gfx021", 999_999, "NPC graphic 999999"),
+        ("gfx023", 999_999, "Item graphic 999999"),
+        ("gfx024", 999_999, "Spell effect 999999"),
+        ("gfx025", 999_999, "Spell icon 999999"),
+        ("gfx003", 999_999, "Map tile 999999"),
+        ("gfx006", 999_999, "Map wall 999999"),
+        ("gfx013", 999_999, "Male armor 999999"),
+        ("gfx009", 999_999, "Male hair style 999999"),
+    ] {
+        let actual = title(file, id);
+        assert_eq!(actual, expected);
+        assert_plain_sheet_text(file, &actual);
+    }
+    for file in [
+        "gfx021", "gfx023", "gfx024", "gfx025", "gfx003", "gfx006", "gfx013",
+    ] {
+        for value in [1u32, 7, 55] {
+            let actual = title(file, value);
+            assert_plain_sheet_text(file, &actual);
+            assert!(!actual.contains('#'), "{file} title has a hash: {actual}");
+        }
+    }
+    let icon_usage = crate::gfx_doc::records_using(&project, "gfx025", 1);
+    assert!(icon_usage.len() > 1, "spell icon 1 has several spells");
+    assert_eq!(
+        title("gfx025", 1),
+        format!(
+            "{} and {} more \u{2014} spell icon",
+            icon_usage[0].name,
+            icon_usage.len() - 1
+        )
+    );
+    let effect_usage = crate::gfx_doc::records_using(&project, "gfx024", 1);
+    assert!(!effect_usage.is_empty(), "effect 1 is used by spells");
+    let effect_subject = if effect_usage.len() == 1 {
+        effect_usage[0].name.clone()
+    } else {
+        format!(
+            "{} and {} more",
+            effect_usage[0].name,
+            effect_usage.len() - 1
+        )
+    };
+    assert_eq!(
+        title("gfx024", 1),
+        format!("{effect_subject} \u{2014} spell effect")
+    );
+    let tile_usage = eostudio_core::gfx_usage::MapUsageIndex::build(&project);
+    let tile = tile_usage
+        .usage("gfx003", 101)
+        .first()
+        .expect("a map uses tile resource 101");
+    assert!(
+        title("gfx003", 101).starts_with(&tile.name),
+        "map tile title names the first map: {:?}",
+        title("gfx003", 101)
+    );
+    assert!(title("gfx003", 101).ends_with(" \u{2014} map tile"));
+
+    // Goat sheet: tab, header detail line, selection line and tooltips.
+    let goat = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: 7,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(goat.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (panel, info, frame_label, selected_label, title_field) = {
+        let index = doc_index(&h, &goat);
+        let document = &h.app().documents[index];
+        let sheet = document.sheet.as_ref().expect("sheet document");
+        (
+            document.panel,
+            sheet.info,
+            sheet.frame_label,
+            sheet.selected_label,
+            sheet.title.clone(),
+        )
+    };
+    assert_eq!(title_field, "Goat \u{2014} NPC graphic");
+    assert_eq!(h.ui()[panel].title(), "Goat \u{2014} NPC graphic");
+    assert!(
+        h.ui()[panel].hint_text().contains("gfx021"),
+        "tab tooltip keeps the file id: {:?}",
+        h.ui()[panel].hint_text()
+    );
+    let frame_count = sheet_doc(&h, &goat).frames.len();
+    assert_eq!(frame_count, 18);
+    let info_caption = h.ui()[info].caption().to_owned();
+    assert_eq!(
+        info_caption,
+        "Goat \u{2014} NPC graphic \u{00b7} 18 frames \u{00b7} 100%"
+    );
+    assert_plain_sheet_text("header", &info_caption);
+    assert!(!info_caption.contains("resource"));
+    let info_hint = h.ui()[info].hint_text().to_owned();
+    assert!(
+        info_hint.contains("gfx021") && info_hint.contains("resource #"),
+        "header tooltip carries file and resource ids: {info_hint:?}"
+    );
+
+    // Select Walk Down 1 (frame 5) and check the combined selection line.
+    click_sheet_frame(&mut h, &goat, 4, false, false);
+    let frame = sheet_doc(&h, &goat).frames[4].clone();
+    assert_eq!(frame.caption, "Walk Down 1");
+    let selection = h.ui()[frame_label].caption().to_owned();
+    assert_eq!(
+        selection,
+        format!(
+            "Frame 5 of 18: Walk Down 1 \u{00b7} {} \u{00d7} {} pixels",
+            frame.rect.width, frame.rect.height
+        )
+    );
+    assert_plain_sheet_text("selection", &selection);
+    assert_eq!(h.ui()[selected_label].caption(), "");
+    let selection_hint = h.ui()[frame_label].hint_text().to_owned();
+    assert!(
+        selection_hint.contains(&format!("resource #{}", frame.resource)),
+        "selection tooltip keeps the resource id: {selection_hint:?}"
+    );
+    assert!(!selection.contains("selected"));
+
+    // Multi-selection is plain and correctly pluralised.
+    click_sheet_frame(&mut h, &goat, 6, false, true);
+    assert_eq!(h.ui()[selected_label].caption(), "3 frames selected");
+    assert_plain_sheet_text("multi selection", h.ui()[selected_label].caption());
+
+    // Single-frame sheet pluralises "1 frame"; a two-frame sheet says "2 frames".
+    let spell_icon = DocKey::GfxSheet {
+        file: "gfx025".to_owned(),
+        id: 1,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(spell_icon.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let icon_info_handle = {
+        let index = doc_index(&h, &spell_icon);
+        h.app().documents[index].sheet.as_ref().expect("sheet").info
+    };
+    let icon_info = h.ui()[icon_info_handle].caption().to_owned();
+    assert!(
+        icon_info.ends_with(" \u{00b7} 2 frames \u{00b7} 100%"),
+        "spell icon detail line: {icon_info:?}"
+    );
+    assert_plain_sheet_text("spell icon header", &icon_info);
+
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let tile_ids = project.gfx_ids("gfx003");
+    let single_id = tile_ids
+        .iter()
+        .copied()
+        .find(|id| {
+            let frames = gfx_sheet::sheet_frames("gfx003", *id, &tile_ids, &|resource| {
+                source.size(BitmapRef::new(3, resource))
+            });
+            frames.len() == 1
+        })
+        .expect("a single-frame tile");
+    let single = DocKey::GfxSheet {
+        file: "gfx003".to_owned(),
+        id: single_id,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(single.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let single_info_handle = {
+        let index = doc_index(&h, &single);
+        h.app().documents[index].sheet.as_ref().expect("sheet").info
+    };
+    let single_info = h.ui()[single_info_handle].caption().to_owned();
+    assert!(
+        single_info.ends_with(" \u{00b7} 1 frame \u{00b7} 100%"),
+        "single-frame detail line: {single_info:?}"
+    );
+    assert_plain_sheet_text("single frame header", &single_info);
+
+    // The documented Crow example: frame 5, Walk Down 1, 23 x 23 pixels.
+    let crow = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: 1,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(crow.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    click_sheet_frame(&mut h, &crow, 4, false, false);
+    let crow_frame = {
+        let index = doc_index(&h, &crow);
+        h.app().documents[index]
+            .sheet
+            .as_ref()
+            .expect("sheet")
+            .frame_label
+    };
+    assert_eq!(
+        h.ui()[crow_frame].caption(),
+        "Frame 5 of 18: Walk Down 1 \u{00b7} 23 \u{00d7} 23 pixels"
+    );
+}
+
+#[test]
+fn fb5_sheetwords_screenshots_npc_character_effect_and_kinds_both_sizes() {
     let Some(server) = eostudio_testdata::server() else {
-        eprintln!("skipping fb5_sheets_screenshots: server test data is missing");
+        eprintln!("skipping fb5_sheetwords_screenshots: server test data is missing");
         return;
     };
     let Some(client) = eostudio_testdata::client() else {
-        eprintln!("skipping fb5_sheets_screenshots: client test data is missing");
+        eprintln!("skipping fb5_sheetwords_screenshots: client test data is missing");
         return;
     };
-    let temp = TempDir::new("fb5-sheets-shots");
+    let temp = TempDir::new("fb5-sheetwords-shots");
     let project_dir = temp.path.join("project");
-    import_test_project_with_client(&server, &client, &project_dir);
+    let project = import_test_project_with_client(&server, &client, &project_dir);
+    let mut shots: Vec<(String, u32, &str, &str)> = vec![
+        ("gfx021".to_owned(), 7, "goat", "Walk Down 1"),
+        ("gfx008".to_owned(), 0, "character", "Walk Female Down 1"),
+        ("gfx024".to_owned(), 1, "effect", "Base 2"),
+        ("gfx025".to_owned(), 1, "spellicon", "Normal"),
+        ("gfx017".to_owned(), 55, "equipment", "Stand Down"),
+    ];
+    if let Some(id) = project.gfx_ids("gfx003").into_iter().find(|id| *id >= 101) {
+        shots.push(("gfx003".to_owned(), id, "tile", "Tile 1"));
+    }
+    if let Some(id) = project.gfx_ids("gfx006").into_iter().find(|id| *id >= 101) {
+        shots.push(("gfx006".to_owned(), id, "wall", "Wall 1"));
+    }
+    if let Some(id) = project
+        .gfx_ids("gfx013")
+        .into_iter()
+        .filter(|id| *id >= 101)
+        .find_map(|id| gfx_lib::entry_id_for_resource("gfx013", id))
+    {
+        shots.push(("gfx013".to_owned(), id, "paperdoll", "Stand Down"));
+    }
     for (width, height, label) in [(1024u32, 768u32, "1024"), (1920, 1080, "1920")] {
         let config = temp.path.join(format!("config-{label}"));
         fs::create_dir_all(&config).expect("create config");
@@ -523,27 +785,27 @@ fn fb5_sheets_screenshots_npc_character_effect_both_sizes() {
         h.ui().set_form_size(form, width as i32, height as i32);
         let _ = h.render();
 
-        for (file, id, name, select_caption) in [
-            ("gfx021", 1u32, "npc", "Walk Down 1"),
-            ("gfx008", 0u32, "character", "Walk Female Down 1"),
-            ("gfx024", 1u32, "effect", "Base 2"),
-        ] {
+        for (file, id, name, select_caption) in &shots {
             let doc = DocKey::GfxSheet {
-                file: file.to_owned(),
-                id,
+                file: file.clone(),
+                id: *id,
             };
             h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
             let _ = h.render();
             let _ = h.render();
+            assert!(
+                !sheet_doc(&h, &doc).frames.is_empty(),
+                "{name} sheet has frames"
+            );
             if let Some(index) = sheet_doc(&h, &doc)
                 .frames
                 .iter()
-                .position(|frame| frame.caption == select_caption)
+                .position(|frame| frame.caption == *select_caption)
             {
                 click_sheet_frame(&mut h, &doc, index, false, false);
             }
             let _ = h.render();
-            save_app_screenshot(&mut h, &format!("fb5-sheets-{name}-{label}.png"));
+            save_app_screenshot(&mut h, &format!("fb5-sheetwords-{name}-{label}.png"));
         }
         drop(h);
         drop(hooks);
