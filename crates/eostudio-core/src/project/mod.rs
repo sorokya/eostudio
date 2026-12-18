@@ -111,12 +111,11 @@ pub struct QuestSource {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QuestMeta {
     pub title: String,
-    pub notes: String,
 }
 
 impl QuestMeta {
     pub fn is_empty(&self) -> bool {
-        self.title.is_empty() && self.notes.is_empty()
+        self.title.is_empty()
     }
 
     /// Canonical TOML text for `quests/<key>.toml`. `key` and `dialect` are
@@ -136,9 +135,6 @@ impl QuestMeta {
         out.push_str("title = ");
         out.push_str(&toml_string(&self.title));
         out.push('\n');
-        out.push_str("notes = ");
-        out.push_str(&toml_string(&self.notes));
-        out.push('\n');
         out
     }
 
@@ -153,8 +149,6 @@ impl QuestMeta {
             dialect: Option<String>,
             #[serde(default)]
             title: String,
-            #[serde(default)]
-            notes: String,
         }
         let parsed: File = toml::from_str(text).map_err(|error| error.to_string())?;
         if let Some(file_key) = parsed.key
@@ -171,7 +165,6 @@ impl QuestMeta {
         }
         Ok(Self {
             title: parsed.title,
-            notes: parsed.notes,
         })
     }
 }

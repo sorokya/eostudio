@@ -167,7 +167,10 @@ pub enum WorkMsg {
     // Schema update dialog.
     SchemaUpdatePreset(usize),
     SchemaUpdateToggle(usize, bool),
+    SchemaUpdateCheckAll,
+    SchemaUpdateUncheckAll,
     SchemaUpdateApply,
+    SchemaUpdateApplyAll,
     SchemaUpdateResult(ModalResult),
 
     // Export dialog.

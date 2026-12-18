@@ -1510,3 +1510,172 @@ fn fb_import_schema_update_dialog_applies_and_undoes() {
         );
     }
 }
+
+#[test]
+fn fb5_schema_update_check_all_uncheck_all_and_apply_all_in_one_undo() {
+    let temp = TempDir::new("fb5-schema-update-all");
+    let project_dir = temp.path.join("project");
+    build_legacy_attrs_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1100, 720);
+    let _ = h.render();
+
+    h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
+    let _ = h.render();
+    let _ = h.render();
+    let (check_all, uncheck_all, apply_all, total, first_check, summary) = {
+        let dialog = h
+            .app()
+            .schema_update_dialog
+            .as_ref()
+            .expect("Schema update dialog opens");
+        let first_check = *dialog.checks.first().expect("at least one check box");
+        (
+            dialog.check_all,
+            dialog.uncheck_all,
+            dialog.apply_all,
+            dialog.plan.items.len(),
+            first_check,
+            dialog.summary,
+        )
+    };
+    assert!(
+        total >= 10,
+        "legacy project has many pending changes: {total}"
+    );
+    assert!(h.ui()[check_all].is_enabled());
+    assert!(h.ui()[uncheck_all].is_enabled());
+    assert!(h.ui()[apply_all].is_enabled());
+
+    h.click_widget(uncheck_all);
+    let _ = h.render();
+    let (all_unchecked, handles, ok, apply_all_now) = {
+        let dialog = h
+            .app()
+            .schema_update_dialog
+            .as_ref()
+            .expect("dialog stays open");
+        (
+            dialog.selected.iter().all(|selected| !*selected),
+            dialog.checks.clone(),
+            dialog.ok,
+            dialog.apply_all,
+        )
+    };
+    assert!(all_unchecked);
+    assert!(
+        handles.iter().all(|check| !h.ui()[*check].is_checked()),
+        "Uncheck All clears every check box"
+    );
+    let text = h.ui()[summary].caption().to_owned();
+    assert!(text.starts_with(&format!("0 of {total}")), "{text}");
+    assert!(!h.ui()[ok].is_enabled(), "Apply Selected disabled");
+    assert!(
+        h.ui()[apply_all_now].is_enabled(),
+        "Apply All stays enabled"
+    );
+
+    h.click_widget(check_all);
+    let _ = h.render();
+    let (all_checked, handles, ok) = {
+        let dialog = h
+            .app()
+            .schema_update_dialog
+            .as_ref()
+            .expect("dialog stays open");
+        (
+            dialog.selected.iter().all(|selected| *selected),
+            dialog.checks.clone(),
+            dialog.ok,
+        )
+    };
+    assert!(all_checked);
+    assert!(
+        handles.iter().all(|check| h.ui()[*check].is_checked()),
+        "Check All checks every check box"
+    );
+    let text = h.ui()[summary].caption().to_owned();
+    assert!(text.starts_with(&format!("{total} of {total}")), "{text}");
+    assert!(h.ui()[ok].is_enabled());
+    let _ = first_check;
+
+    // Uncheck one change, then Apply All: every pending change is applied in
+    // one step and one undo reverts all of them.
+    h.send(Msg::Work(
+        crate::dialogs::messages::WorkMsg::SchemaUpdateToggle(0, false),
+    ));
+    let _ = h.render();
+    {
+        let dialog = h
+            .app()
+            .schema_update_dialog
+            .as_ref()
+            .expect("dialog stays open");
+        assert!(!dialog.selected[0], "one change is unchecked");
+    }
+    h.click_widget(apply_all);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().schema_update_dialog.is_none(),
+        "dialog closes after Apply All"
+    );
+    let target = eostudio_core::schema::presets::load_table("0.3.x", "items").expect("preset");
+    {
+        let open = h.app().open.as_ref().expect("project open");
+        let items = open.project.schema("items").expect("items schema");
+        assert_eq!(
+            items.to_toml(),
+            target.to_toml(),
+            "Apply All applied every change"
+        );
+        let record = open
+            .project
+            .tables
+            .get("items")
+            .and_then(|records| records.values().next())
+            .expect("legacy item record");
+        assert_eq!(record.get("type"), Some(&Value::Enum("Weapon".into())));
+    }
+    h.send(Msg::Menu(crate::msg::MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("project open after one undo");
+        let items = open.project.schema("items").expect("items schema");
+        assert!(
+            items
+                .enum_def("ItemType")
+                .expect("ItemType")
+                .attrs
+                .is_empty(),
+            "one undo reverts the whole Apply All operation"
+        );
+    }
+}
+
+#[test]
+#[ignore = "fb5 records feedback screenshots (writes PNGs to the scratchpad; run with --ignored)"]
+fn fb5_records_schema_update_screenshots() {
+    for (width, height) in [(1024, 768), (1920, 1080)] {
+        let temp = TempDir::new(&format!("fb5-records-schema-shots-{width}"));
+        let project_dir = temp.path.join("project");
+        build_legacy_attrs_project(&project_dir);
+        let (_guard, mut h) = launch(project_dir, width, height);
+        let _ = h.render();
+        h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
+        let _ = h.render();
+        let _ = h.render();
+        let check_all = h
+            .app()
+            .schema_update_dialog
+            .as_ref()
+            .expect("dialog open")
+            .check_all;
+        h.click_widget(check_all);
+        let _ = h.render();
+        save_app_screenshot(
+            &mut h,
+            &format!("fb5-records-schema-update-{width}x{height}.png"),
+        );
+    }
+}

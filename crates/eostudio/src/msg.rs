@@ -1156,8 +1156,6 @@ pub enum QuestMsg {
     ReferenceResult { doc: DocKey, result: ModalResult },
     /// The optional title header edit changed.
     MetaTitle { doc: DocKey, text: String },
-    /// The optional notes header edit changed.
-    MetaNotes { doc: DocKey, text: String },
     /// The Source / State graph tab changed.
     TabSelected { doc: DocKey, index: usize },
     /// Mouse input on the state graph canvas.
@@ -1244,6 +1242,8 @@ pub enum EditorMsg {
         col: usize,
         text: String,
     },
+    /// Simulate kills with the server's drop roll for a drops grid (view only).
+    SimulateDrops { doc: DocKey, path: FieldPath },
     /// Add a row to the grid's list.
     AddRow { doc: DocKey, path: FieldPath },
     /// Remove the grid's selected row.

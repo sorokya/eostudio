@@ -1372,13 +1372,14 @@ fn perform_quest_edit(h: &mut Harness<App>, rng: &mut RobustRng, ctx: &RobustCtx
             doc,
             text: random_text(rng),
         })),
-        2 => h.send(Msg::Quest(QuestMsg::MetaNotes {
-            doc,
-            text: random_text(rng),
-        })),
-        3 => h.send(Msg::Quest(QuestMsg::TabSelected {
+        2 => h.send(Msg::Quest(QuestMsg::TabSelected {
             doc,
             index: rng.below(4),
+        })),
+        3 => h.send(Msg::Quest(QuestMsg::GraphResize {
+            doc,
+            width: 1 + rng.below(600) as i32,
+            height: 1 + rng.below(400) as i32,
         })),
         _ => h.send(Msg::Quest(QuestMsg::TextChanged {
             doc,

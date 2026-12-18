@@ -740,13 +740,31 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         .iter()
         .position(|column| column.label == "Chance")
         .expect("drops grid has a computed Chance column");
-    assert_eq!(chance_index + 1, columns.len(), "Chance is the last column");
+    let simulated_index = columns
+        .iter()
+        .position(|column| column.label == "Simulated")
+        .expect("drops grid has a computed Simulated column");
+    assert_eq!(
+        chance_index + 1,
+        simulated_index,
+        "Simulated follows Chance"
+    );
+    assert_eq!(
+        simulated_index + 1,
+        columns.len(),
+        "Simulated is the last column"
+    );
     for (row, rate) in rates.iter().enumerate() {
         let expected = format!("{:.2}%", *rate as f64 * 100.0 / 64_000.0);
         assert_eq!(
             h.ui()[grid].cell(row, chance_index),
             expected,
             "row {row} chance"
+        );
+        assert_eq!(
+            h.ui()[grid].cell(row, simulated_index),
+            "\u{2014}",
+            "before simulation row {row} has no simulated rate"
         );
     }
     let expected_total = format!("{:.2}%", total as f64 * 100.0 / 64_000.0);
@@ -824,6 +842,96 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
     );
     save_app_screenshot(&mut h, "f5-npc-drops.png");
 
+    // "Simulate drops" runs the server's deterministic roll and shows each
+    // row's simulated percentage plus the nothing rate; it is view-only.
+    let before_dirty = h.app().open.as_ref().expect("project").project.is_dirty();
+    let simulate_button = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate drops"
+        })
+        .expect("Simulate drops button");
+    h.click_widget(simulate_button);
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app().open.as_ref().expect("project").project.is_dirty(),
+        before_dirty,
+        "simulation does not dirty the project"
+    );
+    let expected_sim = {
+        let rows = match eostudio_core::edit::value_at(
+            &initial_project,
+            &RecordRef::new("npcs", npc_key.clone()),
+            &FieldPath::new("drops[0].drops"),
+        ) {
+            Ok(Value::List(rows)) => rows,
+            other => panic!("drops rows: {other:?}"),
+        };
+        let rules: Vec<eostudio_core::drops::DropRule> = rows
+            .iter()
+            .map(|row| {
+                let Value::Struct(record) = row else {
+                    panic!("drop row: {row:?}");
+                };
+                let number = |name: &str| match record.get(name) {
+                    Some(Value::Int(value)) => *value,
+                    _ => 0,
+                };
+                eostudio_core::drops::DropRule {
+                    rate: number("rate"),
+                    min_amount: number("min_amount"),
+                    max_amount: number("max_amount"),
+                }
+            })
+            .collect();
+        eostudio_core::drops::simulate_drops(
+            &rules,
+            eostudio_core::drops::DEFAULT_SIMULATION_KILLS,
+            eostudio_core::drops::DEFAULT_SIMULATION_SEED,
+        )
+    };
+    let (grid, simulated_index, summary) = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("NPC editor");
+        let binding = editor
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .expect("drops grid");
+        (
+            binding.grid,
+            binding
+                .columns
+                .iter()
+                .position(|column| column.label == "Simulated")
+                .expect("Simulated column"),
+            binding.summary.expect("summary"),
+        )
+    };
+    for row in 0..expected_sim.hits.len() {
+        let percent = format!("{:.2}%", expected_sim.row_percent(row));
+        assert_eq!(
+            h.ui()[grid].cell(row, simulated_index),
+            percent,
+            "row {row} simulated percentage"
+        );
+    }
+    let summary = h.ui()[summary].caption().to_owned();
+    assert!(
+        summary.contains(&format!("Nothing: {:.2}%", expected_sim.nothing_percent())),
+        "simulated nothing rate in summary: {summary}"
+    );
+    assert!(
+        summary.contains("100,000 kills"),
+        "summary names the simulated kill count: {summary}"
+    );
+
     if let Some((high_key, high_total)) = high_total {
         let high_doc = DocKey::Record {
             table: "npcs".to_owned(),
@@ -849,8 +957,8 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         };
         let expected = format!("{:.2}%", high_total as f64 * 100.0 / 64_000.0);
         assert!(
-            caption.contains(&expected) && caption.contains("exceeds 100%"),
-            "warning total caption: {caption}"
+            caption.contains(&expected) && !caption.contains("exceeds 100%"),
+            "total caption without an over-100% warning: {caption}"
         );
     }
 

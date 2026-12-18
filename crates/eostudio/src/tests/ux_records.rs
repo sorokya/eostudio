@@ -766,6 +766,179 @@ fn ux_fix1_finish(failures: &[String], what: &str) {
 }
 
 #[test]
+fn fb5_all_record_preview_graphics_fit_their_viewports() {
+    let Some((h, _temp, _hooks)) = open_project("fb5-preview-fit", 1100, 720) else {
+        eprintln!(
+            "skipping fb5_all_record_preview_graphics_fit_their_viewports: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let ground = crate::iso_stage::ground_tile(&project, &source);
+    let mut failures = Vec::new();
+    let check = |what: String,
+                 frame: &crate::editor::preview::PreviewFrame,
+                 failures: &mut Vec<String>| {
+        if let Some(bounds) = frame.subject
+            && !crate::editor::preview::bounds_fit_view(
+                bounds,
+                frame.camera,
+                frame.view.0,
+                frame.view.1,
+            )
+        {
+            failures.push(format!(
+                "{what}: bounds ({:.1},{:.1})..({:.1},{:.1}) zoom {}% view {}x{} camera ({:.1},{:.1})",
+                bounds.min_x,
+                bounds.min_y,
+                bounds.max_x,
+                bounds.max_y,
+                frame.camera.zoom_percent(),
+                frame.view.0,
+                frame.view.1,
+                frame.camera.x,
+                frame.camera.y
+            ));
+        }
+    };
+
+    let graphic_of = |table: &str, record: &Record, file: &str| -> i64 {
+        project
+            .schema(table)
+            .and_then(|schema| {
+                schema
+                    .fields
+                    .iter()
+                    .find(|field| {
+                        field
+                            .roles
+                            .iter()
+                            .any(|role| matches!(role, Role::Graphic(Some(gfx)) if gfx == file))
+                    })
+                    .and_then(|field| match record.get(&field.name) {
+                        Some(Value::Int(value)) => Some(*value),
+                        _ => None,
+                    })
+            })
+            .unwrap_or(0)
+    };
+
+    // Every NPC standing frame.
+    let mut npc_checked = 0usize;
+    for (key, record) in project.tables.get("npcs").expect("npcs") {
+        let graphic = graphic_of("npcs", record, "gfx021");
+        let frame = crate::editor::preview::npc_preview_frame_scene(
+            graphic,
+            Direction::Down,
+            eostudio_render::NpcAction::Stand,
+            0,
+            &source,
+            ground,
+        );
+        if frame.subject.is_some() {
+            npc_checked += 1;
+            check(
+                format!("NPC {key} graphic {graphic}"),
+                &frame,
+                &mut failures,
+            );
+        }
+    }
+    assert!(npc_checked >= 100, "NPC previews checked {npc_checked}");
+
+    // Every item pane the editor shows.
+    let mut item_checked = 0usize;
+    for (key, record) in project.tables.get("items").expect("items") {
+        let graphic = graphic_of("items", record, "gfx023");
+        let size = crate::editor::preview::item_size_value(&project, record);
+        for pane in project.item_previews(record) {
+            let frame = match pane {
+                eostudio_core::schema::PreviewPane::Inventory => {
+                    crate::editor::preview::item_inventory_preview_frame(graphic, size, &source)
+                }
+                eostudio_core::schema::PreviewPane::Ground => {
+                    crate::editor::preview::item_ground_preview_frame(graphic, &source, ground)
+                }
+                eostudio_core::schema::PreviewPane::Equipment => {
+                    let Some(doll) = crate::editor::preview::item_doll(&project, record) else {
+                        continue;
+                    };
+                    let gender = project
+                        .item_gender(record)
+                        .map(|male| {
+                            if male {
+                                eostudio_render::Gender::Male
+                            } else {
+                                eostudio_render::Gender::Female
+                            }
+                        })
+                        .unwrap_or(eostudio_render::Gender::Female);
+                    crate::editor::preview::item_character_preview_frame(
+                        doll,
+                        gender,
+                        Direction::Down,
+                        &source,
+                        ground,
+                    )
+                }
+            };
+            item_checked += 1;
+            check(
+                format!("ITEM {key} graphic {graphic} {pane:?}"),
+                &frame,
+                &mut failures,
+            );
+        }
+    }
+    assert!(item_checked >= 100, "item previews checked {item_checked}");
+
+    // Every spell effect frame.
+    let mut spell_checked = 0usize;
+    for (key, record) in project.tables.get("spells").expect("spells") {
+        let graphic = graphic_of("spells", record, "gfx024");
+        if graphic <= 0 {
+            continue;
+        }
+        let frames = u8::try_from(graphic - 1)
+            .ok()
+            .and_then(eostudio_render::effect_timing)
+            .map_or(1, |timing| timing.frames.max(1));
+        for frame in 0..frames {
+            let rendered = crate::editor::preview::spell_preview_frame_scene(
+                graphic,
+                u32::from(frame),
+                &source,
+                ground,
+            );
+            spell_checked += 1;
+            check(
+                format!("SPELL {key} graphic {graphic} frame {frame}"),
+                &rendered,
+                &mut failures,
+            );
+        }
+    }
+    assert!(
+        spell_checked >= 31,
+        "spell preview frames checked {spell_checked}"
+    );
+
+    if !failures.is_empty() {
+        panic!(
+            "{} record preview graphic(s) exceed their viewport:\n{}",
+            failures.len(),
+            failures
+                .iter()
+                .take(30)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+}
+
+#[test]
 fn ux_fix1_record_previews_render_visible_art() {
     let Some((mut h, _temp, _hooks)) = open_project("ux-fix1-record-sweep", 1100, 720) else {
         eprintln!("skipping ux_fix1_record_previews_render_visible_art: test data is missing");
@@ -1762,6 +1935,80 @@ fn ux_polish_preview_labels_and_record_captions_are_consistent() {
             assert!(
                 captions.iter().any(|caption| caption == "Stat Curve"),
                 "class derived-stat tab caption is Title Case: {captions:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "fb5 records feedback screenshots (writes PNGs to the scratchpad; run with --ignored)"]
+fn fb5_records_feedback_screenshots() {
+    for (width, height) in [(1024, 768), (1920, 1080)] {
+        let Some((mut h, _temp, _hooks)) =
+            open_project(&format!("fb5-records-shots-{width}"), width, height)
+        else {
+            eprintln!("skipping fb5_records_feedback_screenshots: test data is missing");
+            return;
+        };
+        let project = h.app().open.as_ref().expect("project").project.clone();
+        let item_key = project
+            .tables
+            .get("items")
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find_map(|(key, record)| {
+                        let name = match record.get("name") {
+                            Some(Value::Str(name)) => name.clone(),
+                            _ => return None,
+                        };
+                        name.to_lowercase()
+                            .contains("pole arm")
+                            .then(|| key.clone())
+                    })
+                    .or_else(|| items.keys().next().cloned())
+            })
+            .expect("an item");
+        m47_v1_close_all_docs(&mut h);
+        m47_v1_open_record(&mut h, "items", &item_key);
+        let _ = h.render();
+        save_app_screenshot(
+            &mut h,
+            &format!("fb5-records-item-preview-{width}x{height}.png"),
+        );
+
+        if let Some(npc_key) =
+            npc_with_drops(&project).or_else(|| m46_find_monster_with_drops(&project))
+        {
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+            select_doc_tab(&mut h, &doc, "Drops");
+            if let Some(button) = h.widgets::<Button<Msg>>().into_iter().find(|button| {
+                h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate drops"
+            }) {
+                h.click_widget(button);
+                let _ = h.render();
+                let _ = h.render();
+            }
+            save_app_screenshot(
+                &mut h,
+                &format!("fb5-records-npc-drops-simulated-{width}x{height}.png"),
+            );
+        }
+
+        if let Some(quest_key) = project
+            .quests
+            .keys()
+            .min_by(|a, b| a.as_str().cmp(b.as_str()))
+            .cloned()
+        {
+            m47_v1_close_all_docs(&mut h);
+            h.send(Msg::Document(DocumentMsg::Open(DocKey::Quest(quest_key))));
+            let _ = h.render();
+            let _ = h.render();
+            save_app_screenshot(
+                &mut h,
+                &format!("fb5-records-quest-header-{width}x{height}.png"),
             );
         }
     }

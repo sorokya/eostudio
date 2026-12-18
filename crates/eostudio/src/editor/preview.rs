@@ -263,6 +263,304 @@ fn spell_camera() -> Camera {
     preview_camera((SPELL_PREVIEW_WIDTH as i32 - SPELL_VIEW_SIZE.0) / 2, 15)
 }
 
+/// View-space bounds of the given sprites (without background stage art).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SpriteBounds {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+}
+
+impl SpriteBounds {
+    pub(crate) fn width(self) -> f64 {
+        self.max_x - self.min_x
+    }
+
+    pub(crate) fn height(self) -> f64 {
+        self.max_y - self.min_y
+    }
+}
+
+/// Bounds of the drawn pixels of `sprites` in scene view space.
+pub(crate) fn sprite_bounds(sprites: &[Sprite], source: &AppBitmapSource) -> Option<SpriteBounds> {
+    let mut bounds: Option<SpriteBounds> = None;
+    for sprite in sprites {
+        let (bitmap_w, bitmap_h) = match sprite.src_rect {
+            Some(rect) if rect.width > 0 && rect.height > 0 => {
+                (rect.width as f64, rect.height as f64)
+            }
+            Some(_) => continue,
+            None => match source.size(sprite.src) {
+                Some((w, h)) => (f64::from(w), f64::from(h)),
+                None => continue,
+            },
+        };
+        if bitmap_w <= 0.0 || bitmap_h <= 0.0 {
+            continue;
+        }
+        let left = f64::from(sprite.dst.0);
+        let top = f64::from(sprite.dst.1);
+        let right = left + bitmap_w;
+        let bottom = top + bitmap_h;
+        bounds = Some(match bounds {
+            None => SpriteBounds {
+                min_x: left,
+                min_y: top,
+                max_x: right,
+                max_y: bottom,
+            },
+            Some(current) => SpriteBounds {
+                min_x: current.min_x.min(left),
+                min_y: current.min_y.min(top),
+                max_x: current.max_x.max(right),
+                max_y: current.max_y.max(bottom),
+            },
+        });
+    }
+    bounds
+}
+
+/// Whether `bounds` lie inside a `view_w` × `view_h` viewport under `camera`.
+pub(crate) fn bounds_fit_view(
+    bounds: SpriteBounds,
+    camera: Camera,
+    view_w: i32,
+    view_h: i32,
+) -> bool {
+    let scale = f64::from(camera.zoom_percent()) / 100.0;
+    let left = (bounds.min_x - camera.x) * scale;
+    let top = (bounds.min_y - camera.y) * scale;
+    let right = (bounds.max_x - camera.x) * scale;
+    let bottom = (bounds.max_y - camera.y) * scale;
+    const EPS: f64 = 0.01;
+    left >= -EPS
+        && top >= -EPS
+        && right <= f64::from(view_w) + EPS
+        && bottom <= f64::from(view_h) + EPS
+}
+
+/// Keeps `default_camera` when the subject already fits; otherwise pans/zooms
+/// out with nearest-neighbour integer percentages so the whole graphic fits.
+pub(crate) fn fit_camera_to_sprites(
+    sprites: &[Sprite],
+    source: &AppBitmapSource,
+    viewport: (i32, i32),
+    default_camera: Camera,
+) -> Camera {
+    let Some(bounds) = sprite_bounds(sprites, source) else {
+        return default_camera;
+    };
+    let (view_w, view_h) = (viewport.0.max(1), viewport.1.max(1));
+    if bounds_fit_view(bounds, default_camera, view_w, view_h) {
+        return default_camera;
+    }
+    let center_x = (bounds.min_x + bounds.max_x) / 2.0;
+    let center_y = (bounds.min_y + bounds.max_y) / 2.0;
+    // If it fits at 1:1, just centre it in the viewport.
+    if bounds.width() <= f64::from(view_w) && bounds.height() <= f64::from(view_h) {
+        let camera = Camera::at(
+            center_x - f64::from(view_w) / 2.0,
+            center_y - f64::from(view_h) / 2.0,
+            100,
+        );
+        if bounds_fit_view(bounds, camera, view_w, view_h) {
+            return camera;
+        }
+    }
+    // Leave a one-pixel margin on each side when scaling down so nearest
+    // sampling never clips an edge pixel.
+    let available_w = (f64::from(view_w) - 2.0).max(1.0);
+    let available_h = (f64::from(view_h) - 2.0).max(1.0);
+    let zoom = ((available_w / bounds.width().max(1.0))
+        .min(available_h / bounds.height().max(1.0))
+        .min(1.0)
+        * 100.0)
+        .floor()
+        .clamp(1.0, 100.0) as u16;
+    let scale = f64::from(zoom) / 100.0;
+    let camera = Camera::at(
+        center_x - f64::from(view_w) / (2.0 * scale),
+        center_y - f64::from(view_h) / (2.0 * scale),
+        zoom,
+    );
+    if bounds_fit_view(bounds, camera, view_w, view_h) {
+        return camera;
+    }
+    camera
+}
+
+/// A built preview scene with the camera that fits its subject graphic.
+/// `view` and `subject` are read by the preview-fit regression test.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub(crate) struct PreviewFrame {
+    pub scene: Scene,
+    pub camera: Camera,
+    pub view: (i32, i32),
+    /// Bounds of the foreground graphic the preview is fitted around.
+    pub subject: Option<SpriteBounds>,
+}
+
+/// Builds an NPC preview frame and its fit camera.
+pub(crate) fn npc_preview_frame_scene(
+    graphic: i64,
+    direction: Direction,
+    action: NpcAction,
+    frame: u8,
+    source: &AppBitmapSource,
+    ground: Option<BitmapRef>,
+) -> PreviewFrame {
+    let stage = iso_stage::iso_stage(
+        source,
+        ground,
+        NPC_PREVIEW_WIDTH as i32,
+        NPC_PREVIEW_HEIGHT as i32,
+    );
+    let sprites = npc_preview_sprites(
+        graphic,
+        direction,
+        action,
+        frame,
+        stage.anchor,
+        None,
+        source,
+    );
+    let subject = sprite_bounds(&sprites, source);
+    let view = NPC_PREVIEW_VIEW;
+    let camera = fit_camera_to_sprites(&sprites, source, view, npc_camera());
+    PreviewFrame {
+        scene: iso_stage::with_sprites(stage, sprites),
+        camera,
+        view,
+        subject,
+    }
+}
+
+/// Builds the compact item inventory preview frame and its fit camera.
+pub(crate) fn item_inventory_preview_frame(
+    graphic: i64,
+    size: u8,
+    source: &AppBitmapSource,
+) -> PreviewFrame {
+    let view = compact_inventory_display_viewport(size);
+    let subject_sprites: Vec<Sprite> = inventory_icon_sprite(graphic, source).into_iter().collect();
+    let subject = sprite_bounds(&subject_sprites, source);
+    let camera = fit_camera_to_sprites(&subject_sprites, source, view, inventory_camera());
+    PreviewFrame {
+        scene: inventory_scene(graphic, size, source),
+        camera,
+        view,
+        subject,
+    }
+}
+
+/// Builds the item ground-graphic preview frame and its fit camera.
+pub(crate) fn item_ground_preview_frame(
+    graphic: i64,
+    source: &AppBitmapSource,
+    ground: Option<BitmapRef>,
+) -> PreviewFrame {
+    let stage = iso_stage::iso_stage(
+        source,
+        ground,
+        ITEM_GROUND_VIEWPORT.0,
+        ITEM_GROUND_VIEWPORT.1,
+    );
+    let sprites = ground_item_sprites(source, graphic, 1, false, stage.anchor);
+    let subject = sprite_bounds(&sprites, source);
+    let view = display_ground_viewport();
+    let camera = fit_camera_to_sprites(&sprites, source, view, ground_camera());
+    PreviewFrame {
+        scene: iso_stage::with_sprites(stage, sprites),
+        camera,
+        view,
+        subject,
+    }
+}
+
+/// Builds the item equipment preview frame and its fit camera.
+pub(crate) fn item_character_preview_frame(
+    doll: DollGraphic,
+    gender: Gender,
+    direction: Direction,
+    source: &AppBitmapSource,
+    ground: Option<BitmapRef>,
+) -> PreviewFrame {
+    let stage = iso_stage::iso_stage(
+        source,
+        ground,
+        ITEM_CHARACTER_VIEWPORT.0,
+        ITEM_CHARACTER_VIEWPORT.1,
+    );
+    let sprites = character_sprites(
+        Appearance::new(gender),
+        equipment_with(doll),
+        direction,
+        CharacterAction::Stand,
+        0,
+        crate::gfx_preview::character_stage_anchor(stage.anchor),
+    );
+    let subject = sprite_bounds(&sprites, source);
+    let view = display_character_viewport();
+    let camera = fit_camera_to_sprites(&sprites, source, view, character_camera());
+    PreviewFrame {
+        scene: iso_stage::with_sprites(stage, sprites),
+        camera,
+        view,
+        subject,
+    }
+}
+
+/// Builds the spell effect preview frame and its fit camera.
+pub(crate) fn spell_preview_frame_scene(
+    graphic: i64,
+    frame: u32,
+    source: &AppBitmapSource,
+    ground: Option<BitmapRef>,
+) -> PreviewFrame {
+    let stage = iso_stage::iso_stage(
+        source,
+        ground,
+        SPELL_PREVIEW_WIDTH as i32,
+        SPELL_PREVIEW_HEIGHT as i32,
+    );
+    let tile_anchor = stage.anchor;
+    let mut sprites = effect_sprites(
+        graphic,
+        frame,
+        EffectAnchor::Actor(tile_anchor),
+        EffectLayer::Behind,
+        source,
+    );
+    sprites.extend(character_sprites(
+        Appearance::new(Gender::Female),
+        Equipment::none(),
+        Direction::Down,
+        CharacterAction::Stand,
+        0,
+        crate::gfx_preview::character_stage_anchor(tile_anchor),
+    ));
+    for layer in [EffectLayer::Blend, EffectLayer::Front] {
+        sprites.extend(effect_sprites(
+            graphic,
+            frame,
+            EffectAnchor::Actor(tile_anchor),
+            layer,
+            source,
+        ));
+    }
+    let subject = sprite_bounds(&sprites, source);
+    let view = SPELL_VIEW_SIZE;
+    let camera = fit_camera_to_sprites(&sprites, source, view, spell_camera());
+    PreviewFrame {
+        scene: iso_stage::with_sprites(stage, sprites),
+        camera,
+        view,
+        subject,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn add_viewport(
     ui: &mut Ui<Msg>,
@@ -677,26 +975,17 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
     if state.last_key.as_ref() == Some(&scene_key) {
         return;
     }
-    let stage = iso_stage::iso_stage(
-        &preview.source,
-        preview.ground_tile,
-        NPC_PREVIEW_WIDTH as i32,
-        NPC_PREVIEW_HEIGHT as i32,
-    );
-    let anchor = stage.anchor;
-    let sprites = npc_preview_sprites(
+    let rendered = npc_preview_frame_scene(
         state.graphic,
         state.direction,
         state.action,
         frame,
-        anchor,
-        None,
         &preview.source,
+        preview.ground_tile,
     );
-    let scene = iso_stage::with_sprites(stage, sprites);
     ui[preview.viewport]
         .renderer_mut()
-        .set_scene(scene, npc_camera());
+        .set_scene(rendered.scene, rendered.camera);
     if ui[preview.viewport].is_animating() != state.animate {
         ui[preview.viewport].set_animating(state.animate);
     }
@@ -767,7 +1056,7 @@ fn item_preview_positions(size: u8, previews: &[PreviewPane]) -> (i32, i32, i32,
 /// The doll graphic for an item record: the paperdoll library pair from the
 /// item type's `paperdoll` attribute plus the worn graphic field from
 /// `doll_field`.
-fn item_doll(project: &Project, record: &Record) -> Option<DollGraphic> {
+pub(crate) fn item_doll(project: &Project, record: &Record) -> Option<DollGraphic> {
     let kind = project.item_paperdoll(record)?;
     let slot = EquipSlot::from_sheet_kind(kind)?;
     let schema = project.schema("items")?;
@@ -807,20 +1096,25 @@ pub fn inventory_scene(graphic: i64, size: u8, source: &AppBitmapSource) -> Scen
             }
         }
     }
-    if let Some((src, src_rect)) = inventory_icon(graphic)
-        && source.size(src).is_some()
-    {
-        // Whole bitmap, top-left of the first cell, no centering or scaling
-        // (`Gfx_interface.cpp:2481-2483`).
-        scene.sprites.push(Sprite {
-            src,
-            src_rect,
-            dst: INVENTORY_GRID_ORIGIN,
-            flip_x: false,
-            blend: Blend::Keyed,
-        });
+    if let Some(sprite) = inventory_icon_sprite(graphic, source) {
+        scene.sprites.push(sprite);
     }
     scene
+}
+
+/// The item inventory icon sprite, if its bitmap exists.
+fn inventory_icon_sprite(graphic: i64, source: &AppBitmapSource) -> Option<Sprite> {
+    let (src, src_rect) = inventory_icon(graphic)?;
+    source.size(src)?;
+    // Whole bitmap, top-left of the first cell, no centering or scaling
+    // (`Gfx_interface.cpp:2481-2483`).
+    Some(Sprite {
+        src,
+        src_rect,
+        dst: INVENTORY_GRID_ORIGIN,
+        flip_x: false,
+        blend: Blend::Keyed,
+    })
 }
 
 fn equipment_with(doll: DollGraphic) -> Equipment {
@@ -918,10 +1212,10 @@ fn refresh_item(
         }
     }
     if state.last_inventory.as_ref() != Some(&inventory_key) {
-        let scene = inventory_scene(graphic, size, &preview.source);
+        let rendered = item_inventory_preview_frame(graphic, size, &preview.source);
         ui[preview.icon_viewport]
             .renderer_mut()
-            .set_scene(scene, inventory_camera());
+            .set_scene(rendered.scene, rendered.camera);
         state.last_inventory = Some(inventory_key);
     }
     let ground_key = IconSceneKey {
@@ -929,17 +1223,10 @@ fn refresh_item(
         tile: preview.ground_tile,
     };
     if state.last_ground.as_ref() != Some(&ground_key) {
-        let stage = iso_stage::iso_stage(
-            &preview.source,
-            preview.ground_tile,
-            ITEM_GROUND_VIEWPORT.0,
-            ITEM_GROUND_VIEWPORT.1,
-        );
-        let sprites = ground_item_sprites(&preview.source, graphic, 1, false, stage.anchor);
-        let scene = iso_stage::with_sprites(stage, sprites);
+        let rendered = item_ground_preview_frame(graphic, &preview.source, preview.ground_tile);
         ui[preview.ground_viewport]
             .renderer_mut()
-            .set_scene(scene, ground_camera());
+            .set_scene(rendered.scene, rendered.camera);
         state.last_ground = Some(ground_key);
     }
     let char_key = ItemSceneKey {
@@ -950,29 +1237,22 @@ fn refresh_item(
         direction: state.direction,
     };
     if state.last_character.as_ref() != Some(&char_key) {
-        let scene = match equipment {
+        let (scene, camera) = match equipment {
             Some(doll) => {
-                let stage = iso_stage::iso_stage(
+                let rendered = item_character_preview_frame(
+                    doll,
+                    gender,
+                    state.direction,
                     &preview.source,
                     preview.ground_tile,
-                    ITEM_CHARACTER_VIEWPORT.0,
-                    ITEM_CHARACTER_VIEWPORT.1,
                 );
-                let sprites = character_sprites(
-                    Appearance::new(gender),
-                    equipment_with(doll),
-                    state.direction,
-                    CharacterAction::Stand,
-                    0,
-                    crate::gfx_preview::character_stage_anchor(stage.anchor),
-                );
-                iso_stage::with_sprites(stage, sprites)
+                (rendered.scene, rendered.camera)
             }
-            None => Scene::new(),
+            None => (Scene::new(), character_camera()),
         };
         ui[preview.character_viewport]
             .renderer_mut()
-            .set_scene(scene, character_camera());
+            .set_scene(scene, camera);
         state.last_character = Some(char_key);
     }
 }
@@ -1028,43 +1308,11 @@ fn refresh_spell(
         // half-blended and solid layers on top
         // (`eo-verity/client/game-0.3.29k/TMainForm.cpp:1760-1849,1956-1982`;
         // `docs/rendering/effects.md` §3.4-3.6).
-        // The stage tile origin anchors both the body (skin 0, standing) and
-        // the effect at the actor's feet, so the effect plays over the target.
-        let stage = iso_stage::iso_stage(
-            &preview.source,
-            preview.ground_tile,
-            SPELL_PREVIEW_WIDTH as i32,
-            SPELL_PREVIEW_HEIGHT as i32,
-        );
-        let tile_anchor = stage.anchor;
-        let mut sprites = effect_sprites(
-            state.graphic,
-            frame,
-            EffectAnchor::Actor(tile_anchor),
-            EffectLayer::Behind,
-            &preview.source,
-        );
-        sprites.extend(character_sprites(
-            Appearance::new(Gender::Female),
-            Equipment::none(),
-            Direction::Down,
-            CharacterAction::Stand,
-            0,
-            crate::gfx_preview::character_stage_anchor(tile_anchor),
-        ));
-        for layer in [EffectLayer::Blend, EffectLayer::Front] {
-            sprites.extend(effect_sprites(
-                state.graphic,
-                frame,
-                EffectAnchor::Actor(tile_anchor),
-                layer,
-                &preview.source,
-            ));
-        }
-        let scene = iso_stage::with_sprites(stage, sprites);
+        let rendered =
+            spell_preview_frame_scene(state.graphic, frame, &preview.source, preview.ground_tile);
         ui[preview.viewport]
             .renderer_mut()
-            .set_scene(scene, spell_camera());
+            .set_scene(rendered.scene, rendered.camera);
         state.last_key = Some(scene_key);
     }
     if finished && state.playing && !state.looping {

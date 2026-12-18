@@ -24,6 +24,9 @@ pub struct SchemaUpdateDialog {
     pub scroll: Handle<ScrollBox>,
     pub summary: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
+    pub apply_all: Handle<Button<Msg>>,
+    pub check_all: Handle<Button<Msg>>,
+    pub uncheck_all: Handle<Button<Msg>>,
     pub plan: SchemaUpdatePlan,
     pub selected: Vec<bool>,
     pub preset_index: usize,
@@ -91,11 +94,19 @@ pub fn show_schema_update_dialog(
             .bounds(14, 86, width - 28, height - 148)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM),
     );
+    let apply_all = form.add(
+        Button::new("Apply &All")
+            .hint("Apply every pending change in one undoable step.")
+            .enabled(false)
+            .bounds(width - 14 - 78 - 8 - 90, height - 53, 90, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM)
+            .on_click(Msg::Work(WorkMsg::SchemaUpdateApplyAll)),
+    );
     let ok = form.add(
         Button::new("&Apply Selected")
             .default(true)
             .enabled(false)
-            .bounds(width - 14 - 118 - 8 - 78, height - 53, 118, 23)
+            .bounds(width - 14 - 78 - 8 - 90 - 8 - 118, height - 53, 118, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::SchemaUpdateApply)),
     );
@@ -106,6 +117,22 @@ pub fn show_schema_update_dialog(
             .bounds(width - 14 - 78, height - 53, 78, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
+    let check_all = form.add(
+        Button::new("&Check All")
+            .hint("Check every pending change.")
+            .enabled(false)
+            .bounds(14, height - 53, 86, 23)
+            .anchors(Anchors::LEFT | Anchors::BOTTOM)
+            .on_click(Msg::Work(WorkMsg::SchemaUpdateCheckAll)),
+    );
+    let uncheck_all = form.add(
+        Button::new("&Uncheck All")
+            .hint("Uncheck every pending change.")
+            .enabled(false)
+            .bounds(14 + 86 + 8, height - 53, 98, 23)
+            .anchors(Anchors::LEFT | Anchors::BOTTOM)
+            .on_click(Msg::Work(WorkMsg::SchemaUpdateUncheckAll)),
+    );
     form.ui().focus(preset_combo);
     let mut dialog = SchemaUpdateDialog {
         form: form.id(),
@@ -113,6 +140,9 @@ pub fn show_schema_update_dialog(
         scroll,
         summary,
         ok,
+        apply_all,
+        check_all,
+        uncheck_all,
         plan,
         selected,
         preset_index,
@@ -193,6 +223,17 @@ fn refresh_summary(ui: &mut Ui<Msg>, dialog: &SchemaUpdateDialog) {
     };
     ui[dialog.summary].set_caption(text);
     ui[dialog.ok].set_enabled(selected > 0);
+    ui[dialog.apply_all].set_enabled(total > 0);
+    ui[dialog.check_all].set_enabled(total > 0);
+    ui[dialog.uncheck_all].set_enabled(total > 0);
+}
+
+fn set_all_selected(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog, checked: bool) {
+    dialog.selected.fill(checked);
+    for &check in &dialog.checks {
+        ui[check].set_checked(checked);
+    }
+    refresh_summary(ui, dialog);
 }
 
 fn rebuild_for_preset(app: &App, ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog) {
@@ -222,12 +263,16 @@ fn rebuild_for_preset(app: &App, ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDial
     populate(ui, dialog);
 }
 
-fn apply_selected(app: &mut App, ui: &mut Ui<Msg>) {
+fn apply_selected(app: &mut App, ui: &mut Ui<Msg>, all: bool) {
     let Some(dialog) = app.schema_update_dialog.as_ref() else {
         return;
     };
     let plan = dialog.plan.clone();
-    let selected = dialog.selected.clone();
+    let selected = if all {
+        vec![true; plan.items.len()]
+    } else {
+        dialog.selected.clone()
+    };
     let Some(open) = app.open.as_ref() else {
         return;
     };
@@ -333,7 +378,22 @@ impl App {
                 }
                 refresh_summary(ui, dialog);
             }
-            WorkMsg::SchemaUpdateApply => apply_selected(self, ui),
+            WorkMsg::SchemaUpdateCheckAll => {
+                let Some(mut dialog) = self.schema_update_dialog.take() else {
+                    return;
+                };
+                set_all_selected(ui, &mut dialog, true);
+                self.schema_update_dialog = Some(dialog);
+            }
+            WorkMsg::SchemaUpdateUncheckAll => {
+                let Some(mut dialog) = self.schema_update_dialog.take() else {
+                    return;
+                };
+                set_all_selected(ui, &mut dialog, false);
+                self.schema_update_dialog = Some(dialog);
+            }
+            WorkMsg::SchemaUpdateApply => apply_selected(self, ui, false),
+            WorkMsg::SchemaUpdateApplyAll => apply_selected(self, ui, true),
             WorkMsg::SchemaUpdateResult(result) => {
                 let _ = result;
                 if let Some(dialog) = self.schema_update_dialog.take() {

@@ -3967,16 +3967,12 @@ struct Entry {
 }
 
 /// A per-document undo/redo history.
-/// Which quest metadata field a `SetQuestMeta` command changes (0 title, 1 notes),
-/// so typing in the two header fields does not coalesce into one undo step.
+/// Which quest metadata field a `SetQuestMeta` command changes (0 title).
+/// Kept as a field tag so future metadata fields join the coalescing rule.
 fn meta_changed_field(old: &Option<QuestMeta>, new: &Option<QuestMeta>) -> Option<u8> {
     let old = old.clone().unwrap_or_default();
     let new = new.clone().unwrap_or_default();
-    match (old.title != new.title, old.notes != new.notes) {
-        (true, false) => Some(0),
-        (false, true) => Some(1),
-        _ => None,
-    }
+    (old.title != new.title).then_some(0)
 }
 
 #[derive(Debug, Clone, Default)]

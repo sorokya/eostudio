@@ -711,7 +711,6 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
                 alpha.clone(),
                 Some(QuestMeta {
                     title: "Alpha Title".to_owned(),
-                    notes: "Original notes".to_owned(),
                 }),
             );
             let npc_key = first_key(project, "npcs");
@@ -753,38 +752,34 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
 
     let alpha_doc = open_quest(&mut h, &alpha);
     {
-        let (label, heading, title, notes, translate) = {
+        let (label, heading, title, translate) = {
             let quest = quest_doc_state(&h, &alpha_doc);
             assert_eq!(quest.current, alpha_source);
             (
                 quest.dialect_label,
                 quest.title_label,
                 quest.title_edit,
-                quest.notes_edit,
                 quest.translate_button,
             )
         };
         assert_eq!(h.ui()[label].caption(), "Original quest format (.oqf)");
         assert_eq!(h.ui()[heading].caption(), "Alpha Title");
         assert_eq!(h.ui()[title].text(), "Alpha Title");
-        assert_eq!(h.ui()[notes].text(), "Original notes");
         assert_eq!(h.ui()[translate].caption(), "Translate to EO+\u{2026}");
     }
 
     // Header metadata edits coalesce into one project undo step and save canonically.
-    let (title_edit, notes_edit) = {
+    let title_edit = {
         let quest = quest_doc_state(&h, &alpha_doc);
-        (quest.title_edit, quest.notes_edit)
+        quest.title_edit
     };
     type_into(&mut h, title_edit, "Alpha Edited");
-    type_into(&mut h, notes_edit, "Saved notes");
     {
         let open = h.app().open.as_ref().expect("open project");
         let meta = open.project.quest_meta.get(&alpha).expect("meta");
         assert_eq!(meta.title, "Alpha Edited");
-        assert_eq!(meta.notes, "Saved notes");
     }
-    // Undo the notes edit and then the title edit from the tree's project stack.
+    // Undo the title edit from the tree's project stack.
     let tree = h.app().project_tree;
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
@@ -792,18 +787,8 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
     {
         let open = h.app().open.as_ref().expect("open project");
         let meta = open.project.quest_meta.get(&alpha).expect("meta");
-        assert_eq!(meta.title, "Alpha Edited", "title edit still applied");
-        assert_eq!(meta.notes, "Original notes", "notes edit undone");
-    }
-    h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    {
-        let open = h.app().open.as_ref().expect("open project");
-        let meta = open.project.quest_meta.get(&alpha).expect("meta");
         assert_eq!(meta.title, "Alpha Title", "title edit undone as one step");
     }
-    h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
     h.send(Msg::Menu(MenuMsg::Redo));
     let _ = h.render();
     assert_eq!(
@@ -816,7 +801,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
     let meta_text = fs::read_to_string(&meta_path).expect("saved quest metadata");
     assert_eq!(
         meta_text,
-        "key = \"m8_d_alpha\"\ndialect = \"original\"\ntitle = \"Alpha Edited\"\nnotes = \"Saved notes\"\n"
+        "key = \"m8_d_alpha\"\ndialect = \"original\"\ntitle = \"Alpha Edited\"\n"
     );
 
     // Duplicate copies source and metadata under a unique key; undo removes it.
@@ -834,7 +819,6 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
         );
         let meta = open.project.quest_meta.get(&dup).expect("duplicate meta");
         assert_eq!(meta.title, "Alpha Edited copy");
-        assert_eq!(meta.notes, "Saved notes");
     }
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
@@ -1432,7 +1416,7 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
 }
 
 #[test]
-fn polish1_quest_tree_shows_metadata_title_and_notes_tooltip() {
+fn polish1_quest_tree_shows_metadata_title_tooltip() {
     let Some((mut h, _temp, _hooks, _project, (titled, plain))) = load_fixture(
         "polish1-quest-tree",
         |project| {
@@ -1443,15 +1427,12 @@ fn polish1_quest_tree_shows_metadata_title_and_notes_tooltip() {
                 titled.clone(),
                 Some(QuestMeta {
                     title: "Harbor Mystery".to_owned(),
-                    notes: "Talk to the captain first.".to_owned(),
                 }),
             );
             (titled, plain)
         },
     ) else {
-        eprintln!(
-            "skipping polish1_quest_tree_shows_metadata_title_and_notes_tooltip: test data is missing"
-        );
+        eprintln!("skipping polish1_quest_tree_shows_metadata_title_tooltip: test data is missing");
         return;
     };
 
@@ -1472,13 +1453,8 @@ fn polish1_quest_tree_shows_metadata_title_and_notes_tooltip() {
         .app()
         .tree
         .tooltip_for_node(titled_node)
-        .expect("quest metadata notes tooltip");
+        .expect("quest metadata title tooltip");
     assert_eq!(tip.lines()[0], "Harbor Mystery");
-    assert!(
-        tip.lines()
-            .iter()
-            .any(|line| line == "Talk to the captain first.")
-    );
     assert!(
         tip.lines()
             .iter()
@@ -1490,7 +1466,7 @@ fn polish1_quest_tree_shows_metadata_title_and_notes_tooltip() {
         .app()
         .tree
         .tooltip_for_node(plain_node)
-        .expect("a quest without notes still has identity tooltip");
+        .expect("a quest without a metadata title still has identity tooltip");
     assert_eq!(plain_tip.lines()[0], "Source Title");
 }
 
@@ -1505,7 +1481,6 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
                 titled.clone(),
                 Some(QuestMeta {
                     title: "Meta Title".to_owned(),
-                    notes: String::new(),
                 }),
             );
             (named, titled)
@@ -1725,14 +1700,9 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         return;
     };
     let doc = open_quest(&mut h, &key);
-    let (title_edit, notes_edit, title_label, dialect_label) = {
+    let (title_edit, title_label, dialect_label) = {
         let quest = quest_doc_state(&h, &doc);
-        (
-            quest.title_edit,
-            quest.notes_edit,
-            quest.title_label,
-            quest.dialect_label,
-        )
+        (quest.title_edit, quest.title_label, quest.dialect_label)
     };
     assert_eq!(
         h.ui()[title_edit].text(),
@@ -1744,16 +1714,11 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         h.ui()[dialect_label].caption(),
         "Original quest format (.oqf)"
     );
-    assert_eq!(h.ui()[notes_edit].text(), "");
     assert!(
         h.ui()[title_edit]
             .hint_text()
             .contains("questname in the source"),
         "the Title tooltip explains that it overrides the source name"
-    );
-    assert!(
-        h.ui()[notes_edit].hint_text().contains("never exported"),
-        "the Notes tooltip explains that notes stay project metadata"
     );
 
     // Editing the title overrides it; clearing the box falls back to the source.

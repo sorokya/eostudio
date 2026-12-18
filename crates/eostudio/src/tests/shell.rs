@@ -517,9 +517,10 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
 
-    // The Problems count equals validate() after load: 42 errors (including a quest
-    // unknown-state), 27 help warnings + 20 quest raw-number warnings + 12 grouped
-    // entity-requires warnings (chest items without a Chest spec) and 4 info.
+    // The Problems count equals validate() after load: 22 errors (including a quest
+    // unknown-state; quest NPC behaviour ids no longer need to match a quest record),
+    // 27 help warnings + 20 quest raw-number warnings + 12 grouped entity-requires
+    // warnings (chest items without a Chest spec) and 4 info.
     // (KilledNpcs now converts its NPC record ids, so 14 fewer raw numbers remain.)
     let (expected, validate_us, full_validate_us, names_by_key) = {
         let open = h.app().open.as_ref().expect("project open");
@@ -573,7 +574,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     assert_eq!(columns, ["Severity", "Category", "Location", "Message"]);
     let counts_with =
         |severity: Severity| expected.iter().filter(|p| p.severity == severity).count();
-    assert_eq!(counts_with(Severity::Error), 42);
+    assert_eq!(counts_with(Severity::Error), 22);
     assert_eq!(counts_with(Severity::Warning), 59);
     assert_eq!(counts_with(Severity::Info), 4);
     eprintln!(
@@ -589,7 +590,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         let state = &h.app().problem_state;
         (state.error_button, state.warning_button, state.info_button)
     };
-    assert_eq!(h.ui()[error_button].caption(), "Errors (42)");
+    assert_eq!(h.ui()[error_button].caption(), "Errors (22)");
     assert_eq!(h.ui()[warning_button].caption(), "Warnings (59)");
     assert_eq!(h.ui()[info_button].caption(), "Info (4)");
     assert!(h.ui()[error_button].is_checked());
