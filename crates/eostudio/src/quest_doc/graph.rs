@@ -22,9 +22,14 @@ use eostudio_quest::{
 pub const NODE_WIDTH: f32 = 184.0;
 /// Boxes grow wider when a state name needs it, up to this width.
 const MAX_NODE_WIDTH: f32 = 300.0;
-/// Tall enough that the state name and two description lines are readable
-/// without clipping.
-pub const NODE_HEIGHT: f32 = 92.0;
+/// Height of a node with a title and two description lines (the maximum
+/// content height). Title-only nodes use a compact height instead.
+pub const NODE_HEIGHT: f32 = 54.0;
+/// Compact height of a node that has only a title and no description.
+const NODE_TITLE_HEIGHT: f32 = 30.0;
+/// Height of a node with a title and one description line (or an unreachable
+/// marker).
+const NODE_ONE_LINE_HEIGHT: f32 = 38.0;
 /// Minimum horizontal gap between two layer columns. Wider labels grow the gap
 /// further so their wrapped lines fit instead of being cut mid-word.
 const MIN_GAP_X: f32 = 160.0;
@@ -48,6 +53,22 @@ const MAX_COLUMNS_PER_BAND: usize = 7;
 /// Padding on each side of an edge label's text.
 const LABEL_PAD_X: f32 = 4.0;
 const LABEL_LINE_HEIGHT: i32 = 13;
+/// Horizontal spacing between independent routing channels inside a column
+/// gap or outer margin.
+const CHANNEL_SPACING: f32 = 7.0;
+const CHANNEL_EDGE_PAD: f32 = 12.0;
+/// Distance from the bottom node row of a band to its first routing lane,
+/// the vertical spacing between lanes (one per special edge) and the room
+/// left below the last lane before the next band.
+const LANE_FIRST_OFFSET: f32 = 24.0;
+const LANE_SPACING: f32 = 30.0;
+const LANE_BOTTOM_PAD: f32 = 16.0;
+/// Minimum clearance kept between the canvas edge and the top-left corner
+/// when the graph opens larger than the view.
+const VIEW_MARGIN: f32 = 12.0;
+/// Short final orthogonal run into the target box for a forward edge whose
+/// endpoints have different heights.
+const FORWARD_JOG_GAP: f32 = 14.0;
 /// Maximum measured width of one wrapped label line. Longer labels wrap to
 /// two lines; only a genuinely huge label ellipsizes its last line.
 const LABEL_MAX_LINE_WIDTH: f32 = 210.0;
@@ -88,15 +109,31 @@ struct LabelSpace {
     max_x: f32,
     center_x: f32,
     y: f32,
-    /// Fixed screen wrap width (back/self edges); `None` uses the gap width.
+    /// Fixed screen wrap width (routed lane edges); `None` uses the available
+    /// segment width.
     max_wrap_px: Option<f32>,
-    /// For forward edges, the two node boxes bounding the column gap.
-    gap_nodes: Option<(usize, usize)>,
 }
 
 struct EdgePolyline {
     points: Vec<(f32, f32)>,
     label: Option<LabelSpace>,
+}
+
+/// Precomputed channel and lane geometry for one edge. Special edges (back
+/// edges, self/same-column edges and cross-band wraps) leave their source
+/// through a right-side vertical channel, travel along a dedicated horizontal
+/// lane below the source band, and enter their target through a left-side
+/// channel. Forward edges inside one band use a direct horizontal line with a
+/// short orthogonal jog in the target column gap.
+#[derive(Debug, Clone, Copy, Default)]
+struct EdgeRouteInfo {
+    special: bool,
+    exit_x: f32,
+    entry_x: f32,
+    lane_y: f32,
+    jog_x: f32,
+    label_min_x: f32,
+    label_max_x: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,13 +165,17 @@ pub struct QuestGraph {
     layer_unreachable: Vec<bool>,
     /// Layer column index for each node.
     node_layers: Vec<usize>,
-    /// Horizontal gap between layer columns `i` and `i + 1` inside a band.
-    layer_gaps: Vec<f32>,
     /// Number of columns placed in each horizontal band.
     per_band: usize,
-    /// Top y and height of each horizontal band.
+    /// Left x of each relative column inside every band (bands are aligned).
+    col_xs: Vec<f32>,
+    /// Top y and node-row height of each horizontal band.
     band_tops: Vec<f32>,
     band_heights: Vec<f32>,
+    /// World-space (exit y, entry y) ports for each edge.
+    edge_ports: Vec<(f32, f32)>,
+    /// Routing geometry for each edge.
+    edge_routes: Vec<EdgeRouteInfo>,
 }
 
 impl QuestGraph {
@@ -247,6 +288,26 @@ impl QuestGraph {
             .map(|node| measure(&node.state) as f32 + 18.0)
             .fold(NODE_WIDTH, f32::max)
             .clamp(NODE_WIDTH, MAX_NODE_WIDTH);
+        // Size each box to its content. Description lines are measured at the
+        // smallest legible zoom so the text also fits when the graph opens
+        // scaled to fit.
+        let min_zoom_width = (node_width * LEGIBLE_ZOOM - 8.0).max(8.0) as i32;
+        for node in &mut nodes {
+            let lines = if node.unreachable {
+                if node.desc.is_empty() { 1 } else { 2 }
+            } else if node.desc.is_empty() {
+                0
+            } else {
+                wrap_measured(&node.desc, min_zoom_width, 2, measure)
+                    .len()
+                    .clamp(1, 2)
+            };
+            node.height = match lines {
+                0 => NODE_TITLE_HEIGHT,
+                1 => NODE_ONE_LINE_HEIGHT,
+                _ => NODE_HEIGHT,
+            };
+        }
         let mut graph = Self {
             nodes,
             edges,
@@ -257,10 +318,12 @@ impl QuestGraph {
             layers: layer_rows,
             layer_unreachable,
             node_layers,
-            layer_gaps: Vec::new(),
             per_band: MAX_COLUMNS_PER_BAND,
+            col_xs: Vec::new(),
             band_tops: Vec::new(),
             band_heights: Vec::new(),
+            edge_ports: Vec::new(),
+            edge_routes: Vec::new(),
         };
         graph.apply_layout();
         graph
@@ -289,103 +352,331 @@ impl QuestGraph {
         let per_band = per_band.clamp(1, MAX_COLUMNS_PER_BAND).min(columns.max(1));
         let node_width = self.node_width;
         self.per_band = per_band;
+        let band_count = columns.div_ceil(per_band);
+        let max_cols = per_band.min(columns);
+        let gap_count = max_cols.saturating_sub(1);
 
-        // Gap for boundary i (between columns i and i+1), sized to the widest
-        // wrapped label of any edge crossing that boundary inside a band.
-        let mut layer_gaps = vec![MIN_GAP_X; columns.saturating_sub(1)];
-        for edge in &self.edges {
-            let from_layer = self.node_layers[edge.from];
-            let to_layer = self.node_layers[edge.to];
-            if to_layer == from_layer + 1 && from_layer < layer_gaps.len() {
-                // Cross-band edges route through the margin channels, not a
-                // column gap, so only same-band forward edges size the gap.
-                if from_layer / per_band == to_layer / per_band {
-                    let needed = edge.label_width as f32 + LABEL_PAD_X * 2.0 + 4.0;
-                    layer_gaps[from_layer] = layer_gaps[from_layer].max(needed);
+        // Classify edges and find the widest forward label crossing each
+        // relative column gap.
+        let mut is_special = vec![false; self.edges.len()];
+        let mut edge_from_layer = vec![0usize; self.edges.len()];
+        let mut edge_to_layer = vec![0usize; self.edges.len()];
+        let mut forward_label_req = vec![0.0_f32; gap_count];
+        let mut band_lane_counts = vec![0usize; band_count];
+        for (index, edge) in self.edges.iter().enumerate() {
+            let from_layer = self.node_layers.get(edge.from).copied().unwrap_or(0);
+            let to_layer = self.node_layers.get(edge.to).copied().unwrap_or(0);
+            let special = edge.from == edge.to
+                || !(to_layer == from_layer + 1 && from_layer / per_band == to_layer / per_band);
+            is_special[index] = special;
+            edge_from_layer[index] = from_layer;
+            edge_to_layer[index] = to_layer;
+            if special {
+                let band = from_layer / per_band;
+                band_lane_counts[band] += 1;
+            } else {
+                let from_rel = from_layer % per_band;
+                if from_rel < gap_count {
+                    let req = edge.label_width as f32 + LABEL_PAD_X * 2.0 + 8.0;
+                    forward_label_req[from_rel] = forward_label_req[from_rel].max(req);
                 }
             }
         }
-        for (index, gap) in layer_gaps.iter_mut().enumerate() {
-            // The extra gap before an unreachable column keeps that group clear.
-            let unreachable = self
-                .layer_unreachable
-                .get(index + 1)
-                .copied()
-                .unwrap_or(false)
-                && !self.layer_unreachable.get(index).copied().unwrap_or(false);
-            if unreachable {
-                *gap += UNREACHABLE_GAP_X;
-            }
-        }
-        self.layer_gaps = layer_gaps;
 
-        let column_heights: Vec<f32> = self
-            .layers
-            .iter()
+        // Band heights and tops depend only on node heights and the number of
+        // routing lanes below each band.
+        let column_heights: Vec<f32> = (0..columns)
             .map(|layer| {
-                let count = layer.len().max(1) as f32;
-                (count * NODE_HEIGHT + layer.len().saturating_sub(1) as f32 * GAP_Y)
-                    .max(NODE_HEIGHT)
+                let count = self.layers[layer].len();
+                if count == 0 {
+                    NODE_TITLE_HEIGHT
+                } else {
+                    self.layers[layer]
+                        .iter()
+                        .map(|&index| self.nodes[index].height)
+                        .sum::<f32>()
+                        + count.saturating_sub(1) as f32 * GAP_Y
+                }
             })
             .collect();
-
-        let band_count = columns.div_ceil(per_band);
-        let mut band_tops = Vec::with_capacity(band_count);
-        let mut band_heights = Vec::with_capacity(band_count);
-        let mut band_widths = Vec::with_capacity(band_count);
-        let mut cursor_y = MARGIN;
-        for band in 0..band_count {
+        let mut band_heights = vec![NODE_TITLE_HEIGHT; band_count];
+        for (band, height) in band_heights.iter_mut().enumerate() {
             let first = band * per_band;
             let last = (first + per_band).min(columns);
-            let height = column_heights[first..last]
+            *height = column_heights[first..last]
                 .iter()
                 .copied()
-                .fold(0.0_f32, f32::max);
-            let mut width = 0.0_f32;
-            for layer in first..last {
-                let mut x = 0.0_f32;
-                for column in first..layer {
-                    x += node_width + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
-                }
-                width = width.max(x + node_width);
-            }
-            band_tops.push(cursor_y);
-            band_heights.push(height);
-            band_widths.push(width);
-            cursor_y += height;
-            if band + 1 < band_count {
-                cursor_y += BAND_GAP_Y;
-            }
+                .fold(NODE_TITLE_HEIGHT, f32::max);
         }
-        let total_height = cursor_y + MARGIN;
-        let total_width = band_widths.iter().copied().fold(0.0_f32, f32::max) + MARGIN * 2.0;
-
+        let mut band_tops = vec![MARGIN; band_count];
+        let mut cursor_y = MARGIN;
+        let label_half = (LABEL_LINE_HEIGHT as f32 * 2.0 + 2.0) / 2.0;
         for band in 0..band_count {
-            let first = band * per_band;
-            let last = (first + per_band).min(columns);
-            let max_height = band_heights[band];
-            for layer in first..last {
-                let mut cursor_x = MARGIN;
-                for column in first..layer {
-                    cursor_x +=
-                        node_width + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
-                }
-                let height = column_heights[layer];
-                let mut y = band_tops[band] + (max_height - height) / 2.0;
-                for &index in &self.layers[layer] {
-                    let node = &mut self.nodes[index];
-                    node.x = cursor_x;
-                    node.y = y;
-                    node.width = node_width;
-                    node.height = NODE_HEIGHT;
-                    y += NODE_HEIGHT + GAP_Y;
+            band_tops[band] = cursor_y;
+            cursor_y += band_heights[band];
+            if band + 1 < band_count {
+                let lanes = band_lane_counts[band];
+                let gap = if lanes > 0 {
+                    LANE_FIRST_OFFSET
+                        + lanes.saturating_sub(1) as f32 * LANE_SPACING
+                        + label_half
+                        + LANE_BOTTOM_PAD
+                } else {
+                    BAND_GAP_Y
+                };
+                cursor_y += gap;
+            }
+        }
+        let last_band = band_count - 1;
+        let last_lanes = band_lane_counts[last_band];
+        let last_lane_extent = if last_lanes > 0 {
+            LANE_FIRST_OFFSET + last_lanes.saturating_sub(1) as f32 * LANE_SPACING + label_half
+        } else {
+            0.0
+        };
+        let total_height =
+            band_tops[last_band] + band_heights[last_band] + last_lane_extent + MARGIN;
+
+        // Place node rows top-aligned inside their band.
+        for layer in 0..columns {
+            let band = layer / per_band;
+            let mut y = band_tops[band];
+            for &index in &self.layers[layer] {
+                let node = &mut self.nodes[index];
+                node.y = y;
+                node.width = node_width;
+                let height = node.height;
+                y += height + GAP_Y;
+            }
+        }
+
+        // Give every edge its own port on the source and target box sides.
+        let mut out_counts = vec![0usize; self.nodes.len()];
+        let mut in_counts = vec![0usize; self.nodes.len()];
+        for edge in &self.edges {
+            out_counts[edge.from] += 1;
+            in_counts[edge.to] += 1;
+        }
+        let mut out_seen = vec![0usize; self.nodes.len()];
+        let mut in_seen = vec![0usize; self.nodes.len()];
+        let mut edge_ports = vec![(0.0_f32, 0.0_f32); self.edges.len()];
+        for (index, edge) in self.edges.iter().enumerate() {
+            let out_index = out_seen[edge.from];
+            out_seen[edge.from] += 1;
+            let in_index = in_seen[edge.to];
+            in_seen[edge.to] += 1;
+            let y1 = port_y(&self.nodes[edge.from], out_index, out_counts[edge.from]);
+            let y2 = port_y(&self.nodes[edge.to], in_index, in_counts[edge.to]);
+            edge_ports[index] = (y1, y2);
+        }
+
+        // One horizontal lane per special edge, stacked below its source band.
+        let mut band_lane_slots = vec![0usize; band_count];
+        let mut edge_lane_y = vec![0.0_f32; self.edges.len()];
+        for index in 0..self.edges.len() {
+            if !is_special[index] {
+                continue;
+            }
+            let band = edge_from_layer[index] / per_band;
+            let slot = band_lane_slots[band];
+            band_lane_slots[band] += 1;
+            edge_lane_y[index] = band_tops[band]
+                + band_heights[band]
+                + LANE_FIRST_OFFSET
+                + slot as f32 * LANE_SPACING;
+        }
+
+        // Vertical channels within a gap or outer margin can reuse an x slot
+        // when their y intervals do not overlap (for example channels in
+        // different bands). Channels with overlapping ranges get their own
+        // slot, so every edge still has its own visible path.
+        let mut exit_inputs: Vec<(usize, f32, f32)> = Vec::new();
+        let mut exit_edges: Vec<usize> = Vec::new();
+        let mut entry_inputs: Vec<(usize, f32, f32)> = Vec::new();
+        let mut entry_edges: Vec<usize> = Vec::new();
+        for index in 0..self.edges.len() {
+            if !is_special[index] {
+                continue;
+            }
+            let from_rel = edge_from_layer[index] % per_band;
+            let to_rel = edge_to_layer[index] % per_band;
+            let lane_y = edge_lane_y[index];
+            let (y1, y2) = edge_ports[index];
+            let exit_container = if from_rel < gap_count {
+                from_rel
+            } else {
+                gap_count
+            };
+            exit_inputs.push((exit_container, y1.min(lane_y), y1.max(lane_y)));
+            exit_edges.push(index);
+            let entry_container = if to_rel > 0 && to_rel - 1 < gap_count {
+                to_rel - 1
+            } else {
+                gap_count
+            };
+            entry_inputs.push((entry_container, y2.min(lane_y), y2.max(lane_y)));
+            entry_edges.push(index);
+        }
+        let (exit_slots_raw, exit_counts) = assign_slots(gap_count + 1, &exit_inputs);
+        let (entry_slots_raw, entry_counts) = assign_slots(gap_count + 1, &entry_inputs);
+        let mut edge_exit_slots = vec![0usize; self.edges.len()];
+        let mut edge_entry_slots = vec![0usize; self.edges.len()];
+        for (&edge, &slot) in exit_edges.iter().zip(exit_slots_raw.iter()) {
+            edge_exit_slots[edge] = slot;
+        }
+        for (&edge, &slot) in entry_edges.iter().zip(entry_slots_raw.iter()) {
+            edge_entry_slots[edge] = slot;
+        }
+
+        let mut forward_inputs: Vec<(usize, f32, f32)> = Vec::new();
+        let mut forward_edges: Vec<usize> = Vec::new();
+        for index in 0..self.edges.len() {
+            if is_special[index] {
+                continue;
+            }
+            let (y1, y2) = edge_ports[index];
+            if (y1 - y2).abs() > 0.01 {
+                let from_rel = edge_from_layer[index] % per_band;
+                if from_rel < gap_count {
+                    forward_inputs.push((from_rel, y1.min(y2), y1.max(y2)));
+                    forward_edges.push(index);
                 }
             }
         }
-        self.width = total_width;
-        self.height = total_height;
+        let (forward_slots_raw, forward_counts) = assign_slots(gap_count, &forward_inputs);
+        let mut edge_forward_slots = vec![0usize; self.edges.len()];
+        for (&edge, &slot) in forward_edges.iter().zip(forward_slots_raw.iter()) {
+            edge_forward_slots[edge] = slot;
+        }
+
+        let gap_reserve = |count: usize| {
+            if count == 0 {
+                0.0
+            } else {
+                CHANNEL_EDGE_PAD + count as f32 * CHANNEL_SPACING
+            }
+        };
+        let mut gaps = vec![MIN_GAP_X; gap_count];
+        for r in 0..gap_count {
+            let left_reserve = gap_reserve(exit_counts.get(r).copied().unwrap_or(0));
+            let right_reserve = gap_reserve(entry_counts.get(r).copied().unwrap_or(0))
+                + if forward_counts.get(r).copied().unwrap_or(0) > 0 {
+                    FORWARD_JOG_GAP + (forward_counts[r].saturating_sub(1)) as f32 * CHANNEL_SPACING
+                } else {
+                    0.0
+                };
+            gaps[r] = MIN_GAP_X.max(left_reserve + forward_label_req[r] + right_reserve);
+        }
+        // The extra gap before an unreachable column keeps that group clear.
+        for (r, gap) in gaps.iter_mut().enumerate() {
+            for band in 0..band_count {
+                let boundary = band * per_band + r;
+                if boundary + 1 >= columns {
+                    continue;
+                }
+                let next_unreachable = self
+                    .layer_unreachable
+                    .get(boundary + 1)
+                    .copied()
+                    .unwrap_or(false);
+                let here_unreachable = self
+                    .layer_unreachable
+                    .get(boundary)
+                    .copied()
+                    .unwrap_or(false);
+                if next_unreachable && !here_unreachable {
+                    *gap += UNREACHABLE_GAP_X;
+                }
+            }
+        }
+
+        let right_outer_count = exit_counts.get(gap_count).copied().unwrap_or(0);
+        let left_outer_count = entry_counts.get(gap_count).copied().unwrap_or(0);
+        let left_extra = gap_reserve(left_outer_count);
+        let right_extra = gap_reserve(right_outer_count);
+        let mut col_xs = Vec::with_capacity(max_cols);
+        let mut x = MARGIN + left_extra;
+        for r in 0..max_cols {
+            if r > 0 {
+                x += node_width + gaps[r - 1];
+            }
+            col_xs.push(x);
+        }
+        let rightmost = col_xs.last().copied().unwrap_or(MARGIN) + node_width;
+        let total_width = rightmost + right_extra + MARGIN;
+
+        for layer in 0..columns {
+            let rel = layer % per_band;
+            let x = col_xs[rel];
+            for &index in &self.layers[layer] {
+                self.nodes[index].x = x;
+            }
+        }
+
+        let mut edge_routes = Vec::with_capacity(self.edges.len());
+        for index in 0..self.edges.len() {
+            let from_layer = edge_from_layer[index];
+            let to_layer = edge_to_layer[index];
+            let from_rel = from_layer % per_band;
+            let to_rel = to_layer % per_band;
+            if is_special[index] {
+                let exit_x = if from_rel < gap_count {
+                    col_xs[from_rel]
+                        + node_width
+                        + CHANNEL_EDGE_PAD
+                        + edge_exit_slots[index] as f32 * CHANNEL_SPACING
+                } else {
+                    rightmost + CHANNEL_EDGE_PAD + edge_exit_slots[index] as f32 * CHANNEL_SPACING
+                };
+                let entry_x = if to_rel > 0 && to_rel - 1 < gap_count {
+                    col_xs[to_rel]
+                        - CHANNEL_EDGE_PAD
+                        - edge_entry_slots[index] as f32 * CHANNEL_SPACING
+                } else {
+                    col_xs[0] - CHANNEL_EDGE_PAD - edge_entry_slots[index] as f32 * CHANNEL_SPACING
+                };
+                edge_routes.push(EdgeRouteInfo {
+                    special: true,
+                    exit_x,
+                    entry_x,
+                    lane_y: edge_lane_y[index],
+                    jog_x: 0.0,
+                    label_min_x: exit_x.min(entry_x),
+                    label_max_x: exit_x.max(entry_x),
+                });
+            } else {
+                let r = from_rel;
+                let left_reserve = gap_reserve(exit_counts.get(r).copied().unwrap_or(0));
+                let entry_reserve = gap_reserve(entry_counts.get(r).copied().unwrap_or(0));
+                let jog_x = col_xs[r + 1]
+                    - entry_reserve
+                    - FORWARD_JOG_GAP
+                    - edge_forward_slots[index] as f32 * CHANNEL_SPACING;
+                let (y1, y2) = edge_ports[index];
+                let label_min_x = col_xs[r] + node_width + left_reserve;
+                let label_max_x = if (y1 - y2).abs() <= 0.01 {
+                    col_xs[r + 1] - entry_reserve
+                } else {
+                    jog_x
+                };
+                edge_routes.push(EdgeRouteInfo {
+                    special: false,
+                    exit_x: 0.0,
+                    entry_x: 0.0,
+                    lane_y: 0.0,
+                    jog_x,
+                    label_min_x,
+                    label_max_x,
+                });
+            }
+        }
+        self.col_xs = col_xs;
         self.band_tops = band_tops;
         self.band_heights = band_heights;
+        self.edge_ports = edge_ports;
+        self.edge_routes = edge_routes;
+        self.width = total_width;
+        self.height = total_height;
     }
 
     /// Reflows the graph for an available canvas. It picks the band width
@@ -405,180 +696,98 @@ impl QuestGraph {
         let columns = self.layers.len().max(1);
         let max_band = columns.clamp(1, MAX_COLUMNS_PER_BAND);
         let mut best_whole: Option<usize> = None;
-        let mut best_fallback: Option<usize> = None;
+        let mut layouts: Vec<(usize, f32, f32)> = Vec::with_capacity(max_band);
         for per_band in 1..=max_band {
             self.apply_layout_with_band(per_band);
-            let fit_zoom = (avail_w / self.width.max(1.0))
-                .min(avail_h / self.height.max(1.0))
+            let width = self.width;
+            let height = self.height;
+            layouts.push((per_band, width, height));
+            let fit_zoom = (avail_w / width.max(1.0))
+                .min(avail_h / height.max(1.0))
                 .min(1.0);
             if fit_zoom >= LEGIBLE_ZOOM {
                 // Prefer the widest band that still fits legibly (fewer wrapped
                 // bands keeps the left-to-right flow intact).
                 best_whole = Some(per_band);
             }
-            if self.width <= avail_w + 0.5 {
-                best_fallback = Some(per_band);
-            }
         }
-        let chosen = best_whole.or(best_fallback).unwrap_or(1);
+        let chosen = if let Some(whole) = best_whole {
+            whole
+        } else {
+            // The whole graph cannot be shown legibly: pick the layout that
+            // needs the fewest screens in its largest dimension so a large
+            // graph starts at full legible size without becoming a tall ribbon.
+            layouts
+                .iter()
+                .min_by(|(_, aw, ah), (_, bw, bh)| {
+                    let a = (aw / avail_w).max(ah / avail_h);
+                    let b = (bw / avail_w).max(bh / avail_h);
+                    a.total_cmp(&b)
+                        .then_with(|| aw.total_cmp(bw))
+                        .then_with(|| ah.total_cmp(bh))
+                })
+                .map(|(per_band, _, _)| *per_band)
+                .unwrap_or(1)
+        };
         self.apply_layout_with_band(chosen);
     }
 
-    fn edge_parallel_offset(&self, edge_index: usize) -> f32 {
-        let pair = {
-            let edge = &self.edges[edge_index];
-            (edge.from, edge.to)
-        };
-        let total = self
-            .edges
-            .iter()
-            .filter(|edge| (edge.from, edge.to) == pair)
-            .count();
-        if total <= 1 {
-            return 0.0;
-        }
-        let seen = self.edges[..edge_index]
-            .iter()
-            .filter(|edge| (edge.from, edge.to) == pair)
-            .count();
-        (seen as f32 - (total - 1) as f32 / 2.0) * 9.0
-    }
-
-    fn outer_channels(&self) -> (f32, f32, f32) {
-        let right = self.width - MARGIN / 2.0;
-        let left = MARGIN / 2.0;
-        let bottom = self.height - MARGIN / 2.0;
-        (left, right, bottom)
-    }
-
-    /// World-space polyline for an edge between distinct nodes, plus the
-    /// preferred region for its label (column gap, band channel or local side).
+    /// World-space polyline for an edge, plus the horizontal segment its label
+    /// sits on. Every segment is orthogonal and special edges have their own
+    /// lane and vertical channels so no segment crosses a non-endpoint node.
     fn edge_world_polyline(&self, edge_index: usize) -> EdgePolyline {
         let edge = &self.edges[edge_index];
         let from = &self.nodes[edge.from];
         let to = &self.nodes[edge.to];
-        let offset = self.edge_parallel_offset(edge_index);
-        let from_layer = self.node_layers.get(edge.from).copied().unwrap_or(0);
-        let to_layer = self.node_layers.get(edge.to).copied().unwrap_or(0);
-        let y1 =
-            (from.y + from.height / 2.0 + offset).clamp(from.y + 7.0, from.y + from.height - 7.0);
-        let y2 = (to.y + to.height / 2.0 + offset).clamp(to.y + 7.0, to.y + to.height - 7.0);
-        let (left, right, bottom) = self.outer_channels();
-        if to_layer == from_layer + 1 {
-            if from_layer / self.per_band.max(1) == to_layer / self.per_band.max(1)
-                && to.x > from.x + from.width * 0.5
-            {
-                // Normal forward edge between adjacent columns in one band.
-                let start = (from.x + from.width, y1);
-                let end = (to.x, y2);
-                return EdgePolyline {
-                    points: vec![start, end],
-                    label: Some(LabelSpace {
-                        min_x: start.0,
-                        max_x: end.0,
-                        center_x: (start.0 + end.0) / 2.0,
-                        y: (start.1 + end.1) / 2.0,
-                        max_wrap_px: None,
-                        gap_nodes: Some((edge.from, edge.to)),
-                    }),
-                };
-            }
-            // Layer wrap to the next band: go out to the right margin, down
-            // to the band channel, across to the left margin, then into the
-            // target's left edge. This never crosses a state box.
-            let from_band = from_layer / self.per_band.max(1);
-            let channel_y = self.band_channel_y(from_band, to_layer / self.per_band.max(1));
+        let info = self
+            .edge_routes
+            .get(edge_index)
+            .copied()
+            .unwrap_or_default();
+        let (y1, y2) = self
+            .edge_ports
+            .get(edge_index)
+            .copied()
+            .unwrap_or((from.y + from.height / 2.0, to.y + to.height / 2.0));
+        if info.special {
+            let points = simplify_points(vec![
+                (from.x + from.width, y1),
+                (info.exit_x, y1),
+                (info.exit_x, info.lane_y),
+                (info.entry_x, info.lane_y),
+                (info.entry_x, y2),
+                (to.x, y2),
+            ]);
+            let label = LabelSpace {
+                min_x: info.label_min_x,
+                max_x: info.label_max_x,
+                center_x: (info.label_min_x + info.label_max_x) / 2.0,
+                y: info.lane_y,
+                max_wrap_px: Some(LABEL_MAX_LINE_WIDTH),
+            };
             return EdgePolyline {
-                points: vec![
-                    (from.x + from.width, y1),
-                    (right, y1),
-                    (right, channel_y),
-                    (left, channel_y),
-                    (left, y2),
-                    (to.x, y2),
-                ],
-                label: Some(LabelSpace {
-                    min_x: left,
-                    max_x: right,
-                    center_x: (left + right) / 2.0,
-                    y: channel_y,
-                    max_wrap_px: Some(210.0),
-                    gap_nodes: None,
-                }),
+                points,
+                label: Some(label),
             };
         }
-        if to_layer < from_layer {
-            // Back edge: route around the outer right, bottom and left
-            // margins so it never strikes a column of state boxes.
-            let from_cx = from.x + from.width / 2.0;
-            let to_cx = to.x + to.width / 2.0;
-            let preferred_x = ((from_cx + to_cx) / 2.0).clamp(left + 80.0, right - 80.0);
-            return EdgePolyline {
-                points: vec![
-                    (from.x + from.width, y1),
-                    (right, y1),
-                    (right, bottom),
-                    (left, bottom),
-                    (left, y2),
-                    (to.x, y2),
-                ],
-                label: Some(LabelSpace {
-                    min_x: left,
-                    max_x: right,
-                    center_x: preferred_x,
-                    y: bottom,
-                    max_wrap_px: Some(160.0),
-                    gap_nodes: None,
-                }),
-            };
-        }
-        if (to.x - from.x).abs() <= 1.0 {
-            // Same column: route out to the right of the column.
-            let route_x = from.x + from.width + 26.0;
-            let mid_y = (y1 + y2) / 2.0;
-            return EdgePolyline {
-                points: vec![
-                    (from.x + from.width, y1),
-                    (route_x, y1),
-                    (route_x, y2),
-                    (from.x + from.width, y2),
-                ],
-                label: Some(LabelSpace {
-                    min_x: left,
-                    max_x: right,
-                    center_x: route_x,
-                    y: mid_y,
-                    max_wrap_px: Some(140.0),
-                    gap_nodes: None,
-                }),
-            };
-        }
-        // Fallback forward edge (e.g. across an unreachable gap).
         let start = (from.x + from.width, y1);
         let end = (to.x, y2);
+        let points = if (y1 - y2).abs() <= 0.01 {
+            simplify_points(vec![start, end])
+        } else {
+            simplify_points(vec![start, (info.jog_x, y1), (info.jog_x, y2), end])
+        };
+        let label = LabelSpace {
+            min_x: info.label_min_x,
+            max_x: info.label_max_x.max(info.label_min_x + 1.0),
+            center_x: (info.label_min_x + info.label_max_x.max(info.label_min_x + 1.0)) / 2.0,
+            y: y1,
+            max_wrap_px: None,
+        };
         EdgePolyline {
-            points: vec![start, end],
-            label: Some(LabelSpace {
-                min_x: start.0,
-                max_x: end.0,
-                center_x: (start.0 + end.0) / 2.0,
-                y: (start.1 + end.1) / 2.0,
-                max_wrap_px: None,
-                gap_nodes: Some((edge.from, edge.to)),
-            }),
+            points,
+            label: Some(label),
         }
-    }
-
-    /// Mid-y of the gap between band `from_band` and the next band for a
-    /// cross-band edge. Bands are contiguous and only wrap to the next one.
-    fn band_channel_y(&self, from_band: usize, _to_band: usize) -> f32 {
-        let top = self.band_tops.get(from_band).copied().unwrap_or(MARGIN);
-        let height = self
-            .band_heights
-            .get(from_band)
-            .copied()
-            .unwrap_or(NODE_HEIGHT);
-        top + height + BAND_GAP_Y / 2.0
     }
 
     fn edge_screen_polyline(&self, pan: (f32, f32), zoom: f32, edge_index: usize) -> Vec<Point> {
@@ -589,33 +798,16 @@ impl QuestGraph {
             .collect()
     }
 
+    /// World-space orthogonal route for an edge, for geometry tests.
+    #[allow(dead_code)]
+    pub(crate) fn edge_world_points(&self, edge_index: usize) -> Vec<(f32, f32)> {
+        self.edge_world_polyline(edge_index).points
+    }
+
     /// The edge under a canvas point (within a few pixels), for hover tooltips.
     pub fn edge_at(&self, pan: (f32, f32), zoom: f32, point: Point) -> Option<usize> {
-        for (index, edge) in self.edges.iter().enumerate() {
-            let from = self.nodes.get(edge.from)?;
-            let to = self.nodes.get(edge.to)?;
-            let (fx, fy, fw) = (
-                pan.0 + from.x * zoom,
-                pan.1 + from.y * zoom,
-                from.width * zoom,
-            );
-            if edge.from == edge.to {
-                let cx = fx + fw / 2.0;
-                let top = fy;
-                let loop_h = 26.0 * zoom.max(0.5);
-                let half = 18.0 * zoom.max(0.5);
-                let px = point.x as f32;
-                let py = point.y as f32;
-                if px >= cx - half - 4.0
-                    && px <= cx + half + 4.0
-                    && py >= top - loop_h - 6.0
-                    && py <= top + 4.0
-                {
-                    return Some(index);
-                }
-                continue;
-            }
-            let _ = to;
+        for index in 0..self.edges.len() {
+            self.nodes.get(self.edges[index].from)?;
             let points = self.edge_screen_polyline(pan, zoom, index);
             for pair in points.windows(2) {
                 let (ax, ay) = (pair[0].x as f32, pair[0].y as f32);
@@ -647,6 +839,70 @@ impl QuestGraph {
                 && world_y <= node.y + node.height
         })
     }
+}
+
+/// Greedy interval colouring for vertical channels: returns the slot assigned
+/// to each input interval `(container, start_y, end_y)` and the number of
+/// slots used in each container.
+fn assign_slots(
+    container_count: usize,
+    intervals: &[(usize, f32, f32)],
+) -> (Vec<usize>, Vec<usize>) {
+    let mut containers: Vec<Vec<Vec<(f32, f32)>>> = vec![Vec::new(); container_count];
+    let mut assigned = Vec::with_capacity(intervals.len());
+    for &(container, start, end) in intervals {
+        let container = container.min(container_count.saturating_sub(1));
+        if container_count == 0 {
+            assigned.push(0);
+            continue;
+        }
+        let slots = &mut containers[container];
+        let mut chosen = None;
+        for (slot_index, slot_intervals) in slots.iter().enumerate() {
+            let overlaps = slot_intervals
+                .iter()
+                .any(|&(s, e)| start < e - 0.001 && s < end - 0.001);
+            if !overlaps {
+                chosen = Some(slot_index);
+                break;
+            }
+        }
+        let slot_index = chosen.unwrap_or_else(|| {
+            slots.push(Vec::new());
+            slots.len() - 1
+        });
+        slots[slot_index].push((start, end));
+        assigned.push(slot_index);
+    }
+    let counts = containers.iter().map(Vec::len).collect();
+    (assigned, counts)
+}
+
+fn port_y(node: &GraphNode, index: usize, count: usize) -> f32 {
+    let pad = (node.height * 0.2).clamp(5.0, 10.0);
+    if count <= 1 {
+        return node.y + node.height / 2.0;
+    }
+    let top = node.y + pad;
+    let bottom = (node.y + node.height - pad).max(top);
+    top + (bottom - top) * (index as f32) / ((count - 1) as f32)
+}
+
+fn simplify_points(points: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    let original_len = points.len();
+    let mut out: Vec<(f32, f32)> = Vec::with_capacity(original_len);
+    for point in points {
+        let duplicate = out.last().is_some_and(|last| {
+            (last.0 - point.0).abs() < 0.001 && (last.1 - point.1).abs() < 0.001
+        });
+        if !duplicate {
+            out.push(point);
+        }
+    }
+    if out.len() < 2 && original_len >= 2 {
+        return out;
+    }
+    out
 }
 
 struct Transition {
@@ -1308,17 +1564,8 @@ fn draw_line_segment(drawing: &mut Drawing, from: Point, to: Point, color: Color
     }
 }
 
-enum EdgeShape {
-    SelfLoop {
-        start: Point,
-        p1: Point,
-        p2: Point,
-        p3: Point,
-        end: Point,
-    },
-    Polyline {
-        points: Vec<Point>,
-    },
+struct EdgeShape {
+    points: Vec<Point>,
 }
 
 struct EdgePaint {
@@ -1327,6 +1574,8 @@ struct EdgePaint {
 }
 
 pub(crate) struct LabelPaint {
+    #[allow(dead_code)] // read by quest graph geometry tests
+    pub(crate) edge: usize,
     pub(crate) rect: Rect,
     pub(crate) lines: Vec<String>,
     pub(crate) highlighted: bool,
@@ -1391,51 +1640,6 @@ pub fn prepare(
     let mut edge_shapes: Vec<EdgeShape> = Vec::with_capacity(graph.edges.len());
     let mut labels: Vec<(usize, String, Option<LabelSpace>)> = Vec::new();
     for (index, edge) in graph.edges.iter().enumerate() {
-        let from = &graph.nodes[edge.from];
-        let (fx, fy, fw) = (
-            pan.0 + from.x * zoom,
-            pan.1 + from.y * zoom,
-            from.width * zoom,
-        );
-        if edge.from == edge.to {
-            let cx = fx + fw / 2.0;
-            let top = fy;
-            let loop_h = 26.0 * zoom.max(0.5);
-            let half = 18.0 * zoom.max(0.5);
-            let start = Point::new(cx.round() as i32, top.round() as i32);
-            let p1 = Point::new(
-                (cx - half).round() as i32,
-                (top - loop_h / 2.0).round() as i32,
-            );
-            let p2 = Point::new(
-                (cx + half).round() as i32,
-                (top - loop_h / 2.0).round() as i32,
-            );
-            let p3 = Point::new((cx + half).round() as i32, top.round() as i32);
-            let end = Point::new((cx + half * 0.5).round() as i32, top.round() as i32);
-            edge_shapes.push(EdgeShape::SelfLoop {
-                start,
-                p1,
-                p2,
-                p3,
-                end,
-            });
-            let loop_cx = from.x + from.width / 2.0;
-            let (outer_left, outer_right, _) = graph.outer_channels();
-            labels.push((
-                index,
-                edge.label.clone(),
-                Some(LabelSpace {
-                    min_x: outer_left,
-                    max_x: outer_right,
-                    center_x: loop_cx,
-                    y: from.y - (loop_h + 10.0) / zoom.max(0.01),
-                    max_wrap_px: Some(150.0),
-                    gap_nodes: None,
-                }),
-            ));
-            continue;
-        }
         let route = graph.edge_world_polyline(index);
         let points: Vec<Point> = route
             .points
@@ -1443,7 +1647,7 @@ pub fn prepare(
             .map(|(x, y)| screen_point(pan, zoom, *x, *y))
             .collect();
         let label_space = route.label;
-        edge_shapes.push(EdgeShape::Polyline { points });
+        edge_shapes.push(EdgeShape { points });
         labels.push((index, edge.label.clone(), label_space));
     }
 
@@ -1545,23 +1749,8 @@ pub fn prepare(
         let Some(space) = space else {
             continue;
         };
-        let (left, right) = match space.gap_nodes {
-            Some((from_index, to_index)) => {
-                let from_rect = node_rects
-                    .get(from_index)
-                    .copied()
-                    .unwrap_or(Rect::new(0, 0, 0, 0));
-                let to_rect = node_rects
-                    .get(to_index)
-                    .copied()
-                    .unwrap_or(Rect::new(0, 0, 0, 0));
-                (from_rect.right(), to_rect.x)
-            }
-            None => (
-                (pan.0 + space.min_x * zoom).round() as i32,
-                (pan.0 + space.max_x * zoom).round() as i32,
-            ),
-        };
+        let left = (pan.0 + space.min_x * zoom).round() as i32;
+        let right = (pan.0 + space.max_x * zoom).round() as i32;
         let preferred_center = (pan.0 + space.center_x * zoom).round() as i32;
         let anchor_y = (pan.1 + space.y * zoom).round() as i32;
         let gap_width = (right - left).max(8);
@@ -1581,12 +1770,15 @@ pub fn prepare(
             .max(1);
         let rect_width = text_width + LABEL_PAD_X as i32;
         let height = lines.len() as i32 * LABEL_LINE_HEIGHT + 2;
-        let base_x =
-            (preferred_center - rect_width / 2).clamp(left, (right - rect_width).max(left));
+        let fits = rect_width <= right - left;
+        let base_x = if fits {
+            (preferred_center - rect_width / 2).clamp(left, right - rect_width)
+        } else {
+            preferred_center - rect_width / 2
+        };
         let base_y = anchor_y - height / 2;
-        // Labels whose anchor is off the canvas belong to another table area;
-        // do not force them into the visible viewport (they appear when the
-        // user pans to their part of the graph).
+        // Labels whose anchor is off the canvas belong to another part of the
+        // graph and appear when the user pans there.
         let view_w = if canvas_width > 1 {
             canvas_width
         } else {
@@ -1600,98 +1792,50 @@ pub fn prepare(
             continue;
         }
         let mut dx_steps: Vec<i32> = vec![0];
-        let mut step = 16;
-        let max_dx = canvas_width.max(160);
-        while step <= max_dx {
-            dx_steps.push(step);
-            dx_steps.push(-step);
-            step += 16;
-        }
-        let mut dy_steps: Vec<i32> = vec![0];
-        let mut step = 14;
-        let max_dy = canvas_height.max(120);
-        while step <= max_dy {
-            dy_steps.push(step);
-            dy_steps.push(-step);
-            step += 14;
-        }
-        let mut candidates: Vec<(i32, i32)> = Vec::with_capacity(dx_steps.len() * dy_steps.len());
-        for &dy in &dy_steps {
-            for &dx in &dx_steps {
-                candidates.push((dx, dy));
+        if fits {
+            let mut step = 4;
+            let max_dx = canvas_width.max(160);
+            while step <= max_dx {
+                dx_steps.push(step);
+                dx_steps.push(-step);
+                step += 4;
             }
         }
-        candidates.sort_by_key(|(dx, dy)| dx * dx + dy * dy);
+        let half = ((height - 1) / 2).max(1);
+        let mut dy_steps: Vec<i32> = vec![0];
+        let mut step = 2;
+        while step <= half {
+            dy_steps.push(step);
+            dy_steps.push(-step);
+            step += 2;
+        }
         let mut chosen: Option<Rect> = None;
-        for (dx, dy) in candidates {
-            let x = (base_x + dx).clamp(left, (right - rect_width).max(left));
-            let y = base_y + dy;
-            let rect = Rect::new(x, y, rect_width, height);
-            if !collides(rect, &placed_labels) {
-                chosen = Some(rect);
+        for dy in dy_steps {
+            for &dx in &dx_steps {
+                let x = if fits {
+                    (base_x + dx).clamp(left, right - rect_width)
+                } else {
+                    base_x + dx
+                };
+                let rect = Rect::new(x, base_y + dy, rect_width, height);
+                if !collides(rect, &placed_labels) {
+                    chosen = Some(rect);
+                    break;
+                }
+            }
+            if chosen.is_some() {
                 break;
             }
         }
-        // A crowded column gap may not have vertical room for every label
-        // across wrapped bands; search the gap finely, then the whole canvas
-        // for the nearest free space before giving up.
-        if chosen.is_none() {
-            let min_left = (right - rect_width).max(left);
-            let max_top = (max_y - height).max(2);
-            let mut best: Option<(i64, Rect)> = None;
-            let mut y = 2;
-            while y <= max_top {
-                let mut x = left;
-                while x <= min_left {
-                    let rect = Rect::new(x, y, rect_width, height);
-                    if !collides(rect, &placed_labels) {
-                        let dx = i64::from(x - base_x);
-                        let dy = i64::from(y - base_y);
-                        let dist = dx * dx + dy * dy;
-                        if best.is_none_or(|(old, _)| dist < old) {
-                            best = Some((dist, rect));
-                        }
-                    }
-                    x += 2;
-                }
-                y += 2;
-            }
-            chosen = best.map(|(_, rect)| rect);
-        }
-        if chosen.is_none() {
-            let max_left = (max_x - rect_width).max(2);
-            let max_top = (max_y - height).max(2);
-            let mut best: Option<(i64, Rect)> = None;
-            let anchor_x = base_x.clamp(2, max_left);
-            let mut y = 2;
-            while y <= max_top {
-                let mut x = 2;
-                while x <= max_left {
-                    let rect = Rect::new(x, y, rect_width, height);
-                    if !collides(rect, &placed_labels) {
-                        let dx = i64::from(x - anchor_x);
-                        let dy = i64::from(y - base_y);
-                        let dist = dx * dx + dy * dy;
-                        if best.is_none_or(|(old, _)| dist < old) {
-                            best = Some((dist, rect));
-                        }
-                        if dist == 0 {
-                            break;
-                        }
-                    }
-                    x += 4;
-                }
-                y += 4;
-            }
-            chosen = best.map(|(_, rect)| rect);
-        }
-        let rect = chosen.unwrap_or_else(|| {
-            let x = base_x.clamp(2, (max_x - rect_width).max(2));
-            let y = base_y.clamp(2, (max_y - height).max(2));
-            Rect::new(x, y, rect_width, height)
-        });
+        let Some(rect) = chosen else {
+            // Keep the label attached to its own edge; if the visible part of
+            // its segment is too crowded, skip it rather than flinging it to a
+            // random spot on the canvas.
+            continue;
+        };
         placed_labels.push(rect);
         label_paints.push(LabelPaint {
+            edge: edge_index,
             rect,
             lines,
             highlighted: hover_edge == Some(edge_index),
@@ -1719,42 +1863,27 @@ pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
         drawing.text(Point::new(12, 12), "This quest has no states.", NODE_DESC);
         return;
     }
-    let draw_shape =
-        |drawing: &mut Drawing, shape: &EdgeShape, color: Color, thick: bool| match shape {
-            EdgeShape::SelfLoop {
-                start,
-                p1,
-                p2,
-                p3,
-                end,
-            } => {
-                draw_line_segment(drawing, *start, *p1, color, thick);
-                draw_line_segment(drawing, *p1, *p2, color, thick);
-                draw_line_segment(drawing, *p2, *p3, color, thick);
-                draw_line_segment(drawing, *p3, *end, color, thick);
-                arrow_head(drawing, *p3, *end, color);
+    let draw_shape = |drawing: &mut Drawing, shape: &EdgeShape, color: Color, thick: bool| {
+        let points = &shape.points;
+        for (segment_index, pair) in points.windows(2).enumerate() {
+            let start = pair[0];
+            let end = pair[1];
+            if segment_index + 1 == points.len() - 1 {
+                let ex = end.x - start.x;
+                let ey = end.y - start.y;
+                let elen = ((ex * ex + ey * ey) as f32).sqrt().max(1.0);
+                let arrow = 8.0_f32;
+                let base = Point::new(
+                    (end.x as f32 - ex as f32 / elen * arrow).round() as i32,
+                    (end.y as f32 - ey as f32 / elen * arrow).round() as i32,
+                );
+                draw_line_segment(drawing, start, base, color, thick);
+                arrow_head(drawing, base, end, color);
+            } else {
+                draw_line_segment(drawing, start, end, color, thick);
             }
-            EdgeShape::Polyline { points } => {
-                for (segment_index, pair) in points.windows(2).enumerate() {
-                    let start = pair[0];
-                    let end = pair[1];
-                    if segment_index + 1 == points.len() - 1 {
-                        let ex = end.x - start.x;
-                        let ey = end.y - start.y;
-                        let elen = ((ex * ex + ey * ey) as f32).sqrt().max(1.0);
-                        let arrow = 8.0_f32;
-                        let base = Point::new(
-                            (end.x as f32 - ex as f32 / elen * arrow).round() as i32,
-                            (end.y as f32 - ey as f32 / elen * arrow).round() as i32,
-                        );
-                        draw_line_segment(drawing, start, base, color, thick);
-                        arrow_head(drawing, base, end, color);
-                    } else {
-                        draw_line_segment(drawing, start, end, color, thick);
-                    }
-                }
-            }
-        };
+        }
+    };
     for edge in &paint.edges {
         if !edge.highlighted {
             draw_shape(drawing, &edge.shape, EDGE, false);
@@ -1910,27 +2039,63 @@ pub fn initial_view(graph: &QuestGraph, width: i32, height: i32) -> ((f32, f32),
     if zoom >= LEGIBLE_ZOOM {
         return (pan, zoom);
     }
-    let zoom = FALLBACK_ZOOM;
     let w = width.max(80) as f32;
     let h = height.max(60) as f32;
+    // At full scale, if the graph is too wide for the view but still readable
+    // when its width is fitted, shrink just enough to keep every column of the
+    // top row visible with a margin; otherwise open at full size and pan.
+    let width_fit = ((w - VIEW_MARGIN * 2.0) / graph.width.max(1.0)).min(FALLBACK_ZOOM);
+    let zoom = if graph.width * FALLBACK_ZOOM <= w - VIEW_MARGIN * 2.0 || width_fit < LEGIBLE_ZOOM {
+        FALLBACK_ZOOM
+    } else {
+        width_fit
+    };
     let root = graph
         .root
         .and_then(|index| graph.nodes.get(index))
         .or_else(|| graph.nodes.first());
-    let pan_x = if graph.width * zoom <= w - FIT_PADDING * 2.0 {
+    let fits_width = graph.width * zoom <= w - VIEW_MARGIN * 2.0;
+    let fits_height = graph.height * zoom <= h - VIEW_MARGIN * 2.0;
+    let min_x = graph
+        .nodes
+        .iter()
+        .map(|node| node.x)
+        .fold(f32::INFINITY, f32::min);
+    let min_y = graph
+        .nodes
+        .iter()
+        .map(|node| node.y)
+        .fold(f32::INFINITY, f32::min);
+    let mut pan_x = if fits_width {
         (w - graph.width * zoom) / 2.0
-    } else if let Some(node) = root {
-        16.0 - node.x * zoom
     } else {
-        FIT_PADDING
+        VIEW_MARGIN - min_x * zoom
     };
-    let pan_y = if graph.height * zoom <= h - FIT_PADDING * 2.0 {
+    let mut pan_y = if fits_height {
         (h - graph.height * zoom) / 2.0
-    } else if let Some(node) = root {
-        16.0 - node.y * zoom
     } else {
-        FIT_PADDING
+        VIEW_MARGIN - min_y * zoom
     };
+    // When the graph is larger than the view, start at the top-left with the
+    // full top row of titles inside the margin and keep the start state fully
+    // visible (the root is top-aligned in the first band, so this normally
+    // already holds; nudge only if it does not).
+    if let Some(root) = root {
+        let root_left = pan_x + root.x * zoom;
+        let root_top = pan_y + root.y * zoom;
+        let root_right = root_left + root.width * zoom;
+        let root_bottom = root_top + root.height * zoom;
+        if root_left < VIEW_MARGIN {
+            pan_x = VIEW_MARGIN - root.x * zoom;
+        } else if root_right > w - VIEW_MARGIN {
+            pan_x = w - VIEW_MARGIN - (root.x + root.width) * zoom;
+        }
+        if root_top < VIEW_MARGIN {
+            pan_y = VIEW_MARGIN - root.y * zoom;
+        } else if root_bottom > h - VIEW_MARGIN {
+            pan_y = h - VIEW_MARGIN - (root.y + root.height) * zoom;
+        }
+    }
     ((pan_x, pan_y), zoom)
 }
 
