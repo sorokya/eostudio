@@ -455,7 +455,7 @@ pub(crate) fn build_preview(
                 item_preview_positions(size, &previews);
             let inventory_label = ui.add(
                 group,
-                Label::new("Inv.").bounds(inventory_x, ITEM_PREVIEW_LABEL_Y, inventory_w, 14),
+                Label::new("Inventory").bounds(inventory_x, ITEM_PREVIEW_LABEL_Y, inventory_w, 14),
             );
             let icon_viewport = add_viewport(
                 ui,
@@ -572,7 +572,7 @@ pub(crate) fn build_preview(
                 y,
                 SPELL_PREVIEW_GROUP_WIDTH,
                 SPELL_PREVIEW_GROUP_HEIGHT,
-                "Effect preview",
+                "Effect Preview",
             );
             let viewport = add_viewport(
                 ui,

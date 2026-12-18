@@ -1176,6 +1176,8 @@ impl App {
     fn sync_shell_tab_stops(&self, ui: &mut Ui<Msg>) {
         let has_project = self.open.is_some();
         let filter = self.tree.filter_edit();
+        ui[filter].set_visible(has_project);
+        ui[filter].set_enabled(has_project);
         ui[filter].set_tab_stop(has_project);
         ui[self.project_tree].set_tab_stop(has_project);
         for button in [
@@ -1686,8 +1688,13 @@ impl App {
             let title = document_title(Some(&open.project), &key);
             let id = key.panel_id();
             let root = Panel::new().bevel_outer(Bevel::None);
-            let (panel, root) =
-                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), root);
+            let (panel, root) = ui.dock_document(
+                self.dock,
+                DockPanel::new(title.as_str())
+                    .id(id)
+                    .hint(format!("schema/{table}.toml")),
+                root,
+            );
             let schema = crate::schema_doc::build_schema_document(
                 ui,
                 root,

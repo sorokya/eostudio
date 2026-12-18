@@ -121,12 +121,6 @@ pub fn build_strings_document(
             .align(Align::Top)
             .bounds(0, 0, 0, 36),
     );
-    ui.add(
-        toolbar,
-        Label::new("Filter:")
-            .show_accel_char(false)
-            .bounds(8, 10, 40, 14),
-    );
     let doc_key = key.clone();
     let search = ui.add(
         toolbar,
@@ -134,7 +128,7 @@ pub fn build_strings_document(
             .placeholder("Filter\u{2026}")
             .accessible_name("Filter")
             .hint("Filter by text or line number")
-            .bounds(46, 7, 150, 21)
+            .bounds(8, 7, 188, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |text| {

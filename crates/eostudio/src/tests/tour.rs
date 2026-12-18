@@ -1124,7 +1124,7 @@ fn m47_v1_screenshot_tour() {
         );
     }
 
-    // Inn: one untabbed page with Spawn, Sleep, Alternate spawn and Questions.
+    // Inn: one untabbed page with Spawn, Sleep, Alternate Spawn and Questions.
     let inn_choice = u1_find_inn_with_map(&project)
         .or_else(|| m47_v1_sorted_keys(&project, "inns").first().cloned());
     let mut inn_doc_for_picker: Option<(DocKey, Key)> = None;
@@ -1133,7 +1133,7 @@ fn m47_v1_screenshot_tour() {
         let doc = m47_v1_open_record(&mut h, "inns", &inn_key);
         let name = f7_record_name(&project, "inns", &inn_key);
         let desc = format!(
-            "Inn record editor for {name} (`{}`), opened from the Inns table — Spawn, Sleep, Alternate spawn and Questions sections with map references.",
+            "Inn record editor for {name} (`{}`), opened from the Inns table — Spawn, Sleep, Alternate Spawn and Questions sections with map references.",
             inn_key.as_str()
         );
         m47_v1_capture_editor_tabs(&mut tour, &mut h, &doc, "records", "inn", &desc);

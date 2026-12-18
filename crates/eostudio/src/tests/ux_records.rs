@@ -104,7 +104,7 @@ fn capture_editors(h: &mut Harness<App>, size: &str) {
         shot(h, size, "spell-combat");
     }
 
-    // Class editor: General and Stat curve.
+    // Class editor: General and Stat Curve.
     let class_key = m47_v1_sorted_keys(&project, "classes")
         .into_iter()
         .next()
@@ -114,7 +114,7 @@ fn capture_editors(h: &mut Harness<App>, size: &str) {
     w2_settle_thumbs(h);
     w2_scroll_top(h, &doc);
     shot(h, size, "class-general");
-    if m47_v1_select_tab(h, &doc, "Stat curve") {
+    if m47_v1_select_tab(h, &doc, "Stat Curve") {
         shot(h, size, "class-stat-curve");
     }
 
@@ -1592,6 +1592,177 @@ fn ux_fix1_previews_screenshots() {
                 h.run_timers_after(Duration::from_millis(250));
                 shot(&mut h, "map-wraith-marker");
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UX polish: consistent preview labels and Title Case record captions (U31)
+// ---------------------------------------------------------------------------
+
+fn ux_polish_caption_is_title_case(caption: &str) -> bool {
+    caption
+        .split_whitespace()
+        .filter(|word| !word.is_empty())
+        .all(|word| {
+            word.chars()
+                .next()
+                .is_some_and(|ch| ch.is_uppercase() || ch.is_ascii_digit() || ch == '(')
+        })
+}
+
+#[test]
+fn ux_polish_preview_labels_and_record_captions_are_consistent() {
+    let Some((mut h, _temp, _hooks)) = open_project("ux-polish-labels", 1024, 768) else {
+        eprintln!(
+            "skipping ux_polish_preview_labels_and_record_captions_are_consistent: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+
+    let item_key = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .find(|key| {
+            project
+                .tables
+                .get("items")
+                .and_then(|items| items.get(key))
+                .is_some_and(|record| {
+                    let previews = project.item_previews(record);
+                    previews.contains(&eostudio_core::schema::PreviewPane::Inventory)
+                        && previews.contains(&eostudio_core::schema::PreviewPane::Ground)
+                        && previews.contains(&eostudio_core::schema::PreviewPane::Equipment)
+                })
+        })
+        .or_else(|| m47_v1_sorted_keys(&project, "items").first().cloned())
+        .expect("an item");
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    w2_settle_thumbs(&mut h);
+    let preview = w2_editor(&h, &item_doc)
+        .preview
+        .clone()
+        .expect("item preview");
+    let RecordPreview::Item(item) = preview else {
+        panic!("item editor has an item preview");
+    };
+    assert_eq!(h.ui()[item.inventory_label].caption(), "Inventory");
+    assert_eq!(h.ui()[item.ground_label].caption(), "Ground");
+    assert_eq!(h.ui()[item.character_label].caption(), "Equipment");
+    assert_eq!(h.ui()[item.direction_label].caption(), "Direction:");
+    for label in h.widgets::<Label>() {
+        if h.ui()[label].is_visible() {
+            let caption = h.ui()[label].caption();
+            assert_ne!(caption, "Inv.", "no abbreviated preview label");
+        }
+    }
+
+    m47_v1_close_all_docs(&mut h);
+    let npc_key = m47_v1_sorted_keys(&project, "npcs")
+        .first()
+        .cloned()
+        .expect("an npc");
+    let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+    w2_settle_thumbs(&mut h);
+    let preview = w2_editor(&h, &npc_doc)
+        .preview
+        .clone()
+        .expect("npc preview");
+    let RecordPreview::Npc(npc) = preview else {
+        panic!("NPC editor has an NPC preview");
+    };
+    assert_eq!(h.ui()[npc.direction_label].caption(), "Direction:");
+    assert_eq!(h.ui()[npc.action_label].caption(), "Action:");
+
+    m47_v1_close_all_docs(&mut h);
+    let spell_key = m47_v1_sorted_keys(&project, "spells")
+        .first()
+        .cloned()
+        .expect("a spell");
+    let spell_doc = m47_v1_open_record(&mut h, "spells", &spell_key);
+    let editor = w2_editor(&h, &spell_doc);
+    let RecordPreview::Spell(spell) = editor.preview.clone().expect("spell preview") else {
+        panic!("spell editor has a spell preview");
+    };
+    assert_eq!(h.ui()[spell.group].caption(), "Effect Preview");
+
+    // Sweep every record editor: tab and group captions are Title Case, and
+    // the renamed captions are present.
+    for (table, expected_group) in [
+        ("items", ""),
+        ("npcs", ""),
+        ("spells", "Effect Preview"),
+        ("classes", "Stat Curve"),
+        ("shops", ""),
+        ("inns", "Alternate Spawn"),
+        ("skill_masters", "Skill Requirements"),
+    ] {
+        let Some(key) = m47_v1_sorted_keys(&project, table).first().cloned() else {
+            continue;
+        };
+        m47_v1_close_all_docs(&mut h);
+        let doc = m47_v1_open_record(&mut h, table, &key);
+        let editor = w2_editor(&h, &doc);
+        let mut captions: Vec<String> = editor.tab_captions();
+        for tab in &editor.tab_layouts {
+            if !tab.caption.is_empty() {
+                captions.push(tab.caption.clone());
+            }
+            for section in &tab.sections {
+                if !section.caption.is_empty() {
+                    captions.push(section.caption.clone());
+                }
+            }
+        }
+        for md in editor.master_details.values() {
+            captions.push(h.ui()[md.detail_group].caption().to_owned());
+        }
+        if let Some(preview) = editor.preview.as_ref() {
+            let group = match preview {
+                RecordPreview::Npc(preview) => preview.group,
+                RecordPreview::Item(preview) => preview.group,
+                RecordPreview::Spell(preview) => preview.group,
+            };
+            captions.push(h.ui()[group].caption().to_owned());
+        }
+        for caption in &captions {
+            assert!(
+                ux_polish_caption_is_title_case(caption),
+                "{table}: record caption should be Title Case: {caption:?}"
+            );
+        }
+        for meta in editor.field_meta.values() {
+            for abbreviated in [
+                "Max amount",
+                "Min level",
+                "Max level",
+                "Lvl",
+                "Req.",
+                "Inv.",
+            ] {
+                assert_ne!(
+                    meta.label, abbreviated,
+                    "{table}: abbreviated field label should be spelled out"
+                );
+            }
+        }
+        if !expected_group.is_empty() {
+            assert!(
+                captions.iter().any(|caption| caption == expected_group),
+                "{table}: expected caption {expected_group:?} in {captions:?}"
+            );
+        }
+        if table == "inns" {
+            assert!(
+                !captions.iter().any(|caption| caption == "Alternate spawn"),
+                "inn group caption is Title Case"
+            );
+        }
+        if table == "classes" {
+            assert!(
+                captions.iter().any(|caption| caption == "Stat Curve"),
+                "class derived-stat tab caption is Title Case: {captions:?}"
+            );
         }
     }
 }

@@ -678,7 +678,7 @@ fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
         assert_eq!(
             columns[1].get_alignment(),
             Alignment::Right,
-            "Lvl right-aligned"
+            "Level right-aligned"
         );
         assert_eq!(
             columns[3].get_alignment(),

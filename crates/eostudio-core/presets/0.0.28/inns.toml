@@ -11,7 +11,7 @@ help = "Where citizens of this inn respawn after death, on login rescue and when
 [groups.Sleep]
 help = "Where the player wakes after sleeping at the inn and the stored sleep cost."
 
-[groups."Alternate spawn"]
+[groups."Alternate Spawn"]
 help = "Spawn point used instead of the normal spawn once a character reaches the threshold level."
 
 [groups.Questions]
@@ -155,7 +155,7 @@ max = 252
 default = 0
 label = "Alternate spawn level"
 unit = "level"
-group = "Alternate spawn"
+group = "Alternate Spawn"
 tab = "General"
 help = "Character level from which the alternate spawn point replaces the normal spawn; 0 disables the alternate spawn. Typical 0 or 10-50."
 order = 10
@@ -170,7 +170,7 @@ default = 0
 roles = ["ref", "coord_map:alternate_spawn"]
 ref = "maps"
 label = "Alternate spawn map"
-group = "Alternate spawn"
+group = "Alternate Spawn"
 tab = "General"
 help = "Map of the alternate spawn point used from the alternate spawn level onward."
 order = 11
@@ -186,7 +186,7 @@ max = 249
 default = 0
 roles = ["coord_x:alternate_spawn"]
 label = "Alternate spawn X"
-group = "Alternate spawn"
+group = "Alternate Spawn"
 tab = "General"
 help = "X tile of the alternate spawn point on its map."
 order = 12
@@ -201,7 +201,7 @@ max = 249
 default = 0
 roles = ["coord_y:alternate_spawn"]
 label = "Alternate spawn Y"
-group = "Alternate spawn"
+group = "Alternate Spawn"
 tab = "General"
 help = "Y tile of the alternate spawn point on its map."
 order = 13

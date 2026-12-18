@@ -2344,7 +2344,14 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
             .any(|text| text == &format!("EO Studio {}", env!("CARGO_PKG_VERSION")))
     );
     assert!(labels.iter().any(|text| text.starts_with("Version ")));
-    assert!(labels.iter().any(|text| text.contains("Licence: MIT")));
+    assert!(
+        labels.iter().any(|text| text == "Licence: MIT"),
+        "the About dialog names the MIT licence plainly: {labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|text| text.contains("LICENSE")),
+        "the About dialog does not point at a file the user cannot open"
+    );
     assert!(labels.iter().any(|text| text.contains("bevel UI toolkit")));
     assert!(labels.iter().any(|text| text.contains("Endless Online")));
     assert!(h.find::<Button<Msg>>("OK").is_some());

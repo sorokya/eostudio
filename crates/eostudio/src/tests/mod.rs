@@ -33,6 +33,7 @@ mod tooltips;
 mod tour;
 mod ux_layout;
 mod ux_maps;
+mod ux_polish;
 mod ux_records;
 mod ux_tree;
 mod ux_words;

@@ -541,7 +541,7 @@ pub struct RecordEditor {
     pub help_height: Cell<i32>,
     /// The header Record panel's "Referenced by (N)" list.
     pub references: ReferencesWidget,
-    /// Read-only class derived-stat curve shown on the Stat curve tab.
+    /// Read-only class derived-stat curve shown on the Stat Curve tab.
     pub(crate) stat_curve: Option<StatCurve>,
     pub fields: BTreeMap<FieldPath, FieldBinding>,
     /// Field paths in the order their widgets were created (schema order, header first).
@@ -793,7 +793,7 @@ impl RecordEditor {
                         ui,
                         container_rect,
                         margin,
-                        "Stat curve",
+                        "Stat Curve",
                         "allocation combo",
                         curve.allocation_combo,
                         &mut violations,
@@ -802,7 +802,7 @@ impl RecordEditor {
                         ui,
                         container_rect,
                         margin,
-                        "Stat curve",
+                        "Stat Curve",
                         "allocation note",
                         curve.allocation_label,
                         &mut violations,
@@ -811,7 +811,7 @@ impl RecordEditor {
                         ui,
                         container_rect,
                         margin,
-                        "Stat curve",
+                        "Stat Curve",
                         "canvas",
                         curve.canvas,
                         &mut violations,
@@ -820,7 +820,7 @@ impl RecordEditor {
                         ui,
                         container_rect,
                         margin,
-                        "Stat curve",
+                        "Stat Curve",
                         "readout",
                         curve.readout_label,
                         &mut violations,
@@ -2628,17 +2628,18 @@ fn build_list_grid(
             }
         });
     for column in columns {
+        let numeric = matches!(column.ty, FieldType::Int { .. })
+            || matches!(
+                column.computed,
+                Some(ComputedColumn::DropRatePercent { .. } | ComputedColumn::RefListCount { .. })
+            );
         let mut grid_column = GridColumn::new(column.label.clone())
             .width(column_width(&column.ty, column.reference))
-            .alignment(
-                if (matches!(column.ty, FieldType::Int { .. }) || column.computed.is_some())
-                    && !column.reference
-                {
-                    Alignment::Right
-                } else {
-                    Alignment::Left
-                },
-            );
+            .alignment(if numeric && !column.reference {
+                Alignment::Right
+            } else {
+                Alignment::Left
+            });
         grid_column = if column.computed.is_some() {
             grid_column.read_only()
         } else {
@@ -3122,7 +3123,7 @@ fn master_detail_columns(list_field: &Field, item_fields: &[Field]) -> Vec<GridC
     {
         columns.push(GridColumnSpec {
             field: None,
-            label: "Requires".to_owned(),
+            label: "Stat requirements".to_owned(),
             ty: FieldType::String { max_length: 64 },
             reference: false,
             ref_table: None,
@@ -3136,7 +3137,7 @@ fn master_detail_columns(list_field: &Field, item_fields: &[Field]) -> Vec<GridC
         let count = fixed_ref_list(field).map(|(count, _)| count).unwrap_or(0);
         columns.push(GridColumnSpec {
             field: None,
-            label: "Req.".to_owned(),
+            label: "Required spells".to_owned(),
             ty: FieldType::Int {
                 min: 0,
                 max: count as i64,
@@ -4029,7 +4030,7 @@ pub fn build_record_editor(
         let description = format!(
             "Read-only derived damage, accuracy, evade, armor, HP, TP and SP over levels 1\u{2013}{max_level}, evaluated with the project's formulas."
         );
-        let page_index = create_page(ui, doc_key, &mut editor, "Stat curve", description, false);
+        let page_index = create_page(ui, doc_key, &mut editor, "Stat Curve", description, false);
         editor.tab_layouts[page_index].stat_curve = true;
         let container = editor.tab_layouts[page_index].container;
         let curve = stat_curve::build_curve_tab(
@@ -4612,9 +4613,32 @@ fn fit_record_grid_columns(
         0
     };
     let usable = (grid_width - border - bar).max(160);
-    let fixed: i32 = widths[1..].iter().sum();
-    if fixed + widths[0] <= usable {
-        widths[0] = usable - fixed;
+    let distribute = columns.iter().any(|column| {
+        matches!(
+            column.computed,
+            Some(ComputedColumn::StatRequirementsSummary)
+        )
+    });
+    if distribute {
+        let total: i32 = widths.iter().sum();
+        if total > 0 && total < usable {
+            let spare = usable - total;
+            let mut assigned = 0;
+            for (index, width) in widths.iter_mut().enumerate() {
+                let share = if index + 1 == count {
+                    spare - assigned
+                } else {
+                    (i64::from(spare) * i64::from(*width) / i64::from(total)) as i32
+                };
+                *width += share;
+                assigned += share;
+            }
+        }
+    } else {
+        let fixed: i32 = widths[1..].iter().sum();
+        if fixed + widths[0] <= usable {
+            widths[0] = usable - fixed;
+        }
     }
     for (col, width) in widths.into_iter().enumerate() {
         if ui[grid].columns()[col].get_width() != width {
@@ -4654,7 +4678,18 @@ fn layout_master_detail(
     let available_width = (content_width - 2 * TAB_MARGIN).max(200);
     let body_top = 4;
     let column_gap = 12;
-    let right_width = ((available_width - column_gap) * 36 / 100).max(240);
+    let distribute_grid = columns.iter().any(|column| {
+        matches!(
+            column.computed,
+            Some(ComputedColumn::StatRequirementsSummary)
+        )
+    });
+    let (detail_percent, detail_min) = if distribute_grid {
+        (32, 220)
+    } else {
+        (36, 240)
+    };
+    let right_width = ((available_width - column_gap) * detail_percent / 100).max(detail_min);
     let left_width = (available_width - right_width - column_gap).max(280);
     let body_height = (max_tab_height - body_top - 8).max(100);
     let container_height = (body_top + body_height + 4 + TAB_BOTTOM).max(60);
@@ -4769,13 +4804,20 @@ fn layout_master_detail(
     }
     if !stats.is_empty() {
         let stat_gap = 8;
-        let stat_cols = 3i32;
         let stat_label_width = stats
             .iter()
             .map(|cell| ui.text_size(ui[cell.label].caption(), false).width + 2)
             .max()
             .unwrap_or(30)
             .max(28);
+        let min_stat_width = (stat_label_width + 48).max(78);
+        let stat_cols = if inner_width >= min_stat_width * 3 + stat_gap * 2 {
+            3
+        } else if inner_width >= min_stat_width * 2 + stat_gap {
+            2
+        } else {
+            1
+        };
         let stat_width = ((inner_width - stat_gap * (stat_cols - 1)) / stat_cols).max(70);
         for (index, cell) in stats.iter().enumerate() {
             let col = index as i32 % stat_cols;
@@ -7835,7 +7877,12 @@ pub(crate) fn refresh_grid(
                         text = stat_requirements_summary(row, &grid.item_fields);
                     }
                     ComputedColumn::RefListCount { field } => {
-                        text = ref_list_count(row, field).to_string();
+                        let count = ref_list_count(row, field);
+                        text = if count == 0 {
+                            "\u{2014}".to_owned()
+                        } else {
+                            count.to_string()
+                        };
                     }
                 }
             } else if let Some(field) = &column.field
@@ -8156,7 +8203,7 @@ fn stat_requirements_summary(row: &Value, item_fields: &[Field]) -> String {
         parts.push(format!("{short} {value}"));
     }
     if parts.is_empty() {
-        "(none)".to_owned()
+        "\u{2014}".to_owned()
     } else {
         parts.join(", ")
     }
