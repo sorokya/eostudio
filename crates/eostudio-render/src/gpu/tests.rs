@@ -2,6 +2,7 @@
 //! comparison, 5,000-sprite timing and an ignored interactive demo.
 
 use std::future::Future;
+use std::path::Path;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
@@ -470,7 +471,7 @@ fn draw_scene_to_image(
     target.read(device, queue)
 }
 
-fn write_gpu_vs_cpu_png(gpu: &Rgba8, cpu: &Rgba8, path: &str) {
+fn write_gpu_vs_cpu_png(gpu: &Rgba8, cpu: &Rgba8, path: &Path) {
     use eostudio_egf::bitmap::Rgba8Image;
     use eostudio_egf::png::encode_png;
 
@@ -521,9 +522,6 @@ fn write_gpu_vs_cpu_png(gpu: &Rgba8, cpu: &Rgba8, path: &str) {
         pixels: sheet.pixels,
     };
     let encoded = encode_png(&image).expect("encode gpu-vs-cpu.png");
-    if let Some(parent) = std::path::Path::new(path).parent() {
-        std::fs::create_dir_all(parent).expect("create scratchpad directory");
-    }
     std::fs::write(path, encoded).expect("write gpu-vs-cpu.png");
 }
 
@@ -659,7 +657,7 @@ fn gpu_matches_cpu_rasteriser_on_synthetic_scene() {
     write_gpu_vs_cpu_png(
         &gpu,
         &cpu,
-        "/tmp/claude-1000/s/063824200243/scratchpad/gpu-vs-cpu.png",
+        &crate::tests::review_dir().join("gpu-vs-cpu.png"),
     );
 
     assert_eq!(gpu.width, cpu.width);

@@ -245,7 +245,7 @@ fn capture_size(width: i32, height: i32, size: &str) {
 }
 
 #[test]
-#[ignore = "UX polish review screenshots (writes ux-polish-*.png to the scratchpad; run with --ignored)"]
+#[ignore = "UX polish review screenshots (writes ux-polish-*.png to target/review; run with --ignored)"]
 fn ux_polish_review_screenshots() {
     if eostudio_testdata::server().is_none() || eostudio_testdata::client().is_none() {
         eprintln!("skipping ux_polish_review_screenshots: test data is missing");

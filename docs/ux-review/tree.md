@@ -9,7 +9,7 @@ feedback, undo, removed-graphic references), and create/rename/delete flows for
 client strings, help pages, quests and maps. Reviewed headlessly through the
 real test project with `tests::ux_tree` at 1024×768 and 1920×1080; screenshots:
 `ux-tree-1024-*.png` and `ux-tree-1920-*.png` in
-`/tmp/claude-1000/s/063824200243/scratchpad`.
+`target/review`.
 
 ## Defects and outcomes
 
@@ -62,7 +62,7 @@ real test project with `tests::ux_tree` at 1024×768 and 1920×1080; screenshots
 ## Verification
 
 - `cargo xtask check` (log:
-  `/tmp/claude-1000/s/063824200243/scratchpad/ux-tree-check.log`) — passed.
+  `target/review/ux-tree-check.log`) — passed.
 - `cargo run -q -p eostudio-cli -- roundtrip vanilla /home/sorokya/Projects/EO/eostudio/target/testdata/server`
   — 337/337 passed.
 - Targeted tests added in `crates/eostudio/src/tests/ux_tree.rs` (module

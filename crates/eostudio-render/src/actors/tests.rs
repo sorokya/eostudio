@@ -1207,7 +1207,6 @@ fn rasteriser_pixel_keyed_uses_the_source_1_32_pixel() {
 
 const GREY: [u8; 3] = [96, 96, 96];
 const DIAMOND: [u8; 4] = [215, 215, 80, 255];
-const SCRATCH_DIR: &str = "/tmp/claude-1000/s/063824200243/scratchpad";
 
 struct TempDir {
     path: PathBuf,
@@ -1517,10 +1516,7 @@ fn real_data_npc_and_character_contact_sheets() {
             }
         }
     }
-    save_png(
-        &npc_sheet,
-        Path::new(SCRATCH_DIR).join("npcs.png").as_path(),
-    );
+    save_png(&npc_sheet, &crate::tests::review_dir().join("npcs.png"));
     assert_local_golden("actors_npcs", &npc_sheet);
 
     // ---- Character contact sheet -----------------------------------------
@@ -1589,7 +1585,7 @@ fn real_data_npc_and_character_contact_sheets() {
     }
     save_png(
         &char_sheet,
-        Path::new(SCRATCH_DIR).join("characters.png").as_path(),
+        &crate::tests::review_dir().join("characters.png"),
     );
     assert_local_golden("actors_characters", &char_sheet);
 }

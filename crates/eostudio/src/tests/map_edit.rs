@@ -1292,7 +1292,7 @@ fn fb_mapui_add_second_spawn_and_select_it() {
 
 /// Screenshots for the compact map editor redesign (run with `--ignored`).
 #[test]
-#[ignore = "writes the fb-mapui-* review screenshots to the scratchpad"]
+#[ignore = "writes the fb-mapui-* review screenshots to target/review"]
 fn fb_mapui_screenshots() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping fb-mapui screenshots: server data missing");

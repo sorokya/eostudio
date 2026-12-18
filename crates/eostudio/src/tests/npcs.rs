@@ -196,11 +196,10 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
     }
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
 
-    // Snapshot the open NPC editor, also saving it to the requested scratch path.
+    // Snapshot the open NPC editor to the review directory.
     h.ui()[scroll].scroll_to(Point::new(0, 0));
     let image = h.render();
-    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(scratch).expect("create scratch directory");
+    let scratch = review_dir();
     image
         .save_png(&scratch.join("a4-npc.png"))
         .expect("save NPC editor snapshot");
@@ -457,12 +456,9 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
     h.press_key(InputKey::Down, Modifiers::ALT);
     let pick = h.app().ref_ui.picker.pick_list();
     assert!(h.ui()[pick].is_open(), "Alt+Down opens the picker");
-    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a7-drops.png");
-    if let Some(parent) = snapshot.parent() {
-        fs::create_dir_all(parent).expect("create snapshot directory");
-    }
+    let snapshot = review_dir().join("a7-drops.png");
     h.render()
-        .save_png(snapshot)
+        .save_png(&snapshot)
         .expect("save the drops grid picker snapshot");
 
     // Type part of another item's name; Enter picks it and changes the drop.
@@ -1122,8 +1118,7 @@ fn npc_preview_updates_on_graphic_edit_and_undo() {
         BitmapRef::new(21, (40 * old_graphic + 61) as u32)
     );
 
-    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(scratch).expect("create scratch directory");
+    let scratch = review_dir();
     h.render()
         .save_png(&scratch.join("a9-npc.png"))
         .expect("save a9-npc.png");

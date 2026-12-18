@@ -1762,7 +1762,7 @@ fn fb5_nosim_schema_update_screenshots() {
 }
 
 #[test]
-#[ignore = "fb5 records feedback screenshots (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "fb5 records feedback screenshots (writes PNGs to target/review; run with --ignored)"]
 fn fb5_records_schema_update_screenshots() {
     for (width, height) in [(1024, 768), (1920, 1080)] {
         let temp = TempDir::new(&format!("fb5-records-schema-shots-{width}"));

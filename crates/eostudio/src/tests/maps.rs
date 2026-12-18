@@ -476,8 +476,7 @@ fn map_document_town_snapshot_with_overlays() {
     );
     h.click(npc_toggle);
     h.render();
-    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(scratch).expect("create scratch directory");
+    let scratch = review_dir();
     h.render()
         .save_png(&scratch.join("a9-map.png"))
         .expect("save a9-map.png");

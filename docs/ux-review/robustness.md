@@ -3,7 +3,7 @@
 Area: bug-free behaviour under random UI actions, project switching, external file changes,
 malformed/unreadable files, missing graphics and read-only folders. Exercised headlessly on a
 real imported project and an empty new project with `crates/eostudio/src/tests/robustness.rs`;
-screenshots live in `/tmp/claude-1000/s/063824200243/scratchpad/ux-robust-*.png`.
+screenshots live in `target/review/ux-robust-*.png`.
 
 ## Random UI exercise
 
@@ -53,8 +53,8 @@ files, graphics, lock, formulas and quest catalogue override.
 
 - Random smoke: both real and empty project, 300 steps, passed.
 - Long ignored run: 50 seeds × 2000 steps, passed clean (log:
-  `/tmp/claude-1000/s/063824200243/scratchpad/ux-robust-long.log`).
-- `cargo xtask check` (log: `/tmp/claude-1000/s/063824200243/scratchpad/ux-robust-check.log`):
+  `target/review/ux-robust-long.log`).
+- `cargo xtask check` (log: `target/review/ux-robust-check.log`):
   passed.
 - `cargo run -q -p eostudio-cli -- roundtrip vanilla
   /home/sorokya/Projects/EO/eostudio/target/testdata/server`: 337/337 passed.

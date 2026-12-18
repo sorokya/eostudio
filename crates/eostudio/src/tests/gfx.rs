@@ -70,8 +70,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
         caption_for("gfx025"),
         format!("Spell Icons ({})", expected_count("gfx025"))
     );
-    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(scratch).expect("create scratchpad");
+    let scratch = review_dir();
     let gfx021_node = h.ui()[tree].find("gfx:gfx021").expect("NPC row");
     h.ui()[tree].select(Some(gfx021_node));
     h.render()
@@ -420,8 +419,6 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         return;
     };
     let source = h.app().bitmaps.clone().expect("bitmap source");
-    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(scratch).expect("create scratchpad");
 
     // 1. Picker preselection: current value selected, visible and centred
     // before the dialog is first shown.

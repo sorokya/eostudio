@@ -1543,7 +1543,7 @@ fn git_panel_states_explain_and_disable_actions() {
 }
 
 #[test]
-#[ignore = "UX dialogs Git state screenshots (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "UX dialogs Git state screenshots (writes PNGs to target/review; run with --ignored)"]
 fn ux_dialogs_git_state_screens() {
     let temp = TempDir::new("ux-dialogs-git");
     for (width, height, label) in [(1024u32, 768u32, "1024"), (1920, 1080, "1920")] {

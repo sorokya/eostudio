@@ -8,7 +8,7 @@
 //!
 //! Everything else is safe to run in parallel: `TempDir` names include the
 //! process id, a timestamp and an atomic counter; `save_app_screenshot` writes
-//! distinct file names into the shared scratchpad directory; and bevel's
+//! distinct file names into the shared review directory; and bevel's
 //! headless `Harness` creates its own renderer/GPU context (its process-wide
 //! caches are immutable `OnceLock`s or atomics). No global test lock is needed.
 //! If a future test introduces shared mutable process-wide state, add a narrow
@@ -1111,16 +1111,31 @@ fn toolbar_button_point(h: &mut Harness<App>, index: usize, arrow: bool) -> Poin
     Point::new(rect.x + local_x, rect.y + 2 + 11)
 }
 
-/// Saves the app render to `<scratchpad>/<name>.png` for review.
+/// Review output directory: `$EOSTUDIO_REVIEW_DIR` if set, else
+/// `<workspace root>/target/review/`. Created on demand.
+pub(super) fn review_dir() -> PathBuf {
+    let dir = match std::env::var_os("EOSTUDIO_REVIEW_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("target/review"),
+    };
+    fs::create_dir_all(&dir).expect("create review directory");
+    dir
+}
+
+/// Saves the app render to `<review dir>/<name>.png` for review.
 ///
 /// Add new app tests to the matching area module under `crates/eostudio/src/tests/`
 /// (for example `maps.rs`, `npcs.rs`, `schema_driven_m49.rs`), never to the old
 /// single file, and keep screenshot names unique because tests run in parallel.
 pub(super) fn save_app_screenshot(h: &mut Harness<App>, name: &str) {
-    let dir = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(dir).expect("create scratchpad directory");
+    let path = review_dir().join(name);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create review directory");
+    }
     h.render()
-        .save_png(&dir.join(name))
+        .save_png(&path)
         .unwrap_or_else(|error| panic!("save {name}: {error}"));
 }
 

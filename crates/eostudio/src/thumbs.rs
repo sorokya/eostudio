@@ -891,6 +891,17 @@ mod tests {
     use eostudio_formats::client::{self, ClientFile};
     use eostudio_formats::vanilla::{self, VanillaFile};
 
+    fn review_dir() -> std::path::PathBuf {
+        let dir = match std::env::var_os("EOSTUDIO_REVIEW_DIR") {
+            Some(dir) => std::path::PathBuf::from(dir),
+            None => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join("target/review"),
+        };
+        std::fs::create_dir_all(&dir).expect("create review directory");
+        dir
+    }
+
     fn tiny_png() -> Vec<u8> {
         let image = Rgba8Image::new(
             4,
@@ -1643,11 +1654,8 @@ mod tests {
 
         let sheet = Rgba8Image::new(width, height, canvas).expect("contact sheet image");
         let png = encode_png(&sheet).expect("encode contact sheet");
-        let path = std::path::Path::new("/tmp/claude-1000/s/063824200243/scratchpad/contact.png");
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create scratchpad");
-        }
-        std::fs::write(path, png).expect("write contact sheet");
+        let path = review_dir().join("contact.png");
+        std::fs::write(&path, png).expect("write contact sheet");
         eprintln!(
             "wrote contact sheet {} ({width}x{height}: 64 items, 32 NPCs, 16 spells)",
             path.display()

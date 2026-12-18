@@ -121,6 +121,6 @@ Entity List, palette stamp lists, reference fields, record editors, pickers and 
 `crates/eostudio/src/icons.rs` unit tests check every grid is 16×16, uses only the shared
 palette, is distinct and has a distinct non-empty disabled variant. The app test
 `fb2_icons_contact_sheet` renders every icon at 1× and 4×, normal and disabled, with names to
-`/tmp/claude-1000/s/063824200243/scratchpad/fb3-icons-sheet.png`. Toolbar review shots are
+`target/review/fb3-icons-sheet.png`. Toolbar review shots are
 `fb2-icons-toolbar-map.png` and `fb2-icons2-toolbar.png` (map tab active), and
 `fb2-icons-toolbar-record.png` (record tab active).
