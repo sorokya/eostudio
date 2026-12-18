@@ -175,7 +175,7 @@ previews = ["inventory", "ground", "equipment"]
   carry the TOML span (line and column) and path.
 - Values are strings, integers, or lists of strings. The app understands this
   fixed vocabulary:
-  - `equip_slot`: the combat/simulator slot (`weapon`, `shield`, `armor`,
+  - `equip_slot`: the equipment slot (`weapon`, `shield`, `armor`,
     `hat`, `boots`, `gloves`, `accessory`, `belt`, `necklace`, `ring`,
     `armlet`, `bracer`).
   - `paperdoll`: the gendered gfx library pair holding the worn graphic
@@ -359,7 +359,7 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
   triple's x/y lies outside the referenced map's bounds, and record tooltips
   show a `coord_map` field marked for tooltips as `Map name (x,y)`.
 - `stats.str`, `stats.intl`, `stats.wis`, `stats.agi`, `stats.con`,
-  `stats.cha` — a character stat field. The item/class combat simulator reads
+  `stats.cha` — a character stat field. The item/class combat evaluation reads
   these six stats through their roles and ignores extra schema fields; skill
   master stat-requirement rows also carry these roles for the compact
   `Requires` summary column.

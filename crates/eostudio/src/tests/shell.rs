@@ -2886,7 +2886,6 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
         "Add Map",
         "Add Quest",
         "Open Formulas",
-        "Open Combat Simulator",
         "Open Items Schema",
         "Build Project\u{2026}",
         "Import Vanilla Server\u{2026}",
@@ -2899,6 +2898,15 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
             "palette is missing {expected:?}: {labels:?}"
         );
     }
+    assert!(
+        !labels.iter().any(|label| label.contains("Simulator")),
+        "the removed combat simulator is not offered: {labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|label| label.starts_with('/')),
+        "recent projects show a display caption, not a raw path: {labels:?}"
+    );
+
     let rows = crate::shell::commands::pick_rows(
         &h.app().palette_state.specs,
         &h.app().palette_state.shown,

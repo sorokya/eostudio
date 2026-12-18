@@ -7,8 +7,8 @@
 //!
 //! - **Unspent**: no stat points are spent (only the class's own stat bonus).
 //! - **Even (main stats)**: 3 points per level from level 2 onward, assigned
-//!   round-robin to the stats its stat group's formulas read — the documented
-//!   simulator "Auto stats" rule (`docs/combat.md` §1.7).
+//!   round-robin to the stats its stat group's formulas read — the auto stats
+//!   rule (`docs/combat.md` §1.7).
 //!
 //! The four class-derived values come from the stat group's `damage`,
 //! `accuracy`, `evade` and `armor` expressions; `hp`, `tp` and `sp` come from
@@ -200,11 +200,10 @@ fn all_stats() -> Vec<Stat> {
 }
 
 /// The stats each stat group's class-derived formulas raise, in the
-/// round-robin order documented for the simulator's Auto stats rule
-/// (`docs/combat.md` §1.7; `sim_panel::auto_base_stats`):
-/// 0 (Melee), 1 (Rogue) and 3 (Archer) raise STR/AGI/CON, 2 (Magic) raises
-/// INT/WIS/AGI/CON, and any other group (Peasant/unknown) spreads over all
-/// six stats.
+/// round-robin order documented for the auto stats rule (`docs/combat.md`
+/// §1.7): 0 (Melee), 1 (Rogue) and 3 (Archer) raise STR/AGI/CON, 2 (Magic)
+/// raises INT/WIS/AGI/CON, and any other group (Peasant/unknown) spreads over
+/// all six stats.
 fn main_stats_for_group(stat_group: i32) -> Vec<Stat> {
     match stat_group {
         0 | 1 | 3 => vec![Stat::Str, Stat::Agi, Stat::Con],

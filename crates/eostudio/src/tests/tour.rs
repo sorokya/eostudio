@@ -520,7 +520,7 @@ fn m47_v1_screenshot_tour() {
             'g',
             "Git menu: Commit, Pull/Push/Fetch, branches, History and Initialize Repository",
         ),
-        ("tools", 't', "Tools menu: Combat Simulator and Options"),
+        ("tools", 't', "Tools menu: Options"),
         (
             "window",
             'w',
@@ -1682,7 +1682,7 @@ fn m47_v1_screenshot_tour() {
     );
 
     // ------------------------------------------------------------------
-    // 9. Formulas, simulator, validation filters, output, about, prompts
+    // 9. Formulas, validation filters, output, about, prompts
     // ------------------------------------------------------------------
     m47_v1_close_all_docs(&mut h);
     m47_v1_tree_clear_filter(&mut h);
@@ -1710,136 +1710,8 @@ fn m47_v1_screenshot_tour() {
         &mut h,
         "formulas",
         "editor",
-        "Formulas document opened from the Formulas tree root: formula list, expression editor, sample variables, live result and the Open Combat Simulator button.",
+        "Formulas document opened from the Formulas tree root: formula list, expression editor, sample variables and live result.",
     );
-    if let Some(button) = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == DocKey::Formulas)
-        .and_then(|document| document.formula.as_ref())
-        .map(|formula| formula.open_simulator_button)
-    {
-        h.click_widget(button);
-        let _ = h.render();
-        h.send(Msg::Sim(SimMsg::Run {
-            owner: DocKey::Simulator,
-        }));
-        let _ = h.render();
-        let _ = h.render();
-        tour.shot(
-            &mut h,
-            "formulas",
-            "simulator-opened",
-            "The Formulas document's Open Combat Simulator button opens the standalone Combat Simulator document, run with its result grid and histogram.",
-        );
-    }
-
-    // Combat Simulator document: one screenshot per mode after Run.
-    let sim_npc = project
-        .tables
-        .get("npcs")
-        .and_then(|npcs| {
-            npcs.iter().find_map(|(key, record)| {
-                let npc = NpcStats::from_record(&project, None, record);
-                (project.npc_is_fightable(record) && !npc.name.trim().is_empty())
-                    .then(|| key.clone())
-            })
-        })
-        .or_else(|| m47_v1_sorted_keys(&project, "npcs").first().cloned());
-    let sim_class = m47_v1_sorted_keys(&project, "classes").first().cloned();
-    let sim_items = project.tables.get("items");
-    let sim_weapon = sim_items.and_then(|items| {
-        items.iter().find_map(|(key, record)| {
-            (ItemStats::from_record(&project, None, record).item_type == 10).then(|| key.clone())
-        })
-    });
-    let sim_armor = sim_items.and_then(|items| {
-        items.iter().find_map(|(key, record)| {
-            (ItemStats::from_record(&project, None, record).item_type == 12).then(|| key.clone())
-        })
-    });
-    let sim_attack_spell = project.tables.get("spells").and_then(|spells| {
-        spells.iter().find_map(|(key, record)| {
-            (SpellStats::from_record(&project, None, record).skill_type == 1).then(|| key.clone())
-        })
-    });
-    let sim_heal_spell = project.tables.get("spells").and_then(|spells| {
-        spells.iter().find_map(|(key, record)| {
-            (SpellStats::from_record(&project, None, record).skill_type == 0).then(|| key.clone())
-        })
-    });
-    // Give the simulator document the available centre height.
-    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems)));
-    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Output)));
-    let _ = h.render();
-    h.send(Msg::Menu(MenuMsg::CombatSimulator));
-    let _ = h.render();
-    let sim_doc = DocKey::Simulator;
-    if let Some(class) = sim_class.clone() {
-        h.send(Msg::Sim(SimMsg::Picked {
-            owner: sim_doc.clone(),
-            pick: FormulaPick::Class,
-            key: Some(class),
-        }));
-    }
-    if let Some(defender) = sim_npc.clone() {
-        h.send(Msg::Sim(SimMsg::Picked {
-            owner: sim_doc.clone(),
-            pick: FormulaPick::Defender,
-            key: Some(defender),
-        }));
-    }
-    if let Some(weapon) = sim_weapon.clone() {
-        h.send(Msg::Sim(SimMsg::Picked {
-            owner: sim_doc.clone(),
-            pick: FormulaPick::Slot(EquipSlot::Weapon),
-            key: Some(weapon),
-        }));
-    }
-    if let Some(armor) = sim_armor.clone() {
-        h.send(Msg::Sim(SimMsg::Picked {
-            owner: sim_doc.clone(),
-            pick: FormulaPick::Slot(EquipSlot::Armor),
-            key: Some(armor),
-        }));
-    }
-    for mode in crate::sim_panel::SimMode::ALL {
-        h.send(Msg::Sim(SimMsg::Mode {
-            owner: sim_doc.clone(),
-            row: mode.index(),
-        }));
-        match mode {
-            crate::sim_panel::SimMode::SpellNpc => {
-                h.send(Msg::Sim(SimMsg::Picked {
-                    owner: sim_doc.clone(),
-                    pick: FormulaPick::Spell,
-                    key: sim_attack_spell.clone(),
-                }));
-            }
-            crate::sim_panel::SimMode::Heal => {
-                h.send(Msg::Sim(SimMsg::Picked {
-                    owner: sim_doc.clone(),
-                    pick: FormulaPick::Spell,
-                    key: sim_heal_spell.clone(),
-                }));
-            }
-            _ => {}
-        }
-        h.send(Msg::Sim(SimMsg::Run {
-            owner: sim_doc.clone(),
-        }));
-        let _ = h.render();
-        let _ = h.render();
-        tour.shot(
-            &mut h,
-            "simulator",
-            &format!("mode-{}", m47_v1_slug(mode.label())),
-            &format!("Combat Simulator document (Tools > Combat Simulator) with mode '{}' selected and Run executed; results grid and histogram shown (Problems/Output panels hidden for room).", mode.label()),
-        );
-    }
-    h.send(Msg::View(ViewMsg::ResetLayout));
-    let _ = h.render();
 
     // Problems panel edge cases: trigger a warning by editing a record, then filter.
     m47_v1_close_all_docs(&mut h);
@@ -2836,7 +2708,7 @@ fn m11_final_tour() {
         tour.shot(
             &mut h,
             "formulas-editor",
-            "Formulas document with the formula list, expression editor, sample variables, live result and Open Combat Simulator button.",
+            "Formulas document with the formula list, expression editor, sample variables and live result.",
         );
     } else {
         tour.skip("Formulas editor", "formulas document did not open");

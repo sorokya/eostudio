@@ -22,7 +22,6 @@ use bevel::{
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, ThumbSize, record_icon};
-use eostudio_core::combat::{EquipSlotKind, SpellStats};
 use eostudio_core::edit::{self, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
@@ -32,7 +31,7 @@ use eostudio_core::schema::{FieldLookup, FieldRef};
 use crate::app::App;
 use crate::documents::{DocKey, Document};
 use crate::editor::record::{self, FieldBinding};
-use crate::msg::{EditorMsg, FormulaPick, Msg, RefMsg, SimMsg};
+use crate::msg::{EditorMsg, Msg, RefMsg};
 use crate::shell::status;
 
 const ROW_HEIGHT: i32 = 21;
@@ -748,8 +747,7 @@ pub struct PickerEntry {
     /// The row's primary text.
     #[allow(dead_code)] // read by picker tests
     pub label: String,
-    /// The row's right-aligned detail text (the record's stable key, dimmed;
-    /// omitted for the simulator's item selectors).
+    /// The row's right-aligned detail text (the record's stable key, dimmed).
     #[allow(dead_code)] // read by picker tests
     pub detail: Option<String>,
 }
@@ -762,8 +760,6 @@ pub struct PickerSession {
     pub entries: Vec<PickerEntry>,
     /// How a picked row is written back to the record.
     pub value_kind: PickerValueKind,
-    /// Set when the reusable picker was opened by the Formulas document.
-    pub formula_pick: Option<FormulaPick>,
 }
 
 /// The reusable table picker backed by one form-level `PickList`.
@@ -801,7 +797,7 @@ impl RecordPicker {
         filter: Option<String>,
         value_kind: PickerValueKind,
     ) {
-        let (entries, rows) = build_picker_rows(project, table, service, None, None, false);
+        let (entries, rows) = build_picker_rows(project, table, service);
         let selected = current_row(&entries, current, project, table);
         ui[self.pick].set_rows(rows);
         ui.open_pick_list(self.pick, anchor);
@@ -816,7 +812,6 @@ impl RecordPicker {
             path,
             entries,
             value_kind,
-            formula_pick: None,
         });
     }
 
@@ -858,57 +853,6 @@ impl RecordPicker {
             path,
             entries,
             value_kind: PickerValueKind::Lookup { apply_all },
-            formula_pick: None,
-        });
-    }
-
-    /// Opens the same picker for a Formulas-document choice (class/item/NPC/spell).
-    ///
-    /// `spell_type` restricts the spells table by its `type` field (`SkillType`:
-    /// 0 Heal, 1 Attack, 2 Bard, 3 Discover; docs/fields.md:266, docs/combat.md §3.1).
-    #[allow(clippy::too_many_arguments)]
-    pub fn open_formula(
-        &mut self,
-        ui: &mut Ui<Msg>,
-        project: &Project,
-        service: Option<&ThumbService>,
-        doc: DocKey,
-        pick: FormulaPick,
-        table: &str,
-        spell_type: Option<i32>,
-        equip_slot: Option<EquipSlotKind>,
-        current: Option<&Key>,
-        anchor: Rect,
-        filter: Option<String>,
-    ) {
-        let npc_fightable = matches!(pick, FormulaPick::Defender);
-        let (entries, rows) = build_picker_rows(
-            project,
-            table,
-            service,
-            spell_type,
-            equip_slot,
-            npc_fightable,
-        );
-        let selected = current.and_then(|key| {
-            entries
-                .iter()
-                .position(|entry| entry.key.as_ref() == Some(key))
-        });
-        ui[self.pick].set_rows(rows);
-        ui.open_pick_list(self.pick, anchor);
-        if let Some(index) = selected {
-            ui[self.pick].select(Some(index));
-        }
-        if let Some(filter) = filter {
-            ui[self.pick].set_filter(filter);
-        }
-        self.session = Some(PickerSession {
-            doc,
-            path: FieldPath::default(),
-            entries,
-            value_kind: PickerValueKind::Reference,
-            formula_pick: Some(pick),
         });
     }
 
@@ -949,7 +893,7 @@ pub(crate) fn map_picker_rows(
     project: &Project,
     service: Option<&ThumbService>,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
-    let (mut entries, mut rows) = build_picker_rows(project, "maps", service, None, None, false);
+    let (mut entries, mut rows) = build_picker_rows(project, "maps", service);
     if entries.first().is_some_and(|entry| entry.key.is_none()) {
         entries.remove(0);
         rows.remove(0);
@@ -961,9 +905,6 @@ fn build_picker_rows(
     project: &Project,
     table: &str,
     service: Option<&ThumbService>,
-    spell_type: Option<i32>,
-    equip_slot: Option<EquipSlotKind>,
-    npc_fightable: bool,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
     let fallback = table_icon(table);
     let mut entries = vec![PickerEntry {
@@ -974,15 +915,10 @@ fn build_picker_rows(
         detail: None,
     }];
     let mut rows = vec![PickRow::new("(none)")];
-    for record in table_records(project, table, spell_type, equip_slot, npc_fightable) {
-        let hide_detail = table == "items" && equip_slot.is_some();
-        let detail = if hide_detail {
-            None
-        } else {
-            // The row's primary text is the record's name (for maps, the map
-            // name); the dimmed right column is its stable key, never a raw id.
-            Some(record.key.as_str().to_owned())
-        };
+    for record in table_records(project, table) {
+        // The row's primary text is the record's name (for maps, the map
+        // name); the dimmed right column is its stable key, never a raw id.
+        let detail = Some(record.key.as_str().to_owned());
         let image = match (&record.icon_key, service) {
             (Some(key), Some(service)) => service
                 .request(key.clone())
@@ -1059,13 +995,7 @@ struct PickerRecord {
     icon_key: Option<ThumbKey>,
 }
 
-fn table_records(
-    project: &Project,
-    table: &str,
-    spell_type: Option<i32>,
-    equip_slot: Option<EquipSlotKind>,
-    npc_fightable: bool,
-) -> Vec<PickerRecord> {
+fn table_records(project: &Project, table: &str) -> Vec<PickerRecord> {
     let mut out = Vec::new();
     match table {
         "maps" => {
@@ -1097,27 +1027,6 @@ fn table_records(
         _ => {
             if let Some(records) = project.tables.get(table) {
                 for (key, record) in records {
-                    // docs/fields.md:266 (`type`, enum SkillType: 0 Heal, 1 Attack,
-                    // 2 Bard, 3 Discover); docs/combat.md §3.1.
-                    if table == "spells"
-                        && let Some(wanted) = spell_type
-                        && SpellStats::from_record(project, None, record).skill_type != wanted
-                    {
-                        continue;
-                    }
-                    // Equipment selectors list only items whose schema
-                    // `equip_slot` attribute matches the chosen slot.
-                    if table == "items"
-                        && let Some(wanted) = equip_slot
-                        && project.item_equip_slot_kind(record) != Some(wanted)
-                    {
-                        continue;
-                    }
-                    // The Combat Simulator's NPC picker lists only NPC types in
-                    // the project schema's `combat` flag.
-                    if table == "npcs" && npc_fightable && !project.npc_is_fightable(record) {
-                        continue;
-                    }
                     let id = project.lock.table(table).and_then(|lock| lock.id_of(key));
                     let name = record_display_name(project, table, key, record);
                     let icon_key = record_icon(project, table, record).map(|mut icon| {
@@ -1267,18 +1176,6 @@ impl App {
                 let Some(entry) = session.entries.get(index) else {
                     return;
                 };
-                if let Some(pick) = session.formula_pick {
-                    let key = entry.key.clone();
-                    self.handle_sim_message(
-                        ui,
-                        SimMsg::Picked {
-                            owner: session.doc,
-                            pick,
-                            key,
-                        },
-                    );
-                    return;
-                }
                 let value = match &session.value_kind {
                     PickerValueKind::Reference => match &entry.key {
                         Some(key) => Value::Ref(RefValue::Key(key.clone())),
@@ -1343,9 +1240,6 @@ impl App {
                 let Some(session) = self.ref_ui.picker.take_session() else {
                     return;
                 };
-                if session.formula_pick.is_some() {
-                    return;
-                }
                 let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
                 if let Some(grid_path) = grid_path {
                     self.focus_grid_for_doc(ui, &session.doc, &grid_path);

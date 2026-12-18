@@ -1654,6 +1654,114 @@ fn fb5_schema_update_check_all_uncheck_all_and_apply_all_in_one_undo() {
 }
 
 #[test]
+fn fb5_nosim_schema_update_plain_descriptions_and_tooltips() {
+    let temp = TempDir::new("fb5-nosim-schema-plain");
+    let project_dir = temp.path.join("project");
+    build_legacy_attrs_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1100, 720);
+    let _ = h.render();
+
+    h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
+    let _ = h.render();
+    let _ = h.render();
+    let (checks, headings) = {
+        let dialog = h
+            .app()
+            .schema_update_dialog
+            .as_ref()
+            .expect("Schema update dialog opens");
+        (dialog.checks.clone(), dialog.headings.clone())
+    };
+    let heading_texts: Vec<String> = headings
+        .iter()
+        .map(|handle| h.ui()[*handle].caption().to_owned())
+        .collect();
+    assert_eq!(
+        heading_texts,
+        vec!["Items".to_owned(), "Settings".to_owned()],
+        "changes are grouped by table and kind with plain headings"
+    );
+    let captions: Vec<String> = checks
+        .iter()
+        .map(|handle| h.ui()[*handle].caption().to_owned())
+        .collect();
+    let expected = "Item type Accessory: new setting Equipment slot = Accessory";
+    let index = captions
+        .iter()
+        .position(|caption| caption == expected)
+        .unwrap_or_else(|| panic!("plain attribute description missing: {captions:?}"));
+    let hint = h.ui()[checks[index]].hint_text().to_owned();
+    assert!(
+        hint.contains("Add attribute `Accessory.equip_slot` (accessory) on enum `ItemType`"),
+        "row tooltip keeps the raw detail: {hint}"
+    );
+    for caption in &captions {
+        assert!(
+            !caption.contains('`')
+                && !caption.contains("ItemType")
+                && !caption.contains("equip_slot"),
+            "caption is plain language without code identifiers: {caption}"
+        );
+    }
+}
+
+#[test]
+fn fb5_nosim_fresh_import_schema_update_has_no_changes() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping fb5_nosim_fresh_import_schema_update_has_no_changes: test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("fb5-nosim-fresh-schema");
+    let project_dir = temp.path.join("project");
+    import_test_project(&server, &project_dir);
+    let (_guard, mut h) = launch(project_dir, 1100, 720);
+    let _ = h.render();
+    h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
+    let _ = h.render();
+    let _ = h.render();
+    let (items_len, summary_handle) = {
+        let dialog = h
+            .app()
+            .schema_update_dialog
+            .as_ref()
+            .expect("Schema update dialog opens");
+        assert!(
+            dialog.plan.items.is_empty(),
+            "fresh import has no pending changes vs its own preset: {:?}",
+            dialog.plan.items
+        );
+        (dialog.plan.items.len(), dialog.summary)
+    };
+    assert_eq!(items_len, 0);
+    let summary = h.ui()[summary_handle].caption().to_owned();
+    assert!(
+        summary.contains("No differences from preset 0.0.28"),
+        "empty dialog summary: {summary}"
+    );
+}
+
+#[test]
+#[ignore = "fb5-nosim screen review screenshots (run with --ignored)"]
+fn fb5_nosim_schema_update_screenshots() {
+    for (width, height) in [(1024, 768), (1920, 1080)] {
+        let temp = TempDir::new(&format!("fb5-nosim-schema-shots-{width}"));
+        let project_dir = temp.path.join("project");
+        build_legacy_attrs_project(&project_dir);
+        let (_guard, mut h) = launch(project_dir, width, height);
+        let _ = h.render();
+        h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(
+            &mut h,
+            &format!("fb5-nosim-schema-update-{width}x{height}.png"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "fb5 records feedback screenshots (writes PNGs to the scratchpad; run with --ignored)"]
 fn fb5_records_schema_update_screenshots() {
     for (width, height) in [(1024, 768), (1920, 1080)] {

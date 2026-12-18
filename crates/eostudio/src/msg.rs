@@ -8,7 +8,6 @@ use bevel::{
     FolderDialogResult, KeyEvent, ModalResult, MouseEvent, NodeId, Point, Rect, Size, WidgetId,
 };
 use eostudio::thumbs::ThumbReady;
-use eostudio_core::combat::EquipSlot;
 use eostudio_core::edit::{Command, FieldPath};
 use eostudio_core::index::Source;
 use eostudio_core::keys::Key;
@@ -43,7 +42,6 @@ pub enum Msg {
     CoordPicker(CoordPickerMsg),
     Preview(PreviewMsg),
     Formula(FormulaMsg),
-    Sim(SimMsg),
     Gfx(GfxMsg),
     Schema(SchemaMsg),
     Strings(StringsMsg),
@@ -423,73 +421,7 @@ pub enum SchemaMsg {
     },
 }
 
-/// Which simulator picker opened the reusable record picker.
-#[allow(dead_code)] // Weapon/Armor kept for FormulaMsg compatibility; pickers use Slot
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FormulaPick {
-    Class,
-    Weapon,
-    Armor,
-    Defender,
-    Spell,
-    Slot(EquipSlot),
-}
-
-/// Events from a shared simulator panel (Formulas document and editor Combat
-/// tabs). `owner` identifies the document whose panel the event belongs to.
-#[derive(Debug, Clone)]
-pub enum SimMsg {
-    Pick {
-        owner: DocKey,
-        pick: FormulaPick,
-    },
-    Picked {
-        owner: DocKey,
-        pick: FormulaPick,
-        key: Option<Key>,
-    },
-    Level {
-        owner: DocKey,
-        value: i32,
-    },
-    AutoStats {
-        owner: DocKey,
-        enabled: bool,
-    },
-    BaseStat {
-        owner: DocKey,
-        index: usize,
-        value: i32,
-    },
-    Rounds {
-        owner: DocKey,
-        value: i32,
-    },
-    Seed {
-        owner: DocKey,
-        value: i32,
-    },
-    Party {
-        owner: DocKey,
-        value: i32,
-    },
-    Mode {
-        owner: DocKey,
-        row: usize,
-    },
-    Run {
-        owner: DocKey,
-    },
-    /// The debounce timer fired: re-run pending simulator panels.
-    Debounce,
-    /// The simulator document was resized (its root panel changed size).
-    Resize {
-        owner: DocKey,
-    },
-}
-
-/// Events from the Formulas document (formula editor, sample variables and simulator).
-#[allow(dead_code)] // simulator variants kept for scripted tests/backwards compatibility
+/// Events from the Formulas document (formula editor and sample variables).
 #[derive(Debug, Clone)]
 pub enum FormulaMsg {
     Select {
@@ -513,43 +445,6 @@ pub enum FormulaMsg {
         doc: DocKey,
         row: usize,
         text: String,
-    },
-    Pick {
-        doc: DocKey,
-        pick: FormulaPick,
-    },
-    Picked {
-        doc: DocKey,
-        pick: FormulaPick,
-        key: Option<Key>,
-    },
-    SimLevel {
-        doc: DocKey,
-        value: i32,
-    },
-    AutoStats {
-        doc: DocKey,
-        enabled: bool,
-    },
-    BaseStat {
-        doc: DocKey,
-        index: usize,
-        value: i32,
-    },
-    SimRounds {
-        doc: DocKey,
-        value: i32,
-    },
-    SimSeed {
-        doc: DocKey,
-        value: i32,
-    },
-    SimParty {
-        doc: DocKey,
-        value: i32,
-    },
-    Run {
-        doc: DocKey,
     },
 }
 
@@ -999,7 +894,6 @@ pub enum MenuMsg {
     BuildTarget(String),
     BuildAll,
     ManageTargets,
-    CombatSimulator,
     GitCommit,
     GitPull,
     GitPush,
@@ -1015,7 +909,7 @@ pub enum MenuMsg {
     CloseAllDocuments,
     /// Create a new record in `table` (registry-driven "Add <record>" commands).
     AddRecord(String),
-    /// Open one of the built-in documents (`Formulas`, `Simulator`, schemas, graphics, ...).
+    /// Open one of the built-in documents (`Formulas`, schemas, graphics, ...).
     OpenDocument(DocKey),
     /// Activate an already open document tab.
     ActivateDocument(DocKey),
@@ -1516,7 +1410,6 @@ pub enum TreeAction {
     Open,
     ExpandAll,
     CollapseAll,
-    Simulate,
     New,
     Duplicate,
     Delete,

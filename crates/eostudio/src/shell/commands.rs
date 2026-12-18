@@ -143,7 +143,6 @@ pub enum CommandId {
     GitNewBranch,
     GitHistory,
     GitInitialize,
-    CombatSimulator,
     Options,
     CloseAllDocuments,
     NextDocument,
@@ -203,7 +202,6 @@ impl CommandId {
         Self::GitNewBranch,
         Self::GitHistory,
         Self::GitInitialize,
-        Self::CombatSimulator,
         Self::Options,
         Self::CloseAllDocuments,
         Self::NextDocument,
@@ -717,17 +715,6 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             s.enabled = false;
             s
         }
-        CommandId::CombatSimulator => {
-            let mut s = spec(
-                "&Combat Simulator\u{2026}",
-                None,
-                None,
-                None,
-                Menu(MenuMsg::CombatSimulator),
-            );
-            s.enabled = false;
-            s
-        }
         CommandId::Options => spec(
             "&Options\u{2026}",
             None,
@@ -852,7 +839,14 @@ pub fn palette_specs(
         .collect();
     // Recent projects are menu actions too.
     for entry in recent {
-        specs.push(recent_spec(entry));
+        // The palette is a flat list, so name the action and show the
+        // project's display caption instead of its raw path.
+        let mut recent = recent_spec(entry);
+        recent.caption = esc(&format!(
+            "Open Recent Project: {}",
+            crate::display::recent_project_caption_short(entry)
+        ));
+        specs.push(recent);
     }
     // Open document tabs (Window menu).
     for (key, title) in open_docs {
@@ -882,10 +876,6 @@ pub fn palette_specs(
     specs.push(plain_command(
         "Open Formulas".to_owned(),
         MenuMsg::OpenDocument(DocKey::Formulas),
-    ));
-    specs.push(plain_command(
-        "Open Combat Simulator".to_owned(),
-        MenuMsg::OpenDocument(DocKey::Simulator),
     ));
     for table in project.schemas.keys() {
         specs.push(plain_command(

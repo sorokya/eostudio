@@ -442,9 +442,9 @@ impl Project {
         schema.field_enum_attr(field, record, attr)
     }
 
-    /// The combat/simulator equipment slot from the item type's `equip_slot`
-    /// attribute. For two-slot types (`ring`, `armlet`, `bracer`) this is the
-    /// first slot; use [`Self::item_equip_slot_kind`] to find all candidates.
+    /// The equipment slot from the item type's `equip_slot` attribute. For
+    /// two-slot types (`ring`, `armlet`, `bracer`) this is the first slot; use
+    /// [`Self::item_equip_slot_kind`] to find all candidates.
     pub fn item_equip_slot(&self, record: &Record) -> Option<EquipSlot> {
         self.item_equip_slot_kind(record)
             .map(|kind| kind.candidates()[0])

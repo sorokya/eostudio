@@ -1940,10 +1940,6 @@ impl App {
         if !is_record && !is_openable && !is_entry {
             return;
         }
-        let sim_record = node_key
-            .strip_prefix("record:")
-            .and_then(|rest| rest.split_once(':'))
-            .is_some_and(|(table, _)| table == "npcs" || table == "items");
         let enter = Some(Shortcut::key(bevel::Key::Enter));
         let f2 = Some(Shortcut::key(bevel::Key::F(2)));
         let del = Some(Shortcut::key(bevel::Key::Delete));
@@ -1956,14 +1952,6 @@ impl App {
             crate::git_diff_doc::history_path_for_node(project, &node_key).is_some()
         }) {
             menu = menu.item(action_item("Git &History", TreeAction::History, true, None));
-        }
-        if sim_record {
-            menu = menu.item(action_item(
-                "&Simulate Combat\u{2026}",
-                TreeAction::Simulate,
-                true,
-                None,
-            ));
         }
         if is_entry {
             menu = menu.separator();
@@ -2120,16 +2108,6 @@ impl App {
                             ui[self.project_tree].collapse(node);
                         }
                     }
-                }
-            }
-            TreeAction::Simulate => {
-                if let Some((table, key)) = node_key
-                    .strip_prefix("record:")
-                    .and_then(|rest| rest.split_once(':'))
-                    && let Ok(key) = Key::new(key)
-                    && (table == "npcs" || table == "items")
-                {
-                    self.simulate_record(ui, table, &key);
                 }
             }
             TreeAction::CopyKey => {

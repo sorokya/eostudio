@@ -139,8 +139,8 @@ pub enum FormulasError {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Formulas {
     pub format_version: u32,
-    /// Character level cap; the experience table stops here and the
-    /// simulator clamps levels to `1..=max_level`.
+    /// Character level cap; the experience table stops here and character
+    /// evaluation clamps levels to `1..=max_level`.
     pub max_level: i32,
     pub formulas: IndexMap<String, FormulaDef>,
     pub stat_groups: std::collections::BTreeMap<u32, StatGroup>,
@@ -549,7 +549,7 @@ impl Formulas {
         }
     }
 
-    /// Clamps a character level to the simulator's `1..=max_level` range.
+    /// Clamps a character level to `1..=max_level`.
     pub fn clamp_level(&self, level: i32) -> i32 {
         level.clamp(1, self.max_level.max(1))
     }
@@ -858,7 +858,7 @@ mod tests {
         let short = Formulas::from_toml(&f.to_toml().replace("max_level = 253", "max_level = 10"))
             .expect("custom cap");
         assert_eq!(short.exp_table().expect("short table").len(), 11);
-        // Simulator levels clamp to 1..=max_level.
+        // Character evaluation clamps levels to `1..=max_level`.
         assert_eq!(f.clamp_level(0), 1);
         assert_eq!(f.clamp_level(-5), 1);
         assert_eq!(f.clamp_level(252), 252);

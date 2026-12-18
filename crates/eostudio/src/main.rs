@@ -21,8 +21,6 @@ mod quest_doc;
 mod schema_doc;
 mod settings;
 mod shell;
-mod sim_doc;
-mod sim_panel;
 mod strings_doc;
 #[cfg(test)]
 mod tests;

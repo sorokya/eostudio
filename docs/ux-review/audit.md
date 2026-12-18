@@ -48,7 +48,7 @@ small text, clipping, table columns, graph labels and focus cues.
 | Shop editor | No | Grids/cells visible; RefField no cue | Name → Min/Max level → Class RefField → collapse `-` → Trades grid (tabs 7–24 walked cells) → shell. Craft/other tabs not reached before limit. |
 | Inn editor | No | RefField no cue | Name → collapse `-` → Spawn map RefField → map drop → Pick on map → Show on map → Spawn X/Y → Sleep controls → questions grid. |
 | Skill master editor | No | RefField no cue | Name → Min/Max → Class RefField → collapse `-` → Skills grid cells (tabs 6–23) before Add. |
-| Formulas | No | Yes on buttons/memo | Starts in expression Memo, tab goes to Open Combat Simulator (bottom), variable grid cells, Reset, then unmapped/shell, ListBox and back to Memo. |
+| Formulas | No | Yes on buttons/memo | Starts in expression Memo, tab goes to variable grid cells, Reset, then unmapped/shell, ListBox and back to Memo. |
 | Schema editor | No — grid traps Tab | Grid selection visible | 28 Tabs in Fields grid never left the grid (20+ rows × 12 columns); Add Field/Remove/Description and the detail editor were not reached. |
 | Client strings | No — grid traps Tab | Grid selection visible | Tab walks Line/Text cells (`2`, empty, `3`, `Programming`, …); Add/Insert/Remove/Up/Down are unreachable by normal Tab from the grid. |
 | Graphics library | No | Buttons/combo visible; list not captured | Starts in grid ListView (selected cell only subtly marked), then Down/Left/Up/Right → Action combo → Animate → Used-by link → shell → search box/Add…/…/ListView. |

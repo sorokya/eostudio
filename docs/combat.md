@@ -69,7 +69,7 @@ Exact constants and state (`VC/BorlandRandom.cpp:9-18`): multiplier of `Rand` is
 `lo=1, hi=0` (`VCI/BorlandRandom.h:32-38`). `srand(seed)` sets `lo=seed, hi=0` and then draws
 one `Rand()`; `randomize()` calls `srand((unsigned)time(nullptr))` (`VC/BorlandRandom.cpp:43-61`).
 
-Consequences that matter for a bit-for-bit simulator:
+Consequences that matter for bit-for-bit formula evaluation:
 
 - `random(n)` is **0-based, exclusive upper bound**: values `0 .. n-1`, because it is
   `Lrand() % n`. It is not exactly uniform (modulo bias of a 31-bit value modulo `n`).
@@ -372,7 +372,7 @@ weight changes in `V/Packets.cpp:3110-3130, 3188-3208`).
   relogin rebuild applies the double again).
   **EO Studio decision (M4.7 Q1):** this is a server bug and is not inherited. The default
   `formulas.toml` `equip_min_damage` counts the bracer1 slot once, like every other
-  equipment slot, and the simulator uses that sum.
+  equipment slot, and the character evaluation uses that sum.
 - Item fields `return_damage` and the six explicit resistance fields
   `light_resistance, dark_resistance, earth_resistance, air_resistance, water_resistance,
   fire_resistance` are stored in `ItemValue` (`V/Itemvalue.h:59,66-71`,
@@ -447,22 +447,22 @@ Progression mechanics:
 experience table generated from `exp_to_level` covers levels `0..=max_level` and stops at
 253; there are no rows above the cap. This matches the original overflow ceiling
 (level 253 is the last level before the `int` requirement overflows) and EOSERV's
-`std::array<int, 254> exp_table` (`T/world.hpp:132`, `T/world.cpp:519-523`). The simulator
-clamps character levels to `1..=max_level`, validation reports any level field or map warp
+`std::array<int, 254> exp_table` (`T/world.hpp:132`, `T/world.cpp:519-523`). Character
+evaluation clamps character levels to `1..=max_level`, validation reports any level field or map warp
 level above `min(max_level, field encoding capacity)` as `level-above-cap`, and the preset
 schema level fields declare the largest value their encoding can hold: the short-encoded
 `items.level_requirement` and `spells.max_skill_level` declare `max = 253`, while the
 char-encoded level fields (`npcs.level`, shop/inn thresholds and skill-master level
 requirements) declare `max = 252`, so their spin boxes also stop at 252.
 
-### 1.7 Simulator "Auto stats" rule (EO Studio)
+### 1.7 "Auto stats" allocation rule (EO Studio)
 
-The original server has no automatic stat allocation; the simulator therefore uses an
-EO Studio rule for its **Auto stats** checkbox. Auto stats sets the six displayed stat
-values to the class record's base stats (`classes.toml` `str`, `intl`, `wis`, `agi`, `con`,
-`cha`) plus **3 stat points for each level from 2 to L**, i.e. `3 * max(0, L - 1)` points
-(levels 0 and 1 add no points). Points are assigned one at a time round-robin in the class
-stat group's main-stat order:
+The original server has no automatic stat allocation; EO Studio uses this rule for the
+class stat curve's **Even (main stats)** allocation. Even allocation sets the six stat
+values to the class record's base stats (`classes.toml` `str`, `intl`, `wis`, `agi`,
+`con`, `cha`) plus **3 stat points for each level from 2 to L**, i.e.
+`3 * max(0, L - 1)` points (levels 0 and 1 add no points). Points are assigned one at a
+time round-robin in the class stat group's main-stat order:
 
 | `stat_group` | Main stats (round-robin order) |
 |---|---|
@@ -470,11 +470,11 @@ stat group's main-stat order:
 | 2 (Magic) | INT, WIS, AGI, CON |
 | anything else (Peasant/unknown) | STR, INT, WIS, AGI, CON, CHA |
 
-The main stats are the stats each group's class-derived formulas read (§1.3). The simulator
-treats the six values as the character's base stats including the class contribution:
-because `Character::build` adds the class stats itself, the simulator subtracts the class's
-base stats before building, so effective stats equal the displayed base stats plus equipment
-bonuses. Unticking Auto stats keeps the computed values as editable manual base stats.
+The main stats are the stats each group's class-derived formulas read (§1.3). The curve
+allocates the points into the character's base stats; because `Character::build` adds the
+class stats itself, effective stats equal the class's base stats plus the allocated
+points and equipment bonuses. The curve's **Unspent** allocation leaves the points at
+zero, showing only the class's own bonus stats.
 
 ## 2. Player vs NPC and NPC vs player melee
 
@@ -800,9 +800,8 @@ Details:
 
 **Tick clock.** The VCL timer runs every 10 ms nominal; it calls `NpcController::Tick()`
 every 20 timer ticks = 200 ms nominal (`V/MainForm.cpp:215-230`). Comments in the server
-also state the 200 ms period (`V/Npccontrol.cpp:38`). The simulator should treat it as a
-200 ms step; actual wall-clock jitter is **inferred** and irrelevant to a discrete
-simulator.
+also state the 200 ms period (`V/Npccontrol.cpp:38`). Treat it as a 200 ms step; actual
+wall-clock jitter is **inferred** and irrelevant to discrete evaluation.
 
 **NPC action period** (`V/Npc.cpp:10-28`, `V/Npccontrol.cpp:39-49, 164-283`):
 
@@ -874,7 +873,7 @@ simulator.
   (`V/Packets.cpp:9350-9351, 9375-9377`) and children wait for a living boss to respawn
   (`V/Npccontrol.cpp:72-74`). ENF preset fields are `P/npcs.toml:69-89`.
 
-**Player attack/spell rate limits and budgets** (for simulator timing):
+**Player attack/spell rate limits and budgets** (for combat timing):
 
 - The client action clock for melee: at least `44` hundredths of a second between attacks
   (`elapsed < 44` rejects; `V/Packets.cpp:9100-9107`). Spells share the same client tick
@@ -1222,7 +1221,7 @@ Drop rolls are **pre-rolled at NPC spawn/respawn**, not at kill time:
   be negative on overkill (`V/Packets.cpp:9359, 9814`).
 - Map hazard damage (spikes/drains) exists in `V/Effectcontrol.cpp:44-125` (spike
   `max_hp/5`, drain `max_hp/10` or `max_tp/10` with at-least-1 floors), outside melee/
-  spell formulas but part of combat HP handling; if the simulator models maps, cite these
+  spell formulas but part of combat HP handling; if combat evaluation models maps, cite these
   separately (`V/Effectcontrol.cpp:59-125`).
 
 ## 5. Elements and resistances
@@ -1924,11 +1923,11 @@ bonus using the mapping table; here `element=0` gives multiplier 1.0 (`V/Packets
 
 1. **Real class-1 record vs preset schema.** `classes.toml` defines fields only; the test
    data ECF is not in the repo, so the worked example assumes class 1 has `stat_group=0`.
-   Which `stat_group` do the shipped 0.3.x classes use, and should the simulator expose
+   Which `stat_group` do the shipped 0.3.x classes use, and should the editor expose
    the class name/group mapping read from the project data? (`P/classes.toml:18-105`;
    `V/Classvalues.cpp:98-112`.)
 2. **Level cap and overflow — resolved (M4.7 Q1).** The decision is `max_level = 253` in
-   `formulas.toml` and its defaults. The exp table stops at 253, the simulator clamps
+   `formulas.toml` and its defaults. The exp table stops at 253, character evaluation clamps
    levels to `1..=max_level`, validation errors above `min(max_level, field encoding
    capacity)` (`level-above-cap`), and level spin boxes stop at their schema encoding
    capacity (253 for short fields, 252 for char fields). Original code has no explicit `MaxLevel`
@@ -1947,19 +1946,19 @@ bonus using the mapping table; here `element=0` gives multiplier 1.0 (`V/Packets
    `sp_heal` and stat bonuses; `npcs.toml:tp,return_damage,element,element_damage,level`;
    `items.toml:return_damage` and the six `*_resistance` fields are not read by combat
    (`V/Skillvalues.cpp:160-249`, `V/Mapcontrol.cpp:932-943`, `V/Itemvalues.cpp:122-153`).
-   Confirm they should be shown as unused in the formula editor and omitted from simulator
+   Confirm they should be shown as unused in the formula editor and omitted from formula
    variables (as opposed to future formula slots).
 5. **Bracer1 double `min_damage` bug — resolved (M4.7 Q1).** It is a server bug and is
    not inherited: the default `equip_min_damage` formula counts the bracer1 slot's
-   `min_damage` once, matching live equip (`V/Packets.cpp:3115`), and the simulator uses
-   that single count. `V/Packets.cpp:8826-8827` still documents the original login-rebuild
+   `min_damage` once, matching live equip (`V/Packets.cpp:3115`), and the character
+   evaluation uses that single count. `V/Packets.cpp:8826-8827` still documents the original login-rebuild
    double addition for reference.
 6. **Encumbrance threshold and weight tracking.** Attack/spell refuses when
    `weight_max + 2 < weight_current`, i.e. allows up to 252 if `weight_max=250`
-   (`V/Packets.cpp:9090-9091, 9511-9512`). Should the simulator's weight check use this
+   (`V/Packets.cpp:9090-9091, 9511-9512`). Should the weight check use this
    `max+2` quirk or strict `weight_current > weight_max`? Also `item.weight` for equipped
    items is added at login rebuild but live equip/unequip does not adjust total weight
-   (`V/Packets.cpp:8487, 3110-3130` — **inferred** total stays same); if the simulator
+   (`V/Packets.cpp:8487, 3110-3130` — **inferred** total stays same); if character state
    tracks weight from inventory + equipment directly, it should sum both.
 7. **Sitting/on-chair and hit formulas.** Original player melee does not auto-hit sitting
    targets, spells do not check target sitting, NPC attacks force 100% on sitting/on-chair
@@ -1983,24 +1982,24 @@ bonus using the mapping table; here `element=0` gives multiplier 1.0 (`V/Packets
    subtraction/division/ternary.
 10. **Drops and RNG coupling.** Original pre-rolls drops at NPC spawn using the shared
     RNG (`V/Npccontrol.cpp:104-106`), whereas EOSERV rolls at kill with configurable share
-    and drop-rate modes (`T/npc.cpp:560-668`). If the simulator models drops, should the
+    and drop-rate modes (`T/npc.cpp:560-668`). If drops are modelled, should the
     spawn-time pre-roll timing be modelled (otherwise NPC spawn consumes RNG differently
     from combat), and should drop ownership be always killer (eo-verity) or damage share?
 11. **Party roster edge.** `CountPartyMembers()` counts `party_ids[0..8]` (9 slots,
     `V/Player.cpp:109-119`) while `PARTY_MAX_MEMBERS=10` and party share loops
     `party_ids[0..9]` (`V/Player.h:36`, `V/Packets.cpp:8896, 8941`). Is the 10th slot
-    intentionally unused (off-by-one in original code) and should the simulator use 9 or
+    intentionally unused (off-by-one in original code) and should the count use 9 or
     10? Also party share modifies local `exp` to 0 for later members if maxkills triggers
     on one member (`V/Packets.cpp:8918-8923`); preserve or fix?
 12. **Maxkills/Captcha/cheater hooks.** `CaptchaKill` (`V/Packets.cpp:9367, 9821`),
     `maxkills` exp zeroing (`V/Packets.cpp:9387-9391, 9842-9846`), and cheater exp removal
     (`V/Packets.cpp:9414-9418, 9873-9876`) are eo-verity/original server conditions
     external to the base combat math. Should the default project formulas include hooks
-    for them or leave them as simulator options (default off)?
+    for them or leave them as optional formula inputs (default off)?
 13. **Regeneration timing.** Player regen triggers at `recover_ticks > 60` on one-second
     game ticks (`V/Packets.cpp:168-184`) and NPC regen at `regen_counter > 450` on 200 ms
     NPC ticks (`V/Npccontrol.cpp:118-124, 315-316`); both are nominal timer periods (10 ms
-    VCL timer nominal, `V/MainForm.cpp:140-142, 215-229`). Should the simulator expose
+    VCL timer nominal, `V/MainForm.cpp:140-142, 215-229`). Should combat evaluation expose
     nominal 200 ms/1 s intervals as constants or ignore regen? And `Player_RegenHpTp` heals
     `sitting` but not `on_chair` (`V/Players.cpp:1384-1406`); on-chair is not treated as
     sitting for regen although NPC attack treats both as always hit
