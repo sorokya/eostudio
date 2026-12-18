@@ -270,10 +270,14 @@ pub enum SchemaErrorKind {
     DuplicateMapLayer { key: String },
     #[error("unknown map layer role `{role}`")]
     UnknownMapLayerRole { role: String },
+    #[error("invalid string table schema: {message}")]
+    InvalidStringsSchema { message: String },
     #[error("invalid map layer: {message}")]
     InvalidMapLayer { message: String },
     #[error("layout refers to unknown named encoding `{name}`")]
     UnknownNamedEncoding { name: String },
+    #[error("invalid string table schema: {message}")]
+    InvalidStringSchema { message: String },
 }
 
 impl SchemaErrorKind {
@@ -323,8 +327,10 @@ impl SchemaErrorKind {
             Self::InvalidCaseBounds { .. } => "invalid_case_bounds",
             Self::DuplicateMapLayer { .. } => "duplicate_map_layer",
             Self::UnknownMapLayerRole { .. } => "unknown_map_layer_role",
+            Self::InvalidStringsSchema { .. } => "invalid_strings_schema",
             Self::InvalidMapLayer { .. } => "invalid_map_layer",
             Self::UnknownNamedEncoding { .. } => "unknown_named_encoding",
+            Self::InvalidStringSchema { .. } => "invalid_string_schema",
         }
     }
 }

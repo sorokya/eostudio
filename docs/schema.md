@@ -56,6 +56,64 @@ write conditions on fields of their owning schema, such as an NPC's `type`:
 `Schema::parse_with_owner` validates those against the owner schema, and the
 project loader parses the owner before the attached schema.
 
+## Client string tables
+
+`schema/strings.toml` is a schema in the same family: it declares the client's
+EDF text files instead of a binary record table. Both built-in presets ship
+the same definitions (the 0.0.28 and 0.3.29K EDF numbering matches eo-verity
+`client/game/Datafile.h:4-19`).
+
+```toml
+table = "strings"
+
+[[string_tables]]
+file = "dat001"
+title = "Credits"
+encoding = "plain"        # plain | line_scramble_N | whole_file_scramble_N
+layout = "lines"          # lines | list | derived
+
+[[string_tables]]
+file = "dat002"
+title = "Credits Check"
+encoding = "plain"
+layout = "derived"
+derived = "credits_check"
+source = "dat001"
+
+[[string_tables]]
+file = "dat003"
+title = "Word Filter"
+encoding = "whole_file_scramble_26"
+layout = "list"
+delimiter = ":"
+
+[[string_groups]]
+id = "dialog"
+title = "Dialog Texts"
+
+[[string_groups.columns]]
+language = "English"
+file = "dat005"
+```
+
+- Every **table** has its EDF file stem, a display title, its scrambling
+  encoding and a layout. `lines` is one logical entry per line. `list` is one
+  line holding words each terminated by `delimiter`; the editor presents one
+  row per word, allows add/remove/move/sort, and writes the words back with
+  the delimiter after each word (`../eo-verity/client/game/Packetcontrols.cpp:52-79`).
+  `derived` is a read-only generated file: `credits_check` builds
+  `DAT001.ID{size*3013-11:145:aeo_count:size*21}` from the encoded credits
+  table (`../eo-verity/client/game/Ctrl_credits.cpp:141-214`) and is what
+  client export writes for `dat002.edf`.
+- A **group** declares a multilingual document: its title and ordered
+  columns, each naming a language and an EDF file. The studio shows one row
+  per string id and one column per language; a cell edit writes the target
+  language's `client/strings/<file>.toml`, and a missing entry shows empty.
+  Grouped files have no individual tree rows; the group document is keyed by
+  its first column's file.
+- Table and group titles, languages, files, encodings and layouts all come
+  from this schema; the app has no built-in language or EDF-file table.
+
 ## Enum flags
 
 Named flags group enum values so schema conditions and code rules can refer to

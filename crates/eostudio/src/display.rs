@@ -115,12 +115,19 @@ pub fn humanize_slug(text: &str) -> String {
     }
 }
 
-/// Display name of an EDF string table from its file stem.
+/// Display name of an EDF string table from its file stem and the project's
+/// `schema/strings.toml`. Falls back to a humanised stem without a schema.
+pub fn edf_title_in(project: Option<&Project>, stem: &str) -> String {
+    project
+        .and_then(|project| project.string_schema.table(stem))
+        .map(|table| table.title.clone())
+        .unwrap_or_else(|| humanize_slug(stem))
+}
+
+/// Display name of an EDF string table from its file stem (legacy helper;
+/// prefer [`edf_title_in`] with the open project).
 pub fn edf_title(stem: &str) -> String {
-    match crate::strings_doc::edf_display_name(stem) {
-        Some(name) => name.to_owned(),
-        None => humanize_slug(stem),
-    }
+    edf_title_in(None, stem)
 }
 
 /// Display name of an EHF help page from its file stem.
@@ -128,11 +135,20 @@ pub fn help_page_title(stem: &str) -> String {
     humanize_slug(stem)
 }
 
-/// Display name of a client data file (`strings/...` or `help/...`).
-pub fn client_file_title(file: &str) -> String {
+/// Display name of a client data file (`strings/...`, a multilingual group
+/// document key, or `help/...`), using the project's string schema when open.
+pub fn client_file_title_in(project: Option<&Project>, file: &str) -> String {
     if let Some(rest) = file.strip_prefix("strings/")
         && let Some(stem) = rest.strip_suffix(".toml")
     {
+        if let Some(project) = project {
+            if let Some((group, _)) = project.string_schema.group_for_file(stem) {
+                return group.title.clone();
+            }
+            if let Some(table) = project.string_schema.table(stem) {
+                return table.title.clone();
+            }
+        }
         return edf_title(stem);
     }
     if let Some(rest) = file.strip_prefix("help/")
@@ -147,6 +163,11 @@ pub fn client_file_title(file: &str) -> String {
         return humanize_slug(stem.rsplit('/').next().unwrap_or(stem));
     }
     humanize_slug(file.rsplit('/').next().unwrap_or(file))
+}
+
+/// Display name of a client data file (`strings/...` or `help/...`).
+pub fn client_file_title(file: &str) -> String {
+    client_file_title_in(None, file)
 }
 
 /// Title of a project-relative path for history/diff panels.
@@ -171,7 +192,7 @@ pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
             }
             eostudio_git::PathKind::Client => {
                 if let Some(relative) = mapping.key.as_deref() {
-                    return client_file_title(relative);
+                    return client_file_title_in(Some(project), relative);
                 }
             }
             eostudio_git::PathKind::Schema => {
@@ -580,7 +601,7 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
     };
     let line_suffix = line.map(|line| format!(" \u{00b7} Line {line}"));
     if let Some(relative) = file.strip_prefix("client/") {
-        let title = client_file_title(relative);
+        let title = client_file_title_in(project, relative);
         return format!("{title}{}", line_suffix.unwrap_or_default());
     }
     if let Some(relative) = file.strip_prefix("quests/") {
@@ -876,10 +897,16 @@ pub fn find_caption(project: &Project, found: &SearchMatch) -> String {
             }
         }
         SearchLocation::ClientText { file, line } => {
-            format!("{} \u{00b7} Line {line}", client_file_title(file))
+            format!(
+                "{} \u{00b7} Line {line}",
+                client_file_title_in(Some(project), file)
+            )
         }
         SearchLocation::HelpPage { file, line } => {
-            format!("{} \u{00b7} Line {line}", client_file_title(file))
+            format!(
+                "{} \u{00b7} Line {line}",
+                client_file_title_in(Some(project), file)
+            )
         }
         SearchLocation::Quest { key, line } => {
             format!("{} \u{00b7} Line {line}", quest_name(project, key))
@@ -932,7 +959,10 @@ pub fn find_tooltip(project: &Project, found: &SearchMatch, caption: &str, text:
         ),
         SearchLocation::Map { key, .. } => format!("Maps \u{00b7} {}", map_name(project, key)),
         SearchLocation::ClientText { file, line } | SearchLocation::HelpPage { file, line } => {
-            format!("{} \u{00b7} Line {line}", client_file_title(file))
+            format!(
+                "{} \u{00b7} Line {line}",
+                client_file_title_in(Some(project), file)
+            )
         }
         SearchLocation::Quest { key, line } => {
             format!(
@@ -1024,6 +1054,26 @@ pub fn server_schema_label(schema: ServerSchema) -> &'static str {
 /// Compact detail line for the strings table header.
 pub fn strings_detail(encoding: &str, filtered: &str) -> String {
     format!("String table \u{00b7} {encoding} \u{00b7} {filtered}")
+}
+
+/// Compact detail line for a word-list string table header.
+pub fn strings_list_detail(encoding: &str, filtered: &str) -> String {
+    format!("Word list \u{00b7} {encoding} \u{00b7} {filtered}")
+}
+
+/// Plain read-only explanation for a generated string table header.
+pub fn strings_derived_detail(source_title: &str) -> String {
+    format!("Generated from {source_title} \u{00b7} Read-only")
+}
+
+/// Compact detail line for a multilingual grouped string table header.
+pub fn strings_group_detail(languages: usize, filtered: &str) -> String {
+    let language_word = if languages == 1 {
+        "language"
+    } else {
+        "languages"
+    };
+    format!("Multilingual text \u{00b7} {languages} {language_word} \u{00b7} {filtered}")
 }
 
 /// Compact detail line for a help page header.

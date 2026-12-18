@@ -1,0 +1,126 @@
+# Client string tables (EDF) and multilingual text documents.
+#
+# File numbers and encodings: eo-verity client/game/Datafile.h:4-19 and
+# client/game/Fileprotection.h:5-18. Credits/check: client/game/Ctrl_credits.cpp:59-100,
+# 141-214. Word filter: client/game/Packetcontrols.cpp:52-79 (whole file
+# UnscrambleBytes(26), one line of ':'-terminated words). Song names and
+# dialog/UI texts: client/game/Stringunit.cpp:38-120 (per-line scramble 7;
+# dat005/007/009/011 dialog texts, dat006/008/010/012 UI texts; English,
+# Dutch, Swedish and Portuguese).
+table = "strings"
+description = "Client string tables (data/datNNN.edf) and the grouped dialog and UI texts."
+
+[[string_tables]]
+file = "dat001"
+title = "Credits"
+encoding = "plain"
+layout = "lines"
+
+[[string_tables]]
+file = "dat002"
+title = "Credits Check"
+encoding = "plain"
+layout = "derived"
+derived = "credits_check"
+source = "dat001"
+
+[[string_tables]]
+file = "dat003"
+title = "Word Filter"
+encoding = "whole_file_scramble_26"
+layout = "list"
+delimiter = ":"
+
+[[string_tables]]
+file = "dat004"
+title = "Song Names"
+encoding = "line_scramble_7"
+layout = "lines"
+
+[[string_tables]]
+file = "dat005"
+title = "English Dialog Texts"
+encoding = "line_scramble_7"
+layout = "lines"
+
+[[string_tables]]
+file = "dat006"
+title = "English UI Texts"
+encoding = "line_scramble_7"
+layout = "lines"
+
+[[string_tables]]
+file = "dat007"
+title = "Dutch Dialog Texts"
+encoding = "line_scramble_7"
+layout = "lines"
+
+[[string_tables]]
+file = "dat008"
+title = "Dutch UI Texts"
+encoding = "line_scramble_7"
+layout = "lines"
+
+[[string_tables]]
+file = "dat009"
+title = "Swedish Dialog Texts"
+encoding = "line_scramble_7"
+layout = "lines"
+
+[[string_tables]]
+file = "dat010"
+title = "Swedish UI Texts"
+encoding = "line_scramble_7"
+layout = "lines"
+
+[[string_tables]]
+file = "dat011"
+title = "Portuguese Dialog Texts"
+encoding = "line_scramble_7"
+layout = "lines"
+
+[[string_tables]]
+file = "dat012"
+title = "Portuguese UI Texts"
+encoding = "line_scramble_7"
+layout = "lines"
+
+[[string_groups]]
+id = "dialog"
+title = "Dialog Texts"
+
+[[string_groups.columns]]
+language = "English"
+file = "dat005"
+
+[[string_groups.columns]]
+language = "Dutch"
+file = "dat007"
+
+[[string_groups.columns]]
+language = "Swedish"
+file = "dat009"
+
+[[string_groups.columns]]
+language = "Portuguese"
+file = "dat011"
+
+[[string_groups]]
+id = "ui"
+title = "UI Texts"
+
+[[string_groups.columns]]
+language = "English"
+file = "dat006"
+
+[[string_groups.columns]]
+language = "Dutch"
+file = "dat008"
+
+[[string_groups.columns]]
+language = "Swedish"
+file = "dat010"
+
+[[string_groups.columns]]
+language = "Portuguese"
+file = "dat012"

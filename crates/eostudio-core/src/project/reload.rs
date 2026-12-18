@@ -514,6 +514,43 @@ impl Project {
         table: &str,
         report: &mut ReloadReport,
     ) {
+        if table == "strings" {
+            if !fs.exists(path).unwrap_or(false) {
+                report.error(
+                    format!("{SCHEMA_DIR}/{table}.toml"),
+                    "file was removed externally",
+                );
+                return;
+            }
+            let source = match read_utf8(fs, path) {
+                Ok(source) => source,
+                Err(error) => {
+                    report.error(format!("{SCHEMA_DIR}/{table}.toml"), error);
+                    return;
+                }
+            };
+            let parsed = match Schema::parse(&format!("{SCHEMA_DIR}/{table}.toml"), &source, &[]) {
+                Ok(schema) => schema.strings.unwrap_or_default(),
+                Err(errors) => {
+                    report.error(format!("{SCHEMA_DIR}/{table}.toml"), errors.to_string());
+                    return;
+                }
+            };
+            if self.string_schema == parsed
+                && self.schema_files.get(table).map(Vec::as_slice) == Some(source.as_bytes())
+            {
+                return;
+            }
+            self.string_schema = parsed;
+            self.schema_files
+                .insert(table.to_owned(), source.into_bytes());
+            self.dirty.schemas.remove(table);
+            self.touch();
+            report.change(ReloadChange::Schema {
+                table: table.to_owned(),
+            });
+            return;
+        }
         if table == "quests" {
             let override_text = if fs.exists(path).unwrap_or(false) {
                 match read_utf8(fs, path) {

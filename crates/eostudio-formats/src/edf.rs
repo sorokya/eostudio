@@ -27,15 +27,54 @@ pub enum EdfError {
     Text(#[from] TextError),
 }
 
-/// How the bytes of an EDF file are transformed before/after being lines of text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EdfEncoding {
-    /// Plain Windows-1252 CRLF text (dat001, dat002).
-    Plain,
-    /// Each line is scrambled independently with `LineScramble(divisor)` (dat004..dat012, divisor 7).
-    LineScramble(u8),
-    /// The whole file is one scrambled byte stream (dat003, divisor 26).
-    WholeFileScramble(u8),
+/// How the bytes of an EDF file are transformed before/after being lines of
+/// text. The type lives in the project schema so `schema/strings.toml` can
+/// declare each table's encoding; formats re-exports it under its historical
+/// name.
+pub use eostudio_core::schema::StringEncoding as EdfEncoding;
+
+/// Field 2 of the credits check file. eo-verity
+/// (`client/game/Ctrl_credits.cpp:141-160`) documents it as not read by the
+/// verifier; the shipped `dat002.edf` carries the constant `145`.
+pub const CREDITS_CHECK_FIELD2: i64 = 145;
+
+/// Generates the `data/dat002.edf` text for the given raw `dat001.edf` bytes.
+///
+/// Source: eo-verity `client/game/Ctrl_credits.cpp:141-214`
+/// (`VerifyCredits`):
+/// - field 1 = file size x 3013 - 11;
+/// - field 2 is not read (original value `145`);
+/// - field 3 = count of the letters a, A, e, E, o, O in the file;
+/// - field 4 = file size x 21.
+///
+/// The game checks the fields with integer arithmetic:
+/// `(size + 11) / 3013 == file_size`, `vowels == count`, `check / 21 == size`.
+pub fn credits_check_text(credits_edf: &[u8]) -> String {
+    let size = credits_edf.len() as i64;
+    let aeo = credits_edf
+        .iter()
+        .filter(|byte| matches!(byte, b'a' | b'A' | b'e' | b'E' | b'o' | b'O'))
+        .count() as i64;
+    format!(
+        "DAT001.ID{{{}:{}:{}:{}}}",
+        size * 3013 - 11,
+        CREDITS_CHECK_FIELD2,
+        aeo,
+        size * 21
+    )
+}
+
+/// Generates the raw bytes of the derived credits check file from the raw
+/// `dat001.edf` bytes (plain Windows-1252, no trailing newline).
+pub fn credits_check_bytes(credits_edf: &[u8]) -> Result<Vec<u8>, EdfError> {
+    let text = credits_check_text(credits_edf);
+    let lines = vec![text];
+    let file = EdfFile {
+        encoding: EdfEncoding::Plain,
+        lines,
+        trailing_newline: false,
+    };
+    file.encode()
 }
 
 /// A decoded EDF text file. `lines` does not include CRLF terminators;
@@ -240,6 +279,32 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{name}: encode failed: {error}"));
             assert_eq!(encoded, bytes, "{name} did not round-trip byte-for-byte");
         }
+    }
+
+    #[test]
+    fn credits_check_matches_the_real_credits_file() {
+        let Some(dir) = client_data_dir() else {
+            eprintln!("skipping: client test data is missing");
+            return;
+        };
+        let credits = std::fs::read(dir.join("dat001.edf")).expect("read dat001.edf");
+        let expected = std::fs::read(dir.join("dat002.edf")).expect("read dat002.edf");
+        let generated = credits_check_bytes(&credits).expect("generate credits check");
+        assert_eq!(
+            generated, expected,
+            "generated credits check matches dat002.edf"
+        );
+        assert_eq!(
+            credits_check_text(&credits),
+            "DAT001.ID{614641:145:38:4284}"
+        );
+    }
+
+    #[test]
+    fn credits_check_follows_the_eo_verity_formula() {
+        // Three a/e/o letters (two A/E/O and one lowercase) in 10 bytes.
+        let credits = b"AAEeOo1234";
+        assert_eq!(credits_check_text(credits), "DAT001.ID{30119:145:6:210}");
     }
 
     #[test]

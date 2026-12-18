@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use super::model::{
     ArrayCount, Condition, ConditionValue, DefaultValue, Encoding, EnumDef, Field, FieldCase,
     FieldLookup, FieldRef, FieldType, GraphicLayerDef, GroupHints, Layout, LayoutItem, LayoutKind,
-    NamedEncoding, Schema, TextLength,
+    NamedEncoding, Schema, StringDerived, StringLayout, TextLength,
 };
 
 /// Serialises a schema to canonical TOML.
@@ -142,6 +142,45 @@ pub(super) fn schema_to_toml(schema: &Schema) -> String {
             key_value(&mut out, "kind", &string("single"));
         }
         write_layout(&mut out, format, layout);
+    }
+    if let Some(strings) = &schema.strings {
+        for table in &strings.tables {
+            out.push('\n');
+            out.push_str("[[string_tables]]\n");
+            key_value(&mut out, "file", &string(&table.file));
+            key_value(&mut out, "title", &string(&table.title));
+            key_value(&mut out, "encoding", &string(&table.encoding.name()));
+            match &table.layout {
+                StringLayout::Lines => key_value(&mut out, "layout", &string("lines")),
+                StringLayout::List { delimiter } => {
+                    key_value(&mut out, "layout", &string("list"));
+                    key_value(&mut out, "delimiter", &string(&delimiter.to_string()));
+                }
+                StringLayout::Derived { kind, source } => {
+                    key_value(&mut out, "layout", &string("derived"));
+                    key_value(
+                        &mut out,
+                        "derived",
+                        &string(match kind {
+                            StringDerived::CreditsCheck => "credits_check",
+                        }),
+                    );
+                    key_value(&mut out, "source", &string(source));
+                }
+            }
+        }
+        for group in &strings.groups {
+            out.push('\n');
+            out.push_str("[[string_groups]]\n");
+            key_value(&mut out, "id", &string(&group.id));
+            key_value(&mut out, "title", &string(&group.title));
+            for column in &group.columns {
+                out.push('\n');
+                out.push_str("[[string_groups.columns]]\n");
+                key_value(&mut out, "language", &string(&column.language));
+                key_value(&mut out, "file", &string(&column.file));
+            }
+        }
     }
     out
 }
