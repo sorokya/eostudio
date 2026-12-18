@@ -426,6 +426,38 @@ mod tests {
     }
 
     #[test]
+    fn explicit_ground_zero_is_distinct_from_absent_in_emf_roundtrip() {
+        let schema = maps_schema();
+        let mut map = sample_map(&schema);
+        map.graphic_layers
+            .get_mut("ground")
+            .expect("ground layer")
+            .rows
+            .iter_mut()
+            .find(|row| row.y == 0)
+            .expect("ground row")
+            .tiles
+            .push(eostudio_core::map_model::GraphicTile { x: 2, graphic: 0 });
+        let encoded = encode_map(&schema, EMF_LAYOUT, "zero.emf", &map).expect("encode map");
+        let decoded = decode_map(&schema, EMF_LAYOUT, "zero.emf", &encoded).expect("decode map");
+        assert_eq!(
+            eostudio_core::map_model::graphic_cell(&decoded, "ground", 2, 0),
+            Some(0),
+            "explicit 0 survives EMF decode"
+        );
+        assert_eq!(
+            eostudio_core::map_model::graphic_cell(&decoded, "ground", 3, 0),
+            None,
+            "an absent ground cell stays absent"
+        );
+        assert_eq!(
+            encode_map(&schema, EMF_LAYOUT, "zero.emf", &decoded).expect("re-encode map"),
+            encoded,
+            "explicit 0 and absent stay distinct in binary bytes"
+        );
+    }
+
+    #[test]
     fn normalize_name_padding_ignores_password_bytes() {
         let schema = maps_schema();
         let map = sample_map(&schema);

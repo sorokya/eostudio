@@ -2082,3 +2082,51 @@ fn entity_rows_value(schema: &Schema, layer: &EntityLayerDef, records: &[Record]
 fn y_name_of(_fields: &[Field], y_name: &str) -> String {
     y_name.to_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::presets;
+
+    #[test]
+    fn explicit_zero_tiles_stay_distinct_from_absent_in_toml_and_edits() {
+        let schema = presets::load_table(presets::DEFAULT_PRESET, "maps").expect("maps schema");
+        let mut map = MapDocument::empty(&schema);
+        set_map_name(&mut map, &schema, "Zero Test");
+        set_map_size(&mut map, &schema, 3, 0);
+        map.header.insert("fill_tile".to_owned(), Value::Int(11));
+        set_graphic_cell(&mut map, "ground", 0, 0, Some(7));
+        set_graphic_cell(&mut map, "ground", 1, 0, Some(0));
+        assert_eq!(graphic_cell(&map, "ground", 0, 0), Some(7));
+        assert_eq!(graphic_cell(&map, "ground", 1, 0), Some(0));
+        assert_eq!(graphic_cell(&map, "ground", 2, 0), None);
+
+        let text = map.to_toml(&schema);
+        assert!(
+            text.contains("zeros = [1]"),
+            "explicit 0 serialises: {text}"
+        );
+        let loaded = MapDocument::from_toml(&schema, &text).expect("map TOML reloads");
+        assert_eq!(graphic_cell(&loaded, "ground", 0, 0), Some(7));
+        assert_eq!(graphic_cell(&loaded, "ground", 1, 0), Some(0));
+        assert_eq!(graphic_cell(&loaded, "ground", 2, 0), None);
+        let canonical = loaded.to_toml(&schema);
+        let reloaded = MapDocument::from_toml(&schema, &canonical).expect("canonical map reloads");
+        assert_eq!(
+            reloaded.to_toml(&schema),
+            canonical,
+            "explicit zeros round-trip canonically"
+        );
+
+        set_graphic_cells(
+            &mut map,
+            "ground",
+            &[(0, 1, Some(0)), (1, 1, Some(5)), (2, 1, None)],
+        );
+        assert_eq!(graphic_cell(&map, "ground", 0, 1), Some(0));
+        assert_eq!(graphic_cell(&map, "ground", 1, 1), Some(5));
+        assert_eq!(graphic_cell(&map, "ground", 2, 1), None);
+        set_graphic_cell(&mut map, "ground", 0, 1, None);
+        assert_eq!(graphic_cell(&map, "ground", 0, 1), None);
+    }
+}

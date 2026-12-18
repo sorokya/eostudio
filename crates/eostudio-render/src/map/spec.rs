@@ -139,29 +139,350 @@ pub fn spec_bitmap(schema: &Schema, value: i32) -> Rgba8 {
     draw_spec(style.color, style.glyph)
 }
 
-fn scale(color: [u8; 3], num: u32, den: u32) -> [u8; 3] {
-    [
-        u8::try_from(u32::from(color[0]) * num / den).unwrap_or(255),
-        u8::try_from(u32::from(color[1]) * num / den).unwrap_or(255),
-        u8::try_from(u32::from(color[2]) * num / den).unwrap_or(255),
-    ]
-}
+const WALL_ART: [&str; 12] = [
+    "................",
+    "..############..",
+    "..#oOOOoOOOOO#..",
+    "..#OOOoOOOOOO#..",
+    "..############..",
+    "..#OO#OOO#OOO#..",
+    "..#oo#ooo#ooo#..",
+    "..############..",
+    "..#oOOOoOOOOO#..",
+    "..#OOOOOOOOOO#..",
+    "..############..",
+    "................",
+];
 
-fn darken(color: [u8; 3], amount: u8) -> [u8; 3] {
-    [
-        color[0].saturating_sub(amount).max(8),
-        color[1].saturating_sub(amount).max(8),
-        color[2].saturating_sub(amount).max(8),
-    ]
-}
+const CHEST_ART: [&str; 12] = [
+    "................",
+    ".##############.",
+    ".#TTTTTTTTTTTT#.",
+    ".#TYYTTTTTTYYT#.",
+    ".#TTTTTYYTTTTT#.",
+    ".##############.",
+    ".#NNNNNNNNNNNN#.",
+    ".#NTYYTYYTYYTN#.",
+    ".#NTYYTykTYYTN#.",
+    ".#NTYYTkkTYYTN#.",
+    ".##############.",
+    "................",
+];
 
-fn lighten(color: [u8; 3], amount: u8) -> [u8; 3] {
-    [
-        color[0].saturating_add(amount),
-        color[1].saturating_add(amount),
-        color[2].saturating_add(amount),
-    ]
-}
+const VAULT_ART: [&str; 12] = [
+    "................",
+    "..############..",
+    "..#llllllllll#..",
+    "..#lggggggggl#..",
+    "..#lgYYYYYYgl#..",
+    "..#lgYyyyyYgl#..",
+    "..#lgYyWWyYgl#..",
+    "..#lgYyyyyYgl#..",
+    "..#lgYYYYYYgl#..",
+    "..#lggggggggl#..",
+    "..#llllllllll#..",
+    "................",
+];
+
+const BARRIER_ART: [&str; 12] = [
+    "................",
+    "................",
+    ".##############.",
+    ".#RRWWRRWWRRWW#.",
+    ".#RRWWRRWWRRWW#.",
+    ".#WWRRWWRRWWRR#.",
+    ".#WWRRWWRRWWRR#.",
+    ".##############.",
+    "...#dd#....#dd#.",
+    "...#dd#....#dd#.",
+    "..####....####..",
+    "..####....####..",
+];
+
+const FAKE_WALL_ART: [&str; 12] = [
+    "................",
+    "..##..##..##....",
+    "..#llggllggll#..",
+    "..#ggllggllgg#..",
+    "..#dd..dd..dd#..",
+    "..#ggllggllgg#..",
+    "..#llggllggll#..",
+    "..#dd..dd..dd#..",
+    "..#ggllggllgg#..",
+    "..#llggllggll#..",
+    "..##..##..##....",
+    "................",
+];
+
+const JUKEBOX_ART: [&str; 12] = [
+    "................",
+    "...##########...",
+    "..#RRRRRRRRRR#..",
+    "..#RRYYYYYYRR#..",
+    "..#RYYPPPPYYR#..",
+    "..#RYPPWWPPYR#..",
+    "..#RYPWWWWPYR#..",
+    "..#RYPPWWPPYR#..",
+    "..#RRYYYYYYRR#..",
+    "..#RRRRRRRRRR#..",
+    "..############..",
+    "................",
+];
+
+const AMBIENT_ART: [&str; 12] = [
+    "................",
+    "..####.....##...",
+    "..#YYY#...#Y#...",
+    "..#YYY#..##Y##..",
+    "..#YYY###AYAY#..",
+    "..#YYYAAAYAYA#..",
+    "..#YYYAAAYAYA#..",
+    "..#YYY###AYAY#..",
+    "..#YYY#..##Y##..",
+    "..#YYY#...#Y#...",
+    "..####.....##...",
+    "................",
+];
+
+const RESERVED_ART: [&str; 12] = [
+    "................",
+    "................",
+    "................",
+    ".....######.....",
+    ".....#dddd#.....",
+    ".....#dddd#.....",
+    ".....#dddd#.....",
+    ".....#dddd#.....",
+    ".....######.....",
+    "................",
+    "................",
+    "................",
+];
+
+const BOARD_ART: [&str; 12] = [
+    "................",
+    ".##############.",
+    ".#NNNNNNNNNNNN#.",
+    ".#NTTTTTTTTTTN#.",
+    ".#NTTTTTTTTTTN#.",
+    ".#NTTTTTTTTTTN#.",
+    ".#NTTTTTTTTTTN#.",
+    ".#NTTTTTTTTTTN#.",
+    ".#NTTTTTTTTTTN#.",
+    ".#NTTTTTTTTTTN#.",
+    ".#NNNNNNNNNNNN#.",
+    "................",
+];
+
+const CHAIR_DOWN_ART: [&str; 12] = [
+    "................",
+    "..#######.......",
+    "..#AAAAA#.......",
+    "..#A#A#A#.......",
+    "..#AAAAA#....Y..",
+    "..#######....Y..",
+    "..#TTTTT#..YLLLY",
+    "..#ATATA#...YYY.",
+    "..##.#.##....W..",
+    "..#.....#.......",
+    "................",
+    "................",
+];
+
+const CHAIR_LEFT_ART: [&str; 12] = [
+    "................",
+    ".........#####..",
+    ".........#AAA#..",
+    ".........#AWA#..",
+    ".....Y...#AAA#..",
+    "....YY...#####..",
+    ".YLLYY.##TTTT#..",
+    "....YY.#AAAAA#..",
+    ".....Y.##T#T##..",
+    ".........#.#....",
+    "................",
+    "................",
+];
+
+const CHAIR_RIGHT_ART: [&str; 12] = [
+    "................",
+    "..#####.........",
+    "..#AAA#.........",
+    "..#AWA#.........",
+    "..#AAA#....Y....",
+    "..#####....YY...",
+    "..#TTTT##..YYLLY",
+    "..#AAAAA#..YY...",
+    "..##T#T##..Y....",
+    "....#.#.........",
+    "................",
+    "................",
+];
+
+const CHAIR_UP_ART: [&str; 12] = [
+    "................",
+    "..#######.......",
+    "..#AAAAA#.......",
+    "..#AAAAA#.......",
+    "..#AWAWA#....W..",
+    "..#######...YYY.",
+    "..#TTTTT#..YLLLY",
+    "..#TTTTT#....Y..",
+    "..#######....Y..",
+    "...#...#........",
+    "................",
+    "................",
+];
+
+const CHAIR_DOWN_RIGHT_ART: [&str; 12] = [
+    ".#####..........",
+    ".#AAA#..........",
+    ".#AWA#..........",
+    ".#AAA#..........",
+    ".#####..........",
+    ".#TTTT##........",
+    ".#AAAAA#..YY....",
+    ".##T#T##..YYY...",
+    "...#.#.....YYY..",
+    "............YYY.",
+    ".............YW.",
+    "................",
+];
+
+const CHAIR_UP_LEFT_ART: [&str; 12] = [
+    "................",
+    "WY..............",
+    "YYY.......#####.",
+    ".YYY......#AAA#.",
+    "..YYY.....#AWA#.",
+    "...YY.....#AAA#.",
+    "..........#####.",
+    "........##TTTT#.",
+    "........#AAAAA#.",
+    "........##T#T##.",
+    "..........#.#...",
+    "................",
+];
+
+const CHAIR_ALL_ART: [&str; 12] = [
+    ".......YWY......",
+    ".....#YYYYY#....",
+    ".....#AAAAA#....",
+    ".....#A#A#A#....",
+    ".....#AAAAA#....",
+    "YYY..#######.YYY",
+    "WY...#TTTTT#..YW",
+    "YYY..#ATATA#.YYY",
+    ".....##.#.##....",
+    ".....#.....#....",
+    "......YYYYY.....",
+    ".......YWY......",
+];
+
+const SPIKES_ART: [&str; 12] = [
+    "................",
+    "................",
+    "................",
+    "..#W#..#W#..#W#.",
+    "..#W#..#W#..#W#.",
+    ".#WWl##WWl##WWl#",
+    ".#WWl##WWl##WWl#",
+    "#WWWllWWWllWWWll",
+    "#WWWllWWWllWWWll",
+    ".gggggggggggggg.",
+    ".dddddddddddddd.",
+    "................",
+];
+
+const TIMED_SPIKES_ART: [&str; 12] = [
+    "..###...........",
+    ".#YYY#..........",
+    "#YWWWY#.........",
+    "#YW#WY#.........",
+    "#YWWWY#..W...W..",
+    ".#YYY#...W...W..",
+    "..###Wl.WWl.WWl.",
+    "...WWWlWWWlWWWll",
+    "...WWWlWWWlWWWll",
+    ".gggggggggggggg.",
+    ".dddddddddddddd.",
+    "................",
+];
+
+const HIDDEN_SPIKES_ART: [&str; 12] = [
+    "................",
+    "................",
+    "................",
+    "..dgd...g...dgd.",
+    "...g...dgd...g..",
+    "..ggd.dggdd.ggd.",
+    ".dggdd.ggd.dggdd",
+    "dgggddgggddgggdd",
+    ".gggddgggddgggdd",
+    ".dddddddddddddd.",
+    ".kkkkkkkkkkkkkk.",
+    "................",
+];
+
+const WATER_ART: [&str; 12] = [
+    "................",
+    "......CCCC......",
+    ".....WccccW.....",
+    ".CCCCc....cCCCC.",
+    ".ccccCCCW..cccc.",
+    "....CBBBBC....C.",
+    ".CCWB....BCCCWB.",
+    ".BBCCCW...BBBCC.",
+    "..CBBBBC....CBB.",
+    ".WB....BCCCWB...",
+    ".B......BBBB....",
+    "................",
+];
+
+const JUMP_ART: [&str; 12] = [
+    "................",
+    "......####......",
+    ".....#cccc#.....",
+    "....#cWWccc#....",
+    "...#cWWWWccc#...",
+    "...#WWW##Wcc#...",
+    "..#cWW#..#Wcc#..",
+    "..#WW#....#LcL#.",
+    ".#cWW#....#LLc#.",
+    ".#WW#....#LLLL#.",
+    ".#WW#.....#LLW#.",
+    "..##.......###..",
+];
+
+const ARENA_ART: [&str; 12] = [
+    "................",
+    "..####....###...",
+    ".#lWWl#..#lWW#..",
+    "..#lWWl##lWWl#..",
+    "...#lWWWWWWl#...",
+    "....##lWWl##....",
+    "...#lWWWWWWl#...",
+    ".##lWWl##lWWl##.",
+    "#yYYYy#..#yYYYy#",
+    ".##y##....##y##.",
+    "..#y#......#y#..",
+    "..#N#......#N#..",
+];
+
+const EDGE_ART: [&str; 12] = [
+    ".##############.",
+    "#GGGEGGGGEGG#Yb#",
+    "#GGEGGGGEGGYybk#",
+    "#GEGGGGEGG#Ybkb#",
+    "#EGGGGEGWwYykbb#",
+    "#GWWWWWWWWWkbbb#",
+    "#GwwwwwwWWWbbbk#",
+    "#GGEGGG#Wwbbbkb#",
+    "#eEeeeeYybbbkbb#",
+    "#Eeeee#Ybbbkbbb#",
+    "#eeeeYybbbkbbbk#",
+    ".##############.",
+];
 
 fn mix(a: [u8; 3], b: [u8; 3], num: u32, den: u32) -> [u8; 3] {
     let blend = |x: u8, y: u8| -> u8 {
@@ -171,55 +492,11 @@ fn mix(a: [u8; 3], b: [u8; 3], num: u32, den: u32) -> [u8; 3] {
     [blend(a[0], b[0]), blend(a[1], b[1]), blend(a[2], b[2])]
 }
 
-fn put(image: &mut Rgba8, x: i32, y: i32, color: [u8; 3]) {
+fn put_rgba(image: &mut Rgba8, x: i32, y: i32, color: [u8; 3], alpha: u8) {
     if x < 0 || y < 0 || x >= image.width as i32 || y >= image.height as i32 {
         return;
     }
-    image.set_pixel(x as u32, y as u32, [color[0], color[1], color[2], 255]);
-}
-
-fn fill_rect(image: &mut Rgba8, x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 3]) {
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            put(image, x, y, color);
-        }
-    }
-}
-
-fn rect_outline(image: &mut Rgba8, x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 3]) {
-    for x in x0..=x1 {
-        put(image, x, y0, color);
-        put(image, x, y1, color);
-    }
-    for y in y0..=y1 {
-        put(image, x0, y, color);
-        put(image, x1, y, color);
-    }
-}
-
-fn line(image: &mut Rgba8, x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 3]) {
-    let mut x = x0;
-    let mut y = y0;
-    let dx = (x1 - x0).abs();
-    let dy = -(y1 - y0).abs();
-    let sx = if x0 < x1 { 1 } else { -1 };
-    let sy = if y0 < y1 { 1 } else { -1 };
-    let mut err = dx + dy;
-    for _ in 0..1024 {
-        put(image, x, y, color);
-        if x == x1 && y == y1 {
-            break;
-        }
-        let e2 = 2 * err;
-        if e2 >= dy {
-            err += dy;
-            x += sx;
-        }
-        if e2 <= dx {
-            err += dx;
-            y += sy;
-        }
-    }
+    image.set_pixel(x as u32, y as u32, [color[0], color[1], color[2], alpha]);
 }
 
 fn glyph_rows(ch: char) -> [&'static str; 7] {
@@ -347,119 +624,93 @@ fn glyph_rows(ch: char) -> [&'static str; 7] {
     }
 }
 
-fn draw_glyph(
-    image: &mut Rgba8,
-    ch: char,
-    center_x: i32,
-    center_y: i32,
-    color: [u8; 3],
-    shadow: bool,
-    scale: i32,
-) {
+/// The fixed palette shared by the 16x16 application icon set
+/// (`crates/eostudio/src/icons.rs:15-47`). The spec pixel art uses the same
+/// dark navy outlines, top-left highlights and accent colours.
+fn icon_rgb(ch: u8) -> Option<[u8; 3]> {
+    Some(match ch {
+        b'#' => [30, 30, 42],
+        b'k' => [56, 56, 68],
+        b'W' => [255, 255, 255],
+        b'w' => [248, 248, 232],
+        b'l' => [216, 216, 208],
+        b'g' => [158, 158, 158],
+        b'd' => [104, 104, 112],
+        b'B' => [42, 92, 168],
+        b'b' => [22, 58, 112],
+        b'c' => [120, 176, 232],
+        b'C' => [200, 224, 248],
+        b'R' => [200, 48, 48],
+        b'r' => [122, 24, 24],
+        b'p' => [240, 144, 128],
+        b'G' => [58, 154, 80],
+        b'e' => [26, 90, 42],
+        b'E' => [144, 216, 144],
+        b'Y' => [240, 200, 56],
+        b'y' => [168, 120, 24],
+        b'L' => [255, 244, 168],
+        b'O' => [224, 128, 40],
+        b'o' => [248, 176, 96],
+        b'N' => [122, 74, 32],
+        b'n' => [74, 42, 16],
+        b'T' => [216, 176, 120],
+        b'A' => [240, 216, 168],
+        b'F' => [232, 184, 144],
+        b'f' => [184, 128, 80],
+        b'P' => [112, 64, 160],
+        b'V' => [192, 160, 232],
+        _ => return None,
+    })
+}
+
+/// A 16x12 pixel-art icon drawn at 2x (32x24) in the centre of the 64x32
+/// isometric tile. The palette thumbnail scales it to 16x12 crisp pixels; on
+/// the map the 2x2 chunks stay legible at every zoom step.
+fn paint_icon_rows(image: &mut Rgba8, rows: &[&str; 12]) {
+    for (row, text) in rows.iter().enumerate() {
+        for (col, ch) in text.bytes().enumerate() {
+            let Some(color) = icon_rgb(ch) else {
+                continue;
+            };
+            let x = 16 + col as i32 * 2;
+            let y = 4 + row as i32 * 2;
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    put_rgba(image, x + dx, y + dy, color, 255);
+                }
+            }
+        }
+    }
+}
+
+fn paint_glyph(image: &mut Rgba8, ch: char, origin_col: i32, origin_row: i32, color: [u8; 3]) {
     let rows = glyph_rows(ch);
-    let scale = scale.max(1);
-    let left = center_x - (5 * scale) / 2;
-    let top = center_y - (7 * scale) / 2;
-    for (row_index, row) in rows.iter().enumerate() {
-        for (col_index, bit) in row.bytes().enumerate() {
+    let mut any = false;
+    for (dy, row) in rows.iter().enumerate() {
+        for (dx, bit) in row.bytes().enumerate() {
             if bit != b'1' {
                 continue;
             }
-            let x = left + col_index as i32 * scale;
-            let y = top + row_index as i32 * scale;
-            if shadow {
-                for dy in 0..scale {
-                    for dx in 0..scale {
-                        put(image, x + dx + 1, y + dy + 1, [20, 20, 24]);
-                    }
-                }
-            }
-            for dy in 0..scale {
-                for dx in 0..scale {
-                    put(image, x + dx, y + dy, color);
+            any = true;
+            let x = 16 + (origin_col + dx as i32) * 2;
+            let y = 4 + (origin_row + dy as i32) * 2;
+            for py in 0..2 {
+                for px in 0..2 {
+                    put_rgba(image, x + px, y + py, color, 255);
                 }
             }
         }
     }
-}
-
-fn arrow_len(image: &mut Rgba8, x: i32, y: i32, dx: i32, dy: i32, len: i32, color: [u8; 3]) {
-    let tip = (x + dx * len, y + dy * len);
-    let head = (len / 3).clamp(3, 5);
-    for offset in [-1, 0, 1] {
-        let ox = if dy != 0 { offset } else { 0 };
-        let oy = if dx != 0 { offset } else { 0 };
-        line(
-            image,
-            x + ox,
-            y + oy,
-            tip.0 + ox - dx,
-            tip.1 + oy - dy,
-            color,
-        );
-    }
-    if dx == 0 {
-        for sign in [-1, 1] {
-            for offset in [0, 1] {
-                line(
-                    image,
-                    tip.0 + sign * head,
-                    tip.1 - dy * head + offset,
-                    tip.0,
-                    tip.1 + offset,
-                    color,
-                );
-            }
-        }
-    } else if dy == 0 {
-        for sign in [-1, 1] {
-            for offset in [0, 1] {
-                line(
-                    image,
-                    tip.0 - dx * head + offset,
-                    tip.1 + sign * head,
-                    tip.0 + offset,
-                    tip.1,
-                    color,
-                );
-            }
-        }
-    } else {
-        for offset in [0, 1] {
-            line(
-                image,
-                tip.0 - dx * head,
-                tip.1 + offset,
-                tip.0,
-                tip.1 + offset,
-                color,
-            );
-            line(
-                image,
-                tip.0 + offset,
-                tip.1 - dy * head,
-                tip.0 + offset,
-                tip.1,
-                color,
-            );
-        }
+    if !any {
+        paint_glyph(image, '?', origin_col, origin_row, color);
     }
 }
 
-fn arrow(image: &mut Rgba8, x: i32, y: i32, dx: i32, dy: i32, color: [u8; 3]) {
-    arrow_len(image, x, y, dx, dy, 5, color);
-}
-
-fn chair_arrow(image: &mut Rgba8, x: i32, y: i32, dx: i32, dy: i32, color: [u8; 3]) {
-    arrow_len(image, x + 1, y + 1, dx, dy, 13, [22, 22, 28]);
-    arrow_len(image, x, y, dx, dy, 13, color);
-}
-
-fn draw_spec(base: [u8; 3], glyph: SpecGlyph) -> Rgba8 {
-    let mut image = Rgba8::filled(SPEC_GLYPH_WIDTH, SPEC_GLYPH_HEIGHT, [0, 0, 0, 255]);
-    let border = lighten(base, 42);
-    let rim = darken(base, 36);
-    let fill = scale(base, 72, 100);
+fn draw_backing(image: &mut Rgba8, base: [u8; 3]) {
+    // The isometric tile diamond is a semi-opaque dark tint of the spec
+    // colour so bright pixel art reads over any map art and in the palette.
+    let rim = mix(base, [24, 24, 34], 190, 255);
+    let fill = mix(base, [28, 30, 42], 150, 255);
     for y in 0..SPEC_GLYPH_HEIGHT as i32 {
         for x in 0..SPEC_GLYPH_WIDTH as i32 {
             let dx = ((2 * x + 1) - SPEC_GLYPH_WIDTH as i32).abs();
@@ -468,354 +719,52 @@ fn draw_spec(base: [u8; 3], glyph: SpecGlyph) -> Rgba8 {
             if metric > 64 {
                 continue;
             }
-            let color = if metric >= 58 {
-                border
-            } else if metric >= 52 {
-                rim
+            if metric >= 60 {
+                put_rgba(image, x, y, rim, 224);
+            } else if metric >= 55 {
+                put_rgba(image, x, y, mix(fill, rim, 110, 255), 196);
             } else {
-                fill
-            };
-            put(&mut image, x, y, color);
+                put_rgba(image, x, y, fill, 178);
+            }
         }
     }
-    let bright = mix(base, [255, 255, 255], 180, 255);
-    let dark = scale(base, 38, 100);
-    let outline = [22, 22, 28];
+}
+
+fn draw_spec(base: [u8; 3], glyph: SpecGlyph) -> Rgba8 {
+    let mut image = Rgba8::filled(SPEC_GLYPH_WIDTH, SPEC_GLYPH_HEIGHT, [0, 0, 0, 0]);
+    draw_backing(&mut image, base);
+
     match glyph {
-        SpecGlyph::Wall => {
-            // A solid stone block: light top face and two shaded sides.
-            let top = lighten(base, 48);
-            let left_face = scale(base, 70, 100);
-            let right_face = scale(base, 48, 100);
-            for y in 5..=15 {
-                let half = (y - 3).clamp(0, 12);
-                for x in (32 - half)..=(31 + half) {
-                    put(&mut image, x, y, top);
-                }
-            }
-            for y in 16..=27 {
-                let yt = y - 16;
-                let left = 32 - 12 - yt / 2;
-                let right = 32 + 12 + yt / 2;
-                for x in left..=32 {
-                    put(&mut image, x, y, left_face);
-                }
-                for x in 33..=right {
-                    put(&mut image, x, y, right_face);
-                }
-            }
-            line(&mut image, 20, 16, 32, 10, border);
-            line(&mut image, 32, 10, 44, 16, border);
-            line(&mut image, 32, 10, 32, 27, outline);
-            for (i, y) in [20, 24].into_iter().enumerate() {
-                let off = i as i32;
-                line(&mut image, 24 + off, y, 31, y + 2, outline);
-                line(&mut image, 33, y + 2, 40 - off, y, outline);
-            }
+        SpecGlyph::Wall => paint_icon_rows(&mut image, &WALL_ART),
+        SpecGlyph::Chair(ChairFacing::Down) => paint_icon_rows(&mut image, &CHAIR_DOWN_ART),
+        SpecGlyph::Chair(ChairFacing::Left) => paint_icon_rows(&mut image, &CHAIR_LEFT_ART),
+        SpecGlyph::Chair(ChairFacing::Right) => paint_icon_rows(&mut image, &CHAIR_RIGHT_ART),
+        SpecGlyph::Chair(ChairFacing::Up) => paint_icon_rows(&mut image, &CHAIR_UP_ART),
+        SpecGlyph::Chair(ChairFacing::DownRight) => {
+            paint_icon_rows(&mut image, &CHAIR_DOWN_RIGHT_ART)
         }
-        SpecGlyph::Chair(facing) => {
-            // A wooden chair with a separate bold arrow showing its facing.
-            let wood = mix(base, [255, 232, 190], 150, 255);
-            let wood_dark = scale(base, 55, 100);
-            let (chair_x0, chair_x1) = if facing == ChairFacing::All {
-                (17, 43)
-            } else {
-                (9, 31)
-            };
-            let mid = (chair_x0 + chair_x1) / 2;
-            fill_rect(&mut image, chair_x0, 14, chair_x1, 19, wood);
-            rect_outline(&mut image, chair_x0, 14, chair_x1, 19, outline);
-            fill_rect(
-                &mut image,
-                chair_x0 + 2,
-                19,
-                chair_x1 - 2,
-                23,
-                mix(wood, [255, 255, 255], 60, 255),
-            );
-            rect_outline(&mut image, chair_x0 + 2, 19, chair_x1 - 2, 23, outline);
-            fill_rect(&mut image, chair_x0 + 1, 7, chair_x1 - 1, 12, wood_dark);
-            rect_outline(&mut image, chair_x0 + 1, 7, chair_x1 - 1, 12, outline);
-            line(&mut image, mid, 8, mid, 12, wood);
-            fill_rect(&mut image, chair_x0 + 3, 24, chair_x0 + 5, 27, wood_dark);
-            fill_rect(&mut image, chair_x1 - 5, 24, chair_x1 - 3, 27, wood_dark);
-            let marker = [255, 246, 170];
-            match facing {
-                ChairFacing::Down => chair_arrow(&mut image, 49, 7, 0, 1, marker),
-                ChairFacing::Up => chair_arrow(&mut image, 49, 25, 0, -1, marker),
-                ChairFacing::Left => chair_arrow(&mut image, 59, 16, -1, 0, marker),
-                ChairFacing::Right => chair_arrow(&mut image, 38, 16, 1, 0, marker),
-                ChairFacing::DownRight => chair_arrow(&mut image, 38, 7, 1, 1, marker),
-                ChairFacing::UpLeft => chair_arrow(&mut image, 58, 25, -1, -1, marker),
-                ChairFacing::All => {
-                    arrow_len(&mut image, 32, 4, 0, -1, 5, marker);
-                    arrow_len(&mut image, 32, 28, 0, 1, 5, marker);
-                    arrow_len(&mut image, 9, 16, -1, 0, 5, marker);
-                    arrow_len(&mut image, 55, 16, 1, 0, 5, marker);
-                }
-            }
-        }
-        SpecGlyph::Chest => {
-            let body = lighten(base, 26);
-            let lid = lighten(base, 52);
-            fill_rect(&mut image, 18, 12, 45, 25, body);
-            rect_outline(&mut image, 18, 12, 45, 25, outline);
-            fill_rect(&mut image, 18, 12, 45, 16, lid);
-            line(&mut image, 18, 17, 45, 17, outline);
-            for x in [24, 39] {
-                fill_rect(&mut image, x, 12, x + 1, 25, dark);
-            }
-            fill_rect(&mut image, 30, 16, 33, 20, [255, 236, 150]);
-            rect_outline(&mut image, 30, 16, 33, 20, outline);
-            put(&mut image, 32, 18, outline);
-        }
-        SpecGlyph::BankVault => {
-            let door = lighten(base, 38);
-            fill_rect(&mut image, 19, 6, 44, 25, door);
-            rect_outline(&mut image, 19, 6, 44, 25, outline);
-            rect_outline(&mut image, 22, 9, 41, 22, dark);
-            let dial = [255, 224, 120];
-            for y in 9..=21i32 {
-                for x in 26..=37i32 {
-                    let dx = x - 32;
-                    let dy = y - 15;
-                    let metric = dx.abs() + dy.abs();
-                    if metric <= 5 {
-                        let c = if metric == 5 {
-                            outline
-                        } else if metric >= 3 {
-                            dial
-                        } else {
-                            lighten(base, 70)
-                        };
-                        put(&mut image, x, y, c);
-                    }
-                }
-            }
-            line(&mut image, 32, 12, 32, 18, outline);
-            line(&mut image, 29, 15, 35, 15, outline);
-            // Coin stack at the bottom right.
-            for (i, x) in [36, 39, 42].into_iter().enumerate() {
-                fill_rect(
-                    &mut image,
-                    x,
-                    25 - i as i32,
-                    x + 3,
-                    27 - i as i32,
-                    [255, 220, 110],
-                );
-            }
-        }
-        SpecGlyph::NpcBoundary => {
-            // Red dashed fence around the tile diamond.
-            let fence = lighten(base, 55);
-            for y in (5..=27i32).step_by(2) {
-                for x in 0..64i32 {
-                    let dx = ((2 * x + 1) - 64).abs();
-                    let dy = ((2 * y + 1) - 32).abs();
-                    if (dx + 2 * dy).abs_diff(52) <= 3 && (x / 4 + y / 4) % 2 == 0 {
-                        put(&mut image, x, y, fence);
-                    }
-                }
-            }
-            for x in [16, 32, 48] {
-                for y in 10..=25 {
-                    if (y / 3) % 2 == 0 {
-                        put(&mut image, x, y, fence);
-                    }
-                }
-            }
-        }
-        SpecGlyph::Edge => {
-            // A black void opening with a jagged rim.
-            for y in 4..=28i32 {
-                for x in 4..=60i32 {
-                    let dx = ((2 * x + 1) - 64).abs();
-                    let dy = ((2 * y + 1) - 32).abs();
-                    let metric = dx + 2 * dy;
-                    if metric < 50 {
-                        let jag = (x * 7 + y * 5) % 5;
-                        let c = if metric + jag > 47 {
-                            [20, 20, 28]
-                        } else {
-                            [8, 8, 14]
-                        };
-                        put(&mut image, x, y, c);
-                    }
-                }
-            }
-        }
-        SpecGlyph::FakeWall => {
-            // A translucent-looking block: pale faces with a broken/checkered
-            // edge so the tile underneath reads through.
-            let pale = mix(base, [240, 244, 236], 150, 255);
-            for y in 6..=25 {
-                for x in 20..=43 {
-                    if (x + y) % 2 == 0 || !(12..=21).contains(&y) {
-                        let c = if y < 12 {
-                            mix(pale, [255, 255, 255], 90, 255)
-                        } else {
-                            pale
-                        };
-                        put(&mut image, x, y, c);
-                    }
-                }
-            }
-            line(&mut image, 20, 12, 32, 6, outline);
-            line(&mut image, 32, 6, 43, 12, outline);
-            line(&mut image, 20, 12, 20, 25, outline);
-            line(&mut image, 43, 12, 43, 25, outline);
-            line(&mut image, 32, 6, 32, 25, dark);
-            for y in (14..=24).step_by(4) {
-                line(&mut image, 22, y, 30, y + 3, border);
-                line(&mut image, 34, y + 3, 42, y, border);
-            }
-        }
+        SpecGlyph::Chair(ChairFacing::UpLeft) => paint_icon_rows(&mut image, &CHAIR_UP_LEFT_ART),
+        SpecGlyph::Chair(ChairFacing::All) => paint_icon_rows(&mut image, &CHAIR_ALL_ART),
+        SpecGlyph::Chest => paint_icon_rows(&mut image, &CHEST_ART),
+        SpecGlyph::BankVault => paint_icon_rows(&mut image, &VAULT_ART),
+        SpecGlyph::NpcBoundary => paint_icon_rows(&mut image, &BARRIER_ART),
+        SpecGlyph::Edge => paint_icon_rows(&mut image, &EDGE_ART),
+        SpecGlyph::FakeWall => paint_icon_rows(&mut image, &FAKE_WALL_ART),
         SpecGlyph::Board(number) => {
-            let board = mix(base, [242, 220, 164], 120, 255);
-            fill_rect(&mut image, 15, 5, 49, 20, board);
-            rect_outline(&mut image, 15, 5, 49, 20, outline);
-            rect_outline(&mut image, 17, 7, 47, 18, dark);
-            fill_rect(&mut image, 30, 20, 33, 27, dark);
-            rect_outline(&mut image, 30, 20, 33, 27, outline);
-            draw_glyph(
-                &mut image,
-                char::from_digit(u32::from(number), 10).unwrap_or('?'),
-                32,
-                14,
-                outline,
-                false,
-                2,
-            );
+            paint_icon_rows(&mut image, &BOARD_ART);
+            let digit = char::from_digit(u32::from(number), 10).unwrap_or('?');
+            paint_glyph(&mut image, digit, 5, 3, [30, 30, 42]);
         }
-        SpecGlyph::Jukebox => {
-            // A musical note.
-            let note = mix(base, [255, 240, 250], 140, 255);
-            for y in 7..=21 {
-                put(&mut image, 37, y, note);
-                put(&mut image, 38, y, note);
-            }
-            for y in 7..=10 {
-                for x in 27..=38 {
-                    put(&mut image, x, y, note);
-                }
-            }
-            for y in 19..=23 {
-                for x in 23..=32 {
-                    let dx = x - 28;
-                    let dy = y - 21;
-                    if dx * dx / 9 + dy * dy / 4 <= 2 {
-                        put(&mut image, x, y, note);
-                    }
-                }
-            }
-        }
-        SpecGlyph::Jump => {
-            // A curved jump arc with an arrowhead.
-            let arc = bright;
-            for x in 16..=47 {
-                let t = (x - 16) as f64 / 31.0;
-                let y = 24.0 - (1.0 - (2.0 * t - 1.0).powi(2)) * 14.0;
-                put(&mut image, x, y.round() as i32, arc);
-                put(&mut image, x, y.round() as i32 + 1, arc);
-            }
-            arrow(&mut image, 42, 15, 1, -1, arc);
-        }
-        SpecGlyph::Water => {
-            let wave = mix(base, [190, 228, 255], 150, 255);
-            for row in [11, 16, 21] {
-                for x in 14..=49 {
-                    let y = row + (((x - 14) as f64 / 6.0).sin() * 2.0).round() as i32;
-                    put(&mut image, x, y, wave);
-                    if row == 16 {
-                        put(&mut image, x, y + 1, lighten(base, 30));
-                    }
-                }
-            }
-        }
-        SpecGlyph::Arena => {
-            // Crossed swords.
-            let blade = [236, 240, 246];
-            let hilt = [214, 164, 72];
-            line(&mut image, 17, 8, 44, 24, outline);
-            line(&mut image, 18, 8, 45, 24, blade);
-            line(&mut image, 47, 8, 20, 24, outline);
-            line(&mut image, 46, 8, 19, 24, blade);
-            line(&mut image, 18, 22, 22, 26, hilt);
-            line(&mut image, 46, 22, 42, 26, hilt);
-            line(&mut image, 22, 26, 26, 22, hilt);
-            line(&mut image, 42, 26, 38, 22, hilt);
-        }
-        SpecGlyph::AmbientSource => {
-            // A speaker with sound waves.
-            let cone = mix(base, [240, 250, 220], 130, 255);
-            fill_rect(&mut image, 17, 13, 23, 19, cone);
-            rect_outline(&mut image, 17, 13, 23, 19, outline);
-            for i in 0..10 {
-                let y = 16 - i;
-                let x = 24 + i;
-                fill_rect(&mut image, x, y, 26 + i, 16 + i, cone);
-            }
-            line(&mut image, 24, 11, 34, 6, outline);
-            line(&mut image, 24, 21, 34, 26, outline);
-            line(&mut image, 34, 6, 34, 26, outline);
-            for r in [4i32, 8] {
-                for x in 36..=46 {
-                    let dx = x - 36;
-                    let dy = (((r * r - dx * dx).max(0)) as f64).sqrt().round() as i32;
-                    put(&mut image, x, 16 - dy, bright);
-                    put(&mut image, x, 16 + dy, bright);
-                }
-            }
-        }
-        SpecGlyph::TimedSpikes | SpecGlyph::Spikes | SpecGlyph::HiddenSpikes => {
-            let hidden = glyph == SpecGlyph::HiddenSpikes;
-            let spike = if hidden {
-                mix(base, [190, 180, 180], 120, 255)
-            } else {
-                mix(base, [255, 230, 210], 90, 255)
-            };
-            let spike_dark = if hidden {
-                darken(base, 40)
-            } else {
-                darken(base, 70)
-            };
-            for (cx, tip_y, base_y) in [(22i32, 9i32, 24i32), (32, 6, 24), (42, 9, 24)] {
-                for y in tip_y..=base_y {
-                    let half = (y - tip_y) / 4;
-                    for x in (cx - half)..=(cx + half) {
-                        put(&mut image, x, y, if x == cx { spike } else { spike_dark });
-                    }
-                }
-                if hidden && (cx + tip_y) % 2 == 0 {
-                    for y in (tip_y + 2..=base_y).step_by(4) {
-                        put(&mut image, cx, y, outline);
-                    }
-                }
-            }
-            if glyph == SpecGlyph::TimedSpikes {
-                // Small clock at the upper left: rim, hands.
-                let clock = [255, 236, 150];
-                for y in 4..=16i32 {
-                    for x in 7..=19i32 {
-                        let dx = x - 13;
-                        let dy = y - 10;
-                        if dx * dx + dy * dy <= 34 {
-                            let rim = dx * dx + dy * dy >= 24;
-                            put(&mut image, x, y, if rim { outline } else { clock });
-                        }
-                    }
-                }
-                line(&mut image, 13, 10, 13, 6, outline);
-                line(&mut image, 13, 10, 17, 11, outline);
-            }
-        }
-        SpecGlyph::Reserved => {
-            draw_glyph(&mut image, '?', 32, 16, [240, 240, 240], true, 2);
-        }
-        SpecGlyph::Text(ch) => {
-            draw_glyph(&mut image, ch, 32, 16, [255, 255, 255], true, 2);
-        }
+        SpecGlyph::Jukebox => paint_icon_rows(&mut image, &JUKEBOX_ART),
+        SpecGlyph::Jump => paint_icon_rows(&mut image, &JUMP_ART),
+        SpecGlyph::Water => paint_icon_rows(&mut image, &WATER_ART),
+        SpecGlyph::Arena => paint_icon_rows(&mut image, &ARENA_ART),
+        SpecGlyph::AmbientSource => paint_icon_rows(&mut image, &AMBIENT_ART),
+        SpecGlyph::TimedSpikes => paint_icon_rows(&mut image, &TIMED_SPIKES_ART),
+        SpecGlyph::Spikes => paint_icon_rows(&mut image, &SPIKES_ART),
+        SpecGlyph::HiddenSpikes => paint_icon_rows(&mut image, &HIDDEN_SPIKES_ART),
+        SpecGlyph::Reserved => paint_icon_rows(&mut image, &RESERVED_ART),
+        SpecGlyph::Text(ch) => paint_glyph(&mut image, ch, 5, 2, [255, 255, 255]),
     }
     image
 }
@@ -932,10 +881,66 @@ mod tests {
                 let image = spec_bitmap(&schema, value);
                 seen.insert(image.pixels);
             }
-            // Distinct glyph shapes (the six reserved values intentionally share
-            // the same grey "?", so there are fewer than 37 unique images).
+            // Reserved values intentionally share one dim placeholder tile, so
+            // there are fewer than 37 unique images.
             assert!(seen.len() >= 20, "{preset}: {} unique glyphs", seen.len());
             assert_eq!(spec_name(&schema, 9), "Chest", "{preset}: spec 9 is Chest");
+        }
+    }
+
+    #[test]
+    fn spec_pixel_art_variants_and_semi_opaque_tile_backing() {
+        for preset in presets::preset_names() {
+            let schema = presets::load_table(preset, "maps").expect("maps schema");
+            let mut seen = std::collections::HashSet::new();
+            for value in 0..=36i32 {
+                let image = spec_bitmap(&schema, value);
+                let pixels = image.pixels.as_chunks::<4>().0;
+                assert!(
+                    pixels
+                        .iter()
+                        .any(|pixel| { pixel[..3] != [0, 0, 0] && pixel[3] > 0 && pixel[3] < 255 }),
+                    "{preset} spec {value} has a semi-opaque tile backing"
+                );
+                assert!(
+                    pixels
+                        .iter()
+                        .any(|pixel| pixel[..3] != [0, 0, 0] && pixel[3] == 255),
+                    "{preset} spec {value} draws opaque pixel art over the backing"
+                );
+                seen.insert(image.pixels);
+            }
+            assert!(
+                seen.len() >= 30,
+                "{preset}: {} unique spec icons",
+                seen.len()
+            );
+            let chair = |value| spec_bitmap(&schema, value).pixels;
+            let chairs: std::collections::HashSet<_> = (1..=7).map(chair).collect();
+            assert_eq!(chairs.len(), 7, "{preset}: seven distinct chair facings");
+            let boards: std::collections::HashSet<_> = (20..=27).map(chair).collect();
+            assert_eq!(boards.len(), 8, "{preset}: eight numbered notice boards");
+            let spikes: std::collections::HashSet<_> = (34..=36).map(chair).collect();
+            assert_eq!(spikes.len(), 3, "{preset}: three distinct spike variants");
+            let reserved: std::collections::HashSet<_> = [8, 10, 11, 12, 13, 14, 15, 31]
+                .into_iter()
+                .map(chair)
+                .collect();
+            assert_eq!(
+                reserved.len(),
+                1,
+                "{preset}: reserved values share a plain dim icon"
+            );
+            assert_ne!(
+                spec_bitmap(&schema, 8).pixels,
+                spec_bitmap(&schema, 0).pixels,
+                "{preset}: reserved is not the wall icon"
+            );
+            assert_ne!(
+                spec_bitmap(&schema, 9).pixels,
+                spec_bitmap(&schema, 16).pixels,
+                "{preset}: chest and bank vault are distinct"
+            );
         }
     }
 }

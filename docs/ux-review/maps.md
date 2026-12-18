@@ -63,3 +63,17 @@ in the scratchpad.
   workers; this review only touched the quest editor header it owns.
 - The map diff summary grammar (`0 entities changed`) and the shell's shared status/problem
   panels were left to their owners; they read fine in the reviewed screenshots.
+
+## fb5 feedback — map editor
+
+Screenshots: `fb5-maps-ground-blank-palette.png`, `fb5-maps-blank-ground-hover.png`,
+`fb5-maps-specs-palette.png`, `fb5-maps-map-specs.png`, `fb5-maps-spec-icons.png` in the
+scratchpad.
+
+| # | Where | Severity | What | Outcome |
+|---|---|---|---|---|
+| 23 | Ground palette, Blank tile | bug | Blank was shown on every graphic layer and painted as an erased cell, so it fell back to the map fill tile instead of drawing empty ground. | Blank is now only on the Ground (fill-field) palette with tooltip `Blank — no ground; overrides the fill tile`; painting or filling it stores an explicit graphic `0` that overrides the fill tile and renders the background. Only the Eraser removes the explicit entry. Updated `fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour` and added `fb5_maps_blank_ground_fill_bucket_writes_explicit_zero`, core TOML, EMF and renderer explicit-zero tests; screenshot `fb5-maps-ground-blank-palette.png`. |
+| 24 | Graphic palettes, shared gfx layers | rough | Choosing a tile on Down Wall did not carry to Right Wall (or Overlay/Overlay 2, Ground/Top), so sibling layers sharing one `gfx` file forgot the shared choice. | Palette selection is shared between layers with the same `gfx` file; Ground's blank `0` stays local and does not leak to Top. Regression test `fb5_maps_shared_graphic_selection_and_ground_only_blank`. |
+| 25 | Ground blank hover preview | bug | Hovering with Blank selected showed no ground preview or a fill-tile preview instead of the empty background the paint stores. | Ground blank previews draw a background-coloured tile over every brush cell plus the normal EO cursor. Regression test `fb5_maps_blank_ground_hover_preview_draws_background_tile_and_cursor`; screenshot `fb5-maps-blank-ground-hover.png`. |
+| 26 | Specs palette and map spec markers | polish | Spec icons were flat placeholder shapes that were hard to read at palette and map tile sizes. | Redrew all 37 spec icons as 16×12 pixel art (chairs with facing arrows, numbered boards, vault, jukebox, edge, fake wall, hazard spikes, etc.) with a semi-opaque tile backing, keyed transparent in the palette. Spec pixel tests cover variants and backing; contact sheet `fb5-maps-spec-icons.png`; refreshed `fb5-maps-specs-palette.png` and `fb5-maps-map-specs.png`. |
+| 27 | Entity List and Problems navigation | rough | Activating a row always re-centred the map and could lose the current zoom; an already visible target should be revealed in place. | Entity List and map-location Problem rows select/highlight an on-screen tile without moving the camera, and pan to centre an off-screen tile while preserving zoom. Regression test `fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_change`. |

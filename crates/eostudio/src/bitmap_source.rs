@@ -22,7 +22,7 @@ use eostudio_core::project::Fs;
 use eostudio_core::schema::{GraphicLayerDef, Schema};
 use eostudio_egf::png::decode_png;
 use eostudio_render::map::{
-    EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE, STACK_BADGE_BASE,
+    BLANK_PREVIEW_MARKER, EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE, STACK_BADGE_BASE,
 };
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
 
@@ -61,6 +61,7 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
             if let Some(highlight) = highlight_art() {
                 map.insert(HIGHLIGHT_MARKER, Arc::new(highlight));
             }
+            map.insert(BLANK_PREVIEW_MARKER, Arc::new(blank_tile_preview_art()));
             for count in 2..=999u32 {
                 map.insert(STACK_BADGE_BASE + count, Arc::new(badge_art(count)));
             }
@@ -338,6 +339,27 @@ fn badge_art(count: u32) -> Rgba8 {
             7,
             [255, 255, 255, 255],
         );
+    }
+    image
+}
+
+/// 64x32 isometric tile diamond filled with the map background (clear)
+/// colour, used only by the editor's blank Ground hover preview.
+fn blank_tile_preview_art() -> Rgba8 {
+    let background = eostudio_render::CLIENT_CLEAR;
+    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            let dx = ((2 * x + 1) - 64).abs();
+            let dy = ((2 * y + 1) - 32).abs();
+            if dx + 2 * dy <= 64 {
+                image.set_pixel(
+                    x as u32,
+                    y as u32,
+                    [background[0], background[1], background[2], 255],
+                );
+            }
+        }
     }
     image
 }
