@@ -77,7 +77,6 @@ pub struct QuestDoc {
     /// Header widgets and optional metadata (M8 D).
     pub pages: Handle<PageControl<Msg>>,
     pub title_edit: Handle<Edit<Msg>>,
-    pub notes_edit: Handle<Edit<Msg>>,
     pub dialect_label: Handle<Label>,
     pub title_label: Handle<Label>,
     pub translate_button: Handle<Button<Msg>>,
@@ -347,9 +346,6 @@ fn sync_header(ui: &mut Ui<Msg>, doc: &mut QuestDoc, project: &Project) {
     if ui[doc.title_edit].text() != title {
         ui[doc.title_edit].set_text(title);
     }
-    if ui[doc.notes_edit].text() != meta.notes {
-        ui[doc.notes_edit].set_text(meta.notes);
-    }
 }
 
 fn is_dirty(doc: &QuestDoc) -> bool {
@@ -564,13 +560,13 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     );
 
     // Editor header: shared padded strip with the quest title, plain format detail,
-    // optional metadata (title, notes) and the translation command.
+    // optional title metadata and the translation command.
     let header = crate::shell::doc_header::build(
         ui,
         root,
         crate::tooltips::quest_header_name(&project, quest_key),
         dialect_detail(dialect),
-        92,
+        72,
     );
     let header_panel = header.panel;
     let title_label_handle = header.title;
@@ -609,29 +605,6 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
             .on_click(Msg::Quest(QuestMsg::TranslateRequest {
                 doc: doc_key.clone(),
             })),
-    );
-    ui.add(
-        header_panel,
-        Label::new("N&otes:")
-            .hint("Private notes saved with the project; they are never exported to the game.")
-            .bounds(12, 77, 40, 14),
-    );
-    let notes_edit = ui.add(
-        header_panel,
-        Edit::new(meta.notes)
-            .accessible_name("Notes")
-            .hint("Private notes saved with the project; they are never exported to the game.")
-            .max_length(500)
-            .bounds(54, 73, 500, 21)
-            .on_change({
-                let doc = doc_key.clone();
-                move |text| {
-                    Msg::Quest(QuestMsg::MetaNotes {
-                        doc: doc.clone(),
-                        text,
-                    })
-                }
-            }),
     );
 
     let pages = ui.add(
@@ -716,7 +689,6 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         reference_list: None,
         pages,
         title_edit,
-        notes_edit,
         dialect_label: dialect_label_handle,
         title_label: title_label_handle,
         translate_button,
@@ -1765,13 +1737,7 @@ pub(crate) fn open_translation_report(app: &mut App, ui: &mut Ui<Msg>, key: &Key
     }
 }
 
-fn update_quest_meta_field(
-    app: &mut App,
-    ui: &mut Ui<Msg>,
-    key: &DocKey,
-    title: Option<String>,
-    notes: Option<String>,
-) {
+fn update_quest_meta_field(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, title: String) {
     let Some(index) = doc_index(app, key) else {
         return;
     };
@@ -1786,18 +1752,13 @@ fn update_quest_meta_field(
         };
         let old = open.project.quest_meta.get(&quest_key).cloned();
         let mut meta = old.clone().unwrap_or_default();
-        if let Some(title) = title {
-            // An empty title, or one equal to the source questname, means "no
-            // override": the header already shows the source name.
-            let trimmed = title.trim();
-            if trimmed.is_empty() || source_name.as_deref() == Some(trimmed) {
-                meta.title.clear();
-            } else {
-                meta.title = title;
-            }
-        }
-        if let Some(notes) = notes {
-            meta.notes = notes;
+        // An empty title, or one equal to the source questname, means "no
+        // override": the header already shows the source name.
+        let trimmed = title.trim();
+        if trimmed.is_empty() || source_name.as_deref() == Some(trimmed) {
+            meta.title.clear();
+        } else {
+            meta.title = title;
         }
         let new = (!meta.is_empty()).then_some(meta);
         if new == old {
@@ -2141,10 +2102,7 @@ impl App {
                 }
             }
             QuestMsg::MetaTitle { doc, text } => {
-                update_quest_meta_field(self, ui, &doc, Some(text), None);
-            }
-            QuestMsg::MetaNotes { doc, text } => {
-                update_quest_meta_field(self, ui, &doc, None, Some(text));
+                update_quest_meta_field(self, ui, &doc, text);
             }
             QuestMsg::TabSelected { doc, index } => {
                 if let Some(doc_index) = doc_index(self, &doc)

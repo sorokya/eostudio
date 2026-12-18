@@ -920,6 +920,14 @@ fn validate_reference(
     path: &FieldPath,
     problems: &mut Vec<Problem>,
 ) {
+    // Quest NPC behaviour ids are free numeric values used by quest rules; a
+    // quest starts when a rule talks to an NPC whose behaviour id equals the
+    // quest id, and other quest NPCs can carry any id referenced by a rule.
+    // Only a `None`/0 behaviour id is reported (behavior-target-missing).
+    let quest_behavior = field.role(&Role::BehaviorId) && target == Some("quests");
+    if quest_behavior && matches!(value, Value::Ref(RefValue::Dangling(_) | RefValue::Key(_))) {
+        return;
+    }
     match value {
         Value::Ref(RefValue::Dangling(id)) => {
             let target_note = target.map_or_else(String::new, |table| format!(" in `{table}`"));
@@ -2325,6 +2333,53 @@ mod tests {
             .expect("behavior-target-missing problem");
         assert_eq!(problem.severity, Severity::Warning);
         assert!(problem.message.contains("shops"));
+    }
+
+    #[test]
+    fn quest_npc_behavior_id_does_not_need_a_matching_quest() {
+        let mut project = project();
+        let schema = project.schema("npcs").unwrap().clone();
+        for (name, value) in [
+            ("raw_id", Value::Ref(RefValue::Dangling(11))),
+            (
+                "named_missing",
+                Value::Ref(RefValue::Key(key("ghost_quest"))),
+            ),
+        ] {
+            let mut npc = blank_record(&schema);
+            npc.insert("name".to_owned(), Value::Str(name.to_owned()));
+            npc.insert("type".to_owned(), Value::Enum("Quest".to_owned()));
+            npc.insert("behavior_id".to_owned(), value);
+            project.insert_record("npcs", key(name), npc);
+        }
+        let found = problems(&project);
+        assert!(
+            !found.iter().any(|problem| {
+                matches!(problem.code, DANGLING_REF | MISSING_REF)
+                    && matches!(
+                        &problem.location,
+                        Location::Record { table, .. } if table == "npcs"
+                    )
+            }),
+            "quest behaviour ids are free rule ids: {found:?}"
+        );
+    }
+
+    #[test]
+    fn quest_npc_without_a_behavior_id_still_reports_missing_target() {
+        let mut project = project();
+        let schema = project.schema("npcs").unwrap().clone();
+        let mut npc = blank_record(&schema);
+        npc.insert("name".to_owned(), Value::Str("Blank Quest NPC".to_owned()));
+        npc.insert("type".to_owned(), Value::Enum("Quest".to_owned()));
+        npc.insert("behavior_id".to_owned(), Value::Ref(RefValue::None));
+        project.insert_record("npcs", key("blank_quest_npc"), npc);
+        let found = problems(&project);
+        let problem = found
+            .iter()
+            .find(|p| p.code == BEHAVIOR_TARGET_MISSING)
+            .expect("emptiness is still reported");
+        assert!(problem.message.contains("quests"));
     }
 
     #[test]

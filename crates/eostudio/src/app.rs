@@ -1940,7 +1940,6 @@ impl App {
             ui.focus(schema.fields_grid);
         } else if let Some(quest) = document.quest.as_ref()
             && !ui.has_focus(quest.title_edit)
-            && !ui.has_focus(quest.notes_edit)
             && !ui.has_focus(quest.graph_canvas)
         {
             ui.focus(quest.memo);
@@ -4004,6 +4003,36 @@ impl App {
                     }
                 }
                 self.refresh_grid_for_doc(ui, &doc, &path);
+            }
+            EditorMsg::SimulateDrops { doc, path } => {
+                let result = {
+                    let Some(open) = self.open.as_ref() else {
+                        return;
+                    };
+                    let Some(editor) = self
+                        .documents
+                        .iter()
+                        .find(|document| document.key == doc)
+                        .and_then(|document| document.editor.as_ref())
+                    else {
+                        return;
+                    };
+                    record_editor::simulate_drops_for_grid(editor, &open.project, &path)
+                };
+                if let Some(result) = result {
+                    self.refresh_grid_for_doc(ui, &doc, &path);
+                    status::set_message(
+                        ui,
+                        self.status,
+                        format!(
+                            "Simulated {} kills: nothing dropped {:.2}%",
+                            result.kills,
+                            result.nothing_percent()
+                        ),
+                    );
+                } else {
+                    status::set_message(ui, self.status, "No drop grid to simulate".to_owned());
+                }
             }
             EditorMsg::AddRow { doc, path } => {
                 self.editor_add_row(ui, doc, path);

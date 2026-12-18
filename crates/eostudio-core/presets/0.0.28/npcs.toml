@@ -160,7 +160,7 @@ applies = { field = "type", values = ["Shop", "Inn", "Trainer", "Quest", "Passiv
 label = "Behaviour id"
 group = "General"
 tab = "General"
-help = "Extra value used by some NPC types; it selects the shop, inn, trainer, quest or kill-steal rule."
+help = "Extra value used by some NPC types; it selects the shop, inn, trainer or kill-steal rule, and for quest NPCs the id quest rules use (often matching the started quest's number)."
 order = 4
 tooltip = true
 [[fields.cases]]
@@ -182,7 +182,7 @@ help = "Skill master this trainer teaches from; pick the trainer it uses."
 when = { field = "type", values = ["Quest"] }
 label = "Quest"
 ref = "quests"
-help = "Quest number run by this NPC; it must match the quest's number."
+help = "Quest behaviour id used by quest rules. Quests are usually started by talking to an NPC whose behaviour id equals the quest's number; other quest NPCs can use any behaviour id referenced by quest rules and actions."
 [[fields.cases]]
 when = { field = "type", values = ["Passive", "Aggressive"] }
 label = "Kill-steal protection"

@@ -29,6 +29,7 @@ use bevel::{
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, fit_image_height, record_icon};
+use eostudio_core::drops::{self, DropRule, DropSimulation};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::gfx_ids;
 use eostudio_core::index::{RefIndex, RefSite, Source};
@@ -72,6 +73,8 @@ const CHOICE_INPUT_MAX_WIDTH: i32 = 420;
 const MIN_INPUT_WIDTH: i32 = 120;
 const UNIT_WIDTH: i32 = 42;
 const HINT_WIDTH: i32 = 128;
+/// Width of the "Simulate drops" button under a drop grid summary.
+const SIMULATE_BUTTON_WIDTH: i32 = 112;
 const BUTTON_WIDTH: i32 = 70;
 const BUTTON_GAP: i32 = 8;
 const BUTTON_COLUMN: i32 = BUTTON_WIDTH + BUTTON_GAP;
@@ -170,6 +173,8 @@ pub struct GridColumnSpec {
 pub enum ComputedColumn {
     /// The percentage chance represented by a schema field with the `drop_rate` role.
     DropRatePercent { field: String },
+    /// The simulated percentage from the last "Simulate drops" run on this grid.
+    SimulatedDropPercent,
     /// Readable summary of a nested list of structs (`3x Wolf Fur, 1x ...`).
     NestedListSummary {
         field: String,
@@ -223,6 +228,15 @@ pub(crate) struct GridBinding {
     pub fixed_len: Option<usize>,
     /// Total-chance summary label under a drop grid.
     pub summary: Option<Handle<Label>>,
+    /// Last view-only simulation run for a drop grid.
+    pub simulated: RefCell<Option<SimulatedDrops>>,
+}
+
+/// A view-only drop simulation cached on its grid so edits can invalidate it.
+#[derive(Debug, Clone)]
+pub(crate) struct SimulatedDrops {
+    rules: Vec<DropRule>,
+    result: DropSimulation,
 }
 
 #[derive(Debug, Clone)]
@@ -358,6 +372,7 @@ pub(crate) struct ListCell {
     columns: Vec<GridColumnSpec>,
     buttons: Vec<Handle<Button<Msg>>>,
     summary: Option<Handle<Label>>,
+    simulate: Option<Handle<Button<Msg>>>,
     nested: Vec<NestedCell>,
 }
 
@@ -1224,6 +1239,17 @@ fn audit_list_cell(
             violations,
         );
     }
+    if let Some(simulate) = cell.simulate {
+        audit_control(
+            ui,
+            group,
+            margin,
+            parent_name,
+            &format!("{prefix} simulate button"),
+            simulate,
+            violations,
+        );
+    }
     for nested in &cell.nested {
         audit_control(
             ui,
@@ -1631,6 +1657,58 @@ fn drop_rate_field(fields: &[Field]) -> Option<&Field> {
     fields.iter().find(|field| field.role(&Role::DropRate))
 }
 
+/// Extracts drop rules from grid rows using schema roles, in row order.
+pub(crate) fn drop_rules(item_fields: &[Field], rows: &[Value]) -> Vec<DropRule> {
+    let rate = item_fields.iter().find(|field| field.role(&Role::DropRate));
+    let min = item_fields
+        .iter()
+        .find(|field| field.role(&Role::MinAmount));
+    let max = item_fields
+        .iter()
+        .find(|field| field.role(&Role::MaxAmount));
+    let number = |row: &Value, field: Option<&Field>| -> i64 {
+        let (Value::Struct(record), Some(field)) = (row, field) else {
+            return 0;
+        };
+        match record.get(&field.name) {
+            Some(Value::Int(value)) => *value,
+            _ => 0,
+        }
+    };
+    rows.iter()
+        .map(|row| DropRule {
+            rate: number(row, rate),
+            min_amount: number(row, min),
+            max_amount: number(row, max),
+        })
+        .collect()
+}
+
+/// Runs the view-only drop simulation for `path` and caches it on the grid.
+/// The result is invalidated automatically when the rows change.
+pub(crate) fn simulate_drops_for_grid(
+    editor: &RecordEditor,
+    project: &Project,
+    path: &FieldPath,
+) -> Option<DropSimulation> {
+    let grid = editor.grids.get(path)?;
+    let rows = match edit::value_at(project, &editor.target, &grid.path) {
+        Ok(Value::List(rows)) => rows,
+        _ => Vec::new(),
+    };
+    let rules = drop_rules(&grid.item_fields, &rows);
+    let result = drops::simulate_drops(
+        &rules,
+        drops::DEFAULT_SIMULATION_KILLS,
+        drops::DEFAULT_SIMULATION_SEED,
+    );
+    *grid.simulated.borrow_mut() = Some(SimulatedDrops {
+        rules,
+        result: result.clone(),
+    });
+    Some(result)
+}
+
 fn hint_kind(_schema_table: &str, field: &Field) -> Option<HintKind> {
     if field_has_choice_widget(field) {
         Some(HintKind::Choice {
@@ -1649,6 +1727,18 @@ fn format_drop_percent(rate: i64) -> String {
     format!("{:.2}%", rate as f64 * 100.0 / 64_000.0)
 }
 
+fn format_thousands(value: u64) -> String {
+    let raw = value.to_string();
+    let mut out = String::with_capacity(raw.len() + raw.len() / 3);
+    for (index, ch) in raw.chars().enumerate() {
+        if index > 0 && (raw.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 fn compute_hint(kind: &HintKind, value: Option<&Value>) -> Option<FieldHint> {
     let Some(Value::Int(value)) = value else {
         return None;
@@ -1657,7 +1747,7 @@ fn compute_hint(kind: &HintKind, value: Option<&Value>) -> Option<FieldHint> {
     match kind {
         HintKind::DropRate => Some(FieldHint {
             text: format_drop_percent(value),
-            warn: value > 64_000,
+            warn: false,
         }),
         HintKind::TalkRate => {
             let warn = value > 100;
@@ -2631,7 +2721,11 @@ fn build_list_grid(
         let numeric = matches!(column.ty, FieldType::Int { .. })
             || matches!(
                 column.computed,
-                Some(ComputedColumn::DropRatePercent { .. } | ComputedColumn::RefListCount { .. })
+                Some(
+                    ComputedColumn::DropRatePercent { .. }
+                        | ComputedColumn::SimulatedDropPercent
+                        | ComputedColumn::RefListCount { .. }
+                )
             );
         let mut grid_column = GridColumn::new(column.label.clone())
             .width(column_width(&column.ty, column.reference))
@@ -2852,6 +2946,18 @@ fn build_list_cell(
         None
     };
 
+    let simulate = drop_rate_field(&item_fields).map(|_| {
+        ui.add(
+            group,
+            Button::new("Simulate drops")
+                .hint("Run 100,000 simulated kills with the server's drop roll and show each row's chance.")
+                .bounds(0, 0, SIMULATE_BUTTON_WIDTH, 21)
+                .on_click(Msg::Editor(EditorMsg::SimulateDrops {
+                    doc: doc_key.clone(),
+                    path: list_path.clone(),
+                })),
+        )
+    });
     let outer_caption_field = item_fields
         .iter()
         .find(|field| field.reference.is_some())
@@ -2874,6 +2980,7 @@ fn build_list_cell(
             tab_index,
             fixed_len,
             summary,
+            simulated: RefCell::new(None),
         },
     );
 
@@ -2971,6 +3078,7 @@ fn build_list_cell(
                     tab_index,
                     fixed_len: nested_fixed,
                     summary,
+                    simulated: RefCell::new(None),
                 },
             );
             nested_cells.push(NestedCell {
@@ -2993,6 +3101,7 @@ fn build_list_cell(
         columns: columns.clone(),
         buttons,
         summary,
+        simulate,
         nested: nested_cells,
     }
 }
@@ -3201,6 +3310,14 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                         field: rate_field.name.clone(),
                     }),
                 });
+                columns.push(GridColumnSpec {
+                    field: None,
+                    label: "Simulated".to_owned(),
+                    ty: FieldType::String { max_length: 32 },
+                    reference: false,
+                    ref_table: None,
+                    computed: Some(ComputedColumn::SimulatedDropPercent),
+                });
             }
             (columns, item_fields)
         }
@@ -3364,6 +3481,7 @@ fn build_master_detail_page(
             tab_index: page_index,
             fixed_len: None,
             summary: None,
+            simulated: RefCell::new(None),
         },
     );
 
@@ -5508,6 +5626,7 @@ fn layout_list_cell_filtered(
     let has_buttons = !cell.buttons.is_empty();
     let side_by_side = !cell.nested.is_empty() && max_height.is_some() && width >= 620;
     let summary_height = if cell.summary.is_some() { 15 } else { 0 };
+    let simulate_height = if cell.simulate.is_some() { 23 } else { 0 };
     let horizontal_buttons = has_buttons
         && !side_by_side
         && max_height.is_some_and(|height| {
@@ -5546,6 +5665,7 @@ fn layout_list_cell_filtered(
             (max_height - cursor - TAB_BOTTOM - 2).max(80)
         } else {
             let reserve = summary_height
+                + simulate_height
                 + nested_total
                 + 1
                 + 4
@@ -5570,6 +5690,10 @@ fn layout_list_cell_filtered(
     if let Some(summary) = cell.summary {
         ui[summary].set_bounds(x, left_cursor, grid_width, 14);
         left_cursor += 15;
+    }
+    if let Some(simulate) = cell.simulate {
+        ui[simulate].set_bounds(x, left_cursor, SIMULATE_BUTTON_WIDTH, 21);
+        left_cursor += 23;
     }
     let right_bottom = if has_buttons && !horizontal_buttons {
         grid_y + buttons_height(cell.buttons.len())
@@ -7811,12 +7935,20 @@ pub(crate) fn refresh_grid(
         }
     };
     let schema = project.schema(&grid.schema_table);
+    let rules = drop_rules(&grid.item_fields, &rows);
+    let simulation = {
+        let mut stored = grid.simulated.borrow_mut();
+        if stored.as_ref().is_some_and(|saved| saved.rules != rules) {
+            *stored = None;
+        }
+        stored.as_ref().map(|saved| saved.result.clone())
+    };
     let mut cells: Vec<Vec<String>> = Vec::with_capacity(rows.len());
     let mut icons: Vec<Vec<Option<ThumbKey>>> = Vec::with_capacity(rows.len());
     let mut images: Vec<Vec<Option<bevel::Image>>> = Vec::with_capacity(rows.len());
     let mut errors: Vec<Vec<bool>> = Vec::with_capacity(rows.len());
     let mut warnings: Vec<Vec<Option<String>>> = Vec::with_capacity(rows.len());
-    for row in &rows {
+    for (row_index, row) in rows.iter().enumerate() {
         let mut row_text = Vec::with_capacity(grid.columns.len());
         let mut row_icons = Vec::with_capacity(grid.columns.len());
         let mut row_images = Vec::with_capacity(grid.columns.len());
@@ -7857,6 +7989,12 @@ pub(crate) fn refresh_grid(
                             },
                             _ => String::new(),
                         };
+                    }
+                    ComputedColumn::SimulatedDropPercent => {
+                        text = simulation.as_ref().map_or_else(
+                            || "\u{2014}".to_owned(),
+                            |result| format!("{:.2}%", result.row_percent(row_index)),
+                        );
                     }
                     ComputedColumn::NestedListSummary {
                         field,
@@ -8024,18 +8162,16 @@ pub(crate) fn refresh_grid(
             })
             .sum();
         let percent = format_drop_percent(total);
-        let warn = total > 64_000;
-        let caption = if warn {
-            format!("Total drop chance: {percent} (exceeds 100%)")
-        } else {
-            format!("Total drop chance: {percent}")
-        };
+        let mut caption = format!("Total drop chance: {percent}");
+        if let Some(result) = &simulation {
+            caption.push_str(&format!(
+                " \u{00b7} Nothing: {:.2}% ({} kills)",
+                result.nothing_percent(),
+                format_thousands(result.kills)
+            ));
+        }
         ui[summary].set_caption(caption);
-        ui[summary].set_text_color(Some(if warn {
-            TextColor::Role(ColorRole::ErrorText)
-        } else {
-            TextColor::Role(ColorRole::GrayText)
-        }));
+        ui[summary].set_text_color(Some(TextColor::Role(ColorRole::GrayText)));
     }
 }
 
@@ -9012,6 +9148,12 @@ mod tests {
         assert_eq!(
             compute_hint(&HintKind::DropRate, Some(&Value::Int(19_200))).map(|hint| hint.text),
             Some("30.00%".to_owned())
+        );
+        assert!(
+            !compute_hint(&HintKind::DropRate, Some(&Value::Int(70_000)))
+                .expect("hint")
+                .warn,
+            "drop chances above 100% are not warned"
         );
         assert_eq!(
             compute_hint(&HintKind::TalkRate, Some(&Value::Int(50))).map(|hint| hint.text),

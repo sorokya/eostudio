@@ -34,7 +34,10 @@ impl App {
             }
             WorkMsg::SchemaUpdatePreset(_)
             | WorkMsg::SchemaUpdateToggle(_, _)
+            | WorkMsg::SchemaUpdateCheckAll
+            | WorkMsg::SchemaUpdateUncheckAll
             | WorkMsg::SchemaUpdateApply
+            | WorkMsg::SchemaUpdateApplyAll
             | WorkMsg::SchemaUpdateResult(_) => self.handle_schema_update_message(ui, message),
             WorkMsg::ExportFormat(_)
             | WorkMsg::ExportOutput(_)

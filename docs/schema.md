@@ -989,9 +989,12 @@ presets and the worked example round-trip through it.
   fightable. `behavior_id` applies only to Shop, Inn, Trainer, Quest, Passive
   and Aggressive; its cases pick the shop, inn, skill master or quest table,
   and for Passive/Aggressive present kill-steal protection as the choice
-  Protected (0) / Unprotected (other values). `behavior_id` keeps its
-  polymorphic `ref = { by = "type", ... }` for core reference resolution and
-  validation. The attached `drops` section applies through the same
+  Protected (0) / Unprotected (other values). A Quest NPC's behaviour id is a
+  free quest-rule id: it only needs to match a quest number when that NPC
+  starts the quest, and other quest NPCs can use any id referenced by rules
+  or actions. `behavior_id` keeps its polymorphic
+  `ref = { by = "type", ... }` for core reference resolution and validation.
+  The attached `drops` section applies through the same
   `flag = "combat"` condition on the owning NPC's `type`; `talk` applies to all
   NPC types.
 - **Encoding bounds:** every integer field's base `min`/`max` and every

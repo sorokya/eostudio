@@ -251,14 +251,10 @@ impl TreeTooltipContext {
             }
             NodeTooltipSource::Quest { key } => {
                 let project = self.project.as_ref()?.upgrade()?;
-                let mut lines = vec![crate::display::quest_name(&project, &key)];
-                if let Some(meta) = project.quest_meta.get(&key) {
-                    let notes = meta.notes.trim();
-                    if !notes.is_empty() {
-                        lines.push(notes.to_owned());
-                    }
-                }
-                lines.push(crate::tooltips::identity_line(&project, "quests", &key));
+                let lines = [
+                    crate::display::quest_name(&project, &key),
+                    crate::tooltips::identity_line(&project, "quests", &key),
+                ];
                 Some(Tooltip::new(lines.join("\n")))
             }
             NodeTooltipSource::Gfx { file } => {

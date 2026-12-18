@@ -127,7 +127,7 @@ shops/<key>.toml
 inns/<key>.toml
 skill_masters/<key>.toml
 quests/<key>.eqf | <key>.oqf   source, with symbolic references (§4.4)
-quests/<key>.toml          quest metadata (key, dialect, notes) – optional
+quests/<key>.toml          quest metadata (key, dialect, title) – optional
 maps/<key>.toml            header, warps, spawns, chests, signs, items, doors; layers as sparse rows
 gfx/gfxNNN/<resource>.png  one bitmap per resource id; <resource>.meta.toml sidecar when needed
 client/strings/<file>.toml EDF resource string tables
