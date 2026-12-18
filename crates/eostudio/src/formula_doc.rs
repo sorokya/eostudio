@@ -1,5 +1,5 @@
-//! The Formulas document (M4.5 F6): formula list/editor with live sample
-//! evaluation, and a button that opens the Tools > Combat Simulator document.
+//! The Formulas document (M4.5 F6): formula list and editor with live sample
+//! evaluation.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +13,7 @@ use eostudio_core::project::Project;
 
 use crate::app::App;
 use crate::documents::DocKey;
-use crate::msg::{DocumentMsg, FormulaMsg, Msg, SimMsg};
+use crate::msg::{FormulaMsg, Msg};
 use crate::shell::status;
 
 const CONTENT_X: i32 = 6;
@@ -45,9 +45,6 @@ pub struct FormulaDoc {
     pub result_label: Handle<Label>,
     #[allow(dead_code)]
     pub reset_button: Handle<Button<Msg>>,
-    /// Opens (or focuses) the standalone Combat Simulator document.
-    #[allow(dead_code)]
-    pub open_simulator_button: Handle<Button<Msg>>,
     pub width: i32,
     pub height: i32,
 }
@@ -154,13 +151,6 @@ pub fn build_formula_document(
             .show_accel_char(false)
             .bounds(8, 290, 320, 16),
     );
-    let open_simulator_button = ui.add(
-        formula_group,
-        Button::new("Open Combat Simulator")
-            .hint("Open the Combat Simulator document from the Tools menu")
-            .bounds(8, 320, 180, 23)
-            .on_click(Msg::Document(DocumentMsg::Open(DocKey::Simulator))),
-    );
     let variables_label = ui.add(
         formula_group,
         Label::new("Variables (edit sample values):")
@@ -212,7 +202,6 @@ pub fn build_formula_document(
         sample_inputs: BTreeMap::new(),
         result_label,
         reset_button,
-        open_simulator_button,
         width: 780,
         height: 540,
     };
@@ -241,8 +230,7 @@ pub fn layout_formula_doc(ui: &mut Ui<Msg>, doc: &FormulaDoc, width: i32, height
     let vars_w = ((inner_w - 12) * 38 / 100).clamp(230, 520);
     let expr_w = (inner_w - vars_w - 12).max(140);
     let vars_x = 8 + expr_w + 12;
-    let button_y = formula_h - 8 - 23;
-    let result_y = button_y - 8 - 16;
+    let result_y = formula_h - 8 - 16;
     let doc_y = result_y - 8 - 64;
     let error_y = doc_y - 8 - 24;
     let expr_h = (error_y - 8 - 14).max(80);
@@ -250,7 +238,6 @@ pub fn layout_formula_doc(ui: &mut Ui<Msg>, doc: &FormulaDoc, width: i32, height
     ui[doc.error_label].set_bounds(8, error_y, expr_w, 24);
     ui[doc.doc_label].set_bounds(8, doc_y, expr_w, 64);
     ui[doc.result_label].set_bounds(8, result_y, expr_w, 16);
-    ui[doc.open_simulator_button].set_bounds(8, button_y, 180, 23);
     ui[doc.variables_label].set_bounds(vars_x, 2, vars_w, 13);
     let reset_y = formula_h - 8 - 21;
     let grid_h = (reset_y - 17 - 4).max(80);
@@ -467,53 +454,6 @@ impl App {
                         refresh_formula_doc(ui, formula_doc, &open.project);
                     }
                 }
-            }
-            FormulaMsg::Pick { doc, pick } => {
-                self.handle_sim_message(ui, SimMsg::Pick { owner: doc, pick });
-            }
-            FormulaMsg::Picked { doc, pick, key } => {
-                self.handle_sim_message(
-                    ui,
-                    SimMsg::Picked {
-                        owner: doc,
-                        pick,
-                        key,
-                    },
-                );
-            }
-            FormulaMsg::SimLevel { doc, value } => {
-                self.handle_sim_message(ui, SimMsg::Level { owner: doc, value });
-            }
-            FormulaMsg::AutoStats { doc, enabled } => {
-                self.handle_sim_message(
-                    ui,
-                    SimMsg::AutoStats {
-                        owner: doc,
-                        enabled,
-                    },
-                );
-            }
-            FormulaMsg::BaseStat { doc, index, value } => {
-                self.handle_sim_message(
-                    ui,
-                    SimMsg::BaseStat {
-                        owner: doc,
-                        index,
-                        value,
-                    },
-                );
-            }
-            FormulaMsg::SimRounds { doc, value } => {
-                self.handle_sim_message(ui, SimMsg::Rounds { owner: doc, value });
-            }
-            FormulaMsg::SimSeed { doc, value } => {
-                self.handle_sim_message(ui, SimMsg::Seed { owner: doc, value });
-            }
-            FormulaMsg::SimParty { doc, value } => {
-                self.handle_sim_message(ui, SimMsg::Party { owner: doc, value });
-            }
-            FormulaMsg::Run { doc } => {
-                self.handle_sim_message(ui, SimMsg::Run { owner: doc });
             }
         }
     }

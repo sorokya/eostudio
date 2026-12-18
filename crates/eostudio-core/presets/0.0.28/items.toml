@@ -89,7 +89,7 @@ Size2x4 = 7
 # paperdoll library (K/Sys_players.cpp:542-549; docs/rendering/actors.md
 # §0.2, §2.1).
 #
-# `equip_slot` drives the combat/simulator slots (S/Packets.cpp:8486-8695);
+# `equip_slot` drives the combat equipment slots (S/Packets.cpp:8486-8695);
 # `paperdoll` names the gfx library pair (absent = no worn graphic);
 # `doll_field` names the worn graphic field; `gender_field` names the field
 # holding 0 female / 1 male (K/Itemvalues.cpp:182); `previews` names the item

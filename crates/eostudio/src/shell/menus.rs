@@ -16,7 +16,6 @@ pub mod bar {
     pub const PROJECT: usize = 3;
     pub const GIT: usize = 5;
     pub const BUILD: usize = 4;
-    pub const TOOLS: usize = 6;
     pub const WINDOW: usize = 7;
 }
 
@@ -81,11 +80,6 @@ pub mod project {
     pub const VALIDATE: usize = 0;
     pub const EXPORT: usize = 3;
     pub const UPDATE_SCHEMAS: usize = 5;
-}
-
-/// Tools submenu item indices.
-pub mod tools {
-    pub const COMBAT_SIMULATOR: usize = 0;
 }
 
 fn disabled_item(caption: &str, message: MenuMsg) -> MenuItem<Msg> {
@@ -414,18 +408,11 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
         )
         .submenu(
             "&Tools",
-            Menu::new()
-                .item(
-                    MenuItem::new("&Combat Simulator\u{2026}")
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::CombatSimulator)),
-                )
-                .separator()
-                .item(
-                    MenuItem::new("&Options\u{2026}")
-                        .image(icon::OPTIONS)
-                        .on_click(Msg::Menu(MenuMsg::Options)),
-                ),
+            Menu::new().item(
+                MenuItem::new("&Options\u{2026}")
+                    .image(icon::OPTIONS)
+                    .on_click(Msg::Menu(MenuMsg::Options)),
+            ),
         )
         .submenu("&Window", window_menu(documents))
         .submenu(
@@ -655,14 +642,6 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
                 item.set_enabled(enabled);
             }
         }
-    }
-    if let Some(items) = ui
-        .menu_mut(form)
-        .and_then(|menu| menu.items_mut().get_mut(bar::TOOLS))
-        .and_then(MenuItem::submenu_mut)
-        && let Some(item) = items.items_mut().get_mut(tools::COMBAT_SIMULATOR)
-    {
-        item.set_enabled(enabled);
     }
 }
 

@@ -4,7 +4,7 @@ mod client_data;
 mod coord_picker;
 mod docks;
 mod find;
-mod formulas_sim;
+mod formulas;
 mod gfx;
 mod gfx_edit;
 mod git;

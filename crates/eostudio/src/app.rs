@@ -11,7 +11,7 @@ use bevel::{
     Application, Bevel, CommandBarStyle, DockGroupLayout, DockHost, DockLayout, DockPanel,
     DockPanelLayout, DockSide, Edit, Font, FormId, Handle, ListView, Memo, MenuItem,
     MessageButtons, MessageIcon, ModalResult, Modifiers, Panel, PickList, ScrollBars, ScrollBox,
-    Shortcut, StatusBar, TimerId, ToolBar, TreeView, Ui, WidgetId,
+    Shortcut, StatusBar, ToolBar, TreeView, Ui, WidgetId,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef, UndoStack};
 use eostudio_core::gfx_usage::MapUsageCache;
@@ -47,7 +47,6 @@ use crate::settings::{ProjectWorkspace, Settings};
 use crate::shell::git_panel::{self, GitPanelState};
 use crate::shell::project_tree::{self, ProjectTreeState};
 use crate::shell::{dock, find, goto, menus, problems, status, toolbar, welcome};
-use crate::sim_panel::SimState;
 
 const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
 
@@ -208,14 +207,9 @@ pub struct App {
     pub(crate) rename_gfx_text: String,
     /// Last selected tab caption per record table for this session.
     pub(crate) remembered_tabs: BTreeMap<String, String>,
-    /// Remembered simulator selection shared across editor Combat tabs.
-    pub(crate) sim_session: SimState,
-    /// Debounce timer for simulator re-runs after editor field edits.
-    pub(crate) sim_timer: Option<TimerId>,
     /// Count of messages handled, for idle checks in tests.
     #[cfg(test)]
     pub(crate) handled_messages: u64,
-    pub(crate) pending_sim_docs: Vec<DocKey>,
     /// Map graphic usage index, invalidated lazily by `Project::revision`.
     pub(crate) gfx_usage_cache: MapUsageCache,
     /// Project folder watcher, pending external changes and notice bars (M10 C).
@@ -355,11 +349,8 @@ impl Application for App {
             rename_gfx_number: None,
             rename_gfx_text: String::new(),
             remembered_tabs: BTreeMap::new(),
-            sim_session: SimState::default(),
-            sim_timer: None,
             #[cfg(test)]
             handled_messages: 0,
-            pending_sim_docs: Vec::new(),
             gfx_usage_cache: MapUsageCache::new(),
             watch: crate::watch::WatchState::default(),
             palette_dock: None,
@@ -449,7 +440,6 @@ impl App {
             Msg::CoordPicker(message) => self.handle_coord_picker_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
             Msg::Formula(message) => self.handle_formula_message(ui, message),
-            Msg::Sim(message) => self.handle_sim_message(ui, message),
             Msg::Gfx(message) => self.handle_gfx_message(ui, message),
             Msg::Schema(message) => crate::schema_doc::handle_message(self, ui, message),
             Msg::Strings(message) => self.handle_strings_message(ui, message),
@@ -563,7 +553,6 @@ impl App {
             MenuMsg::BuildTarget(name) => self.start_build_target(ui, &name),
             MenuMsg::BuildAll => self.start_build_all(ui),
             MenuMsg::ManageTargets => self.open_targets_dialog(ui),
-            MenuMsg::CombatSimulator => self.open_document(DocKey::Simulator, ui),
             MenuMsg::GitCommit => git_panel::menu_commit(self, ui),
             MenuMsg::GitPull => git_panel::menu_network(self, ui, crate::msg::GitOperation::Pull),
             MenuMsg::GitPush => git_panel::menu_network(self, ui, crate::msg::GitOperation::Push),
@@ -1439,7 +1428,6 @@ impl App {
         };
         self.last_map_key = None;
         self.nav_history.clear();
-        self.sim_session = SimState::formula_defaults(&open.project);
         self.gfx_usage_cache = MapUsageCache::new();
         self.save_panel_columns(ui);
         self.open = Some(open);
@@ -1741,29 +1729,6 @@ impl App {
             return;
         }
 
-        if key == DocKey::Simulator {
-            let Some(open) = self.open.as_ref() else {
-                return;
-            };
-            let title = document_title(Some(&open.project), &key);
-            let state = self.sim_session.clone();
-            let (panel, sim_doc) =
-                crate::sim_doc::build_sim_document(ui, self.dock, &key, &open.project, state);
-            self.sim_session = sim_doc.sim.to_state();
-            let mut document = Document::new(key.clone(), panel, None, None, None);
-            document.sim_doc = Some(sim_doc);
-            self.documents.push(document);
-            ui.activate_panel(panel);
-            self.focus_document(ui, &key);
-            self.refresh_window_menu(ui);
-            self.refresh_commands(ui);
-            self.sync_caption(ui);
-            let message = format!("Opened {title}");
-            self.log_output(ui, message.clone());
-            status::set_message(ui, self.status, message);
-            return;
-        }
-
         if let DocKey::Gfx(file) = &key {
             let file = file.clone();
             let (panel, gfx) = {
@@ -1928,8 +1893,6 @@ impl App {
             ui.focus(map.viewport);
         } else if let Some(formula) = document.formula.as_ref() {
             ui.focus(formula.expression_edit);
-        } else if let Some(sim_doc) = document.sim_doc.as_ref() {
-            ui.focus(sim_doc.sim.class_button);
         } else if let Some(gfx) = document.gfx.as_ref() {
             ui.focus(gfx.list);
         } else if let Some(strings) = document.strings.as_ref() {
@@ -1991,10 +1954,6 @@ impl App {
         for document in documents {
             ui.remove_panel(document.panel);
         }
-        if let Some(timer) = self.sim_timer.take() {
-            ui.kill_timer(timer);
-        }
-        self.pending_sim_docs.clear();
     }
 
     fn tree_or_filter_focused(&self, ui: &Ui<Msg>) -> bool {
@@ -2050,7 +2009,7 @@ impl App {
                     || tree_focus
                     || matches!(
                         self.documents[index].key,
-                        DocKey::Gfx(_) | DocKey::Simulator | DocKey::Schema(_)
+                        DocKey::Gfx(_) | DocKey::Schema(_)
                     )
             }
         };
@@ -2186,9 +2145,7 @@ impl App {
                     }
                 }
                 self.refresh_map_after_change(ui, index, true);
-                self.schedule_sim_run(ui, &doc_key);
                 if matches!(doc_key, DocKey::Formulas) {
-                    self.schedule_sim_run(ui, &DocKey::Simulator);
                     self.refresh_open_record_editors(ui);
                 }
                 status::set_message(
@@ -2975,7 +2932,6 @@ impl App {
             self.schedule_validation(ui, Some(changed), false);
         }
         if sets_formula {
-            self.schedule_sim_run(ui, &DocKey::Simulator);
             self.refresh_open_record_editors(ui);
         }
         self.refresh_doc_name_and_tree(ui, &doc_key);
@@ -3078,9 +3034,6 @@ impl App {
             status::set_message(ui, self.status, message);
         }
         self.refresh_fields_for_doc(ui, key);
-        if ok {
-            self.schedule_sim_run(ui, key);
-        }
         ok
     }
 
@@ -3871,10 +3824,7 @@ impl App {
                 command,
                 coalesce,
             } => match self.execute_command(ui, &doc, command, coalesce) {
-                Ok(()) => {
-                    self.refresh_fields_for_doc(ui, &doc);
-                    self.schedule_sim_run(ui, &doc);
-                }
+                Ok(()) => self.refresh_fields_for_doc(ui, &doc),
                 Err(error) => status::set_message(ui, self.status, error),
             },
         }
@@ -5801,11 +5751,7 @@ impl App {
         let use_project = match active_document {
             None => true,
             Some(document) => {
-                tree_focus
-                    || matches!(
-                        document.key,
-                        DocKey::Gfx(_) | DocKey::Simulator | DocKey::Schema(_)
-                    )
+                tree_focus || matches!(document.key, DocKey::Gfx(_) | DocKey::Schema(_))
             }
         };
         let (mut undo_label, mut redo_label) = if tree_focus {

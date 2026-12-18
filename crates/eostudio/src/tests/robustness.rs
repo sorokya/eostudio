@@ -1497,7 +1497,6 @@ fn assert_invariants(h: &mut Harness<App>) {
                 Some(quest.current != quest.saved || quest.dialect != quest.saved_dialect)
             } else if document.schema_doc.is_some()
                 || document.gfx.is_some()
-                || document.sim_doc.is_some()
                 || document.git.is_some()
                 || document.loss.is_some()
             {

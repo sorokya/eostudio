@@ -271,7 +271,7 @@ Doll graphic, Experience, and so on). Sources: `S/Itemvalues.cpp:202-336`,
 | `spec3` (Special 3) | int 0-252 (0-249 for Teleport, per-case bounds) | Teleport scroll Y coordinate (server). Client loads it but does not use it directly. Only enabled for Teleport. | Set with `spec1` map and `spec2` X. | `P/items.toml`; `S/Itemvalues.cpp:230-241`; `S/Packets.cpp:2734-2735`; `K/Itemvalues.cpp:183` |
 | `level_requirement` (Level requirement) | int 0-253 | Server rejects equipping and refuses to read a Teleport scroll when player level is lower. Client refuses equip and shows the level in the tooltip. Enabled for wearables and Teleport. Capped at the game level cap 253 (project `formulas.toml max_level` may lower it further). | 0 none; typical 1-200. | `P/items.toml`; `S/Packets.cpp:3094-3095`; `S/Packets.cpp:2726-2732`; `K/Ctrl_inventory.cpp:337-342`; `K/Ctrl_tooltip.cpp:376-382`; `docs/combat.md:§1.6` |
 | `class_requirement` (Class requirement) | int 0-64008, ref classes | Server accepts the character's class or any descendant through `parent_type`; client checks the same inheritance. 0 means any class. Client tooltip shows the class name. | 0 any; otherwise a base class id. | `P/items.toml`; `S/Classvalues.cpp:119-131`; `S/Packets.cpp:3088-3093`; `K/Classvalues.cpp:235-246`; `K/Ctrl_inventory.cpp:325-335`; `K/Ctrl_tooltip.cpp:370-374` |
-| `str_requirement` (STR requirement) | int 0-64008 | Minimum adjusted STR to equip. The editor, validation, simulator, tooltips and the 0.3.29K client all use this aligned field; the original server's one-byte-early misread (`S/Itemvalues.cpp:97-99`) is documented in `docs/schema.md` but never emulated. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3096-3097`; `K/Itemvalues.cpp:185-186`; `K/Ctrl_inventory.cpp:346-364`; `K/Ctrl_tooltip.cpp:386-400`; `docs/schema.md` |
+| `str_requirement` (STR requirement) | int 0-64008 | Minimum adjusted STR to equip. The editor, validation, tooltips and the 0.3.29K client all use this aligned field; the original server's one-byte-early misread (`S/Itemvalues.cpp:97-99`) is documented in `docs/schema.md` but never emulated. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3096-3097`; `K/Itemvalues.cpp:185-186`; `K/Ctrl_inventory.cpp:346-364`; `K/Ctrl_tooltip.cpp:386-400`; `docs/schema.md` |
 | `int_requirement` (INT requirement) | int 0-64008 | Minimum adjusted INT to equip. Client tooltip and equip check show `Xi`; descendants do not change this check. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3098-3099`; `K/Ctrl_inventory.cpp:348-349`; `K/Ctrl_tooltip.cpp:391-395` |
 | `wis_requirement` (WIS requirement) | int 0-64008 | Minimum adjusted WIS to equip. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3100-3101`; `K/Ctrl_inventory.cpp:350-351`; `K/Ctrl_tooltip.cpp:396-400` |
 | `agi_requirement` (AGI requirement) | int 0-64008 | Minimum adjusted AGI to equip. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3102-3103`; `K/Ctrl_inventory.cpp:352-353`; `K/Ctrl_tooltip.cpp:401-405` |
@@ -313,7 +313,7 @@ Untargetable, Monster4 and Monster5 (`K/Npcvalues.h:14-31`).
   client can click-target Passive, Aggressive, Monster4 and Monster5 while
   type 3 is Untargetable (`K/Sys_mouse.cpp:3178-3183`). A project can edit the
   flag to make another type fightable or remove one; the editor's applicable
-  fields, the simulator's NPC picker, tooltips and drops follow it. Friendly
+  fields, tooltips and drops follow it. Friendly
   and service NPCs outside the flag disable them.
 - **`behavior_id`:** applies only to Shop, Inn, Trainer, Quest, Passive and
   Aggressive. Its cases present Shop (ref `shops`), Inn (ref `inns`), Trainer
@@ -800,7 +800,7 @@ EO Studio quests are edited as text with symbolic references (`DESIGN.md:105-118
   and Debuff (`K/Itemvalue.h:10-41`, `K/Ctrl_inventory.cpp:192-244`). Should
   help or validation warn when a server-unsupported type is used?
 - **Item stat requirements and the one-byte-early STR read — resolved
-  (M4.7 Q1):** the editor, validation, simulator and tooltips use the aligned
+  (M4.7 Q1):** the editor, validation and tooltips use the aligned
   `str_requirement` field the 0.3.29K client reads (`K/Itemvalues.cpp:185-186`).
   The original server's one-byte-early read (`S/Itemvalues.cpp:97-99`,
   `docs/schema.md`) is documented only and never emulated; the file layout

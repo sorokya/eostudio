@@ -1,11 +1,11 @@
 use super::harness::*;
 
 // ---------------------------------------------------------------------------
-// M4.9 E: schema combat flag drives NPC editor applies and simulator picker
+// M4.9 E: schema combat flag drives NPC editor applies
 // ---------------------------------------------------------------------------
 
 #[test]
-fn m49_e_npc_combat_flag_drives_editor_and_simulator_picker() {
+fn m49_e_npc_combat_flag_drives_editor() {
     let temp = TempDir::new("m49-e-combat-flag");
     let config = temp.path.join("config");
     fs::create_dir_all(&config).expect("create test config directory");
@@ -61,31 +61,6 @@ fn m49_e_npc_combat_flag_drives_editor_and_simulator_picker() {
         (doc, hp_enabled, combat_enabled, combat_collapsed)
     }
 
-    fn defender_picker_keys(h: &mut Harness<App>) -> Vec<String> {
-        let sim_doc = DocKey::Simulator;
-        h.send(Msg::Document(DocumentMsg::Open(sim_doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
-        h.send(Msg::Sim(SimMsg::Pick {
-            owner: sim_doc.clone(),
-            pick: FormulaPick::Defender,
-        }));
-        let _ = h.render();
-        let pick = h.app().ref_ui.picker.pick_list();
-        assert!(h.ui()[pick].is_open(), "defender picker opens");
-        let mut keys: Vec<String> = h
-            .app()
-            .ref_ui
-            .picker
-            .entries()
-            .expect("defender picker entries")
-            .iter()
-            .filter_map(|entry| entry.key.as_ref().map(|key| key.as_str().to_owned()))
-            .collect();
-        keys.sort();
-        keys
-    }
-
     let preset_npcs = include_str!("../../../eostudio-core/presets/0.3.x/npcs.toml");
     assert!(
         preset_npcs.contains(
@@ -126,20 +101,9 @@ fn m49_e_npc_combat_flag_drives_editor_and_simulator_picker() {
     w2_scroll_top(&mut h, &reserved3_doc);
     let _ = h.render();
     save_app_screenshot(&mut h, "m49-e-npc-reserved3-combat.png");
-
-    let listed = defender_picker_keys(&mut h);
-    assert_eq!(
-        listed,
-        vec!["passive_test".to_owned(), "reserved3_test".to_owned()],
-        "default Combat Simulator NPC picker lists only fightable types"
-    );
-    save_app_screenshot(&mut h, "m49-e-sim-npc-picker.png");
-    h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
     drop(h);
 
-    // Custom schema removing Reserved3 from `combat`: editor fields and
-    // simulator picker both drop it.
+    // Custom schema removing Reserved3 from `combat`: editor fields drop it.
     let custom_dir = temp.path.join("custom");
     build_project(&custom_dir, Some(&custom_npcs));
     set_startup_path_for_test(Some(custom_dir));
@@ -165,14 +129,6 @@ fn m49_e_npc_combat_flag_drives_editor_and_simulator_picker() {
         whose,
         "Reserved3 Combat sections collapse when no field applies"
     );
-    let listed = defender_picker_keys(&mut h);
-    assert_eq!(
-        listed,
-        vec!["passive_test".to_owned()],
-        "custom combat flag filters Reserved3 out of the simulator NPC picker"
-    );
-    h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
     drop(h);
     set_startup_path_for_test(None);
 }
@@ -488,44 +444,6 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
     save_app_screenshot(&mut h, "m49-f-cape-picker.png");
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
     let _ = h.render();
-
-    // Simulator slot pickers use the schema equip_slot attributes.
-    let sim_doc = DocKey::Simulator;
-    h.send(Msg::Document(DocumentMsg::Open(sim_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
-    let picker_keys = |h: &mut Harness<App>, slot: EquipSlot| -> Vec<Key> {
-        h.send(Msg::Sim(SimMsg::Pick {
-            owner: sim_doc.clone(),
-            pick: FormulaPick::Slot(slot),
-        }));
-        let _ = h.render();
-        let pick = h.app().ref_ui.picker.pick_list();
-        assert!(h.ui()[pick].is_open(), "slot picker for {slot:?} opens");
-        let mut keys: Vec<Key> = h
-            .app()
-            .ref_ui
-            .picker
-            .entries()
-            .expect("slot picker entries")
-            .iter()
-            .filter_map(|entry| entry.key.clone())
-            .collect();
-        h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
-        keys.sort();
-        keys
-    };
-    let armor_keys = picker_keys(&mut h, EquipSlot::Armor);
-    assert!(
-        armor_keys.contains(&plate_key),
-        "Armor slot picker lists renamed Plate: {armor_keys:?}"
-    );
-    let accessory_keys = picker_keys(&mut h, EquipSlot::Accessory);
-    assert!(
-        accessory_keys.contains(&cape_key),
-        "Accessory slot picker lists Cape: {accessory_keys:?}"
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1470,7 +1388,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
 }
 
 #[test]
-fn m49_h_simulator_reads_stats_by_schema_role() {
+fn m49_h_combat_reads_stats_by_schema_role() {
     use eostudio_core::combat::{ClassInfo, ItemStats};
     let mut project = Project::from_preset("0.3.x", "M49H Stats Role", "0.3.x").expect("preset");
     let class_source = include_str!("../../../eostudio-core/presets/0.3.x/classes.toml")

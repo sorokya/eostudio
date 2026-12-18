@@ -700,7 +700,6 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
     for expected in [
         "Open",
         "Git History",
-        "Simulate Combat…",
         "New Item",
         "Duplicate",
         "Rename Key…",
@@ -712,6 +711,10 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
             "item menu has {expected:?}: {captions:?}"
         );
     }
+    assert!(
+        !captions.iter().any(|caption| caption.contains("Simulate")),
+        "item menu has no simulator entry: {captions:?}"
+    );
     assert!(
         captions.iter().position(|c| c == "Rename Key…")
             < captions.iter().position(|c| c == "Delete…"),

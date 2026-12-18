@@ -11,7 +11,6 @@ use crate::gfx_doc::GfxDocument;
 use crate::map_doc::MapDocument;
 use crate::msg::Msg;
 use crate::schema_doc::SchemaDoc;
-use crate::sim_doc::SimDoc;
 
 /// What a document tab is for.
 #[allow(dead_code)] // placeholders for later milestones and tests
@@ -28,7 +27,6 @@ pub enum DocKey {
     /// EHF help page (`help/*.txt`).
     Text(String),
     Formulas,
-    Simulator,
     Schema(String),
     /// A semantic diff document for one project file between two snapshots.
     GitDiff {
@@ -56,7 +54,6 @@ impl DocKey {
             Self::Gfx(file) => format!("gfx:{file}"),
             Self::Text(file) => format!("text:{file}"),
             Self::Formulas => "formulas".to_owned(),
-            Self::Simulator => "simulator".to_owned(),
             Self::Schema(table) => format!("schema:{table}"),
             Self::GitDiff { path, from, to } => format!(
                 "gitdiff:{}:{}:{}",
@@ -90,10 +87,8 @@ pub struct Document {
     pub editor: Option<RecordEditor>,
     /// The viewport state for a map document.
     pub map: Option<MapDocument>,
-    /// The widgets and simulator state for the Formulas document.
+    /// The widgets and sample-input state for the Formulas document.
     pub formula: Option<FormulaDoc>,
-    /// The standalone Combat Simulator document.
-    pub sim_doc: Option<SimDoc>,
     /// The state of a graphics library document.
     pub gfx: Option<GfxDocument>,
     /// The source memo of an EHF help page document.
@@ -133,7 +128,6 @@ impl Document {
             editor,
             map,
             formula,
-            sim_doc: None,
             gfx: None,
             text: None,
             strings: None,
@@ -163,7 +157,6 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
             .unwrap_or_else(|| file.clone()),
         DocKey::Text(file) => client_document_title(file),
         DocKey::Formulas => "Formulas".to_owned(),
-        DocKey::Simulator => "Combat Simulator".to_owned(),
         DocKey::Schema(table) => format!("Schema: {}", crate::display::table_title(table)),
         DocKey::GitDiff { path, .. } => format!(
             "Diff: {}",
@@ -188,7 +181,6 @@ pub fn encode_document_key(key: &DocKey) -> String {
         DocKey::Gfx(file) => format!("gfx\t{file}"),
         DocKey::Text(file) => format!("text\t{file}"),
         DocKey::Formulas => "formulas".to_owned(),
-        DocKey::Simulator => "simulator".to_owned(),
         DocKey::Schema(table) => format!("schema\t{table}"),
         DocKey::GitDiff { path, from, to } => format!(
             "gitdiff\t{path}\t{}\t{}",
@@ -214,7 +206,6 @@ pub fn decode_document_key(text: &str) -> Option<DocKey> {
         "gfx" if parts.len() == 2 => Some(DocKey::Gfx(parts[1].to_owned())),
         "text" if parts.len() == 2 => Some(DocKey::Text(parts[1].to_owned())),
         "formulas" if parts.len() == 1 => Some(DocKey::Formulas),
-        "simulator" if parts.len() == 1 => Some(DocKey::Simulator),
         "schema" if parts.len() == 2 => Some(DocKey::Schema(parts[1].to_owned())),
         "gitdiff" if parts.len() == 4 => Some(DocKey::GitDiff {
             path: parts[1].to_owned(),
@@ -241,7 +232,7 @@ pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
         DocKey::Quest(key) => project.quests.contains_key(key),
         DocKey::Gfx(file) => project.graphics.files.contains_key(file),
         DocKey::Text(file) => project.client_files.contains_key(file),
-        DocKey::Formulas | DocKey::Simulator => true,
+        DocKey::Formulas => true,
         DocKey::Schema(table) => project.schemas.contains_key(table),
         DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => false,
     }
@@ -287,9 +278,6 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
         }
         DocKey::Text(file) => format!("{file}\n\nClient text."),
         DocKey::Formulas => "Formulas\n\nProject formulas.".to_owned(),
-        DocKey::Simulator => {
-            "Combat Simulator\n\nPick an attacker and defender to simulate combat.".to_owned()
-        }
         DocKey::Schema(table) => format!("schema/{table}.toml\n\nSchema editor."),
         DocKey::GitDiff { path, .. } => format!("{path}\n\nSemantic diff."),
         DocKey::GitHistory { path } => match path {

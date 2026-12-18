@@ -1,7 +1,7 @@
 use super::harness::*;
 
 #[test]
-fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
+fn m47_w3_skill_master_modal_and_gfx_previews() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping m47_w3 review fixes: server test data is missing");
         return;
@@ -247,89 +247,6 @@ fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
         "modal closed after cancel"
     );
     let _ = pick_list;
-
-    // 20. Formulas document: no embedded simulator, an Open Combat Simulator button.
-    h.send(Msg::Document(DocumentMsg::CloseAll));
-    let _ = h.render();
-    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-    let _ = h.render();
-    let _ = h.render();
-    let open_simulator_button = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == DocKey::Formulas)
-        .and_then(|document| document.formula.as_ref())
-        .map(|formula| formula.open_simulator_button)
-        .expect("Formulas document");
-    assert_eq!(
-        h.ui()[open_simulator_button].caption(),
-        "Open Combat Simulator"
-    );
-    save_app_screenshot(&mut h, "m47-w3-formulas.png");
-
-    // 21. Simulator heal mode: after Run, no empty damage-histogram prompt.
-    h.send(Msg::Document(DocumentMsg::CloseAll));
-    let _ = h.render();
-    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems)));
-    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Output)));
-    let _ = h.render();
-    let sim_doc = DocKey::Simulator;
-    h.send(Msg::Document(DocumentMsg::Open(sim_doc.clone())));
-    let _ = h.render();
-    let heal_spell = initial_project
-        .tables
-        .get("spells")
-        .and_then(|spells| {
-            spells.iter().find_map(|(key, record)| {
-                (SpellStats::from_record(&initial_project, None, record).skill_type == 0)
-                    .then(|| key.clone())
-            })
-        })
-        .expect("a heal spell in test data");
-    h.send(Msg::Sim(SimMsg::Mode {
-        owner: sim_doc.clone(),
-        row: crate::sim_panel::SimMode::Heal.index(),
-    }));
-    h.send(Msg::Sim(SimMsg::Picked {
-        owner: sim_doc.clone(),
-        pick: FormulaPick::Spell,
-        key: Some(heal_spell),
-    }));
-    h.send(Msg::Sim(SimMsg::Run {
-        owner: sim_doc.clone(),
-    }));
-    let _ = h.render();
-    let _ = h.render();
-    {
-        let (has_heal, histogram_canvas, result_grid) = {
-            let sim = &h
-                .app()
-                .documents
-                .iter()
-                .find(|document| document.key == sim_doc)
-                .and_then(|document| document.sim_doc.as_ref())
-                .expect("simulator document")
-                .sim;
-            (
-                sim.last_heal.is_some(),
-                sim.histogram_canvas,
-                sim.result_grid,
-            )
-        };
-        assert!(has_heal, "heal result after Run");
-        assert!(
-            !h.ui()[histogram_canvas].is_visible(),
-            "heal mode hides the damage histogram"
-        );
-        assert!(
-            h.ui()[result_grid].rows() >= 5,
-            "heal result grid shows the healed values"
-        );
-    }
-    save_app_screenshot(&mut h, "m47-w3-sim-heal.png");
-    h.send(Msg::View(ViewMsg::ResetLayout));
-    let _ = h.render();
 
     // 22. Map Items (gfx023) preview drawn on the isometric stage.
     h.send(Msg::Document(DocumentMsg::CloseAll));

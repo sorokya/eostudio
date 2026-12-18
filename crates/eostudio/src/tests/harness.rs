@@ -26,7 +26,7 @@ pub(super) use bevel::{
     MouseButton, Point, ScrollBox, TextColor,
 };
 pub(super) use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
-pub(super) use eostudio_core::combat::{EquipSlot, EquipSlotKind, ItemStats, NpcStats, SpellStats};
+pub(super) use eostudio_core::combat::{EquipSlot, EquipSlotKind, ItemStats};
 pub(super) use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 pub(super) use eostudio_core::gfx_lib;
 pub(super) use eostudio_core::gfx_usage::{self, MapUsageCache, MapUsageIndex};
@@ -51,9 +51,8 @@ pub(super) use crate::editor::record::FieldBinding;
 pub(super) use crate::editor::ref_field::RefField;
 pub(super) use crate::map_doc;
 pub(super) use crate::msg::{
-    CommandMsg, DocumentMsg, EditorMsg, FormulaMsg, FormulaPick, GfxMsg, HelpMsg, MapMsg, MenuMsg,
-    Msg, PanelKind, PreviewMsg, ProblemAction, ProblemsMsg, RefMsg, SimMsg, TreeAction, TreeMsg,
-    ViewMsg,
+    CommandMsg, DocumentMsg, EditorMsg, FormulaMsg, GfxMsg, HelpMsg, MapMsg, MenuMsg, Msg,
+    PanelKind, PreviewMsg, ProblemAction, ProblemsMsg, RefMsg, TreeAction, TreeMsg, ViewMsg,
 };
 pub(super) use crate::settings::{self, RECENT_LIMIT, Settings};
 
