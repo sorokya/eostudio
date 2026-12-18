@@ -1040,7 +1040,11 @@ fn m7_int_palette_dense_grid_and_animated_thumbnails() {
     let total = h.app().palette_dock.as_ref().expect("palette").tile_count();
     let graphics = palette::graphic_palette_graphics(&project, &layer_def);
     assert!(total > 9, "the palette lists every resource: {total}");
-    assert_eq!(total, graphics.len());
+    assert_eq!(
+        total,
+        graphics.len() + 1,
+        "the palette lists the blank cell first and then every resource"
+    );
     let canvas_rect = h.widget_rect(canvas).expect("palette canvas laid out");
     let scroll_rect = h.widget_rect(scroll).expect("palette scroll box laid out");
     assert!(
@@ -3291,4 +3295,156 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
 
 fn ui_selected_row(h: &mut Harness<App>, list: Handle<bevel::ListView<Msg>>) -> Option<usize> {
     h.ui()[list].selection()
+}
+
+#[test]
+fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("fb4-blank-palette") else {
+        eprintln!("skipping blank palette test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let map_key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(map_key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("map schema").clone();
+    let ground_def = schema
+        .graphic_layer("ground")
+        .expect("ground layer")
+        .clone();
+    // Give the map a fill tile so clearing an explicit cell visibly falls back
+    // to the client's fill-tile behaviour.
+    let fill = 11i32;
+    let old_fill = project_map(&h, &map_key)
+        .header
+        .get("fill_tile")
+        .cloned()
+        .unwrap_or(Value::Int(0));
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: base_doc.clone(),
+        command: Command::SetMapHeader {
+            map: map_key.clone(),
+            path: FieldPath::new("fill_tile"),
+            old: old_fill,
+            new: Value::Int(i64::from(fill)),
+        },
+        coalesce: false,
+    }));
+    h.render();
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    let _ = h.render();
+    let canvas = h
+        .app()
+        .palette_dock
+        .as_ref()
+        .expect("palette")
+        .canvas
+        .expect("graphic palette canvas");
+    let rect = h.widget_rect(canvas).expect("palette canvas visible");
+    let blank = Point::new(rect.x + 18, rect.y + 18);
+    h.pointer_move(blank);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[canvas].hint_text(),
+        "Blank (no tile)",
+        "the first palette cell hovers as Blank (no tile)"
+    );
+    // Paint an explicit tile, then pick Blank from the palette and paint over
+    // it: the explicit cell clears so the fill tile shows through.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 9,
+        },
+    );
+    click_tile(&mut h, &doc, (2, 2));
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &map_key), "ground", 2, 2),
+        Some(9)
+    );
+    h.click(blank);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb4-maps-blank-palette.png");
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected("ground"),
+        0,
+        "clicking the first cell selects graphic value 0"
+    );
+    click_tile(&mut h, &doc, (2, 2));
+    let map = project_map(&h, &map_key);
+    assert_eq!(
+        map_model::graphic_cell(&map, "ground", 2, 2),
+        None,
+        "painting Blank clears the explicit tile (no stored zero)"
+    );
+    assert_eq!(
+        map_model::layer_fill_tile(&map, &ground_def),
+        fill,
+        "the cleared cell falls back to the map's fill tile"
+    );
+    // Every graphic layer's palette has the same first blank cell.
+    send_layer(&mut h, &doc, LayerId::Graphic("objects".to_owned()));
+    let _ = h.render();
+    let canvas = h
+        .app()
+        .palette_dock
+        .as_ref()
+        .expect("palette")
+        .canvas
+        .expect("objects palette canvas");
+    let rect = h.widget_rect(canvas).expect("objects palette visible");
+    h.pointer_move(Point::new(rect.x + 18, rect.y + 18));
+    let _ = h.render();
+    assert_eq!(h.ui()[canvas].hint_text(), "Blank (no tile)");
+    h.click(Point::new(rect.x + 18, rect.y + 18));
+    let _ = h.render();
+    assert_eq!(map_doc_at(&h, &doc).edit.graphic_selected("objects"), 0);
+}
+
+#[test]
+fn fb4_fill_bucket_250x250_map_is_fast() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("fb4-fill-perf") else {
+        eprintln!("skipping fill perf test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    // Header width/height are highest tile coordinates: 249 gives 250 tiles.
+    let map_key = create_small_map(&mut h, &base_doc, 249, 249);
+    let doc = DocKey::Map(map_key.clone());
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 5,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Fill);
+    let (point, _) = center_tile(&mut h, &doc, (125, 125));
+    let undo_before = doc_index(&h, &doc);
+    let undo_len = h.app().documents[undo_before].undo.len();
+    let started = Instant::now();
+    h.click(point);
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    let _ = h.render();
+    perf_budget("fill bucket 250x250 map", elapsed, 200.0, true);
+    let map = project_map(&h, &map_key);
+    assert_eq!(
+        map_model::graphic_cell(&map, "ground", 0, 0),
+        Some(5),
+        "fill covers the first tile"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&map, "ground", 249, 249),
+        Some(5),
+        "fill covers the last tile"
+    );
+    assert_eq!(
+        h.app().documents[undo_before].undo.len(),
+        undo_len + 1,
+        "the fill is one undo step"
+    );
 }

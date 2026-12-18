@@ -10,13 +10,14 @@ use bevel::{Key as BevelKey, MouseButton, MouseEvent, MouseKind, Ui};
 use eostudio_core::edit::Command;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
-    MapDocument as CoreMapDocument, entity_cell_records, entity_coord, graphic_cell, grid_cell,
-    map_height, map_width, set_entity_coord,
+    MapDocument as CoreMapDocument, entity_cell_records, entity_coord, entity_layer_by_role,
+    enum_value_i32, graphic_cell, grid_cell, map_height, map_width, set_entity_coord,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Schema;
 use eostudio_render::Scene;
+use eostudio_render::map::{MapPreview, PREVIEW_ALPHA, PreviewGraphic, PreviewGrid};
 
 use crate::app::App;
 use crate::documents::DocKey;
@@ -546,6 +547,7 @@ pub fn start_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bool {
         height: clipboard.height,
         tile,
     });
+    doc.edit.paste_clipboard = Some(clipboard);
     crate::map_edit::refresh_overlay_at(app, ui, index);
     true
 }
@@ -567,6 +569,7 @@ pub fn cancel_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bool {
             || doc.edit.selection.is_some()
             || doc.edit.selection_drag.is_some();
         doc.edit.paste_preview = None;
+        doc.edit.paste_clipboard = None;
         doc.edit.selection = None;
         doc.edit.selection_drag = None;
         had
@@ -578,9 +581,6 @@ pub fn cancel_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bool {
 }
 
 fn commit_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, tile: (i32, i32)) -> bool {
-    let Some(clipboard) = app.clipboard.clone() else {
-        return false;
-    };
     let Some(index) = app
         .documents
         .iter()
@@ -588,9 +588,16 @@ fn commit_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, tile: (i32, i
     else {
         return false;
     };
-    if let Some(doc) = app.documents[index].map.as_mut() {
+    let clipboard = {
+        let Some(doc) = app.documents[index].map.as_mut() else {
+            return false;
+        };
         doc.edit.paste_preview = None;
-    }
+        doc.edit.paste_clipboard.take()
+    };
+    let Some(clipboard) = clipboard.or_else(|| app.clipboard.clone()) else {
+        return false;
+    };
     let DocKey::Map(map_key) = &app.documents[index].key else {
         return false;
     };
@@ -665,6 +672,7 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
         MouseKind::Down(MouseButton::Right) => {
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.paste_preview = None;
+                doc.edit.paste_clipboard = None;
             }
             crate::map_edit::refresh_overlay_at(app, ui, index);
             true
@@ -731,6 +739,177 @@ pub fn handle_key(
         }
         _ => false,
     }
+}
+
+/// Builds the translucent paste preview: every copied layer's cells placed at
+/// `destination`, using the same preview structures and renderer as the brush
+/// cursor preview (graphics, specs and entity stacks/markers).
+#[allow(clippy::too_many_arguments)]
+pub fn build_paste_preview(
+    project: &Project,
+    map: &CoreMapDocument,
+    schema: &Schema,
+    view: &ViewDocument,
+    clipboard: &MapClipboard,
+    destination: (i32, i32),
+) -> Option<MapPreview> {
+    let width = map_width(map, schema);
+    let height = map_height(map, schema);
+    let w = clipboard.width.max(0);
+    let h = clipboard.height.max(0);
+    let mut preview = MapPreview {
+        alpha: PREVIEW_ALPHA,
+        ..MapPreview::default()
+    };
+    let in_bounds = |x: i32, y: i32| x >= 0 && y >= 0 && x <= width && y <= height;
+    for layer in &clipboard.layers {
+        if !layers::is_visible(view, &layer.layer_id()) {
+            continue;
+        }
+        match layer {
+            ClipboardLayer::Graphic { key, cells } => {
+                let Some(index) = schema.map.as_ref().and_then(|map_schema| {
+                    map_schema
+                        .graphic_layers
+                        .iter()
+                        .position(|def| &def.key == key)
+                }) else {
+                    continue;
+                };
+                for sy in 0..h {
+                    for sx in 0..w {
+                        let tile = (destination.0 + sx, destination.1 + sy);
+                        if !in_bounds(tile.0, tile.1) {
+                            continue;
+                        }
+                        let Some(graphic) = cells
+                            .get((sy * w + sx) as usize)
+                            .copied()
+                            .flatten()
+                            .filter(|graphic| *graphic >= 1)
+                        else {
+                            continue;
+                        };
+                        preview.graphics.push(PreviewGraphic {
+                            layer: index,
+                            tile,
+                            graphic,
+                        });
+                    }
+                }
+            }
+            ClipboardLayer::Grid { key, cells } => {
+                let Some(def) = schema.grid_layer(key) else {
+                    continue;
+                };
+                for sy in 0..h {
+                    for sx in 0..w {
+                        let tile = (destination.0 + sx, destination.1 + sy);
+                        if !in_bounds(tile.0, tile.1) {
+                            continue;
+                        }
+                        let Some(value) = cells.get((sy * w + sx) as usize).cloned().flatten()
+                        else {
+                            continue;
+                        };
+                        let number = enum_value_i32(schema, &def.enum_name, &value);
+                        preview.grid.push(PreviewGrid {
+                            tile,
+                            value: number,
+                        });
+                    }
+                }
+            }
+            ClipboardLayer::Entity { key, cells } => {
+                let Some(def) = schema.entity_layer(key) else {
+                    continue;
+                };
+                let role = def.role.as_deref();
+                let (other_layer, other_show) = match role {
+                    Some("npc_spawn") => (Some("item_spawn"), view.show_items),
+                    Some("item_spawn") => (Some("npc_spawn"), view.show_npcs),
+                    _ => (None, false),
+                };
+                let pasted_other = other_layer
+                    .and_then(|role| visible_clipboard_entity(clipboard, schema, view, role));
+                for sy in 0..h {
+                    for sx in 0..w {
+                        let tile = (destination.0 + sx, destination.1 + sy);
+                        if !in_bounds(tile.0, tile.1) {
+                            continue;
+                        }
+                        let idx = (sy * w + sx) as usize;
+                        let records: &[Record] = cells.get(idx).map(Vec::as_slice).unwrap_or(&[]);
+                        let other = if let Some(other) = pasted_other {
+                            clipboard_cell_count(other, w, h, sx, sy)
+                        } else if other_show {
+                            other_layer
+                                .map(|role| map_role_count(map, schema, role, tile))
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
+                        crate::map_edit::preview::append_entity_records(
+                            project,
+                            def,
+                            records,
+                            tile,
+                            other,
+                            PREVIEW_ALPHA,
+                            &mut preview,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let empty = preview.graphics.is_empty()
+        && preview.grid.is_empty()
+        && preview.markers.is_empty()
+        && preview.entities.is_empty()
+        && preview.cursors.is_empty();
+    (!empty).then_some(preview)
+}
+
+fn visible_clipboard_entity<'a>(
+    clipboard: &'a MapClipboard,
+    schema: &Schema,
+    view: &ViewDocument,
+    role: &str,
+) -> Option<&'a [Vec<Record>]> {
+    clipboard.layers.iter().find_map(|layer| {
+        let ClipboardLayer::Entity { key, cells } = layer else {
+            return None;
+        };
+        let def = schema.entity_layer(key)?;
+        if def.role.as_deref() != Some(role) {
+            return None;
+        }
+        layers::is_visible(view, &LayerId::Entity(key.clone())).then_some(cells.as_slice())
+    })
+}
+
+fn clipboard_cell_count(cells: &[Vec<Record>], width: i32, height: i32, sx: i32, sy: i32) -> usize {
+    if sx < 0 || sy < 0 || sx >= width || sy >= height {
+        return 0;
+    }
+    cells
+        .get((sy * width + sx) as usize)
+        .map(Vec::len)
+        .unwrap_or(0)
+}
+
+fn map_role_count(map: &CoreMapDocument, schema: &Schema, role: &str, tile: (i32, i32)) -> usize {
+    let Some(layer) = entity_layer_by_role(schema, role) else {
+        return 0;
+    };
+    map.entity_layers
+        .get(&layer.key)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|record| entity_coord(&layer.fields, record) == Some(tile))
+        .count()
 }
 
 /// Appends the floating paste preview parallelogram to `scene`.

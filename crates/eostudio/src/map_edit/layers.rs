@@ -388,24 +388,17 @@ pub fn ensure_state(doc: &mut MapDocument, schema: &Schema, view: &crate::map_do
         let visible = if def.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC) {
             view.show_specs
         } else {
-            true
+            view.grid_layer_visible(index)
         };
-        let _ = index;
-        doc.edit
-            .grid_visible
-            .entry(def.key.clone())
-            .or_insert(visible);
+        doc.edit.grid_visible.insert(def.key.clone(), visible);
     }
-    for def in &map.entity_layers {
+    for (index, def) in map.entity_layers.iter().enumerate() {
         let visible = match def.role.as_deref() {
             Some("npc_spawn") => view.show_npcs,
             Some("item_spawn") => view.show_items,
-            _ => true,
+            _ => view.entity_layer_visible(index),
         };
-        doc.edit
-            .entity_visible
-            .entry(def.key.clone())
-            .or_insert(visible);
+        doc.edit.entity_visible.insert(def.key.clone(), visible);
     }
     if entries
         .iter()

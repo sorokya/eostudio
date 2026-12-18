@@ -2816,7 +2816,7 @@ fn robustness_record_editor_layout_survives_hidden_resize_and_dock_changes() {
 }
 
 #[test]
-fn robustness_large_fill_is_refused_quickly_instead_of_freezing() {
+fn robustness_large_fill_completes_quickly_in_one_undo_step() {
     let temp = TempDir::new("robust-fill-limit");
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
@@ -2855,6 +2855,8 @@ fn robustness_large_fill_is_refused_quickly_instead_of_freezing() {
         tile: Some((10, 10)),
     }));
     let _ = h.render();
+    let undo_before = doc_index(&h, &doc);
+    let undo_len = h.app().documents[undo_before].undo.len();
     let map = m47_v1_map_doc(&h, &doc).expect("map doc");
     let rect = h.widget_rect(map.viewport).expect("viewport");
     let (sx, sy) = map.tile_screen_point((10, 10));
@@ -2864,24 +2866,31 @@ fn robustness_large_fill_is_refused_quickly_instead_of_freezing() {
     let _ = h.render();
     assert!(
         elapsed < Duration::from_secs(5),
-        "large fill is refused quickly, not frozen ({elapsed:?})"
+        "large fill completes quickly with the bulk command ({elapsed:?})"
     );
-    let status = h.app().status;
-    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    let map = &h.app().open.as_ref().expect("open").project.map_documents[&map_key];
+    assert_eq!(
+        map.entity_layers.get("doors").map(Vec::len).unwrap_or(0),
+        101 * 101,
+        "the whole 101×101 map is filled"
+    );
     assert!(
-        message.contains("larger than"),
-        "large fill explains the limit: {message}"
+        h.app().open.as_ref().expect("open").project.is_dirty(),
+        "the bulk fill dirties the project"
     );
+    assert_eq!(
+        h.app().documents[undo_before].undo.len(),
+        undo_len + 1,
+        "the bulk fill is one undo step"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
     let map = &h.app().open.as_ref().expect("open").project.map_documents[&map_key];
     assert!(
         map.entity_layers
             .get("doors")
             .is_none_or(|records| records.is_empty()),
-        "refused fill does not create 10,000 entity records"
-    );
-    assert!(
-        !h.app().open.as_ref().expect("open").project.is_dirty(),
-        "refused fill does not dirty the project"
+        "undo removes the bulk fill"
     );
 }
 

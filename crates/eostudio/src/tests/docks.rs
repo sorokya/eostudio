@@ -518,3 +518,81 @@ fn workspace_restores_tree_documents_active_and_panel_columns() {
     let _ = map_doc;
     let _ = strings_doc;
 }
+
+#[test]
+fn fb4_pinned_dock_panels_have_classic_borders_on_all_four_sides() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping fb4 dock border test: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping fb4 dock border test: client data missing");
+        return;
+    };
+    let temp = TempDir::new("fb4-dock-borders");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let _ = import_test_project_with_client(&server, &client_dir, &project_dir);
+    init_repo(&project_dir);
+    for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
+        let _hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        wait_project(&mut h, &project_dir);
+        let form = h.app().form;
+        h.ui()
+            .set_form_size(form, width as i32 - 4, height as i32 - 4);
+        let _ = h.render();
+        let project_panel = h.app().project_panel;
+        let git_panel = h.app().git_panel;
+        let find_panel = h.app().find_panel;
+        let problems_panel = h.app().problems_panel;
+        let output_panel = h.app().output_panel;
+        // One pinned panel on each dock side, with no extra tab groups.
+        h.ui().close_panel(output_panel);
+        h.ui().show_panel(git_panel);
+        h.ui().dock_to(git_panel, None, DockSide::Right);
+        h.ui().activate_panel(git_panel);
+        h.ui().show_panel(find_panel);
+        h.ui().dock_to(find_panel, None, DockSide::Top);
+        h.ui().activate_panel(find_panel);
+        h.ui().activate_panel(problems_panel);
+        h.ui().activate_panel(project_panel);
+        let _ = h.render();
+        let image = h.render();
+        let sides = [
+            ("left", project_panel),
+            ("right", git_panel),
+            ("top", find_panel),
+            ("bottom", problems_panel),
+        ];
+        for (name, panel) in sides {
+            let rect = h
+                .widget_rect(panel)
+                .unwrap_or_else(|| panic!("{name} dock panel is visible at {width}x{height}"));
+            assert!(rect.width > 20 && rect.height > 20, "{name} rect {rect:?}");
+            let top_left = image.pixel(rect.x as u32, rect.y as u32);
+            let inner = image.pixel((rect.x + 1) as u32, (rect.y + 1) as u32);
+            let bottom_right = image.pixel(
+                (rect.right() - 1).max(0) as u32,
+                (rect.bottom() - 1).max(0) as u32,
+            );
+            assert_eq!(
+                top_left,
+                [0x80, 0x80, 0x80, 0xff],
+                "{name} docked panel {rect:?} has the outer sunken border at {width}x{height}"
+            );
+            assert_eq!(
+                inner,
+                [0x40, 0x40, 0x40, 0xff],
+                "{name} docked panel {rect:?} has the inner dark border at {width}x{height}"
+            );
+            assert_eq!(
+                bottom_right,
+                [0xff, 0xff, 0xff, 0xff],
+                "{name} docked panel {rect:?} has the highlight border at {width}x{height}"
+            );
+        }
+        save_app_screenshot(&mut h, &format!("fb4-maps-docks-all-sides-{suffix}.png"));
+    }
+}

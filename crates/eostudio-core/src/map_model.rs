@@ -1285,6 +1285,85 @@ pub fn set_graphic_cell(
     }
 }
 
+/// Sets or clears many graphic cells in one pass, keeping canonical row and
+/// tile order. Used by the bulk Fill Bucket command so a full-map fill does
+/// not touch each row's tile vector once per tile.
+pub fn set_graphic_cells(
+    document: &mut MapDocument,
+    layer: &str,
+    cells: &[(i32, i32, Option<i32>)],
+) {
+    let Some(layer) = document.graphic_layers.get_mut(layer) else {
+        return;
+    };
+    let mut by_row: std::collections::BTreeMap<i32, Vec<(i32, Option<i32>)>> =
+        std::collections::BTreeMap::new();
+    for &(x, y, value) in cells {
+        by_row.entry(y).or_default().push((x, value));
+    }
+    for (y, mut updates) in by_row {
+        updates.sort_by_key(|(x, _)| *x);
+        // A later write for the same coordinate wins.
+        let mut deduped: Vec<(i32, Option<i32>)> = Vec::with_capacity(updates.len());
+        for (x, value) in updates {
+            if let Some(last) = deduped.last_mut()
+                && last.0 == x
+            {
+                last.1 = value;
+            } else {
+                deduped.push((x, value));
+            }
+        }
+        let row_index = layer.rows.iter().position(|row| row.y == y);
+        if let Some(index) = row_index {
+            let existing = std::mem::take(&mut layer.rows[index].tiles);
+            let mut merged = Vec::with_capacity(existing.len() + deduped.len());
+            let mut old_iter = existing.into_iter().peekable();
+            let mut new_iter = deduped.into_iter().peekable();
+            loop {
+                match (old_iter.peek(), new_iter.peek()) {
+                    (Some(old), Some(new)) if old.x < new.0 => {
+                        let old = old_iter.next().expect("peeked");
+                        merged.push(old);
+                    }
+                    (Some(old), Some(new)) if old.x == new.0 => {
+                        let old = old_iter.next().expect("peeked");
+                        let (_, value) = new_iter.next().expect("peeked");
+                        if let Some(graphic) = value {
+                            merged.push(GraphicTile { x: old.x, graphic });
+                        }
+                    }
+                    (_, Some(_)) => {
+                        let (x, value) = new_iter.next().expect("peeked");
+                        if let Some(graphic) = value {
+                            merged.push(GraphicTile { x, graphic });
+                        }
+                    }
+                    (Some(_), None) => {
+                        let old = old_iter.next().expect("peeked");
+                        merged.push(old);
+                    }
+                    (None, None) => break,
+                }
+            }
+            if merged.is_empty() {
+                layer.rows.remove(index);
+            } else {
+                layer.rows[index].tiles = merged;
+            }
+        } else {
+            let tiles: Vec<GraphicTile> = deduped
+                .into_iter()
+                .filter_map(|(x, value)| value.map(|graphic| GraphicTile { x, graphic }))
+                .collect();
+            if !tiles.is_empty() {
+                let index = layer.rows.partition_point(|row| row.y < y);
+                layer.rows.insert(index, GraphicRow { y, tiles });
+            }
+        }
+    }
+}
+
 /// Stored enum value at `(x, y)` on a grid layer, or `None` when there is no
 /// tile entry.
 pub fn grid_cell(document: &MapDocument, layer: &str, x: i32, y: i32) -> Option<Value> {
@@ -1339,6 +1418,83 @@ pub fn set_grid_cell(
                 if row.tiles.is_empty() {
                     layer.rows.remove(row_index);
                 }
+            }
+        }
+    }
+}
+
+/// Sets or clears many grid cells in one pass, keeping canonical row and tile
+/// order (the bulk counterpart of [`set_grid_cell`]).
+pub fn set_grid_cells(
+    document: &mut MapDocument,
+    layer: &str,
+    cells: &[(i32, i32, Option<Value>)],
+) {
+    let Some(layer) = document.grid_layers.get_mut(layer) else {
+        return;
+    };
+    let mut by_row: std::collections::BTreeMap<i32, Vec<(i32, Option<Value>)>> =
+        std::collections::BTreeMap::new();
+    for (x, y, value) in cells {
+        by_row.entry(*y).or_default().push((*x, value.clone()));
+    }
+    for (y, mut updates) in by_row {
+        updates.sort_by_key(|(x, _)| *x);
+        let mut deduped: Vec<(i32, Option<Value>)> = Vec::with_capacity(updates.len());
+        for (x, value) in updates {
+            if let Some(last) = deduped.last_mut()
+                && last.0 == x
+            {
+                last.1 = value;
+            } else {
+                deduped.push((x, value));
+            }
+        }
+        let row_index = layer.rows.iter().position(|row| row.y == y);
+        if let Some(index) = row_index {
+            let existing = std::mem::take(&mut layer.rows[index].tiles);
+            let mut merged = Vec::with_capacity(existing.len() + deduped.len());
+            let mut old_iter = existing.into_iter().peekable();
+            let mut new_iter = deduped.into_iter().peekable();
+            loop {
+                match (old_iter.peek(), new_iter.peek()) {
+                    (Some(old), Some(new)) if old.x < new.0 => {
+                        let old = old_iter.next().expect("peeked");
+                        merged.push(old);
+                    }
+                    (Some(old), Some(new)) if old.x == new.0 => {
+                        let old = old_iter.next().expect("peeked");
+                        let (_, value) = new_iter.next().expect("peeked");
+                        if let Some(value) = value {
+                            merged.push(GridTile { x: old.x, value });
+                        }
+                    }
+                    (_, Some(_)) => {
+                        let (x, value) = new_iter.next().expect("peeked");
+                        if let Some(value) = value {
+                            merged.push(GridTile { x, value });
+                        }
+                    }
+                    (Some(_), None) => {
+                        let old = old_iter.next().expect("peeked");
+                        merged.push(old);
+                    }
+                    (None, None) => break,
+                }
+            }
+            if merged.is_empty() {
+                layer.rows.remove(index);
+            } else {
+                layer.rows[index].tiles = merged;
+            }
+        } else {
+            let tiles: Vec<GridTile> = deduped
+                .into_iter()
+                .filter_map(|(x, value)| value.map(|value| GridTile { x, value }))
+                .collect();
+            if !tiles.is_empty() {
+                let index = layer.rows.partition_point(|row| row.y < y);
+                layer.rows.insert(index, GridRow { y, tiles });
             }
         }
     }
