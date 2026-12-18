@@ -328,7 +328,24 @@ fn check_arg_type(
                 return;
             };
             match &arg.value {
-                ArgValue::Ref(reference) if reference.kind == expected_kind => {}
+                ArgValue::Ref(reference) if reference.kind == expected_kind => {
+                    if ref_type == ParamType::NpcBehavior
+                        && let Some(env) = env
+                        && let Some(name) = env.display_name(reference, ParamType::Npc)
+                        && env.resolve_ref(reference, ref_type).is_none()
+                    {
+                        diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::MissingNpcBehavior,
+                            format!(
+                                "{name} has no quest behaviour id, so it can't be used in {}",
+                                entry.name
+                            ),
+                            arg.span,
+                            lines,
+                            source,
+                        ));
+                    }
+                }
                 ArgValue::Ref(reference) => {
                     diagnostics.push(mismatch(format!("reference '{}'", reference)))
                 }
@@ -340,13 +357,13 @@ fn check_arg_type(
                         ),
                         edits: Vec::new(),
                         convert_number: Some(NumberToRef {
-                            kind: expected_kind,
+                            param: ref_type,
                             id: *id,
                             span: arg.span,
                         }),
                     };
                     if let Some(env) = env
-                        && let Some(reference) = env.format_ref(expected_kind, *id)
+                        && let Some(reference) = env.format_ref(ref_type, *id)
                     {
                         quick_fix
                             .edits

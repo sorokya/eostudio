@@ -4,29 +4,25 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, ParamType};
 
 /// The table kinds a symbolic reference can point at (DESIGN.md §4.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefKind {
     Item,
-    /// An NPC record id (`npcs` table, `@npc:key`). Used by rules such as KilledNpcs
-    /// that compare against the NPC record's own id (etheos src/npc.cpp:946).
+    /// An NPC (`npcs` table key, `@npc:key`). Whether the number is the NPC record id
+    /// or the quest NPC behaviour id is chosen by the catalogue parameter type.
     Npc,
-    /// A quest NPC's behaviour/vendor id (`npcs` table key, `@npc_behavior:key`).
-    /// Used by dialogue actions and TalkedToNpc (etheos src/quest.cpp:421,1057).
-    NpcBehavior,
     Map,
     Class,
     Spell,
 }
 
 impl RefKind {
-    pub const ALL: [RefKind; 6] = [
+    pub const ALL: [RefKind; 5] = [
         RefKind::Item,
         RefKind::Npc,
-        RefKind::NpcBehavior,
         RefKind::Map,
         RefKind::Class,
         RefKind::Spell,
@@ -37,7 +33,6 @@ impl RefKind {
         match self {
             Self::Item => "item",
             Self::Npc => "npc",
-            Self::NpcBehavior => "npc_behavior",
             Self::Map => "map",
             Self::Class => "class",
             Self::Spell => "spell",
@@ -48,7 +43,6 @@ impl RefKind {
         match name.to_ascii_lowercase().as_str() {
             "item" => Some(Self::Item),
             "npc" => Some(Self::Npc),
-            "npc_behavior" => Some(Self::NpcBehavior),
             "map" => Some(Self::Map),
             "class" => Some(Self::Class),
             "spell" => Some(Self::Spell),
@@ -134,17 +128,19 @@ impl RefCandidate {
 /// Implementations live in the application/project layer so this crate stays wasm-clean and
 /// free of filesystem access.
 pub trait QuestEnv {
-    /// Resolves a symbolic reference to its numeric id in the project, if known.
-    fn resolve_ref(&self, reference: &SymbolicRef) -> Option<i64>;
+    /// Resolves a symbolic reference to its numeric id for a catalogue parameter type.
+    /// An `npc` parameter uses the NPC record id; an `npc_behavior` parameter uses the
+    /// NPC's quest behaviour id.
+    fn resolve_ref(&self, reference: &SymbolicRef, param: ParamType) -> Option<i64>;
 
     /// Formats a numeric id as a symbolic reference (the reverse of [`Self::resolve_ref`]).
-    fn format_ref(&self, kind: RefKind, id: i64) -> Option<SymbolicRef>;
+    fn format_ref(&self, param: ParamType, id: i64) -> Option<SymbolicRef>;
 
-    /// Lists the keys of the table behind a reference kind, sorted deterministically.
-    fn list_keys(&self, kind: RefKind) -> Vec<RefCandidate>;
+    /// Lists the keys behind a reference parameter type, sorted deterministically.
+    fn list_keys(&self, param: ParamType) -> Vec<RefCandidate>;
 
-    /// Returns a display name for a symbolic reference, if known.
-    fn display_name(&self, reference: &SymbolicRef) -> Option<String>;
+    /// Returns a display name for a symbolic reference in a parameter type, if known.
+    fn display_name(&self, reference: &SymbolicRef, param: ParamType) -> Option<String>;
 
     /// The merged signature catalogue used by the project (D37).
     fn catalog(&self) -> &Catalog;

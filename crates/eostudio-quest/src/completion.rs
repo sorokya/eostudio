@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ast::Dialect;
 use crate::catalog::{CallKind, Catalog, ParamType};
-use crate::env::{QuestEnv, RefKind};
+use crate::env::QuestEnv;
 use crate::lexer::{Token, TokenKind, lex};
 use crate::parser::parse;
 use crate::span::Span;
@@ -221,8 +221,8 @@ pub fn complete(
             if let Some(param) = param {
                 if *param == ParamType::State {
                     push_state_items(&mut items, &parsed.ast.states, dialect, prefix);
-                } else if let Some(kind) = param.ref_kind() {
-                    push_reference_items(&mut items, kind, env, prefix);
+                } else if param.is_reference() {
+                    push_reference_items(&mut items, *param, env, prefix);
                 }
                 // Coordinates: the UI uses the Argument context param type to open the map
                 // picker ("Pick on map…"); no text candidates are produced here.
@@ -314,14 +314,17 @@ fn push_state_items(
 
 fn push_reference_items(
     items: &mut Vec<CompletionItem>,
-    kind: RefKind,
+    param: ParamType,
     env: Option<&dyn QuestEnv>,
     prefix: &str,
 ) {
     let Some(env) = env else {
         return;
     };
-    let mut candidates = env.list_keys(kind);
+    let Some(kind) = param.ref_kind() else {
+        return;
+    };
+    let mut candidates = env.list_keys(param);
     candidates.sort_by(|left, right| left.key.cmp(&right.key));
     let key_prefix = if let Some(rest) = prefix.strip_prefix('@') {
         // Before the colon the user is typing the sigil (or a partial one); show all keys

@@ -649,7 +649,7 @@ pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
 }
 
 /// Quest diagnostics such as `raw number 56 in TalkedToNpc argument 'npc'
-/// (npc_behavior); use a symbolic reference like @npc_behavior:key` carry internal
+/// (npc_behavior); use a symbolic reference like @npc:key` carry internal
 /// role names and reference syntax. Show the plain instruction instead.
 fn clean_quest_number_message(raw: &str) -> Option<String> {
     let lower = raw.to_ascii_lowercase();

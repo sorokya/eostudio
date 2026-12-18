@@ -119,7 +119,7 @@ Main\n\
 state Begin\n\
 {{\n\
 \tdesc \"Talk to the keeper\"\n\
-\taction AddNpcText(@npc_behavior:{}, \"Hello there\")\n\
+\taction AddNpcText(@npc:{}, \"Hello there\")\n\
 \taction GiveItem(@item:{}, 2)\n\
 \taction SetMap(@map:{}, 5, 6)\n\
 \trule InputNpc(1) goto Next\n\
@@ -1882,13 +1882,16 @@ fn m12_quest_npc_record_ids_and_behaviour_ids_use_their_own_namespaces() {
         "KilledNpcs stores the NPC record reference: {source}"
     );
     assert!(
-        source.contains("AddNpcText( @npc_behavior:"),
-        "AddNpcText stores the behaviour reference: {source}"
+        source.contains("AddNpcText( @npc:"),
+        "AddNpcText stores the single @npc reference: {source}"
     );
-    assert!(
-        !source.contains("KilledNpcs( @npc_behavior:"),
-        "KilledNpcs never uses a behaviour reference: {source}"
-    );
+    for source in project.quests.values() {
+        assert!(
+            !source.text.contains("@npc_behavior"),
+            "no quest source uses a second @npc_behavior sigil: {}",
+            source.text
+        );
+    }
 
     let doc = open_quest(&mut h, &key);
     h.send(Msg::Quest(QuestMsg::TabSelected {

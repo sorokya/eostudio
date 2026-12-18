@@ -1,10 +1,12 @@
 //! Quest source highlighting, reference chips and diagnostic squiggles.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bevel::{Chip, Color, Decoration, DecorationStyle, Image, Span};
-use eostudio_quest::{Analysis, Diagnostic, Dialect, Severity, Token, TokenKind, lex};
+use eostudio_quest::{
+    Analysis, CallKind, Diagnostic, Dialect, ParamType, Severity, Token, TokenKind, lex,
+};
 
 use super::env::QuestEnvView;
 
@@ -256,6 +258,33 @@ fn diagnostic_decorations(
 pub fn chips(analysis: &Analysis, snapshot: &QuestEnvView<'_>) -> Vec<Chip> {
     let source = analysis.source();
     let starts = line_starts(source);
+    let dialect = analysis.dialect();
+    let mut param_by_span: HashMap<(usize, usize), ParamType> = HashMap::new();
+    for state in &analysis.ast().states {
+        for entry in &state.entries {
+            let mut calls = Vec::new();
+            if let Some(condition) = &entry.condition {
+                calls.push((condition, CallKind::Rule));
+            }
+            if let Some(action) = entry.action_call() {
+                calls.push((action, CallKind::Action));
+            }
+            for (call, role) in calls {
+                let eostudio_quest::catalog::CallClassification::Valid(definition) =
+                    snapshot.catalog().classify_call(&call.name, role, dialect)
+                else {
+                    continue;
+                };
+                for (index, arg) in call.args.iter().enumerate() {
+                    if let Some(param) = definition.param(index)
+                        && arg.value.is_ref()
+                    {
+                        param_by_span.insert((arg.span.start, arg.span.end), param.ty);
+                    }
+                }
+            }
+        }
+    }
     let mut out = Vec::new();
     for token in &analysis.parsed.tokens {
         let TokenKind::Ref(reference) = &token.kind else {
@@ -269,7 +298,11 @@ pub fn chips(analysis: &Analysis, snapshot: &QuestEnvView<'_>) -> Vec<Chip> {
         if end <= start {
             continue;
         }
-        let Some(label) = snapshot.resolved_display(reference.kind, &reference.key) else {
+        let param = param_by_span
+            .get(&(token.span.start, token.span.end))
+            .copied()
+            .unwrap_or_else(|| ParamType::from_ref_kind(reference.kind));
+        let Some(label) = snapshot.resolved_display(param, &reference.key) else {
             continue;
         };
         let icon: Image = snapshot.icon(reference.kind, &reference.key);
