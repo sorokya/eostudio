@@ -1092,8 +1092,7 @@ fn import_map_project(server: &Path, client_dir: &Path, root: &Path) -> Project 
         .into_iter()
         .map(|(path, bytes)| VanillaFile { path, bytes })
         .collect();
-    let mut project =
-        Project::from_preset("0.0.28", "R2 Map Test", "0.0.28").expect("create preset project");
+    let mut project = Project::from_preset("0.0.28", "R2 Map Test").expect("create preset project");
     vanilla::import(&server_files, &mut project).expect("import vanilla server data");
     let mut client_files = Vec::new();
     for stem in ["gfx003", "gfx004", "gfx005", "gfx006", "gfx007", "gfx022"] {

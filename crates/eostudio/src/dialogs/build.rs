@@ -22,6 +22,7 @@ pub struct BuildDialog {
     pub names: Vec<String>,
     pub targets: Vec<Target>,
     pub selected: usize,
+    pub game_version: String,
 }
 
 impl BuildDialog {
@@ -31,15 +32,10 @@ impl BuildDialog {
 }
 
 pub(crate) fn target_format_label(format: TargetFormat) -> &'static str {
-    match format {
-        TargetFormat::Vanilla => "Vanilla server",
-        TargetFormat::Client => "Vanilla client",
-        TargetFormat::Eoserv => "EOSERV / etheos",
-        TargetFormat::Deep => "Deep (EoPub serv_*.epf)",
-    }
+    crate::display::target_name(format)
 }
 
-pub(crate) fn target_summary(name: &str, target: &Target) -> String {
+pub(crate) fn target_summary(target: &Target, game_version: &str) -> String {
     let ids = match target.id_policy {
         eostudio_core::idlock::IdPolicy::Stable => "Existing numeric IDs are kept",
         eostudio_core::idlock::IdPolicy::Compact => "Numeric IDs are renumbered in key order",
@@ -54,10 +50,10 @@ pub(crate) fn target_summary(name: &str, target: &Target) -> String {
         })
         .unwrap_or_default();
     format!(
-        "{name}: {} to {} (game version {}).\n{ids}.{migrations}",
+        "{}: writes to {} (game version {}).\n{ids}.{migrations}",
         target_format_label(target.format),
         target.output,
-        target.target_game_version
+        game_version
     )
 }
 
@@ -65,6 +61,7 @@ pub fn show_build_dialog(
     ui: &mut Ui<Msg>,
     owner: FormId,
     targets: &[(String, Target)],
+    game_version: &str,
 ) -> BuildDialog {
     let width = 700;
     let list_width = width - 24;
@@ -93,12 +90,11 @@ pub fn show_build_dialog(
     );
     let items: Vec<ListItem> = targets
         .iter()
-        .map(|(name, target)| {
-            let summary = target_summary(name, target);
-            ListItem::new(name.clone())
-                .subitem(target_format_label(target.format))
+        .map(|(_name, target)| {
+            let label = target_format_label(target.format);
+            ListItem::new(label)
                 .subitem(target.output.clone())
-                .hint(summary)
+                .hint(target_summary(target, game_version))
         })
         .collect();
     let list = form.add(
@@ -106,9 +102,8 @@ pub fn show_build_dialog(
             .accessible_name("Build targets")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Target").width(150))
-            .column(Column::new("Format").width(170))
-            .column(Column::new("Output").width(usable - 150 - 170))
+            .column(Column::new("Target").width(180))
+            .column(Column::new("Output").width(usable - 180))
             .items(items)
             .bounds(12, 48, list_width, list_height)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
@@ -163,6 +158,7 @@ pub fn show_build_dialog(
         names: targets.iter().map(|(name, _)| name.clone()).collect(),
         targets: targets.iter().map(|(_, target)| target.clone()).collect(),
         selected: 0,
+        game_version: game_version.to_owned(),
     };
     refresh_summary(ui, &dialog);
     dialog
@@ -170,14 +166,9 @@ pub fn show_build_dialog(
 
 fn refresh_summary(ui: &mut Ui<Msg>, dialog: &BuildDialog) {
     let text = if dialog.targets.is_empty() {
-        "No build targets yet. Choose Manage Targets to add one.".to_owned()
+        "No build targets yet. Choose Manage Targets to restore the defaults.".to_owned()
     } else if let Some(target) = dialog.targets.get(dialog.selected) {
-        let name = dialog
-            .names
-            .get(dialog.selected)
-            .map(String::as_str)
-            .unwrap_or("");
-        target_summary(name, target)
+        target_summary(target, &dialog.game_version)
     } else {
         String::new()
     };
@@ -238,14 +229,19 @@ impl App {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let targets: Vec<(String, Target)> = open
-            .project
-            .manifest
-            .targets
-            .iter()
-            .map(|(name, target)| (name.clone(), target.clone()))
+        let names = eostudio_core::project::ordered_target_names(&open.project.manifest.targets);
+        let targets: Vec<(String, Target)> = names
+            .into_iter()
+            .filter_map(|name| {
+                open.project
+                    .manifest
+                    .targets
+                    .get(&name)
+                    .map(|target| (name.clone(), target.clone()))
+            })
             .collect();
-        let dialog = show_build_dialog(ui, self.form, &targets);
+        let game_version = open.project.manifest.target_game_version().to_owned();
+        let dialog = show_build_dialog(ui, self.form, &targets, &game_version);
         self.build_dialog = Some(dialog);
     }
 }

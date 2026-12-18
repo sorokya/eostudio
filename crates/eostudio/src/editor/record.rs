@@ -8858,7 +8858,7 @@ mod tests {
     }
 
     fn test_project() -> Project {
-        let mut project = Project::from_preset("0.3.x", "Format", "0.3.x").expect("preset");
+        let mut project = Project::from_preset("0.3.x", "Format").expect("preset");
         let npc = named_record(&project, "npcs", "Christmas Doll");
         project.insert_record("npcs", key("christmas_doll"), npc);
         let item = named_record(&project, "items", "Bow");
@@ -9082,7 +9082,7 @@ mod tests {
     #[test]
     fn fixed_ref_list_preset_schema_and_stored_ids_round_trip() {
         for preset in ["0.0.28", "0.3.x"] {
-            let mut project = Project::from_preset(preset, "Preset", preset).expect("preset");
+            let mut project = Project::from_preset(preset, "Preset").expect("preset");
             let schema = project
                 .schema("skill_masters")
                 .expect("skill_masters")

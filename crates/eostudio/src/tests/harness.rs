@@ -166,8 +166,7 @@ pub(super) fn read_tree(root: &Path) -> Vec<VanillaFile> {
 
 pub(super) fn import_test_project(server: &Path, project_dir: &Path) {
     let files = read_tree(server);
-    let mut project =
-        Project::from_preset("0.0.28", "A1 Test Project", "0.0.28").expect("create preset");
+    let mut project = Project::from_preset("0.0.28", "A1 Test Project").expect("create preset");
     vanilla::import(&files, &mut project).expect("import vanilla server test data");
     let root = project_dir.to_string_lossy().into_owned();
     project
@@ -211,7 +210,7 @@ pub(super) fn import_tree_test_project(server: &Path, client_dir: &Path, project
     let vanillas = read_tree(server);
     let clients = read_client_tree(client_dir);
     let mut project =
-        Project::from_preset("0.0.28", "A3 Tree Test Project", "0.0.28").expect("create preset");
+        Project::from_preset("0.0.28", "A3 Tree Test Project").expect("create preset");
     vanilla::import(&vanillas, &mut project).expect("import vanilla server test data");
     client::import(&clients, &mut project).expect("import vanilla client test data");
     let root = project_dir.to_string_lossy().into_owned();
@@ -279,8 +278,7 @@ pub(super) fn import_test_project_with_client(
     project_dir: &Path,
 ) -> Project {
     let files = read_tree(server);
-    let mut project =
-        Project::from_preset("0.0.28", "A4 Test Project", "0.0.28").expect("create preset");
+    let mut project = Project::from_preset("0.0.28", "A4 Test Project").expect("create preset");
     vanilla::import(&files, &mut project).expect("import vanilla server test data");
     let client_files: Vec<ClientFile> = read_tree(client_dir)
         .into_iter()

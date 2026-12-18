@@ -68,11 +68,14 @@ fn new_creates_project_files_and_configures_git_when_available() {
     let manifest = fs::read_to_string(project.join("eostudio.toml")).expect("manifest");
     assert!(manifest.contains("name = \"Harbor\""), "{manifest}");
     assert!(manifest.contains("preset = \"0.0.28\""), "{manifest}");
-    assert!(
-        manifest.contains("target_game_version = \"0.0.28\""),
-        "{manifest}"
-    );
+    assert!(!manifest.contains("target_game_version"), "{manifest}");
     assert!(manifest.contains("[targets]"), "{manifest}");
+    for target in ["client", "vanilla", "eoserv", "deep"] {
+        assert!(
+            manifest.contains(&format!("[targets.{target}]")),
+            "missing default target {target}: {manifest}"
+        );
+    }
     for table in [
         "items",
         "npcs",
@@ -91,7 +94,10 @@ fn new_creates_project_files_and_configures_git_when_available() {
     }
     assert!(project.join(".gitignore").is_file());
     let attributes = fs::read_to_string(project.join(".gitattributes")).expect("gitattributes");
-    assert_eq!(attributes, format!("{GITATTRIBUTES_LINE}\n"));
+    assert_eq!(
+        attributes,
+        format!("{GITATTRIBUTES_LINE}\ngfx/**/*.png filter=lfs diff=lfs merge=lfs -text\n")
+    );
 
     if git_available() {
         assert!(project.join(".git").is_dir(), "git init was not run");
@@ -257,18 +263,18 @@ fn import_save_load_save_on_disk_rewrites_nothing() {
 }
 
 #[test]
-fn new_with_lfs_adds_the_graphics_lfs_attribute() {
+fn new_always_sets_up_git_lfs_and_rejects_the_removed_flag() {
     let temp = TempDir::new("new-lfs");
     let project = temp.path.join("project");
     let output = Command::new(binary())
         .arg("new")
         .arg(&project)
-        .args(["--preset", "0.0.28", "--lfs"])
+        .args(["--preset", "0.0.28"])
         .output()
-        .expect("run eostudio-cli new --lfs");
+        .expect("run eostudio-cli new");
     assert!(
         output.status.success(),
-        "new --lfs failed:\nstdout:\n{}\nstderr:\n{}",
+        "new failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -277,6 +283,13 @@ fn new_with_lfs_adds_the_graphics_lfs_attribute() {
         attributes,
         format!("{GITATTRIBUTES_LINE}\ngfx/**/*.png filter=lfs diff=lfs merge=lfs -text\n")
     );
+    let rejected = Command::new(binary())
+        .arg("new")
+        .arg(temp.path.join("other"))
+        .arg("--lfs")
+        .output()
+        .expect("run eostudio-cli new --lfs");
+    assert!(!rejected.status.success(), "--lfs option was removed");
 }
 
 #[test]

@@ -26,8 +26,8 @@ pub enum ManifestError {
     Toml(String),
     #[error("unsupported manifest format_version {version} (expected {expected})")]
     UnsupportedVersion { version: u32, expected: u32 },
-    #[error("invalid target_game_version `{value}` (expected \"0.3.x\" or \"0.0.28\")")]
-    InvalidTargetGameVersion { value: String },
+    #[error("invalid schema preset `{value}` (expected \"0.3.x\" or \"0.0.28\")")]
+    InvalidPreset { value: String },
     #[error("invalid build target `{name}`: {message}")]
     InvalidTarget { name: String, message: String },
 }
@@ -42,6 +42,14 @@ pub enum TargetFormat {
 }
 
 impl TargetFormat {
+    /// All target formats in the order new projects list them.
+    pub const ALL: [TargetFormat; 4] = [
+        TargetFormat::Client,
+        TargetFormat::Vanilla,
+        TargetFormat::Eoserv,
+        TargetFormat::Deep,
+    ];
+
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "vanilla" => Some(Self::Vanilla),
@@ -138,7 +146,6 @@ impl std::fmt::Display for SqlEngine {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub format: TargetFormat,
-    pub target_game_version: String,
     /// Output folder, relative to the project root or absolute.
     pub output: String,
     pub id_policy: IdPolicy,
@@ -146,6 +153,66 @@ pub struct Target {
     pub server_schema: Option<ServerSchema>,
     /// Engines to generate migration scripts for (empty when no schema).
     pub engines: Vec<SqlEngine>,
+}
+
+impl Target {
+    /// The default target for one export format, used when a project is
+    /// created and by Manage Targets > Restore Defaults.
+    pub fn default_for(format: TargetFormat) -> Self {
+        let (output, server_schema, engines) = match format {
+            TargetFormat::Client => ("build/client", None, Vec::new()),
+            TargetFormat::Vanilla => (
+                "build/vanilla",
+                Some(ServerSchema::EoVerity),
+                vec![SqlEngine::Sqlite, SqlEngine::Mysql],
+            ),
+            TargetFormat::Eoserv => (
+                "build/eoserv",
+                Some(ServerSchema::Eoserv),
+                vec![SqlEngine::Sqlite, SqlEngine::Mysql],
+            ),
+            TargetFormat::Deep => (
+                "build/deep",
+                Some(ServerSchema::Reoserv),
+                vec![SqlEngine::Sqlite, SqlEngine::Mysql],
+            ),
+        };
+        Self {
+            format,
+            output: output.to_owned(),
+            id_policy: IdPolicy::Stable,
+            server_schema,
+            engines,
+        }
+    }
+}
+
+/// The four default targets every new project starts with, keyed by their
+/// lowercase manifest name (`client`, `vanilla`, `eoserv`, `deep`).
+pub fn default_targets() -> BTreeMap<String, Target> {
+    TargetFormat::ALL
+        .iter()
+        .map(|format| (format.as_str().to_owned(), Target::default_for(*format)))
+        .collect()
+}
+
+/// Target names in display/build order: the four defaults first in the
+/// canonical Client, Vanilla, EOSERV, Deep order, then any other names in
+/// canonical sorted order.
+pub fn ordered_target_names(targets: &BTreeMap<String, Target>) -> Vec<String> {
+    let mut names = Vec::with_capacity(targets.len());
+    for format in TargetFormat::ALL {
+        let key = format.as_str().to_owned();
+        if targets.contains_key(&key) {
+            names.push(key);
+        }
+    }
+    for key in targets.keys() {
+        if !names.contains(key) {
+            names.push(key.clone());
+        }
+    }
+    names
 }
 
 /// Metadata carried for one exported binary pub file (including split parts).
@@ -171,10 +238,9 @@ pub struct BinaryFileMeta {
 pub struct Manifest {
     pub format_version: u32,
     pub name: String,
-    /// The built-in preset the project's schemas were copied from.
+    /// The built-in preset the project's schemas were copied from. It also
+    /// determines the export game version (`0.3.x` or `0.0.28`).
     pub preset: String,
-    /// Export target game version: `"0.3.x"` or `"0.0.28"`.
-    pub target_game_version: String,
     /// Named build/export targets, keyed by target name.
     pub targets: BTreeMap<String, Target>,
     /// Project-defined graphics library names, keyed by the client library
@@ -187,19 +253,28 @@ pub struct Manifest {
 
 impl Manifest {
     /// Creates an empty manifest for a new project.
-    pub fn new(
-        name: impl Into<String>,
-        preset: impl Into<String>,
-        target_game_version: impl Into<String>,
-    ) -> Self {
+    pub fn new(name: impl Into<String>, preset: impl Into<String>) -> Self {
         Self {
             format_version: MANIFEST_FORMAT_VERSION,
             name: name.into(),
             preset: preset.into(),
-            target_game_version: target_game_version.into(),
-            targets: BTreeMap::new(),
+            targets: default_targets(),
             gfx_names: BTreeMap::new(),
             files: BTreeMap::new(),
+        }
+    }
+
+    /// The project's export game version, derived from its schema preset
+    /// (`0.3.x` or `0.0.28`).
+    pub fn target_game_version(&self) -> &str {
+        self.preset.as_str()
+    }
+
+    /// Adds any missing default target (Client, Vanilla Server, EOSERV Server,
+    /// Deep Server) without overwriting targets the project already configures.
+    pub fn ensure_default_targets(&mut self) {
+        for (name, target) in default_targets() {
+            self.targets.entry(name).or_insert(target);
         }
     }
 
@@ -244,10 +319,8 @@ impl Manifest {
                 expected: MANIFEST_FORMAT_VERSION,
             });
         }
-        if !TARGET_GAME_VERSIONS.contains(&raw.target_game_version.as_str()) {
-            return Err(ManifestError::InvalidTargetGameVersion {
-                value: raw.target_game_version,
-            });
+        if !TARGET_GAME_VERSIONS.contains(&raw.preset.as_str()) {
+            return Err(ManifestError::InvalidPreset { value: raw.preset });
         }
         let files = raw
             .files
@@ -282,15 +355,6 @@ impl Manifest {
                     ),
                 }
             })?;
-            if !TARGET_GAME_VERSIONS.contains(&raw_target.target_game_version.as_str()) {
-                return Err(ManifestError::InvalidTarget {
-                    name,
-                    message: format!(
-                        "invalid target_game_version `{}` (expected \"0.3.x\" or \"0.0.28\")",
-                        raw_target.target_game_version
-                    ),
-                });
-            }
             let output = raw_target.output.trim().to_owned();
             if output.is_empty() {
                 return Err(ManifestError::InvalidTarget {
@@ -361,7 +425,6 @@ impl Manifest {
                 name,
                 Target {
                     format,
-                    target_game_version: raw_target.target_game_version,
                     output,
                     id_policy,
                     server_schema,
@@ -388,7 +451,6 @@ impl Manifest {
             format_version: raw.format_version,
             name: raw.name,
             preset: raw.preset,
-            target_game_version: raw.target_game_version,
             targets,
             gfx_names,
             files,
@@ -409,9 +471,6 @@ impl Manifest {
         out.push_str("preset = ");
         emit_string(&mut out, &self.preset);
         out.push('\n');
-        out.push_str("target_game_version = ");
-        emit_string(&mut out, &self.target_game_version);
-        out.push('\n');
         out.push('\n');
         out.push_str("[targets]\n");
         for (name, target) in &self.targets {
@@ -421,9 +480,6 @@ impl Manifest {
             out.push_str("]\n");
             out.push_str("format = ");
             emit_string(&mut out, target.format.as_str());
-            out.push('\n');
-            out.push_str("target_game_version = ");
-            emit_string(&mut out, &target.target_game_version);
             out.push('\n');
             out.push_str("output = ");
             emit_string(&mut out, &target.output);
@@ -557,7 +613,6 @@ struct RawManifest {
     format_version: u32,
     name: String,
     preset: String,
-    target_game_version: String,
     #[serde(default)]
     targets: BTreeMap<String, RawTarget>,
     #[serde(default)]
@@ -570,7 +625,6 @@ struct RawManifest {
 #[serde(deny_unknown_fields)]
 struct RawTarget {
     format: String,
-    target_game_version: String,
     output: String,
     #[serde(default)]
     id_policy: Option<String>,
@@ -644,7 +698,7 @@ mod tests {
 
     #[test]
     fn manifest_round_trips_canonically() {
-        let mut manifest = Manifest::new("Harbor World", "0.0.28", "0.0.28");
+        let mut manifest = Manifest::new("Harbor World", "0.0.28");
         manifest.files.insert(
             "pub/dat001.eif".to_owned(),
             BinaryFileMeta {
@@ -670,6 +724,12 @@ mod tests {
         );
         let text = manifest.to_toml();
         assert!(text.contains("[targets]\n"), "{text}");
+        assert!(text.contains("[targets.client]\n"), "{text}");
+        assert!(text.contains("[targets.vanilla]\n"), "{text}");
+        assert!(text.contains("[targets.eoserv]\n"), "{text}");
+        assert!(text.contains("[targets.deep]\n"), "{text}");
+        assert!(!text.contains("target_game_version"), "{text}");
+        assert_eq!(manifest.target_game_version(), "0.0.28");
         assert!(text.contains("[files.\"pub/dat001.eif\"]"), "{text}");
         let parsed = Manifest::from_toml(&text).expect("parse manifest");
         assert_eq!(parsed, manifest);
@@ -678,19 +738,16 @@ mod tests {
 
     #[test]
     fn manifest_rejects_bad_version_and_target() {
-        let text = Manifest::new("P", "0.3.x", "0.3.x").to_toml();
+        let text = Manifest::new("P", "0.3.x").to_toml();
         let bad_version = text.replace("format_version = 2", "format_version = 3");
         assert!(matches!(
             Manifest::from_toml(&bad_version),
             Err(ManifestError::UnsupportedVersion { .. })
         ));
-        let bad_target = text.replace(
-            "target_game_version = \"0.3.x\"",
-            "target_game_version = \"9.9\"",
-        );
+        let bad_preset = text.replace("preset = \"0.3.x\"", "preset = \"9.9\"");
         assert!(matches!(
-            Manifest::from_toml(&bad_target),
-            Err(ManifestError::InvalidTargetGameVersion { .. })
+            Manifest::from_toml(&bad_preset),
+            Err(ManifestError::InvalidPreset { .. })
         ));
         let old = text.replace("format_version = 2", "format_version = 1");
         assert!(matches!(
@@ -701,7 +758,7 @@ mod tests {
 
     #[test]
     fn gfx_names_default_to_the_client_enum_and_round_trip() {
-        let mut manifest = Manifest::new("Named", "0.3.x", "0.3.x");
+        let mut manifest = Manifest::new("Named", "0.3.x");
         assert_eq!(manifest.gfx_name("gfx015"), "Male Hats");
         assert_eq!(manifest.gfx_name("gfx026"), "Visual Documents");
         assert_eq!(manifest.gfx_name("gfx999"), "gfx999");
@@ -722,7 +779,7 @@ mod tests {
         assert_eq!(parsed, manifest);
         assert_eq!(parsed.to_toml(), text);
         // A manifest without overrides uses the client enum defaults.
-        let bare = "format_version = 2\nname = \"Bare\"\npreset = \"0.3.x\"\ntarget_game_version = \"0.3.x\"\n\n[targets]\n";
+        let bare = "format_version = 2\nname = \"Bare\"\npreset = \"0.3.x\"\n\n[targets]\n";
         let parsed = Manifest::from_toml(bare).expect("bare manifest");
         assert!(parsed.gfx_names.is_empty());
         assert_eq!(parsed.gfx_name("gfx003"), "Map Tiles");
@@ -754,13 +811,11 @@ mod tests {
         let text = r#"format_version = 2
 name = "Harbor"
 preset = "0.3.x"
-target_game_version = "0.3.x"
 
 [targets]
 
 [targets.local]
 format = "vanilla"
-target_game_version = "0.3.x"
 output = "build/local"
 id_policy = "stable"
 server_schema = "eo-verity"
@@ -768,7 +823,6 @@ engines = ["sqlite", "mysql"]
 
 [targets.ship]
 format = "eoserv"
-target_game_version = "0.0.28"
 output = "build/ship"
 id_policy = "compact"
 server_schema = "eoserv"
@@ -801,13 +855,13 @@ server_schema = "eoserv"
             Manifest::from_toml(&bad_policy),
             Err(ManifestError::InvalidTarget { .. })
         ));
-        let bad_version = text.replace(
-            "target_game_version = \"0.3.x\"\noutput = \"build/local\"",
-            "target_game_version = \"9.9\"\noutput = \"build/local\"",
+        let legacy_version = text.replace(
+            "format = \"vanilla\"\noutput = \"build/local\"",
+            "format = \"vanilla\"\ntarget_game_version = \"0.3.x\"\noutput = \"build/local\"",
         );
         assert!(matches!(
-            Manifest::from_toml(&bad_version),
-            Err(ManifestError::InvalidTarget { .. })
+            Manifest::from_toml(&legacy_version),
+            Err(ManifestError::Toml(_))
         ));
         let bad_engine = text.replace(
             "engines = [\"sqlite\", \"mysql\"]",
@@ -817,5 +871,34 @@ server_schema = "eoserv"
             Manifest::from_toml(&bad_engine),
             Err(ManifestError::InvalidTarget { .. })
         ));
+    }
+    #[test]
+    fn default_targets_cover_the_four_formats_and_restore_missing_ones() {
+        let mut manifest = Manifest::new("Defaults", "0.3.x");
+        let names = ordered_target_names(&manifest.targets);
+        assert_eq!(names, vec!["client", "vanilla", "eoserv", "deep"]);
+        let client = manifest.targets.get("client").unwrap();
+        assert_eq!(client.format, TargetFormat::Client);
+        assert_eq!(client.output, "build/client");
+        assert_eq!(client.id_policy, IdPolicy::Stable);
+        assert_eq!(client.server_schema, None);
+        assert!(client.engines.is_empty());
+        for (name, format, output) in [
+            ("vanilla", TargetFormat::Vanilla, "build/vanilla"),
+            ("eoserv", TargetFormat::Eoserv, "build/eoserv"),
+            ("deep", TargetFormat::Deep, "build/deep"),
+        ] {
+            let target = manifest.targets.get(name).unwrap();
+            assert_eq!(target.format, format);
+            assert_eq!(target.output, output);
+            assert_eq!(target.id_policy, IdPolicy::Stable);
+            assert!(target.server_schema.is_some());
+            assert_eq!(target.engines, vec![SqlEngine::Sqlite, SqlEngine::Mysql]);
+        }
+        manifest.targets.get_mut("client").unwrap().output = "out/client".to_owned();
+        manifest.targets.remove("deep");
+        manifest.ensure_default_targets();
+        assert_eq!(manifest.targets["client"].output, "out/client");
+        assert_eq!(manifest.targets["deep"].output, "build/deep");
     }
 }

@@ -146,7 +146,6 @@ pub enum WorkMsg {
     NewProjectFolder(String),
     NewProjectName(String),
     NewProjectPreset(usize),
-    NewProjectLfs(bool),
     NewProjectGitInit(bool),
     NewProjectResult(ModalResult),
 
@@ -194,17 +193,13 @@ pub enum WorkMsg {
 
     // Manage targets dialog.
     TargetsSelect(usize),
-    TargetsNew,
     TargetsRemove,
-    TargetsName(String),
-    TargetsFormat(usize),
-    TargetsVersion(usize),
     TargetsOutput(String),
     TargetsIdPolicy(usize),
     TargetsServerSchema(usize),
     TargetsEngineSqlite(bool),
     TargetsEngineMysql(bool),
-    TargetsAddOrUpdate,
+    TargetsRestoreDefaults,
     TargetsCommit,
     TargetsResult(ModalResult),
 

@@ -781,10 +781,11 @@ pub fn export_specs() -> Vec<CommandSpec> {
     CommandId::EXPORT.iter().map(|id| spec_for(*id)).collect()
 }
 
-/// A build-target command from the manifest.
-pub fn build_target_spec(name: &str) -> CommandSpec {
+/// A build-target command from the manifest, shown with its plain display
+/// name while keeping the manifest key for the action.
+pub fn build_target_spec(name: &str, label: &str) -> CommandSpec {
     spec(
-        &format!("Build {}", esc(name)),
+        &format!("Build {}", esc(label)),
         None,
         Some(icon::BUILD),
         None,
@@ -856,8 +857,13 @@ pub fn palette_specs(
         return specs;
     };
     // Build targets.
-    for name in project.manifest.targets.keys() {
-        specs.push(build_target_spec(name));
+    for name in eostudio_core::project::ordered_target_names(&project.manifest.targets) {
+        if let Some(target) = project.manifest.targets.get(&name) {
+            specs.push(build_target_spec(
+                &name,
+                crate::display::target_name(target.format),
+            ));
+        }
     }
     // Add <record type> for every creatable table, plus maps, quests and help pages.
     for table in project.tables.keys() {

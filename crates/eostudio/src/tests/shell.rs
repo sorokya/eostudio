@@ -2189,8 +2189,7 @@ fn ux_shell_welcome_actions_missing_recent_remove_and_placeholder() {
     let config = temp.path.join("config");
     let project_dir = temp.path.join("harbor_project");
     fs::create_dir_all(&config).expect("create config dir");
-    let mut project =
-        Project::from_preset("0.3.x", "Harbor World", "0.3.x").expect("create preset");
+    let mut project = Project::from_preset("0.3.x", "Harbor World").expect("create preset");
     project
         .save(&NativeFs, &project_dir.to_string_lossy())
         .expect("save project");

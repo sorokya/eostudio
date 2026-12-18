@@ -16,8 +16,7 @@ fn key(name: &str) -> Key {
 }
 
 fn write_small_project(dir: &Path, items: &[(&str, &str)]) {
-    let mut project =
-        Project::from_preset("0.3.x", "Watch Test Project", "0.3.x").expect("create preset");
+    let mut project = Project::from_preset("0.3.x", "Watch Test Project").expect("create preset");
     let schema = project.schema("items").expect("items schema").clone();
     for (index, (name, display)) in items.iter().enumerate() {
         let mut record = blank_record(&schema);

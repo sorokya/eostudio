@@ -1180,7 +1180,7 @@ mod tests {
 
     #[test]
     fn search_uses_canonical_client_files_and_ignores_passthrough() {
-        let mut project = Project::from_preset("0.3.x", "Search", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Search").unwrap();
         project.insert_client_file(
             "help/demo.txt".to_owned(),
             b"<normal>Needle in help\n".to_vec(),
@@ -1208,7 +1208,7 @@ mod tests {
 
     #[test]
     fn search_finds_quest_source_lines() {
-        let mut project = Project::from_preset("0.3.x", "Quest Search", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Quest Search").unwrap();
         project.insert_quest(
             Key::new("tutorial").unwrap(),
             crate::project::QuestSource {

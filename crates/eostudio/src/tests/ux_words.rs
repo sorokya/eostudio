@@ -51,12 +51,6 @@ fn open_app_with_target(
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config");
     import_test_project_with_client(&server, &client_dir, &project_dir);
-    let manifest_path = project_dir.join("eostudio.toml");
-    let mut manifest = fs::read_to_string(&manifest_path).expect("read manifest");
-    manifest.push_str(
-        "\n[targets.release]\nformat = \"eoserv\"\ntarget_game_version = \"0.0.28\"\noutput = \"build/eoserv\"\nid_policy = \"stable\"\nserver_schema = \"eoserv\"\n",
-    );
-    fs::write(&manifest_path, manifest).expect("write manifest");
     for args in [
         vec!["init", "-q"],
         vec!["add", "."],
@@ -268,7 +262,7 @@ fn display_labels_use_title_case_plain_names_and_consistent_multiplication() {
 
 #[test]
 fn display_problem_message_resolves_dangling_reference_to_names() {
-    let mut project = Project::from_preset("0.3.x", "Display Test", "0.3.x").expect("preset");
+    let mut project = Project::from_preset("0.3.x", "Display Test").expect("preset");
     let schema = project.schema("npcs").expect("npcs schema").clone();
     let mut npc = eostudio_core::project::blank_record(&schema);
     npc.insert("name".into(), Value::Str("Archeologist".to_owned()));
@@ -307,16 +301,19 @@ fn display_problem_message_resolves_dangling_reference_to_names() {
 fn display_build_target_summary_uses_plain_server_schema_label() {
     let target = Target {
         format: TargetFormat::Eoserv,
-        target_game_version: "0.0.28".to_owned(),
         output: "build/eoserv".to_owned(),
         id_policy: eostudio_core::idlock::IdPolicy::Stable,
         server_schema: Some(ServerSchema::Eoserv),
         engines: vec![SqlEngine::Sqlite],
     };
-    let summary = crate::dialogs::build::target_summary("release", &target);
+    let summary = crate::dialogs::build::target_summary(&target, "0.0.28");
     assert!(
         summary.contains("EOSERV / etheos") && !summary.contains("for eoserv."),
         "build summary names the server schema plainly: {summary}"
+    );
+    assert!(
+        summary.contains("EOSERV Server") && !summary.contains("REOSERV"),
+        "build summary uses the plain target name: {summary}"
     );
 }
 
@@ -702,15 +699,15 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
     // Build dialog summary (and Options recent list) use plain names.
     let target = Target {
         format: TargetFormat::Eoserv,
-        target_game_version: "0.0.28".to_owned(),
         output: "build/eoserv".to_owned(),
         id_policy: eostudio_core::idlock::IdPolicy::Stable,
         server_schema: Some(ServerSchema::Eoserv),
         engines: vec![SqlEngine::Sqlite],
     };
-    let summary = crate::dialogs::build::target_summary("release", &target);
+    let summary = crate::dialogs::build::target_summary(&target, "0.0.28");
     assert!(summary.contains("EOSERV / etheos"), "{summary}");
     assert!(!summary.contains("for eoserv."), "{summary}");
+    assert!(summary.contains("EOSERV Server"), "{summary}");
 
     assert!(
         failures.is_empty(),

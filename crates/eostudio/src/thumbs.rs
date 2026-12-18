@@ -1258,7 +1258,7 @@ mod tests {
 
     #[test]
     fn record_icon_uses_schema_role_for_each_table() {
-        let project = Project::from_preset("0.3.x", "Icons", "0.3.x").expect("project");
+        let project = Project::from_preset("0.3.x", "Icons").expect("project");
 
         let item_schema = project.schema("items").expect("items schema").clone();
         let mut item = default_record(&item_schema);
@@ -1325,7 +1325,7 @@ mod tests {
 
     #[test]
     fn record_icon_finds_a_renamed_graphic_field_by_role() {
-        let mut project = Project::from_preset("0.3.x", "Renamed", "0.3.x").expect("project");
+        let mut project = Project::from_preset("0.3.x", "Renamed").expect("project");
         let schema = project.schemas.get_mut("items").expect("items schema");
         let field = schema
             .fields
@@ -1385,8 +1385,7 @@ mod tests {
         let root = eostudio_testdata::path()?;
         let server = root.join("server");
         let client_dir = root.join("client");
-        let mut project =
-            Project::from_preset("0.3.x", "A2 test", "0.3.x").expect("preset project");
+        let mut project = Project::from_preset("0.3.x", "A2 test").expect("preset project");
 
         let mut vanilla_files = Vec::new();
         for relative in [

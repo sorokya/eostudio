@@ -1288,7 +1288,7 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
     let root = project_dir.to_string_lossy().into_owned();
-    let mut project = Project::from_preset("0.3.x", "Checkbox Test", "0.3.x").expect("preset");
+    let mut project = Project::from_preset("0.3.x", "Checkbox Test").expect("preset");
     let schema = project.schema("npcs").expect("npcs schema").clone();
     let mut record = eostudio_core::project::blank_record(&schema);
     record.insert("name".into(), Value::Str("Boss Test".into()));

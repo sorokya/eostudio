@@ -104,7 +104,7 @@ fn etheos_data_round_trips_byte_identically_through_a_saved_project() {
     }
     let root = temp.path.join("project");
     let root_text = root.to_string_lossy().into_owned();
-    let mut project = Project::from_preset("0.3.x", "roundtrip", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "roundtrip").expect("project");
     let files = etheos_files(&copy);
     let report = eoserv::import(&files, &mut project).expect("import");
     assert!(report.losses.is_empty(), "{}", report.losses.to_text());
@@ -153,7 +153,7 @@ fn make_npc(project: &mut Project, key: &str, id: u32, name: &str) {
 
 #[test]
 fn vanilla_project_export_reports_losses_and_field_mappings() {
-    let mut project = Project::from_preset("0.3.x", "Vanilla", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Vanilla").expect("project");
     make_npc(&mut project, "rat", 1, "Rat");
 
     // A shop with non-zero level limits (EOSERV stores 0) and a trade whose
@@ -260,7 +260,7 @@ fn vanilla_project_export_reports_losses_and_field_mappings() {
 
 #[test]
 fn missing_schema_role_is_a_loss_entry_not_a_panic() {
-    let mut project = Project::from_preset("0.3.x", "Missing", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Missing").expect("project");
     let schema = project.schemas.get_mut("shops").expect("shops");
     for field in &mut schema.fields {
         if field.name == "name" {
@@ -286,7 +286,7 @@ fn missing_schema_role_is_a_loss_entry_not_a_panic() {
     );
 
     // Import also reports a missing role instead of panicking.
-    let mut project = Project::from_preset("0.3.x", "ImportMissing", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "ImportMissing").expect("project");
     let schema = project.schemas.get_mut("shops").expect("shops");
     for field in &mut schema.fields {
         if field.name == "trades" {
@@ -314,7 +314,7 @@ fn missing_schema_role_is_a_loss_entry_not_a_panic() {
 
 #[test]
 fn malformed_ini_lines_report_file_and_line() {
-    let mut project = Project::from_preset("0.3.x", "Bad", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Bad").expect("project");
     let error = eoserv::import(
         &[EoservFile {
             path: "shops.ini".into(),
@@ -369,7 +369,7 @@ fn drop_rate_conversion_cases() {
 
     // Import stores percentages * 640 and reports rounding; export keeps
     // the source bytes through the template.
-    let mut project = Project::from_preset("0.3.x", "Drops", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Drops").expect("project");
     let source = b"# drops\n1 = 10,1,2,12.34, 11,2,2,0.5\n";
     let report = eoserv::import(
         &[EoservFile {
@@ -413,7 +413,7 @@ fn drop_rate_conversion_cases() {
     assert_eq!(file.bytes, source);
 
     // Effective rates apply on export when a project list exceeds 64,000.
-    let mut project = Project::from_preset("0.3.x", "Effective", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Effective").expect("project");
     make_npc(&mut project, "rat", 1, "Rat");
     let schema = project.schema("drops").unwrap().clone();
     let mut record = default_record(&schema);
@@ -464,7 +464,7 @@ fn drop_rate_conversion_cases() {
 
 #[test]
 fn eoserv_pub_single_file_round_trips() {
-    let mut project = Project::from_preset("0.3.x", "Pubs", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Pubs").expect("project");
     let schema = project.schema("items").unwrap().clone();
     let mut records = Vec::new();
     for name in ["Sword", "Shield"] {
@@ -500,7 +500,7 @@ fn eoserv_pub_single_file_round_trips() {
     // The trailing synthetic eof record is appended for a project without
     // source metadata, so check the first bytes/header and record round-trip
     // separately; re-importing is stable.
-    let mut project2 = Project::from_preset("0.3.x", "Pubs2", "0.3.x").expect("project");
+    let mut project2 = Project::from_preset("0.3.x", "Pubs2").expect("project");
     let report2 = eoserv::import(&export.files, &mut project2).expect("reimport");
     assert_eq!(report2.counts["items"], 2);
     let export2 = eoserv::export(&mut project2).expect("re-export");
@@ -514,7 +514,7 @@ fn eoserv_pub_single_file_round_trips() {
     // is reproduced byte for byte.
     project_files.clear();
     let _ = project_files;
-    let mut project3 = Project::from_preset("0.3.x", "Pubs3", "0.3.x").expect("project");
+    let mut project3 = Project::from_preset("0.3.x", "Pubs3").expect("project");
     eoserv::import(
         &[EoservFile {
             path: "pub/dat001.eif".into(),
@@ -563,7 +563,7 @@ fn non_empty_ini_tables_round_trip_and_map_fields() {
     ];
     let root = source.path.join("project");
     let root_text = root.to_string_lossy().into_owned();
-    let mut project = Project::from_preset("0.3.x", "Tables", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Tables").expect("project");
     let report = eoserv::import(&files, &mut project).expect("import");
     // The level.0 tier and speech frequency are reported losses.
     assert!(

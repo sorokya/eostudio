@@ -13,8 +13,7 @@ fn m49_e_npc_combat_flag_drives_editor() {
     fn build_project(dir: &std::path::Path, schema_override: Option<&str>) {
         fs::create_dir_all(dir).expect("create project dir");
         let root = dir.to_string_lossy().into_owned();
-        let mut project =
-            Project::from_preset("0.3.x", "Combat Flag Test", "0.3.x").expect("preset");
+        let mut project = Project::from_preset("0.3.x", "Combat Flag Test").expect("preset");
         let schema = project.schema("npcs").expect("npcs schema").clone();
         for (key, name, npc_type) in [
             ("passive_test", "Passive Test", "Passive"),
@@ -167,8 +166,7 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
     );
     assert_ne!(custom_items, preset_items);
 
-    let mut project =
-        Project::from_preset("0.3.x", "M4.9 F Custom Items", "0.3.x").expect("preset project");
+    let mut project = Project::from_preset("0.3.x", "M4.9 F Custom Items").expect("preset project");
     let client_files: Vec<ClientFile> = read_tree(&client_dir)
         .into_iter()
         .filter(|file| file.path.starts_with("gfx/"))
@@ -550,7 +548,7 @@ fn m49h_default_struct_value(schema: &Schema, list_field: &str) -> Record {
 
 fn m49h_build_fixture_project(dir: &Path) -> (Key, Key, Key) {
     fs::create_dir_all(dir).expect("create project dir");
-    let mut project = Project::from_preset("0.3.x", "M49H Extra Fields", "0.3.x").expect("preset");
+    let mut project = Project::from_preset("0.3.x", "M49H Extra Fields").expect("preset");
     let item_key = m49h_key("item_a");
     let class_key = m49h_key("class_a");
     let spell_key = m49h_key("spell_a");
@@ -1390,7 +1388,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
 #[test]
 fn m49_h_combat_reads_stats_by_schema_role() {
     use eostudio_core::combat::{ClassInfo, ItemStats};
-    let mut project = Project::from_preset("0.3.x", "M49H Stats Role", "0.3.x").expect("preset");
+    let mut project = Project::from_preset("0.3.x", "M49H Stats Role").expect("preset");
     let class_source = include_str!("../../../eostudio-core/presets/0.3.x/classes.toml")
         .replace("name = \"str\"", "name = \"muscle\"")
         .replace("field = \"str\"", "field = \"muscle\"");
@@ -1631,7 +1629,7 @@ fn m49_j_preset_game_ranges_show_narrowed_label_and_problem_warning() {
     let npc_key = Key::new("range_walker").expect("key");
     {
         let root = project_dir.to_string_lossy().into_owned();
-        let mut project = Project::from_preset("0.3.x", "M49 J Ranges", "0.3.x").expect("preset");
+        let mut project = Project::from_preset("0.3.x", "M49 J Ranges").expect("preset");
         {
             let schema = project.schema("npcs").expect("npcs").clone();
             let mut npc = eostudio_core::project::blank_record(&schema);
@@ -1729,7 +1727,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     let item_key = Key::new("drop_item").expect("key");
     {
         let root = project_dir.to_string_lossy().into_owned();
-        let mut project = Project::from_preset("0.3.x", "M49 L Ranges", "0.3.x").expect("preset");
+        let mut project = Project::from_preset("0.3.x", "M49 L Ranges").expect("preset");
         {
             let schema = project.schema("items").expect("items").clone();
             let mut item = eostudio_core::project::blank_record(&schema);

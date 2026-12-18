@@ -65,7 +65,7 @@ fn file_map(files: &[DeepFile]) -> BTreeMap<String, Vec<u8>> {
 }
 
 fn sample_project() -> Project {
-    let mut project = Project::from_preset("0.3.x", "Deep sample", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Deep sample").expect("project");
 
     // Client pub records so Deep's shared single-file pubs are exercised too.
     let potion = make_named(&project, "items", "Potion");
@@ -194,8 +194,7 @@ fn deep_export_import_round_trips_byte_identically_through_a_saved_project() {
     let temp = TempDir::new("roundtrip");
     let root = temp.path.join("project");
     let root_text = root.to_string_lossy().into_owned();
-    let mut second_project =
-        Project::from_preset("0.3.x", "Deep roundtrip", "0.3.x").expect("project2");
+    let mut second_project = Project::from_preset("0.3.x", "Deep roundtrip").expect("project2");
     let report = deep::import(&first.files, &mut second_project).expect("import");
     assert!(report.losses.is_empty(), "{}", report.losses.to_text());
     assert_eq!(report.counts["shops"], 2);
@@ -223,7 +222,7 @@ fn deep_export_import_round_trips_byte_identically_through_a_saved_project() {
 
 #[test]
 fn deep_import_preserves_source_file_order_and_non_ascending_ids() {
-    let schema = Project::from_preset("0.3.x", "Order", "0.3.x")
+    let schema = Project::from_preset("0.3.x", "Order")
         .expect("project")
         .schema("shops")
         .expect("shops")
@@ -248,7 +247,7 @@ fn deep_import_preserves_source_file_order_and_non_ascending_ids() {
         bytes: bytes.clone(),
     }];
 
-    let mut project = Project::from_preset("0.3.x", "Order import", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Order import").expect("project");
     let report = deep::import(&source, &mut project).expect("import");
     assert!(report.losses.is_empty(), "{}", report.losses.to_text());
     let export = deep::export(&mut project).expect("export");
@@ -262,7 +261,7 @@ fn deep_import_preserves_source_file_order_and_non_ascending_ids() {
 
 #[test]
 fn deep_attached_records_round_trip_out_of_order_and_with_orphans() {
-    let fixture = Project::from_preset("0.3.x", "Attached", "0.3.x").expect("project");
+    let fixture = Project::from_preset("0.3.x", "Attached").expect("project");
     let schema = fixture.schema("drops").expect("drops").clone();
     let mut records = Vec::new();
     for npc_id in [2i64, 1, 99] {
@@ -279,7 +278,7 @@ fn deep_attached_records_round_trip_out_of_order_and_with_orphans() {
     };
     let bytes = encode(&schema, "deep", &header, &records).expect("encode deep drops");
 
-    let mut project = Project::from_preset("0.3.x", "Attached import", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Attached import").expect("project");
     let alpha = make_named(&project, "npcs", "Alpha");
     insert(&mut project, "npcs", "alpha", 1, alpha);
     let beta = make_named(&project, "npcs", "Beta");
@@ -314,7 +313,7 @@ fn deep_attached_records_round_trip_out_of_order_and_with_orphans() {
 
 #[test]
 fn deep_import_clamps_wider_deep_fields_with_loss_entries() {
-    let schema = Project::from_preset("0.3.x", "Clamp", "0.3.x")
+    let schema = Project::from_preset("0.3.x", "Clamp")
         .expect("project")
         .schema("shops")
         .expect("shops")
@@ -332,7 +331,7 @@ fn deep_import_clamps_wider_deep_fields_with_loss_entries() {
     };
     let bytes = encode(&schema, "deep", &header, &[raw]).expect("encode deep shops");
 
-    let mut project = Project::from_preset("0.3.x", "Clamp import", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Clamp import").expect("project");
     let report = deep::import(
         &[DeepFile {
             path: "pub/serv_shops.epf".into(),
@@ -355,7 +354,7 @@ fn deep_import_clamps_wider_deep_fields_with_loss_entries() {
 
 #[test]
 fn deep_export_reports_missing_schema_roles_as_losses() {
-    let mut project = Project::from_preset("0.3.x", "Missing roles", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Missing roles").expect("project");
     let schema = project.schemas.get_mut("shops").expect("shops");
     for field in &mut schema.fields {
         if field.name == "name" {
@@ -386,7 +385,7 @@ fn deep_export_reports_missing_schema_roles_as_losses() {
 
 #[test]
 fn malformed_deep_epf_error_carries_file_and_offset() {
-    let schema = Project::from_preset("0.3.x", "Bad", "0.3.x")
+    let schema = Project::from_preset("0.3.x", "Bad")
         .expect("project")
         .schema("shops")
         .expect("shops")
@@ -404,7 +403,7 @@ fn malformed_deep_epf_error_carries_file_and_offset() {
     let mut truncated = bytes.clone();
     truncated.truncate(truncated.len().saturating_sub(2));
 
-    let mut project = Project::from_preset("0.3.x", "Bad import", "0.3.x").expect("project");
+    let mut project = Project::from_preset("0.3.x", "Bad import").expect("project");
     let error = deep::import(
         &[DeepFile {
             path: "pub/serv_shops.epf".into(),

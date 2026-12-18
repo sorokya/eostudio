@@ -164,7 +164,7 @@ fn roundtrip_deep_exported_from_vanilla_data_keeps_source() {
 }
 
 fn deep_shop_bytes() -> Vec<u8> {
-    let project = Project::from_preset("0.3.x", "Fixture", "0.3.x").expect("project");
+    let project = Project::from_preset("0.3.x", "Fixture").expect("project");
     let schema = project.schema("shops").expect("shops schema").clone();
     let mut record = deep::blank_record(&schema);
     record.insert("behavior_id".into(), Value::Int(3));

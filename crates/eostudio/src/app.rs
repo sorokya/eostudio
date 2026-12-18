@@ -102,7 +102,6 @@ pub(crate) enum PendingSwitch {
         folder: PathBuf,
         name: String,
         preset: String,
-        lfs: bool,
         git_init: bool,
     },
 }
@@ -1384,9 +1383,8 @@ impl App {
                 folder,
                 name,
                 preset,
-                lfs,
                 git_init,
-            } => self.create_and_open_new_project(ui, &folder, &name, &preset, lfs, git_init),
+            } => self.create_and_open_new_project(ui, &folder, &name, &preset, git_init),
         }
     }
 
@@ -6069,10 +6067,19 @@ impl App {
         menus::set_new_project_shortcut(ui, self.form, !has_project);
         menus::set_project_commands(ui, self.form, has_project);
         menus::set_git_commands(ui, self.form, has_project, self.git.repo_root.is_some());
-        let targets: Vec<String> = self
+        let targets: Vec<(String, String)> = self
             .open
             .as_ref()
-            .map(|open| open.project.manifest.targets.keys().cloned().collect())
+            .map(|open| {
+                eostudio_core::project::ordered_target_names(&open.project.manifest.targets)
+                    .into_iter()
+                    .filter_map(|name| {
+                        open.project.manifest.targets.get(&name).map(|target| {
+                            (name, crate::display::target_name(target.format).to_owned())
+                        })
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         menus::update_build_menu(ui, self.form, has_project, &targets);
         toolbar::set_enabled(ui, self.toolbar, has_project);

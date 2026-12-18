@@ -28,8 +28,7 @@ fn load_fixture_sized<T>(
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config dir");
     let files = read_tree(&server);
-    let mut project =
-        Project::from_preset("0.0.28", "M8 C Test Project", "0.0.28").expect("create preset");
+    let mut project = Project::from_preset("0.0.28", "M8 C Test Project").expect("create preset");
     vanilla::import(&files, &mut project).expect("import vanilla server test data");
     let clients = read_client_tree(&client_dir);
     client::import(&clients, &mut project).expect("import vanilla client test data");

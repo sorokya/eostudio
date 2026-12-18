@@ -624,8 +624,7 @@ mod tests {
             .into_iter()
             .map(|(path, bytes)| crate::vanilla::VanillaFile { path, bytes })
             .collect();
-        let mut project =
-            Project::from_preset("0.0.28", "EOSERV Quests", "0.0.28").expect("preset");
+        let mut project = Project::from_preset("0.0.28", "EOSERV Quests").expect("preset");
         crate::vanilla::import(&files, &mut project).expect("import vanilla test data");
         let ayla = project
             .quests
@@ -672,7 +671,7 @@ mod tests {
         );
 
         let mut reloaded =
-            Project::from_preset("0.0.28", "EOSERV Quests Roundtrip", "0.0.28").expect("preset");
+            Project::from_preset("0.0.28", "EOSERV Quests Roundtrip").expect("preset");
         import(&first.files, &mut reloaded).expect("import eoserv export");
         let second = export(&mut reloaded).expect("export eoserv again");
         assert_eq!(

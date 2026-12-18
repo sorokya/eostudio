@@ -7,7 +7,9 @@ use std::time::Instant;
 
 use bevel::{MessageButtons, MessageIcon, ModalResult, Ui};
 use eostudio_core::index::RefIndex;
-use eostudio_core::project::{Manifest, NativeFs, Project, Target, create_project_files_with_lfs};
+use eostudio_core::project::{
+    Manifest, NativeFs, Project, Target, create_project_files, ordered_target_names,
+};
 use eostudio_core::schema::presets;
 use eostudio_core::validate;
 use eostudio_formats::build::{self, BuildError, BuildOptions, BuildResult, ValidationSummary};
@@ -23,7 +25,7 @@ use crate::app::{App, OpenProject};
 use crate::dialogs::messages::{
     BuildJobFail, BuildJobOk, ExportFormat, ImportFormat, ImportJobOk, LossContent, WorkMsg,
 };
-use crate::dialogs::new_project::init_git_repository;
+use crate::dialogs::new_project::{git_lfs_available, init_git_repository};
 use crate::loss_doc::{content_from_build, content_from_build_all, open_loss_report};
 use crate::msg::Msg;
 use crate::shell::status;
@@ -320,10 +322,17 @@ fn run_import_job(
             .map(|name| name.to_string_lossy().into_owned())
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "Imported Project".to_owned());
-        let manifest = Manifest::new(name, preset.clone(), preset.clone());
+        let manifest = Manifest::new(name, preset.clone());
         let root = target.to_string_lossy().into_owned();
-        create_project_files_with_lfs(&NativeFs, &root, &manifest, false)
+        create_project_files(&NativeFs, &root, &manifest)
             .map_err(|error| format!("creating project in {}: {error}", target.display()))?;
+        if !git_lfs_available() {
+            let warning =
+                "Warning: Git LFS is not installed; graphics PNGs will be committed as ordinary files."
+                    .to_owned();
+            send_progress(&sender, token, &warning, 28);
+            notes.push(warning);
+        }
         match init_git_repository(&target) {
             Ok(Some(warning)) => {
                 send_progress(&sender, token, &warning, 30);
@@ -493,12 +502,15 @@ fn run_build_job(
     }
     let total = targets.len().max(1) as i32;
     let mut results: Vec<(String, BuildResult)> = Vec::new();
-    for (index, (name, target)) in targets.iter().enumerate() {
+    for (index, (_name, target)) in targets.iter().enumerate() {
         let base = (index as i32 * 70) / total;
         send_progress(
             &sender,
             token,
-            &format!("Building target `{name}` ({}) ...", target.format),
+            &format!(
+                "Building {} ...",
+                crate::display::target_name(target.format)
+            ),
             base + 5,
         );
         let options = BuildOptions {
@@ -513,8 +525,8 @@ fn run_build_job(
                     &sender,
                     token,
                     &format!(
-                        "Built target `{name}` ({}) into {} ({} file(s))",
-                        result.format,
+                        "Built {} into {} ({} file(s))",
+                        crate::display::target_name(result.format),
                         result.output_dir,
                         result.files.len()
                     ),
@@ -540,7 +552,10 @@ fn run_build_job(
                         base + (70 / total),
                     );
                 }
-                results.push((name.clone(), result));
+                results.push((
+                    crate::display::target_name(target.format).to_owned(),
+                    result,
+                ));
             }
             Err(error) => return Err(build_error_failure(error)),
         }
@@ -632,7 +647,7 @@ impl App {
             status::set_message(ui, self.status, "No project open");
             return;
         };
-        let names: Vec<String> = open.project.manifest.targets.keys().cloned().collect();
+        let names = ordered_target_names(&open.project.manifest.targets);
         if names.is_empty() {
             status::set_message(ui, self.status, "Project has no build targets");
             return;
@@ -721,6 +736,17 @@ impl App {
                 .is_some_and(|dialog| dialog.job_token == Some(token));
         match result {
             Ok(job) => {
+                let labels: Vec<String> = names
+                    .iter()
+                    .map(|name| {
+                        job.project
+                            .manifest
+                            .targets
+                            .get(name)
+                            .map(|target| crate::display::target_name(target.format).to_owned())
+                            .unwrap_or_else(|| name.clone())
+                    })
+                    .collect();
                 if self.open.is_some() {
                     let updated = job.project;
                     let _ = self.edit_project(|project, _| {
@@ -737,10 +763,10 @@ impl App {
                     content_from_build_all(&job.results)
                 };
                 open_loss_report(self, ui, content);
-                let label = if names.len() == 1 {
-                    format!("Built target `{}`", names[0])
+                let label = if labels.len() == 1 {
+                    format!("Built target `{}`", labels[0])
                 } else {
-                    format!("Built {} targets", names.len())
+                    format!("Built {} targets", labels.len())
                 };
                 self.log_output(ui, label.clone());
                 status::set_message(ui, self.status, "Build complete");
@@ -756,7 +782,17 @@ impl App {
                 {
                     ui[dialog.status_label].set_caption(format!("Validation: {}", summary));
                 }
-                let text = validation_prompt_text(&names, &summary);
+                let labels: Vec<String> = names
+                    .iter()
+                    .map(|name| {
+                        self.open
+                            .as_ref()
+                            .and_then(|open| open.project.manifest.targets.get(name))
+                            .map(|target| crate::display::target_name(target.format).to_owned())
+                            .unwrap_or_else(|| name.clone())
+                    })
+                    .collect();
+                let text = validation_prompt_text(&labels, &summary);
                 self.log_output(ui, format!("Build blocked: {}", summary));
                 status::set_message(ui, self.status, "Build blocked: validation errors");
                 crate::dialogs::build::show_build_blocked_dialog(ui, self.form, &text);
@@ -896,10 +932,10 @@ impl App {
         if dialog.running {
             return;
         }
-        let Some(open) = self.open.as_ref() else {
+        if self.open.is_none() {
             status::set_message(ui, self.status, "No project open");
             return;
-        };
+        }
         let output = dialog.output.trim();
         if output.is_empty() {
             if let Some(dialog) = self.export_dialog.as_mut() {
@@ -917,7 +953,6 @@ impl App {
         };
         let target = Target {
             format: format.target_format(),
-            target_game_version: open.project.manifest.target_game_version.clone(),
             output: output.to_owned(),
             id_policy,
             server_schema: None,

@@ -1,7 +1,7 @@
 use super::harness::*;
 
 use bevel::{Button, ComboBox, Edit, ModalResult};
-use eostudio_core::project::{Manifest, NativeFs, TargetFormat, create_project_files_with_lfs};
+use eostudio_core::project::{Manifest, NativeFs, TargetFormat, create_project_files};
 
 use crate::dialogs::messages::{LossLink, WorkMsg};
 use crate::documents::DocKey;
@@ -72,10 +72,9 @@ fn new_empty_project(temp: &TempDir, label: &str) -> PathBuf {
 
 fn new_empty_project_preset(temp: &TempDir, label: &str, preset: &str) -> PathBuf {
     let root = temp.path.join(label);
-    let manifest = Manifest::new("Empty Project", preset, preset);
+    let manifest = Manifest::new("Empty Project", preset);
     let root_text = root.to_string_lossy().into_owned();
-    create_project_files_with_lfs(&NativeFs, &root_text, &manifest, false)
-        .expect("create empty project");
+    create_project_files(&NativeFs, &root_text, &manifest).expect("create empty project");
     root
 }
 
@@ -293,13 +292,12 @@ fn m11_b_new_project_dialog_end_to_end() {
         h.app().new_project_dialog.is_some(),
         "New Project dialog opens"
     );
-    let (folder_edit, name_edit, preset_combo, lfs_check, git_check) = {
+    let (folder_edit, name_edit, preset_combo, git_check) = {
         let dialog = h.app().new_project_dialog.as_ref().unwrap();
         (
             dialog.folder_edit,
             dialog.name_edit,
             dialog.preset_combo,
-            dialog.lfs_check,
             dialog.git_check,
         )
     };
@@ -313,8 +311,6 @@ fn m11_b_new_project_dialog_end_to_end() {
     )));
     set_combo(&mut h, preset_combo, 1);
     h.send(Msg::Work(WorkMsg::NewProjectPreset(1)));
-    h.ui()[lfs_check].set_checked(true);
-    h.send(Msg::Work(WorkMsg::NewProjectLfs(true)));
     h.send(Msg::Work(WorkMsg::NewProjectGitInit(true)));
     let _ = h.render();
     let create_enabled = {
@@ -343,6 +339,22 @@ fn m11_b_new_project_dialog_end_to_end() {
     assert!(project_dir.join(".gitignore").is_file());
     assert!(project_dir.join("schema/items.toml").is_file());
     assert!(project_dir.join("formulas.toml").is_file());
+    for target in ["client", "vanilla", "eoserv", "deep"] {
+        assert!(
+            manifest.contains(&format!("[targets.{target}]")),
+            "new project has default target {target}: {manifest}"
+        );
+        assert!(open.project.manifest.targets.contains_key(target));
+    }
+    if !crate::dialogs::new_project::git_lfs_available() {
+        assert!(
+            h.app()
+                .output_lines
+                .iter()
+                .any(|line| line.contains("Git LFS is not installed")),
+            "missing git-lfs logs a plain warning"
+        );
+    }
     if crate::dialogs::new_project::git_available() {
         let output = std::process::Command::new("git")
             .args(["config", "--local", "--get", "merge.eostudio-ids.driver"])
@@ -360,7 +372,7 @@ fn m11_b_new_project_dialog_end_to_end() {
         h.app().settings.default_projects_folder,
         temp.path.to_string_lossy()
     );
-    let _ = (git_check, lfs_check);
+    let _ = git_check;
 }
 
 #[test]
@@ -613,11 +625,8 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
         );
     }
     assert!(
-        open_loss_doc(&h)
-            .content
-            .heading
-            .contains("EOSERV / etheos"),
-        "loss heading uses friendly format name"
+        open_loss_doc(&h).content.heading.contains("EOSERV Server"),
+        "loss heading uses the plain target name"
     );
 
     // Sorting and link activation on the loss tab.
@@ -725,11 +734,9 @@ fn m11_b_export_and_import_deep_dialog_end_to_end() {
     assert!(open_loss_doc(&h).content.heading.contains("Deep"));
 }
 
-fn add_target_via_dialog(
+fn edit_target_via_dialog(
     h: &mut Harness<App>,
-    name: &str,
-    format_index: usize,
-    version_index: usize,
+    key: &str,
     output: &str,
     id_policy_index: usize,
     server_schema_index: usize,
@@ -740,38 +747,23 @@ fn add_target_via_dialog(
         h.app().targets_dialog.is_some(),
         "Manage targets dialog opens"
     );
-    // Always add a new target rather than overwriting the selected one.
-    let new_button = dialog_button(h, "New").expect("New target button");
-    h.click_widget(new_button);
-    let _ = h.render();
-    let (
-        name_edit,
-        format_combo,
-        version_combo,
-        output_edit,
-        id_policy_combo,
-        server_schema_combo,
-        add,
-        ok,
-    ) = {
+    let (row, output_edit, id_policy_combo, server_schema_combo, ok) = {
         let dialog = h.app().targets_dialog.as_ref().unwrap();
+        let row = dialog
+            .names
+            .iter()
+            .position(|name| name == key)
+            .unwrap_or_else(|| panic!("target {key} is listed: {:?}", dialog.names));
         (
-            dialog.name_edit,
-            dialog.format_combo,
-            dialog.version_combo,
+            row,
             dialog.output_edit,
             dialog.id_policy_combo,
             dialog.server_schema_combo,
-            dialog.add_button,
             dialog.ok,
         )
     };
-    set_edit_text(h, name_edit, name);
-    h.send(Msg::Work(WorkMsg::TargetsName(name.to_owned())));
-    set_combo(h, format_combo, format_index);
-    h.send(Msg::Work(WorkMsg::TargetsFormat(format_index)));
-    set_combo(h, version_combo, version_index);
-    h.send(Msg::Work(WorkMsg::TargetsVersion(version_index)));
+    h.send(Msg::Work(WorkMsg::TargetsSelect(row)));
+    let _ = h.render();
     set_edit_text(h, output_edit, output);
     h.send(Msg::Work(WorkMsg::TargetsOutput(output.to_owned())));
     set_combo(h, id_policy_combo, id_policy_index);
@@ -779,20 +771,19 @@ fn add_target_via_dialog(
     set_combo(h, server_schema_combo, server_schema_index);
     h.send(Msg::Work(WorkMsg::TargetsServerSchema(server_schema_index)));
     let _ = h.render();
-    let (add_enabled, validation_caption) = {
-        let validation = h.app().targets_dialog.as_ref().unwrap().validation;
-        let add_enabled = {
-            let add = h.app().targets_dialog.as_ref().unwrap().add_button;
-            h.ui()[add].is_enabled()
-        };
-        (add_enabled, h.ui()[validation].caption().to_owned())
+    let (ok_enabled, validation_caption) = {
+        let dialog = h.app().targets_dialog.as_ref().unwrap();
+        let ok = dialog.ok;
+        let validation = dialog.validation;
+        (
+            h.ui()[ok].is_enabled(),
+            h.ui()[validation].caption().to_owned(),
+        )
     };
     assert!(
-        add_enabled,
-        "target validation enables Add: {validation_caption}"
+        ok_enabled,
+        "target validation enables OK: {validation_caption}"
     );
-    h.click_widget(add);
-    let _ = h.render();
     h.click_widget(ok);
     let _ = h.render();
     assert!(h.app().targets_dialog.is_none(), "targets dialog commits");
@@ -815,47 +806,59 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     wait_for_open(&mut h);
     let _ = h.render();
 
-    // Manage targets: invalid name shows validation, then add a compact Deep
-    // target with eo-verity SQLite/MySQL migrations.
+    // Every new project starts with the four fixed targets; edit the Deep
+    // target to compact ids with eo-verity SQLite/MySQL migrations.
+    assert_eq!(
+        eostudio_core::project::ordered_target_names(
+            &h.app().open.as_ref().unwrap().project.manifest.targets
+        ),
+        vec!["client", "vanilla", "eoserv", "deep"]
+    );
     h.send(Msg::Menu(MenuMsg::ManageTargets));
     let _ = h.render();
     {
-        let (name_edit, validation_handle) = {
-            let dialog = h.app().targets_dialog.as_ref().unwrap();
-            (dialog.name_edit, dialog.validation)
-        };
-        let new = dialog_button(&mut h, "New").expect("New target button");
-        h.click_widget(new);
-        let _ = h.render();
-        set_edit_text(&mut h, name_edit, "Bad Name");
-        h.send(Msg::Work(WorkMsg::TargetsName("Bad Name".to_owned())));
-        let validation = h.ui()[validation_handle].caption().to_owned();
-        assert!(
-            validation.contains("Target name") || validation.contains("invalid character"),
-            "invalid target name reported: {validation}"
-        );
-        let add = h.app().targets_dialog.as_ref().unwrap().add_button;
-        assert!(!h.ui()[add].is_enabled());
-        let cancel = dialog_button(&mut h, "Cancel").expect("Cancel targets dialog");
-        h.click_widget(cancel);
-        let _ = h.render();
-        assert!(h.app().targets_dialog.is_none());
+        let dialog = h.app().targets_dialog.as_ref().unwrap();
+        assert_eq!(dialog.names, vec!["client", "vanilla", "eoserv", "deep"]);
     }
-    let version_index = {
-        let open = h.app().open.as_ref().unwrap();
-        if open.project.manifest.target_game_version == "0.0.28" {
-            1
-        } else {
-            0
-        }
-    };
-    add_target_via_dialog(&mut h, "deep_compact", 2, version_index, "build/deep", 1, 1);
+    assert!(dialog_button(&mut h, "New").is_none(), "New removed");
+    assert!(dialog_button(&mut h, "Add Target").is_none(), "Add removed");
+    assert!(dialog_button(&mut h, "Restore Defaults").is_some());
+    // Removing a default target can be undone with Restore Defaults.
+    let row = h
+        .app()
+        .targets_dialog
+        .as_ref()
+        .unwrap()
+        .names
+        .iter()
+        .position(|name| name == "deep")
+        .unwrap();
+    h.send(Msg::Work(WorkMsg::TargetsSelect(row)));
+    let _ = h.render();
+    let remove = h.app().targets_dialog.as_ref().unwrap().remove_button;
+    h.click_widget(remove);
+    let _ = h.render();
+    assert_eq!(h.app().targets_dialog.as_ref().unwrap().names.len(), 3);
+    let restore = h.app().targets_dialog.as_ref().unwrap().restore_button;
+    assert!(h.ui()[restore].is_enabled(), "restore is offered");
+    h.click_widget(restore);
+    let _ = h.render();
+    assert_eq!(
+        h.app().targets_dialog.as_ref().unwrap().names,
+        vec!["client", "vanilla", "eoserv", "deep"]
+    );
+    let cancel = dialog_button(&mut h, "Cancel").expect("Cancel targets dialog");
+    h.click_widget(cancel);
+    let _ = h.render();
+    assert!(h.app().targets_dialog.is_none());
+    edit_target_via_dialog(&mut h, "deep", "build/deep", 1, 1);
     // Screenshot the targets dialog with the valid target loaded.
     h.send(Msg::Menu(MenuMsg::ManageTargets));
     let _ = h.render();
     let (select_row, list) = {
         let dialog = h.app().targets_dialog.as_ref().unwrap();
-        (0usize, dialog.list)
+        let row = dialog.names.iter().position(|name| name == "deep").unwrap();
+        (row, dialog.list)
     };
     h.ui()[list].select(Some(select_row));
     h.send(Msg::Work(WorkMsg::TargetsSelect(select_row)));
@@ -866,39 +869,60 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     let _ = h.render();
     {
         let manifest = &h.app().open.as_ref().unwrap().project.manifest;
-        assert!(manifest.targets.contains_key("deep_compact"));
-        let target = &manifest.targets["deep_compact"];
+        assert_eq!(
+            eostudio_core::project::ordered_target_names(&manifest.targets),
+            vec!["client", "vanilla", "eoserv", "deep"]
+        );
+        let target = &manifest.targets["deep"];
         assert_eq!(target.format, TargetFormat::Deep);
         assert_eq!(target.id_policy.as_str(), "compact");
         assert!(target.server_schema.is_some());
     }
-    // The Build menu lists the named target.
+    // The Build menu lists the plain target name.
     h.press_key(InputKey::Char('b'), Modifiers::ALT);
     let _ = h.render();
     let menu_items = h.menu_items();
     assert!(
         menu_items
             .iter()
-            .any(|(caption, _)| caption.replace('&', "").contains("Build deep_compact")),
+            .any(|(caption, _)| caption.replace('&', "").contains("Build Deep Server")),
         "Build menu lists target: {menu_items:?}"
+    );
+    assert!(
+        !menu_items
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "").contains("Build deep")),
+        "Build menu uses display names, not manifest keys: {menu_items:?}"
     );
     m47_v1_close_menus(&mut h);
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();
     let manifest_text = fs::read_to_string(project_dir.join("eostudio.toml")).expect("manifest");
-    assert!(manifest_text.contains("[targets.deep_compact]"));
+    assert!(manifest_text.contains("[targets.deep]"));
+    assert!(!manifest_text.contains("target_game_version"));
 
-    // Build dialog end to end: validation blocks, the prompt offers Build anyway.
+    // Build dialog end to end: select Deep Server, validation blocks, the
+    // prompt offers Build anyway.
     h.send(Msg::Menu(MenuMsg::BuildProject));
     let _ = h.render();
     assert!(h.app().build_dialog.is_some(), "Build dialog opens");
     {
         let dialog = h.app().build_dialog.as_ref().unwrap();
-        assert_eq!(dialog.names, vec!["deep_compact".to_owned()]);
+        assert_eq!(dialog.names, vec!["client", "vanilla", "eoserv", "deep"]);
     }
+    let deep_row = h
+        .app()
+        .build_dialog
+        .as_ref()
+        .unwrap()
+        .names
+        .iter()
+        .position(|name| name == "deep")
+        .unwrap();
+    h.send(Msg::Work(WorkMsg::BuildSelect(deep_row)));
+    let _ = h.render();
     let build_ok = h.app().build_dialog.as_ref().unwrap().ok;
     assert!(h.ui()[build_ok].is_enabled());
-    let build_ok = h.app().build_dialog.as_ref().unwrap().ok;
     save_app_screenshot(&mut h, "m11-b-build.png");
     h.click_widget(build_ok);
     let yes = wait_for_visible_button(&mut h, "Build Anyway");
@@ -915,7 +939,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built target `deep_compact`"))
+                .any(|line| line.contains("Built target `Deep Server`"))
             && app
                 .documents
                 .iter()
@@ -941,6 +965,11 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
             "migration scripts listed"
         );
         assert_eq!(loss.content.migrations.len(), 2);
+        assert!(
+            loss.content.heading.contains("Build Deep Server"),
+            "loss heading uses the plain target name: {}",
+            loss.content.heading
+        );
         let migration_link = loss.migration_links[0];
         h.click_widget(migration_link);
         let _ = h.render();
@@ -969,24 +998,19 @@ fn m11_b_build_without_validation_errors() {
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
     let _ = h.render();
-    add_target_via_dialog(&mut h, "local", 0, 0, "build/local", 0, 0);
-    assert!(
-        h.app()
-            .open
-            .as_ref()
-            .unwrap()
-            .project
-            .manifest
-            .targets
-            .contains_key("local")
+    assert_eq!(
+        eostudio_core::project::ordered_target_names(
+            &h.app().open.as_ref().unwrap().project.manifest.targets
+        ),
+        vec!["client", "vanilla", "eoserv", "deep"]
     );
-    h.send(Msg::Menu(MenuMsg::BuildTarget("local".to_owned())));
+    h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
     wait_until(&mut h, "clean build to finish", |app| {
         app.build_state.active_token.is_none()
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built target `local`"))
+                .any(|line| line.contains("Built target `Vanilla Server`"))
             && app
                 .documents
                 .iter()
@@ -1005,23 +1029,195 @@ fn m11_b_build_without_validation_errors() {
         "no override was needed"
     );
     assert!(dialog_button(&mut h, "Build Anyway").is_none());
-    assert!(project_dir.join("build/local").is_dir());
+    assert!(project_dir.join("build/vanilla").is_dir());
     let loss = open_loss_doc(&h);
-    assert!(loss.content.heading.contains("Build local"));
+    assert!(loss.content.heading.contains("Build Vanilla Server"));
 
-    // Build All runs every target in name order through the same background path.
-    add_target_via_dialog(&mut h, "second", 0, 0, "build/second", 0, 0);
+    // Build All runs all four default targets through the same background path.
     h.send(Msg::Menu(MenuMsg::BuildAll));
     wait_until(&mut h, "build all to finish", |app| {
         app.build_state.active_token.is_none()
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built 2 targets"))
+                .any(|line| line.contains("Built 4 targets"))
     });
     let _ = h.render();
-    assert!(project_dir.join("build/second").is_dir());
+    for label in ["Client", "Vanilla Server", "EOSERV Server", "Deep Server"] {
+        assert!(
+            h.app()
+                .output_lines
+                .iter()
+                .any(|line| line.contains(&format!("Built {label} into"))),
+            "Build All built {label}: {:?}",
+            h.app().output_lines
+        );
+    }
     assert!(open_loss_doc(&h).content.heading.contains("Build All"));
+}
+
+#[test]
+fn project_setup_real_import_builds_all_four_default_targets() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping project_setup_real_import_builds_all_four_default_targets: server data missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping project_setup_real_import_builds_all_four_default_targets: client data missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("project-setup-build-all");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let client_source = temp.path.join("client_source");
+    copy_client_sources(&client_dir, &client_source);
+    let target = temp.path.join("imported_project");
+    let _hooks = TestHooks::set(Some(config), None);
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+    import_via_dialog(&mut h, 0, &server, &target, 1, None);
+    {
+        let open = h.app().open.as_ref().expect("imported project open");
+        assert_eq!(open.path, target);
+        assert_eq!(
+            eostudio_core::project::ordered_target_names(&open.project.manifest.targets),
+            vec!["client", "vanilla", "eoserv", "deep"]
+        );
+    }
+    {
+        let manifest = fs::read_to_string(target.join("eostudio.toml")).expect("manifest");
+        for key in ["client", "vanilla", "eoserv", "deep"] {
+            assert!(manifest.contains(&format!("[targets.{key}]")), "{manifest}");
+        }
+        assert!(!manifest.contains("target_game_version"), "{manifest}");
+    }
+    import_into_open_dialog(&mut h, 1, &client_source, 1, false, None);
+    assert_eq!(
+        eostudio_core::project::ordered_target_names(
+            &h.app().open.as_ref().unwrap().project.manifest.targets
+        ),
+        vec!["client", "vanilla", "eoserv", "deep"]
+    );
+
+    h.send(Msg::Menu(MenuMsg::BuildProject));
+    let _ = h.render();
+    let (all, names) = {
+        let dialog = h.app().build_dialog.as_ref().expect("Build dialog opens");
+        (dialog.all, dialog.names.clone())
+    };
+    assert_eq!(names, vec!["client", "vanilla", "eoserv", "deep"]);
+    h.click_widget(all);
+    let _ = h.render();
+    if let Some(yes) = dialog_button(&mut h, "Build Anyway") {
+        h.click_widget(yes);
+    } else {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while dialog_button(&mut h, "Build Anyway").is_none() && Instant::now() < deadline {
+            if h.app().build_state.active_token.is_none()
+                && h.app()
+                    .output_lines
+                    .iter()
+                    .any(|line| line.contains("Built 4 targets"))
+            {
+                break;
+            }
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        if let Some(yes) = dialog_button(&mut h, "Build Anyway") {
+            h.click_widget(yes);
+        }
+    }
+    wait_until(&mut h, "four-target import build to finish", |app| {
+        app.build_state.active_token.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("Built 4 targets"))
+            && app
+                .documents
+                .iter()
+                .any(|document| document.key == DocKey::LossReport)
+    });
+    let _ = h.render();
+    assert!(target.join("build/client/pub/dat001.eif").is_file());
+    assert!(target.join("build/client/data/dat001.edf").is_file());
+    assert!(target.join("build/vanilla/pub/dat001.eif").is_file());
+    assert!(target.join("build/eoserv/shops.ini").is_file());
+    assert!(target.join("build/deep/pub/serv_shops.epf").is_file());
+    let loss = open_loss_doc(&h);
+    assert!(
+        loss.content.heading.contains("Build All"),
+        "{}",
+        loss.content.heading
+    );
+    for label in ["Client", "Vanilla Server", "EOSERV Server", "Deep Server"] {
+        assert!(
+            loss.content.heading.contains(label),
+            "Build All heading lists {label}: {}",
+            loss.content.heading
+        );
+    }
+}
+
+#[test]
+#[ignore = "project setup screenshot review (writes project-setup-*.png; run with --ignored)"]
+fn project_setup_dialog_screenshots() {
+    let temp = TempDir::new("project-setup-shots");
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let config = temp.path.join(format!("config-{label}"));
+        fs::create_dir_all(&config).expect("create config dir");
+        let project_dir = temp.path.join(format!("project-{label}"));
+        let _hooks = TestHooks::set(Some(config), None);
+        let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        let form = h.app().form;
+        h.ui().set_form_size(form, width, height);
+        let _ = h.render();
+        let _ = h.render();
+
+        h.send(Msg::Menu(MenuMsg::NewProject));
+        let _ = h.render();
+        let _ = h.render();
+        if let Some(dialog) = h.app().new_project_dialog.as_ref() {
+            let (folder_edit, name_edit, ok) = (dialog.folder_edit, dialog.name_edit, dialog.ok);
+            let folder_text = project_dir.to_string_lossy().into_owned();
+            set_edit_text(&mut h, folder_edit, &folder_text);
+            h.send(Msg::Work(WorkMsg::NewProjectFolder(folder_text)));
+            set_edit_text(&mut h, name_edit, "Harbor World");
+            h.send(Msg::Work(WorkMsg::NewProjectName(
+                "Harbor World".to_owned(),
+            )));
+            let _ = h.render();
+            save_app_screenshot(&mut h, &format!("project-setup-{label}-new-project.png"));
+            h.click_widget(ok);
+            wait_for_open(&mut h);
+            let _ = h.render();
+        } else {
+            panic!("New Project dialog did not open");
+        }
+
+        h.send(Msg::Menu(MenuMsg::ManageTargets));
+        let _ = h.render();
+        let _ = h.render();
+        assert!(h.app().targets_dialog.is_some(), "Targets dialog opens");
+        save_app_screenshot(&mut h, &format!("project-setup-{label}-targets.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        assert!(h.app().targets_dialog.is_none(), "Esc closes Targets");
+
+        h.send(Msg::Menu(MenuMsg::BuildProject));
+        let _ = h.render();
+        let _ = h.render();
+        assert!(h.app().build_dialog.is_some(), "Build dialog opens");
+        save_app_screenshot(&mut h, &format!("project-setup-{label}-build.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        assert!(h.app().build_dialog.is_none(), "Esc closes Build");
+    }
 }
 
 #[test]
@@ -1369,26 +1565,7 @@ fn ux_dialogs_screenshot_tour() {
         h.press_key(InputKey::Escape, Modifiers::NONE);
         let _ = h.render();
 
-        // Build target, Manage Targets, Build dialog and validation prompt.
-        let version_index = if h
-            .app()
-            .open
-            .as_ref()
-            .is_some_and(|open| open.project.manifest.target_game_version == "0.0.28")
-        {
-            1
-        } else {
-            0
-        };
-        add_target_via_dialog(
-            &mut h,
-            "eoserv_release",
-            1,
-            version_index,
-            "build/eoserv",
-            0,
-            2,
-        );
+        // Manage Targets, Build dialog and validation prompt (four defaults).
         h.send(Msg::Menu(MenuMsg::ManageTargets));
         let _ = h.render();
         shot(&mut h, "targets");
@@ -1772,12 +1949,6 @@ fn ux_import_build_targets_settings_copy_and_states() {
     // Build dialog is compact and explains IDs in plain words.
     drop(h);
     let project_dir = new_empty_project(&temp, "project");
-    let manifest_path = project_dir.join("eostudio.toml");
-    let mut manifest_text = fs::read_to_string(&manifest_path).expect("read manifest");
-    manifest_text.push_str(
-        "\n[targets.release]\nformat = \"eoserv\"\ntarget_game_version = \"0.0.28\"\noutput = \"build/eoserv\"\nid_policy = \"stable\"\n",
-    );
-    fs::write(&manifest_path, manifest_text).expect("write manifest");
     let _hooks = TestHooks::set(Some(temp.path.join("config2")), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
@@ -1789,8 +1960,8 @@ fn ux_import_build_targets_settings_copy_and_states() {
         (dialog.form, dialog.list, dialog.summary, dialog.ok)
     };
     assert!(
-        h.form_rect(form).is_some_and(|rect| rect.height < 260),
-        "Build dialog is compact for one target"
+        h.form_rect(form).is_some_and(|rect| rect.height < 330),
+        "Build dialog is compact for the four default targets"
     );
     let summary_text = h.ui()[summary].caption().to_owned();
     assert!(

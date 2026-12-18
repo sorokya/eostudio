@@ -53,7 +53,8 @@ pub use fs::{DirEntry, Fs, FsError, MemoryFs};
 pub use graphics::{GfxBitmap, GfxFile, GraphicsStore};
 pub use manifest::{
     BinaryFileMeta, MANIFEST_FORMAT_VERSION, Manifest, ManifestError, ServerSchema, SqlEngine,
-    TARGET_GAME_VERSIONS, Target, TargetFormat, content_hash, derive_checksum, hash_bytes,
+    TARGET_GAME_VERSIONS, Target, TargetFormat, content_hash, default_targets, derive_checksum,
+    hash_bytes, ordered_target_names,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_fs::NativeFs;
@@ -211,8 +212,6 @@ pub enum ProjectError {
     Parse { path: String, message: String },
     #[error("unknown schema preset `{preset}`")]
     UnknownPreset { preset: String },
-    #[error("invalid target game version `{value}`")]
-    InvalidTargetGameVersion { value: String },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -322,19 +321,10 @@ impl Project {
     ///
     /// Every schema/manifest/lock file is marked dirty so a first save writes
     /// them; records are added through the mutating helpers below.
-    pub fn from_preset(
-        preset: &str,
-        name: &str,
-        target_game_version: &str,
-    ) -> Result<Self, ProjectError> {
+    pub fn from_preset(preset: &str, name: &str) -> Result<Self, ProjectError> {
         if !presets::preset_names().contains(&preset) {
             return Err(ProjectError::UnknownPreset {
                 preset: preset.to_owned(),
-            });
-        }
-        if !TARGET_GAME_VERSIONS.contains(&target_game_version) {
-            return Err(ProjectError::InvalidTargetGameVersion {
-                value: target_game_version.to_owned(),
             });
         }
         let schemas = presets::load(preset)
@@ -379,7 +369,7 @@ impl Project {
             ..Dirty::default()
         };
         Ok(Self {
-            manifest: Manifest::new(name, preset, target_game_version),
+            manifest: Manifest::new(name, preset),
             schemas,
             tables,
             attached,
@@ -1881,48 +1871,30 @@ pub fn project_gitignore() -> &'static str {
     ".DS_Store\nThumbs.db\n*.swp\n*~\n"
 }
 
-/// The `.gitattributes` written into a new project (D12).
+/// The `.gitattributes` written into a new project (D12): the id-lock merge
+/// driver plus Git LFS for the project's PNG graphics.
 pub fn project_gitattributes() -> String {
-    project_gitattributes_with_lfs(false)
-}
-
-/// The `.gitattributes` for a new project, optionally adding the Git LFS
-/// pattern for project PNG graphics (`eostudio-cli new --lfs`).
-pub fn project_gitattributes_with_lfs(lfs: bool) -> String {
     let mut out = format!("{}\n", idlock::gitattributes_line());
-    if lfs {
-        out.push_str("gfx/**/*.png filter=lfs diff=lfs merge=lfs -text\n");
-    }
+    out.push_str("gfx/**/*.png filter=lfs diff=lfs merge=lfs -text\n");
     out
 }
 
 /// Writes a new project's manifest, schema copy, lock placeholder and git
-/// metadata files into `root` through `fs`.
+/// metadata files into `root` through `fs`. Every new project starts with the
+/// four default build targets (Client, Vanilla Server, EOSERV Server, Deep
+/// Server) unless the supplied manifest already configures them.
 pub fn create_project_files(
     fs: &dyn Fs,
     root: &str,
     manifest: &Manifest,
-) -> Result<(), ProjectError> {
-    create_project_files_with_lfs(fs, root, manifest, false)
-}
-
-/// [`create_project_files`] with the optional `--lfs` `.gitattributes` entry.
-pub fn create_project_files_with_lfs(
-    fs: &dyn Fs,
-    root: &str,
-    manifest: &Manifest,
-    lfs: bool,
 ) -> Result<(), ProjectError> {
     if !presets::preset_names().contains(&manifest.preset.as_str()) {
         return Err(ProjectError::UnknownPreset {
             preset: manifest.preset.clone(),
         });
     }
-    if !TARGET_GAME_VERSIONS.contains(&manifest.target_game_version.as_str()) {
-        return Err(ProjectError::InvalidTargetGameVersion {
-            value: manifest.target_game_version.clone(),
-        });
-    }
+    let mut manifest = manifest.clone();
+    manifest.ensure_default_targets();
     if !root.is_empty() {
         fs.create_dir_all(root)?;
     }
@@ -1950,7 +1922,7 @@ pub fn create_project_files_with_lfs(
     write_if_changed(
         fs,
         &join(root, GITATTRIBUTES_FILE),
-        project_gitattributes_with_lfs(lfs).as_bytes(),
+        project_gitattributes().as_bytes(),
     )?;
     let formulas_path = join(root, FORMULAS_FILE);
     if !fs.exists(&formulas_path)? {

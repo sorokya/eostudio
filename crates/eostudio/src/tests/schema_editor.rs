@@ -5,8 +5,7 @@ use eostudio_core::project::blank_record;
 fn build_schema_project(dir: &std::path::Path) -> (Key, Key) {
     fs::create_dir_all(dir).expect("create project dir");
     let root = dir.to_string_lossy().into_owned();
-    let mut project =
-        Project::from_preset("0.3.x", "M5 C2 Schema Editor", "0.3.x").expect("preset");
+    let mut project = Project::from_preset("0.3.x", "M5 C2 Schema Editor").expect("preset");
     let schema = project.schema("items").expect("items schema").clone();
     let mut teleport = blank_record(&schema);
     teleport.insert("name".into(), Value::Str("Teleport Scroll".into()));
@@ -1404,8 +1403,7 @@ fn m5_f_layout_binding_reserved_defaults_and_other_schema_parts() {
 fn build_legacy_attrs_project(dir: &std::path::Path) {
     fs::create_dir_all(dir).expect("create project dir");
     let root = dir.to_string_lossy().into_owned();
-    let mut project =
-        Project::from_preset("0.3.x", "Schema Update Dialog", "0.3.x").expect("preset");
+    let mut project = Project::from_preset("0.3.x", "Schema Update Dialog").expect("preset");
     let mut items = project.schema("items").expect("items schema").clone();
     items
         .enums

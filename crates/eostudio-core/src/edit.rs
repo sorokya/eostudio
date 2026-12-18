@@ -4475,7 +4475,7 @@ mod tests {
     }
 
     fn setup() -> (Project, RefIndex, RecordRef, RecordRef) {
-        let mut project = Project::from_preset("0.3.x", "Edit", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Edit").unwrap();
         let items_schema = project.schema("items").unwrap().clone();
         let npcs_schema = project.schema("npcs").unwrap().clone();
         let drops_schema = project.schema("drops").unwrap().clone();
@@ -4755,7 +4755,7 @@ mod tests {
 
     #[test]
     fn list_size_validation_on_min_max_items() {
-        let mut project = Project::from_preset("0.3.x", "List", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "List").unwrap();
         let schema = project.schema("skill_masters").unwrap().clone();
         assert!(schema.id_field().is_some());
         let target = RecordRef::new("skill_masters", key("trainer"));
@@ -5040,7 +5040,7 @@ mod tests {
     }
 
     fn crud_project() -> Project {
-        let mut project = Project::from_preset("0.3.x", "CRUD", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "CRUD").unwrap();
         let items_schema = project.schema("items").unwrap().clone();
         let shops_schema = project.schema("shops").unwrap().clone();
         let npcs_schema = project.schema("npcs").unwrap().clone();
@@ -5643,7 +5643,7 @@ mod tests {
 
     #[test]
     fn set_client_file_creates_edits_deletes_and_coalesces_with_undo_redo() {
-        let mut project = Project::from_preset("0.3.x", "Client", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Client").unwrap();
         let mut refs = RefIndex::build(&project);
         let mut stack = UndoStack::new();
         let saved = stack.save_point();
@@ -5727,7 +5727,7 @@ mod tests {
 
     #[test]
     fn rename_item_key_rewrites_quest_references_and_revert_restores_them() {
-        let mut project = Project::from_preset("0.3.x", "Rename Quest Ref", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Rename Quest Ref").unwrap();
         let items_schema = project.schema("items").unwrap().clone();
         let sword = key("sword");
         let blade = key("blade");

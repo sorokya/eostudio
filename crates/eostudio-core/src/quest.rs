@@ -565,7 +565,7 @@ mod tests {
     }
 
     fn quest_project() -> Project {
-        let mut project = Project::from_preset("0.3.x", "Quests", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Quests").unwrap();
         project
             .lock
             .insert_if_missing("items", key("sword"), 42)

@@ -12,7 +12,7 @@ fn key(name: &str) -> Key {
 #[test]
 fn fresh_project_round_trips_through_memory_fs_and_second_save_writes_nothing() {
     let fs = MemoryFs::new();
-    let mut project = Project::from_preset("0.3.x", "Test Project", "0.3.x").unwrap();
+    let mut project = Project::from_preset("0.3.x", "Test Project").unwrap();
     let items_schema = project.schema("items").unwrap().clone();
     let mut item = blank_record(&items_schema);
     item.insert("name".into(), Value::Str("Wooden Sword".into()));
@@ -48,7 +48,7 @@ fn fresh_project_round_trips_through_memory_fs_and_second_save_writes_nothing() 
 #[test]
 fn formulas_toml_is_created_with_defaults_canonical_and_set_formula_undoes() {
     let fs = MemoryFs::new();
-    let mut project = Project::from_preset("0.3.x", "Formula Project", "0.3.x").unwrap();
+    let mut project = Project::from_preset("0.3.x", "Formula Project").unwrap();
     project.save(&fs, "proj").unwrap();
     let path = "proj/formulas.toml";
     assert!(fs.exists(path).unwrap());
@@ -104,7 +104,7 @@ fn formulas_toml_is_created_with_defaults_canonical_and_set_formula_undoes() {
 #[test]
 fn save_writes_only_the_dirty_record_and_deletes_removed_files() {
     let fs = MemoryFs::new();
-    let mut project = Project::from_preset("0.3.x", "Dirty", "0.3.x").unwrap();
+    let mut project = Project::from_preset("0.3.x", "Dirty").unwrap();
     let items_schema = project.schema("items").unwrap().clone();
     for (name, key_name) in [("Sword", "sword"), ("Shield", "shield")] {
         let mut item = blank_record(&items_schema);
@@ -141,7 +141,7 @@ fn save_writes_only_the_dirty_record_and_deletes_removed_files() {
 #[test]
 fn new_project_files_include_schema_manifest_and_git_metadata() {
     let fs = MemoryFs::new();
-    let manifest = Manifest::new("Fresh", "0.0.28", "0.0.28");
+    let manifest = Manifest::new("Fresh", "0.0.28");
     create_project_files(&fs, "fresh", &manifest).unwrap();
     assert_eq!(
         fs.read("fresh/eostudio.toml").unwrap(),
@@ -149,7 +149,12 @@ fn new_project_files_include_schema_manifest_and_git_metadata() {
     );
     assert_eq!(
         fs.read("fresh/.gitattributes").unwrap(),
-        format!("{}\n", idlock::gitattributes_line()).as_bytes()
+        project_gitattributes().as_bytes()
+    );
+    assert!(
+        String::from_utf8(fs.read("fresh/.gitattributes").unwrap())
+            .unwrap()
+            .contains("gfx/**/*.png filter=lfs diff=lfs merge=lfs -text")
     );
     assert_eq!(
         fs.read("fresh/.gitignore").unwrap(),
@@ -169,11 +174,26 @@ fn new_project_files_include_schema_manifest_and_git_metadata() {
     let loaded = Project::load(&fs, "fresh").unwrap();
     assert_eq!(loaded.manifest, manifest);
     assert_eq!(loaded.tables["items"].len(), 0);
+    assert_eq!(
+        ordered_target_names(&loaded.manifest.targets),
+        vec!["client", "vanilla", "eoserv", "deep"]
+    );
+    assert_eq!(loaded.manifest.target_game_version(), "0.0.28");
+
+    // A manifest passed with no targets still gets the four defaults on creation.
+    let mut bare = Manifest::new("Bare", "0.3.x");
+    bare.targets.clear();
+    create_project_files(&fs, "bare", &bare).unwrap();
+    let loaded = Project::load(&fs, "bare").unwrap();
+    assert_eq!(
+        ordered_target_names(&loaded.manifest.targets),
+        vec!["client", "vanilla", "eoserv", "deep"]
+    );
 }
 
 #[test]
 fn manifest_round_trips_with_binary_header_metadata() {
-    let mut project = Project::from_preset("0.0.28", "Headers", "0.0.28").unwrap();
+    let mut project = Project::from_preset("0.0.28", "Headers").unwrap();
     project.manifest.files.insert(
         "pub/dat001.eif".into(),
         BinaryFileMeta {
@@ -195,7 +215,7 @@ fn graphics_load_lazily_without_reading_pngs_and_save_only_changes() {
     use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image};
 
     let fs = MemoryFs::new();
-    let mut project = Project::from_preset("0.3.x", "Graphics", "0.3.x").unwrap();
+    let mut project = Project::from_preset("0.3.x", "Graphics").unwrap();
     let image = Rgba8Image::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255]).unwrap();
     let format = BitmapFormat::default_new();
     project
@@ -265,7 +285,7 @@ fn gfx_meta_lists_only_real_format_overrides() {
     use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image};
 
     let fs = MemoryFs::new();
-    let mut project = Project::from_preset("0.3.x", "Gfx Meta", "0.3.x").unwrap();
+    let mut project = Project::from_preset("0.3.x", "Gfx Meta").unwrap();
     let format = BitmapFormat::default_new();
 
     // Same format, different dimensions: one default, no overrides.
@@ -314,7 +334,7 @@ fn gfx_meta_lists_only_real_format_overrides() {
 #[test]
 fn quest_catalogue_override_is_loaded_and_merged_without_becoming_a_record_schema() {
     let fs = MemoryFs::new();
-    let mut project = Project::from_preset("0.3.x", "Quest Catalogue", "0.3.x").unwrap();
+    let mut project = Project::from_preset("0.3.x", "Quest Catalogue").unwrap();
     project.save(&fs, "proj").unwrap();
     let override_toml = r#"
 [[actions]]

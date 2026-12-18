@@ -505,7 +505,7 @@ fn project_paths_map_to_kind_table_and_key() {
 }
 
 fn base_project() -> Project {
-    Project::from_preset("0.3.x", "Git Diff Test", "0.3.x").expect("preset project")
+    Project::from_preset("0.3.x", "Git Diff Test").expect("preset project")
 }
 
 fn add_item(project: &mut Project, key: &str, name: &str, graphic: i64) {

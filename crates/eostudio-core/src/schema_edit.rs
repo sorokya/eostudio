@@ -4667,7 +4667,7 @@ mod tests {
     }
 
     fn item_project() -> Project {
-        let mut project = Project::from_preset("0.3.x", "Schema Edit", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Schema Edit").unwrap();
         let schema = project.schema("items").unwrap().clone();
         for (key_name, name, ty, spec2, special) in [
             ("sword", "Sword", "Teleport", 10, "Normal"),
@@ -5221,7 +5221,7 @@ mod tests {
     }
     #[test]
     fn nested_field_rename_and_remove_round_trip() {
-        let mut project = Project::from_preset("0.3.x", "Nested", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Nested").unwrap();
         let schema = project.schema("shops").unwrap().clone();
         let mut shop = blank_record(&schema);
         shop.insert("name".to_owned(), Value::Str("Store".to_owned()));
@@ -5436,7 +5436,7 @@ mod tests {
         assert_round_trip(&mut project, &remove);
 
         // List default and struct default edits.
-        let mut shops = Project::from_preset("0.3.x", "Defaults", "0.3.x").unwrap();
+        let mut shops = Project::from_preset("0.3.x", "Defaults").unwrap();
         let mut refs = RefIndex::build(&shops);
         let mut row = IndexMap::new();
         row.insert("item_id".to_owned(), DefaultValue::Int(0));

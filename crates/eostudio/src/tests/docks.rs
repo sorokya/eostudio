@@ -362,7 +362,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
 
     // A different project with no saved layout inherits the default layout.
     let other_dir = temp.path.join("other_project");
-    let mut other = Project::from_preset("0.3.x", "Other Project", "0.3.x").expect("preset");
+    let mut other = Project::from_preset("0.3.x", "Other Project").expect("preset");
     other
         .save(&NativeFs, &other_dir.to_string_lossy())
         .expect("save other project");
