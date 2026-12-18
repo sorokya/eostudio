@@ -3,7 +3,7 @@ use super::harness::*;
 use crate::dialogs::messages::WorkMsg;
 use crate::map_edit::{MapEditMsg, layers::LayerId, tools::Tool};
 use crate::msg::{QuestMsg, SchemaMsg};
-use bevel::{ComboBox, Edit, ModalResult};
+use bevel::{Edit, ModalResult};
 use eostudio_core::index::{RefSite, Source};
 
 // ---------------------------------------------------------------------------
