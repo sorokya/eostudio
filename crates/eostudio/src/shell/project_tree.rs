@@ -50,6 +50,9 @@ struct Row {
     lower_key: String,
     id_text: Option<String>,
     thumb: Option<ThumbKey>,
+    /// Nested documents shown beneath this row (for example the generated
+    /// Credits Check under Credits).
+    children: Vec<Row>,
 }
 
 impl Row {
@@ -57,6 +60,7 @@ impl Row {
         self.lower_name.contains(query)
             || self.lower_key.contains(query)
             || self.id_text.as_deref().is_some_and(|id| id.contains(query))
+            || self.children.iter().any(|child| child.matches(query))
     }
 }
 
@@ -739,6 +743,38 @@ impl ProjectTreeState {
         TreeNode::new(&row.caption)
             .key(&row.node_key)
             .image(self.row_icon(section, row))
+            .has_children(!row.children.is_empty())
+    }
+
+    /// Attaches nested rows (such as a generated table under its source) and
+    /// expands their parent when a filter is showing matching children.
+    fn attach_row_children(
+        &self,
+        tree: &mut TreeView<Msg>,
+        section: &Section,
+        parent: NodeId,
+        row: &Row,
+        expand: bool,
+        registrations: &mut Vec<(NodeId, NodeTooltipSource)>,
+    ) {
+        if row.children.is_empty() {
+            return;
+        }
+        let children: Vec<TreeNode> = row
+            .children
+            .iter()
+            .map(|child| self.row_node(section, child))
+            .collect();
+        let ids = tree.set_children(parent, children);
+        for (id, child) in ids.iter().zip(row.children.iter()) {
+            if let Some(source) = node_tooltip_source(&child.node_key) {
+                registrations.push((*id, source));
+            }
+            self.attach_row_children(tree, section, *id, child, expand, registrations);
+        }
+        if expand {
+            tree.expand(parent);
+        }
     }
 
     /// Rebuilds the TreeView roots/children from the model and current filter.
@@ -835,6 +871,14 @@ impl ProjectTreeState {
                         if let Some(source) = node_tooltip_source(&row.node_key) {
                             registrations.push((*id, source));
                         }
+                        self.attach_row_children(
+                            tree,
+                            section,
+                            *id,
+                            row,
+                            filtering,
+                            &mut registrations,
+                        );
                     }
                     tree.expand(root);
                 }
@@ -918,26 +962,35 @@ impl ProjectTreeState {
                     .collect()
             };
             self.prepare_thumbnails(ui, *tree_handle, needed);
-            let (children, sources) = {
+            let children = {
                 let section = &self.model.sections[section_index];
-                let mut children = Vec::with_capacity(rows.len());
-                let mut sources = Vec::with_capacity(rows.len());
-                for &row_index in &rows {
-                    let row = &section.rows[row_index];
-                    children.push(self.row_node(section, row));
-                    sources.push(node_tooltip_source(&row.node_key));
-                }
-                (children, sources)
+                rows.iter()
+                    .map(|&row_index| self.row_node(section, &section.rows[row_index]))
+                    .collect::<Vec<_>>()
             };
             let ids = ui[*tree_handle].set_children(root, children);
+            let mut registrations: Vec<(NodeId, NodeTooltipSource)> = Vec::new();
+            for (id, &row_index) in ids.iter().zip(rows.iter()) {
+                let section = &self.model.sections[section_index];
+                let row = &section.rows[row_index];
+                if let Some(source) = node_tooltip_source(&row.node_key) {
+                    registrations.push((*id, source));
+                }
+                self.attach_row_children(
+                    &mut ui[*tree_handle],
+                    section,
+                    *id,
+                    row,
+                    filtering,
+                    &mut registrations,
+                );
+            }
             let mut context = self
                 .tooltip_context
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            for (id, source) in ids.iter().zip(sources) {
-                if let Some(source) = source {
-                    context.nodes.insert(*id, source);
-                }
+            for (id, source) in registrations {
+                context.nodes.insert(id, source);
             }
         }
         ui[*tree_handle].expand(root);
@@ -1149,6 +1202,7 @@ fn row_from(
         lower_key: search_key.to_lowercase(),
         id_text: id.map(|value| format!("#{value}")),
         thumb,
+        children: Vec::new(),
     }
 }
 
@@ -1271,6 +1325,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             lower_key: file.to_lowercase(),
             id_text: None,
             thumb: None,
+            children: Vec::new(),
         };
         gfx_rows.push((file.clone(), row));
     }
@@ -1280,15 +1335,17 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
     let mut help_rows: Vec<(String, Row)> = Vec::new();
     // Client string documents come from the project's schema: one row per
     // multilingual group (e.g. Dialog Texts, UI Texts) and one per standalone
-    // or generated table. Per-language files inside a group are columns of the
-    // group document, not separate tree rows.
+    // table. Generated tables (Credits Check) appear as children of the table
+    // they are built from instead of cluttering the main list.
     if !project.string_schema.tables.is_empty() || !project.string_schema.groups.is_empty() {
+        let mut derived_rows: Vec<(String, Row)> = Vec::new();
+        let mut parent_rows: HashMap<String, usize> = HashMap::new();
         for table in &project.string_schema.tables {
             if project.string_schema.group_for_file(&table.file).is_some() {
                 continue;
             }
             let relative = format!("strings/{}.toml", table.file);
-            let caption = table.title.clone();
+            let caption = crate::display::client_file_title_in(Some(project), &relative);
             let row = Row {
                 node_key: format!("string:{relative}"),
                 caption: caption.clone(),
@@ -1296,7 +1353,15 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 lower_key: relative.to_lowercase(),
                 id_text: None,
                 thumb: None,
+                children: Vec::new(),
             };
+            if table.is_derived()
+                && let Some(source) = project.string_schema.derived_source(&table.file)
+            {
+                derived_rows.push((source.to_owned(), row));
+                continue;
+            }
+            parent_rows.insert(table.file.clone(), string_rows.len());
             string_rows.push((format!("{}:{}", table.file, relative), row));
         }
         for group in &project.string_schema.groups {
@@ -1304,7 +1369,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 continue;
             };
             let relative = format!("strings/{}.toml", first.file);
-            let caption = group.title.clone();
+            let caption = crate::display::client_file_title_in(Some(project), &relative);
             let languages = group
                 .columns
                 .iter()
@@ -1318,11 +1383,23 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 lower_key: format!("{} {relative}", group.id).to_lowercase(),
                 id_text: None,
                 thumb: None,
+                children: Vec::new(),
             };
+            let index = string_rows.len();
+            for column in &group.columns {
+                parent_rows.insert(column.file.clone(), index);
+            }
             string_rows.push((format!("group:{}", group.id), row));
         }
+        for (source, row) in derived_rows {
+            if let Some(&index) = parent_rows.get(&source) {
+                string_rows[index].1.children.push(row);
+            } else {
+                string_rows.push((row.node_key.clone(), row));
+            }
+        }
     } else {
-        // Schema-less fallback: show stored string files by their humanised stem.
+        // Schema-less fallback: show stored string files by plain titles.
         for relative in project.client_files.keys() {
             if let Some(rest) = relative.strip_prefix("strings/")
                 && let Some(stem) = rest.strip_suffix(".toml")
@@ -1335,6 +1412,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                     lower_key: relative.to_lowercase(),
                     id_text: None,
                     thumb: None,
+                    children: Vec::new(),
                 };
                 string_rows.push((relative.clone(), row));
             }
@@ -1363,6 +1441,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 caption,
                 id_text: None,
                 thumb: None,
+                children: Vec::new(),
             };
             (table.clone(), row)
         })
@@ -1422,6 +1501,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             lower_key: "formulas".to_owned(),
             id_text: None,
             thumb: None,
+            children: Vec::new(),
         }],
     }
 }
@@ -1606,21 +1686,24 @@ impl App {
                 let Some(key) = self.tree.key_of(ui, self.project_tree, node) else {
                     return;
                 };
-                let Some(section) = key.strip_prefix("table:") else {
-                    return;
-                };
-                self.tree.expanded.insert(section.to_owned());
-                self.tree
-                    .expand_section(ui, &mut self.project_tree, section);
+                if let Some(section) = key.strip_prefix("table:") {
+                    self.tree.expanded.insert(section.to_owned());
+                    self.tree
+                        .expand_section(ui, &mut self.project_tree, section);
+                } else if let Some(node) = ui[self.project_tree].find(&key) {
+                    ui[self.project_tree].expand(node);
+                }
             }
             TreeMsg::Collapse(node) => {
                 let Some(key) = self.tree.key_of(ui, self.project_tree, node) else {
                     return;
                 };
-                if self.tree.filter.is_empty()
-                    && let Some(section) = key.strip_prefix("table:")
-                {
-                    self.tree.expanded.remove(section);
+                if let Some(section) = key.strip_prefix("table:") {
+                    if self.tree.filter.is_empty() {
+                        self.tree.expanded.remove(section);
+                    }
+                } else if let Some(node) = ui[self.project_tree].find(&key) {
+                    ui[self.project_tree].collapse(node);
                 }
             }
             TreeMsg::Preview(node) => {

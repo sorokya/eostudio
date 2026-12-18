@@ -444,8 +444,13 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
         };
         let detail = h.ui()[info].caption().to_owned();
         assert_eq!(h.ui()[panel].title(), "Credits");
-        assert_eq!(detail, "String table \u{00b7} Plain text \u{00b7} 28 lines");
+        assert_eq!(detail, "Text lines \u{00b7} 28 lines");
         assert!(!detail.contains("dat001") && !detail.contains("toml"));
+        assert!(
+            !detail.to_lowercase().contains("scrambl")
+                && !detail.to_lowercase().contains("variant"),
+            "plain header detail: {detail}"
+        );
     }
     failures.extend(visible_captions_problems(&mut h, "client strings"));
     m47_v1_close_all_docs(&mut h);

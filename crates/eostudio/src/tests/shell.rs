@@ -2545,12 +2545,14 @@ fn ux_shell_header_strips_use_plain_language() {
         .map(|doc| doc.info)
         .expect("strings document");
     let detail = h.ui()[info].caption().to_owned();
-    assert!(
-        detail.contains("Plain text"),
-        "plain encoding detail: {detail}"
+    assert_eq!(
+        detail, "Text lines \u{00b7} 28 lines",
+        "plain text-line detail without encoding jargon: {detail}"
     );
     assert!(
-        !detail.contains("encoding") && !detail.contains("trailing newline"),
+        !detail.contains("encoding")
+            && !detail.contains("trailing newline")
+            && !detail.to_lowercase().contains("plain text"),
         "internal jargon is gone: {detail}"
     );
     save_app_screenshot(&mut h, "ux-shell-strings-1024.png");

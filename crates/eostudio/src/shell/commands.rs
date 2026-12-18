@@ -902,7 +902,10 @@ pub fn palette_specs(
     for file in project.client_files.keys() {
         if let Some(relative) = crate::documents::client_document_key(file) {
             specs.push(plain_command(
-                format!("Open {}", crate::display::client_file_title(&relative)),
+                format!(
+                    "Open {}",
+                    crate::display::client_file_title_in(Some(project), &relative)
+                ),
                 MenuMsg::OpenDocument(DocKey::Text(relative)),
             ));
         }

@@ -10,7 +10,7 @@
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Project, ServerSchema};
 use eostudio_core::record::Value;
-use eostudio_core::schema::{EntityLayerDef, Field, FieldType, Schema};
+use eostudio_core::schema::{EntityLayerDef, Field, FieldType, Schema, StringEncoding};
 use eostudio_core::search::{SearchLocation, SearchMatch};
 use eostudio_core::validate::{
     BEHAVIOR_TARGET_MISSING, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF, ENTITY_REQUIRES,
@@ -115,13 +115,27 @@ pub fn humanize_slug(text: &str) -> String {
     }
 }
 
+/// Plain fallback title for an EDF file stem when the project has no
+/// `schema/strings.toml`: never exposes the raw `dat001` file name.
+fn plain_string_table_title(stem: &str) -> String {
+    if let Some(digits) = stem.strip_prefix("dat")
+        && !digits.is_empty()
+        && digits.chars().all(|ch| ch.is_ascii_digit())
+    {
+        let number = digits.trim_start_matches('0');
+        let number = if number.is_empty() { "0" } else { number };
+        return format!("Client text {number}");
+    }
+    humanize_slug(stem)
+}
+
 /// Display name of an EDF string table from its file stem and the project's
-/// `schema/strings.toml`. Falls back to a humanised stem without a schema.
+/// `schema/strings.toml`. Falls back to a plain title without a schema.
 pub fn edf_title_in(project: Option<&Project>, stem: &str) -> String {
     project
         .and_then(|project| project.string_schema.table(stem))
         .map(|table| table.title.clone())
-        .unwrap_or_else(|| humanize_slug(stem))
+        .unwrap_or_else(|| plain_string_table_title(stem))
 }
 
 /// Display name of an EDF string table from its file stem (legacy helper;
@@ -1072,14 +1086,46 @@ pub fn server_schema_label(schema: ServerSchema) -> &'static str {
     }
 }
 
-/// Compact detail line for the strings table header.
-pub fn strings_detail(encoding: &str, filtered: &str) -> String {
-    format!("String table \u{00b7} {encoding} \u{00b7} {filtered}")
+/// Human-readable description of an EDF encoding for tooltips only.
+pub fn edf_encoding_name(encoding: StringEncoding) -> String {
+    match encoding {
+        StringEncoding::Plain => "Plain text".to_owned(),
+        StringEncoding::LineScramble(divisor) => format!("Line-scrambled text (variant {divisor})"),
+        StringEncoding::WholeFileScramble(divisor) => {
+            format!("File-scrambled text (variant {divisor})")
+        }
+    }
+}
+
+/// Header tooltip detail for one standalone EDF table: the game file name
+/// and how its bytes are encoded. Visible headers stay free of this jargon.
+pub fn strings_file_hint(stem: &str, encoding: StringEncoding) -> String {
+    format!("data/{stem}.edf \u{00b7} {}", edf_encoding_name(encoding))
+}
+
+/// Header tooltip detail for a grouped multilingual document: every
+/// language's game file name and encoding, one per line.
+pub fn strings_group_hint(columns: &[(String, String, StringEncoding)]) -> String {
+    columns
+        .iter()
+        .map(|(language, stem, encoding)| {
+            format!(
+                "{language}: data/{stem}.edf \u{00b7} {}",
+                edf_encoding_name(*encoding)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Compact detail line for a text-line table header.
+pub fn strings_detail(filtered: &str) -> String {
+    format!("Text lines \u{00b7} {filtered}")
 }
 
 /// Compact detail line for a word-list string table header.
-pub fn strings_list_detail(encoding: &str, filtered: &str) -> String {
-    format!("Word list \u{00b7} {encoding} \u{00b7} {filtered}")
+pub fn strings_list_detail(filtered: &str) -> String {
+    format!("Word list \u{00b7} {filtered}")
 }
 
 /// Plain read-only explanation for a generated string table header.
@@ -1087,14 +1133,53 @@ pub fn strings_derived_detail(source_title: &str) -> String {
     format!("Generated from {source_title} \u{00b7} Read-only")
 }
 
+/// Plain explanation shown on the generated Credits Check page.
+pub fn strings_derived_explanation(source_title: &str) -> String {
+    format!(
+        "Generated automatically from {source_title} when you export. The game uses it to check the credits haven't been changed."
+    )
+}
+
+/// Caption of the read-only current value box on a generated page.
+pub fn strings_derived_value_label() -> &'static str {
+    "Current value"
+}
+
+/// Link on a generated page that opens the table it was generated from.
+pub fn strings_derived_link(source_title: &str) -> String {
+    format!("Open {source_title}")
+}
+
+/// Sentence-case a schema document title for use inside a detail line, while
+/// preserving short all-uppercase acronyms (`UI Texts` -> `UI texts`).
+fn sentence_case_document_title(title: &str) -> String {
+    title
+        .split(' ')
+        .enumerate()
+        .map(|(index, word)| {
+            let letters: Vec<char> = word.chars().filter(|ch| ch.is_alphabetic()).collect();
+            let acronym = letters.len() > 1 && letters.iter().all(|ch| ch.is_uppercase());
+            if index == 0 || acronym {
+                word.to_owned()
+            } else {
+                word.to_lowercase()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Compact detail line for a multilingual grouped string table header.
-pub fn strings_group_detail(languages: usize, filtered: &str) -> String {
+pub fn strings_group_detail(title: &str, languages: usize, filtered: &str) -> String {
     let language_word = if languages == 1 {
         "language"
     } else {
         "languages"
     };
-    format!("Multilingual text \u{00b7} {languages} {language_word} \u{00b7} {filtered}")
+    format!(
+        "{} \u{00b7} {languages} {language_word} \u{00b7} {filtered}",
+        sentence_case_document_title(title)
+    )
 }
 
 /// Compact detail line for a help page header.

@@ -1,5 +1,6 @@
 use super::harness::*;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bevel::Edit;
@@ -1041,23 +1042,59 @@ fn fb5_client_credits_check_is_generated_read_only_and_round_trips() {
         eprintln!("skipping fb5_client_credits_check: test data is missing");
         return;
     };
-    // The generated check is not stored as an editable string table, and the
-    // tree still shows it read-only.
+    // The generated check is not stored as an editable string table, and it
+    // sits under Credits as a child instead of cluttering the main list.
     assert!(
         !project.client_files.contains_key("strings/dat002.toml"),
         "dat002 is derived and not stored as an editable table"
     );
     expand_tree_section(&mut h, "table:strings");
     let tree = h.app().project_tree;
-    let derived_node = h.ui()[tree]
-        .find("string:strings/dat002.toml")
-        .expect("Credits Check tree row");
-    assert_eq!(h.ui()[tree].caption(derived_node), Some("Credits Check"));
+    let section_node = h.ui()[tree]
+        .find("table:strings")
+        .expect("Client Strings tree section");
+    let main_children = h.ui()[tree]
+        .children(section_node)
+        .expect("Client Strings children")
+        .to_vec();
+    assert!(
+        main_children
+            .iter()
+            .all(|node| h.ui()[tree].caption(*node) != Some("Credits Check")),
+        "Credits Check is not a top-level row under Client Strings"
+    );
+    let credits_node = h.ui()[tree]
+        .find("string:strings/dat001.toml")
+        .expect("Credits tree row");
+    let child_nodes = h.ui()[tree]
+        .children(credits_node)
+        .expect("Credits has a generated child")
+        .to_vec();
+    let derived_node = child_nodes
+        .iter()
+        .copied()
+        .find(|node| h.ui()[tree].caption(*node) == Some("Credits Check"))
+        .expect("Credits Check tree child");
+    assert_eq!(
+        h.ui()[tree].find("string:strings/dat002.toml"),
+        Some(derived_node)
+    );
 
     let doc = DocKey::Text("strings/dat002.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     let _ = h.render();
-    let (grid, info, add_button, sort_button, undo_len) = {
+    let (
+        grid,
+        info,
+        title_label,
+        explanation,
+        value,
+        link,
+        search,
+        add_button,
+        sort_button,
+        undo_len,
+    ) = {
         let document = h
             .app()
             .documents
@@ -1069,21 +1106,46 @@ fn fb5_client_credits_check_is_generated_read_only_and_round_trips() {
         (
             strings.grid,
             strings.info,
+            strings.title_label,
+            strings
+                .derived_explanation
+                .expect("explanation label on credits check page"),
+            strings
+                .derived_value
+                .expect("current value box on credits check page"),
+            strings
+                .derived_link
+                .expect("link to Credits on credits check page"),
+            strings.search,
             strings.add_button,
             strings.sort_button,
             document.undo.len(),
         )
     };
     assert_eq!(document_panel_title(&mut h, &doc), "Credits Check");
+    assert_eq!(h.ui()[title_label].caption(), "Credits Check");
     let detail = h.ui()[info].caption().to_owned();
     assert!(
         detail.contains("Generated from Credits") && detail.contains("Read-only"),
         "plain explanation: {detail}"
     );
+    assert!(
+        !detail.contains("dat0")
+            && !detail.to_lowercase().contains("scrambl")
+            && !detail.to_lowercase().contains("variant"),
+        "header detail stays plain: {detail}"
+    );
+    let expected_explanation = "Generated automatically from Credits when you export. The game uses it to check the credits haven't been changed.";
+    assert_eq!(h.ui()[explanation].caption(), expected_explanation);
+    assert!(!h.ui()[grid].is_visible(), "the one-row grid is gone");
+    assert_eq!(h.ui()[grid].rows(), 0);
+    assert!(!h.ui()[search].is_visible());
     assert!(!h.ui()[add_button].is_visible());
     assert!(!h.ui()[sort_button].is_visible());
     let expected_check = String::from_utf8(client_source("dat002.edf")).expect("UTF-8 check");
-    assert_eq!(h.ui()[grid].cell(0, 1), expected_check);
+    assert!(h.ui()[value].is_read_only(), "value box is read-only");
+    assert_eq!(h.ui()[value].text(), expected_check);
+    assert_eq!(h.ui()[link].caption(), "Open Credits");
     assert_eq!(
         eostudio_formats::edf::credits_check_text(&client_source("dat001.edf")),
         expected_check,
@@ -1098,7 +1160,7 @@ fn fb5_client_credits_check_is_generated_read_only_and_round_trips() {
         text: "TAMPERED".to_owned(),
     }));
     let _ = h.render();
-    assert_eq!(h.ui()[grid].cell(0, 1), expected_check);
+    assert_eq!(h.ui()[value].text(), expected_check);
     assert_eq!(
         h.app()
             .documents
@@ -1111,6 +1173,17 @@ fn fb5_client_credits_check_is_generated_read_only_and_round_trips() {
         !current_project(&h)
             .client_files
             .contains_key("strings/dat002.toml")
+    );
+
+    // The page links back to the table it is generated from.
+    h.click_widget(link);
+    let _ = h.render();
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::Text("strings/dat001.toml".to_owned())),
+        "Open Credits opens the Credits document"
     );
 
     // Export regenerates dat002 byte-identically from the current credits.
@@ -1137,14 +1210,14 @@ fn fb5_client_credits_check_tracks_edited_credits_on_export() {
     let derived = DocKey::Text("strings/dat002.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(derived.clone())));
     let _ = h.render();
-    let derived_grid = h
+    let derived_value = h
         .app()
         .documents
         .iter()
         .find(|document| document.key == derived)
         .and_then(|document| document.strings.as_ref())
-        .map(|strings| strings.grid)
-        .expect("derived document");
+        .and_then(|strings| strings.derived_value)
+        .expect("derived value box");
     let call = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(call.clone())));
     let _ = h.render();
@@ -1162,7 +1235,7 @@ fn fb5_client_credits_check_tracks_edited_credits_on_export() {
     .expect("encode credits");
     let expected = eostudio_formats::edf::credits_check_text(&raw);
     assert_eq!(
-        h.ui()[derived_grid].cell(0, 1),
+        h.ui()[derived_value].text(),
         expected,
         "open read-only credits check refreshes when credits change"
     );
@@ -1204,7 +1277,7 @@ fn fb5_client_word_filter_edits_as_a_word_list() {
     let doc = DocKey::Text("strings/dat003.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     let _ = h.render();
-    let (grid, info, sort_button) = {
+    let (grid, info, title_label, sort_button) = {
         let document = h
             .app()
             .documents
@@ -1216,16 +1289,29 @@ fn fb5_client_word_filter_edits_as_a_word_list() {
             strings.mode,
             crate::strings_doc::StringsMode::List { delimiter: ':' }
         );
-        (strings.grid, strings.info, strings.sort_button)
+        (
+            strings.grid,
+            strings.info,
+            strings.title_label,
+            strings.sort_button,
+        )
     };
     assert_eq!(h.ui()[grid].rows(), word_count);
     assert_eq!(h.ui()[grid].columns()[1].caption(), "Word");
     assert_eq!(h.ui()[grid].cell(0, 1), expected_words[0]);
     assert_eq!(h.ui()[grid].cell(1, 1), expected_words[1]);
     let detail = h.ui()[info].caption().to_owned();
+    assert_eq!(detail, format!("Word list \u{00b7} {word_count} words"));
     assert!(
-        detail.contains("Word list") && detail.contains(&format!("{word_count} words")),
-        "{detail}"
+        !detail.to_lowercase().contains("scrambl")
+            && !detail.to_lowercase().contains("variant")
+            && !detail.contains("dat0"),
+        "word filter header is plain: {detail}"
+    );
+    let hint = h.ui()[title_label].hint_text().to_owned();
+    assert!(
+        hint.contains("dat003.edf") && hint.to_lowercase().contains("scrambl"),
+        "encoding and file name stay in the header tooltip: {hint}"
     );
     assert!(h.ui()[sort_button].is_visible());
 
@@ -1366,10 +1452,44 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
     assert_eq!(h.ui()[grid].cell(0, 3), "Servern upptagen");
     assert_eq!(h.ui()[grid].cell(0, 4), "Servidor ocupado");
     let detail = h.ui()[info].caption().to_owned();
-    assert!(
-        detail.contains("4 languages") && detail.contains("276 strings"),
-        "{detail}"
+    assert_eq!(
+        detail,
+        "Dialog texts \u{00b7} 4 languages \u{00b7} 276 texts"
     );
+    let widths: Vec<i32> = h.ui()[grid]
+        .columns()
+        .iter()
+        .map(|column| column.get_width())
+        .collect();
+    assert_eq!(widths[0], 58, "ID column is narrow");
+    let min = *widths[1..].iter().min().expect("language widths");
+    let max = *widths[1..].iter().max().expect("language widths");
+    assert!(
+        max - min <= 1,
+        "language columns share the width evenly: {widths:?}"
+    );
+    // Long cells ellipsize but the grid tooltip carries the full text of the
+    // selected cell. The shipped EDF tables have no embedded line breaks, so
+    // each entry is one grid row and the single-line cell editor is exact.
+    let (long_row, long_text) = english
+        .lines
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, line)| line.chars().count())
+        .map(|(row, line)| (row, line.clone()))
+        .expect("longest dialog line");
+    assert!(long_text.chars().count() > 30);
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: long_row,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[grid].hint_text(), long_text);
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
 
     // Editing the Dutch cell writes only the Dutch file.
     let english_before = current_project(&h)
@@ -1427,6 +1547,18 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
     assert_eq!(
         h.ui()[ui_grid].cell(0, 2),
         "Spel verlaten en terug naar menu"
+    );
+    let ui_info = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == ui)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.info)
+        .expect("UI Texts header");
+    assert_eq!(
+        h.ui()[ui_info].caption(),
+        "UI texts \u{00b7} 4 languages \u{00b7} 434 texts"
     );
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();
@@ -1537,6 +1669,186 @@ fn fb5_client_string_schema_drives_group_title_and_languages() {
 }
 
 #[test]
+fn fb5_words_headers_and_tree_captions_have_no_jargon_and_keep_it_in_tooltip() {
+    let Some((mut h, _temp, _hooks, project)) = load_fixture("fb5-words-headers") else {
+        eprintln!("skipping fb5_words_headers_tree: test data is missing");
+        return;
+    };
+    expand_tree_section(&mut h, "table:strings");
+    let tree = h.app().project_tree;
+    let section_node = h.ui()[tree]
+        .find("table:strings")
+        .expect("Client Strings tree section");
+    let main_children = h.ui()[tree]
+        .children(section_node)
+        .expect("Client Strings children")
+        .to_vec();
+    let captions: Vec<String> = main_children
+        .iter()
+        .map(|node| h.ui()[tree].caption(*node).unwrap_or("").to_owned())
+        .collect();
+    for expected in [
+        "Credits",
+        "Word Filter",
+        "Song Names",
+        "Dialog Texts",
+        "UI Texts",
+    ] {
+        assert!(
+            captions.iter().any(|caption| caption == expected),
+            "Client Strings tree shows {expected}: {captions:?}"
+        );
+    }
+    assert!(
+        !captions.iter().any(|caption| caption == "Credits Check"),
+        "generated Credits Check is nested under Credits, not a main row"
+    );
+    for caption in &captions {
+        let lower = caption.to_lowercase();
+        assert!(
+            !lower.contains("dat0")
+                && !lower.contains("strings/")
+                && !lower.contains(".toml")
+                && !lower.contains('_'),
+            "tree caption is plain: {caption:?}"
+        );
+    }
+    let credits_node = main_children
+        .iter()
+        .copied()
+        .find(|node| h.ui()[tree].caption(*node) == Some("Credits"))
+        .expect("Credits row");
+    h.send(Msg::Tree(TreeMsg::Expand(credits_node)));
+    let _ = h.render();
+    let child_nodes = h.ui()[tree]
+        .children(credits_node)
+        .expect("Credits children")
+        .to_vec();
+    let child_captions: Vec<String> = child_nodes
+        .iter()
+        .map(|node| h.ui()[tree].caption(*node).unwrap_or("").to_owned())
+        .collect();
+    assert_eq!(child_captions, vec!["Credits Check"]);
+
+    let mut docs: BTreeSet<String> = BTreeSet::new();
+    for table in &project.string_schema.tables {
+        if project.string_schema.group_for_file(&table.file).is_none() {
+            docs.insert(format!("strings/{}.toml", table.file));
+        }
+    }
+    for group in &project.string_schema.groups {
+        if let Some(first) = group.columns.first() {
+            docs.insert(format!("strings/{}.toml", first.file));
+        }
+    }
+    let expected_detail = |doc: &str| -> Option<&'static str> {
+        match doc {
+            "strings/dat001.toml" => Some("Text lines \u{00b7} 28 lines"),
+            "strings/dat003.toml" => Some("Word list \u{00b7} 164 words"),
+            "strings/dat005.toml" => Some("Dialog texts \u{00b7} 4 languages \u{00b7} 276 texts"),
+            "strings/dat006.toml" => Some("UI texts \u{00b7} 4 languages \u{00b7} 434 texts"),
+            _ => None,
+        }
+    };
+    for file in &docs {
+        let doc = DocKey::Text(file.clone());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let (title_label, info, grid) = {
+            let document = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .expect("string document open");
+            let strings = document.strings.as_ref().expect("strings state");
+            (strings.title_label, strings.info, strings.grid)
+        };
+        let panel_title = document_panel_title(&mut h, &doc);
+        let title = h.ui()[title_label].caption().to_owned();
+        let detail = h.ui()[info].caption().to_owned();
+        let visible = format!("{panel_title}\n{title}\n{detail}").to_lowercase();
+        for needle in [
+            "scrambl", "variant", "dat0", "strings/", ".toml", "encoding",
+        ] {
+            assert!(
+                !visible.contains(needle),
+                "{file}: visible header contains {needle:?}: {visible:?}"
+            );
+        }
+        let hint = h.ui()[title_label].hint_text().to_owned();
+        assert!(
+            hint.contains("dat0")
+                && (hint.to_lowercase().contains("plain text")
+                    || hint.to_lowercase().contains("scrambled")),
+            "{file}: header tooltip keeps the file name and encoding: {hint}"
+        );
+        if let Some(expected) = expected_detail(file) {
+            assert_eq!(detail, expected, "{file} detail line");
+        }
+        assert!(h.ui()[grid].is_visible() || file == "strings/dat002.toml");
+    }
+    m47_v1_close_all_docs(&mut h);
+
+    // Every help page header uses a plain display title and plain detail line.
+    for (file, stem) in crate::help_doc::help_pages(&project) {
+        let doc = DocKey::Text(file.clone());
+        h.send(Msg::Document(DocumentMsg::Open(doc)));
+        let _ = h.render();
+        let (title_label, info, panel) = {
+            let document = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == DocKey::Text(file.clone()))
+                .expect("help document open");
+            let help = document.help.as_ref().expect("help state");
+            (help.title_label, help.info, document.panel)
+        };
+        let title = h.ui()[title_label].caption().to_owned();
+        let detail = h.ui()[info].caption().to_owned();
+        assert_eq!(title, crate::display::help_page_title(&stem));
+        let visible = format!("{}\n{title}\n{detail}", h.ui()[panel].title()).to_lowercase();
+        for needle in ["help/", ".txt", "dat0", "scrambl", "variant", "encoding"] {
+            assert!(
+                !visible.contains(needle),
+                "{file}: help header contains {needle:?}: {visible:?}"
+            );
+        }
+        assert!(
+            detail.contains("Help page") && detail.contains("preview matches the game window"),
+            "{file}: plain help detail: {detail}"
+        );
+        m47_v1_close_all_docs(&mut h);
+    }
+}
+
+#[test]
+fn fb5_words_string_data_has_no_embedded_line_breaks() {
+    if eostudio_testdata::client().is_none() {
+        eprintln!(
+            "skipping fb5_words_string_data_has_no_embedded_line_breaks: test data is missing"
+        );
+        return;
+    }
+    let mut checked = 0;
+    for number in 1..=12 {
+        let name = format!("dat{number:03}.edf");
+        let decoded = eostudio_formats::edf::decode_file(&name, &client_source(&name))
+            .unwrap_or_else(|error| panic!("decode {name}: {error}"));
+        for (index, line) in decoded.lines.iter().enumerate() {
+            assert!(
+                !line.contains('\n') && !line.contains('\r'),
+                "{name} line {} has an embedded line break: {line:?}",
+                index + 1
+            );
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 12, "checked every shipped EDF table");
+}
+
+#[test]
 fn fb5_client_string_screenshots() {
     for (width, height, suffix) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
         let label = format!("fb5-client-shots-{suffix}");
@@ -1550,15 +1862,28 @@ fn fb5_client_string_screenshots() {
         let _ = h.render();
         let _ = h.render();
 
+        expand_tree_section(&mut h, "table:strings");
+        let tree = h.app().project_tree;
+        if let Some(credits_node) = h.ui()[tree].find("string:strings/dat001.toml") {
+            h.send(Msg::Tree(TreeMsg::Expand(credits_node)));
+        }
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("fb5-words-tree-{suffix}.png"));
+
+        let credits = DocKey::Text("strings/dat001.toml".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(credits)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("fb5-words-credits-{suffix}.png"));
+
         let credits_check = DocKey::Text("strings/dat002.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(credits_check)));
         let _ = h.render();
-        save_app_screenshot(&mut h, &format!("fb5-client-credits-check-{suffix}.png"));
+        save_app_screenshot(&mut h, &format!("fb5-words-credits-check-{suffix}.png"));
 
         let word_filter = DocKey::Text("strings/dat003.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(word_filter)));
         let _ = h.render();
-        save_app_screenshot(&mut h, &format!("fb5-client-word-filter-{suffix}.png"));
+        save_app_screenshot(&mut h, &format!("fb5-words-word-filter-{suffix}.png"));
 
         let dialog = DocKey::Text("strings/dat005.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(dialog)));
@@ -1582,11 +1907,17 @@ fn fb5_client_string_screenshots() {
             column_widths[1..].iter().all(|width_col| *width_col >= 80),
             "language columns fit at {width}x{height}: {column_widths:?}"
         );
-        save_app_screenshot(&mut h, &format!("fb5-client-dialog-texts-{suffix}.png"));
+        let min_width = *column_widths[1..].iter().min().expect("language widths");
+        let max_width = *column_widths[1..].iter().max().expect("language widths");
+        assert!(
+            max_width - min_width <= 1,
+            "language columns share width evenly at {width}x{height}: {column_widths:?}"
+        );
+        save_app_screenshot(&mut h, &format!("fb5-words-dialog-texts-{suffix}.png"));
 
         let ui = DocKey::Text("strings/dat006.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(ui)));
         let _ = h.render();
-        save_app_screenshot(&mut h, &format!("fb5-client-ui-texts-{suffix}.png"));
+        save_app_screenshot(&mut h, &format!("fb5-words-ui-texts-{suffix}.png"));
     }
 }
