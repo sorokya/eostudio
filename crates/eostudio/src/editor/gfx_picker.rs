@@ -764,6 +764,22 @@ fn build_picker_dialog(
 
 impl App {
     pub(crate) fn handle_gfx_message(&mut self, ui: &mut Ui<Msg>, message: GfxMsg) {
+        if matches!(
+            &message,
+            GfxMsg::OpenSheet { .. }
+                | GfxMsg::SheetClick { .. }
+                | GfxMsg::SheetHover { .. }
+                | GfxMsg::SheetKey { .. }
+                | GfxMsg::SheetZoomWheel { .. }
+                | GfxMsg::SheetResize { .. }
+                | GfxMsg::SheetFrame { .. }
+                | GfxMsg::SheetAction { .. }
+                | GfxMsg::SheetFilesDropped { .. }
+                | GfxMsg::SheetFitResult { .. }
+        ) {
+            self.handle_gfx_sheet_message(ui, message);
+            return;
+        }
         match message {
             GfxMsg::OpenPicker { doc, path } => self.open_gfx_picker(ui, doc, path),
             GfxMsg::PickerFilter(text) => {
@@ -1213,7 +1229,7 @@ impl App {
         }
     }
 
-    fn show_gfx_error(&mut self, ui: &mut Ui<Msg>, caption: &str, message: &str) {
+    pub(crate) fn show_gfx_error(&mut self, ui: &mut Ui<Msg>, caption: &str, message: &str) {
         if let Some(old) = self.gfx_dialog.take() {
             ui.close(old.form());
         }
@@ -1284,6 +1300,12 @@ impl App {
             return;
         };
         match pick.purpose {
+            GfxFilePurpose::SheetReplace { doc } => {
+                let FileDialogResult::Open { path, .. } = result else {
+                    return;
+                };
+                self.sheet_replace_from_path(ui, &doc, Path::new(&path));
+            }
             GfxFilePurpose::AddSlot { slot } => {
                 let FileDialogResult::Open { path, .. } = result else {
                     return;
@@ -1371,6 +1393,10 @@ impl App {
         let FolderDialogResult::Folder { path } = result else {
             return;
         };
+        if let Some(purpose) = pick.sheet {
+            self.sheet_folder_result(ui, purpose, &path);
+            return;
+        }
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
@@ -1500,6 +1526,7 @@ impl App {
             entry_id: dialog.entry_id,
             resources: dialog.resources,
             format,
+            sheet: None,
         });
     }
 

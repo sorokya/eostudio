@@ -224,7 +224,9 @@ fn document_owns_path(key: &DocKey, path: &str) -> bool {
         DocKey::Text(file) => path == format!("client/{file}"),
         DocKey::Schema(table) => path == format!("schema/{table}.toml"),
         DocKey::Formulas => path == "formulas.toml",
-        DocKey::Gfx(file) => path.starts_with(&format!("gfx/{file}/")),
+        DocKey::Gfx(file) | DocKey::GfxSheet { file, .. } => {
+            path.starts_with(&format!("gfx/{file}/"))
+        }
         DocKey::Simulator
         | DocKey::GitDiff { .. }
         | DocKey::GitHistory { .. }

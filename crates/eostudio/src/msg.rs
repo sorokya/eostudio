@@ -562,6 +562,24 @@ pub enum GfxResourceAction {
     Export,
 }
 
+/// Actions in the frame grid sheet document (fb5-sheets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GfxSheetAction {
+    Replace,
+    ExportFrames,
+    ExportSheet,
+    Clear,
+    MoveLeft,
+    MoveRight,
+    AddFrame,
+    RemoveFrame,
+    ZoomIn,
+    ZoomOut,
+    ZoomFit,
+    ZoomActual,
+    ToggleAnimate,
+}
+
 /// Events from graphics documents and the smart graphic picker (M4.5 F4).
 #[derive(Debug, Clone)]
 pub enum GfxMsg {
@@ -643,6 +661,39 @@ pub enum GfxMsg {
     },
     /// Open a map document centred on (and selecting) a map graphic tile.
     OpenMapTile { map: Key, tile: (i32, i32) },
+    /// Open the selected graphics entry as a frame grid sheet document.
+    OpenSheet { doc: DocKey, row: Option<usize> },
+    /// Click in the frame grid (empty grid space sends `frame: None`).
+    SheetClick {
+        doc: DocKey,
+        point: Point,
+        toggle: bool,
+        range: bool,
+    },
+    /// Pointer moved over the frame grid; `None` leaves the canvas.
+    SheetHover { doc: DocKey, point: Option<Point> },
+    /// A key was pressed while the frame grid had focus.
+    SheetKey { doc: DocKey, event: KeyEvent },
+    /// Ctrl+wheel zoom step in the frame grid.
+    SheetZoomWheel { doc: DocKey, delta: i32 },
+    /// The frame grid area was resized.
+    SheetResize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    /// An animation frame arrived for the sheet preview.
+    SheetFrame { doc: DocKey, since: Duration },
+    /// A toolbar action in the frame grid document.
+    SheetAction { doc: DocKey, action: GfxSheetAction },
+    /// Files were dropped on the frame grid with a canvas-local point.
+    SheetFilesDropped {
+        doc: DocKey,
+        point: Point,
+        files: Vec<DroppedFile>,
+    },
+    /// The size-mismatch fit dialog chose Scale/Crop/Pad (or Cancel).
+    SheetFitResult { doc: DocKey, result: ModalResult },
 }
 
 impl GfxMsg {
@@ -663,7 +714,17 @@ impl GfxMsg {
             | Self::DocLoop { doc, .. }
             | Self::DocFrame { doc, .. }
             | Self::DocResourceAction { doc, .. }
-            | Self::DocFilesDropped { doc, .. } => Some(doc),
+            | Self::DocFilesDropped { doc, .. }
+            | Self::OpenSheet { doc, .. }
+            | Self::SheetClick { doc, .. }
+            | Self::SheetHover { doc, .. }
+            | Self::SheetKey { doc, .. }
+            | Self::SheetZoomWheel { doc, .. }
+            | Self::SheetResize { doc, .. }
+            | Self::SheetFrame { doc, .. }
+            | Self::SheetAction { doc, .. }
+            | Self::SheetFilesDropped { doc, .. }
+            | Self::SheetFitResult { doc, .. } => Some(doc),
             Self::PickerFilter(_)
             | Self::PickerSelect(_)
             | Self::PickerHover(_)

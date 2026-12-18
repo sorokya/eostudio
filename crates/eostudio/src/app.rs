@@ -203,6 +203,8 @@ pub struct App {
     pub(crate) gfx_dialog: Option<GfxDialog>,
     pub(crate) gfx_file_dialog: Option<GfxFilePick>,
     pub(crate) gfx_folder_dialog: Option<GfxFolderPick>,
+    pub(crate) gfx_sheet_fit_dialog: Option<dialogs::GfxSheetFitDialog>,
+    pub(crate) gfx_sheet_pending: Option<crate::gfx_sheet_doc::SheetPendingFit>,
     /// Open modal map coordinate picker (D19).
     pub(crate) coord_picker: Option<CoordPicker>,
     pub(crate) rename_gfx_number: Option<u32>,
@@ -355,6 +357,8 @@ impl Application for App {
             gfx_dialog: None,
             gfx_file_dialog: None,
             gfx_folder_dialog: None,
+            gfx_sheet_fit_dialog: None,
+            gfx_sheet_pending: None,
             coord_picker: None,
             rename_gfx_number: None,
             rename_gfx_text: String::new(),
@@ -1943,6 +1947,44 @@ impl App {
             return;
         }
 
+        if let DocKey::GfxSheet { file, id } = &key {
+            let file = file.clone();
+            let id = *id;
+            let (panel, sheet) = {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                crate::gfx_sheet_doc::build_gfx_sheet_document(
+                    ui,
+                    self.dock,
+                    &file,
+                    id,
+                    &open.project,
+                    source,
+                )
+            };
+            if preview {
+                ui.set_panel_preview(panel, true);
+            }
+            let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
+            let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.preview = preview;
+            document.sheet = Some(sheet);
+            self.documents.push(document);
+            ui.activate_panel(panel);
+            self.focus_document(ui, &key);
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.sync_caption(ui);
+            let message = format!("Opened {title}");
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
+            return;
+        }
+
         if let DocKey::Text(_) = &key {
             self.open_text_document(ui, &key);
             self.mark_document_preview(ui, &key, preview);
@@ -2085,6 +2127,8 @@ impl App {
             ui.focus(sim_doc.sim.class_button);
         } else if let Some(gfx) = document.gfx.as_ref() {
             ui.focus(gfx.list);
+        } else if let Some(sheet) = document.sheet.as_ref() {
+            ui.focus(sheet.canvas);
         } else if let Some(strings) = document.strings.as_ref() {
             ui.focus(strings.grid);
         } else if let Some(memo) = document.text.as_ref() {
@@ -2203,7 +2247,10 @@ impl App {
                     || tree_focus
                     || matches!(
                         self.documents[index].key,
-                        DocKey::Gfx(_) | DocKey::Simulator | DocKey::Schema(_)
+                        DocKey::Gfx(_)
+                            | DocKey::GfxSheet { .. }
+                            | DocKey::Simulator
+                            | DocKey::Schema(_)
                     )
             }
         };
@@ -3763,13 +3810,6 @@ impl App {
     /// Refreshes an open graphics document from the current project model in
     /// place, preserving its filter, selection and scroll position.
     pub(crate) fn refresh_gfx_doc(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
-        let Some(index) = self
-            .documents
-            .iter()
-            .position(|document| &document.key == key)
-        else {
-            return;
-        };
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
@@ -3780,8 +3820,33 @@ impl App {
             documents, ref_ui, ..
         } = self;
         let thumbs = ref_ui.service();
-        if let Some(gfx) = documents[index].gfx.as_mut() {
-            gfx_doc::reload_document(ui, gfx, &project, &source, thumbs);
+        match key {
+            DocKey::Gfx(file) => {
+                if let Some(gfx) = documents
+                    .iter_mut()
+                    .find(|document| &document.key == key)
+                    .and_then(|document| document.gfx.as_mut())
+                {
+                    gfx_doc::reload_document(ui, gfx, &project, &source, thumbs);
+                }
+                for document in documents.iter_mut() {
+                    if matches!(&document.key, DocKey::GfxSheet { file: f, .. } if f == file)
+                        && let Some(sheet) = document.sheet.as_mut()
+                    {
+                        crate::gfx_sheet_doc::reload_sheet_document(ui, sheet, &project, &source);
+                    }
+                }
+            }
+            DocKey::GfxSheet { .. } => {
+                if let Some(sheet) = documents
+                    .iter_mut()
+                    .find(|document| &document.key == key)
+                    .and_then(|document| document.sheet.as_mut())
+                {
+                    crate::gfx_sheet_doc::reload_sheet_document(ui, sheet, &project, &source);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -6019,7 +6084,10 @@ impl App {
                 tree_focus
                     || matches!(
                         document.key,
-                        DocKey::Gfx(_) | DocKey::Simulator | DocKey::Schema(_)
+                        DocKey::Gfx(_)
+                            | DocKey::GfxSheet { .. }
+                            | DocKey::Simulator
+                            | DocKey::Schema(_)
                     )
             }
         };
