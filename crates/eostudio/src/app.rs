@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bevel::{
     Application, Bevel, CommandBarStyle, DockGroupLayout, DockHost, DockLayout, DockPanel,
     DockPanelLayout, DockSide, Edit, Font, FormId, Handle, ListView, Memo, MenuItem,
-    MessageButtons, MessageIcon, ModalResult, Modifiers, Panel, PickList, ScrollBars, ScrollBox,
-    Shortcut, StatusBar, TimerId, ToolBar, TreeView, Ui, WidgetId,
+    MessageButtons, MessageIcon, ModalResult, Panel, PickList, ScrollBars, ScrollBox, StatusBar,
+    TimerId, ToolBar, TreeView, Ui, WidgetId,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef, UndoStack};
 use eostudio_core::gfx_usage::MapUsageCache;
@@ -46,7 +46,7 @@ use crate::msg::{
 use crate::settings::{ProjectWorkspace, Settings};
 use crate::shell::git_panel::{self, GitPanelState};
 use crate::shell::project_tree::{self, ProjectTreeState};
-use crate::shell::{dock, find, goto, menus, problems, status, toolbar, welcome};
+use crate::shell::{dock, find, goto, menus, palette, problems, status, toolbar, welcome};
 use crate::sim_panel::SimState;
 
 const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
@@ -126,6 +126,7 @@ pub struct App {
     pub(crate) problems_list: Handle<ListView<Msg>>,
     pub(crate) problem_state: problems::ProblemsState,
     pub(crate) goto_state: goto::GotoState,
+    pub(crate) palette_state: palette::PaletteState,
     pub(crate) output: Handle<Memo<Msg>>,
     pub(crate) toolbar: Handle<ToolBar<Msg>>,
     pub(crate) status: Handle<StatusBar>,
@@ -279,6 +280,8 @@ impl Application for App {
         let git_state = GitPanelState::new(chrome.git_widgets);
         let goto_pick = form.add(goto::build_pick_list());
         let goto_state = goto::GotoState::new(goto_pick);
+        let palette_pick = form.add(palette::build_pick_list());
+        let palette_state = palette::PaletteState::new(palette_pick);
         let map_pick = form.add(map_doc::activation_picker());
 
         let mut app = App {
@@ -296,6 +299,7 @@ impl Application for App {
             problems_list,
             problem_state,
             goto_state,
+            palette_state,
             output: chrome.output,
             toolbar,
             status,
@@ -403,7 +407,12 @@ impl Application for App {
         {
             self.handled_messages += 1;
         }
+        let revision = self.open.as_ref().map(|open| open.project.revision());
         self.handle_message(message, ui);
+        self.sync_preview_promotions(ui);
+        if revision != self.open.as_ref().map(|open| open.project.revision()) {
+            self.promote_active_preview(ui);
+        }
     }
 }
 
@@ -417,7 +426,7 @@ impl App {
         edit_project_fields(&mut self.open, &self.tree, &self.bitmaps, edit)
     }
 
-    fn handle_message(&mut self, message: Msg, ui: &mut Ui<Msg>) {
+    pub(crate) fn handle_message(&mut self, message: Msg, ui: &mut Ui<Msg>) {
         match message {
             Msg::Menu(message) => self.handle_menu(ui, message),
             Msg::Dock(message) => self.handle_dock(ui, message),
@@ -443,6 +452,7 @@ impl App {
             }
             Msg::Problems(message) => self.handle_problems(ui, message),
             Msg::Goto(message) => self.handle_goto_message(ui, message),
+            Msg::Palette(message) => self.handle_palette_message(ui, message),
             Msg::Find(message) => self.handle_find(ui, message),
             Msg::Command(message) => self.handle_command_message(ui, message),
             Msg::Map(message) => self.handle_map_message(ui, message),
@@ -579,6 +589,20 @@ impl App {
             }
             MenuMsg::GitInitialize => git_panel::initialize_repository(self, ui),
             MenuMsg::Options => self.open_settings_dialog(ui),
+            MenuMsg::ShowPalette => self.open_palette(ui),
+            MenuMsg::CloseAllDocuments => self.close_all_documents(ui),
+            MenuMsg::AddRecord(table) => {
+                let node_key = format!("table:{table}");
+                self.handle_tree_message(
+                    ui,
+                    TreeMsg::ContextAction {
+                        action: crate::msg::TreeAction::New,
+                        node_key,
+                    },
+                );
+            }
+            MenuMsg::OpenDocument(key) => self.open_document(key, ui),
+            MenuMsg::ActivateDocument(key) => self.activate_document(ui, &key),
         }
     }
 
@@ -612,6 +636,15 @@ impl App {
             DockMsg::DocumentOrderChanged(order) => {
                 let _ = order;
                 self.persist_layout(ui);
+            }
+            DockMsg::PromoteDocument(id) => {
+                if let Some(index) = self
+                    .documents
+                    .iter()
+                    .position(|document| document.key.panel_id() == id)
+                {
+                    self.promote_preview_index(ui, index);
+                }
             }
         }
     }
@@ -1644,15 +1677,105 @@ impl App {
         self.validate_project_full(ui, true);
     }
 
-    /// Opens (or reactivates) a record editor or a placeholder document tab.
+    /// Opens (or reactivates) a record editor or a placeholder document tab as a
+    /// persistent tab.
     pub fn open_document(&mut self, key: DocKey, ui: &mut Ui<Msg>) {
+        self.open_document_mode(key, ui, false);
+    }
+
+    /// Opens a document in the single preview tab (VS Code-style): an italic title
+    /// replaced by the next single-click preview until double-clicked or edited.
+    pub(crate) fn open_document_preview(&mut self, key: DocKey, ui: &mut Ui<Msg>) {
+        self.open_document_mode(key, ui, true);
+    }
+
+    /// Promotes a preview document (by index) to a persistent tab.
+    pub(crate) fn promote_preview_index(&mut self, ui: &mut Ui<Msg>, index: usize) {
+        let Some(document) = self.documents.get_mut(index) else {
+            return;
+        };
+        if !document.preview {
+            return;
+        }
+        document.preview = false;
+        let panel = document.panel;
+        ui.set_panel_preview(panel, false);
+    }
+
+    /// Promotes any preview document that has become dirty; called after every message
+    /// so editing a preview tab persists it as soon as the edit lands.
+    pub(crate) fn sync_preview_promotions(&mut self, ui: &mut Ui<Msg>) {
+        let dirty_previews: Vec<usize> = self
+            .documents
+            .iter()
+            .enumerate()
+            .filter(|(_, document)| document.preview && document.dirty)
+            .map(|(index, _)| index)
+            .collect();
+        for index in dirty_previews {
+            self.promote_preview_index(ui, index);
+        }
+    }
+
+    /// Promotes the active preview tab after a project mutation (graphics/schema edits
+    /// do not set the document dirty flag, but editing the preview document persists it).
+    fn promote_active_preview(&mut self, ui: &mut Ui<Msg>) {
+        let Some(key) = self.active_document_key(ui) else {
+            return;
+        };
+        if let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.preview && document.key == key)
+        {
+            self.promote_preview_index(ui, index);
+        }
+    }
+
+    /// Makes room for a new preview tab by discarding the existing clean preview tab
+    /// (or promoting it first if it holds edits, so edits are never discarded).
+    fn reserve_preview_tab(&mut self, ui: &mut Ui<Msg>) {
+        let Some(index) = self.documents.iter().position(|document| document.preview) else {
+            return;
+        };
+        if self.documents[index].dirty {
+            self.promote_preview_index(ui, index);
+            return;
+        }
+        let mut document = self.documents.remove(index);
+        if let Some(map) = document.map.as_mut() {
+            map_doc::cancel_timers(ui, map);
+        }
+        ui.remove_panel(document.panel);
+        self.watch.document_closed(&document.key);
+    }
+
+    fn mark_document_preview(&mut self, ui: &mut Ui<Msg>, key: &DocKey, preview: bool) {
+        if !preview {
+            return;
+        }
+        if let Some(document) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == key)
+        {
+            document.preview = true;
+            let panel = document.panel;
+            ui.set_panel_preview(panel, true);
+        }
+    }
+
+    fn open_document_mode(&mut self, key: DocKey, ui: &mut Ui<Msg>, preview: bool) {
         if let DocKey::Map(map_key) = &key {
             let map_key = map_key.clone();
-            self.open_map_at(ui, &map_key, None);
+            self.open_map_at_with_view_mode(ui, &map_key, None, preview, None, None);
             return;
         }
         if matches!(key, DocKey::LossReport) {
             if let Some(index) = self.documents.iter().position(|doc| doc.key == key) {
+                if !preview {
+                    self.promote_preview_index(ui, index);
+                }
                 let panel = self.documents[index].panel;
                 ui.activate_panel(panel);
                 self.focus_document(ui, &key);
@@ -1661,19 +1784,27 @@ impl App {
             return;
         }
         if let Some(index) = self.documents.iter().position(|doc| doc.key == key) {
+            if !preview {
+                self.promote_preview_index(ui, index);
+            }
             let panel = self.documents[index].panel;
             ui.activate_panel(panel);
             self.focus_document(ui, &key);
             self.refresh_commands(ui);
             return;
         }
+        if preview {
+            self.reserve_preview_tab(ui);
+        }
         if let DocKey::Quest(_) = &key {
             crate::quest_doc::open_quest_document(self, ui, &key);
+            self.mark_document_preview(ui, &key, preview);
             return;
         }
 
         if matches!(key, DocKey::GitDiff { .. } | DocKey::GitHistory { .. }) {
             crate::git_diff_doc::open_document(self, ui, &key);
+            self.mark_document_preview(ui, &key, preview);
             return;
         }
 
@@ -1692,7 +1823,8 @@ impl App {
                 self.dock,
                 DockPanel::new(title.as_str())
                     .id(id)
-                    .hint(format!("schema/{table}.toml")),
+                    .hint(format!("schema/{table}.toml"))
+                    .preview(preview),
                 root,
             );
             let schema = crate::schema_doc::build_schema_document(
@@ -1704,6 +1836,7 @@ impl App {
                 self.ref_ui.service(),
             );
             let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.preview = preview;
             document.schema_doc = Some(schema);
             self.documents.push(document);
             ui.activate_panel(panel);
@@ -1724,12 +1857,16 @@ impl App {
             let title = document_title(Some(&open.project), &key);
             let id = key.panel_id();
             let scroll = ScrollBox::new();
-            let (panel, scroll) =
-                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), scroll);
+            let (panel, scroll) = ui.dock_document(
+                self.dock,
+                DockPanel::new(title.as_str()).id(id).preview(preview),
+                scroll,
+            );
             let formula =
                 crate::formula_doc::build_formula_document(ui, scroll, key.clone(), &open.project);
-            self.documents
-                .push(Document::new(key.clone(), panel, None, None, Some(formula)));
+            let mut document = Document::new(key.clone(), panel, None, None, Some(formula));
+            document.preview = preview;
+            self.documents.push(document);
             ui.activate_panel(panel);
             self.focus_document(ui, &key);
             self.refresh_window_menu(ui);
@@ -1749,8 +1886,12 @@ impl App {
             let state = self.sim_session.clone();
             let (panel, sim_doc) =
                 crate::sim_doc::build_sim_document(ui, self.dock, &key, &open.project, state);
+            if preview {
+                ui.set_panel_preview(panel, true);
+            }
             self.sim_session = sim_doc.sim.to_state();
             let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.preview = preview;
             document.sim_doc = Some(sim_doc);
             self.documents.push(document);
             ui.activate_panel(panel);
@@ -1783,8 +1924,12 @@ impl App {
                     &mut self.gfx_usage_cache,
                 )
             };
+            if preview {
+                ui.set_panel_preview(panel, true);
+            }
             let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
             let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.preview = preview;
             document.gfx = Some(gfx);
             self.documents.push(document);
             ui.activate_panel(panel);
@@ -1800,6 +1945,7 @@ impl App {
 
         if let DocKey::Text(_) = &key {
             self.open_text_document(ui, &key);
+            self.mark_document_preview(ui, &key, preview);
             return;
         }
 
@@ -1811,8 +1957,11 @@ impl App {
             .and_then(|open| record_target(&open.project, &key));
         let (panel, editor) = if let Some(target) = target {
             let root = Panel::new().bevel_outer(Bevel::None);
-            let (panel, root) =
-                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), root);
+            let (panel, root) = ui.dock_document(
+                self.dock,
+                DockPanel::new(title.as_str()).id(id).preview(preview),
+                root,
+            );
             let mut editor = {
                 let open = self.open.as_ref().expect("target needs an open project");
                 record_editor::build_record_editor(
@@ -1839,11 +1988,15 @@ impl App {
                 .read_only(true)
                 .word_wrap(false)
                 .scroll_bars(ScrollBars::Both);
-            let (panel, _memo) =
-                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), body);
+            let (panel, _memo) = ui.dock_document(
+                self.dock,
+                DockPanel::new(title.as_str()).id(id).preview(preview),
+                body,
+            );
             (panel, None)
         };
-        let document = Document::new(key.clone(), panel, editor, None, None);
+        let mut document = Document::new(key.clone(), panel, editor, None, None);
+        document.preview = preview;
         self.documents.push(document);
         ui.activate_panel(panel);
         self.focus_document(ui, &key);
@@ -3181,7 +3334,9 @@ impl App {
             new_document.save_point = old.save_point;
             new_document.save_cursor = old.save_cursor;
             new_document.dirty = old.dirty;
+            new_document.preview = old.preview;
             ui.set_panel_dirty(new_document.panel, new_document.dirty);
+            ui.set_panel_preview(new_document.panel, new_document.preview);
             let index = index.min(self.documents.len());
             self.documents.insert(index, new_document);
         }
@@ -3212,6 +3367,7 @@ impl App {
                 continue;
             }
             let mut old = self.documents.remove(index);
+            let preview = old.preview;
             let view = old
                 .map
                 .as_ref()
@@ -3240,7 +3396,11 @@ impl App {
                     &view,
                     thumbs,
                 );
-                Document::new(DocKey::Map(map_key), panel, None, Some(map_doc), None)
+                let mut document =
+                    Document::new(DocKey::Map(map_key), panel, None, Some(map_doc), None);
+                document.preview = preview;
+                ui.set_panel_preview(panel, preview);
+                document
             };
             let index = index.min(self.documents.len());
             self.documents.insert(index, built);
@@ -3831,7 +3991,18 @@ impl App {
         }
     }
 
+    /// Follows a reference link: opens the target in the preview tab.
     pub(crate) fn open_record_ref(&mut self, ui: &mut Ui<Msg>, table: &str, key: &Key) {
+        self.open_record_ref_mode(ui, table, key, true);
+    }
+
+    /// Follows a reference as a persistent tab (map tile activation and other
+    /// explicit opens such as created records).
+    pub(crate) fn open_record_ref_persistent(&mut self, ui: &mut Ui<Msg>, table: &str, key: &Key) {
+        self.open_record_ref_mode(ui, table, key, false);
+    }
+
+    fn open_record_ref_mode(&mut self, ui: &mut Ui<Msg>, table: &str, key: &Key, preview: bool) {
         let exists = self.open.as_ref().is_some_and(|open| match table {
             "maps" => open.project.map_documents.contains_key(key),
             "quests" => open.project.quests.contains_key(key),
@@ -3848,19 +4019,31 @@ impl App {
         match table {
             "maps" => {
                 let key = key.clone();
-                self.open_map_at(ui, &key, None);
+                if preview {
+                    self.open_map_at_preview(ui, &key, None);
+                } else {
+                    self.open_map_at(ui, &key, None);
+                }
             }
             "quests" => {
                 let key = key.clone();
-                self.open_quest_at(ui, &key, None, None);
+                if preview {
+                    self.open_quest_at_preview(ui, &key, None, None);
+                } else {
+                    self.open_quest_at(ui, &key, None, None);
+                }
             }
-            _ => self.open_document(
-                DocKey::Record {
+            _ => {
+                let doc = DocKey::Record {
                     table: table.to_owned(),
                     key: key.clone(),
-                },
-                ui,
-            ),
+                };
+                if preview {
+                    self.open_document_preview(doc, ui);
+                } else {
+                    self.open_document(doc, ui);
+                }
+            }
         }
     }
 
@@ -4460,10 +4643,10 @@ impl App {
                             site.index,
                         )
                     });
-                    self.open_map_at(ui, &key, tile);
+                    self.open_map_at_preview(ui, &key, tile);
                 }
                 Source::Quest { key, .. } => {
-                    self.open_quest_at(ui, &key, None, state.as_deref());
+                    self.open_quest_at_preview(ui, &key, None, state.as_deref());
                 }
             },
         }
@@ -4472,7 +4655,17 @@ impl App {
     /// Opens a map document, or reactivates an existing one, optionally
     /// centring on a tile and highlighting it briefly.
     pub(crate) fn open_map_at(&mut self, ui: &mut Ui<Msg>, key: &Key, tile: Option<(i32, i32)>) {
-        self.open_map_at_with_view(ui, key, tile, None, None);
+        self.open_map_at_with_view_mode(ui, key, tile, false, None, None);
+    }
+
+    /// Opens a map in the preview tab (single-click navigation).
+    pub(crate) fn open_map_at_preview(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &Key,
+        tile: Option<(i32, i32)>,
+    ) {
+        self.open_map_at_with_view_mode(ui, key, tile, true, None, None);
     }
 
     /// Opens or reactivates a map, optionally restoring a history entry's view
@@ -4482,6 +4675,18 @@ impl App {
         ui: &mut Ui<Msg>,
         key: &Key,
         tile: Option<(i32, i32)>,
+        view: Option<&map_doc::MapViewState>,
+        active_layer: Option<&crate::map_edit::layers::LayerId>,
+    ) {
+        self.open_map_at_with_view_mode(ui, key, tile, false, view, active_layer);
+    }
+
+    fn open_map_at_with_view_mode(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &Key,
+        tile: Option<(i32, i32)>,
+        preview: bool,
         view: Option<&map_doc::MapViewState>,
         active_layer: Option<&crate::map_edit::layers::LayerId>,
     ) {
@@ -4495,6 +4700,9 @@ impl App {
         }
         let doc_key = DocKey::Map(key.clone());
         if let Some(index) = self.documents.iter().position(|doc| doc.key == doc_key) {
+            if !preview {
+                self.promote_preview_index(ui, index);
+            }
             self.last_map_key = Some(key.clone());
             let panel = self.documents[index].panel;
             ui.activate_panel(panel);
@@ -4540,7 +4748,10 @@ impl App {
             status::set_message(ui, self.status, format!("Opened {title}"));
             return;
         }
-        self.open_map_document(ui, key, tile, view, active_layer);
+        if preview {
+            self.reserve_preview_tab(ui);
+        }
+        self.open_map_document(ui, key, tile, preview, view, active_layer);
     }
 
     fn open_map_document(
@@ -4548,6 +4759,7 @@ impl App {
         ui: &mut Ui<Msg>,
         key: &Key,
         tile: Option<(i32, i32)>,
+        preview: bool,
         view: Option<&map_doc::MapViewState>,
         active_layer: Option<&crate::map_edit::layers::LayerId>,
     ) {
@@ -4594,6 +4806,7 @@ impl App {
             Some(map_doc),
             None,
         ));
+        self.mark_document_preview(ui, &doc_key, preview);
         if layer_changed {
             let index = self.documents.len().saturating_sub(1);
             self.refresh_map_after_change(ui, index, true);
@@ -4685,10 +4898,10 @@ impl App {
                 }
             }
             map_doc::TileTarget::Npc(key) => {
-                self.open_record_ref(ui, "npcs", key);
+                self.open_record_ref_persistent(ui, "npcs", key);
             }
             map_doc::TileTarget::Item(key) => {
-                self.open_record_ref(ui, "items", key);
+                self.open_record_ref_persistent(ui, "items", key);
             }
         }
     }
@@ -5606,18 +5819,20 @@ impl App {
         let Some(key) = self.current_project_key.clone() else {
             return;
         };
+        // Only persistent tabs are restored: a preview tab is transient by design and is
+        // not remembered in the saved workspace.
         let documents: Vec<String> = self
             .documents
             .iter()
-            .filter(|document| document.open)
+            .filter(|document| document.open && !document.preview)
             .map(|document| encode_document_key(&document.key))
             .collect();
         let active_id = ui[self.dock].active_document_id().map(str::to_owned);
         let active = active_id
             .and_then(|id| {
-                self.documents
-                    .iter()
-                    .find(|document| document.open && document.key.panel_id() == id)
+                self.documents.iter().find(|document| {
+                    document.open && !document.preview && document.key.panel_id() == id
+                })
             })
             .map(|document| encode_document_key(&document.key));
         let workspace = ProjectWorkspace {
@@ -5924,18 +6139,18 @@ fn set_edit_menu_captions(
         None => prefix.to_owned(),
     };
     if let Some(item) = items.items_mut().get_mut(menus::edit::UNDO) {
-        *item = MenuItem::new(caption("&Undo", undo_label))
-            .image(art::icon::UNDO)
-            .shortcut(Shortcut::command('z'))
-            .enabled(undo_label.is_some())
-            .on_click(Msg::Menu(MenuMsg::Undo));
+        *item = menus::edit_command_item(
+            crate::shell::commands::CommandId::Undo,
+            caption("&Undo", undo_label),
+            undo_label.is_some(),
+        );
     }
     if let Some(item) = items.items_mut().get_mut(menus::edit::REDO) {
-        *item = MenuItem::new(caption("&Redo", redo_label))
-            .image(art::icon::REDO)
-            .shortcut(Shortcut::new(bevel::Key::Char('y'), Modifiers::CTRL))
-            .enabled(redo_label.is_some())
-            .on_click(Msg::Menu(MenuMsg::Redo));
+        *item = menus::edit_command_item(
+            crate::shell::commands::CommandId::Redo,
+            caption("&Redo", redo_label),
+            redo_label.is_some(),
+        );
     }
 }
 

@@ -34,6 +34,7 @@ pub enum Msg {
     Tree(TreeMsg),
     Problems(ProblemsMsg),
     Goto(GotoMsg),
+    Palette(PaletteMsg),
     Find(FindMsg),
     #[allow(dead_code)] // exercised by Harness tests and available for scripted edits
     Command(CommandMsg),
@@ -1008,6 +1009,16 @@ pub enum MenuMsg {
     GitHistory,
     GitInitialize,
     Options,
+    /// Edit > View command palette (Ctrl+P / Cmd+P).
+    ShowPalette,
+    /// Window > Close All Documents.
+    CloseAllDocuments,
+    /// Create a new record in `table` (registry-driven "Add <record>" commands).
+    AddRecord(String),
+    /// Open one of the built-in documents (`Formulas`, `Simulator`, schemas, graphics, ...).
+    OpenDocument(DocKey),
+    /// Activate an already open document tab.
+    ActivateDocument(DocKey),
 }
 
 /// Events from the dock host.
@@ -1018,6 +1029,8 @@ pub enum DockMsg {
     StateChanged(String, DockPanelState),
     LayoutChanged,
     DocumentOrderChanged(Vec<String>),
+    /// Double-clicking a document tab title promotes a preview tab to persistent.
+    PromoteDocument(String),
 }
 
 /// Project opening: the path prompt, its result, and the background load.
@@ -1042,7 +1055,9 @@ pub enum ProjectMsg {
 pub enum DocumentMsg {
     #[allow(dead_code)] // exposed for tests and later milestones
     Open(DocKey),
+    #[allow(dead_code)]
     Activate(DocKey),
+    #[allow(dead_code)]
     CloseAll,
     /// The "Save changes?" prompt for a dirty document was answered.
     ClosePromptResult(ModalResult),
@@ -1351,6 +1366,8 @@ pub enum TreeMsg {
     Expand(NodeId),
     Collapse(NodeId),
     Activate(NodeId),
+    /// Single-click preview of a node's document.
+    Preview(NodeId),
     Escape,
     ContextMenu(Point),
     ContextAction {
@@ -1414,8 +1431,10 @@ pub enum ProblemsMsg {
     SetSeverity(Severity, bool),
     /// Sort by a column index (clicking the same column toggles direction).
     SortBy(usize),
-    /// Open the record/document for a problem row (double-click or Enter).
+    /// Open the record/document for a problem row (double-click or Enter), persistent.
     Activate(usize),
+    /// Single-click preview of a problem row's record/document.
+    Preview(usize),
     /// A problem row was right-clicked at a list-relative point.
     ContextMenu { row: usize, point: Point },
     /// A problem row's context menu item was clicked.
@@ -1445,6 +1464,17 @@ pub enum GotoMsg {
     Cancel,
 }
 
+/// Events from the command palette quick-pick.
+#[derive(Debug, Clone)]
+pub enum PaletteMsg {
+    /// The filter edit changed.
+    Filter(String),
+    /// The user accepted the row at this index in the shown list.
+    Pick(usize),
+    /// The palette was dismissed with Esc, an outside click or focus loss.
+    Cancel,
+}
+
 /// Events from the Find results panel and its query controls.
 #[derive(Debug, Clone)]
 pub enum FindMsg {
@@ -1468,8 +1498,10 @@ pub enum FindMsg {
     FocusQuery,
     /// The results list was laid out at a new width.
     PanelResized(i32),
-    /// A result row was activated (double click / Enter).
+    /// A result row was activated (double click / Enter), persistent.
     Activate(usize),
+    /// Single-click preview of a result row.
+    Preview(usize),
     /// A background record thumbnail finished decoding.
     ThumbReady(ThumbReady),
 }

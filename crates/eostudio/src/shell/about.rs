@@ -88,7 +88,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
 }
 
 const HELP_WIDTH: i32 = 520;
-const HELP_HEIGHT: i32 = 392;
+const HELP_HEIGHT: i32 = 412;
 
 /// Shows the F1 Help summary: what the main areas do and the core shortcuts.
 pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
@@ -111,9 +111,10 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     );
     form.add(
         Label::new(
-            "Open a project from the Welcome page, then double-click a record, map, quest, \
-             graphic or client file in the Project tree. Changes stay in memory until you \
-             save the project; undo and redo cover every edit.",
+            "Open a project from the Welcome page, then single-click a record, map, quest, \
+             graphic or client file in the Project tree to preview it, or double-click to \
+             open it in a persistent tab. Changes stay in memory until you save the project; \
+             undo and redo cover every edit.",
         )
         .show_accel_char(false)
         .word_wrap(true)
@@ -134,6 +135,10 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         ("Ctrl+O", "Open project"),
         ("Ctrl+S / Ctrl+Shift+S", "Save project / save all"),
         ("Ctrl+F, F3, Shift+F3", "Find, find next, find previous"),
+        (
+            "Ctrl+P / Cmd+P",
+            "Command palette: search and run any command",
+        ),
         ("Ctrl+,", "Go to a record or map"),
         ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
         ("Ctrl+W / Ctrl+F4", "Close the active document"),

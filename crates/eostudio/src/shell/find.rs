@@ -521,6 +521,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
             .column(Column::new("Result").width(340))
             .column(Column::new("Match").width(480))
             .virtual_rows(0, |_| ListItem::new(""))
+            .on_click(|row| Msg::Find(FindMsg::Preview(row)))
             .on_activate(|row| Msg::Find(FindMsg::Activate(row))),
     );
     FindWidgets {
@@ -781,7 +782,12 @@ impl App {
                     }
                 }
             }
-            FindMsg::Activate(row) => self.activate_find_row(ui, row),
+            FindMsg::Activate(row) => self.activate_find_row_mode(ui, row, false),
+            FindMsg::Preview(row) => {
+                self.activate_find_row_mode(ui, row, true);
+                // Previewing from a single click keeps keyboard focus in the results list.
+                ui.focus(self.find.widgets.list);
+            }
             FindMsg::ThumbReady(ready) => self.find_thumb_ready(ui, ready),
         }
     }
@@ -915,6 +921,10 @@ impl App {
     }
 
     fn activate_find_row(&mut self, ui: &mut Ui<Msg>, item_row: usize) {
+        self.activate_find_row_mode(ui, item_row, false);
+    }
+
+    fn activate_find_row_mode(&mut self, ui: &mut Ui<Msg>, item_row: usize, preview: bool) {
         let Some(result_index) = self.find.view_rows.get(item_row).copied() else {
             return;
         };
@@ -924,17 +934,26 @@ impl App {
         self.find.current = Some(item_row);
         let list = self.find.widgets.list;
         ui[list].select(Some(item_row));
-        self.activate_search_match(ui, &search_match);
+        self.activate_search_match(ui, &search_match, preview);
     }
 
-    fn activate_search_match(&mut self, ui: &mut Ui<Msg>, search_match: &SearchMatch) {
+    fn activate_search_match(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        search_match: &SearchMatch,
+        preview: bool,
+    ) {
         match &search_match.location {
             SearchLocation::Record { table, key, path } => {
                 let doc = DocKey::Record {
                     table: table.clone(),
                     key: key.clone(),
                 };
-                self.open_document(doc.clone(), ui);
+                if preview {
+                    self.open_document_preview(doc.clone(), ui);
+                } else {
+                    self.open_document(doc.clone(), ui);
+                }
                 if let Some(path) = path {
                     self.focus_find_field(ui, &doc, path);
                 }
@@ -950,7 +969,11 @@ impl App {
                     table: owner_table.clone(),
                     key: owner_key.clone(),
                 };
-                self.open_document(doc.clone(), ui);
+                if preview {
+                    self.open_document_preview(doc.clone(), ui);
+                } else {
+                    self.open_document(doc.clone(), ui);
+                }
                 let full = if let Some(path) = path {
                     if path.as_str().is_empty() {
                         format!("{table}[{index}]")
@@ -968,14 +991,22 @@ impl App {
                     _ => None,
                 };
                 let key = key.clone();
-                self.open_map_at(ui, &key, tile);
+                if preview {
+                    self.open_map_at_preview(ui, &key, tile);
+                } else {
+                    self.open_map_at(ui, &key, tile);
+                }
             }
             SearchLocation::ClientText { file, line } | SearchLocation::HelpPage { file, line } => {
-                self.open_text_at(ui, file, *line);
+                self.open_text_at_mode(ui, file, *line, preview);
             }
             SearchLocation::Quest { key, line } => {
                 let key = key.clone();
-                self.open_quest_at(ui, &key, Some(*line), None);
+                if preview {
+                    self.open_quest_at_preview(ui, &key, Some(*line), None);
+                } else {
+                    self.open_quest_at(ui, &key, Some(*line), None);
+                }
             }
         }
     }
@@ -1012,16 +1043,37 @@ impl App {
     }
 
     pub(crate) fn open_text_at(&mut self, ui: &mut Ui<Msg>, file: &str, line: u32) {
+        self.open_text_at_mode(ui, file, line, false);
+    }
+
+    pub(crate) fn open_text_at_preview(&mut self, ui: &mut Ui<Msg>, file: &str, line: u32) {
+        self.open_text_at_mode(ui, file, line, true);
+    }
+
+    pub(crate) fn open_text_at_mode(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        file: &str,
+        line: u32,
+        preview: bool,
+    ) {
         let doc = DocKey::Text(file.to_owned());
         let index = if let Some(index) = self
             .documents
             .iter()
             .position(|document| document.key == doc)
         {
+            if !preview {
+                self.promote_preview_index(ui, index);
+            }
             ui.activate_panel(self.documents[index].panel);
             index
         } else {
-            self.open_document(doc.clone(), ui);
+            if preview {
+                self.open_document_preview(doc.clone(), ui);
+            } else {
+                self.open_document(doc.clone(), ui);
+            }
             let Some(index) = self
                 .documents
                 .iter()

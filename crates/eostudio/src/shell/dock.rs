@@ -62,7 +62,8 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
                 Msg::Dock(DockMsg::DocumentOrderChanged(
                     ids.iter().map(|id| (*id).to_owned()).collect(),
                 ))
-            }),
+            })
+            .on_tab_double_click(|id| Msg::Dock(DockMsg::PromoteDocument(id.to_owned()))),
     );
 
     let project_body = Panel::new().bevel_outer(bevel::Bevel::None);

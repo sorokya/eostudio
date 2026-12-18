@@ -313,6 +313,7 @@ fn tree_widget(
         .on_expand(|node| Msg::Tree(TreeMsg::Expand(node)))
         .on_collapse(|node| Msg::Tree(TreeMsg::Collapse(node)))
         .on_change(|node| Msg::Tree(TreeMsg::Selected(node)))
+        .on_click(|node| Msg::Tree(TreeMsg::Preview(node)))
         .on_activate(|node| Msg::Tree(TreeMsg::Activate(node)))
         .tooltip_for(move |node| {
             let mut context = tooltip_context
@@ -1574,6 +1575,18 @@ impl App {
                     self.tree.expanded.remove(section);
                 }
             }
+            TreeMsg::Preview(node) => {
+                let Some(key) = self.tree.key_of(ui, self.project_tree, node) else {
+                    return;
+                };
+                if !key.starts_with("table:")
+                    && let Some(doc) = doc_key_for_node(&key)
+                {
+                    self.open_document_preview(doc, ui);
+                    // A single click browses in the tree; keep the keyboard focus there.
+                    ui.focus(self.project_tree);
+                }
+            }
             TreeMsg::Activate(node) => {
                 let Some(key) = self.tree.key_of(ui, self.project_tree, node) else {
                     return;
@@ -1661,10 +1674,10 @@ impl App {
                         self.open_record_ref(ui, &owner_table, &owner_key);
                     }
                     eostudio_core::index::Source::Map { key, .. } => {
-                        self.open_map_at(ui, &key, tile);
+                        self.open_map_at_preview(ui, &key, tile);
                     }
                     eostudio_core::index::Source::Quest { key } => {
-                        self.open_quest_at(ui, &key, None, state.as_deref());
+                        self.open_quest_at_preview(ui, &key, None, state.as_deref());
                     }
                 }
             }

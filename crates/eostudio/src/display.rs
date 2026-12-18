@@ -308,6 +308,27 @@ pub fn table_title(table: &str) -> String {
     }
 }
 
+/// Title-case singular label for a table, used by "Add <record>" and "New <record>"
+/// commands (`skill_masters` -> `Skill Master`, `npcs` -> `NPC`).
+pub fn table_singular_title(table: &str) -> String {
+    match table {
+        "items" => "Item".to_owned(),
+        "npcs" => "NPC".to_owned(),
+        "spells" => "Spell".to_owned(),
+        "classes" => "Class".to_owned(),
+        "shops" => "Shop".to_owned(),
+        "inns" => "Inn".to_owned(),
+        "skill_masters" => "Skill Master".to_owned(),
+        "drops" => "Drop".to_owned(),
+        "talk" => "Talk Line".to_owned(),
+        "maps" => "Map".to_owned(),
+        "quests" => "Quest".to_owned(),
+        "strings" | "client_strings" => "String Table".to_owned(),
+        "help" | "help_pages" => "Help Page".to_owned(),
+        other => humanize_slug(&table_singular_noun(other).replace('_', " ")),
+    }
+}
+
 /// Singular noun for a table used in a sentence (`quests` -> `quest`).
 pub fn table_singular_noun(table: &str) -> &'static str {
     match table {

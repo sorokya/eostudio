@@ -78,6 +78,9 @@ pub struct Document {
     pub key: DocKey,
     pub panel: Handle<DockPanel>,
     pub open: bool,
+    /// A VS Code-style preview tab: italic title, replaced by the next single-click
+    /// preview and made persistent on double-click or first edit.
+    pub preview: bool,
     /// Whether the record differs from its last save point.
     pub dirty: bool,
     /// Per-document undo history.
@@ -126,6 +129,7 @@ impl Document {
             key,
             panel,
             open: true,
+            preview: false,
             dirty: false,
             undo,
             save_point,

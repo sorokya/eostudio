@@ -2607,3 +2607,368 @@ fn ux_shell_header_strips_use_plain_language() {
         save_app_screenshot(&mut h, "ux-shell-quest-1024.png");
     }
 }
+
+fn fb5_tree_label_point(h: &mut Harness<App>, target: bevel::NodeId) -> Option<Point> {
+    let tree = h.app().project_tree;
+    let rect = h.widget_rect(tree)?;
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    for y in (0..rect.height).step_by(2) {
+        // Start on the label, past the hierarchy line and row icon.
+        for x in (45..rect.width.saturating_sub(4)).step_by(4) {
+            if h.ui()[tree].hit_test(Point::new(x, y), font.as_ref(), &metrics) == Some(target) {
+                return Some(Point::new(rect.x + x, rect.y + y));
+            }
+        }
+    }
+    None
+}
+
+fn fb5_tree_record_point(h: &mut Harness<App>, node_key: &str) -> Point {
+    let tree = h.app().project_tree;
+    let node = h.ui()[tree]
+        .find(node_key)
+        .unwrap_or_else(|| panic!("tree node {node_key} is built"));
+    fb5_tree_label_point(h, node).unwrap_or_else(|| panic!("tree node {node_key} is visible"))
+}
+
+fn fb5_wait_project(h: &mut Harness<App>, path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !(h.app().open.as_ref().is_some_and(|open| open.path == path)
+        && h.app().pending_load.is_none())
+    {
+        assert!(Instant::now() < deadline, "project did not finish loading");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let _ = h.render();
+    }
+    let _ = h.render();
+}
+
+#[test]
+fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping preview_tabs_replace_promote_on_double_click_and_edit_persist: test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("fb5-preview-tabs");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1200, 800).expect("a GPU adapter");
+    fb5_wait_project(&mut h, &project_dir);
+
+    let tree = h.app().project_tree;
+    let items_root = h.ui()[tree].find("table:items").expect("Items section");
+    h.send(Msg::Tree(TreeMsg::Expand(items_root)));
+    let _ = h.render();
+    let tree = h.app().project_tree;
+    let items_root = h.ui()[tree].find("table:items").expect("Items section");
+    let children = h.ui()[tree]
+        .children(items_root)
+        .expect("expanded Items rows")
+        .to_vec();
+    assert!(children.len() >= 3, "at least three item rows");
+    let node_keys: Vec<String> = children
+        .iter()
+        .take(3)
+        .map(|node| h.ui()[tree].key(*node).expect("row key").to_owned())
+        .collect();
+    let doc_key = |node_key: &str| -> DocKey {
+        let key = node_key
+            .strip_prefix("record:items:")
+            .expect("record node key");
+        DocKey::Record {
+            table: "items".to_owned(),
+            key: Key::new(key).expect("valid item key"),
+        }
+    };
+    let doc1 = doc_key(&node_keys[0]);
+    let doc2 = doc_key(&node_keys[1]);
+    let doc3 = doc_key(&node_keys[2]);
+    let host = h.app().dock;
+
+    // A single click opens a preview tab (italic title and preview flag).
+    let point1 = fb5_tree_record_point(&mut h, &node_keys[0]);
+    h.click(point1);
+    let _ = h.render();
+    assert_eq!(h.app().documents.len(), 1);
+    assert_eq!(h.app().documents[0].key, doc1);
+    assert!(h.app().documents[0].preview, "single click opens a preview");
+    let panel1 = h.app().documents[0].panel;
+    let id1 = doc1.panel_id();
+    let id2 = doc2.panel_id();
+    assert!(h.ui()[panel1].is_preview());
+    assert_eq!(h.ui()[host].is_panel_preview(&id1), Some(true));
+    save_app_screenshot(&mut h, "fb5-shell-preview-tab.png");
+
+    // A single click on another record replaces the preview: at most one preview tab.
+    let point2 = fb5_tree_record_point(&mut h, &node_keys[1]);
+    h.click(point2);
+    let _ = h.render();
+    assert_eq!(h.app().documents.len(), 1);
+    assert_eq!(h.app().documents[0].key, doc2);
+    assert!(h.app().documents[0].preview);
+    assert_eq!(
+        h.ui()[host].document_order(),
+        vec![id2.as_str()],
+        "the replaced preview tab is gone, not hidden"
+    );
+
+    // Double-clicking a Project tree row opens/promotes it as a persistent tab.
+    h.double_click(point1);
+    let _ = h.render();
+    assert_eq!(h.app().documents.len(), 1);
+    assert_eq!(h.app().documents[0].key, doc1);
+    assert!(!h.app().documents[0].preview, "double click persists");
+    let panel1 = h.app().documents[0].panel;
+    assert!(!h.ui()[panel1].is_preview());
+    assert_eq!(h.ui()[host].is_panel_preview(&id1), Some(false));
+
+    // A preview opens beside the persistent tab...
+    h.click(point2);
+    let _ = h.render();
+    assert_eq!(h.app().documents.len(), 2);
+    let preview_doc = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc2)
+        .expect("preview document");
+    assert!(preview_doc.preview);
+    save_app_screenshot(&mut h, "fb5-shell-preview-tab-mix.png");
+
+    // ...and double-clicking its tab title promotes it to persistent.
+    let host_rect = h.widget_rect(host).expect("dock host laid out");
+    let tab = h.ui()[host].tab_rect(&id2).expect("preview document tab");
+    let tab_title = Point::new(
+        host_rect.x + tab.x + (tab.width / 2).max(8),
+        host_rect.y + tab.y + tab.height / 2,
+    );
+    h.double_click(tab_title);
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().all(|document| !document.preview),
+        "double-clicking the preview tab title promotes it"
+    );
+    assert_eq!(h.ui()[host].is_panel_preview(&id2), Some(false));
+
+    // A new preview opens beside persistent tabs, but is not saved in the workspace.
+    let point3 = fb5_tree_record_point(&mut h, &node_keys[2]);
+    h.click(point3);
+    let _ = h.render();
+    assert_eq!(h.app().documents.len(), 3);
+    let doc3_state = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc3)
+        .expect("third preview document");
+    assert!(doc3_state.preview);
+    let id3 = doc3.panel_id();
+
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    assert!(h.app().open.is_none());
+    let saved = Settings::load();
+    let workspace = saved.workspace_for(&Settings::project_key(&project_dir));
+    let saved_docs: Vec<&str> = workspace.documents.iter().map(String::as_str).collect();
+    assert_eq!(
+        workspace.documents.len(),
+        2,
+        "only persistent tabs are saved"
+    );
+    assert!(saved_docs.contains(&crate::documents::encode_document_key(&doc1).as_str()));
+    assert!(saved_docs.contains(&crate::documents::encode_document_key(&doc2).as_str()));
+    assert!(!saved_docs.contains(&crate::documents::encode_document_key(&doc3).as_str()));
+
+    // Reopen: persistent tabs return, the transient preview does not.
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+    fb5_wait_project(&mut h, &project_dir);
+    assert_eq!(h.app().documents.len(), 2);
+    assert!(h.app().documents.iter().all(|document| !document.preview));
+    assert_eq!(
+        h.app()
+            .documents
+            .iter()
+            .map(|document| document.key.clone())
+            .collect::<Vec<_>>(),
+        vec![doc1.clone(), doc2.clone()]
+    );
+
+    // Re-open the third item as a preview and edit it: the edit persists the tab at once.
+    let tree = h.app().project_tree;
+    if let Some(items) = h.ui()[tree].find("table:items") {
+        h.send(Msg::Tree(TreeMsg::Expand(items)));
+        let _ = h.render();
+    }
+    let point3 = fb5_tree_record_point(&mut h, &node_keys[2]);
+    h.click(point3);
+    let _ = h.render();
+    assert_eq!(h.app().documents.len(), 3);
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc3)
+            .is_some_and(|document| document.preview)
+    );
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc3.clone(),
+        path: FieldPath::new("name"),
+        value: "Edited Preview Item".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let edited = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc3)
+        .expect("edited preview document");
+    assert!(edited.dirty);
+    assert!(!edited.preview, "an edit promotes the preview immediately");
+    assert_eq!(h.ui()[host].is_panel_preview(&id3), Some(false));
+}
+
+#[test]
+fn command_palette_filters_fuzzy_and_runs_add_shop() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping command_palette_filters_fuzzy_and_runs_add_shop: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("fb5-command-palette");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1200, 800).expect("a GPU adapter");
+    fb5_wait_project(&mut h, &project_dir);
+
+    let shops_before: BTreeSet<String> = h
+        .app()
+        .open
+        .as_ref()
+        .and_then(|open| open.project.tables.get("shops"))
+        .map(|shops| shops.keys().map(|key| key.as_str().to_owned()).collect())
+        .unwrap_or_default();
+    let shop_count = shops_before.len();
+
+    // Ctrl+P opens the shared-registry palette picker with all menu actions and
+    // the project-driven Add/Open/Build commands.
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(h.app().palette_state.open, "Ctrl+P opens the palette");
+    let picker = h.app().palette_state.pick;
+    assert!(h.ui()[picker].is_open(), "the pick list popup is open");
+    assert_eq!(h.ui()[picker].filter(), "");
+    let labels: Vec<String> = h
+        .app()
+        .palette_state
+        .specs
+        .iter()
+        .map(|spec| spec.palette_label())
+        .collect();
+    for expected in [
+        "Add Item",
+        "Add NPC",
+        "Add Spell",
+        "Add Class",
+        "Add Shop",
+        "Add Inn",
+        "Add Skill Master",
+        "Add Map",
+        "Add Quest",
+        "Open Formulas",
+        "Open Combat Simulator",
+        "Open Items Schema",
+        "Build Project\u{2026}",
+        "Import Vanilla Server\u{2026}",
+        "Export Vanilla Server\u{2026}",
+        "Export Deep (EoPub serv_*.epf)\u{2026}",
+        "Command Palette\u{2026}",
+    ] {
+        assert!(
+            labels.iter().any(|label| label == expected),
+            "palette is missing {expected:?}: {labels:?}"
+        );
+    }
+    let rows = crate::shell::commands::pick_rows(
+        &h.app().palette_state.specs,
+        &h.app().palette_state.shown,
+    );
+    let palette_row = rows
+        .iter()
+        .find(|row| row.text == "Command Palette\u{2026}")
+        .expect("palette lists its own command");
+    assert_eq!(
+        palette_row.detail.as_deref(),
+        Some(bevel::Shortcut::command('p').to_string().as_str()),
+        "the palette row shows the command shortcut"
+    );
+
+    // Arrow keys move the selection and Esc closes the palette.
+    assert_eq!(h.ui()[picker].selected(), Some(0));
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(h.ui()[picker].selected(), Some(1));
+    h.press_key(InputKey::Up, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(h.ui()[picker].selected(), Some(0));
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(!h.app().palette_state.open);
+    assert!(!h.ui()[picker].is_open());
+    assert!(h.app().documents.is_empty());
+
+    // Filtering "add shop" ranks Add Shop first; Enter runs it and creates a shop.
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    h.type_text("add shop");
+    let _ = h.render();
+    assert_eq!(h.app().palette_state.filter, "add shop");
+    assert_eq!(h.ui()[picker].filter(), "add shop");
+    let shown = h.app().palette_state.shown.clone();
+    assert!(!shown.is_empty());
+    let top = &h.app().palette_state.specs[shown[0]];
+    assert_eq!(top.palette_label(), "Add Shop");
+    assert_eq!(h.ui()[picker].len(), shown.len());
+    assert_eq!(h.ui()[picker].selected(), Some(0));
+    save_app_screenshot(&mut h, "fb5-shell-command-palette.png");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert!(!h.app().palette_state.open);
+    assert!(!h.ui()[picker].is_open());
+
+    let open = h.app().open.as_ref().expect("project still open");
+    let shops = open.project.tables.get("shops").expect("shops table");
+    assert_eq!(shops.len(), shop_count + 1, "Add Shop created a record");
+    let new_key = shops
+        .keys()
+        .find(|key| !shops_before.contains(key.as_str()))
+        .cloned()
+        .expect("new shop key");
+    let expected_doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: new_key,
+    };
+    let document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == expected_doc)
+        .expect("Add Shop opened the new shop editor");
+    assert!(
+        !document.preview,
+        "a palette command opens a persistent document"
+    );
+    let host = h.app().dock;
+    assert_eq!(
+        h.ui()[host].is_panel_preview(&expected_doc.panel_id()),
+        Some(false)
+    );
+}
