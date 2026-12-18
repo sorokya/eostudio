@@ -2883,7 +2883,7 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
         "Open Formulas",
         "Open Items Schema",
         "Build Project\u{2026}",
-        "Import Vanilla Server\u{2026}",
+        "Import\u{2026}",
         "Export Vanilla Server\u{2026}",
         "Export Deep (EoPub serv_*.epf)\u{2026}",
         "Command Palette\u{2026}",

@@ -58,12 +58,11 @@ impl App {
                 .as_ref()
                 .map(|dialog| (dialog.folder.clone(), Some(dialog.form)))
                 .unwrap_or_default(),
-            FolderTarget::ImportSource => self
-                .import_dialog
-                .as_ref()
-                .map(|dialog| (dialog.source.clone(), Some(dialog.form)))
-                .unwrap_or_default(),
-            FolderTarget::ImportTarget => self
+            FolderTarget::ImportFolder => (
+                self.settings.default_import_folder.clone(),
+                self.import_dialog.as_ref().map(|dialog| dialog.form),
+            ),
+            FolderTarget::ImportProjectFolder => self
                 .import_dialog
                 .as_ref()
                 .map(|dialog| (dialog.target.clone(), Some(dialog.form)))
@@ -134,19 +133,23 @@ impl App {
                     crate::dialogs::new_project::update_dialog(ui, dialog);
                 }
             }
-            FolderTarget::ImportSource => {
-                if let Some(dialog) = self.import_dialog.as_mut() {
-                    dialog.source = path.clone();
-                    ui[dialog.source_edit].set_text(path);
-                    ui[dialog.source_edit].select(0, 0);
-                    crate::dialogs::import::update_dialog(ui, dialog);
-                }
+            FolderTarget::ImportFolder => {
+                self.add_import_paths(ui, &[PathBuf::from(path)]);
             }
-            FolderTarget::ImportTarget => {
+            FolderTarget::ImportProjectFolder => {
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.target = path.clone();
-                    ui[dialog.target_edit].set_text(path);
+                    ui[dialog.target_edit].set_text(path.clone());
                     ui[dialog.target_edit].select(0, 0);
+                    if dialog.name.trim().is_empty() {
+                        let leaf = Path::new(&path)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        dialog.name = leaf.clone();
+                        ui[dialog.name_edit].set_text(leaf);
+                    }
+                    dialog.clear_errors();
                     crate::dialogs::import::update_dialog(ui, dialog);
                 }
             }

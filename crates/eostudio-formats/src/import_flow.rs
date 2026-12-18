@@ -1,0 +1,1662 @@
+//! Auto-detection and selective import planning for the single Import dialog.
+//!
+//! Everything here works on in-memory file bytes and is wasm-clean: the app
+//! walks folders and reads files, then hands them to [`detect_file`] /
+//! [`discover`]. The result describes one row per data set, the sources that
+//! provide it, whether they conflict, and how sources relate to an open
+//! project. [`import_selected`] applies the user's choices through the existing
+//! format importers (vanilla, client, eoserv, deep).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use eostudio_core::project::{Project, content_hash, hash_bytes};
+use eostudio_core::schema::{ClientStringSchema, Schema, presets};
+use thiserror::Error;
+
+use crate::ConflictCounts;
+use crate::ConflictPolicy;
+use crate::client::{self, ClientFile};
+use crate::codec;
+use crate::deep::{self, DeepFile};
+use crate::edf;
+use crate::ehf;
+use crate::emf::{EMF_LAYOUT, decode_map};
+use crate::eoserv::{self, EoservFile};
+use crate::loss::LossReport;
+use crate::vanilla::{self, VanillaFile};
+
+/// One file handed to detection by the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputFile {
+    /// The file's real path (used for display, errors and re-reading on import).
+    pub path: String,
+    /// Path relative to the added folder (forward slashes), or the file name.
+    pub relative: String,
+    /// The folder or file the user added; split pub parts from one folder share it.
+    pub origin: String,
+    pub bytes: Vec<u8>,
+    /// Modification time in milliseconds since the Unix epoch, when known.
+    pub modified: Option<u64>,
+}
+
+/// What a file is, in plain user-facing terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DetectedFormat {
+    VanillaPub,
+    Map,
+    QuestOriginal,
+    QuestEoplus,
+    ClientGraphics,
+    ClientText,
+    ClientHelp,
+    ClientConfig,
+    EoservData,
+    DeepServer,
+    NotRecognised,
+}
+
+impl DetectedFormat {
+    /// The format label shown in the Import dialog.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::VanillaPub => "Vanilla pub",
+            Self::Map => "Map (EMF)",
+            Self::QuestOriginal => "Vanilla quest",
+            Self::QuestEoplus => "EO+ quest",
+            Self::ClientGraphics => "Client graphics (EGF)",
+            Self::ClientText => "Client text (EDF)",
+            Self::ClientHelp => "Client help (EHF)",
+            Self::ClientConfig => "Client configuration",
+            Self::EoservData => "EOSERV data",
+            Self::DeepServer => "Deep (EoPub)",
+            Self::NotRecognised => "Not recognised",
+        }
+    }
+}
+
+/// The identity of one data set (one row in the dialog).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DataSetId {
+    /// A schema table (`items`, `npcs`, `shops`, ...).
+    Table(String),
+    /// One map by its numeric id.
+    Map(u32),
+    /// One quest by its numeric id.
+    Quest(u32),
+    /// One client graphics library (`gfx021`).
+    Graphics(String),
+    /// One EDF string table (`dat001`).
+    ClientText(String),
+    /// One EHF help page, by its source stem.
+    ClientHelp(String),
+    /// The combat formulas (`formulas.ini`).
+    Formulas,
+    /// A per-user client configuration file (always skipped).
+    Config(String),
+    /// An unrecognised or unreadable file (always skipped).
+    Unknown(String),
+}
+
+/// One detected file, before related files are grouped into data-set rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetectedFile {
+    pub source_path: String,
+    pub relative: String,
+    pub origin: String,
+    /// Normalised relative path passed to the format importer.
+    pub import_path: String,
+    pub dataset: DataSetId,
+    pub format: DetectedFormat,
+    pub modified: Option<u64>,
+    pub content_hash: String,
+    /// Presets whose layout decoded this file cleanly; empty when the file
+    /// does not depend on a schema preset.
+    pub preset_candidates: Vec<String>,
+    /// Plain reason this file is listed and skipped.
+    pub skipped_reason: Option<String>,
+}
+
+impl DetectedFile {
+    pub fn is_skipped(&self) -> bool {
+        self.skipped_reason.is_some()
+    }
+}
+
+/// One file inside a source candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFileEntry {
+    /// The file's real path, used to re-read bytes when importing.
+    pub source_path: String,
+    /// The normalised path the format importer expects.
+    pub import_path: String,
+    /// The relative path shown in tooltips.
+    pub relative: String,
+    /// FNV-1a hash of the file bytes (for byte-identical conflict notes).
+    pub content_hash: String,
+}
+
+/// One source (a single file, or all split parts from one added folder) that
+/// provides a data set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceCandidate {
+    pub format: DetectedFormat,
+    pub origin: String,
+    pub files: Vec<SourceFileEntry>,
+    pub modified: Option<u64>,
+    pub content_hash: String,
+}
+
+impl SourceCandidate {
+    /// A readable label for the source (the file path, or the first path plus
+    /// the number of extra parts).
+    pub fn display_source(&self) -> String {
+        match self.files.as_slice() {
+            [] => self.origin.clone(),
+            [only] => only.source_path.clone(),
+            [first, rest @ ..] => format!("{} (+{} more)", first.source_path, rest.len()),
+        }
+    }
+
+    /// The short source name used in radio captions such as
+    /// `Replace with dat001.eif`.
+    pub fn short_label(&self) -> String {
+        let first = self
+            .files
+            .first()
+            .map(|file| {
+                file.source_path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(&file.source_path)
+                    .to_owned()
+            })
+            .unwrap_or_else(|| self.origin.clone());
+        if self.files.len() > 1 {
+            format!("{first} (+{} more)", self.files.len() - 1)
+        } else {
+            first
+        }
+    }
+
+    pub fn content(&self) -> String {
+        let hashes: Vec<String> = self
+            .files
+            .iter()
+            .map(|file| file.content_hash.clone())
+            .collect();
+        let chunks: Vec<&[u8]> = hashes.iter().map(String::as_bytes).collect();
+        content_hash(&chunks)
+    }
+}
+
+/// One row in the Import dialog: a data set, its sources, and skip state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveryRow {
+    pub id: DataSetId,
+    pub label: String,
+    pub candidates: Vec<SourceCandidate>,
+    /// Default source choice: the most recently modified candidate.
+    pub default_candidate: usize,
+    /// True when every candidate has byte-identical files.
+    pub identical: bool,
+    /// The format of a skipped row (when `candidates` is empty).
+    pub format: DetectedFormat,
+    /// The source file of a skipped row (when `candidates` is empty).
+    pub source_path: Option<String>,
+    /// Why this row is listed and skipped, if it cannot be imported.
+    pub skipped_reason: Option<String>,
+}
+
+impl DiscoveryRow {
+    /// Whether two or more sources provide this data set.
+    pub fn is_conflict(&self) -> bool {
+        self.candidates.len() > 1
+    }
+
+    /// Whether the row can be included in an import.
+    pub fn selectable(&self) -> bool {
+        self.skipped_reason.is_none() && !self.candidates.is_empty()
+    }
+
+    /// The detected format for the chosen source.
+    pub fn format_for(&self, chosen: usize) -> DetectedFormat {
+        if self.candidates.is_empty() {
+            self.format
+        } else {
+            self.candidates
+                .get(chosen)
+                .or_else(|| self.candidates.first())
+                .map_or(self.format, |candidate| candidate.format)
+        }
+    }
+
+    /// The format label for the chosen source.
+    pub fn format_label(&self, chosen: usize) -> &'static str {
+        self.format_for(chosen).label()
+    }
+
+    /// The chosen source's display label, or `None` for a skipped row.
+    pub fn source_label(&self, chosen: usize) -> Option<String> {
+        self.candidates
+            .get(chosen)
+            .or_else(|| self.candidates.first())
+            .map(SourceCandidate::display_source)
+    }
+
+    /// Tooltip detail for a row: the skip reason, or the source details and
+    /// conflict note.
+    pub fn tooltip(&self, chosen: usize) -> String {
+        if let Some(reason) = &self.skipped_reason {
+            return reason.clone();
+        }
+        let mut lines = vec![self.label.clone()];
+        for (index, candidate) in self.candidates.iter().enumerate() {
+            let marker = if index == chosen { "*" } else { " " };
+            lines.push(format!(
+                "{marker} {} ({})",
+                candidate.display_source(),
+                candidate.format.label()
+            ));
+            for file in &candidate.files {
+                if file.relative != file.source_path {
+                    lines.push(format!("    {}", file.relative));
+                }
+            }
+        }
+        if self.identical && self.candidates.len() > 1 {
+            lines
+                .push("All sources are byte-identical; the choice makes no difference.".to_owned());
+        }
+        lines.join("\n")
+    }
+}
+
+/// What detection worked out about the project's game version/schema preset.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PresetDetection {
+    /// Set when one preset fits automatically; `None` means the UI must ask.
+    pub detected: Option<String>,
+    /// The presets the user may choose between (preset order).
+    pub choices: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+impl PresetDetection {
+    pub fn is_ambiguous(&self) -> bool {
+        self.detected.is_none()
+    }
+
+    /// The preset to use before the user changes the choice.
+    pub fn default_choice(&self) -> String {
+        if let Some(detected) = &self.detected {
+            return detected.clone();
+        }
+        if self
+            .choices
+            .iter()
+            .any(|name| name == presets::DEFAULT_PRESET)
+        {
+            presets::DEFAULT_PRESET.to_owned()
+        } else {
+            self.choices
+                .first()
+                .cloned()
+                .unwrap_or_else(|| presets::DEFAULT_PRESET.to_owned())
+        }
+    }
+}
+
+/// Result of detecting a batch of files.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Discovery {
+    pub rows: Vec<DiscoveryRow>,
+    pub preset: PresetDetection,
+}
+
+impl Discovery {
+    pub fn conflict_count(&self) -> usize {
+        self.rows.iter().filter(|row| row.is_conflict()).count()
+    }
+}
+
+/// One dataset chosen for import, with bytes already read by the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedFile {
+    pub source_path: String,
+    pub import_path: String,
+    pub bytes: Vec<u8>,
+}
+
+/// One data set selected in the dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedDataset {
+    pub id: DataSetId,
+    pub label: String,
+    pub format: DetectedFormat,
+    /// Replace matching records/files instead of keeping the project versions.
+    pub replace_existing: bool,
+    pub files: Vec<SelectedFile>,
+}
+
+/// Aggregated result of a selective import.
+#[derive(Debug, Clone, Default)]
+pub struct FlowReport {
+    pub counts: BTreeMap<String, usize>,
+    pub warnings: Vec<String>,
+    pub passthrough: Vec<String>,
+    pub losses: LossReport,
+    pub conflicts: ConflictCounts,
+    pub imported: usize,
+}
+
+#[derive(Debug, Error)]
+pub enum FlowError {
+    #[error("{file}: {message}")]
+    File { file: String, message: String },
+    #[error("{0}")]
+    Message(String),
+}
+
+impl FlowError {
+    fn file(file: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::File {
+            file: file.into(),
+            message: message.into(),
+        }
+    }
+}
+
+fn default_string_schema() -> ClientStringSchema {
+    let source = presets::string_schema_source(presets::DEFAULT_PRESET);
+    Schema::parse("schema/strings.toml", source, &[])
+        .ok()
+        .and_then(|schema| schema.strings)
+        .unwrap_or_default()
+}
+
+fn table_label(table: &str) -> &str {
+    match table {
+        "items" => "Items",
+        "npcs" => "NPCs",
+        "spells" => "Spells",
+        "classes" => "Classes",
+        "shops" => "Shops",
+        "skill_masters" => "Skill Masters",
+        "drops" => "Drops",
+        "inns" => "Inns",
+        "talk" => "Talk",
+        "formulas" => "Combat Formulas",
+        _ => table,
+    }
+}
+
+fn dataset_label(id: &DataSetId, strings: &ClientStringSchema) -> String {
+    match id {
+        DataSetId::Table(table) => table_label(table).to_owned(),
+        DataSetId::Map(id) => format!("Map {id}"),
+        DataSetId::Quest(id) => format!("Quest {id}"),
+        DataSetId::Graphics(file) => {
+            let name = eostudio_core::gfx_lib::default_library_name(file).unwrap_or(file.as_str());
+            format!("Graphics: {name}")
+        }
+        DataSetId::ClientText(stem) => {
+            let title = strings
+                .table(stem)
+                .map(|table| table.title.clone())
+                .unwrap_or_else(|| stem.clone());
+            format!("Client Text: {title}")
+        }
+        DataSetId::ClientHelp(stem) => format!("Help: {stem}"),
+        DataSetId::Formulas => "Combat Formulas".to_owned(),
+        DataSetId::Config(_) => "Client Configuration".to_owned(),
+        DataSetId::Unknown(path) => path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned(),
+    }
+}
+
+fn row_sort_key(id: &DataSetId) -> (u8, u32, String) {
+    match id {
+        DataSetId::Table(table) => {
+            let order = presets::TABLE_NAMES
+                .iter()
+                .position(|name| *name == table)
+                .map(|index| index as u32 + 4)
+                .unwrap_or(3);
+            (0, order, table.clone())
+        }
+        DataSetId::Map(id) => (1, *id, String::new()),
+        DataSetId::Quest(id) => (2, *id, String::new()),
+        DataSetId::Graphics(file) => (
+            3,
+            eostudio_core::gfx_lib::library_number(file).unwrap_or(999),
+            file.clone(),
+        ),
+        DataSetId::ClientText(stem) => {
+            let number = stem
+                .strip_prefix("dat")
+                .and_then(|digits| digits.parse::<u32>().ok())
+                .unwrap_or(999);
+            (4, number, stem.clone())
+        }
+        DataSetId::ClientHelp(stem) => (5, 0, stem.to_ascii_lowercase()),
+        DataSetId::Formulas => (6, 0, String::new()),
+        DataSetId::Config(path) => (7, 0, path.clone()),
+        DataSetId::Unknown(path) => (8, 0, path.clone()),
+    }
+}
+
+fn basename(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+fn normalized_relative(relative: &str) -> String {
+    relative
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .to_owned()
+}
+
+fn preset_candidates_for(table: &str, layout: &str, bytes: &[u8]) -> (Vec<String>, Option<String>) {
+    let mut matched = Vec::new();
+    let mut first_error = None;
+    for preset in presets::preset_names() {
+        let Some(schema) = presets::load_table(preset, table) else {
+            continue;
+        };
+        match codec::decode(&schema, layout, bytes) {
+            Ok(_) => matched.push((*preset).to_owned()),
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error.to_string());
+                }
+            }
+        }
+    }
+    (matched, first_error)
+}
+
+fn skipped_file(
+    input: &InputFile,
+    dataset: DataSetId,
+    format: DetectedFormat,
+    reason: String,
+) -> DetectedFile {
+    DetectedFile {
+        source_path: input.path.clone(),
+        relative: normalized_relative(&input.relative),
+        origin: input.origin.clone(),
+        import_path: String::new(),
+        dataset,
+        format,
+        modified: input.modified,
+        content_hash: hash_bytes(&input.bytes),
+        preset_candidates: Vec::new(),
+        skipped_reason: Some(reason),
+    }
+}
+
+fn not_recognised(input: &InputFile, reason: String) -> DetectedFile {
+    skipped_file(
+        input,
+        DataSetId::Unknown(input.path.clone()),
+        DetectedFormat::NotRecognised,
+        reason,
+    )
+}
+
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Detects one file's format, data set and schema-preset candidates.
+///
+/// Pure over bytes: the app reads files and walks folders; this never touches
+/// the filesystem.
+pub fn detect_file(input: &InputFile) -> DetectedFile {
+    let relative = normalized_relative(&input.relative);
+    let name = basename(&relative).to_owned();
+    let lower = name.to_ascii_lowercase();
+    let content_hash = hash_bytes(&input.bytes);
+
+    // Per-user client configuration: recognised, deliberately skipped.
+    if lower == "setup.ini" {
+        return skipped_file(
+            input,
+            DataSetId::Config(input.path.clone()),
+            DetectedFormat::ClientConfig,
+            "Per-user client configuration is not tracked.".to_owned(),
+        );
+    }
+
+    // Vanilla / EOSERV / Deep single-file client pubs and Vanilla server pubs.
+    // The importer keys these by canonical `pub/<name>` paths.
+    let pub_probe = format!("pub/{lower}");
+    if let Some(table) = vanilla::table_for_path(&pub_probe) {
+        let (matched, error) = preset_candidates_for(table, vanilla::VANILLA_LAYOUT, &input.bytes);
+        if matched.is_empty() {
+            return not_recognised(
+                input,
+                format!(
+                    "Could not read {} as a {table} pub file: {}",
+                    input.path,
+                    error.unwrap_or_else(|| "unknown format".to_owned())
+                ),
+            );
+        }
+        return DetectedFile {
+            source_path: input.path.clone(),
+            relative,
+            origin: input.origin.clone(),
+            import_path: pub_probe,
+            dataset: DataSetId::Table(table.to_owned()),
+            format: DetectedFormat::VanillaPub,
+            modified: input.modified,
+            content_hash,
+            preset_candidates: matched,
+            skipped_reason: None,
+        };
+    }
+
+    // Deep server files (`serv_shops.epf`, ...).
+    if let Some(table) = deep::table_for_path(&lower) {
+        let (matched, error) = preset_candidates_for(table, deep::DEEP_LAYOUT, &input.bytes);
+        if matched.is_empty() {
+            return not_recognised(
+                input,
+                format!(
+                    "Could not read {} as a Deep {table} file: {}",
+                    input.path,
+                    error.unwrap_or_else(|| "unknown format".to_owned())
+                ),
+            );
+        }
+        return DetectedFile {
+            source_path: input.path.clone(),
+            relative,
+            origin: input.origin.clone(),
+            import_path: format!("pub/{lower}"),
+            dataset: DataSetId::Table(table.to_owned()),
+            format: DetectedFormat::DeepServer,
+            modified: input.modified,
+            content_hash,
+            preset_candidates: matched,
+            skipped_reason: None,
+        };
+    }
+
+    // Client EGF graphics libraries (`gfxNNN.egf`).
+    if let Some(stem) = lower.strip_suffix(".egf")
+        && let Some(digits) = stem.strip_prefix("gfx")
+        && is_digits(digits)
+    {
+        let library_stem = stem.to_owned();
+        match eostudio_egf::inspect(&input.bytes) {
+            Ok(_) => {
+                return DetectedFile {
+                    source_path: input.path.clone(),
+                    relative,
+                    origin: input.origin.clone(),
+                    import_path: format!("gfx/{library_stem}.egf"),
+                    dataset: DataSetId::Graphics(library_stem),
+                    format: DetectedFormat::ClientGraphics,
+                    modified: input.modified,
+                    content_hash,
+                    preset_candidates: Vec::new(),
+                    skipped_reason: None,
+                };
+            }
+            Err(error) => {
+                return not_recognised(
+                    input,
+                    format!(
+                        "Could not read {} as an EGF graphics file: {error}",
+                        input.path
+                    ),
+                );
+            }
+        }
+    }
+
+    // Client EDF string tables (`dat001.edf` .. `dat012.edf`).
+    if let Some(stem) = lower.strip_suffix(".edf")
+        && let Some(digits) = stem.strip_prefix("dat")
+        && digits.len() == 3
+        && is_digits(digits)
+        && edf::encoding_for_file(&lower).is_some()
+    {
+        let string_stem = stem.to_owned();
+        if let Err(error) = edf::decode_file(&lower, &input.bytes) {
+            return not_recognised(
+                input,
+                format!("Could not read {} as an EDF text file: {error}", input.path),
+            );
+        }
+        let strings = default_string_schema();
+        let derived = strings
+            .table(&string_stem)
+            .is_some_and(|table| table.is_derived());
+        return DetectedFile {
+            source_path: input.path.clone(),
+            relative,
+            origin: input.origin.clone(),
+            import_path: format!("data/{string_stem}.edf"),
+            dataset: DataSetId::ClientText(string_stem),
+            format: DetectedFormat::ClientText,
+            modified: input.modified,
+            content_hash,
+            preset_candidates: Vec::new(),
+            skipped_reason: derived
+                .then(|| "Generated from Credits on export; not stored.".to_owned()),
+        };
+    }
+
+    // Client EHF help pages (`*.ehf`).
+    if lower.ends_with(".ehf") && name.len() > 4 {
+        match ehf::EhfPage::decode(&input.bytes) {
+            Ok(_) => {
+                let stem = name[..name.len() - 4].to_owned();
+                return DetectedFile {
+                    source_path: input.path.clone(),
+                    relative,
+                    origin: input.origin.clone(),
+                    import_path: format!("help/{name}"),
+                    dataset: DataSetId::ClientHelp(stem),
+                    format: DetectedFormat::ClientHelp,
+                    modified: input.modified,
+                    content_hash,
+                    preset_candidates: Vec::new(),
+                    skipped_reason: None,
+                };
+            }
+            Err(error) => {
+                return not_recognised(
+                    input,
+                    format!("Could not read {} as an EHF help page: {error}", input.path),
+                );
+            }
+        }
+    }
+
+    // EMF maps (`NNNNN.emf`; all server formats share the same file).
+    if let Some(stem) = lower.strip_suffix(".emf") {
+        if !is_digits(stem) {
+            return not_recognised(
+                input,
+                format!(
+                    "{} is an EMF file, but its name is not a map number.",
+                    input.path
+                ),
+            );
+        }
+        let Some(id) = stem.parse::<u32>().ok() else {
+            return not_recognised(input, format!("{} has an invalid map number.", input.path));
+        };
+        if id == 0 {
+            return not_recognised(
+                input,
+                format!(
+                    "{}: map id 0 is reserved and cannot be imported.",
+                    input.path
+                ),
+            );
+        }
+        let Some(schema) = presets::load_table(presets::DEFAULT_PRESET, "maps") else {
+            return not_recognised(input, "The maps schema is missing.".to_owned());
+        };
+        if let Err(error) = decode_map(&schema, EMF_LAYOUT, &lower, &input.bytes) {
+            return not_recognised(
+                input,
+                format!("Could not read {} as an EMF map: {error}", input.path),
+            );
+        }
+        return DetectedFile {
+            source_path: input.path.clone(),
+            relative,
+            origin: input.origin.clone(),
+            import_path: format!("maps/{lower}"),
+            dataset: DataSetId::Map(id),
+            format: DetectedFormat::Map,
+            modified: input.modified,
+            content_hash,
+            preset_candidates: Vec::new(),
+            skipped_reason: None,
+        };
+    }
+
+    // Queests: EO+ `.eqf` (EOSERV/Deep) and original `.txt` / `.oqf` (Vanilla).
+    if lower.ends_with(".eqf") {
+        let head = name.split('.').next().unwrap_or(name.as_str());
+        if let Ok(id) = head.parse::<u32>()
+            && !head.is_empty()
+            && id <= i32::MAX as u32
+        {
+            return DetectedFile {
+                source_path: input.path.clone(),
+                relative,
+                origin: input.origin.clone(),
+                import_path: format!("quests/{head}.eqf"),
+                dataset: DataSetId::Quest(id),
+                format: DetectedFormat::QuestEoplus,
+                modified: input.modified,
+                content_hash,
+                preset_candidates: Vec::new(),
+                skipped_reason: None,
+            };
+        }
+        return not_recognised(
+            input,
+            format!(
+                "{} is a quest file, but its name is not a quest number.",
+                input.path
+            ),
+        );
+    }
+    if let Some(extension) = [".txt", ".oqf"]
+        .into_iter()
+        .find(|extension| lower.ends_with(extension))
+    {
+        let stem = &name[..name.len() - extension.len()];
+        if is_digits(stem)
+            && let Ok(id) = stem.parse::<u32>()
+        {
+            return DetectedFile {
+                source_path: input.path.clone(),
+                relative,
+                origin: input.origin.clone(),
+                import_path: format!("quests/{stem}.txt"),
+                dataset: DataSetId::Quest(id),
+                format: DetectedFormat::QuestOriginal,
+                modified: input.modified,
+                content_hash,
+                preset_candidates: Vec::new(),
+                skipped_reason: None,
+            };
+        }
+    }
+
+    // EOSERV / etheos INI data files.
+    if let Some(table) = eoserv_table_for_ini(&lower) {
+        let name = lower.as_str();
+        match eoserv::ini::IniDocument::parse_bytes(name, &input.bytes) {
+            Ok(_) => {
+                let dataset = match table {
+                    Some(table) => DataSetId::Table(table.to_owned()),
+                    None => DataSetId::Formulas,
+                };
+                return DetectedFile {
+                    source_path: input.path.clone(),
+                    relative,
+                    origin: input.origin.clone(),
+                    import_path: lower,
+                    dataset,
+                    format: DetectedFormat::EoservData,
+                    modified: input.modified,
+                    content_hash,
+                    preset_candidates: Vec::new(),
+                    skipped_reason: None,
+                };
+            }
+            Err(error) => {
+                return not_recognised(
+                    input,
+                    format!(
+                        "Could not read {} as an EOSERV data file: {error}",
+                        input.path
+                    ),
+                );
+            }
+        }
+    }
+
+    // Anything else is listed and skipped with a plain reason.
+    let reason = if lower.ends_with(".egf") {
+        format!(
+            "{} is an EGF file whose name is not gfxNNN.egf.",
+            input.path
+        )
+    } else if lower.ends_with(".edf") {
+        format!(
+            "{} is an EDF file whose name is not dat001.edf to dat012.edf.",
+            input.path
+        )
+    } else if lower.ends_with(".ini") {
+        format!("{} is not a recognised data file.", input.path)
+    } else {
+        format!(
+            "{} is not a recognised Endless Online data file.",
+            input.path
+        )
+    };
+    not_recognised(input, reason)
+}
+
+fn eoserv_table_for_ini(name: &str) -> Option<Option<&'static str>> {
+    match name {
+        "shops.ini" => Some(Some("shops")),
+        "skills.ini" => Some(Some("skill_masters")),
+        "drops.ini" => Some(Some("drops")),
+        "home.ini" => Some(Some("inns")),
+        "speech.ini" => Some(Some("talk")),
+        "formulas.ini" => Some(None),
+        _ => None,
+    }
+}
+
+/// Groups detected files into one row per data set and works out conflicts
+/// and the schema preset.
+pub fn discover(files: &[DetectedFile]) -> Discovery {
+    let strings = default_string_schema();
+    let mut rows_by_id: BTreeMap<DataSetId, DiscoveryRow> = BTreeMap::new();
+    let mut schema_matches: Option<BTreeSet<String>> = None;
+
+    for file in files {
+        if !file.is_skipped() && !file.preset_candidates.is_empty() {
+            let candidates: BTreeSet<String> = file.preset_candidates.iter().cloned().collect();
+            schema_matches = Some(match schema_matches {
+                None => candidates,
+                Some(previous) => previous.intersection(&candidates).cloned().collect(),
+            });
+        }
+        if file.is_skipped() {
+            rows_by_id.insert(
+                file.dataset.clone(),
+                DiscoveryRow {
+                    id: file.dataset.clone(),
+                    label: dataset_label(&file.dataset, &strings),
+                    candidates: Vec::new(),
+                    default_candidate: 0,
+                    identical: false,
+                    format: file.format,
+                    source_path: Some(file.source_path.clone()),
+                    skipped_reason: file
+                        .skipped_reason
+                        .clone()
+                        .or_else(|| Some("This file is skipped.".to_owned())),
+                },
+            );
+            continue;
+        }
+
+        let row = rows_by_id
+            .entry(file.dataset.clone())
+            .or_insert_with(|| DiscoveryRow {
+                id: file.dataset.clone(),
+                label: dataset_label(&file.dataset, &strings),
+                candidates: Vec::new(),
+                default_candidate: 0,
+                identical: false,
+                format: file.format,
+                source_path: None,
+                skipped_reason: None,
+            });
+        let candidate = row
+            .candidates
+            .iter_mut()
+            .find(|candidate| candidate.origin == file.origin && candidate.format == file.format);
+        let entry = SourceFileEntry {
+            source_path: file.source_path.clone(),
+            import_path: file.import_path.clone(),
+            relative: file.relative.clone(),
+            content_hash: file.content_hash.clone(),
+        };
+        match candidate {
+            Some(candidate) => {
+                candidate.files.push(entry);
+                candidate.modified = match (candidate.modified, file.modified) {
+                    (Some(left), Some(right)) => Some(left.max(right)),
+                    (Some(left), None) => Some(left),
+                    (None, Some(right)) => Some(right),
+                    (None, None) => None,
+                };
+            }
+            None => row.candidates.push(SourceCandidate {
+                format: file.format,
+                origin: file.origin.clone(),
+                files: vec![entry],
+                modified: file.modified,
+                content_hash: String::new(),
+            }),
+        }
+    }
+
+    let mut rows: Vec<DiscoveryRow> = rows_by_id.into_values().collect();
+    for row in &mut rows {
+        if row.candidates.is_empty() {
+            continue;
+        }
+        for candidate in &mut row.candidates {
+            candidate.content_hash = candidate.content();
+        }
+        let mut chosen = 0usize;
+        let mut best = row.candidates[0].modified.unwrap_or(0);
+        for (index, candidate) in row.candidates.iter().enumerate().skip(1) {
+            let modified = candidate.modified.unwrap_or(0);
+            if modified > best {
+                best = modified;
+                chosen = index;
+            }
+        }
+        row.default_candidate = chosen;
+        row.format = row.candidates[chosen].format;
+        row.identical = row.candidates.len() > 1
+            && row
+                .candidates
+                .iter()
+                .all(|candidate| candidate.content_hash == row.candidates[0].content_hash);
+    }
+    rows.sort_by_key(|row| row_sort_key(&row.id));
+
+    let preset = preset_detection(schema_matches);
+    Discovery { rows, preset }
+}
+
+fn preset_detection(schema_matches: Option<BTreeSet<String>>) -> PresetDetection {
+    let Some(matched) = schema_matches else {
+        return PresetDetection {
+            detected: Some(presets::DEFAULT_PRESET.to_owned()),
+            choices: presets::preset_names()
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            notes: vec![format!(
+                "No schema-specific files were added; using {}.",
+                presets::DEFAULT_PRESET
+            )],
+        };
+    };
+    if matched.len() == 1 {
+        let preset = matched.into_iter().next().unwrap_or_default();
+        return PresetDetection {
+            detected: Some(preset.clone()),
+            choices: vec![preset],
+            notes: Vec::new(),
+        };
+    }
+    if matched.len() > 1 {
+        let names_ordered: Vec<String> = presets::preset_names()
+            .iter()
+            .filter(|name| matched.contains(**name))
+            .map(|name| (*name).to_owned())
+            .collect();
+        let names = names_ordered.join(" and ");
+        return PresetDetection {
+            detected: None,
+            choices: names_ordered,
+            notes: vec![format!(
+                "{names} all parse the added files; choose the game version."
+            )],
+        };
+    }
+    // Files parsed individually but no single preset parses them all.
+    PresetDetection {
+        detected: None,
+        choices: presets::preset_names()
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect(),
+        notes: vec!["No single game version parses every file; choose one.".to_owned()],
+    }
+}
+
+/// Detects a batch of files and builds the dialog rows.
+pub fn detect(input: &[InputFile]) -> Discovery {
+    let files: Vec<DetectedFile> = input.iter().map(detect_file).collect();
+    discover(&files)
+}
+
+/// Whether the open project already holds this data set.
+pub fn dataset_exists_in_project(project: &Project, id: &DataSetId) -> bool {
+    match id {
+        DataSetId::Table(table) => {
+            let attached = project
+                .attached
+                .get(table)
+                .is_some_and(|owners| owners.values().any(|records| !records.is_empty()));
+            let standalone = project
+                .tables
+                .get(table)
+                .is_some_and(|records| !records.is_empty());
+            attached || standalone
+        }
+        DataSetId::Map(id) => project
+            .lock
+            .table("maps")
+            .and_then(|lock| lock.key_of(*id))
+            .is_some_and(|key| project.map_documents.contains_key(key)),
+        DataSetId::Quest(id) => {
+            if *id == 0 {
+                project
+                    .quests
+                    .keys()
+                    .any(|key| key.as_str() == "quest_0000")
+            } else {
+                project
+                    .lock
+                    .table("quests")
+                    .and_then(|lock| lock.key_of(*id))
+                    .is_some_and(|key| project.quests.contains_key(key))
+            }
+        }
+        DataSetId::Graphics(file) => project.graphics.files.contains_key(file),
+        DataSetId::ClientText(stem) => project
+            .client_files
+            .contains_key(&format!("strings/{stem}.toml")),
+        DataSetId::ClientHelp(stem) => project
+            .client_files
+            .contains_key(&format!("help/{stem}.txt")),
+        DataSetId::Formulas => true,
+        DataSetId::Config(_) | DataSetId::Unknown(_) => false,
+    }
+}
+
+fn priority(id: &DataSetId, format: DetectedFormat) -> (u8, u32, String) {
+    if matches!(
+        format,
+        DetectedFormat::ClientGraphics | DetectedFormat::ClientText | DetectedFormat::ClientHelp
+    ) {
+        return (50, 0, String::new());
+    }
+    match id {
+        DataSetId::Map(id) => (10, *id, String::new()),
+        DataSetId::Table(table) => {
+            let order = match table.as_str() {
+                "items" => 20,
+                "npcs" => 21,
+                "spells" => 22,
+                "classes" => 23,
+                "shops" => 24,
+                "skill_masters" => 25,
+                "inns" => 26,
+                "drops" => 27,
+                "talk" => 28,
+                _ => 30,
+            };
+            (order, 0, table.clone())
+        }
+        DataSetId::Formulas => (35, 0, String::new()),
+        DataSetId::Quest(id) => (40, *id, String::new()),
+        DataSetId::Graphics(_) | DataSetId::ClientText(_) | DataSetId::ClientHelp(_) => {
+            (50, 0, String::new())
+        }
+        DataSetId::Config(_) | DataSetId::Unknown(_) => (60, 0, String::new()),
+    }
+}
+
+fn add_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
+    for (table, count) in source {
+        if count > 0 {
+            *target.entry(table).or_insert(0) += count;
+        }
+    }
+}
+
+fn first_source(selection: &SelectedDataset) -> String {
+    selection
+        .files
+        .first()
+        .map(|file| file.source_path.clone())
+        .unwrap_or_else(|| selection.label.clone())
+}
+
+/// Applies the selected data sets to `project`, in dependency order, using
+/// each format's importer with the chosen keep/replace policy.
+pub fn import_selected(
+    selections: &[SelectedDataset],
+    project: &mut Project,
+    progress: &mut dyn FnMut(&str, i32),
+) -> Result<FlowReport, FlowError> {
+    let mut order: Vec<&SelectedDataset> = selections.iter().collect();
+    order.sort_by_key(|selection| priority(&selection.id, selection.format));
+
+    let mut report = FlowReport {
+        losses: LossReport::new("import", "selected files", "project"),
+        ..FlowReport::default()
+    };
+    if order.is_empty() {
+        return Err(FlowError::Message(
+            "No data sets were selected for import.".to_owned(),
+        ));
+    }
+    let total = order.len().max(1);
+    let progress_done = |done: usize| 10 + (done as i32 * 70) / total as i32;
+
+    // Maps are imported together so their keys are allocated uniquely across
+    // the whole selected map set, and before inns/quests that refer to them.
+    let maps: Vec<&SelectedDataset> = order
+        .iter()
+        .copied()
+        .filter(|selection| selection.format == DetectedFormat::Map)
+        .collect();
+    let mut processed = 0usize;
+    if !maps.is_empty() {
+        let replace = maps.iter().any(|selection| selection.replace_existing);
+        let policy = if replace {
+            ConflictPolicy::Overwrite
+        } else {
+            ConflictPolicy::Skip
+        };
+        let source = maps
+            .first()
+            .map(|selection| first_source(selection))
+            .unwrap_or_else(|| "maps".to_owned());
+        progress(
+            &format!("Importing {} map(s) from {}", maps.len(), source),
+            10,
+        );
+        let files: Vec<VanillaFile> = maps
+            .iter()
+            .flat_map(|selection| {
+                selection.files.iter().map(|file| VanillaFile {
+                    path: file.import_path.clone(),
+                    bytes: file.bytes.clone(),
+                })
+            })
+            .collect();
+        let file_label = maps
+            .iter()
+            .flat_map(|selection| selection.files.iter())
+            .map(|file| file.source_path.clone())
+            .next()
+            .unwrap_or_else(|| source.clone());
+        let map_report = vanilla::import_with_policy(&files, project, policy)
+            .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
+        add_counts(&mut report.counts, map_report.counts);
+        report.warnings.extend(map_report.warnings);
+        for dangling in &map_report.dangling_refs {
+            report.warnings.push(format!(
+                "dangling reference {}[{}].{} -> id {}",
+                dangling.table, dangling.key, dangling.path, dangling.id
+            ));
+        }
+        report.passthrough.extend(map_report.passthrough);
+        report.conflicts.merge(map_report.conflicts);
+        report.imported += maps.len();
+        processed += maps.len();
+        progress(
+            &format!("Imported {} map(s)", maps.len()),
+            progress_done(processed),
+        );
+    }
+
+    // Client graphics, text tables and help pages are batched so shared
+    // metadata (`help/_meta.toml`) and counters stay consistent.
+    let clients: Vec<&SelectedDataset> = order
+        .iter()
+        .copied()
+        .filter(|selection| {
+            matches!(
+                selection.format,
+                DetectedFormat::ClientGraphics
+                    | DetectedFormat::ClientText
+                    | DetectedFormat::ClientHelp
+            )
+        })
+        .collect();
+
+    for (index, selection) in order.iter().enumerate() {
+        if selection.format == DetectedFormat::Map
+            || matches!(
+                selection.format,
+                DetectedFormat::ClientGraphics
+                    | DetectedFormat::ClientText
+                    | DetectedFormat::ClientHelp
+            )
+        {
+            let _ = index;
+            continue;
+        }
+        let base = 10 + (processed as i32 * 70) / total as i32;
+        let source = selection
+            .files
+            .first()
+            .map(|file| file.source_path.clone())
+            .unwrap_or_else(|| selection.label.clone());
+        progress(
+            &format!("Importing {} from {}", selection.label, source),
+            base,
+        );
+        let policy = if selection.replace_existing {
+            ConflictPolicy::Overwrite
+        } else {
+            ConflictPolicy::Skip
+        };
+        let file_label = first_source(selection);
+        match (selection.format, &selection.id) {
+            (DetectedFormat::VanillaPub, DataSetId::Table(_))
+            | (DetectedFormat::QuestOriginal, DataSetId::Quest(_)) => {
+                let files: Vec<VanillaFile> = selection
+                    .files
+                    .iter()
+                    .map(|file| VanillaFile {
+                        path: file.import_path.clone(),
+                        bytes: file.bytes.clone(),
+                    })
+                    .collect();
+                let vanilla_report = vanilla::import_with_policy(&files, project, policy)
+                    .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
+                add_counts(&mut report.counts, vanilla_report.counts);
+                report.warnings.extend(vanilla_report.warnings);
+                for dangling in &vanilla_report.dangling_refs {
+                    report.warnings.push(format!(
+                        "dangling reference {}[{}].{} -> id {}",
+                        dangling.table, dangling.key, dangling.path, dangling.id
+                    ));
+                }
+                report.passthrough.extend(vanilla_report.passthrough);
+                report.conflicts.merge(vanilla_report.conflicts);
+            }
+            (DetectedFormat::DeepServer, DataSetId::Table(_)) => {
+                let files: Vec<DeepFile> = selection
+                    .files
+                    .iter()
+                    .map(|file| DeepFile {
+                        path: file.import_path.clone(),
+                        bytes: file.bytes.clone(),
+                    })
+                    .collect();
+                let deep_report = deep::import_with_policy(&files, project, policy)
+                    .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
+                add_counts(&mut report.counts, deep_report.counts);
+                report.warnings.extend(deep_report.warnings);
+                report.passthrough.extend(deep_report.passthrough);
+                report.losses.extend(deep_report.losses);
+                report.conflicts.merge(deep_report.conflicts);
+            }
+            (DetectedFormat::EoservData, _) => {
+                let files: Vec<EoservFile> = selection
+                    .files
+                    .iter()
+                    .map(|file| EoservFile {
+                        path: file.import_path.clone(),
+                        bytes: file.bytes.clone(),
+                    })
+                    .collect();
+                let eoserv_report = eoserv::import_with_policy(&files, project, policy)
+                    .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
+                add_counts(&mut report.counts, eoserv_report.counts);
+                report.warnings.extend(eoserv_report.warnings);
+                report.passthrough.extend(eoserv_report.passthrough);
+                report.losses.extend(eoserv_report.losses);
+                report.conflicts.merge(eoserv_report.conflicts);
+            }
+            (DetectedFormat::QuestEoplus, DataSetId::Quest(_)) => {
+                let files: Vec<EoservFile> = selection
+                    .files
+                    .iter()
+                    .map(|file| EoservFile {
+                        path: file.import_path.clone(),
+                        bytes: file.bytes.clone(),
+                    })
+                    .collect();
+                let eoserv_report = eoserv::import_with_policy(&files, project, policy)
+                    .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
+                add_counts(&mut report.counts, eoserv_report.counts);
+                report.warnings.extend(eoserv_report.warnings);
+                report.losses.extend(eoserv_report.losses);
+                report.conflicts.merge(eoserv_report.conflicts);
+            }
+            _ => {
+                return Err(FlowError::file(
+                    &file_label,
+                    "the detected format does not match this data set",
+                ));
+            }
+        }
+        report.imported += 1;
+        processed += 1;
+        progress(
+            &format!("Imported {}", selection.label),
+            progress_done(processed),
+        );
+    }
+
+    if !clients.is_empty() {
+        let replace = clients.iter().any(|selection| selection.replace_existing);
+        let policy = if replace {
+            ConflictPolicy::Overwrite
+        } else {
+            ConflictPolicy::Skip
+        };
+        let source = clients
+            .first()
+            .map(|selection| first_source(selection))
+            .unwrap_or_else(|| "client files".to_owned());
+        let base = 10 + (processed as i32 * 70) / total as i32;
+        progress(
+            &format!(
+                "Importing {} client data set(s) from {}",
+                clients.len(),
+                source
+            ),
+            base,
+        );
+        let files: Vec<ClientFile> = clients
+            .iter()
+            .flat_map(|selection| {
+                selection.files.iter().map(|file| ClientFile {
+                    path: file.import_path.clone(),
+                    bytes: file.bytes.clone(),
+                })
+            })
+            .collect();
+        let file_label = clients
+            .iter()
+            .flat_map(|selection| selection.files.iter())
+            .map(|file| file.source_path.clone())
+            .next()
+            .unwrap_or_else(|| source.clone());
+        let client_report = client::import_with_policy(&files, project, policy)
+            .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
+        add_counts(&mut report.counts, client_report.counts);
+        report.warnings.extend(client_report.warnings);
+        report.passthrough.extend(client_report.passthrough);
+        report.conflicts.merge(client_report.conflicts);
+        for skipped in client_report.skipped {
+            report
+                .warnings
+                .push(format!("skipped {} ({})", skipped.path, skipped.reason));
+        }
+        report.imported += clients.len();
+        processed += clients.len();
+        progress(
+            &format!("Imported {} client data set(s)", clients.len()),
+            progress_done(processed),
+        );
+    }
+    let _ = processed;
+    progress("Importing complete", 85);
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn read_tree(root: &PathBuf) -> Vec<InputFile> {
+        fn walk(root: &PathBuf, dir: &PathBuf, out: &mut Vec<InputFile>) {
+            let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+                .expect("read dir")
+                .map(|entry| entry.expect("entry").path())
+                .collect();
+            entries.sort();
+            for path in entries {
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else if path.is_file() {
+                    let relative = path
+                        .strip_prefix(root)
+                        .expect("relative")
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    let modified = std::fs::metadata(&path)
+                        .ok()
+                        .and_then(|meta| meta.modified().ok())
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|duration| duration.as_millis() as u64);
+                    out.push(InputFile {
+                        path: path.to_string_lossy().into_owned(),
+                        relative,
+                        origin: root.to_string_lossy().into_owned(),
+                        bytes: std::fs::read(&path).expect("read file"),
+                        modified,
+                    });
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(root, root, &mut files);
+        files
+    }
+
+    fn input(relative: &str, bytes: Vec<u8>) -> InputFile {
+        InputFile {
+            path: format!("/tmp/test/{relative}"),
+            relative: relative.to_owned(),
+            origin: "/tmp/test".to_owned(),
+            bytes,
+            modified: Some(1),
+        }
+    }
+
+    fn deep_shop_bytes() -> Vec<u8> {
+        let schema = presets::load_table("0.3.x", "shops").expect("shops schema");
+        let record = deep::blank_record(&schema);
+        let header = codec::Header {
+            magic: Some("ESF".to_owned()),
+            ..codec::Header::default()
+        };
+        codec::encode(&schema, deep::DEEP_LAYOUT, &header, &[record]).expect("encode deep shop")
+    }
+
+    #[test]
+    fn detects_real_server_files_and_preset_candidates() {
+        let Some(server) = eostudio_testdata::server() else {
+            eprintln!("skipping: server test data is missing");
+            return;
+        };
+        let files = read_tree(&server);
+        let discovery = detect(&files);
+        let items = discovery
+            .rows
+            .iter()
+            .find(|row| row.id == DataSetId::Table("items".to_owned()))
+            .expect("items row");
+        assert_eq!(items.label, "Items");
+        assert_eq!(items.format_for(0), DetectedFormat::VanillaPub);
+        assert_eq!(items.candidates.len(), 1);
+        assert_eq!(items.candidates[0].files.len(), 1);
+        assert!(
+            items.candidates[0].files[0]
+                .source_path
+                .ends_with("dat001.eif")
+        );
+        assert_eq!(items.candidates[0].files[0].import_path, "pub/dat001.eif");
+        assert!(
+            items
+                .candidates
+                .first()
+                .is_some_and(|candidate| candidate.content_hash.len() == 16)
+        );
+        assert!(discovery.rows.iter().any(|row| row.id == DataSetId::Map(5)
+            && row.label == "Map 5"
+            && row.format_for(0) == DetectedFormat::Map));
+        assert!(
+            discovery
+                .rows
+                .iter()
+                .any(|row| row.id == DataSetId::Table("shops".to_owned())
+                    && row.format_for(0) == DetectedFormat::VanillaPub)
+        );
+        assert!(discovery.rows.iter().any(|row| {
+            matches!(&row.id, DataSetId::Quest(1))
+                && row.format_for(0) == DetectedFormat::QuestOriginal
+        }));
+        assert!(
+            discovery
+                .rows
+                .iter()
+                .any(|row| row.skipped_reason.is_some()
+                    && row.format == DetectedFormat::NotRecognised),
+            "variants and unknown server files are listed and skipped"
+        );
+        // Both presets share the layouts, so the real data is ambiguous.
+        assert!(discovery.preset.is_ambiguous());
+        assert_eq!(discovery.preset.choices, vec!["0.3.x", "0.0.28"]);
+        // Split parts from one folder are grouped into one candidate.
+        let rows = discover(&[
+            DetectedFile {
+                source_path: "/s/pub/dat001.eif".to_owned(),
+                relative: "pub/dat001.eif".to_owned(),
+                origin: "/s".to_owned(),
+                import_path: "pub/dat001.eif".to_owned(),
+                dataset: DataSetId::Table("items".to_owned()),
+                format: DetectedFormat::VanillaPub,
+                modified: Some(2),
+                content_hash: "a".to_owned(),
+                preset_candidates: vec!["0.3.x".to_owned()],
+                skipped_reason: None,
+            },
+            DetectedFile {
+                source_path: "/s/pub/dat002.eif".to_owned(),
+                relative: "pub/dat002.eif".to_owned(),
+                origin: "/s".to_owned(),
+                import_path: "pub/dat002.eif".to_owned(),
+                dataset: DataSetId::Table("items".to_owned()),
+                format: DetectedFormat::VanillaPub,
+                modified: Some(3),
+                content_hash: "b".to_owned(),
+                preset_candidates: vec!["0.3.x".to_owned()],
+                skipped_reason: None,
+            },
+        ]);
+        let items = &rows.rows[0];
+        assert_eq!(items.candidates.len(), 1);
+        assert_eq!(items.candidates[0].files.len(), 2);
+        assert_eq!(rows.preset.detected.as_deref(), Some("0.3.x"));
+    }
+
+    #[test]
+    fn detects_real_client_files_with_names() {
+        let Some(client) = eostudio_testdata::client() else {
+            eprintln!("skipping: client test data is missing");
+            return;
+        };
+        let files = read_tree(&client);
+        let discovery = detect(&files);
+        let gfx = discovery
+            .rows
+            .iter()
+            .find(|row| row.id == DataSetId::Graphics("gfx021".to_owned()))
+            .expect("graphics row");
+        assert_eq!(gfx.label, "Graphics: NPCs");
+        assert_eq!(gfx.format_for(0), DetectedFormat::ClientGraphics);
+        assert_eq!(gfx.candidates[0].files[0].import_path, "gfx/gfx021.egf");
+        let edf = discovery
+            .rows
+            .iter()
+            .find(|row| row.id == DataSetId::ClientText("dat001".to_owned()))
+            .expect("credits row");
+        assert_eq!(edf.label, "Client Text: Credits");
+        assert_eq!(edf.format_for(0), DetectedFormat::ClientText);
+        assert_eq!(edf.candidates[0].files[0].import_path, "data/dat001.edf");
+        let derived = discovery
+            .rows
+            .iter()
+            .find(|row| row.id == DataSetId::ClientText("dat002".to_owned()))
+            .expect("credits check row");
+        assert!(derived.skipped_reason.is_some());
+        assert!(discovery.rows.iter().any(|row| {
+            matches!(&row.id, DataSetId::ClientHelp(stem) if stem == "FAQ")
+                && row.label == "Help: FAQ"
+        }));
+        let config = discovery
+            .rows
+            .iter()
+            .find(|row| matches!(&row.id, DataSetId::Config(_)))
+            .expect("config row");
+        assert_eq!(config.format, DetectedFormat::ClientConfig);
+        assert!(
+            config
+                .skipped_reason
+                .as_deref()
+                .unwrap()
+                .contains("not tracked")
+        );
+        assert!(
+            discovery
+                .rows
+                .iter()
+                .any(|row| row.format == DetectedFormat::NotRecognised)
+        );
+    }
+
+    #[test]
+    fn detects_synthetic_eoserv_deep_and_unrecognised_files() {
+        let shops_ini = b"# Shop information\nVersion = 2\n3.name = Potion Shop\n";
+        let discovery = detect(&[
+            input("shops.ini", shops_ini.to_vec()),
+            input("drops.ini", b"1 = 2,1,1,10\n".to_vec()),
+            input("pub/serv_shops.epf", deep_shop_bytes()),
+            input("pub/dat001.eif", b"not a pub".to_vec()),
+            input("unrelated.bin", vec![1, 2, 3]),
+        ]);
+        let shops = discovery
+            .rows
+            .iter()
+            .find(|row| row.id == DataSetId::Table("shops".to_owned()))
+            .expect("shops row");
+        assert!(shops.is_conflict(), "EOSERV and Deep shops conflict");
+        assert_eq!(shops.candidates.len(), 2);
+        assert!(
+            shops
+                .candidates
+                .iter()
+                .any(|c| c.format == DetectedFormat::EoservData)
+        );
+        assert!(
+            shops
+                .candidates
+                .iter()
+                .any(|c| c.format == DetectedFormat::DeepServer)
+        );
+        assert!(discovery.rows.iter().any(|row| {
+            row.id == DataSetId::Table("drops".to_owned())
+                && row.format_for(0) == DetectedFormat::EoservData
+        }));
+        let bad = discovery
+            .rows
+            .iter()
+            .find(|row| matches!(&row.id, DataSetId::Unknown(path) if path.ends_with("dat001.eif")))
+            .expect("bad pub row");
+        assert_eq!(bad.format, DetectedFormat::NotRecognised);
+        assert!(
+            bad.skipped_reason
+                .as_deref()
+                .unwrap()
+                .contains("dat001.eif")
+        );
+        let unknown = discovery
+            .rows
+            .iter()
+            .find(|row| matches!(&row.id, DataSetId::Unknown(path) if path.ends_with("unrelated.bin")))
+            .expect("unknown row");
+        assert!(unknown.tooltip(0).contains("not a recognised"));
+        // Both built-in presets share the layout, so the Deep file leaves the
+        // preset ambiguous and the dialog asks.
+        assert!(discovery.preset.is_ambiguous());
+    }
+
+    #[test]
+    fn conflicts_default_to_newest_and_note_identical_files() {
+        let make = |origin: &str, modified: Option<u64>, bytes: &[u8]| DetectedFile {
+            source_path: format!("{origin}/pub/dat001.eif"),
+            relative: "pub/dat001.eif".to_owned(),
+            origin: origin.to_owned(),
+            import_path: "pub/dat001.eif".to_owned(),
+            dataset: DataSetId::Table("items".to_owned()),
+            format: DetectedFormat::VanillaPub,
+            modified,
+            content_hash: hash_bytes(bytes),
+            preset_candidates: vec!["0.3.x".to_owned()],
+            skipped_reason: None,
+        };
+        let older = make("server", Some(100), b"one");
+        let newer = make("client", Some(200), b"two");
+        let discovery = discover(&[older.clone(), newer.clone()]);
+        let row = &discovery.rows[0];
+        assert!(row.is_conflict());
+        assert!(!row.identical);
+        assert_eq!(row.default_candidate, 1);
+        assert_eq!(row.candidates[1].origin, "client");
+        assert!(row.tooltip(1).contains("client/pub/dat001.eif"));
+
+        let same_a = make("server", Some(100), b"same");
+        let same_b = make("client", Some(200), b"same");
+        let discovery = discover(&[same_a, same_b]);
+        let row = &discovery.rows[0];
+        assert!(row.identical);
+        assert!(row.tooltip(0).contains("byte-identical"));
+    }
+}

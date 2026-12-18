@@ -48,7 +48,6 @@ impl CommandSpec {
     pub fn palette_label(&self) -> String {
         let label = plain_caption(&self.caption);
         match &self.action {
-            CommandAction::Menu(MenuMsg::ImportProject(_)) => format!("Import {label}"),
             CommandAction::Menu(MenuMsg::ExportProject(_)) => format!("Export {label}"),
             _ => label,
         }
@@ -123,10 +122,7 @@ pub enum CommandId {
     SpecsLayer,
     CommandPalette,
     Validate,
-    ImportVanillaServer,
-    ImportVanillaClient,
-    ImportEoserv,
-    ImportDeep,
+    ImportProject,
     ExportVanillaServer,
     ExportVanillaClient,
     ExportEoserv,
@@ -182,10 +178,7 @@ impl CommandId {
         Self::SpecsLayer,
         Self::CommandPalette,
         Self::Validate,
-        Self::ImportVanillaServer,
-        Self::ImportVanillaClient,
-        Self::ImportEoserv,
-        Self::ImportDeep,
+        Self::ImportProject,
         Self::ExportVanillaServer,
         Self::ExportVanillaClient,
         Self::ExportEoserv,
@@ -208,13 +201,6 @@ impl CommandId {
         Self::PreviousDocument,
         Self::Help,
         Self::About,
-    ];
-
-    pub const IMPORT: &'static [CommandId] = &[
-        Self::ImportVanillaServer,
-        Self::ImportVanillaClient,
-        Self::ImportEoserv,
-        Self::ImportDeep,
     ];
 
     pub const EXPORT: &'static [CommandId] = &[
@@ -527,33 +513,12 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             s.enabled = false;
             s
         }
-        CommandId::ImportVanillaServer => spec(
-            "&Vanilla Server\u{2026}",
+        CommandId::ImportProject => spec(
+            "&Import\u{2026}",
             None,
+            Some(icon::IMPORT),
             None,
-            None,
-            Menu(MenuMsg::ImportProject(0)),
-        ),
-        CommandId::ImportVanillaClient => spec(
-            "&Vanilla Client\u{2026}",
-            None,
-            None,
-            None,
-            Menu(MenuMsg::ImportProject(1)),
-        ),
-        CommandId::ImportEoserv => spec(
-            "&EOSERV / etheos\u{2026}",
-            None,
-            None,
-            None,
-            Menu(MenuMsg::ImportProject(2)),
-        ),
-        CommandId::ImportDeep => spec(
-            "&Deep (EoPub serv_*.epf)\u{2026}",
-            None,
-            None,
-            None,
-            Menu(MenuMsg::ImportProject(3)),
+            Menu(MenuMsg::ImportProject),
         ),
         CommandId::ExportVanillaServer => spec(
             "&Vanilla Server\u{2026}",
@@ -769,11 +734,6 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
 /// A menu item from the registry, for menus to use instead of hand-building captions.
 pub fn item(id: CommandId) -> bevel::MenuItem<Msg> {
     spec_for(id).menu_item()
-}
-
-/// Dynamic Import submenu entries.
-pub fn import_specs() -> Vec<CommandSpec> {
-    CommandId::IMPORT.iter().map(|id| spec_for(*id)).collect()
 }
 
 /// Dynamic Export submenu entries.

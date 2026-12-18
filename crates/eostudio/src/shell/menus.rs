@@ -195,7 +195,7 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
             Menu::new()
                 .item(command(CommandId::Validate))
                 .separator()
-                .item(import_submenu())
+                .item(command(CommandId::ImportProject))
                 .item(export_submenu(false))
                 .separator()
                 .item(command(CommandId::UpdateSchemas)),
@@ -223,22 +223,6 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .separator()
                 .item(command(CommandId::About)),
         )
-}
-
-/// The Project > Import submenu item with its icon.
-fn import_submenu() -> MenuItem<Msg> {
-    let mut item = MenuItem::new("&Import").image(crate::art::icon::IMPORT);
-    item.set_submenu(import_menu());
-    item
-}
-
-/// The Project > Import submenu.
-fn import_menu() -> Menu<Msg> {
-    let mut menu = Menu::new();
-    for spec in commands::import_specs() {
-        menu = menu.item(spec.menu_item());
-    }
-    menu
 }
 
 /// The Project > Export submenu; enabled only while a project is open.

@@ -474,8 +474,8 @@ fn m47_v1_screenshot_tour() {
             "Project menu with no project: Validate, Import and Export commands are disabled.",
         );
         tour.skip(
-            "Import dialogs (Vanilla Server... / Vanilla Client...)",
-            "Project > Import opens the Import Project Data dialog (format, schema, source and target folder) once a project is open; the tour continues with its own imported test project",
+            "Import dialog",
+            "Project > Import opens the single Import Project Data dialog with file/folder sources and auto-detection; the tour captures it in the next section",
         );
         drop(hooks);
     }
@@ -2423,32 +2423,29 @@ fn m11_final_tour() {
             );
         }
 
-        h.send(Msg::Menu(MenuMsg::ImportProject(0)));
+        h.send(Msg::Menu(MenuMsg::ImportProject));
         let _ = h.render();
         let _ = h.render();
-        if let Some((source_edit, target_edit, preset_combo)) = h
+        if let Some((target_edit, ok)) = h
             .app()
             .import_dialog
             .as_ref()
-            .map(|dialog| (dialog.source_edit, dialog.target_edit, dialog.preset_combo))
+            .map(|dialog| (dialog.target_edit, dialog.ok))
         {
-            let source = server.to_string_lossy().into_owned();
             let target = temp
                 .path
                 .join("import_target")
                 .to_string_lossy()
                 .into_owned();
-            m11_set_edit(&mut h, source_edit, &source);
-            h.send(Msg::Work(WorkMsg::ImportSource(source)));
             m11_set_edit(&mut h, target_edit, &target);
-            h.send(Msg::Work(WorkMsg::ImportTarget(target)));
-            m11_set_combo(&mut h, preset_combo, 2);
-            h.send(Msg::Work(WorkMsg::ImportPreset(2)));
+            h.send(Msg::Work(WorkMsg::ImportProjectFolder(target)));
+            h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![server.clone()])));
             let _ = h.render();
+            let _ = ok;
             tour.shot(
                 &mut h,
                 "import-dialog",
-                "Project > Import > Vanilla Server dialog with Source, Target, schema preset/detect, progress and status text.",
+                "Project > Import dialog with Add Files/Add Folder, detected data-set rows with include checkboxes, formats, conflicts and the new project fields.",
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
             let _ = h.render();

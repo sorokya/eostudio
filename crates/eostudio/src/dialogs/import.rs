@@ -1,92 +1,154 @@
-//! Import dialog (M11 B): format, source folder, new-project folder when no
-//! project is open, schema preset or automatic detection, conflict policy
-//! (Skip / Overwrite), background progress and loss report.
+//! The single Import dialog: add files or folders (buttons or drag and drop),
+//! auto-detect every file's format and data set, resolve source conflicts and
+//! existing project data, choose the new project folder/name when none is open,
+//! run the import in the background, and show the loss report.
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use bevel::{
-    BorderStyle, Button, ComboBox, ComboStyle, Edit, FormId, Handle, Label, ProgressBar,
-    RadioButton, Ui,
+    BorderStyle, Button, Canvas, Color, Column, ComboBox, ComboStyle, Edit, FileDialog,
+    FileDialogOptions, FileFilter, FileView, FormId, Handle, Label, ListItem, ListView,
+    ModalResult, Point, ProgressBar, RadioButton, Rect, Ui,
 };
+use eostudio_core::project::Project;
 use eostudio_core::schema::presets;
-use eostudio_formats::ConflictPolicy;
+use eostudio_formats::import_flow::{
+    DetectedFile, DiscoveryRow, InputFile, PresetDetection, SourceCandidate,
+    dataset_exists_in_project, detect_file, discover,
+};
 
 use crate::app::App;
-use crate::dialogs::messages::{FolderTarget, ImportFormat, WorkMsg};
+use crate::dialogs::messages::{FolderTarget, WorkMsg};
 use crate::msg::Msg;
-use crate::shell::build::{ImportPreset, ImportRequest};
+use crate::shell::build::{ImportRequest, ImportSelection, ImportSelectionFile};
 use crate::shell::status;
+
+/// One row of the Import dialog: a detected data set plus the user's choices.
+#[derive(Debug, Clone)]
+pub struct ImportRow {
+    pub info: DiscoveryRow,
+    pub include: bool,
+    pub chosen: usize,
+    pub replace_existing: bool,
+    pub exists_in_project: bool,
+}
+
+impl ImportRow {
+    /// Whether this row will be imported with the current choices.
+    pub fn selected(&self) -> bool {
+        self.info.selectable() && self.include && (!self.exists_in_project || self.replace_existing)
+    }
+
+    pub fn chosen_candidate(&self) -> Option<&SourceCandidate> {
+        self.info
+            .candidates
+            .get(self.chosen)
+            .or_else(|| self.info.candidates.first())
+    }
+}
 
 pub struct ImportDialog {
     pub form: FormId,
-    #[allow(dead_code)] // kept for tests and dialog focus
-    pub format_combo: Handle<ComboBox<Msg>>,
-    pub source_edit: Handle<Edit<Msg>>,
+    pub list: Handle<ListView<Msg>>,
+    pub empty_drop: Handle<Canvas<Msg>>,
+    #[allow(dead_code)] // kept for tests and focus
+    pub add_files: Handle<Button<Msg>>,
+    #[allow(dead_code)] // kept for tests and focus
+    pub add_folder: Handle<Button<Msg>>,
+    pub detail: Handle<Label>,
+    #[allow(dead_code)] // kept for tests and layout reference
+    pub source_label: Handle<Label>,
+    pub source_combo: Handle<ComboBox<Msg>>,
+    pub existing_label: Handle<Label>,
+    pub existing_note: Handle<Label>,
+    pub keep_radio: Handle<RadioButton<Msg>>,
+    pub replace_radio: Handle<RadioButton<Msg>>,
     pub target_label: Handle<Label>,
     pub target_edit: Handle<Edit<Msg>>,
     pub target_browse: Handle<Button<Msg>>,
+    pub name_label: Handle<Label>,
+    pub name_edit: Handle<Edit<Msg>>,
+    pub version_label: Handle<Label>,
     pub preset_combo: Handle<ComboBox<Msg>>,
-    pub overwrite_radio: Handle<RadioButton<Msg>>,
-    pub skip_radio: Handle<RadioButton<Msg>>,
+    pub version_detected: Handle<Label>,
+    pub version_note: Handle<Label>,
     pub progress: Handle<ProgressBar>,
     pub status_label: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
     pub cancel: Handle<Button<Msg>>,
-    pub source: String,
-    pub target: String,
-    pub format_index: usize,
-    pub preset_index: usize,
-    pub conflict_policy: ConflictPolicy,
     pub project_open: bool,
+    pub rows: Vec<ImportRow>,
+    pub selected_row: Option<usize>,
+    pub detected_files: Vec<DetectedFile>,
+    pub added_paths: BTreeSet<String>,
+    pub preset_detection: PresetDetection,
+    pub preset_choice: Option<String>,
+    pub preset_manual: bool,
+    pub target: String,
+    pub name: String,
     pub job_token: Option<u64>,
     pub running: bool,
     pub last_error: String,
+    pub add_error: Option<String>,
 }
 
-const DETECT_ITEM: &str = "Detect automatically";
-
-fn preset_items(supports_detect: bool) -> Vec<String> {
-    let mut items: Vec<String> = presets::preset_names()
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect();
-    if supports_detect {
-        items.push(DETECT_ITEM.to_owned());
+impl ImportDialog {
+    pub fn clear_errors(&mut self) {
+        self.last_error.clear();
+        self.add_error = None;
     }
-    items
 }
+
+const SOURCE_COL_W: i32 = 200;
+const SOURCE_FILE_COL_W: i32 = 350;
+const FORMAT_COL_W: i32 = 165;
+const STATUS_COL_W: i32 = 155;
 
 pub fn show_import_dialog(
     ui: &mut Ui<Msg>,
     owner: FormId,
-    initial_format: usize,
-    initial_source: &str,
     initial_target: &str,
+    initial_name: &str,
     project_open: bool,
 ) -> ImportDialog {
-    let width = 760;
-    let compact = project_open;
-    let label_x = 14;
+    let width = 920;
+    let left = 14;
     let field_x = 128;
-    let field_w = width - field_x - 14 - 96 - 8;
-    let format_y = 44;
-    let schema_y = format_y + 30;
-    let source_y = schema_y + 30;
-    let mut y = source_y + 30;
-    let target_y = y;
-    if !compact {
+    let list_y = 78;
+    let list_height = if project_open { 290 } else { 236 };
+    let list_w = width - left * 2;
+    let mut y = list_y + list_height + 8;
+    let detail_y = y;
+    let detail_h = 44;
+    y += detail_h + 4;
+    let source_y = y;
+    y += 28;
+    let existing_y = if project_open {
+        let value = y;
+        y += 26;
+        Some(value)
+    } else {
+        None
+    };
+    let mut folder_y = None;
+    let mut name_y = None;
+    let mut version_y = None;
+    if !project_open {
+        folder_y = Some(y);
+        y += 30;
+        name_y = Some(y);
+        y += 30;
+        version_y = Some(y);
         y += 30;
     }
-    let conflict_y = y;
-    let progress_y = conflict_y + 34;
-    let status_y = progress_y + 28;
-    let status_h = 48;
-    let help_y = status_y + status_h + 6;
-    let help_h = 30;
-    let buttons_y = help_y + help_h + 10;
+    let progress_y = y + 2;
+    y += 26;
+    let status_y = y;
+    y += 44;
+    let buttons_y = y + 8;
     let height = buttons_y + 23 + 32;
-    let format_index = initial_format.min(ImportFormat::ALL.len() - 1);
-    let current_format = ImportFormat::from_index(format_index);
+
     let mut form = ui
         .form()
         .caption("Import Project Data")
@@ -96,89 +158,201 @@ pub fn show_import_dialog(
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::ImportResult(result)));
     form.add(
-        Label::new("Import data into the open project or into a new folder.")
-            .show_accel_char(false)
-            .word_wrap(true)
-            .bounds(label_x, 12, width - 28, 18),
+        Label::new(
+            "Add files or folders to import. EO Studio detects what each file holds and lets \
+             you choose which source to use.",
+        )
+        .show_accel_char(false)
+        .word_wrap(true)
+        .bounds(left, 12, width - left * 2, 30),
     );
-    form.add(Label::new("&Format:").bounds(label_x, format_y + 4, 110, 14));
-    let format_combo = form.add(
-        ComboBox::new()
-            .accessible_name("Format")
-            .style(ComboStyle::DropDownList)
-            .items(ImportFormat::ALL.iter().map(|f| f.label()))
-            .selected(format_index)
-            .bounds(field_x, format_y, 280, 21)
-            .on_change(|row| Msg::Work(WorkMsg::ImportFormat(row.unwrap_or(0)))),
+    let add_files = form.add(
+        Button::new("&Add Files\u{2026}")
+            .bounds(left, 48, 112, 23)
+            .on_click(Msg::Work(WorkMsg::ImportAddFiles)),
     );
-    form.add(Label::new("S&chema:").bounds(label_x, schema_y + 4, 110, 14));
-    let preset_combo = form.add(
-        ComboBox::new()
-            .accessible_name("Schema preset")
-            .style(ComboStyle::DropDownList)
-            .items(preset_items(current_format.supports_detect()))
-            .selected(0)
-            .bounds(field_x, schema_y, 280, 21)
-            .on_change(|row| Msg::Work(WorkMsg::ImportPreset(row.unwrap_or(0)))),
-    );
-
-    form.add(Label::new("&Source folder:").bounds(label_x, source_y + 4, 110, 14));
-    let source_edit = form.add(
-        Edit::new(initial_source)
-            .accessible_name("Source folder")
-            .bounds(field_x, source_y, field_w, 21)
-            .on_change(|text| Msg::Work(WorkMsg::ImportSource(text))),
+    let add_folder = form.add(
+        Button::new("Add F&older\u{2026}")
+            .bounds(left + 118, 48, 112, 23)
+            .on_click(Msg::Work(WorkMsg::ImportAddFolder)),
     );
     form.add(
-        Button::new("&Browse\u{2026}")
-            .bounds(width - 14 - 92, source_y - 1, 92, 23)
-            .on_click(Msg::Work(WorkMsg::BrowseFolder(FolderTarget::ImportSource))),
+        Label::new("You can also drop files or folders onto this dialog.")
+            .show_accel_char(false)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(left + 242, 53, width - left - 242 - 14, 16),
     );
 
-    let target_label = form.add(Label::new("&Project folder:").visible(!compact).bounds(
-        label_x,
-        target_y + 4,
-        110,
+    let empty_drop = form.add(
+        Canvas::new()
+            .accessible_name("Drop files or folders here")
+            .bounds(left, list_y, list_w, list_height)
+            .on_files_dropped(|files| Some(Msg::Work(WorkMsg::ImportFilesDropped(files.to_vec())))),
+    );
+    {
+        let h = list_height;
+        let w = list_w;
+        form.ui()[empty_drop].draw(move |d| {
+            d.fill_rect(Rect::new(0, 0, w, h), Color::rgb(0xffffff));
+            d.frame_rect(Rect::new(0, 0, w, h), Color::rgb(0x808080));
+            let ink = Color::rgb(0x404040);
+            let gray = Color::rgb(0x606060);
+            d.text(
+                Point::new(24, h / 2 - 26),
+                "Drop files or folders here",
+                ink,
+            );
+            d.text(
+                Point::new(24, h / 2 - 6),
+                "or use Add Files\u{2026} and Add Folder\u{2026} to choose what to import.",
+                gray,
+            );
+            d.text(
+                Point::new(24, h / 2 + 14),
+                "Folders are scanned recursively; every file is detected automatically.",
+                gray,
+            );
+        });
+    }
+
+    let list = form.add(
+        ListView::new()
+            .accessible_name("Detected data sets")
+            .row_select(true)
+            .column(Column::new("Data Set").width(SOURCE_COL_W))
+            .column(Column::new("Source File").width(SOURCE_FILE_COL_W))
+            .column(Column::new("Format").width(FORMAT_COL_W))
+            .column(Column::new("Status").width(STATUS_COL_W))
+            .bounds(left, list_y, list_w, list_height)
+            .on_change(|row| Msg::Work(WorkMsg::ImportSelect(row)))
+            .on_toggle(|row, checked| Msg::Work(WorkMsg::ImportToggleInclude(row, checked)))
+            .on_files_dropped(|_, files| {
+                Some(Msg::Work(WorkMsg::ImportFilesDropped(files.to_vec())))
+            }),
+    );
+
+    let detail = form.add(
+        Label::new("")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(left, detail_y, width - left * 2, detail_h),
+    );
+    let source_label = form.add(Label::new("Source &file:").bounds(left, source_y + 4, 112, 14));
+    let source_combo = form.add(
+        ComboBox::new()
+            .accessible_name("Source file")
+            .style(ComboStyle::DropDownList)
+            .drop_down_count(12)
+            .selected(0)
+            .bounds(field_x, source_y, width - field_x - 14, 21)
+            .on_change(|row| Msg::Work(WorkMsg::ImportSourceChoice(row.unwrap_or(0)))),
+    );
+
+    let existing_label = form.add(Label::new("Existing &data:").visible(project_open).bounds(
+        left,
+        existing_y.unwrap_or(0) + 1,
+        112,
         14,
     ));
+    let existing_note = form.add(
+        Label::new("")
+            .show_accel_char(false)
+            .visible(project_open)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(field_x, existing_y.unwrap_or(0), width - field_x - 14, 16),
+    );
+    let keep_radio = form.add(
+        RadioButton::new("&Keep project version")
+            .checked(true)
+            .visible(false)
+            .bounds(field_x, existing_y.unwrap_or(0) - 1, 170, 18)
+            .on_select(Msg::Work(WorkMsg::ImportExisting(false))),
+    );
+    let replace_radio = form.add(
+        RadioButton::new("&Replace with file")
+            .visible(false)
+            .bounds(field_x + 176, existing_y.unwrap_or(0) - 1, 520, 18)
+            .on_select(Msg::Work(WorkMsg::ImportExisting(true))),
+    );
+
+    let target_label = form.add(
+        Label::new("Project &folder:")
+            .visible(!project_open)
+            .bounds(left, folder_y.unwrap_or(0) + 4, 112, 14),
+    );
     let target_edit = form.add(
-        Edit::new(if compact { "" } else { initial_target })
+        Edit::new(if project_open { "" } else { initial_target })
             .accessible_name("Project folder")
-            .visible(!compact)
-            .bounds(field_x, target_y, field_w, 21)
-            .on_change(|text| Msg::Work(WorkMsg::ImportTarget(text))),
+            .visible(!project_open)
+            .bounds(
+                field_x,
+                folder_y.unwrap_or(0),
+                width - field_x - 14 - 96 - 8,
+                21,
+            )
+            .on_change(|text| Msg::Work(WorkMsg::ImportProjectFolder(text))),
     );
     let target_browse = form.add(
         Button::new("B&rowse\u{2026}")
-            .visible(!compact)
-            .bounds(width - 14 - 92, target_y - 1, 92, 23)
-            .on_click(Msg::Work(WorkMsg::BrowseFolder(FolderTarget::ImportTarget))),
+            .visible(!project_open)
+            .bounds(width - left - 92, folder_y.unwrap_or(0) - 1, 92, 23)
+            .on_click(Msg::Work(WorkMsg::BrowseFolder(
+                FolderTarget::ImportProjectFolder,
+            ))),
     );
-
-    form.add(Label::new("If data exists:").show_accel_char(false).bounds(
-        label_x,
-        conflict_y + 1,
-        110,
+    let name_label = form.add(Label::new("&Name:").visible(!project_open).bounds(
+        left,
+        name_y.unwrap_or(0) + 4,
+        112,
         14,
     ));
-    let skip_radio = form.add(
-        RadioButton::new("&Skip (keep existing)")
-            .checked(true)
-            .bounds(field_x, conflict_y, 150, 17)
-            .on_select(Msg::Work(WorkMsg::ImportConflict(false))),
+    let name_edit = form.add(
+        Edit::new(if project_open { "" } else { initial_name })
+            .accessible_name("Project name")
+            .visible(!project_open)
+            .bounds(field_x, name_y.unwrap_or(0), width - field_x - 14, 21)
+            .on_change(|text| Msg::Work(WorkMsg::ImportProjectName(text))),
     );
-    let overwrite_radio = form.add(
-        RadioButton::new("&Overwrite (replace existing)")
-            .bounds(field_x + 156, conflict_y, 190, 17)
-            .on_select(Msg::Work(WorkMsg::ImportConflict(true))),
-    );
-
-    form.add(Label::new("Progress:").show_accel_char(false).bounds(
-        label_x,
-        progress_y + 2,
-        110,
+    let version_label = form.add(Label::new("Game &version:").visible(!project_open).bounds(
+        left,
+        version_y.unwrap_or(0) + 4,
+        112,
         14,
     ));
+    let preset_combo = form.add(
+        ComboBox::new()
+            .accessible_name("Game version")
+            .visible(false)
+            .style(ComboStyle::DropDownList)
+            .items(presets::preset_names().iter().copied())
+            .selected(0)
+            .bounds(field_x, version_y.unwrap_or(0), 190, 21)
+            .on_change(|row| Msg::Work(WorkMsg::ImportPreset(row.unwrap_or(0)))),
+    );
+    let version_detected = form.add(
+        Label::new("0.3.x (default)")
+            .show_accel_char(false)
+            .visible(!project_open)
+            .bounds(field_x, version_y.unwrap_or(0) + 4, 190, 14),
+    );
+    let version_note = form.add(
+        Label::new("")
+            .show_accel_char(false)
+            .visible(!project_open)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(
+                field_x + 200,
+                version_y.unwrap_or(0) + 4,
+                width - field_x - 200 - 14,
+                16,
+            ),
+    );
+
+    form.add(
+        Label::new("Progress:")
+            .show_accel_char(false)
+            .bounds(left, progress_y + 2, 112, 14),
+    );
     let progress = form.add(ProgressBar::horizontal().range(0, 100).position(0).bounds(
         field_x,
         progress_y,
@@ -189,191 +363,915 @@ pub fn show_import_dialog(
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(label_x, status_y, width - 28, status_h),
-    );
-    form.add(
-        Label::new(
-            "Skip keeps existing records and files; Overwrite replaces them. The loss \
-             report opens in a tab when the import finishes.",
-        )
-        .show_accel_char(false)
-        .word_wrap(true)
-        .text_color(bevel::ColorRole::GrayText)
-        .bounds(label_x, help_y, width - 28, help_h),
+            .bounds(left, status_y, width - left * 2, 44),
     );
     let ok = form.add(
         Button::new("&Import")
             .default(true)
-            .bounds(width - 14 - 82 - 8 - 78, buttons_y, 82, 23)
+            .bounds(width - left - 82 - 8 - 78, buttons_y, 82, 23)
             .on_click(Msg::Work(WorkMsg::ImportStart)),
     );
     let cancel = form.add(
         Button::new("Cancel")
             .cancel(true)
-            .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 14 - 78, buttons_y, 78, 23),
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - left - 78, buttons_y, 78, 23),
     );
-    form.ui()[source_edit].select(0, 0);
     form.ui()[target_edit].select(0, 0);
-    form.ui().focus(source_edit);
-    let dialog = ImportDialog {
+    form.ui()[name_edit].select(0, 0);
+    form.ui().focus(add_files);
+    let mut dialog = ImportDialog {
         form: form.id(),
-        format_combo,
-        source_edit,
+        list,
+        empty_drop,
+        add_files,
+        add_folder,
+        detail,
+        source_label,
+        source_combo,
+        existing_label,
+        existing_note,
+        keep_radio,
+        replace_radio,
         target_label,
         target_edit,
         target_browse,
+        name_label,
+        name_edit,
+        version_label,
         preset_combo,
-        overwrite_radio,
-        skip_radio,
+        version_detected,
+        version_note,
         progress,
         status_label,
         ok,
         cancel,
-        source: initial_source.trim().to_owned(),
-        target: initial_target.trim().to_owned(),
-        format_index,
-        preset_index: 0,
-        conflict_policy: ConflictPolicy::Skip,
         project_open,
+        rows: Vec::new(),
+        selected_row: None,
+        detected_files: Vec::new(),
+        added_paths: BTreeSet::new(),
+        preset_detection: PresetDetection {
+            detected: Some(presets::DEFAULT_PRESET.to_owned()),
+            choices: presets::preset_names()
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            notes: vec![format!(
+                "No schema-specific files were added; using {}.",
+                presets::DEFAULT_PRESET
+            )],
+        },
+        preset_choice: Some(presets::DEFAULT_PRESET.to_owned()),
+        preset_manual: false,
+        target: initial_target.trim().to_owned(),
+        name: initial_name.trim().to_owned(),
         job_token: None,
         running: false,
         last_error: String::new(),
+        add_error: None,
     };
-    update_dialog(ui, &dialog);
+    update_dialog(ui, &mut dialog);
     dialog
 }
 
-pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &ImportDialog) {
-    ui[dialog.target_label].set_visible(!dialog.project_open);
-    ui[dialog.target_edit].set_visible(!dialog.project_open);
-    ui[dialog.target_browse].set_visible(!dialog.project_open);
-    let source_text = dialog.source.trim().to_owned();
-    let target_text = dialog.target.trim().to_owned();
-    ui[dialog.source_edit].set_hint(if source_text.is_empty() {
-        "Source folder".to_owned()
+fn scan_modified(meta: &std::fs::Metadata) -> Option<u64> {
+    meta.modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+}
+
+fn read_source_file(
+    source_path: &Path,
+    relative: String,
+    origin: &str,
+    out: &mut Vec<InputFile>,
+    errors: &mut Vec<String>,
+) {
+    let metadata = match std::fs::metadata(source_path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            errors.push(format!("Could not read {}: {error}", source_path.display()));
+            return;
+        }
+    };
+    if !metadata.is_file() {
+        errors.push(format!("{} is not a file.", source_path.display()));
+        return;
+    }
+    match std::fs::read(source_path) {
+        Ok(bytes) => out.push(InputFile {
+            path: source_path.to_string_lossy().into_owned(),
+            relative,
+            origin: origin.to_owned(),
+            bytes,
+            modified: scan_modified(&metadata),
+        }),
+        Err(error) => errors.push(format!("Could not read {}: {error}", source_path.display())),
+    }
+}
+
+fn scan_folder(
+    root: &Path,
+    dir: &Path,
+    origin: &str,
+    out: &mut Vec<InputFile>,
+    errors: &mut Vec<String>,
+) {
+    let mut entries: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(entries) => {
+            let mut out = Vec::new();
+            let mut errors_in_dir = Vec::new();
+            for entry in entries {
+                match entry {
+                    Ok(entry) => out.push(entry.path()),
+                    Err(error) => errors_in_dir.push(format!(
+                        "Could not read a folder entry in {}: {error}",
+                        dir.display()
+                    )),
+                }
+            }
+            errors.extend(errors_in_dir);
+            out
+        }
+        Err(error) => {
+            errors.push(format!("Could not read folder {}: {error}", dir.display()));
+            return;
+        }
+    };
+    entries.sort();
+    for path in entries {
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                errors.push(format!("Could not read {}: {error}", path.display()));
+                continue;
+            }
+        };
+        if metadata.is_dir() {
+            scan_folder(root, &path, origin, out, errors);
+        } else if metadata.is_file() {
+            let relative = match path.strip_prefix(root) {
+                Ok(relative) => relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+                Err(_) => path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            };
+            read_source_file(&path, relative, origin, out, errors);
+        }
+    }
+}
+
+fn scan_path(path: &Path, out: &mut Vec<InputFile>, errors: &mut Vec<String>) {
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            errors.push(format!("Could not read {}: {error}", path.display()));
+            return;
+        }
+    };
+    let origin = path.to_string_lossy().into_owned();
+    if metadata.is_dir() {
+        scan_folder(path, path, &origin, out, errors);
+    } else if metadata.is_file() {
+        let relative = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let origin = path.to_string_lossy().into_owned();
+        read_source_file(path, relative, &origin, out, errors);
     } else {
-        source_text.clone()
-    });
+        errors.push(format!("{} is not a file or folder.", path.display()));
+    }
+}
+
+fn candidate_identity(
+    candidate: &SourceCandidate,
+) -> (String, eostudio_formats::import_flow::DetectedFormat) {
+    (candidate.origin.clone(), candidate.format)
+}
+
+fn rebuild_rows(dialog: &mut ImportDialog, project: Option<&Project>) {
+    let old_rows = dialog.rows.clone();
+    let old_selected_id = dialog
+        .selected_row
+        .and_then(|index| old_rows.get(index))
+        .map(|row| row.info.id.clone());
+    let discovery = discover(&dialog.detected_files);
+    let mut rows = Vec::with_capacity(discovery.rows.len());
+    for info in discovery.rows {
+        let exists = project
+            .map(|project| dataset_exists_in_project(project, &info.id))
+            .unwrap_or(false);
+        let mut row = if let Some(old) = old_rows.iter().find(|old| old.info.id == info.id) {
+            let chosen = old
+                .chosen_candidate()
+                .and_then(|old_chosen| {
+                    let identity = candidate_identity(old_chosen);
+                    info.candidates
+                        .iter()
+                        .position(|candidate| candidate_identity(candidate) == identity)
+                })
+                .unwrap_or(info.default_candidate);
+            ImportRow {
+                include: if info.selectable() {
+                    old.include
+                } else {
+                    false
+                },
+                chosen: chosen.min(info.candidates.len().saturating_sub(1)),
+                replace_existing: exists && old.replace_existing,
+                exists_in_project: exists,
+                info,
+            }
+        } else {
+            ImportRow {
+                include: info.selectable(),
+                chosen: info.default_candidate,
+                replace_existing: false,
+                exists_in_project: exists,
+                info,
+            }
+        };
+        if !row.info.selectable() {
+            row.include = false;
+            row.replace_existing = false;
+        }
+        rows.push(row);
+    }
+    dialog.selected_row = old_selected_id
+        .and_then(|id| rows.iter().position(|row| row.info.id == id))
+        .or_else(|| (!rows.is_empty()).then_some(0));
+
+    let preset = discovery.preset;
+    let choices = preset.choices.clone();
+    let detected = preset.detected.clone();
+    dialog.preset_detection = preset;
+    if let Some(detected) = detected {
+        dialog.preset_choice = Some(detected);
+        dialog.preset_manual = false;
+    } else {
+        let valid = dialog
+            .preset_choice
+            .as_ref()
+            .is_some_and(|choice| choices.contains(choice));
+        if !valid || !dialog.preset_manual {
+            dialog.preset_choice = Some(dialog.preset_detection.default_choice());
+        }
+    }
+    dialog.rows = rows;
+}
+
+fn refresh_list(ui: &mut Ui<Msg>, dialog: &ImportDialog) {
+    let items: Vec<ListItem> = dialog
+        .rows
+        .iter()
+        .map(|row| {
+            let chosen = row.chosen.min(row.info.candidates.len().saturating_sub(1));
+            let source = row
+                .info
+                .source_label(chosen)
+                .or_else(|| row.info.source_path.clone())
+                .unwrap_or_default();
+            let format = row.info.format_label(chosen);
+            let status = if row.info.skipped_reason.is_some() {
+                "Skipped"
+            } else if row.info.is_conflict() {
+                if row.exists_in_project {
+                    "Conflict, in project"
+                } else if row.info.identical {
+                    "Conflict, identical"
+                } else {
+                    "Conflict"
+                }
+            } else if row.exists_in_project {
+                "In project"
+            } else {
+                "Ready"
+            };
+            let mut hint = row.info.tooltip(chosen);
+            if row.exists_in_project {
+                hint.push_str("\nAlready in the open project.");
+            }
+            ListItem::new(row.info.label.clone())
+                .checked(row.info.selectable() && row.include)
+                .bold(row.info.is_conflict() && row.info.selectable())
+                .subitem(source)
+                .subitem(format)
+                .subitem(status)
+                .hint(hint)
+        })
+        .collect();
+    let selected = dialog.selected_row;
+    ui[dialog.list].set_items(items);
+    ui[dialog.list].select(selected);
+}
+
+fn selected_row(dialog: &ImportDialog) -> Option<&ImportRow> {
+    dialog.selected_row.and_then(|row| dialog.rows.get(row))
+}
+
+fn validation_message(dialog: &ImportDialog) -> Result<(), String> {
+    if !dialog.project_open {
+        let folder = dialog.target.trim();
+        if folder.is_empty() {
+            return Err("Choose a folder for the new project.".to_owned());
+        }
+        if dialog.name.trim().is_empty() {
+            return Err("Enter a name for the project.".to_owned());
+        }
+        let path = Path::new(folder);
+        if path.exists() {
+            if !path.is_dir() {
+                return Err("The project folder path is not a folder.".to_owned());
+            }
+            let mut entries = std::fs::read_dir(path)
+                .map_err(|error| format!("Could not read the project folder: {error}"))?;
+            if entries.next().is_some() {
+                return Err(
+                    "The project folder is not empty. Choose a new or empty folder.".to_owned(),
+                );
+            }
+        }
+        let preset = dialog
+            .preset_choice
+            .clone()
+            .unwrap_or_else(|| dialog.preset_detection.default_choice());
+        if !presets::preset_names().contains(&preset.as_str()) {
+            return Err("Choose a game version.".to_owned());
+        }
+    }
+    if dialog.rows.is_empty() {
+        return Err("Add files or folders to import.".to_owned());
+    }
+    if dialog.rows.iter().any(ImportRow::selected) {
+        return Ok(());
+    }
+    if dialog.project_open
+        && dialog
+            .rows
+            .iter()
+            .any(|row| row.info.selectable() && row.include && row.exists_in_project)
+    {
+        return Err(
+            "Nothing to import: choose Replace for an existing data set or include another one."
+                .to_owned(),
+        );
+    }
+    Err("Choose at least one data set to import.".to_owned())
+}
+
+pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
+    let empty = dialog.rows.is_empty();
+    ui[dialog.empty_drop].set_visible(empty);
+    ui[dialog.list].set_visible(!empty);
+    refresh_list(ui, dialog);
+
+    let new_project = !dialog.project_open;
+    ui[dialog.target_label].set_visible(new_project);
+    ui[dialog.target_edit].set_visible(new_project);
+    ui[dialog.target_browse].set_visible(new_project);
+    ui[dialog.name_label].set_visible(new_project);
+    ui[dialog.name_edit].set_visible(new_project);
+    ui[dialog.version_label].set_visible(new_project);
+    ui[dialog.preset_combo].set_visible(new_project && dialog.preset_detection.is_ambiguous());
+    ui[dialog.version_detected].set_visible(new_project && !dialog.preset_detection.is_ambiguous());
+    ui[dialog.version_note].set_visible(new_project);
+
+    let target_text = dialog.target.trim().to_owned();
     ui[dialog.target_edit].set_hint(if target_text.is_empty() {
         "New project folder".to_owned()
     } else {
         target_text.clone()
     });
-    if !ui.has_focus(dialog.source_edit) {
-        ui[dialog.source_edit].select(0, 0);
-    }
     if !ui.has_focus(dialog.target_edit) {
         ui[dialog.target_edit].select(0, 0);
     }
+    if !ui.has_focus(dialog.name_edit) {
+        ui[dialog.name_edit].select(0, 0);
+    }
+
+    if new_project {
+        if dialog.preset_detection.is_ambiguous() {
+            let choices: Vec<String> = dialog.preset_detection.choices.clone();
+            ui[dialog.preset_combo].set_items(choices.clone());
+            let selected = dialog
+                .preset_choice
+                .as_ref()
+                .and_then(|choice| choices.iter().position(|item| item == choice))
+                .unwrap_or(0);
+            ui[dialog.preset_combo].select(Some(selected));
+            ui[dialog.preset_combo]
+                .set_hint("Choose the game version for the new project's schemas.");
+        } else if let Some(detected) = &dialog.preset_detection.detected {
+            let defaulted = dialog
+                .preset_detection
+                .notes
+                .first()
+                .is_some_and(|note| note.starts_with("No schema-specific files"));
+            let label = if defaulted {
+                format!("{detected} (default)")
+            } else {
+                format!("{detected} (detected)")
+            };
+            ui[dialog.version_detected].set_caption(label);
+            ui[dialog.version_detected].set_hint("Detected automatically from the added files.");
+        }
+        let note = dialog
+            .preset_detection
+            .notes
+            .first()
+            .cloned()
+            .unwrap_or_default();
+        ui[dialog.version_note].set_caption(note);
+    }
+
+    let row = selected_row(dialog).cloned();
+    let has_candidates = row
+        .as_ref()
+        .is_some_and(|row| !row.info.candidates.is_empty());
+    ui[dialog.source_label].set_visible(has_candidates);
+    ui[dialog.source_combo].set_visible(has_candidates);
+    if let Some(row) = &row {
+        let chosen = row.chosen.min(row.info.candidates.len().saturating_sub(1));
+        if row.info.candidates.is_empty() {
+            ui[dialog.source_combo].set_items(Vec::<String>::new());
+            ui[dialog.source_combo].select(None);
+            ui[dialog.source_combo].set_enabled(false);
+            ui[dialog.source_combo].set_hint("");
+        } else {
+            let labels: Vec<String> = row
+                .info
+                .candidates
+                .iter()
+                .map(|candidate| {
+                    format!(
+                        "{} ({})",
+                        candidate.display_source(),
+                        candidate.format.label()
+                    )
+                })
+                .collect();
+            ui[dialog.source_combo].set_items(labels);
+            ui[dialog.source_combo].select(Some(chosen));
+            ui[dialog.source_combo].set_enabled(row.info.candidates.len() > 1);
+            let hint = row
+                .info
+                .candidates
+                .get(chosen)
+                .map(|candidate| {
+                    let mut text = format!(
+                        "{} ({})",
+                        candidate.display_source(),
+                        candidate.format.label()
+                    );
+                    for file in &candidate.files {
+                        text.push('\n');
+                        text.push_str(&file.source_path);
+                    }
+                    text
+                })
+                .unwrap_or_default();
+            ui[dialog.source_combo].set_hint(hint);
+        }
+    } else {
+        ui[dialog.source_combo].set_items(Vec::<String>::new());
+        ui[dialog.source_combo].select(None);
+        ui[dialog.source_combo].set_enabled(false);
+        ui[dialog.source_combo].set_hint("");
+    }
+
+    let detail_text = match &row {
+        None => String::new(),
+        Some(row) if row.info.skipped_reason.is_some() => row
+            .info
+            .skipped_reason
+            .clone()
+            .unwrap_or_else(|| "This file is skipped.".to_owned()),
+        Some(row) => {
+            let chosen = row.chosen.min(row.info.candidates.len().saturating_sub(1));
+            let mut text = if row.info.is_conflict() {
+                if row.info.identical {
+                    format!(
+                        "{}: the {} sources are byte-identical, so the choice makes no \
+                         difference.",
+                        row.info.label,
+                        row.info.candidates.len()
+                    )
+                } else {
+                    format!(
+                        "{}: {} sources provide this data. Choose the source to use.",
+                        row.info.label,
+                        row.info.candidates.len()
+                    )
+                }
+            } else if row.exists_in_project {
+                format!(
+                    "{} already exists in the project. Keep the project version or replace it.",
+                    row.info.label
+                )
+            } else {
+                format!("Ready to import {}.", row.info.label)
+            };
+            if row.exists_in_project && row.info.is_conflict() {
+                text.push_str(" The project already has this data too.");
+            }
+            let _ = chosen;
+            text
+        }
+    };
+    ui[dialog.detail].set_caption(detail_text);
+
+    if dialog.project_open {
+        let selectable = row.as_ref().is_some_and(|row| row.info.selectable());
+        let existing = selectable && row.as_ref().is_some_and(|row| row.exists_in_project);
+        ui[dialog.existing_label].set_visible(selectable);
+        ui[dialog.existing_note].set_visible(selectable && !existing);
+        ui[dialog.keep_radio].set_visible(existing);
+        ui[dialog.replace_radio].set_visible(existing);
+        if let Some(row) = &row {
+            if existing {
+                ui[dialog.keep_radio].set_checked(!row.replace_existing);
+                ui[dialog.replace_radio].set_checked(row.replace_existing);
+                let short = row
+                    .chosen_candidate()
+                    .map(SourceCandidate::short_label)
+                    .unwrap_or_else(|| "the source file".to_owned());
+                ui[dialog.replace_radio].set_caption(format!("&Replace with {short}"));
+                let hint = row
+                    .chosen_candidate()
+                    .map(SourceCandidate::display_source)
+                    .unwrap_or_default();
+                ui[dialog.replace_radio].set_hint(hint);
+            } else if selectable {
+                ui[dialog.existing_note].set_caption("This data is not in the project yet.");
+            }
+        }
+    } else {
+        ui[dialog.existing_label].set_visible(false);
+        ui[dialog.existing_note].set_visible(false);
+        ui[dialog.keep_radio].set_visible(false);
+        ui[dialog.replace_radio].set_visible(false);
+    }
+
     ui[dialog.cancel].set_enabled(!dialog.running);
     if dialog.running {
         ui[dialog.ok].set_enabled(false);
         return;
     }
-    let format = ImportFormat::from_index(dialog.format_index);
-    let preset_count = preset_items(format.supports_detect()).len();
-    let preset_index = dialog.preset_index.min(preset_count.saturating_sub(1));
-    let message = if source_text.is_empty() {
-        ui[dialog.ok].set_enabled(false);
-        "Choose the source folder to import from.".to_owned()
-    } else if !std::path::Path::new(&source_text).is_dir() {
-        ui[dialog.ok].set_enabled(false);
-        "The source folder does not exist. Choose an existing folder.".to_owned()
-    } else if !dialog.project_open && target_text.is_empty() {
-        ui[dialog.ok].set_enabled(false);
-        "Choose a folder for the new project (new or empty).".to_owned()
-    } else if !dialog.project_open
-        && std::path::Path::new(&target_text).exists()
-        && !std::path::Path::new(&target_text).is_dir()
-    {
-        ui[dialog.ok].set_enabled(false);
-        "The project path is not a folder. Choose a folder.".to_owned()
-    } else if format.supports_detect() && preset_index >= presets::preset_names().len() {
-        ui[dialog.ok].set_enabled(true);
-        format!(
-            "{} \u{2014} schema preset detected from the source files.",
-            format.label()
-        )
+    let validation = validation_message(dialog);
+    ui[dialog.ok].set_enabled(validation.is_ok());
+    let caption = if !dialog.last_error.is_empty() {
+        format!("Import failed: {}", dialog.last_error)
+    } else if let Some(error) = &dialog.add_error {
+        error.clone()
+    } else if let Err(error) = &validation {
+        error.clone()
     } else {
-        ui[dialog.ok].set_enabled(true);
-        let preset = presets::preset_names()
-            .get(preset_index)
-            .copied()
-            .unwrap_or(presets::DEFAULT_PRESET);
-        if dialog.project_open {
-            format!(
-                "{} \u{2014} schema {preset} \u{2014} existing data: {}.",
-                format.label(),
-                dialog.conflict_policy.label()
-            )
-        } else {
-            format!("{} \u{2014} schema {preset}.", format.label())
+        let selected = dialog.rows.iter().filter(|row| row.selected()).count();
+        let conflicts = dialog
+            .rows
+            .iter()
+            .filter(|row| row.info.is_conflict() && row.info.selectable())
+            .count();
+        let skipped = dialog
+            .rows
+            .iter()
+            .filter(|row| row.info.skipped_reason.is_some())
+            .count();
+        let plural = |count: usize| if count == 1 { "" } else { "s" };
+        let mut parts = vec![format!(
+            "{selected} data set{} ready to import",
+            plural(selected)
+        )];
+        if conflicts > 0 {
+            parts.push(format!("{conflicts} conflict{}", plural(conflicts)));
         }
+        if skipped > 0 {
+            parts.push(format!("{skipped} file{} skipped", plural(skipped)));
+        }
+        format!("{}.", parts.join("; "))
     };
-    ui[dialog.status_label].set_caption(message);
+    ui[dialog.status_label].set_caption(caption);
+}
+
+fn selected_selections(dialog: &ImportDialog) -> Vec<ImportSelection> {
+    let mut selections = Vec::new();
+    for row in &dialog.rows {
+        if !row.selected() {
+            continue;
+        }
+        let Some(candidate) = row.chosen_candidate() else {
+            continue;
+        };
+        let files: Vec<ImportSelectionFile> = candidate
+            .files
+            .iter()
+            .map(|file| ImportSelectionFile {
+                source_path: file.source_path.clone(),
+                import_path: file.import_path.clone(),
+            })
+            .collect();
+        selections.push(ImportSelection {
+            id: row.info.id.clone(),
+            label: row.info.label.clone(),
+            format: candidate.format,
+            replace_existing: row.exists_in_project && row.replace_existing,
+            files,
+        });
+    }
+    selections
+}
+
+fn show_import_files_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    initial_dir: Option<&str>,
+) -> FileDialog<Msg> {
+    let mut options = FileDialogOptions::new()
+        .title("Add Files")
+        .view(FileView::Details)
+        .filters(vec![FileFilter::new("All files (*.*)", ["*.*"])]);
+    if let Some(dir) = initial_dir {
+        options = options.initial_dir(dir);
+    }
+    FileDialog::open(
+        ui,
+        owner,
+        options,
+        Box::new(bevel::StdFileSystem::new()),
+        |action| Msg::Work(WorkMsg::ImportFileDialogAction(action)),
+        |result| Msg::Work(WorkMsg::ImportFileDialogResult(result)),
+    )
 }
 
 impl App {
+    pub(crate) fn add_import_paths(&mut self, ui: &mut Ui<Msg>, paths: &[PathBuf]) {
+        let Some(mut dialog) = self.import_dialog.take() else {
+            return;
+        };
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        let mut inputs = Vec::new();
+        let mut errors = Vec::new();
+        for path in paths {
+            let key = path.to_string_lossy().into_owned();
+            if dialog.added_paths.contains(&key) {
+                continue;
+            }
+            let before = inputs.len();
+            scan_path(path, &mut inputs, &mut errors);
+            if inputs.len() == before && errors.is_empty() {
+                errors.push(format!("No files were found in {key}."));
+            }
+            dialog.added_paths.insert(key);
+        }
+        let existing: BTreeSet<String> = dialog
+            .detected_files
+            .iter()
+            .map(|file| file.source_path.clone())
+            .collect();
+        let mut added = 0usize;
+        for input in inputs {
+            if existing.contains(&input.path) {
+                continue;
+            }
+            dialog.detected_files.push(detect_file(&input));
+            added += 1;
+        }
+        if !errors.is_empty() {
+            dialog.add_error = Some(errors.join(" "));
+        } else if added == 0 && !paths.is_empty() {
+            dialog.add_error = Some("No new files were found to import.".to_owned());
+        } else {
+            dialog.add_error = None;
+        }
+        dialog.last_error.clear();
+        rebuild_rows(&mut dialog, project.as_deref());
+        update_dialog(ui, &mut dialog);
+        self.import_dialog = Some(dialog);
+    }
+
+    fn open_import_files_picker(&mut self, ui: &mut Ui<Msg>) {
+        if self.import_file_dialog.is_some() {
+            return;
+        }
+        let Some(dialog) = self.import_dialog.as_ref() else {
+            return;
+        };
+        let owner = dialog.form;
+        let initial_dir = if !self.settings.default_import_folder.trim().is_empty() {
+            Some(self.settings.default_import_folder.clone())
+        } else {
+            self.open
+                .as_ref()
+                .and_then(|open| open.path.parent())
+                .map(|path| path.to_string_lossy().into_owned())
+        };
+        let file_dialog = show_import_files_dialog(ui, owner, initial_dir.as_deref());
+        self.import_file_dialog = Some(file_dialog);
+    }
+
+    fn start_import_from_dialog(&mut self, ui: &mut Ui<Msg>) {
+        let Some(dialog) = self.import_dialog.as_mut() else {
+            return;
+        };
+        if dialog.running {
+            return;
+        }
+        if let Err(error) = validation_message(dialog) {
+            dialog.last_error = error;
+            update_dialog(ui, dialog);
+            return;
+        }
+        let project_open = dialog.project_open;
+        let selections = selected_selections(dialog);
+        if selections.is_empty() {
+            dialog.last_error = "No data sets were selected for import.".to_owned();
+            update_dialog(ui, dialog);
+            return;
+        }
+        let target_text = dialog.target.trim().to_owned();
+        let project_name = dialog.name.trim().to_owned();
+        let preset = if project_open {
+            self.open
+                .as_ref()
+                .map(|open| open.project.manifest.preset.clone())
+                .unwrap_or_else(|| dialog.preset_detection.default_choice())
+        } else {
+            dialog
+                .preset_choice
+                .clone()
+                .unwrap_or_else(|| dialog.preset_detection.default_choice())
+        };
+        let skipped = dialog
+            .rows
+            .iter()
+            .filter(|row| row.info.skipped_reason.is_some())
+            .count();
+        if project_open && !self.save_project(ui) {
+            return;
+        }
+        let target = if project_open {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            open.path.clone()
+        } else {
+            PathBuf::from(target_text)
+        };
+        let request = ImportRequest {
+            selections,
+            target,
+            preset,
+            project_name,
+            create_project: !project_open,
+            applied_to_open: project_open,
+            skipped,
+        };
+        let Some(token) = self.start_import_job(ui, request) else {
+            return;
+        };
+        if let Some(dialog) = self.import_dialog.as_mut() {
+            dialog.running = true;
+            dialog.job_token = Some(token);
+            dialog.last_error.clear();
+            dialog.add_error = None;
+            ui[dialog.ok].set_enabled(false);
+            ui[dialog.cancel].set_enabled(false);
+            ui[dialog.progress].set_position(0);
+            ui[dialog.status_label].set_caption("Starting import...".to_owned());
+        }
+    }
+
     pub(crate) fn handle_import_message(&mut self, ui: &mut Ui<Msg>, message: WorkMsg) {
         match message {
-            WorkMsg::ImportFormat(row) => {
-                let Some(dialog) = self.import_dialog.as_mut() else {
-                    return;
-                };
-                dialog.format_index = row.min(ImportFormat::ALL.len() - 1);
-                let format = ImportFormat::from_index(dialog.format_index);
-                let items = preset_items(format.supports_detect());
-                ui[dialog.preset_combo].set_items(items);
-                if !format.supports_detect() && dialog.preset_index >= presets::preset_names().len()
-                {
-                    dialog.preset_index = 0;
-                }
-                ui[dialog.preset_combo].select(Some(dialog.preset_index));
-                dialog.last_error.clear();
-                update_dialog(ui, dialog);
+            WorkMsg::ImportAddFiles => self.open_import_files_picker(ui),
+            WorkMsg::ImportAddFolder => {
+                self.open_folder_picker(ui, FolderTarget::ImportFolder);
             }
-            WorkMsg::ImportSource(text) => {
-                if let Some(dialog) = self.import_dialog.as_mut() {
-                    dialog.source = text;
-                    dialog.last_error.clear();
+            WorkMsg::ImportAddPaths(paths) => self.add_import_paths(ui, &paths),
+            WorkMsg::ImportFilesDropped(files) => {
+                let mut paths = Vec::new();
+                let mut errors = Vec::new();
+                for file in files {
+                    if let Some(path) = file.path {
+                        paths.push(path);
+                    } else {
+                        errors.push(format!(
+                            "Could not read {}: drop files from a folder on this computer.",
+                            file.name
+                        ));
+                    }
+                }
+                if !paths.is_empty() {
+                    self.add_import_paths(ui, &paths);
+                }
+                if !errors.is_empty()
+                    && let Some(dialog) = self.import_dialog.as_mut()
+                {
+                    let extra = errors.join(" ");
+                    if let Some(existing) = dialog.add_error.as_mut() {
+                        if !existing.is_empty() {
+                            existing.push(' ');
+                        }
+                        existing.push_str(&extra);
+                    } else {
+                        dialog.add_error = Some(extra);
+                    }
                     update_dialog(ui, dialog);
                 }
             }
-            WorkMsg::ImportTarget(text) => {
+            WorkMsg::ImportFileDialogAction(action) => {
+                if let Some(dialog) = self.import_file_dialog.as_mut() {
+                    dialog.handle(action, ui);
+                }
+            }
+            WorkMsg::ImportFileDialogResult(result) => {
+                let _ = self.import_file_dialog.take();
+                if let bevel::FileDialogResult::Open { path, .. } = result {
+                    self.add_import_paths(ui, &[PathBuf::from(path)]);
+                }
+            }
+            WorkMsg::ImportProjectFolder(text) => {
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.target = text;
-                    dialog.last_error.clear();
+                    dialog.clear_errors();
+                    update_dialog(ui, dialog);
+                }
+            }
+            WorkMsg::ImportProjectName(text) => {
+                if let Some(dialog) = self.import_dialog.as_mut() {
+                    dialog.name = text;
+                    dialog.clear_errors();
                     update_dialog(ui, dialog);
                 }
             }
             WorkMsg::ImportPreset(row) => {
                 if let Some(dialog) = self.import_dialog.as_mut() {
-                    let format = ImportFormat::from_index(dialog.format_index);
-                    let max = preset_items(format.supports_detect())
-                        .len()
-                        .saturating_sub(1);
-                    dialog.preset_index = row.min(max);
-                    dialog.last_error.clear();
+                    if let Some(choice) = dialog.preset_detection.choices.get(row).cloned() {
+                        dialog.preset_choice = Some(choice);
+                        dialog.preset_manual = true;
+                    }
+                    dialog.clear_errors();
                     update_dialog(ui, dialog);
                 }
             }
-            WorkMsg::ImportConflict(overwrite) => {
+            WorkMsg::ImportSelect(row) => {
                 if let Some(dialog) = self.import_dialog.as_mut() {
-                    dialog.conflict_policy = if overwrite {
-                        ConflictPolicy::Overwrite
-                    } else {
-                        ConflictPolicy::Skip
-                    };
-                    ui[dialog.skip_radio].set_checked(!overwrite);
-                    ui[dialog.overwrite_radio].set_checked(overwrite);
-                    dialog.last_error.clear();
+                    dialog.selected_row = row.filter(|row| *row < dialog.rows.len());
+                    dialog.clear_errors();
+                    update_dialog(ui, dialog);
+                }
+            }
+            WorkMsg::ImportToggleInclude(row, checked) => {
+                if let Some(dialog) = self.import_dialog.as_mut() {
+                    if let Some(entry) = dialog.rows.get_mut(row)
+                        && entry.info.selectable()
+                    {
+                        entry.include = checked;
+                        dialog.clear_errors();
+                    }
+                    dialog.selected_row = Some(row.min(dialog.rows.len().saturating_sub(1)));
+                    update_dialog(ui, dialog);
+                }
+            }
+            WorkMsg::ImportSourceChoice(index) => {
+                if let Some(dialog) = self.import_dialog.as_mut() {
+                    if let Some(row_index) = dialog.selected_row
+                        && let Some(entry) = dialog.rows.get_mut(row_index)
+                        && !entry.info.candidates.is_empty()
+                    {
+                        entry.chosen = index.min(entry.info.candidates.len() - 1);
+                        dialog.clear_errors();
+                    }
+                    update_dialog(ui, dialog);
+                }
+            }
+            WorkMsg::ImportExisting(replace) => {
+                if let Some(dialog) = self.import_dialog.as_mut() {
+                    if let Some(row_index) = dialog.selected_row
+                        && let Some(entry) = dialog.rows.get_mut(row_index)
+                        && entry.exists_in_project
+                    {
+                        entry.replace_existing = replace;
+                        if replace {
+                            entry.include = true;
+                        }
+                        dialog.clear_errors();
+                    }
                     update_dialog(ui, dialog);
                 }
             }
             WorkMsg::ImportStart => self.start_import_from_dialog(ui),
             WorkMsg::ImportResult(result) => {
-                if result != bevel::ModalResult::Ok
+                if result != ModalResult::Ok
                     && let Some(dialog) = self.import_dialog.take()
                     && !dialog.running
                 {
@@ -384,103 +1282,11 @@ impl App {
         }
     }
 
-    fn start_import_from_dialog(&mut self, ui: &mut Ui<Msg>) {
-        let Some(dialog) = self.import_dialog.as_ref() else {
-            return;
-        };
-        if dialog.running {
-            return;
-        }
-        let source_text = dialog.source.trim().to_owned();
-        let target_text = dialog.target.trim().to_owned();
-        let format = ImportFormat::from_index(dialog.format_index);
-        let project_open = dialog.project_open;
-        let policy = dialog.conflict_policy;
-        let preset_names = presets::preset_names();
-        let preset = if format.supports_detect() && dialog.preset_index >= preset_names.len() {
-            ImportPreset::Detect
-        } else {
-            ImportPreset::Preset(
-                preset_names
-                    .get(dialog.preset_index)
-                    .copied()
-                    .unwrap_or(presets::DEFAULT_PRESET)
-                    .to_owned(),
-            )
-        };
-        let ok_handle = dialog.ok;
-        let status_handle = dialog.status_label;
-        if source_text.is_empty() {
-            let message = "Choose the source folder to import from.".to_owned();
-            if let Some(dialog) = self.import_dialog.as_mut() {
-                dialog.last_error = message.clone();
-            }
-            ui[status_handle].set_caption(message);
-            ui[ok_handle].set_enabled(false);
-            return;
-        }
-        let target = if project_open {
-            let Some(open) = self.open.as_ref() else {
-                return;
-            };
-            let target = open.path.clone();
-            if !self.save_project(ui) {
-                return;
-            }
-            target
-        } else {
-            if target_text.is_empty() {
-                let message = "Choose a folder for the new project.".to_owned();
-                if let Some(dialog) = self.import_dialog.as_mut() {
-                    dialog.last_error = message.clone();
-                }
-                ui[status_handle].set_caption(message);
-                ui[ok_handle].set_enabled(false);
-                return;
-            }
-            PathBuf::from(&target_text)
-        };
-        let target_text = target.to_string_lossy().into_owned();
-        let source = PathBuf::from(&source_text);
-        let Some(token) = self.start_import_job(
-            ui,
-            ImportRequest {
-                format,
-                source,
-                target,
-                preset,
-                policy,
-                applied_to_open: project_open,
-            },
-        ) else {
-            return;
-        };
-        if let Some(dialog) = self.import_dialog.as_mut() {
-            dialog.running = true;
-            dialog.job_token = Some(token);
-            dialog.last_error.clear();
-            dialog.target = target_text;
-            ui[dialog.ok].set_enabled(false);
-            ui[dialog.cancel].set_enabled(false);
-            ui[dialog.progress].set_position(0);
-            ui[dialog.status_label].set_caption("Starting import...".to_owned());
-        }
-    }
-
-    pub(crate) fn open_import_dialog(&mut self, ui: &mut Ui<Msg>, format_index: usize) {
+    pub(crate) fn open_import_dialog(&mut self, ui: &mut Ui<Msg>) {
         if self.import_dialog.is_some() {
             return;
         }
         let project_open = self.open.is_some();
-        let initial_source = if self.settings.default_import_folder.trim().is_empty() {
-            self.open
-                .as_ref()
-                .and_then(|open| open.path.parent())
-                .map(|path| path.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        } else {
-            self.settings.default_import_folder.clone()
-        };
         let initial_target = if let Some(open) = self.open.as_ref() {
             open.path.to_string_lossy().into_owned()
         } else if !self.settings.default_projects_folder.trim().is_empty() {
@@ -491,12 +1297,16 @@ impl App {
         } else {
             String::new()
         };
+        let initial_name = std::path::Path::new(&initial_target)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "Imported Project".to_owned());
         let dialog = show_import_dialog(
             ui,
             self.form,
-            format_index,
-            &initial_source,
-            if project_open { "" } else { &initial_target },
+            &initial_target,
+            if project_open { "" } else { &initial_name },
             project_open,
         );
         self.import_dialog = Some(dialog);

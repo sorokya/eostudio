@@ -1,7 +1,6 @@
 //! Build/Import/Export background jobs, progress in Output, validation
 //! override prompting and opening loss reports (M11 C, DESIGN.md §6.9).
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -11,17 +10,13 @@ use eostudio_core::project::{Manifest, NativeFs, Project, Target, create_project
 use eostudio_core::schema::presets;
 use eostudio_core::validate;
 use eostudio_formats::build::{self, BuildError, BuildOptions, BuildResult, ValidationSummary};
-use eostudio_formats::client::ClientFile;
-use eostudio_formats::deep::DeepFile;
-use eostudio_formats::eoserv::EoservFile;
-use eostudio_formats::loss::LossReport;
-use eostudio_formats::survey::InputFile;
-use eostudio_formats::vanilla::VanillaFile;
-use eostudio_formats::{ConflictPolicy, client, codec, deep, eoserv, vanilla};
+use eostudio_formats::import_flow::{
+    self, DataSetId, DetectedFormat, SelectedDataset, SelectedFile,
+};
 
 use crate::app::{App, OpenProject};
 use crate::dialogs::messages::{
-    BuildJobFail, BuildJobOk, ExportFormat, ImportFormat, ImportJobOk, LossContent, WorkMsg,
+    BuildJobFail, BuildJobOk, ExportFormat, ImportJobOk, LossContent, WorkMsg,
 };
 use crate::dialogs::new_project::init_git_repository;
 use crate::loss_doc::{content_from_build, content_from_build_all, open_loss_report};
@@ -46,23 +41,36 @@ impl JobRequest {
     }
 }
 
-/// Which preset an import runs with.
+/// One source file chosen for import (read by the background job).
 #[derive(Debug, Clone)]
-pub enum ImportPreset {
-    Preset(String),
-    Detect,
+pub struct ImportSelectionFile {
+    pub source_path: String,
+    pub import_path: String,
+}
+
+/// One data set chosen in the Import dialog.
+#[derive(Debug, Clone)]
+pub struct ImportSelection {
+    pub id: DataSetId,
+    pub label: String,
+    pub format: DetectedFormat,
+    pub replace_existing: bool,
+    pub files: Vec<ImportSelectionFile>,
 }
 
 /// Parameters for one background import.
 #[derive(Debug, Clone)]
 pub struct ImportRequest {
-    pub format: ImportFormat,
-    pub source: PathBuf,
+    pub selections: Vec<ImportSelection>,
     pub target: PathBuf,
-    pub preset: ImportPreset,
-    pub policy: ConflictPolicy,
+    pub preset: String,
+    pub project_name: String,
+    /// True when a new project folder must be created before importing.
+    pub create_project: bool,
     /// True when importing into the already-open project (saved + reloaded).
     pub applied_to_open: bool,
+    /// Number of listed files that were unrecognised or not tracked.
+    pub skipped: usize,
 }
 
 /// App-side state of the background build/import/export workflows.
@@ -94,123 +102,10 @@ fn absolute_path(path: &Path) -> PathBuf {
     }
 }
 
-fn read_directory(root: &Path) -> Result<Vec<InputFile>, String> {
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<InputFile>) -> Result<(), String> {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-            .map_err(|error| format!("reading directory {}: {error}", dir.display()))?
-            .map(|entry| {
-                entry
-                    .map(|entry| entry.path())
-                    .map_err(|error| format!("reading directory {}: {error}", dir.display()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        entries.sort();
-        for path in entries {
-            let metadata = std::fs::metadata(&path)
-                .map_err(|error| format!("reading metadata of {}: {error}", path.display()))?;
-            if metadata.is_dir() {
-                walk(root, &path, out)?;
-            } else if metadata.is_file() {
-                let relative = path
-                    .strip_prefix(root)
-                    .map_err(|_| format!("{} is not under {}", path.display(), root.display()))?;
-                let relative = relative
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                let bytes = std::fs::read(&path)
-                    .map_err(|error| format!("reading {}: {error}", path.display()))?;
-                out.push(InputFile {
-                    path: relative,
-                    bytes,
-                });
-            }
-        }
-        Ok(())
-    }
-    if !root.is_dir() {
-        return Err(format!("{} is not a folder", root.display()));
-    }
-    let mut files = Vec::new();
-    walk(root, root, &mut files)?;
-    files.sort_by(|left, right| left.path.cmp(&right.path));
-    Ok(files)
-}
-
 fn directory_is_empty(path: &Path) -> Result<bool, String> {
     let mut entries = std::fs::read_dir(path)
         .map_err(|error| format!("reading directory {}: {error}", path.display()))?;
     Ok(entries.next().is_none())
-}
-
-fn detect_vanilla_preset(files: &[InputFile]) -> Result<(String, Vec<String>), String> {
-    let mut common: Option<BTreeSet<String>> = None;
-    let mut checked = 0usize;
-    let mut failures = Vec::new();
-    for file in files {
-        let path = file.path.replace('\\', "/");
-        let Some(rest) = path.strip_prefix("pub/") else {
-            continue;
-        };
-        if rest.contains('/') {
-            continue;
-        }
-        let Some(table) = vanilla::table_for_path(rest) else {
-            continue;
-        };
-        checked += 1;
-        let mut matched = BTreeSet::new();
-        let mut errors = Vec::new();
-        for preset in presets::preset_names() {
-            let Some(schema) = presets::load_table(preset, table) else {
-                errors.push(format!("{preset}: no schema for table `{table}`"));
-                continue;
-            };
-            match codec::decode(&schema, vanilla::VANILLA_LAYOUT, &file.bytes) {
-                Ok(_) => {
-                    matched.insert((*preset).to_owned());
-                }
-                Err(error) => errors.push(format!("{preset}: {error}")),
-            }
-        }
-        if matched.is_empty() {
-            failures.push(format!("{}: {}", path, errors.join("; ")));
-        }
-        common = Some(match common {
-            None => matched,
-            Some(previous) => previous.intersection(&matched).cloned().collect(),
-        });
-    }
-    if checked == 0 {
-        return Err("no Vanilla pub files found to detect a preset".to_owned());
-    }
-    let candidates = common.unwrap_or_default();
-    if candidates.is_empty() {
-        let detail = if failures.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", failures.join("; "))
-        };
-        return Err(format!(
-            "no schema preset parses the Vanilla pub files cleanly{detail}"
-        ));
-    }
-    let mut notes = Vec::new();
-    let preset = if candidates.len() > 1 && candidates.contains(presets::DEFAULT_PRESET) {
-        let names = candidates.iter().cloned().collect::<Vec<_>>().join(", ");
-        notes.push(format!(
-            "presets {names} all parse the pub files; using {}",
-            presets::DEFAULT_PRESET
-        ));
-        presets::DEFAULT_PRESET.to_owned()
-    } else {
-        candidates
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| presets::DEFAULT_PRESET.to_owned())
-    };
-    Ok((preset, notes))
 }
 
 fn counts_note(counts: &std::collections::BTreeMap<String, usize>) -> String {
@@ -219,7 +114,11 @@ fn counts_note(counts: &std::collections::BTreeMap<String, usize>) -> String {
         .map(|(table, count)| format!("{table}={count}"))
         .collect::<Vec<_>>()
         .join(", ");
-    format!("counts: {counts}")
+    if counts.is_empty() {
+        "no records imported".to_owned()
+    } else {
+        format!("counts: {counts}")
+    }
 }
 
 fn send_progress(sender: &bevel::Sender<Msg>, token: u64, line: &str, done: i32) {
@@ -230,205 +129,125 @@ fn send_progress(sender: &bevel::Sender<Msg>, token: u64, line: &str, done: i32)
     }));
 }
 
+fn read_selected_file(file: &ImportSelectionFile) -> Result<SelectedFile, String> {
+    let bytes = std::fs::read(&file.source_path)
+        .map_err(|error| format!("Could not read {}: {error}", file.source_path))?;
+    Ok(SelectedFile {
+        source_path: file.source_path.clone(),
+        import_path: file.import_path.clone(),
+        bytes,
+    })
+}
+
 fn run_import_job(
     request: ImportRequest,
     sender: bevel::Sender<Msg>,
     token: u64,
 ) -> Result<ImportJobOk, String> {
-    send_progress(
-        &sender,
-        token,
-        &format!(
-            "Importing {} data from {}",
-            request.format.label(),
-            request.source.display()
-        ),
-        5,
-    );
-    let files = read_directory(&request.source)?;
-    send_progress(
-        &sender,
-        token,
-        &format!("Read {} source file(s)", files.len()),
-        15,
-    );
+    send_progress(&sender, token, "Preparing import...", 5);
+    let target = absolute_path(&request.target);
     let mut notes = Vec::new();
-    let preset = match &request.preset {
-        ImportPreset::Preset(preset) => preset.clone(),
-        ImportPreset::Detect => match request.format {
-            ImportFormat::VanillaServer => {
-                let (preset, detect_notes) = detect_vanilla_preset(&files)?;
-                for note in &detect_notes {
-                    send_progress(&sender, token, note, 20);
-                    notes.push(note.clone());
-                }
-                preset
+    let mut created = false;
+    if request.create_project {
+        if target.exists() {
+            if !target.is_dir() {
+                return Err(format!("{} is not a folder", target.display()));
             }
-            ImportFormat::Deep => {
-                let deep_files: Vec<DeepFile> = files
-                    .iter()
-                    .map(|file| DeepFile {
-                        path: file.path.clone(),
-                        bytes: file.bytes.clone(),
-                    })
-                    .collect();
-                let detection = deep::detect(&deep_files).map_err(|error| error.to_string())?;
-                for note in &detection.notes {
-                    send_progress(&sender, token, note, 20);
-                    notes.push(note.clone());
-                }
-                detection.preset
-            }
-            _ => {
+            if directory_is_empty(&target)? {
+                created = true;
+            } else {
                 return Err(format!(
-                    "schema detection is not available for {} imports",
-                    request.format.label()
+                    "{} is not empty. Choose a new or empty folder.",
+                    target.display()
                 ));
             }
-        },
-    };
-    if !presets::preset_names().contains(&preset.as_str()) {
-        return Err(format!("unknown schema preset `{preset}`"));
-    }
-    send_progress(&sender, token, &format!("Using schema preset {preset}"), 25);
-
-    let target = absolute_path(&request.target);
-    let mut created = false;
-    if target.exists() {
-        if !target.is_dir() {
-            return Err(format!("{} is not a folder", target.display()));
-        }
-        if directory_is_empty(&target)? {
+        } else {
             created = true;
-        } else if !target.join("eostudio.toml").exists() {
+        }
+    } else if request.applied_to_open {
+        if !target.exists() || !target.is_dir() {
             return Err(format!(
-                "{} is not empty and is not an EO Studio project",
+                "the open project folder {} no longer exists",
                 target.display()
             ));
         }
-    } else if request.applied_to_open {
-        return Err(format!(
-            "the open project folder {} no longer exists",
-            target.display()
-        ));
-    } else {
-        created = true;
+        if !target.join("eostudio.toml").exists() {
+            return Err(format!("{} is not an EO Studio project", target.display()));
+        }
+    } else if !target.is_dir() {
+        return Err(format!("{} is not a folder", target.display()));
     }
+
     if created {
-        let name = target
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| "Imported Project".to_owned());
-        let manifest = Manifest::new(name, preset.clone(), preset.clone());
+        let name = request.project_name.trim().to_owned();
+        if name.is_empty() {
+            return Err("Enter a name for the project.".to_owned());
+        }
+        let preset = request.preset.trim();
+        if !presets::preset_names().contains(&preset) {
+            return Err(format!("Unknown game version `{preset}`."));
+        }
+        let manifest = Manifest::new(name, preset.to_owned(), preset.to_owned());
         let root = target.to_string_lossy().into_owned();
         create_project_files_with_lfs(&NativeFs, &root, &manifest, false)
             .map_err(|error| format!("creating project in {}: {error}", target.display()))?;
         match init_git_repository(&target) {
             Ok(Some(warning)) => {
-                send_progress(&sender, token, &warning, 30);
+                send_progress(&sender, token, &warning, 12);
                 notes.push(warning);
             }
             Ok(None) => {}
             Err(error) => {
                 let warning = format!("git init failed: {error}");
-                send_progress(&sender, token, &warning, 30);
+                send_progress(&sender, token, &warning, 12);
                 notes.push(warning);
             }
         }
+        send_progress(&sender, token, "Created project folder", 15);
     }
+
     let root = target.to_string_lossy().into_owned();
     let mut project =
         Project::load(&NativeFs, &root).map_err(|error| format!("loading project: {error}"))?;
-    send_progress(&sender, token, "Importing records", 40);
-
-    let source_display = request.source.display().to_string();
-    let losses = match request.format {
-        ImportFormat::VanillaServer => {
-            let vanilla_files: Vec<VanillaFile> = files
-                .iter()
-                .map(|file| VanillaFile {
-                    path: file.path.clone(),
-                    bytes: file.bytes.clone(),
-                })
-                .collect();
-            let report = vanilla::import_with_policy(&vanilla_files, &mut project, request.policy)
-                .map_err(|error| format!("importing Vanilla server: {error}"))?;
-            notes.push(counts_note(&report.counts));
-            notes.push(report.conflicts.note(request.policy));
-            if !report.passthrough.is_empty() {
-                notes.push(format!("passthrough files: {}", report.passthrough.len()));
-            }
-            for dangling in &report.dangling_refs {
-                notes.push(format!(
-                    "dangling {}[{}].{} -> id {}",
-                    dangling.table, dangling.key, dangling.path, dangling.id
-                ));
-            }
-            for warning in &report.warnings {
-                notes.push(format!("warning: {warning}"));
-            }
-            LossReport::new("import", source_display, "project")
+    send_progress(&sender, token, "Reading selected files", 18);
+    let mut selected = Vec::with_capacity(request.selections.len());
+    for selection in &request.selections {
+        let mut files = Vec::with_capacity(selection.files.len());
+        for file in &selection.files {
+            files.push(read_selected_file(file)?);
         }
-        ImportFormat::VanillaClient => {
-            let client_files: Vec<ClientFile> = files
-                .iter()
-                .map(|file| ClientFile {
-                    path: file.path.clone(),
-                    bytes: file.bytes.clone(),
-                })
-                .collect();
-            let report = client::import_with_policy(&client_files, &mut project, request.policy)
-                .map_err(|error| format!("importing Vanilla client: {error}"))?;
-            notes.push(counts_note(&report.counts));
-            notes.push(report.conflicts.note(request.policy));
-            if !report.passthrough.is_empty() {
-                notes.push(format!("passthrough files: {}", report.passthrough.len()));
-            }
-            for skipped in &report.skipped {
-                notes.push(format!("skipped {} ({})", skipped.path, skipped.reason));
-            }
-            for warning in &report.warnings {
-                notes.push(format!("warning: {warning}"));
-            }
-            LossReport::new("import", source_display, "project")
-        }
-        ImportFormat::Eoserv => {
-            let eoserv_files: Vec<EoservFile> = files
-                .iter()
-                .map(|file| EoservFile {
-                    path: file.path.clone(),
-                    bytes: file.bytes.clone(),
-                })
-                .collect();
-            let report = eoserv::import_with_policy(&eoserv_files, &mut project, request.policy)
-                .map_err(|error| format!("importing EOSERV: {error}"))?;
-            notes.push(counts_note(&report.counts));
-            notes.push(report.conflicts.note(request.policy));
-            for warning in &report.warnings {
-                notes.push(format!("warning: {warning}"));
-            }
-            report.losses
-        }
-        ImportFormat::Deep => {
-            let deep_files: Vec<DeepFile> = files
-                .iter()
-                .map(|file| DeepFile {
-                    path: file.path.clone(),
-                    bytes: file.bytes.clone(),
-                })
-                .collect();
-            let report = deep::import_with_policy(&deep_files, &mut project, request.policy)
-                .map_err(|error| format!("importing Deep: {error}"))?;
-            notes.push(counts_note(&report.counts));
-            notes.push(report.conflicts.note(request.policy));
-            for warning in &report.warnings {
-                notes.push(format!("warning: {warning}"));
-            }
-            report.losses
-        }
-    };
-    send_progress(&sender, token, "Saving project", 75);
+        selected.push(SelectedDataset {
+            id: selection.id.clone(),
+            label: selection.label.clone(),
+            format: selection.format,
+            replace_existing: selection.replace_existing,
+            files,
+        });
+    }
+    let report = import_flow::import_selected(&selected, &mut project, &mut |line, done| {
+        send_progress(&sender, token, line, 20 + (done * 55 / 100));
+    })
+    .map_err(|error| error.to_string())?;
+    notes.push(counts_note(&report.counts));
+    if !report.conflicts.is_empty() {
+        notes.push(format!(
+            "conflicts: {} added, {} replaced, {} kept",
+            report.conflicts.added, report.conflicts.overwritten, report.conflicts.skipped
+        ));
+    }
+    if request.skipped > 0 {
+        notes.push(format!(
+            "skipped {} unrecognised or untracked file(s)",
+            request.skipped
+        ));
+    }
+    if !report.passthrough.is_empty() {
+        notes.push(format!("passthrough files: {}", report.passthrough.len()));
+    }
+    for warning in &report.warnings {
+        notes.push(format!("warning: {warning}"));
+    }
+    send_progress(&sender, token, "Saving project", 80);
     project
         .save(&NativeFs, &root)
         .map_err(|error| format!("saving project: {error}"))?;
@@ -447,11 +266,12 @@ fn run_import_job(
     };
     send_progress(&sender, token, "Import complete", 100);
     Ok(ImportJobOk {
-        format: request.format,
-        preset,
-        losses,
+        preset: request.preset,
+        losses: report.losses,
         notes,
         applied_to_open: request.applied_to_open,
+        imported: report.imported,
+        skipped: request.skipped,
         open: Box::new(open),
     })
 }
@@ -568,14 +388,6 @@ impl App {
         self.build_state.active_token = Some(token);
         let sender = ui.sender();
         let request_for_task = request.clone();
-        let source = request.source.clone();
-        if let Some(parent) = source.parent().filter(|parent| parent.is_dir()) {
-            let parent = parent.to_string_lossy().into_owned();
-            if self.settings.default_import_folder != parent {
-                self.settings.default_import_folder = parent;
-                self.save_settings(ui);
-            }
-        }
         ui.spawn(async move {
             let result = run_import_job(request_for_task, sender, token);
             Msg::Work(WorkMsg::ImportFinished { token, result })
@@ -808,14 +620,22 @@ impl App {
                     ui.close(dialog.form);
                 }
                 self.build_state.active_token = None;
+                let plural = |count: usize| if count == 1 { "" } else { "s" };
+                let summary = format!(
+                    "imported {} data set{}; skipped {} file{}",
+                    job.imported,
+                    plural(job.imported),
+                    job.skipped,
+                    plural(job.skipped)
+                );
+                self.log_output(ui, summary.clone());
                 for note in &job.notes {
                     self.log_output(ui, note.clone());
                 }
-                let mut content = LossContent::new(
-                    job.losses,
-                    format!("Import {} (preset {})", job.format.label(), job.preset),
-                );
+                let mut content =
+                    LossContent::new(job.losses, format!("Import (preset {})", job.preset));
                 let mut notes = job.notes.clone();
+                notes.insert(0, summary);
                 if job.applied_to_open {
                     let message = "Applied the import to the open project and reloaded it from disk; undo history was cleared.".to_owned();
                     self.log_output(ui, message.clone());
@@ -830,22 +650,10 @@ impl App {
                 self.build_state.active_token = None;
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.running = false;
+                    dialog.job_token = None;
                     dialog.last_error = error.clone();
                     ui[dialog.progress].set_position(0);
-                    let message = if error.contains("offset") {
-                        format!("Import failed: {error}")
-                    } else {
-                        format!("Import failed. {error}")
-                    };
-                    ui[dialog.status_label].set_caption(message);
                     crate::dialogs::import::update_dialog(ui, dialog);
-                    if !dialog.last_error.is_empty() {
-                        // Keep the failure message until the user changes an input.
-                        if let Some(dialog) = self.import_dialog.as_ref() {
-                            ui[dialog.status_label]
-                                .set_caption(format!("Import failed: {}", dialog.last_error));
-                        }
-                    }
                 }
                 self.log_output(ui, format!("Import failed: {error}"));
                 status::set_message(ui, self.status, "Import failed");

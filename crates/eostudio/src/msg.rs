@@ -949,7 +949,7 @@ pub enum MenuMsg {
     GoTo,
     Validate,
     UpdateSchemas,
-    ImportProject(usize),
+    ImportProject,
     ExportProject(usize),
     BuildProject,
     BuildTarget(String),
