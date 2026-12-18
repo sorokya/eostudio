@@ -76,6 +76,14 @@ pub const SELECT_HINT: &str = "Drag to select · Esc clears";
 pub struct MapViewState {
     /// Per-graphic-layer visibility in schema order; missing entries are visible.
     pub layers: Vec<bool>,
+    /// Per-grid-layer visibility in schema order (the spec layer mirrors
+    /// `show_specs`); missing entries are visible.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grid_layers: Vec<bool>,
+    /// Per-entity-layer visibility in schema order (NPC/item spawn layers mirror
+    /// `show_npcs`/`show_items`); missing entries are visible.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entity_layers: Vec<bool>,
     pub show_editor_overlays: bool,
     pub show_specs: bool,
     pub show_iso_grid: bool,
@@ -88,6 +96,8 @@ impl Default for MapViewState {
     fn default() -> Self {
         Self {
             layers: Vec::new(),
+            grid_layers: Vec::new(),
+            entity_layers: Vec::new(),
             show_editor_overlays: true,
             show_specs: false,
             show_iso_grid: false,
@@ -102,6 +112,16 @@ impl MapViewState {
     /// Whether graphic layer `index` is visible; missing entries default to on.
     pub fn layer_visible(&self, index: usize) -> bool {
         self.layers.get(index).copied().unwrap_or(true)
+    }
+
+    /// Whether grid layer `index` is visible; missing entries default to on.
+    pub fn grid_layer_visible(&self, index: usize) -> bool {
+        self.grid_layers.get(index).copied().unwrap_or(true)
+    }
+
+    /// Whether entity layer `index` is visible; missing entries default to on.
+    pub fn entity_layer_visible(&self, index: usize) -> bool {
+        self.entity_layers.get(index).copied().unwrap_or(true)
     }
 }
 
@@ -1425,6 +1445,13 @@ fn rebuild_scene(
     let schema_for_preview = project.map_schema();
     options.preview = if doc.editable {
         schema_for_preview.and_then(|schema| {
+            if let Some(paste) = doc.edit.paste_preview {
+                let tile = paste.tile?;
+                let clipboard = doc.edit.paste_clipboard.as_ref()?;
+                return crate::map_edit::clipboard::build_paste_preview(
+                    project, map, schema, doc, clipboard, tile,
+                );
+            }
             crate::map_edit::preview::build_preview(
                 project,
                 map,
@@ -2436,8 +2463,40 @@ pub(crate) fn build_map_view_inner(
 
 /// Captures a document's current view toggles.
 pub fn view_state(doc: &MapDocument) -> MapViewState {
+    let mut grid_layers = Vec::new();
+    let mut entity_layers = Vec::new();
+    for entry in &doc.layer_entries {
+        match &entry.id {
+            crate::map_edit::layers::LayerId::Grid(key) => {
+                if grid_layers.len() <= entry.index {
+                    grid_layers.resize(entry.index + 1, true);
+                }
+                let visible =
+                    if entry.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC) {
+                        doc.show_specs
+                    } else {
+                        doc.edit.grid_visible.get(key).copied().unwrap_or(true)
+                    };
+                grid_layers[entry.index] = visible;
+            }
+            crate::map_edit::layers::LayerId::Entity(key) => {
+                if entity_layers.len() <= entry.index {
+                    entity_layers.resize(entry.index + 1, true);
+                }
+                let visible = match entry.role.as_deref() {
+                    Some("npc_spawn") => doc.show_npcs,
+                    Some("item_spawn") => doc.show_items,
+                    _ => doc.edit.entity_visible.get(key).copied().unwrap_or(true),
+                };
+                entity_layers[entry.index] = visible;
+            }
+            _ => {}
+        }
+    }
     MapViewState {
         layers: doc.layers.clone(),
+        grid_layers,
+        entity_layers,
         show_editor_overlays: doc.show_editor_overlays,
         show_specs: doc.show_specs,
         show_iso_grid: doc.show_iso_grid,
@@ -2468,6 +2527,22 @@ pub fn apply_view_state(
     doc.show_items = view.show_items;
     doc.animate = view.animate;
     if let Some(schema) = project.map_schema() {
+        if let Some(map_schema) = &schema.map {
+            for (index, def) in map_schema.grid_layers.iter().enumerate() {
+                if def.role.as_deref() != Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC) {
+                    doc.edit
+                        .grid_visible
+                        .insert(def.key.clone(), view.grid_layer_visible(index));
+                }
+            }
+            for (index, def) in map_schema.entity_layers.iter().enumerate() {
+                if !matches!(def.role.as_deref(), Some("npc_spawn" | "item_spawn")) {
+                    doc.edit
+                        .entity_visible
+                        .insert(def.key.clone(), view.entity_layer_visible(index));
+                }
+            }
+        }
         layers::sync_from_flags(doc, schema);
     }
     sync_controls(ui, doc);

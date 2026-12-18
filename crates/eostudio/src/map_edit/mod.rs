@@ -109,6 +109,9 @@ pub struct EditState {
     pub selection_drag: Option<select::SelectionDrag>,
     /// Floating paste preview following the pointer until clicked/Esc.
     pub paste_preview: Option<clipboard::PastePreview>,
+    /// The copied layers being previewed/pasted (snapshotted when Ctrl+V
+    /// starts the pending paste so the preview matches what will land).
+    pub paste_clipboard: Option<clipboard::MapClipboard>,
 }
 
 impl EditState {
@@ -127,6 +130,7 @@ impl EditState {
             selection: None,
             selection_drag: None,
             paste_preview: None,
+            paste_clipboard: None,
         };
         if let Some(schema) = schema {
             state.init_from_schema(schema);
@@ -181,7 +185,8 @@ impl EditState {
         for layer in &map.graphic_layers {
             let entries = palette::graphic_palette_graphics(project, layer);
             let current = self.graphic_selection.get(&layer.key).copied();
-            if !current.is_some_and(|value| entries.contains(&value)) {
+            // 0 is the palette's Blank (no tile) selection and stays valid.
+            if !current.is_some_and(|value| value == 0 || entries.contains(&value)) {
                 let fallback = entries.first().copied().unwrap_or(0);
                 self.graphic_selection.insert(layer.key.clone(), fallback);
             }
@@ -564,6 +569,7 @@ pub fn handle_edit(
                 doc.edit.selection = None;
                 doc.edit.selection_drag = None;
                 doc.edit.paste_preview = None;
+                doc.edit.paste_clipboard = None;
             }
             refresh_overlay_at(app, ui, index);
             return;
@@ -582,6 +588,7 @@ pub fn handle_edit(
         }
         _ => {}
     }
+    let toggled_layer = matches!(&edit_msg, MapEditMsg::ToggleLayerVisibility { .. });
     let force = matches!(
         edit_msg,
         MapEditMsg::SetActiveLayer(_)
@@ -950,6 +957,15 @@ pub fn handle_edit(
         | MapEditMsg::NavigateBack
         | MapEditMsg::NavigateForward
         | MapEditMsg::ScrollPalette { .. } => return,
+    }
+    if toggled_layer
+        && let Some(view) = app
+            .documents
+            .get(index)
+            .and_then(|document| document.map.as_ref())
+            .map(crate::map_doc::view_state)
+    {
+        app.apply_map_view_change(ui, view);
     }
     refresh_document_editor(app, ui, index, force);
 }

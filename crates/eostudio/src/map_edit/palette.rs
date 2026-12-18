@@ -427,6 +427,28 @@ fn grid_canvas_height(rows: usize) -> i32 {
     bands as i32 * TILE_CELL + 2 * GRID_PAD
 }
 
+/// Draws the "Blank (no tile)" palette cell: an empty isometric diamond with
+/// a subtle diagonal hatch so it reads as a tile slot with nothing in it.
+fn draw_blank_tile(d: &mut Drawing, cell: Rect) {
+    let outline = bevel::Color::rgb(0xa0a0a0);
+    let hatch = bevel::Color::rgb(0xd8d8d8);
+    let cx = cell.x + cell.width / 2;
+    let cy = cell.y + cell.height / 2;
+    let half_width: i32 = 14;
+    let half_height: i32 = 7;
+    for dy in -half_height..=half_height {
+        let half = half_width * (half_height - dy.abs()) / half_height;
+        let y = cy + dy;
+        for dx in -half..=half {
+            if dx.abs() >= half - 1 {
+                d.pixel(Point::new(cx + dx, y), outline);
+            } else if (dx + dy * 2).rem_euclid(4) == 0 {
+                d.pixel(Point::new(cx + dx, y), hatch);
+            }
+        }
+    }
+}
+
 fn draw_graphic_canvas(ui: &mut Ui<Msg>, palette: &PaletteUi) {
     let (Some(canvas), Some(grid)) = (palette.canvas, palette.grid.clone()) else {
         return;
@@ -456,7 +478,9 @@ fn draw_graphic_canvas(ui: &mut Ui<Msg>, palette: &PaletteUi) {
             if is_selected {
                 d.fill_rect(cell, pale);
             }
-            if let Some(image) = image {
+            if *graphic == 0 {
+                draw_blank_tile(d, cell);
+            } else if let Some(image) = image {
                 let w = image.width() as i32;
                 let h = image.height() as i32;
                 let left = cell.x + (cell.width - w) / 2;
@@ -483,13 +507,14 @@ fn build_graphic_palette(
     thumbs: Option<&ThumbService>,
 ) {
     let graphics = graphic_palette_graphics(project, def);
-    palette.graphic_entries = graphics
-        .iter()
-        .map(|graphic| {
+    // The blank cell is always first: painting it clears the cell so the map's
+    // fill tile shows through, as the client renders an absent tile.
+    palette.graphic_entries = std::iter::once((0, 0))
+        .chain(graphics.iter().map(|graphic| {
             let resource = i64::from(*graphic) + i64::from(def.resource_offset);
             let resource = u32::try_from(resource).unwrap_or(0);
             (*graphic, resource)
-        })
+        }))
         .collect();
     let selected = edit.graphic_selected(&def.key);
     palette.grid_selected = selected;
@@ -526,11 +551,36 @@ fn build_graphic_palette(
                 let doc = doc_key.clone();
                 let layer = def.key.clone();
                 move |event| {
-                    let state = grid_for_mouse
+                    let mut state = grid_for_mouse
                         .lock()
                         .unwrap_or_else(|error| error.into_inner());
                     let columns = grid_columns();
                     match event.kind {
+                        bevel::MouseKind::Move | bevel::MouseKind::Enter => {
+                            let index = palette_cell_index(event.position);
+                            let graphic = index
+                                .and_then(|index| state.rows.get(index))
+                                .map(|(graphic, _)| *graphic);
+                            let hint = if graphic == Some(0) {
+                                "Blank (no tile)".to_owned()
+                            } else {
+                                String::new()
+                            };
+                            if state.hover_hint == hint {
+                                return None;
+                            }
+                            state.hover_hint = hint.clone();
+                            Some(Msg::Map(MapMsg::PaletteHint { hint }))
+                        }
+                        bevel::MouseKind::Leave => {
+                            if state.hover_hint.is_empty() {
+                                return None;
+                            }
+                            state.hover_hint.clear();
+                            Some(Msg::Map(MapMsg::PaletteHint {
+                                hint: String::new(),
+                            }))
+                        }
                         bevel::MouseKind::Down(bevel::MouseButton::Left) => {
                             let x = event.position.x - GRID_PAD;
                             let y = event.position.y - GRID_PAD;
@@ -579,6 +629,9 @@ fn build_graphic_palette(
     if let Some(thumbs) = thumbs {
         let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
         for &(graphic, resource) in &palette.graphic_entries {
+            if graphic == 0 {
+                continue;
+            }
             let key = ThumbKey::new(def.gfx.clone(), resource, ThumbSize::Large32);
             let image = thumbs.get(&key).or_else(|| thumbs.request(key.clone()));
             if let Some(image) = image {

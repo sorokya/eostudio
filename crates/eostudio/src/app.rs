@@ -2587,10 +2587,11 @@ impl App {
                 .as_ref()
                 .map(|dock| (dock.panel, crate::map_edit::properties::PROPERTIES_PANEL_ID)),
         ];
-        let any_visible = panels
-            .iter()
-            .flatten()
-            .any(|(_, id)| ui[host].is_panel_closed(id) == Some(false));
+        let shown = |ui: &Ui<Msg>, id: &str| {
+            ui[host].is_panel_closed(id) == Some(false)
+                && ui[host].is_panel_hidden(id) != Some(true)
+        };
+        let any_visible = panels.iter().flatten().any(|(_, id)| shown(ui, id));
         if any_visible {
             let active = panels
                 .iter()
@@ -2600,9 +2601,14 @@ impl App {
                 .unwrap_or_else(|| crate::map_edit::palette::PALETTE_PANEL_ID.to_owned());
             self.map_dock_active = Some(active);
         }
-        for (panel, id) in panels.into_iter().flatten() {
-            if !ui[host].is_panel_closed(id).unwrap_or(false) {
-                ui.close_panel(panel);
+        // Hide the active tab last: that keeps the group's active-tab marker on
+        // the pane the user was looking at, so returning to a map restores it.
+        let active = self.map_dock_active.as_deref();
+        let mut entries: Vec<_> = panels.into_iter().flatten().collect();
+        entries.sort_by_key(|(_, id)| usize::from(Some(*id) == active));
+        for (panel, id) in entries {
+            if shown(ui, id) {
+                ui.hide_panel(panel);
             }
         }
     }
@@ -2661,11 +2667,14 @@ impl App {
                 crate::map_edit::properties::PROPERTIES_PANEL_ID,
             ),
         ] {
-            if let Some(panel) = panel
-                && ui[host].is_panel_closed(id).unwrap_or(false)
-            {
-                ui.show_panel(panel);
-                revealed = true;
+            if let Some(panel) = panel {
+                if ui[host].is_panel_closed(id).unwrap_or(false) {
+                    ui.show_panel(panel);
+                    revealed = true;
+                } else if ui[host].is_panel_hidden(id).unwrap_or(false) {
+                    ui.unhide_panel(panel);
+                    revealed = true;
+                }
             }
         }
         let revision = self
@@ -3086,7 +3095,7 @@ impl App {
         Ok(notice)
     }
 
-    fn active_document_key(&self, ui: &Ui<Msg>) -> Option<DocKey> {
+    pub(crate) fn active_document_key(&self, ui: &Ui<Msg>) -> Option<DocKey> {
         let active = ui[self.dock].active_document_id().map(str::to_owned)?;
         self.documents
             .iter()
@@ -4410,6 +4419,19 @@ impl App {
     /// Opens a map document, or reactivates an existing one, optionally
     /// centring on a tile and highlighting it briefly.
     pub(crate) fn open_map_at(&mut self, ui: &mut Ui<Msg>, key: &Key, tile: Option<(i32, i32)>) {
+        self.open_map_at_with_view(ui, key, tile, None, None);
+    }
+
+    /// Opens or reactivates a map, optionally restoring a history entry's view
+    /// toggles and active layer.
+    pub(crate) fn open_map_at_with_view(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &Key,
+        tile: Option<(i32, i32)>,
+        view: Option<&map_doc::MapViewState>,
+        active_layer: Option<&crate::map_edit::layers::LayerId>,
+    ) {
         let exists = self
             .open
             .as_ref()
@@ -4439,11 +4461,22 @@ impl App {
                 let Some(map_doc) = document.map.as_mut() else {
                     return;
                 };
+                if let Some(view) = view {
+                    map_doc::apply_view_state(ui, map_doc, map, &open.project, source, view);
+                }
+                if let Some(layer) = active_layer
+                    && map_doc.layer_entries.iter().any(|entry| &entry.id == layer)
+                {
+                    map_doc.edit.active_layer = layer.clone();
+                }
                 if tile.is_some() {
                     map_doc::center_on(ui, map_doc, map, &open.project, source, tile);
                 } else {
                     map_doc::refresh_hover(ui, map_doc, map, &open.project, source);
                 }
+            }
+            if view.is_some() || active_layer.is_some() {
+                self.refresh_map_after_change(ui, index, true);
             }
             self.focus_document(ui, &doc_key);
             self.refresh_commands(ui);
@@ -4454,10 +4487,17 @@ impl App {
             status::set_message(ui, self.status, format!("Opened {title}"));
             return;
         }
-        self.open_map_document(ui, key, tile);
+        self.open_map_document(ui, key, tile, view, active_layer);
     }
 
-    fn open_map_document(&mut self, ui: &mut Ui<Msg>, key: &Key, tile: Option<(i32, i32)>) {
+    fn open_map_document(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &Key,
+        tile: Option<(i32, i32)>,
+        view: Option<&map_doc::MapViewState>,
+        active_layer: Option<&crate::map_edit::layers::LayerId>,
+    ) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
@@ -4472,9 +4512,11 @@ impl App {
         let doc_key = DocKey::Map(key.clone());
         self.last_map_key = Some(key.clone());
         let title = document_title(Some(&open.project), &doc_key);
-        let initial_view = self.settings.map_view.clone();
+        let initial_view = view
+            .cloned()
+            .unwrap_or_else(|| self.settings.map_view.clone());
         let thumbs = self.ref_ui.service();
-        let (panel, map_doc) = map_doc::build_map_document_with_thumbs(
+        let (panel, mut map_doc) = map_doc::build_map_document_with_thumbs(
             ui,
             self.dock,
             key,
@@ -4485,6 +4527,13 @@ impl App {
             &initial_view,
             thumbs,
         );
+        let mut layer_changed = false;
+        if let Some(layer) = active_layer
+            && map_doc.layer_entries.iter().any(|entry| &entry.id == layer)
+        {
+            map_doc.edit.active_layer = layer.clone();
+            layer_changed = true;
+        }
         self.documents.push(Document::new(
             doc_key.clone(),
             panel,
@@ -4492,6 +4541,10 @@ impl App {
             Some(map_doc),
             None,
         ));
+        if layer_changed {
+            let index = self.documents.len().saturating_sub(1);
+            self.refresh_map_after_change(ui, index, true);
+        }
         ui.activate_panel(panel);
         self.focus_document(ui, &doc_key);
         self.refresh_window_menu(ui);
@@ -6158,7 +6211,10 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
         | Command::SetGfxName { .. }
         | Command::SetMapGraphicTile { .. }
         | Command::SetMapGridTile { .. }
-        | Command::SetMapEntities { .. } => Vec::new(),
+        | Command::SetMapEntities { .. }
+        | Command::SetMapGraphicTiles { .. }
+        | Command::SetMapGridTiles { .. }
+        | Command::SetMapEntityTiles { .. } => Vec::new(),
     }
 }
 

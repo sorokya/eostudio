@@ -8,6 +8,7 @@ use eostudio_core::map_model::{
     entity_first_ref, entity_layer_by_role, entity_layer_records, map_height, map_width,
 };
 use eostudio_core::project::Project;
+use eostudio_core::record::Record;
 use eostudio_core::schema::{EntityLayerDef, Schema};
 use eostudio_render::Direction;
 use eostudio_render::map::{
@@ -89,10 +90,9 @@ pub fn build_preview_with_alpha(
                 .graphic_layers
                 .iter()
                 .position(|layer| &layer.key == key)?;
+            // Graphic 0 is the Blank palette tile; the renderer treats it as
+            // clearing the cell so the layer's fill tile shows through.
             let graphic = edit.graphic_selected(key);
-            if graphic < 1 {
-                return None;
-            }
             let graphics = cells
                 .into_iter()
                 .map(|tile| PreviewGraphic {
@@ -146,109 +146,102 @@ fn build_entity_preview(
     if records.is_empty() {
         return None;
     }
+    let mut preview = MapPreview {
+        alpha,
+        ..MapPreview::default()
+    };
+    for &tile in cells {
+        let other = match def.role.as_deref() {
+            Some("npc_spawn") if show_items => entity_layer_by_role(schema, "item_spawn")
+                .map(|layer| count_at(map, layer, tile))
+                .unwrap_or(0),
+            Some("item_spawn") if show_npcs => entity_layer_by_role(schema, "npc_spawn")
+                .map(|layer| count_at(map, layer, tile))
+                .unwrap_or(0),
+            _ => 0,
+        };
+        append_entity_records(project, def, &records, tile, other, alpha, &mut preview);
+    }
+    let empty = preview.graphics.is_empty()
+        && preview.grid.is_empty()
+        && preview.markers.is_empty()
+        && preview.entities.is_empty()
+        && preview.cursors.is_empty();
+    (!empty).then_some(preview)
+}
+
+/// Appends one tile's entity records (as a preview stamp or pasted clipboard
+/// cell) to `preview`, using the same stack placement as the placed render.
+pub(crate) fn append_entity_records(
+    project: &Project,
+    def: &EntityLayerDef,
+    records: &[Record],
+    tile: (i32, i32),
+    other_count: usize,
+    alpha: u8,
+    preview: &mut MapPreview,
+) {
+    if records.is_empty() {
+        return;
+    }
+    preview.alpha = alpha;
     match def.role.as_deref() {
         Some("npc_spawn") => {
-            let item_count_layer = entity_layer_by_role(schema, "item_spawn");
-            let mut entities = Vec::new();
-            for &tile in cells {
-                let other = if show_items {
-                    item_count_layer
-                        .map(|layer| count_at(map, layer, tile))
-                        .unwrap_or(0)
-                } else {
-                    0
+            let total = records.len() + other_count;
+            for (position, record) in records.iter().enumerate() {
+                let Some(reference) = entity_first_ref(def, record) else {
+                    continue;
                 };
-                let total = records.len() + other;
-                for (position, record) in records.iter().enumerate() {
-                    let Some(reference) = entity_first_ref(def, record) else {
-                        continue;
-                    };
-                    let Some(graphic) =
-                        map_doc::npc_graphic_from_ref(project, &reference.table, reference.value)
-                    else {
-                        continue;
-                    };
-                    let direction = entity_direction(def, record)
-                        .and_then(Direction::from_u8)
-                        .unwrap_or(Direction::Down);
-                    entities.push(PreviewEntity {
-                        tile,
-                        kind: PreviewEntityKind::Npc,
-                        graphic,
-                        amount: 0,
-                        is_gold: false,
-                        offset: stack_offset(position, total),
-                        direction,
-                    });
-                }
+                let Some(graphic) =
+                    map_doc::npc_graphic_from_ref(project, &reference.table, reference.value)
+                else {
+                    continue;
+                };
+                let direction = entity_direction(def, record)
+                    .and_then(Direction::from_u8)
+                    .unwrap_or(Direction::Down);
+                preview.entities.push(PreviewEntity {
+                    tile,
+                    kind: PreviewEntityKind::Npc,
+                    graphic,
+                    amount: 0,
+                    is_gold: false,
+                    offset: stack_offset(position, total),
+                    direction,
+                });
             }
-            (!entities.is_empty()).then(|| MapPreview {
-                alpha,
-                entities,
-                ..MapPreview::default()
-            })
         }
         Some("item_spawn") => {
-            let npc_count_layer = entity_layer_by_role(schema, "npc_spawn");
-            let mut entities = Vec::new();
-            for &tile in cells {
-                let other = if show_npcs {
-                    npc_count_layer
-                        .map(|layer| count_at(map, layer, tile))
-                        .unwrap_or(0)
-                } else {
-                    0
+            let total = other_count + records.len();
+            for (position, record) in records.iter().enumerate() {
+                let Some(reference) = entity_first_ref(def, record) else {
+                    continue;
                 };
-                let total = other + records.len();
-                for (position, record) in records.iter().enumerate() {
-                    let Some(reference) = entity_first_ref(def, record) else {
-                        continue;
-                    };
-                    let Some((graphic, is_gold)) =
-                        map_doc::item_graphic_from_ref(project, &reference.table, reference.value)
-                    else {
-                        continue;
-                    };
-                    entities.push(PreviewEntity {
-                        tile,
-                        kind: PreviewEntityKind::Item,
-                        graphic,
-                        amount: i64::from(entity_amount(def, record).max(1)),
-                        is_gold,
-                        offset: stack_offset(other + position, total),
-                        direction: Direction::Down,
-                    });
-                }
+                let Some((graphic, is_gold)) =
+                    map_doc::item_graphic_from_ref(project, &reference.table, reference.value)
+                else {
+                    continue;
+                };
+                preview.entities.push(PreviewEntity {
+                    tile,
+                    kind: PreviewEntityKind::Item,
+                    graphic,
+                    amount: i64::from(entity_amount(def, record).max(1)),
+                    is_gold,
+                    offset: stack_offset(other_count + position, total),
+                    direction: Direction::Down,
+                });
             }
-            (!entities.is_empty()).then(|| MapPreview {
-                alpha,
-                entities,
-                ..MapPreview::default()
-            })
         }
-        Some("warp") => Some(MapPreview {
-            alpha,
-            markers: cells
-                .iter()
-                .map(|&tile| PreviewMarker {
-                    tile,
-                    kind: EditorOverlayKind::Warp,
-                })
-                .collect(),
-            ..MapPreview::default()
+        Some("warp") => preview.markers.push(PreviewMarker {
+            tile,
+            kind: EditorOverlayKind::Warp,
         }),
-        Some("sign") => Some(MapPreview {
-            alpha,
-            markers: cells
-                .iter()
-                .map(|&tile| PreviewMarker {
-                    tile,
-                    kind: EditorOverlayKind::Sign,
-                })
-                .collect(),
-            ..MapPreview::default()
+        Some("sign") => preview.markers.push(PreviewMarker {
+            tile,
+            kind: EditorOverlayKind::Sign,
         }),
-        _ => None,
+        _ => {}
     }
 }
 

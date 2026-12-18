@@ -1,6 +1,7 @@
 use super::harness::*;
 
 use crate::map_edit::{entity_list, properties};
+use crate::msg::DockMsg;
 
 fn tree_node_point(
     h: &mut Harness<App>,
@@ -954,7 +955,7 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
     let _ = h.render();
     for id in panel_ids {
         assert_eq!(
-            h.ui()[host].is_panel_closed(id),
+            h.ui()[host].is_panel_hidden(id),
             Some(true),
             "{id} is hidden after Close All"
         );
@@ -965,7 +966,7 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
     let _ = h.render();
     for id in panel_ids {
         assert_eq!(
-            h.ui()[host].is_panel_closed(id),
+            h.ui()[host].is_panel_hidden(id),
             Some(false),
             "{id} returns when a map is active"
         );
@@ -1003,7 +1004,7 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
     let _ = h.render();
     for id in panel_ids {
         assert_eq!(
-            h.ui()[host].is_panel_closed(id),
+            h.ui()[host].is_panel_hidden(id),
             Some(true),
             "{id} hides when the active document is not a map"
         );
@@ -1014,7 +1015,7 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
     let _ = h.render();
     for id in panel_ids {
         assert_eq!(
-            h.ui()[host].is_panel_closed(id),
+            h.ui()[host].is_panel_hidden(id),
             Some(false),
             "{id} returns when the map tab is active again"
         );
@@ -1038,4 +1039,180 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
         Some(true),
         "the active map dock tab is restored when returning to a map"
     );
+}
+
+#[test]
+fn fb4_map_docks_keep_pin_order_size_and_active_tab_across_doc_switch_and_restart() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping fb4 map dock state test: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping fb4 map dock state test: client data missing");
+        return;
+    };
+    let temp = TempDir::new("fb4-map-dock-state");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a map");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1280, 800).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let host = h.app().dock;
+    let palette_id = crate::map_edit::palette::PALETTE_PANEL_ID;
+    let entity_id = crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID;
+    let properties_id = crate::map_edit::properties::PROPERTIES_PANEL_ID;
+    let ids = [palette_id, entity_id, properties_id];
+    let map_entries = |h: &mut Harness<App>| {
+        h.ui()[host]
+            .layout()
+            .panels
+            .into_iter()
+            .filter(|panel| ids.contains(&panel.id.as_str()))
+            .map(|panel| {
+                (
+                    panel.id,
+                    panel.side,
+                    panel.group,
+                    panel.order,
+                    panel.active,
+                    panel.auto_hidden,
+                    panel.floating,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    // Arrange a non-default tab order (Properties, Palette, Entity List) and a
+    // wider right column, then auto-hide the Palette tab.
+    let mut layout = h.ui()[host].layout();
+    for panel in &mut layout.panels {
+        panel.order = match panel.id.as_str() {
+            x if x == properties_id => 0,
+            x if x == palette_id => 1,
+            x if x == entity_id => 2,
+            _ => panel.order,
+        };
+    }
+    layout.sizes.right = 330;
+    h.ui().apply_dock_layout(host, &layout);
+    let palette_panel = h.app().palette_dock.as_ref().expect("palette dock").panel;
+    h.ui().activate_panel(palette_panel);
+    let _ = h.render();
+    let pin = h.ui()[host]
+        .pin_rect(palette_id)
+        .expect("Palette has a pin");
+    let host_rect = h.widget_rect(host).expect("dock host laid out");
+    h.click(Point::new(
+        host_rect.x + pin.x + pin.width / 2,
+        host_rect.y + pin.y + pin.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_state(palette_id),
+        Some(bevel::DockPanelState::AutoHidden),
+        "Palette is auto-hidden before switching documents"
+    );
+    let entity_panel = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("entity dock")
+        .panel;
+    h.ui().activate_panel(entity_panel);
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_active(entity_id), Some(true));
+    h.send(Msg::Dock(DockMsg::LayoutChanged));
+    let _ = h.render();
+    let expected = map_entries(&mut h);
+    assert_eq!(h.ui()[host].layout().sizes.right, 330);
+
+    // Switch to a non-map document: map-only panels hide temporarily without
+    // changing their dock state.
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+    let _ = h.render();
+    let _ = h.render();
+    for id in ids {
+        assert_eq!(
+            h.ui()[host].is_panel_closed(id),
+            Some(false),
+            "{id} stays open (temporarily hidden, not closed)"
+        );
+        assert_eq!(
+            h.ui()[host].is_panel_hidden(id),
+            Some(true),
+            "{id} is hidden while a non-map document is active"
+        );
+    }
+    assert_eq!(
+        h.ui()[host].panel_state(palette_id),
+        Some(bevel::DockPanelState::AutoHidden),
+        "auto-hide state is kept while hidden"
+    );
+    assert_eq!(
+        map_entries(&mut h),
+        expected,
+        "layout metadata is kept while hidden"
+    );
+
+    // Returning to the map restores pin state, tab order, size and active tab.
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    for id in ids {
+        assert_eq!(h.ui()[host].is_panel_hidden(id), Some(false));
+        assert_eq!(h.ui()[host].is_panel_closed(id), Some(false));
+    }
+    assert_eq!(
+        h.ui()[host].panel_state(palette_id),
+        Some(bevel::DockPanelState::AutoHidden),
+        "Palette stays auto-hidden after returning to the map"
+    );
+    assert_eq!(h.ui()[host].is_panel_pinned(palette_id), Some(false));
+    assert_eq!(
+        map_entries(&mut h),
+        expected,
+        "tab order, active tab and grouping are preserved"
+    );
+    assert_eq!(
+        h.ui()[host].layout().sizes.right,
+        330,
+        "right dock width is preserved"
+    );
+    assert_eq!(h.ui()[host].is_panel_active(entity_id), Some(true));
+    save_app_screenshot(&mut h, "fb4-maps-dock-state.png");
+
+    // The same state survives closing and reopening the project while a
+    // non-map document is active.
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Dock(DockMsg::LayoutChanged));
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    assert!(h.app().open.is_none());
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+    wait_project_open(&mut h);
+    let _ = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_state(palette_id),
+        Some(bevel::DockPanelState::AutoHidden),
+        "auto-hidden Palette state persists across restarts"
+    );
+    assert_eq!(h.ui()[host].is_panel_pinned(palette_id), Some(false));
+    assert_eq!(
+        map_entries(&mut h),
+        expected,
+        "tab order, active tab and grouping persist across restarts"
+    );
+    assert_eq!(h.ui()[host].layout().sizes.right, 330);
+    assert_eq!(h.ui()[host].is_panel_active(entity_id), Some(true));
 }

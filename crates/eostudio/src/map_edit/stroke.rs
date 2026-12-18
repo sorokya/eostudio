@@ -37,11 +37,6 @@ enum PaintTarget {
     },
 }
 
-/// Upper bound on one Fill Bucket operation. A flood fill on a large map can
-/// otherwise create tens of thousands of undo commands (and quadratic entity
-/// rewrites), freezing the UI; report the limit instead.
-const MAX_FILL_CELLS: usize = 4096;
-
 struct PaintSpec {
     target: PaintTarget,
     erasing: bool,
@@ -293,7 +288,13 @@ fn build_cell_command(
     match &spec.target {
         PaintTarget::Graphic { layer, value } => {
             let old = graphic_cell(map, layer, x, y);
-            let new = if spec.erasing { None } else { Some(*value) };
+            // Value 0 is the palette's Blank tile: it clears the explicit cell
+            // so the layer's fill tile shows through as the client renders it.
+            let new = if spec.erasing || *value == 0 {
+                None
+            } else {
+                Some(*value)
+            };
             (old != new).then(|| Command::SetMapGraphicTile {
                 key: map_key.clone(),
                 layer: layer.clone(),
@@ -430,53 +431,98 @@ fn fill_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
     let Some(map) = open.project.map_documents.get(&map_key) else {
         return;
     };
-    let (cells, truncated) = flood_cells(map, schema, &spec, tile);
+    let mut cells = flood_cells(map, schema, &spec, tile);
     if cells.is_empty() {
         return;
     }
-    if truncated {
-        crate::shell::status::set_message(
-            ui,
-            app.status,
-            format!(
-                "Fill area is larger than {MAX_FILL_CELLS} tiles; use the Brush or Select instead"
-            ),
-        );
-        return;
-    }
-    // Fill is one undo step: collect commands without a drag stroke.
-    let result = app.edit_project(|project, refs| {
-        let mut commands = Vec::new();
-        for cell in &cells {
-            let Some(command) = build_cell_command(project, &map_key, &spec, *cell) else {
-                continue;
+    // Column-major order keeps any command deterministic and the layer rows
+    // canonical even if a future writer emits changes in this order.
+    cells.sort_by_key(|&(x, y)| (y, x));
+    let command = match &spec.target {
+        PaintTarget::Graphic { layer, value } => {
+            let new = if spec.erasing || *value == 0 {
+                None
+            } else {
+                Some(*value)
             };
-            command.validate(project)?;
-            command.apply(project, refs)?;
-            commands.push(command);
+            let changes: Vec<(i32, i32, Option<i32>, Option<i32>)> = cells
+                .iter()
+                .filter_map(|&(x, y)| {
+                    let old = graphic_cell(map, layer, x, y);
+                    (old != new).then_some((x, y, old, new))
+                })
+                .collect();
+            if changes.is_empty() {
+                return;
+            }
+            Command::SetMapGraphicTiles {
+                key: map_key.clone(),
+                layer: layer.clone(),
+                changes,
+            }
         }
-        Ok::<Vec<Command>, eostudio_core::edit::EditError>(commands)
-    });
-    let commands = match result {
-        Some(Ok(commands)) => commands,
-        Some(Err(error)) => {
-            crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
-            return;
+        PaintTarget::Grid { layer, value, .. } => {
+            let new = if spec.erasing {
+                None
+            } else {
+                Some(value.clone())
+            };
+            let changes: Vec<(i32, i32, Option<Value>, Option<Value>)> = cells
+                .iter()
+                .filter_map(|&(x, y)| {
+                    let old = grid_cell(map, layer, x, y);
+                    (old != new).then(|| (x, y, old, new.clone()))
+                })
+                .collect();
+            if changes.is_empty() {
+                return;
+            }
+            Command::SetMapGridTiles {
+                key: map_key.clone(),
+                layer: layer.clone(),
+                changes,
+            }
         }
-        None => return,
+        PaintTarget::Entity { layer, records } => {
+            let old: Vec<Record> = map
+                .entity_layers
+                .get(&layer.key)
+                .cloned()
+                .unwrap_or_default();
+            let mut new = Vec::with_capacity(old.len() + cells.len());
+            let cell_set: HashSet<(i32, i32)> = cells.iter().copied().collect();
+            for record in &old {
+                if let Some(coord) = entity_coord(&layer.fields, record)
+                    && cell_set.contains(&coord)
+                {
+                    continue;
+                }
+                new.push(record.clone());
+            }
+            if !spec.erasing {
+                for &(x, y) in &cells {
+                    for record in records {
+                        let mut record = record.clone();
+                        set_entity_coord(layer, &mut record, x, y);
+                        new.push(record);
+                    }
+                }
+            }
+            if old == new {
+                return;
+            }
+            Command::SetMapEntityTiles {
+                key: map_key.clone(),
+                layer: layer.key.clone(),
+                old,
+                new,
+            }
+        }
     };
-    if commands.is_empty() {
-        return;
+    let doc_key = DocKey::Map(map_key);
+    if let Err(error) = app.execute_command(ui, &doc_key, command, false) {
+        crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
     }
-    refresh_scene(app, ui, index, &map_key);
-    if let Some(doc) = app.documents[index].map.as_mut() {
-        doc.edit.active_stroke = Some(ActiveStroke {
-            tool: Tool::Fill,
-            last_tile: None,
-            commands,
-        });
-    }
-    finalize_stroke(app, ui, index);
 }
 
 fn flood_cells(
@@ -484,11 +530,11 @@ fn flood_cells(
     schema: &Schema,
     spec: &PaintSpec,
     start: (i32, i32),
-) -> (Vec<(i32, i32)>, bool) {
+) -> Vec<(i32, i32)> {
     let width = map_width(map, schema);
     let height = map_height(map, schema);
     if !in_bounds(start, width, height) {
-        return (Vec::new(), false);
+        return Vec::new();
     }
     // Index entity records once by tile instead of scanning the whole layer for
     // every candidate tile (a Chest layer can hold hundreds of records).
@@ -540,12 +586,7 @@ fn flood_cells(
     let mut out = Vec::new();
     seen.insert(start);
     queue.push_back(start);
-    let mut truncated = false;
     while let Some(tile) = queue.pop_front() {
-        if out.len() >= MAX_FILL_CELLS {
-            truncated = true;
-            break;
-        }
         out.push(tile);
         for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let next = (tile.0 + dx, tile.1 + dy);
@@ -557,8 +598,8 @@ fn flood_cells(
             }
         }
     }
-    let _ = (entity_amount_field,);
-    (out, truncated)
+    let _ = entity_amount_field;
+    out
 }
 
 #[derive(PartialEq)]

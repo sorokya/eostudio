@@ -17,7 +17,7 @@ use crate::index::{MapSite, RefIndex, RefSite, Source};
 use crate::keys::{Key, KeyAllocator, KeyError, table_singular};
 use crate::map_model::{
     MapDocument, map_height, map_name, map_width, set_entity_cell_records, set_graphic_cell,
-    set_grid_cell, set_map_name, set_map_size,
+    set_graphic_cells, set_grid_cell, set_grid_cells, set_map_name, set_map_size,
 };
 use crate::project::{Project, QuestDialect, QuestMeta, QuestSource};
 use crate::record::refs::target_table;
@@ -181,6 +181,28 @@ pub enum Command {
         old: Vec<(usize, Record)>,
         new: Vec<(usize, Record)>,
     },
+    /// Replace or clear many graphic-layer cells in one undo step (bulk Fill
+    /// Bucket). Each change is `(x, y, old, new)`.
+    SetMapGraphicTiles {
+        key: Key,
+        layer: String,
+        changes: Vec<(i32, i32, Option<i32>, Option<i32>)>,
+    },
+    /// Replace or clear many grid-layer cells in one undo step (bulk Fill
+    /// Bucket). Each change is `(x, y, old, new)`.
+    SetMapGridTiles {
+        key: Key,
+        layer: String,
+        changes: Vec<(i32, i32, Option<Value>, Option<Value>)>,
+    },
+    /// Replace a whole entity layer in one undo step (bulk Fill Bucket over
+    /// entity tiles); `old`/`new` are the complete layer record lists.
+    SetMapEntityTiles {
+        key: Key,
+        layer: String,
+        old: Vec<Record>,
+        new: Vec<Record>,
+    },
     /// Replace one header value of a map document (`path` is relative to the
     /// map header; nested struct fields use dotted paths such as `music.id`).
     SetMapHeader {
@@ -270,6 +292,9 @@ impl Command {
             | Self::SetMapGraphicTile { .. }
             | Self::SetMapGridTile { .. }
             | Self::SetMapEntities { .. }
+            | Self::SetMapGraphicTiles { .. }
+            | Self::SetMapGridTiles { .. }
+            | Self::SetMapEntityTiles { .. }
             | Self::SetMapHeader { .. }
             | Self::SetMapEntity { .. }
             | Self::InsertMapEntity { .. }
@@ -348,6 +373,17 @@ impl Command {
             }
             Self::SetMapEntities { layer, x, y, .. } => {
                 format!("Edit map {layer} ({x},{y})")
+            }
+            Self::SetMapGraphicTiles { layer, changes, .. } => {
+                format!("Fill map {layer} ({} cells)", changes.len())
+            }
+            Self::SetMapGridTiles { layer, changes, .. } => {
+                format!("Fill map {layer} ({} cells)", changes.len())
+            }
+            Self::SetMapEntityTiles {
+                layer, old, new, ..
+            } => {
+                format!("Fill map {layer} ({} to {} records)", old.len(), new.len())
             }
             Self::SetMapHeader { map, path, .. } => format!("Edit map {map} {path}"),
             Self::SetMapEntity {
@@ -557,8 +593,15 @@ impl Command {
             Self::SetMapGridTile { key, layer, .. } => {
                 validate_map_layer(project, key, MapLayerKind::Grid, layer)
             }
-            Self::SetMapEntities { key, layer, .. } => {
+            Self::SetMapEntities { key, layer, .. }
+            | Self::SetMapEntityTiles { key, layer, .. } => {
                 validate_map_layer(project, key, MapLayerKind::Entity, layer)
+            }
+            Self::SetMapGraphicTiles { key, layer, .. } => {
+                validate_map_layer(project, key, MapLayerKind::Graphic, layer)
+            }
+            Self::SetMapGridTiles { key, layer, .. } => {
+                validate_map_layer(project, key, MapLayerKind::Grid, layer)
             }
             Self::SetMapHeader { map, path, new, .. } => {
                 validate_map_header_value(project, map, path, new)
@@ -769,6 +812,45 @@ impl Command {
                 new,
                 ..
             } => apply_map_entities(project, refs, key, layer, *x, *y, new.clone()),
+            Self::SetMapGraphicTiles {
+                key,
+                layer,
+                changes,
+            } => {
+                if let Some(map) = project.map_document_mut(key) {
+                    let cells: Vec<(i32, i32, Option<i32>)> = changes
+                        .iter()
+                        .map(|(x, y, _, new)| (*x, *y, *new))
+                        .collect();
+                    set_graphic_cells(map, layer, &cells);
+                }
+                Ok(())
+            }
+            Self::SetMapGridTiles {
+                key,
+                layer,
+                changes,
+            } => {
+                if let Some(map) = project.map_document_mut(key) {
+                    let cells: Vec<(i32, i32, Option<Value>)> = changes
+                        .iter()
+                        .map(|(x, y, _, new)| (*x, *y, new.clone()))
+                        .collect();
+                    set_grid_cells(map, layer, &cells);
+                }
+                Ok(())
+            }
+            Self::SetMapEntityTiles {
+                key, layer, new, ..
+            } => {
+                if let Some(map) = project.map_document_mut(key) {
+                    map.entity_layers.insert(layer.clone(), new.clone());
+                }
+                if let Some(map) = project.map_documents.get(key) {
+                    refs.update_map(key, None, Some(map));
+                }
+                Ok(())
+            }
             Self::SetMapHeader { map, path, new, .. } => {
                 let steps = parse_steps(path)?;
                 apply_map_mutation(project, refs, map, |document, schema| {
@@ -999,6 +1081,45 @@ impl Command {
                 old,
                 ..
             } => apply_map_entities(project, refs, key, layer, *x, *y, old.clone()),
+            Self::SetMapGraphicTiles {
+                key,
+                layer,
+                changes,
+            } => {
+                if let Some(map) = project.map_document_mut(key) {
+                    let cells: Vec<(i32, i32, Option<i32>)> = changes
+                        .iter()
+                        .map(|(x, y, old, _)| (*x, *y, *old))
+                        .collect();
+                    set_graphic_cells(map, layer, &cells);
+                }
+                Ok(())
+            }
+            Self::SetMapGridTiles {
+                key,
+                layer,
+                changes,
+            } => {
+                if let Some(map) = project.map_document_mut(key) {
+                    let cells: Vec<(i32, i32, Option<Value>)> = changes
+                        .iter()
+                        .map(|(x, y, old, _)| (*x, *y, old.clone()))
+                        .collect();
+                    set_grid_cells(map, layer, &cells);
+                }
+                Ok(())
+            }
+            Self::SetMapEntityTiles {
+                key, layer, old, ..
+            } => {
+                if let Some(map) = project.map_document_mut(key) {
+                    map.entity_layers.insert(layer.clone(), old.clone());
+                }
+                if let Some(map) = project.map_documents.get(key) {
+                    refs.update_map(key, None, Some(map));
+                }
+                Ok(())
+            }
             Self::SetMapHeader { map, path, old, .. } => {
                 let steps = parse_steps(path)?;
                 apply_map_mutation(project, refs, map, |document, schema| {

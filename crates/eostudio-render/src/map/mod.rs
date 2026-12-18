@@ -1131,7 +1131,8 @@ pub fn map_scene_with_index(
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let origin = tile_origin(scroll_x, scroll_y, x, y);
-                if visible {
+                let preview_cell = preview_graphics.get(&(index, x, y)).copied();
+                if visible && preview_cell != Some(0) {
                     let graphic = grid.layer(index, x, y);
                     if graphic >= 1
                         && let Some(reference) = graphic_ref(layer, graphic)
@@ -1152,20 +1153,25 @@ pub fn map_scene_with_index(
                         );
                     }
                 }
-                if let Some(alpha) = preview_alpha
-                    && let Some(&graphic) = preview_graphics.get(&(index, x, y))
-                {
-                    push_preview_graphic(
-                        &mut scene,
-                        view,
-                        &mut sizes,
-                        layer,
-                        graphic,
-                        origin,
-                        alpha,
-                        options.animate,
-                        clock,
-                    );
+                if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
+                    let graphic = if graphic == 0 {
+                        layer_fill_tile(map, layer)
+                    } else {
+                        graphic
+                    };
+                    if graphic >= 1 {
+                        push_preview_graphic(
+                            &mut scene,
+                            view,
+                            &mut sizes,
+                            layer,
+                            graphic,
+                            origin,
+                            alpha,
+                            options.animate,
+                            clock,
+                        );
+                    }
                 }
             }
         }
@@ -1183,7 +1189,8 @@ pub fn map_scene_with_index(
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let origin = tile_origin(scroll_x, scroll_y, x, y);
-                if visible {
+                let preview_cell = preview_graphics.get(&(index, x, y)).copied();
+                if visible && preview_cell != Some(0) {
                     let graphic = grid.layer(index, x, y);
                     if graphic >= 1
                         && let Some(reference) = graphic_ref(layer, graphic)
@@ -1202,20 +1209,25 @@ pub fn map_scene_with_index(
                         );
                     }
                 }
-                if let Some(alpha) = preview_alpha
-                    && let Some(&graphic) = preview_graphics.get(&(index, x, y))
-                {
-                    push_preview_graphic(
-                        &mut scene,
-                        view,
-                        &mut sizes,
-                        layer,
-                        graphic,
-                        origin,
-                        alpha,
-                        options.animate,
-                        clock,
-                    );
+                if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
+                    let graphic = if graphic == 0 {
+                        layer_fill_tile(map, layer)
+                    } else {
+                        graphic
+                    };
+                    if graphic >= 1 {
+                        push_preview_graphic(
+                            &mut scene,
+                            view,
+                            &mut sizes,
+                            layer,
+                            graphic,
+                            origin,
+                            alpha,
+                            options.animate,
+                            clock,
+                        );
+                    }
                 }
             }
         }
@@ -1249,7 +1261,8 @@ pub fn map_scene_with_index(
                 if tile_y < 0 || tile_y > height {
                     continue;
                 }
-                if visible {
+                let preview_cell = preview_graphics.get(&(*index, x, tile_y)).copied();
+                if visible && preview_cell != Some(0) {
                     let graphic = grid.layer(*index, x, tile_y);
                     if graphic >= 1
                         && !(layer.spec_hidden
@@ -1272,20 +1285,25 @@ pub fn map_scene_with_index(
                         );
                     }
                 }
-                if let Some(alpha) = preview_alpha
-                    && let Some(&graphic) = preview_graphics.get(&(*index, x, tile_y))
-                {
-                    push_preview_graphic(
-                        &mut scene,
-                        view,
-                        &mut sizes,
-                        layer,
-                        graphic,
-                        origin,
-                        alpha,
-                        options.animate,
-                        clock,
-                    );
+                if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
+                    let graphic = if graphic == 0 {
+                        layer_fill_tile(map, layer)
+                    } else {
+                        graphic
+                    };
+                    if graphic >= 1 {
+                        push_preview_graphic(
+                            &mut scene,
+                            view,
+                            &mut sizes,
+                            layer,
+                            graphic,
+                            origin,
+                            alpha,
+                            options.animate,
+                            clock,
+                        );
+                    }
                 }
             }
             if n >= 0 && !entities_called && hooks_in_candidate {
@@ -1313,7 +1331,8 @@ pub fn map_scene_with_index(
                     continue;
                 }
                 let origin = tile_origin(scroll_x, scroll_y, x, n);
-                if visible {
+                let preview_cell = preview_graphics.get(&(index, x, tile_y)).copied();
+                if visible && preview_cell != Some(0) {
                     let graphic = grid.layer(index, x, tile_y);
                     if graphic >= 1
                         && !(layer.spec_hidden
@@ -1336,20 +1355,25 @@ pub fn map_scene_with_index(
                         );
                     }
                 }
-                if let Some(alpha) = preview_alpha
-                    && let Some(&graphic) = preview_graphics.get(&(index, x, tile_y))
-                {
-                    push_preview_graphic(
-                        &mut scene,
-                        view,
-                        &mut sizes,
-                        layer,
-                        graphic,
-                        origin,
-                        alpha,
-                        options.animate,
-                        clock,
-                    );
+                if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
+                    let graphic = if graphic == 0 {
+                        layer_fill_tile(map, layer)
+                    } else {
+                        graphic
+                    };
+                    if graphic >= 1 {
+                        push_preview_graphic(
+                            &mut scene,
+                            view,
+                            &mut sizes,
+                            layer,
+                            graphic,
+                            origin,
+                            alpha,
+                            options.animate,
+                            clock,
+                        );
+                    }
                 }
             }
         }

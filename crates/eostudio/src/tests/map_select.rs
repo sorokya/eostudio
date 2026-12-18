@@ -340,13 +340,15 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     let before_paste = project_map(&h, &key_a);
     let undo_before_paste = doc_index(&h, &doc_a);
     let undo_len_before = h.app().documents[undo_before_paste].undo.len();
+    let (target, _) = tile_point(&h, &doc_a, (5, 4));
+    h.pointer_move(target);
+    let before_preview = h.render();
     focus_view(&mut h, &doc_a);
     h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
     h.render();
     assert!(map_doc_at(&h, &doc_a).edit.paste_preview.is_some());
-    let (target, _) = tile_point(&h, &doc_a, (5, 4));
     h.pointer_move(target);
-    h.render();
+    let after_preview = h.render();
     assert_eq!(
         map_doc_at(&h, &doc_a)
             .edit
@@ -355,6 +357,35 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
             .tile,
         Some((5, 4))
     );
+    // The pending paste draws its copied graphics, spec and NPC translucently
+    // under the cursor, and the rendered pixels inside the paste area change.
+    let viewport = map_doc_at(&h, &doc_a).viewport;
+    let preview_sprites = h.ui()[viewport]
+        .renderer()
+        .scene()
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.blend == Blend::Alpha(160))
+        .count();
+    assert!(
+        preview_sprites >= 5,
+        "paste preview draws copied ground (3), spec (1) and NPC (1) sprites: {preview_sprites}"
+    );
+    let mut changed = 0usize;
+    for dy in -5..=5 {
+        for dx in -5..=5 {
+            let x = (target.x + dx).max(0) as u32;
+            let y = (target.y + dy).max(0) as u32;
+            if before_preview.pixel(x, y) != after_preview.pixel(x, y) {
+                changed += 1;
+            }
+        }
+    }
+    assert!(
+        changed > 0,
+        "paste preview changes pixels inside the target tile"
+    );
+    save_app_screenshot(&mut h, "fb4-maps-paste-preview.png");
     h.press_key(BevelKey::Escape, Modifiers::NONE);
     h.render();
     assert!(
@@ -795,4 +826,117 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
         None,
         "Edit > Delete clears the selected cells"
     );
+}
+
+#[test]
+fn fb4_warp_follow_carries_view_and_active_layer_and_history_restores_each_view() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("fb4-warp-view") else {
+        eprintln!("skipping warp view history test: test data missing");
+        return;
+    };
+    let _ = base_map;
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let (source_key, warp_tile, dest_key, dest_tile) =
+        find_visible_warp(&project).expect("a warp with an existing destination");
+    assert_ne!(source_key, dest_key);
+    let source_doc = DocKey::Map(source_key.clone());
+    if !h.app().documents.iter().any(|doc| doc.key == source_doc) {
+        m47_v1_open_map(&mut h, &source_key);
+    }
+    center_on(&mut h, &source_doc, warp_tile);
+    let ground = LayerId::Graphic("ground".to_owned());
+    let objects = LayerId::Graphic("objects".to_owned());
+    send_edit(
+        &mut h,
+        &source_doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: ground.clone(),
+            visible: false,
+        },
+    );
+    h.send(Msg::View(ViewMsg::ToggleMapSpecs));
+    h.render();
+    send_edit(
+        &mut h,
+        &source_doc,
+        MapEditMsg::SetActiveLayer(objects.clone()),
+    );
+    {
+        let source = map_doc_at(&h, &source_doc);
+        assert!(!source.layer_visible(0), "ground hidden in source");
+        assert!(source.show_specs, "specs shown in source");
+        assert_eq!(source.edit.active_layer, objects);
+    }
+    let (warp_point, _) = tile_point(&h, &source_doc, warp_tile);
+    h.pointer_move(warp_point);
+    h.double_click(warp_point);
+    h.render();
+    let dest_doc = DocKey::Map(dest_key.clone());
+    {
+        let dest = map_doc_at(&h, &dest_doc);
+        assert_eq!(dest.center, dest_tile);
+        assert!(
+            !dest.layer_visible(0),
+            "ground stays hidden after following a warp"
+        );
+        assert!(
+            dest.show_specs,
+            "specs toggle carries to the destination map"
+        );
+        assert_eq!(
+            dest.edit.active_layer, objects,
+            "the active layer carries to the destination map"
+        );
+    }
+    // Change the destination view, then travel Back and Forward: each entry
+    // restores the view and active layer it remembered.
+    send_edit(
+        &mut h,
+        &dest_doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: ground.clone(),
+            visible: true,
+        },
+    );
+    h.send(Msg::View(ViewMsg::ToggleMapSpecs));
+    h.render();
+    send_edit(
+        &mut h,
+        &dest_doc,
+        MapEditMsg::SetActiveLayer(ground.clone()),
+    );
+    h.send(Msg::View(ViewMsg::MapBack));
+    h.render();
+    {
+        let source = map_doc_at(&h, &source_doc);
+        assert!(
+            !source.layer_visible(0),
+            "Back restores the source entry's hidden ground"
+        );
+        assert!(
+            source.show_specs,
+            "Back restores the source entry's specs toggle"
+        );
+        assert_eq!(
+            source.edit.active_layer, objects,
+            "Back restores the source active layer"
+        );
+    }
+    h.send(Msg::View(ViewMsg::MapForward));
+    h.render();
+    {
+        let dest = map_doc_at(&h, &dest_doc);
+        assert!(
+            dest.layer_visible(0),
+            "Forward restores the destination entry's visible ground"
+        );
+        assert!(
+            !dest.show_specs,
+            "Forward restores the destination entry's specs toggle"
+        );
+        assert_eq!(
+            dest.edit.active_layer, ground,
+            "Forward restores the destination active layer"
+        );
+    }
 }
