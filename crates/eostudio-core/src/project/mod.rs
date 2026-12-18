@@ -44,7 +44,7 @@ use crate::quest::ProjectQuestEnv;
 use crate::record::toml::{
     record_from_toml_with_owner_and_warnings, record_from_toml_with_warnings, record_to_toml,
 };
-use crate::record::{Record, Value, default_record, record_to_toml_table, refs_to_ids};
+use crate::record::{Record, Value, default_record};
 use crate::schema::{EnumAttrValue, PreviewPane, Role, Schema, presets};
 use crate::text::decode_cp1252;
 use eostudio_quest::Catalog;
@@ -299,8 +299,8 @@ pub struct Project {
     pub quest_catalog: Catalog,
     /// Raw `schema/quests.toml` override when the project has one.
     pub quest_catalog_override: Option<String>,
-    /// Notes from `Project::load` for the Output pane (for example a one-time
-    /// note that legacy trailing `eof` pub records were dropped).
+    /// Notes from `Project::load` for the Output pane (for example a repaired
+    /// conflicted id lock or schema warnings).
     pub load_notes: Vec<String>,
     /// Raw schema source bytes, keyed by table name.
     pub schema_files: IndexMap<String, Vec<u8>>,
@@ -969,7 +969,7 @@ impl Project {
         let manifest_path = join(root, MANIFEST_FILE);
         let manifest_bytes = fs.read(&manifest_path)?;
         let manifest_text = utf8(&manifest_path, &manifest_bytes)?;
-        let mut manifest = Manifest::from_toml(&manifest_text)?;
+        let manifest = Manifest::from_toml(&manifest_text)?;
 
         let schema_dir = join(root, SCHEMA_DIR);
         let mut schema_entries: Vec<(String, String)> = Vec::new();
@@ -989,14 +989,6 @@ impl Project {
                 }
                 schema_entries.push((table, path));
             }
-        }
-        let mut added_maps_schema = false;
-        if !schema_entries.iter().any(|(table, _)| table == "maps")
-            && let Some(source) = presets::preset_map_source(&manifest.preset)
-        {
-            schema_entries.push(("maps".to_owned(), join(&schema_dir, "maps.toml")));
-            added_maps_schema = true;
-            let _ = source;
         }
         schema_entries.sort_by(|left, right| {
             let rank = |name: &str| {
@@ -1019,33 +1011,15 @@ impl Project {
 
         let mut schemas = IndexMap::new();
         let mut schema_files = IndexMap::new();
-        let mut upgraded_schemas = Vec::new();
-        let mut fallback_schemas = Vec::new();
         let entry_order: Vec<String> = schema_entries
             .iter()
             .map(|(table, _)| table.clone())
             .collect();
         let mut pending: Vec<(String, String, String)> = Vec::new();
         let mut sources = IndexMap::new();
-        let mut original_sources = IndexMap::new();
         for (table, path) in schema_entries {
-            let source = if added_maps_schema && table == "maps" && !fs.exists(&path)? {
-                presets::preset_map_source(&manifest.preset)
-                    .map(|(_, source)| source.to_owned())
-                    .unwrap_or_default()
-            } else {
-                let bytes = fs.read(&path)?;
-                utf8(&path, &bytes)?
-            };
-            original_sources.insert(table.clone(), source.clone());
-            let source = match presets::upgrade_unmodified_schema(&manifest.preset, &table, &source)
-            {
-                Some(upgraded) => {
-                    upgraded_schemas.push(table.clone());
-                    upgraded
-                }
-                None => source,
-            };
+            let bytes = fs.read(&path)?;
+            let source = utf8(&path, &bytes)?;
             sources.insert(table.clone(), source.clone());
             pending.push((table, path, source));
         }
@@ -1080,57 +1054,10 @@ impl Project {
                 let parsed_schema = match parsed_result {
                     Ok(schema) => schema,
                     Err(errors) => {
-                        // An unmodified attached schema (for example drops)
-                        // may use a preset flag its customised owner schema
-                        // predates. Keep a compatible older preset copy rather
-                        // than making the project unloadable.
-                        let fallback = if owner_table
-                            .as_deref()
-                            .is_some_and(|owner| parsed.contains_key(owner))
-                            && presets::is_unmodified_source(
-                                &manifest.preset,
-                                &table,
-                                original_sources
-                                    .get(&table)
-                                    .map(String::as_str)
-                                    .unwrap_or(&source),
-                            ) {
-                            let owner = owner_table
-                                .as_deref()
-                                .and_then(|owner| parsed.get(owner))
-                                .expect("owner was parsed");
-                            let mut candidates: Vec<String> = Vec::new();
-                            if let Some(original) = original_sources.get(&table)
-                                && original != &source
-                            {
-                                candidates.push(original.clone());
-                            }
-                            for older in presets::older_sources(&manifest.preset, &table) {
-                                if older != source && !candidates.iter().any(|item| item == older) {
-                                    candidates.push(older.to_owned());
-                                }
-                            }
-                            candidates.into_iter().find_map(|candidate| {
-                                Schema::parse_with_owner(&path, &candidate, &known_refs, owner)
-                                    .ok()
-                                    .map(|schema| (schema, candidate))
-                            })
-                        } else {
-                            None
-                        };
-                        if let Some((schema, original)) = fallback {
-                            upgraded_schemas.retain(|upgraded| upgraded != &table);
-                            if !fallback_schemas.contains(&table) {
-                                fallback_schemas.push(table.clone());
-                            }
-                            sources.insert(table.clone(), original);
-                            schema
-                        } else {
-                            return Err(ProjectError::Schema {
-                                path: path.clone(),
-                                message: errors.to_string(),
-                            });
-                        }
+                        return Err(ProjectError::Schema {
+                            path: path.clone(),
+                            message: errors.to_string(),
+                        });
                     }
                 };
                 parsed.insert(table, parsed_schema);
@@ -1163,7 +1090,7 @@ impl Project {
         let lock_path = join(root, LOCK_FILE);
         let mut lock_repair_notes = Vec::new();
         let mut lock_repaired = false;
-        let mut lock = if fs.exists(&lock_path)? {
+        let lock = if fs.exists(&lock_path)? {
             let bytes = fs.read(&lock_path)?;
             let text = utf8(&lock_path, &bytes)?;
             if idlock::has_conflict_markers(&text) {
@@ -1377,163 +1304,20 @@ impl Project {
         }
         let graphics = graphics::load_graphics(fs, root)?;
 
-        // One-time migration: older projects stored the trailing `eof` export
-        // record as a normal record (and id-lock key). Drop it from the model
-        // and lock here, preserving it in the manifest pub metadata so export
-        // still writes the original bytes back.
         let mut dirty = Dirty::default();
         if lock_repaired {
             dirty.lock = true;
         }
-        for table in upgraded_schemas.iter().chain(fallback_schemas.iter()) {
-            dirty.schemas.insert(table.clone());
-        }
-        if added_maps_schema {
-            dirty.schemas.insert("maps".to_owned());
-        }
         let formulas_path = join(root, FORMULAS_FILE);
-        let formulas = if fs.exists(&formulas_path)? {
-            let bytes = fs.read(&formulas_path)?;
-            let text = utf8(&formulas_path, &bytes)?;
-            let formulas = Formulas::from_toml(&text)?;
-            if !text
-                .lines()
-                .any(|line| line.trim_start().starts_with("max_level"))
-            {
-                dirty.formulas = true;
-            }
-            formulas
-        } else {
-            dirty.formulas = true;
-            Formulas::defaults()
-        };
-        let mut migrated_tables: Vec<String> = Vec::new();
-        for schema in schemas.values() {
-            if schema.attach_to.is_some()
-                || schema.id_field().is_some()
-                || schema.layout("vanilla").is_none()
-            {
-                continue;
-            }
-            let Some(name_field) = schema
-                .fields
-                .iter()
-                .find(|field| field.role(&Role::Name))
-                .map(|field| field.name.clone())
-            else {
-                continue;
-            };
-            let table = schema.table.clone();
-            let candidate = lock
-                .table(&table)
-                .and_then(|entry| entry.iter_by_id().last().map(|(_, key)| key.clone()))
-                .or_else(|| {
-                    tables.get(&table).and_then(|records| {
-                        records.keys().find(|key| key.as_str() == "eof").cloned()
-                    })
-                });
-            let Some(key) = candidate else {
-                continue;
-            };
-            let is_eof = tables
-                .get(&table)
-                .and_then(|records| records.get(&key))
-                .and_then(|record| record.get(&name_field))
-                .is_some_and(|value| matches!(value, Value::Str(name) if name == "eof"));
-            if !is_eof {
-                continue;
-            }
-            let Some(record) = tables
-                .get_mut(&table)
-                .and_then(|records| records.shift_remove(&key))
-            else {
-                continue;
-            };
-            let raw = refs_to_ids(&record, schema, &|target_table, target_key| {
-                lock.table(target_table)
-                    .and_then(|entry| entry.id_of(target_key))
-            })
-            .map_err(|error| ProjectError::Parse {
-                path: format!("{table}/{key}"),
-                message: error.to_string(),
-            })?;
-            let eof_table = record_to_toml_table(&raw);
-            lock.remove(&table, &key);
-            dirty.lock = true;
-            dirty.manifest = true;
-            dirty.records.remove(&(table.clone(), key.clone()));
-            dirty.deleted_records.insert((table.clone(), key));
-            let mut paths: Vec<String> = manifest
-                .files
-                .keys()
-                .filter(|path| split_pub_table(path) == Some(table.as_str()))
-                .cloned()
-                .collect();
-            paths.sort();
-            if let Some(path) = paths.last()
-                && let Some(meta) = manifest.files.get_mut(path)
-                && meta.eof.is_none()
-            {
-                meta.eof = Some(eof_table);
-            }
-            migrated_tables.push(table);
-        }
-        // Manifest version 1 stored the original vanilla-field naming for
-        // skill-master INT/WIS requirements (the field called
-        // int_requirement held WIS and vice versa). Swap each skill's two
-        // values once and bump the manifest version; the upgraded preset
-        // layout now maps the canonical fields to the runtime offsets.
-        let mut migrated_skill_requirements = 0usize;
-        if manifest.format_version < MANIFEST_FORMAT_VERSION {
-            if let Some(records) = tables.get_mut("skill_masters") {
-                for (key, record) in records.iter_mut() {
-                    if swap_skill_master_requirements(record) {
-                        dirty
-                            .records
-                            .insert(("skill_masters".to_owned(), key.clone()));
-                        migrated_skill_requirements += 1;
-                    }
-                }
-            }
-            manifest.format_version = MANIFEST_FORMAT_VERSION;
-            dirty.manifest = true;
-        }
+        let bytes = fs.read(&formulas_path)?;
+        let text = utf8(&formulas_path, &bytes)?;
+        let formulas = Formulas::from_toml(&text)?;
         let mut load_notes = Vec::new();
         load_notes.extend(lock_repair_notes);
         for schema in schemas.values() {
             for warning in &schema.warnings {
                 load_notes.push(warning.to_string());
             }
-        }
-        if migrated_skill_requirements > 0 {
-            load_notes.push(format!(
-                "Swapped INT/WIS requirements on {migrated_skill_requirements} skill master record(s) (save to apply)"
-            ));
-        }
-        if !migrated_tables.is_empty() {
-            load_notes.push(format!(
-                "Dropped trailing `eof` export artifact from {} (removed from records and id lock; save to apply)",
-                migrated_tables.join(", ")
-            ));
-        }
-        if added_maps_schema {
-            load_notes.push(format!(
-                "Added schema/maps.toml from the current {} preset (save to apply)",
-                manifest.preset
-            ));
-        }
-        if !upgraded_schemas.is_empty() {
-            let mut tables = upgraded_schemas.clone();
-            tables.sort();
-            let files = tables
-                .iter()
-                .map(|table| format!("schema/{table}.toml"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            load_notes.push(format!(
-                "Upgraded unmodified {files} from the current {} preset (save to apply)",
-                manifest.preset
-            ));
         }
 
         let (quest_catalog, quest_catalog_override) = match quest_catalog_path {
@@ -1780,34 +1564,6 @@ impl Project {
         self.saved_content.extend(saved);
         self.save_generation = self.save_generation.wrapping_add(1);
         Ok(())
-    }
-}
-
-/// Maps a split Vanilla pub path (`pub/dat001.eif`, ...) to its table name.
-fn split_pub_table(path: &str) -> Option<&'static str> {
-    let rest = path.strip_prefix("pub/")?;
-    if rest.contains('/') {
-        return None;
-    }
-    let is_part = |prefix: &str, extension: &str| -> bool {
-        let Some(rest) = rest.strip_prefix(prefix) else {
-            return false;
-        };
-        let Some(digits) = rest.strip_suffix(extension) else {
-            return false;
-        };
-        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-    };
-    if is_part("dat", ".eif") {
-        Some("items")
-    } else if is_part("dtn", ".enf") {
-        Some("npcs")
-    } else if is_part("dsl", ".esf") {
-        Some("spells")
-    } else if is_part("dat", ".ecf") {
-        Some("classes")
-    } else {
-        None
     }
 }
 
@@ -2178,28 +1934,6 @@ pub fn create_project_files_with_lfs(
 /// Builds a blank record for a schema (useful for placeholder exports).
 pub fn blank_record(schema: &Schema) -> Record {
     default_record(schema)
-}
-
-fn swap_skill_master_requirements(record: &mut Record) -> bool {
-    let Some(Value::List(skills)) = record.get_mut("skills") else {
-        return false;
-    };
-    let mut changed = false;
-    for skill in skills {
-        let Value::Struct(skill) = skill else {
-            continue;
-        };
-        let int = skill.get("int_requirement").cloned();
-        let wis = skill.get("wis_requirement").cloned();
-        if let (Some(int), Some(wis)) = (int, wis)
-            && int != wis
-        {
-            skill.insert("int_requirement".to_owned(), wis);
-            skill.insert("wis_requirement".to_owned(), int);
-            changed = true;
-        }
-    }
-    changed
 }
 
 #[cfg(test)]

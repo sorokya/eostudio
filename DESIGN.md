@@ -560,7 +560,8 @@ Scope:
   re-encoding so the binary effect is visible and schema errors shown with file/line. Schema
   changes are project-wide one-diff undoable commands: rename rewrites every record TOML, add
   fills a default, remove asks first and keeps a backup until the next commit, type change
-  validates every value first. Preset upgrade of unmodified schemas stays.
+  validates every value first. Project > Update schemas from preset applies selected changes from
+  a built-in preset.
 - Finishing the §6.3 record editors: class derived-stat curve preview, and association links
   for shops/inns/skill masters (host NPCs) and NPCs' map spawns via `RefIndex` (already carries
   map sites). Help text, encoding ranges and type-aware fields come from M4.8.

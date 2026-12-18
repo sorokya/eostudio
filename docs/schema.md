@@ -23,8 +23,7 @@ candidate schema, serialize it with the canonical writer, and re-parse it so
 validation errors carry the same file/line positions. The canonical writer is
 deterministic and drops TOML `#` comments; editing a project's schema file
 therefore rewrites it canonically without comments (the citation comments in
-the built-in presets and their `presets/legacy/` snapshots are the reference
-copy). Schema commands are wrapped in `edit::Command::Schema` and share the
+the built-in presets are the reference copy). Schema commands are wrapped in `edit::Command::Schema` and share the
 project undo stack with record/map commands.
 
 The schema editor edits every documented schema part: top-level `description`,
@@ -944,14 +943,8 @@ also have the `deep` layout. `drops` and `talk` set `attach_to = "npcs"`.
 Every preset help string explains in-game behaviour only; source citations
 live in TOML `#` comments above the field or section. `[groups.<Name>]`
 supplies section help (for example the class Stats bonus points, item
-Requirements, NPC combat, and spell Targeting sections). Unmodified schema
-copies from earlier milestones (`presets/legacy/<version>/m5/`,
-`presets/legacy/<version>/m49j/`,
-`presets/legacy/<version>/m49e/`, `presets/legacy/<version>/m48/`,
-`presets/legacy/<version>/m47/` and the older m46/pre-m46 snapshots) are
-upgraded to the current preset source on load by
-`presets::upgrade_unmodified_schema`; a core test checks every m47, m48, m49e,
-m49j and m5 snapshot. Both presets mark the tooltip fields with `tooltip = true`
+Requirements, NPC combat, and spell Targeting sections). Both presets mark the
+tooltip fields with `tooltip = true`
 and carry the coordinate roles (`items` Teleport `spec1`/`spec2`/`spec3` via
 cases; `inns` spawn, sleep and alternate spawn triples on the base fields).
 `Schema::to_toml()` writes a schema back as canonical, deterministic TOML

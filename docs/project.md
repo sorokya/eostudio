@@ -36,10 +36,8 @@ passthrough/client/<path>  client files kept verbatim under their original path
 ```
 
 `formulas.toml` holds the project's named combat/progression formulas, class
-stat groups and `max_level = 253` level cap (`docs/combat.md`); older files
-without `max_level` load the 253 default and are rewritten on save. When
-missing from an older project it is created with the original-server defaults
-on the next save. It is canonical TOML with a stable formula order.
+stat groups and `max_level = 253` level cap (`docs/combat.md`). It is required
+and canonical TOML with a stable formula order.
 
 `new` also runs `git init` and sets the local `merge.eostudio-ids.name` /
 `merge.eostudio-ids.driver` config entries when `git` is on `PATH`; otherwise
@@ -69,12 +67,7 @@ content_hash = "0d4a2f4c9a1b7e55"
 order = ["iron_sword", "wooden_sword"]
 ```
 
-- `format_version` is `2`. A future incompatible format bumps it. Version 1
-  projects load and migrate once: skill-master skill rows had their
-  `int_requirement` and `wis_requirement` values swapped to the canonical
-  model (INT means INT, WIS means WIS), the unmodified/legacy `skill_masters`
-  schema layout is upgraded to the current preset, and the manifest is saved
-  as version 2. Loading again is idempotent and does not swap values twice.
+- `format_version` is `2`. A project with any other version is rejected.
 - `name` is the project display name (`--name` on `new`, otherwise the
   directory name).
 - `preset` is the built-in schema preset the project's `schema/` was copied
@@ -126,12 +119,6 @@ its version from another manifest entry for the same table when one exists.
 
 Map `rid` signatures live in `maps/<key>.toml` (the map header itself). Quests
 are plain text and have no header. Passthrough files are copied verbatim.
-
-Projects created before M4.5 may still contain a trailing `eof` record in
-`items/`, `npcs/`, `spells/` or `classes/` and its lock entry. Loading such a
-project drops the record and lock entry, stores its fields in the pub manifest
-metadata, marks the cleanup files dirty and logs a one-time Output note; saving
-completes the migration.
 
 ## Graphics library names
 

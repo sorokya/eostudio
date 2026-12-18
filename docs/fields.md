@@ -771,8 +771,7 @@ EO Studio quests are edited as text with symbolic references (`DESIGN.md:105-118
   first and `int_requirement` second; the Deep layout binds `int_requirement`
   at +18 and `wis_requirement` at +20 because the Deep loader's check compares INT at
   +18 and WIS at +20 (`S/Learnvalues.cpp:66-68`, `S/Packets.cpp:5570-5572`,
-  `K/Packetproces.cpp:4368-4376`, `learn_skill.rs:66-68`). Existing version 1
-  projects migrate their stored values once; see `docs/project.md`.
+  `K/Packetproces.cpp:4368-4376`, `learn_skill.rs:66-68`).
 - **Map tile spec 17 (`npc_boundary`)** is stored in `spec_grid` by the client
   but has no blocked/tile-spec branch in the 0.3.29K loader
   (`K/Mapprotection.cpp:240-269`, `docs/rendering/map.md:726`), while the

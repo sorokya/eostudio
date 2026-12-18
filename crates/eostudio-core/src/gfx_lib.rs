@@ -164,10 +164,6 @@ pub fn body_skin_count(stand_sheet_height: u32) -> u32 {
 /// `Gfxprotection.cpp:923-938`; `docs/rendering/actors.md` §2.2).
 pub const BODY_SHEETS: &[u32] = &[101, 102, 103, 104, 105, 106, 107, 108, 109];
 
-/// The old default name for `gfx025` before it was correctly called Spell
-/// Icons. Accepted as the default when loading old project manifests.
-pub const LEGACY_SPELL_ICON_NAME: &str = "Map Icons";
-
 /// Whether `file`'s bitmaps use pure black as a transparent colour key.
 ///
 /// Every graphics library does except `gfx001` (Menu Interface) and `gfx002`

@@ -15,9 +15,6 @@ use crate::keys::Key;
 use crate::schema::ScalarEncoding;
 
 /// Current manifest format version.
-///
-/// Version 2 adds the skill-master INT/WIS requirement migration; version 1
-/// projects load and migrate on save.
 pub const MANIFEST_FORMAT_VERSION: u32 = 2;
 
 /// The two target game versions a project may name.
@@ -188,13 +185,6 @@ pub struct Manifest {
     pub files: BTreeMap<String, BinaryFileMeta>,
 }
 
-/// Whether `name` is an old default for library `number` that is normalised
-/// away as unchanged: `gfx025` used to default to "Map Icons" before it was
-/// renamed Spell Icons.
-fn is_legacy_default_gfx_name(number: u32, name: &str) -> bool {
-    number == 25 && name == crate::gfx_lib::LEGACY_SPELL_ICON_NAME
-}
-
 impl Manifest {
     /// Creates an empty manifest for a new project.
     pub fn new(
@@ -230,10 +220,7 @@ impl Manifest {
     pub fn set_gfx_name(&mut self, number: u32, name: Option<&str>) {
         let trimmed = name.map(str::trim).filter(|name| !name.is_empty());
         match trimmed {
-            Some(name)
-                if crate::gfx_lib::default_name_for_number(number) != Some(name)
-                    && !is_legacy_default_gfx_name(number, name) =>
-            {
+            Some(name) if crate::gfx_lib::default_name_for_number(number) != Some(name) => {
                 self.gfx_names.insert(number, name.to_owned());
             }
             _ => {
@@ -251,7 +238,7 @@ impl Manifest {
     pub fn from_toml(text: &str) -> Result<Self, ManifestError> {
         let raw: RawManifest = toml::from_str(text)
             .map_err(|error| ManifestError::Toml(error.message().to_owned()))?;
-        if raw.format_version == 0 || raw.format_version > MANIFEST_FORMAT_VERSION {
+        if raw.format_version != MANIFEST_FORMAT_VERSION {
             return Err(ManifestError::UnsupportedVersion {
                 version: raw.format_version,
                 expected: MANIFEST_FORMAT_VERSION,
@@ -391,7 +378,6 @@ impl Manifest {
                 let trimmed = name.trim();
                 if trimmed.is_empty()
                     || crate::gfx_lib::default_name_for_number(number) == Some(trimmed)
-                    || is_legacy_default_gfx_name(number, trimmed)
                 {
                     continue;
                 }
@@ -707,8 +693,10 @@ mod tests {
             Err(ManifestError::InvalidTargetGameVersion { .. })
         ));
         let old = text.replace("format_version = 2", "format_version = 1");
-        let parsed = Manifest::from_toml(&old).expect("version 1 manifest loads for migration");
-        assert_eq!(parsed.format_version, 1);
+        assert!(matches!(
+            Manifest::from_toml(&old),
+            Err(ManifestError::UnsupportedVersion { .. })
+        ));
     }
 
     #[test]
@@ -733,16 +721,11 @@ mod tests {
         let parsed = Manifest::from_toml(&text).expect("parse manifest");
         assert_eq!(parsed, manifest);
         assert_eq!(parsed.to_toml(), text);
-        // The old manifest without [gfx.names] still parses cleanly.
-        let old = "format_version = 1\nname = \"Old\"\npreset = \"0.3.x\"\ntarget_game_version = \"0.3.x\"\n\n[targets]\n";
-        let parsed = Manifest::from_toml(old).expect("old manifest");
+        // A manifest without overrides uses the client enum defaults.
+        let bare = "format_version = 2\nname = \"Bare\"\npreset = \"0.3.x\"\ntarget_game_version = \"0.3.x\"\n\n[targets]\n";
+        let parsed = Manifest::from_toml(bare).expect("bare manifest");
         assert!(parsed.gfx_names.is_empty());
         assert_eq!(parsed.gfx_name("gfx003"), "Map Tiles");
-        // A project that stored the old default name for gfx025 stores no
-        // override and shows the new Spell Icons default.
-        let legacy = "format_version = 1\nname = \"Old\"\npreset = \"0.3.x\"\ntarget_game_version = \"0.3.x\"\n\n[targets]\n\n[gfx.names]\n25 = \"Map Icons\"\n";
-        let parsed = Manifest::from_toml(legacy).expect("legacy name manifest");
-        assert!(parsed.gfx_names.is_empty(), "{:?}", parsed.gfx_names);
         assert_eq!(parsed.gfx_name("gfx025"), "Spell Icons");
     }
 
