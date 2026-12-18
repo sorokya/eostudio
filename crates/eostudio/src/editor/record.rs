@@ -4817,7 +4817,7 @@ fn layout_list_sections_page(
     content_width: i32,
     available: i32,
     max_tab_height: i32,
-) {
+) -> i32 {
     const LIST_SECTION_MIN_WIDTH: i32 = 520;
     let gap = COLUMN_GAP;
     let visible_height = max_tab_height.max(160);
@@ -4836,7 +4836,7 @@ fn layout_list_sections_page(
         }
         let height = (max_height + TAB_BOTTOM).max(60);
         ui[tab.container].set_bounds(0, 0, content_width, height);
-        return;
+        return height;
     }
     let count = tab.sections.len() as i32;
     let gap = 8;
@@ -4890,6 +4890,7 @@ fn layout_list_sections_page(
     }
     let height = (y - gap + TAB_BOTTOM).max(60);
     ui[tab.container].set_bounds(0, 0, content_width, height);
+    height
 }
 
 fn layout_tab(
@@ -4924,7 +4925,11 @@ fn layout_tab(
             section.items.len() == 1 && matches!(section.items[0], TabItem::List(_))
         });
     if all_list_sections {
-        layout_list_sections_page(ui, editor, &tab, content_width, available, max_tab_height);
+        let height =
+            layout_list_sections_page(ui, editor, &tab, content_width, available, max_tab_height);
+        if let Some(layout) = editor.tab_layouts.get(index) {
+            layout.content_height.set(height);
+        }
         return;
     }
     if let Some(height) = tab.fixed_height {

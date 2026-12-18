@@ -1088,3 +1088,108 @@ fn ux_layout_graphics_selection_is_visibly_painted() {
         );
     }
 }
+
+#[test]
+fn fb4_int_shop_list_page_fills_page_and_pins_help_to_the_bottom() {
+    for (label, width, height) in [("1024", 1024, 768), ("1920", 1920, 1080)] {
+        let Some((mut h, _temp, _hooks)) =
+            open_project(&format!("fb4-int-shop-layout-{label}"), width, height)
+        else {
+            eprintln!("skipping fb4_int_shop_list_page_fills_page: test data is missing");
+            return;
+        };
+        let project = h.app().open.as_ref().expect("project").project.clone();
+        let Some((shop_key, _)) = u1_find_shop_with_trades_and_crafts(&project) else {
+            eprintln!("skipping fb4_int_shop_list_page_fills_page: no shop with trades and crafts");
+            return;
+        };
+        m47_v1_close_all_docs(&mut h);
+        let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
+        w2_settle_thumbs(&mut h);
+        settle(&mut h);
+        let editor = w2_editor(&h, &doc);
+        let root_rect = h.widget_rect(editor.root).expect("editor root");
+        let help_rect = h.widget_rect(editor.help_pane).expect("help pane");
+        let scroll_rect = h.widget_rect(editor.scroll).expect("shop scroll");
+        assert!(
+            root_rect.bottom() - help_rect.bottom() <= 2,
+            "{label}: shop help strip stays at the bottom of the document: help {help_rect:?}, root {root_rect:?}"
+        );
+        assert!(
+            scroll_rect.height > 100 && help_rect.y - scroll_rect.bottom() <= 2,
+            "{label}: shop list page fills the space above the help strip: scroll {scroll_rect:?}, help {help_rect:?}"
+        );
+        let violations = editor.layout_violations(h.ui(), 4);
+        assert!(
+            violations.is_empty(),
+            "{label}: shop layout violations: {violations:#?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "fb4 integration layout screenshots (writes PNGs to the scratchpad; run with --ignored)"]
+fn fb4_int_record_layout_screenshots() {
+    for (label, width, height) in [("1024", 1024, 768), ("1920", 1920, 1080)] {
+        let Some((mut h, _temp, _hooks)) =
+            open_project(&format!("fb4-int-shots-{label}"), width, height)
+        else {
+            eprintln!("skipping fb4_int_record_layout_screenshots: test data is missing");
+            return;
+        };
+        let project = h.app().open.as_ref().expect("project").project.clone();
+        let records: Vec<(&str, &str, Key)> = [
+            (
+                "shop",
+                "shops",
+                u1_find_shop_with_trades_and_crafts(&project)
+                    .map(|(key, _)| key)
+                    .or_else(|| m47_v1_sorted_keys(&project, "shops").first().cloned())
+                    .expect("shop"),
+            ),
+            (
+                "inn",
+                "inns",
+                u1_find_inn_with_map(&project)
+                    .or_else(|| m47_v1_sorted_keys(&project, "inns").first().cloned())
+                    .expect("inn"),
+            ),
+            (
+                "skill-master",
+                "skill_masters",
+                u1_find_skill_master(&project)
+                    .map(|(key, _)| key)
+                    .or_else(|| {
+                        m47_v1_sorted_keys(&project, "skill_masters")
+                            .first()
+                            .cloned()
+                    })
+                    .expect("skill master"),
+            ),
+            (
+                "item",
+                "items",
+                m47_v1_find_by_enum(&project, "items", "type", "Weapon")
+                    .or_else(|| m47_v1_sorted_keys(&project, "items").first().cloned())
+                    .expect("item"),
+            ),
+            (
+                "npc",
+                "npcs",
+                u1_find_npc_with_drops_and_talk(&project)
+                    .or_else(|| m47_v1_sorted_keys(&project, "npcs").first().cloned())
+                    .expect("npc"),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        for (name, table, key) in records {
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_record(&mut h, table, &key);
+            w2_settle_thumbs(&mut h);
+            w2_scroll_top(&mut h, &doc);
+            settle(&mut h);
+            save_app_screenshot(&mut h, &format!("fb4-int-{label}-{name}.png"));
+        }
+    }
+}
