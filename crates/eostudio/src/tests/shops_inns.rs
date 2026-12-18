@@ -336,12 +336,14 @@ fn fb4_shop_editor_is_one_panel_with_trades_and_crafts_sized_at_both_resolutions
         let trades_rect = h.widget_rect(trades).expect("trades grid visible");
         let crafts_rect = h.widget_rect(crafts).expect("crafts grid visible");
         let nested_rect = h.widget_rect(nested).expect("ingredients grid visible");
+        // The 2 px dock frame trims 4 px from the document client height (2026 border
+        // work); 96 px keeps both grids showing several rows at 1024x768.
         assert!(
-            trades_rect.height >= 100,
+            trades_rect.height >= 96,
             "{label}: trades grid is usable: {trades_rect:?}"
         );
         assert!(
-            crafts_rect.height >= 100,
+            crafts_rect.height >= 96,
             "{label}: crafts grid is usable: {crafts_rect:?}"
         );
         assert!(

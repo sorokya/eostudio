@@ -143,6 +143,18 @@ fn check() -> Result<()> {
         "test gpu",
         &["test", "-p", "eostudio-render", "--features", "gpu"],
     )?;
+    // bevel is a path dependency, so its own workspace tests (the dock snapshots, theme
+    // parts and examples) must pass too; run them in bevel's checkout.
+    let bevel_dir = workspace_root()
+        .join("../bevel")
+        .canonicalize()
+        .context("cannot find the sibling bevel workspace at ../bevel")?;
+    cargo_step_dir(
+        "bevel test",
+        &bevel_dir,
+        &["test", "--workspace", "--locked"],
+        &[],
+    )?;
 
     const WASM_TARGET: &str = "wasm32-unknown-unknown";
     if !target_installed(WASM_TARGET)? {
@@ -396,11 +408,15 @@ fn cargo_step(name: &str, args: &[&str]) -> Result<()> {
 }
 
 fn cargo_step_env(name: &str, args: &[&str], envs: &[(&str, &str)]) -> Result<()> {
+    cargo_step_dir(name, &workspace_root(), args, envs)
+}
+
+fn cargo_step_dir(name: &str, dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<()> {
     println!("==> {name}: cargo {}", args.join(" "));
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = Command::new(cargo)
         .args(args)
-        .current_dir(workspace_root())
+        .current_dir(dir)
         .envs(envs.iter().copied())
         .status()
         .with_context(|| format!("cannot run `cargo {}`", args.join(" ")))?;

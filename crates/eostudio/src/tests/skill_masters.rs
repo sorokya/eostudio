@@ -102,8 +102,9 @@ fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
             assert!(widths[0] > fixed / 2);
         } else {
             let through_requires: i32 = widths[..5].iter().sum();
+            // The raised dock frame takes 2 px on each side of the document client area.
             assert!(
-                through_requires <= usable + 1,
+                through_requires <= usable + 5,
                 "900px: Spell through Requires stay visible without scrolling: {widths:?} in {usable}"
             );
             let spell_needed = sh.ui().text_size("Medium Heal", false).width + 8 + 20 + 17;
