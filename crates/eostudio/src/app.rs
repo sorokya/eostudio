@@ -144,6 +144,8 @@ pub struct App {
     pub(crate) open_file_dialog: Option<bevel::FileDialog<Msg>>,
     /// The Welcome document shown while no project is open.
     pub(crate) welcome_panel: Option<Handle<DockPanel>>,
+    /// Handles of the Welcome page widgets so it can recentre on resize.
+    pub(crate) welcome_layout: Option<welcome::WelcomeLayout>,
     /// Calm placeholder document shown while a project is open and no document is.
     pub(crate) empty_panel: Option<Handle<DockPanel>>,
     /// M11 project workflow dialogs and background job state.
@@ -311,6 +313,7 @@ impl Application for App {
             open_dialog_edit: None,
             open_file_dialog: None,
             welcome_panel: None,
+            welcome_layout: None,
             empty_panel: None,
             new_project_dialog: None,
             import_dialog: None,
@@ -960,6 +963,18 @@ impl App {
                 self.persist_layout(ui);
             }
             ViewMsg::ResetLayout => self.reset_layout(ui),
+            ViewMsg::WelcomeResize { width, height } => {
+                if let Some(layout) = &self.welcome_layout {
+                    // Prefer the panel's laid-out size: the hidden resize probe
+                    // can report its tiny pre-anchor bounds first.
+                    let (width, height) = ui
+                        .widget_rect(layout.root)
+                        .map(|rect| (rect.width, rect.height))
+                        .filter(|(width, height)| *width > 40 && *height > 40)
+                        .unwrap_or((width.max(900), height.max(600)));
+                    welcome::layout_welcome(ui, layout, width, height);
+                }
+            }
             ViewMsg::MapZoomIn
             | ViewMsg::MapZoomOut
             | ViewMsg::MapZoomActual
@@ -1151,8 +1166,9 @@ impl App {
             return;
         }
         self.sync_shell_tab_stops(ui);
-        let panel = welcome::show_welcome(ui, self.dock, &self.settings.recent_projects);
-        self.welcome_panel = Some(panel);
+        let layout = welcome::show_welcome(ui, self.dock, &self.settings.recent_projects);
+        self.welcome_panel = Some(layout.panel);
+        self.welcome_layout = Some(layout);
     }
 
     /// Shell controls outside the active document are only Tab stops once a project is
@@ -1202,6 +1218,7 @@ impl App {
     }
 
     pub(crate) fn close_welcome(&mut self, ui: &mut Ui<Msg>) {
+        self.welcome_layout = None;
         if let Some(panel) = self.welcome_panel.take() {
             ui.remove_panel(panel);
         }

@@ -3,10 +3,12 @@
 
 use std::path::PathBuf;
 
-use bevel::{Bevel, Button, ColorRole, DockHost, DockPanel, Handle, Label, LinkLabel, Panel, Ui};
+use bevel::{
+    Bevel, Button, Canvas, ColorRole, DockHost, DockPanel, Handle, Label, LinkLabel, Panel, Ui,
+};
 use eostudio::icons::{self, Icon};
 
-use crate::msg::{MenuMsg, Msg};
+use crate::msg::{MenuMsg, Msg, ViewMsg};
 use crate::settings::RECENT_LIMIT;
 
 /// Stable dock panel id of the welcome page.
@@ -14,35 +16,69 @@ pub const WELCOME_ID: &str = "welcome";
 /// Stable dock panel id of the empty-workspace placeholder.
 pub const EMPTY_WORKSPACE_ID: &str = "workspace";
 
+/// Maximum width of the centred start page content block.
 const CONTENT_WIDTH: i32 = 620;
+/// Side gap kept around the block on narrow windows.
+const SIDE_MARGIN: i32 = 32;
+const TITLE_Y: i32 = 0;
+const SUBTITLE_Y: i32 = 34;
+const BLURB_Y: i32 = 58;
+const ACTIONS_Y: i32 = 108;
+const RECENT_HEADING_Y: i32 = 156;
+const RECENT_ROWS_Y: i32 = 180;
+const RECENT_ROW_HEIGHT: i32 = 19;
 
-/// Adds the welcome document to `host` and returns its panel handle.
+/// One recent-project row on the Welcome page.
+#[derive(Debug, Clone)]
+pub struct WelcomeRecentRow {
+    link: Handle<LinkLabel<Msg>>,
+    remove: Option<Handle<LinkLabel<Msg>>>,
+}
+
+/// Handles of the Welcome page's widgets so it can recentre on resize.
+#[derive(Debug, Clone)]
+pub struct WelcomeLayout {
+    pub panel: Handle<DockPanel>,
+    pub root: Handle<Panel>,
+    title: Handle<Label>,
+    subtitle: Handle<Label>,
+    blurb: Handle<Label>,
+    new_button: Handle<Button<Msg>>,
+    open_button: Handle<Button<Msg>>,
+    import_button: Handle<Button<Msg>>,
+    recent_heading: Handle<Label>,
+    empty_recent: Option<Handle<Label>>,
+    rows: Vec<WelcomeRecentRow>,
+    footnote: Handle<Label>,
+}
+
+/// Adds the welcome document to `host` and returns its layout handles.
 pub fn show_welcome(
     ui: &mut Ui<Msg>,
     host: Handle<DockHost<Msg>>,
     recent_projects: &[String],
-) -> Handle<DockPanel> {
+) -> WelcomeLayout {
     let (panel, root) = ui.dock_document(
         host,
         DockPanel::new("Welcome").id(WELCOME_ID).closable(false),
         Panel::new().bevel_outer(Bevel::None),
     );
-    ui.add(
+    let title = ui.add(
         root,
         Label::new("EO Studio")
             .show_accel_char(false)
             .bold(true)
-            .font_size(22)
-            .bounds(32, 16, 300, 30),
+            .font_size(26)
+            .bounds(0, 0, 300, 34),
     );
-    ui.add(
+    let subtitle = ui.add(
         root,
         Label::new("Source-controlled data studio for Endless Online")
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .bounds(32, 48, 560, 18),
+            .bounds(0, 0, 560, 18),
     );
-    ui.add(
+    let blurb = ui.add(
         root,
         Label::new(
             "Edit the data files of an Endless Online server and client \u{2014} items, NPCs, \
@@ -52,91 +88,91 @@ pub fn show_welcome(
         .show_accel_char(false)
         .word_wrap(true)
         .auto_size(false)
-        .bounds(32, 72, CONTENT_WIDTH, 36),
+        .bounds(0, 0, CONTENT_WIDTH, 36),
     );
-
-    let actions_y = 116;
-    let new_project = ui.add(
+    let new_button = ui.add(
         root,
         Button::new("&New Project\u{2026}")
             .image(icons::image(Icon::New))
-            .bounds(32, actions_y, 152, 28)
+            .bounds(0, 0, 152, 28)
             .hint("Create a new EO Studio project (Ctrl+N)")
             .on_click(Msg::Menu(MenuMsg::NewProject)),
     );
-    ui.add(
+    let open_button = ui.add(
         root,
         Button::new("&Open Project\u{2026}")
             .image(icons::image(Icon::Open))
-            .bounds(192, actions_y, 156, 28)
+            .bounds(0, 0, 156, 28)
             .hint("Open an existing project folder (Ctrl+O)")
             .on_click(Msg::Menu(MenuMsg::OpenProject)),
     );
-    ui.add(
+    let import_button = ui.add(
         root,
         Button::new("&Import\u{2026}")
             .image(icons::image(Icon::Import))
-            .bounds(356, actions_y, 124, 28)
+            .bounds(0, 0, 124, 28)
             .hint("Create a project from Vanilla, EOSERV or Deep server files")
             .on_click(Msg::Menu(MenuMsg::ImportProject(0))),
     );
-
-    ui.add(
+    let recent_heading = ui.add(
         root,
         Label::new("Recent projects")
             .show_accel_char(false)
             .bold(true)
-            .bounds(32, 160, 300, 18),
+            .bounds(0, 0, 300, 18),
     );
 
-    let mut y = 184;
+    let mut rows = Vec::new();
+    let mut empty_recent = None;
     if recent_projects.is_empty() {
-        ui.add(
-            root,
-            Label::new("No recent projects yet. Create one or open a project folder.")
-                .show_accel_char(false)
-                .text_color(ColorRole::GrayText)
-                .bounds(32, y + 4, 560, 18),
+        empty_recent = Some(
+            ui.add(
+                root,
+                Label::new("No recent projects yet. Create one or open a project folder.")
+                    .show_accel_char(false)
+                    .text_color(ColorRole::GrayText)
+                    .bounds(0, 0, 560, 18),
+            ),
         );
     } else {
         for path in recent_projects.iter().take(RECENT_LIMIT) {
             let exists = crate::display::project_folder_exists(path);
             let caption = crate::display::recent_project_caption(path);
+            let file = PathBuf::from(path.clone());
             if exists {
-                ui.add(
+                let link = ui.add(
                     root,
                     LinkLabel::new(caption)
-                        .bounds(32, y, CONTENT_WIDTH, 19)
+                        .bounds(0, 0, CONTENT_WIDTH, RECENT_ROW_HEIGHT)
                         .hint(path.clone())
-                        .on_click(Msg::Menu(MenuMsg::OpenRecent(PathBuf::from(path.clone())))),
+                        .on_click(Msg::Menu(MenuMsg::OpenRecent(file))),
                 );
+                rows.push(WelcomeRecentRow { link, remove: None });
             } else {
-                ui.add(
+                let link = ui.add(
                     root,
                     LinkLabel::new(caption)
                         .enabled(false)
-                        .bounds(32, y, CONTENT_WIDTH - 76, 19)
+                        .bounds(0, 0, CONTENT_WIDTH - 76, RECENT_ROW_HEIGHT)
                         .hint(format!("{path} \u{2014} not found")),
                 );
-                ui.add(
+                let remove = ui.add(
                     root,
                     LinkLabel::new("Remove")
-                        .bounds(CONTENT_WIDTH - 28, y, 60, 19)
+                        .bounds(0, 0, 60, RECENT_ROW_HEIGHT)
                         .hint("Remove this missing project from the list")
-                        .on_click(Msg::Menu(MenuMsg::RemoveRecent(PathBuf::from(
-                            path.clone(),
-                        )))),
+                        .on_click(Msg::Menu(MenuMsg::RemoveRecent(file))),
                 );
-            }
-            y += 18;
-            if y > 372 {
-                break;
+                rows.push(WelcomeRecentRow {
+                    link,
+                    remove: Some(remove),
+                });
             }
         }
     }
 
     // A quiet reminder of the shortcuts a new user needs first.
-    ui.add(
+    let footnote = ui.add(
         root,
         Label::new(
             "Open a project to browse its records, maps, quests and client data in the \
@@ -146,10 +182,88 @@ pub fn show_welcome(
         .word_wrap(true)
         .auto_size(false)
         .text_color(ColorRole::GrayText)
-        .bounds(32, 382, CONTENT_WIDTH, 32),
+        .bounds(0, 0, CONTENT_WIDTH, 36),
     );
-    ui.focus(new_project);
-    panel
+    ui.add(
+        root,
+        Canvas::new()
+            .visible(false)
+            .anchors(
+                bevel::Anchors::LEFT
+                    | bevel::Anchors::RIGHT
+                    | bevel::Anchors::TOP
+                    | bevel::Anchors::BOTTOM,
+            )
+            .bounds(0, 0, 1, 1)
+            .on_resize(|size| {
+                Msg::View(ViewMsg::WelcomeResize {
+                    width: size.width,
+                    height: size.height,
+                })
+            }),
+    );
+
+    let layout = WelcomeLayout {
+        panel,
+        root,
+        title,
+        subtitle,
+        blurb,
+        new_button,
+        open_button,
+        import_button,
+        recent_heading,
+        empty_recent,
+        rows,
+        footnote,
+    };
+    layout_welcome(ui, &layout, 1024, 640);
+    ui.focus(layout.new_button);
+    layout
+}
+
+/// Centres the start page block horizontally and vertically, keeping a
+/// readable maximum width on large windows.
+pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, height: i32) {
+    let width = width.max(320);
+    let block_w = CONTENT_WIDTH.min((width - 2 * SIDE_MARGIN).max(280));
+    let x = ((width - block_w) / 2).max(SIDE_MARGIN / 2);
+    let recent_h = if layout.rows.is_empty() {
+        22
+    } else {
+        layout.rows.len() as i32 * RECENT_ROW_HEIGHT
+    };
+    let footnote_y = RECENT_ROWS_Y + recent_h + 22;
+    let total_h = footnote_y + 36;
+    let top = if height > total_h + 32 {
+        ((height - total_h) / 2).max(16)
+    } else {
+        16
+    };
+
+    ui[layout.title].set_bounds(x, top + TITLE_Y, block_w, 34);
+    ui[layout.subtitle].set_bounds(x, top + SUBTITLE_Y, block_w, 18);
+    ui[layout.blurb].set_bounds(x, top + BLURB_Y, block_w, 38);
+
+    let actions_y = top + ACTIONS_Y;
+    ui[layout.new_button].set_bounds(x, actions_y, 152, 28);
+    ui[layout.open_button].set_bounds(x + 160, actions_y, 156, 28);
+    ui[layout.import_button].set_bounds(x + 324, actions_y, 124, 28);
+
+    ui[layout.recent_heading].set_bounds(x, top + RECENT_HEADING_Y, block_w, 18);
+    if let Some(empty) = layout.empty_recent {
+        ui[empty].set_bounds(x, top + RECENT_ROWS_Y + 4, block_w, 18);
+    }
+    for (index, row) in layout.rows.iter().enumerate() {
+        let y = top + RECENT_ROWS_Y + index as i32 * RECENT_ROW_HEIGHT;
+        if let Some(remove) = row.remove {
+            ui[row.link].set_bounds(x, y, (block_w - 76).max(80), RECENT_ROW_HEIGHT);
+            ui[remove].set_bounds(x + block_w - 28, y, 60, RECENT_ROW_HEIGHT);
+        } else {
+            ui[row.link].set_bounds(x, y, block_w, RECENT_ROW_HEIGHT);
+        }
+    }
+    ui[layout.footnote].set_bounds(x, top + footnote_y, block_w, 36);
 }
 
 /// Calm placeholder shown in the document area when a project is open and no document is.

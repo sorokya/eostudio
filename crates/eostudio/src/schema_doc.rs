@@ -532,8 +532,8 @@ fn type_short_name(ty: &FieldType) -> &'static str {
 
 pub(crate) fn format_field_bounds(field: &Field) -> String {
     match &field.ty {
-        FieldType::Int { min, max } => format!("{min}..{max}"),
-        FieldType::String { max_length } => format!("len {max_length}"),
+        FieldType::Int { min, max } => record_editor::format_range(*min, *max),
+        FieldType::String { max_length } => format!("max {max_length}"),
         _ => String::new(),
     }
 }
@@ -765,7 +765,10 @@ fn default_from_toml(ty: &FieldType, value: &toml::Value) -> Result<DefaultValue
             toml::Value::Integer(number) if number >= min && number <= max => {
                 Ok(DefaultValue::Int(*number))
             }
-            toml::Value::Integer(number) => Err(format!("{number} is outside {min}..={max}")),
+            toml::Value::Integer(number) => Err(format!(
+                "{number} is outside {}",
+                record_editor::format_range(*min, *max)
+            )),
             _ => Err("Expected an integer".to_owned()),
         },
         FieldType::String { max_length } => match value {
@@ -1834,7 +1837,10 @@ fn field_cell_edit(
                     status::set_message(
                         ui,
                         app.status,
-                        "Bounds must look like `min..max` (for example `0..252`)",
+                        format!(
+                            "Bounds must look like {} (or 0..252)",
+                            record_editor::format_range(0, 252)
+                        ),
                     );
                     refresh_schema_doc(app, ui, doc_key);
                     return;
@@ -1948,21 +1954,30 @@ fn field_cell_edit(
     }
 }
 
+fn parse_bound_number(text: &str) -> Option<i64> {
+    text.trim().replace(',', "").parse().ok()
+}
+
+/// Accepts the displayed range (`0–64,008`), schema syntax (`0..64008`,
+/// `0..=64008`) and a plain hyphen (`0-64008`) so users can edit a cell
+/// without switching notation.
 fn parse_bounds(text: &str) -> Option<(i64, i64)> {
     let trimmed = text.trim();
-    let (min, max) = if let Some((min, max)) = trimmed.split_once("..=") {
+    let (min, max) = if let Some((min, max)) = trimmed.split_once('\u{2013}') {
+        (min, max)
+    } else if let Some((min, max)) = trimmed.split_once("..=") {
         (min, max)
     } else if let Some((min, max)) = trimmed.split_once("..") {
         (min, max)
+    } else if trimmed.starts_with('-') {
+        let (min, max) = trimmed.rsplit_once('-')?;
+        (min, max)
     } else if let Some((min, max)) = trimmed.split_once('-') {
-        if trimmed.starts_with('-') {
-            return None;
-        }
         (min, max)
     } else {
         return None;
     };
-    Some((min.trim().parse().ok()?, max.trim().parse().ok()?))
+    Some((parse_bound_number(min)?, parse_bound_number(max)?))
 }
 
 fn add_field(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, name: Option<String>) {
@@ -4340,5 +4355,52 @@ fn scan_schema_enum_uses(
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounds_use_the_shared_range_format_and_accept_both_notations() {
+        let field = Field {
+            name: "hp".to_owned(),
+            ty: FieldType::Int {
+                min: 0,
+                max: 64_008,
+            },
+            reserved: false,
+            roles: Vec::new(),
+            reference: None,
+            element_reference: None,
+            hints: Default::default(),
+            default: None,
+            span: None,
+        };
+        assert_eq!(format_field_bounds(&field), "0\u{2013}64,008");
+        let big = Field {
+            name: "exp".to_owned(),
+            ..field.clone()
+        };
+        let big = Field {
+            ty: FieldType::Int {
+                min: 0,
+                max: 16_194_276,
+            },
+            ..big
+        };
+        assert_eq!(format_field_bounds(&big), "0\u{2013}16,194,276");
+        for text in [
+            "0\u{2013}64,008",
+            "0..64008",
+            "0..=64008",
+            "0-64,008",
+            " 0 \u{2013} 64,008 ",
+        ] {
+            assert_eq!(parse_bounds(text), Some((0, 64_008)), "{text:?}");
+        }
+        assert_eq!(parse_bounds("-10\u{2013}20"), Some((-10, 20)));
+        assert_eq!(parse_bounds("not a range"), None);
     }
 }

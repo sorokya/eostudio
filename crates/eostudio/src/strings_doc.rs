@@ -9,7 +9,8 @@
 //! name and trailing-newline flag are preserved by the canonical serializer.
 
 use bevel::{
-    Align, Bevel, Button, Canvas, DockPanel, Edit, Grid, GridColumn, Handle, Label, Panel, Ui,
+    Align, Alignment, Bevel, Button, Canvas, DockPanel, Edit, Grid, GridColumn, Handle, Label,
+    Panel, Ui,
 };
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;
@@ -249,7 +250,12 @@ pub fn build_strings_document(
             .align(Align::Client)
             .row_select(true)
             .bounds(0, 0, 0, 0)
-            .column(GridColumn::new("Line").width(LINE_COL_WIDTH).read_only())
+            .column(
+                GridColumn::new("Line")
+                    .width(LINE_COL_WIDTH)
+                    .alignment(Alignment::Right)
+                    .read_only(),
+            )
             .column(GridColumn::new("Text").width(520))
             .on_select({
                 let doc = doc_key.clone();

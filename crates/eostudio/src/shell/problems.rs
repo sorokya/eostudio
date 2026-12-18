@@ -307,20 +307,26 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
     }
 }
 
-/// Column widths for the Problems report: Severity, Code and Location keep compact fixed
-/// widths and Message takes every remaining pixel.
+/// Column widths for the Problems report: Severity, Code and Location stay
+/// compact so Message gets the flexible remainder, even in the narrow dock
+/// beside an open map. Location ellipsizes (the row tooltip carries the full
+/// text).
 fn problem_column_widths(total: i32) -> [i32; 4] {
     let available = (total - 24).max(260);
-    let severity = if available < 560 { 78 } else { 96 };
-    let code = if available < 560 {
-        124
+    let severity = if available < 620 { 72 } else { 96 };
+    let code = if available < 620 {
+        104
     } else if available < 900 {
         148
     } else {
         172
     };
-    let location = ((available * 21) / 100).clamp(124, 210);
-    let message = (available - severity - code - location).max(140);
+    let location = if available < 620 {
+        ((available * 18) / 100).clamp(84, 120)
+    } else {
+        ((available * 22) / 100).clamp(130, 220)
+    };
+    let message = (available - severity - code - location).max(80);
     [severity, code, location, message]
 }
 
@@ -928,6 +934,28 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narrow_map_dock_gives_message_the_flexible_width() {
+        for total in [540, 620, 760, 1100, 1660] {
+            let widths = problem_column_widths(total);
+            let available = (total - 24).max(260);
+            assert_eq!(
+                widths.iter().sum::<i32>(),
+                available,
+                "total {total}: {widths:?}"
+            );
+            assert!(
+                widths[3] >= widths[2] * 2,
+                "total {total}: Message {widths:?} gets the flexible width while Location ellipsizes"
+            );
+            let location_cap = if total < 620 { 120 } else { 220 };
+            assert!(
+                widths[2] <= location_cap,
+                "total {total}: Location stays compact: {widths:?}"
+            );
+        }
+    }
 
     #[test]
     fn severity_icons_are_distinct_opaque_16x16_originals() {

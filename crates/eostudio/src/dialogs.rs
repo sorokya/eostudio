@@ -17,9 +17,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use bevel::{
-    Anchors, BorderStyle, Button, ComboBox, ComboStyle, Edit, FileDialog, FileDialogOptions,
-    FileFilter, FileView, FolderDialog, FolderDialogOptions, FormId, Handle, Image, Label,
-    LinkLabel, ListItem, ListView, ModalResult, ScrollBox, Ui,
+    Alignment, Anchors, BorderStyle, Button, ColorRole, ComboBox, ComboStyle, Edit, FileDialog,
+    FileDialogOptions, FileFilter, FileView, FolderDialog, FolderDialogOptions, FormId, Handle,
+    Image, Label, LinkLabel, ListItem, ListView, ModalResult, ScrollBox, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbService, record_icon};
@@ -52,7 +52,9 @@ pub fn show_open_project_dialog(
     recent_projects: &[String],
 ) -> OpenProjectDialog {
     let width = 580;
-    let height = 340;
+    let empty_recent = recent_projects.is_empty();
+    let list_height = if empty_recent { 100 } else { 180 };
+    let height = if empty_recent { 252 } else { 340 };
     let mut form = ui
         .form()
         .caption("Open Project")
@@ -85,34 +87,51 @@ pub fn show_open_project_dialog(
             .show_accel_char(false)
             .bounds(12, 62, 200, 14),
     );
-    let recent_items: Vec<ListItem> = if recent_projects.is_empty() {
-        vec![ListItem::new("(No recent projects)")]
-    } else {
-        recent_projects
-            .iter()
-            .map(|path| {
-                let caption = crate::display::recent_project_caption_short(path);
-                let hint = if crate::display::project_folder_exists(path) {
-                    path.clone()
-                } else {
-                    format!("{path} \u{2014} not found")
-                };
-                ListItem::new(caption).hint(hint)
-            })
-            .collect()
-    };
+    let recent_items: Vec<ListItem> = recent_projects
+        .iter()
+        .map(|path| {
+            let caption = crate::display::recent_project_caption_short(path);
+            let hint = if crate::display::project_folder_exists(path) {
+                path.clone()
+            } else {
+                format!("{path} \u{2014} not found")
+            };
+            ListItem::new(caption).hint(hint)
+        })
+        .collect();
     form.add(
         ListView::new()
             .accessible_name("Recent projects")
-            .row_select(!recent_projects.is_empty())
+            .row_select(!empty_recent)
             .show_header(false)
             .column(bevel::Column::new("Project").width(520))
             .items(recent_items)
-            .bounds(12, 79, 556, 180)
-            .anchors(Anchors::ALL)
+            .bounds(12, 79, 556, list_height)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
             .on_change(|row| Msg::Project(ProjectMsg::OpenDialogRecent(row.unwrap_or(usize::MAX))))
             .on_activate(|row| Msg::Project(ProjectMsg::OpenDialogRecentActivate(row))),
     );
+    if empty_recent {
+        // Empty state over the white list area instead of a dead placeholder row.
+        form.add(
+            Label::new("No recent projects yet")
+                .show_accel_char(false)
+                .bold(true)
+                .alignment(Alignment::Center)
+                .auto_size(false)
+                .bounds(24, 79 + 32, 532, 18)
+                .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
+        );
+        form.add(
+            Label::new("Use Browse\u{2026} to choose a project folder, or type its path above.")
+                .show_accel_char(false)
+                .alignment(Alignment::Center)
+                .auto_size(false)
+                .text_color(ColorRole::GrayText)
+                .bounds(24, 79 + 54, 532, 16)
+                .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
+        );
+    }
     form.add(
         Button::new("&OK")
             .default(true)
