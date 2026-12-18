@@ -112,7 +112,7 @@ pub fn show_welcome(
             .image(icons::image(Icon::Import))
             .bounds(0, 0, 124, 28)
             .hint("Create a project from Vanilla, EOSERV or Deep server files")
-            .on_click(Msg::Menu(MenuMsg::ImportProject(0))),
+            .on_click(Msg::Menu(MenuMsg::ImportProject)),
     );
     let recent_heading = ui.add(
         root,

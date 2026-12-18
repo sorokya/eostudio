@@ -19,11 +19,19 @@ impl App {
             | WorkMsg::NewProjectPreset(_)
             | WorkMsg::NewProjectGitInit(_)
             | WorkMsg::NewProjectResult(_) => self.handle_new_project_message(ui, message),
-            WorkMsg::ImportFormat(_)
-            | WorkMsg::ImportSource(_)
-            | WorkMsg::ImportTarget(_)
+            WorkMsg::ImportAddFiles
+            | WorkMsg::ImportAddFolder
+            | WorkMsg::ImportAddPaths(_)
+            | WorkMsg::ImportFilesDropped(_)
+            | WorkMsg::ImportFileDialogAction(_)
+            | WorkMsg::ImportFileDialogResult(_)
+            | WorkMsg::ImportProjectFolder(_)
+            | WorkMsg::ImportProjectName(_)
             | WorkMsg::ImportPreset(_)
-            | WorkMsg::ImportConflict(_)
+            | WorkMsg::ImportSelect(_)
+            | WorkMsg::ImportToggleInclude(_, _)
+            | WorkMsg::ImportSourceChoice(_)
+            | WorkMsg::ImportExisting(_)
             | WorkMsg::ImportStart
             | WorkMsg::ImportResult(_) => self.handle_import_message(ui, message),
             WorkMsg::ImportFinished { token, result } => {

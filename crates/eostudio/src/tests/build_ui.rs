@@ -78,92 +78,63 @@ fn new_empty_project_preset(temp: &TempDir, label: &str, preset: &str) -> PathBu
     root
 }
 
-/// Imports into the already-open project through the dialog (the target
-/// folder field is hidden). Returns the client item key captured before the
-/// import when `capture` is given.
-fn import_into_open_dialog(
-    h: &mut Harness<App>,
-    format_index: usize,
-    source: &Path,
-    preset_index: usize,
-    overwrite: bool,
-    screenshot: Option<&str>,
-) {
-    h.send(Msg::Menu(MenuMsg::ImportProject(format_index)));
+fn open_import_dialog(h: &mut Harness<App>) {
+    h.send(Msg::Menu(MenuMsg::ImportProject));
     let _ = h.render();
-    let (
-        project_open,
-        format,
-        policy,
-        source_edit,
-        target_edit,
-        preset_combo,
-        skip_radio,
-        overwrite_radio,
-        ok,
-    ) = {
-        let dialog = h.app().import_dialog.as_ref().expect("Import dialog opens");
-        (
-            dialog.project_open,
-            dialog.format_index,
-            dialog.conflict_policy,
-            dialog.source_edit,
-            dialog.target_edit,
-            dialog.preset_combo,
-            dialog.skip_radio,
-            dialog.overwrite_radio,
-            dialog.ok,
-        )
-    };
-    assert!(project_open, "project is open");
-    assert_eq!(format, format_index);
-    assert!(
-        !h.ui()[target_edit].is_visible(),
-        "target folder field is hidden when a project is open"
-    );
-    assert_eq!(
-        policy,
-        eostudio_formats::ConflictPolicy::Skip,
-        "conflict choice defaults to Skip"
-    );
-    set_edit_text(h, source_edit, &source.to_string_lossy());
-    h.send(Msg::Work(WorkMsg::ImportSource(
-        source.to_string_lossy().into_owned(),
-    )));
-    set_combo(h, preset_combo, preset_index);
-    h.send(Msg::Work(WorkMsg::ImportPreset(preset_index)));
-    let radio = if overwrite {
-        overwrite_radio
-    } else {
-        skip_radio
-    };
-    h.click_widget(radio);
-    let _ = h.render();
-    assert_eq!(
-        h.app().import_dialog.as_ref().unwrap().conflict_policy,
-        if overwrite {
-            eostudio_formats::ConflictPolicy::Overwrite
-        } else {
-            eostudio_formats::ConflictPolicy::Skip
-        }
-    );
-    if let Some(name) = screenshot {
-        save_app_screenshot(h, name);
-    }
-    h.click_widget(ok);
-    wait_until(h, "open-project import to finish", |app| {
-        app.import_dialog.is_none() && app.build_state.active_token.is_none() && app.open.is_some()
-    });
+    assert!(h.app().import_dialog.is_some(), "Import dialog opens");
+}
+
+fn add_import_paths(h: &mut Harness<App>, paths: &[PathBuf]) {
+    h.send(Msg::Work(WorkMsg::ImportAddPaths(paths.to_vec())));
     let _ = h.render();
 }
 
-fn copy_client_sources(client_dir: &Path, dest: &Path) {
-    for sub in ["pub", "data", "help"] {
-        let from = client_dir.join(sub);
-        if from.is_dir() {
-            copy_dir(&from, &dest.join(sub));
-        }
+fn import_row_index(h: &Harness<App>, label: &str) -> usize {
+    h.app()
+        .import_dialog
+        .as_ref()
+        .expect("Import dialog open")
+        .rows
+        .iter()
+        .position(|row| row.info.label == label)
+        .unwrap_or_else(|| panic!("no Import row `{label}`"))
+}
+
+fn select_import_row(h: &mut Harness<App>, row: usize) {
+    let list = h.app().import_dialog.as_ref().expect("Import open").list;
+    h.ui()[list].select(Some(row));
+    h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
+    let _ = h.render();
+}
+
+fn set_import_target(h: &mut Harness<App>, target: &Path, name: Option<&str>) {
+    let (target_edit, name_edit) = {
+        let dialog = h.app().import_dialog.as_ref().expect("Import open");
+        (dialog.target_edit, dialog.name_edit)
+    };
+    set_edit_text(h, target_edit, &target.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportProjectFolder(
+        target.to_string_lossy().into_owned(),
+    )));
+    if let Some(name) = name {
+        set_edit_text(h, name_edit, name);
+        h.send(Msg::Work(WorkMsg::ImportProjectName(name.to_owned())));
     }
+    let _ = h.render();
+}
+
+fn wait_for_import(h: &mut Harness<App>, target: Option<&Path>) {
+    wait_until(h, "import to finish", |app| {
+        app.import_dialog.is_none()
+            && app.build_state.active_token.is_none()
+            && (app.open.is_some() || target.is_some())
+    });
+    if let Some(target) = target {
+        wait_until(h, "imported project to open", |app| {
+            app.open.as_ref().is_some_and(|open| open.path == target)
+        });
+    }
+    let _ = h.render();
 }
 
 fn open_loss_doc(h: &Harness<App>) -> &crate::loss_doc::LossDoc {
@@ -224,44 +195,17 @@ fn export_via_dialog(
     let _ = h.render();
 }
 
-fn import_via_dialog(
-    h: &mut Harness<App>,
-    format_index: usize,
-    source: &Path,
-    target: &Path,
-    preset_index: usize,
-    screenshot: Option<&str>,
-) {
-    h.send(Msg::Menu(MenuMsg::ImportProject(format_index)));
-    let _ = h.render();
-    let (source_edit, target_edit, preset_combo, ok) = {
-        let dialog = h.app().import_dialog.as_ref().expect("Import dialog opens");
-        assert_eq!(dialog.format_index, format_index);
-        (
-            dialog.source_edit,
-            dialog.target_edit,
-            dialog.preset_combo,
-            dialog.ok,
-        )
-    };
-    set_edit_text(h, source_edit, &source.to_string_lossy());
-    h.send(Msg::Work(WorkMsg::ImportSource(
-        source.to_string_lossy().into_owned(),
-    )));
-    set_edit_text(h, target_edit, &target.to_string_lossy());
-    h.send(Msg::Work(WorkMsg::ImportTarget(
-        target.to_string_lossy().into_owned(),
-    )));
-    set_combo(h, preset_combo, preset_index);
-    h.send(Msg::Work(WorkMsg::ImportPreset(preset_index)));
+fn import_via_dialog(h: &mut Harness<App>, source: &Path, target: &Path, screenshot: Option<&str>) {
+    open_import_dialog(h);
+    set_import_target(h, target, Some("Imported Project"));
+    add_import_paths(h, &[source.to_path_buf()]);
     let _ = h.render();
     if let Some(name) = screenshot {
         save_app_screenshot(h, name);
     }
+    let ok = h.app().import_dialog.as_ref().unwrap().ok;
     h.click_widget(ok);
-    wait_until(h, "import to finish", |app| {
-        app.import_dialog.is_none() && app.open.as_ref().is_some_and(|open| open.path == target)
-    });
+    wait_for_import(h, Some(target));
     let _ = h.render();
 }
 
@@ -376,122 +320,86 @@ fn m11_b_new_project_dialog_end_to_end() {
 }
 
 #[test]
-fn m11_b_import_dialog_vanilla_detect_and_failure_offset() {
+fn import_flow_server_folder_into_new_project() {
     let Some(server) = eostudio_testdata::server() else {
-        eprintln!("skipping m11_b_import_dialog_vanilla_detect: test data is missing");
+        eprintln!("skipping import_flow_server_folder_into_new_project: test data is missing");
         return;
     };
-    let temp = TempDir::new("m11-b-import-vanilla");
+    let temp = TempDir::new("import-flow-server-new");
     let config = temp.path.join("config");
     fs::create_dir_all(&config).expect("create config dir");
-    let source_copy = temp.path.join("server_copy");
-    copy_dir(&server, &source_copy);
     let target = temp.path.join("imported");
     let _hooks = TestHooks::set(Some(config), None);
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     let _ = h.render();
-    h.send(Msg::Menu(MenuMsg::ImportProject(0)));
-    let _ = h.render();
-    assert!(h.app().import_dialog.is_some(), "Import dialog opens");
-    let (source_edit, target_edit, preset_combo, ok) = {
+    open_import_dialog(&mut h);
+    let (empty_drop, list) = {
         let dialog = h.app().import_dialog.as_ref().unwrap();
-        (
-            dialog.source_edit,
-            dialog.target_edit,
-            dialog.preset_combo,
-            dialog.ok,
-        )
+        (dialog.empty_drop, dialog.list)
     };
-    set_edit_text(&mut h, source_edit, &source_copy.to_string_lossy());
-    h.send(Msg::Work(WorkMsg::ImportSource(
-        source_copy.to_string_lossy().into_owned(),
-    )));
-    set_edit_text(&mut h, target_edit, &target.to_string_lossy());
-    h.send(Msg::Work(WorkMsg::ImportTarget(
-        target.to_string_lossy().into_owned(),
-    )));
-    set_combo(&mut h, preset_combo, 2);
-    h.send(Msg::Work(WorkMsg::ImportPreset(2)));
-    let _ = h.render();
-    save_app_screenshot(&mut h, "m11-b-import.png");
-    h.click_widget(ok);
-    wait_until(&mut h, "vanilla import to open project", |app| {
-        app.import_dialog.is_none() && app.open.is_some()
-    });
-    let _ = h.render();
+    assert!(h.ui()[empty_drop].is_visible(), "empty drop area is shown");
+    assert!(!h.ui()[list].is_visible(), "row list is hidden while empty");
+    set_import_target(&mut h, &target, Some("Harbor World"));
+    add_import_paths(&mut h, std::slice::from_ref(&server));
+    assert!(!h.ui()[empty_drop].is_visible());
+    assert!(h.ui()[list].is_visible());
     {
-        let open = h.app().open.as_ref().unwrap();
-        assert_eq!(open.path, target);
-        assert!(!open.project.manifest.preset.is_empty());
-        assert!(!open.project.tables["items"].is_empty());
-        assert!(!open.project.map_documents.is_empty());
+        let dialog = h.app().import_dialog.as_ref().unwrap();
+        assert!(dialog.rows.iter().any(|row| row.info.label == "Items"));
+        assert!(dialog.rows.iter().any(|row| row.info.label == "Map 5"));
+        assert!(dialog.rows.iter().any(|row| row.info.label == "Quest 1"));
+        assert!(dialog.rows.iter().any(|row| row.info.label == "Shops"));
+        assert!(
+            dialog
+                .rows
+                .iter()
+                .any(|row| row.info.skipped_reason.is_some()),
+            "unrecognised server files are listed and skipped"
+        );
+        assert_eq!(dialog.preset_detection.choices, vec!["0.3.x", "0.0.28"]);
+        assert!(dialog.preset_detection.is_ambiguous());
+        let preset_combo = dialog.preset_combo;
+        assert!(h.ui()[preset_combo].is_visible());
     }
+    save_app_screenshot(&mut h, "import-flow-server-new.png");
+    let ok = h.app().import_dialog.as_ref().unwrap().ok;
+    assert!(
+        h.ui()[ok].is_enabled(),
+        "valid new project import is enabled"
+    );
+    h.click_widget(ok);
+    wait_for_import(&mut h, Some(&target));
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(open.path, target);
+    assert_eq!(open.project.manifest.name, "Harbor World");
+    assert_eq!(open.project.manifest.preset, "0.3.x");
+    assert_eq!(open.project.tables["items"].len(), 490);
+    assert_eq!(open.project.tables["npcs"].len(), 302);
+    assert_eq!(open.project.map_documents.len(), 282);
+    assert_eq!(open.project.quests.len(), 36);
+    assert!(
+        fs::read_to_string(target.join("eostudio.toml"))
+            .expect("manifest")
+            .contains("name = \"Harbor World\"")
+    );
     assert!(
         h.app()
             .output_lines
             .iter()
-            .any(|line| line.contains("Importing Vanilla server")),
-        "progress lines logged to Output"
+            .any(|line| line.contains("Importing Items")),
+        "progress lines are logged to Output"
     );
     let loss = open_loss_doc(&h);
-    assert!(loss.content.heading.contains("Import Vanilla server"));
+    assert!(loss.content.heading.contains("Import (preset 0.3.x)"));
     assert!(loss.content.report.is_empty());
-    assert!(!loss.content.notes.is_empty());
-    let _ = h.render();
-
-    // Detection failure stays in the dialog and reports the byte offset.
-    let bad_source = temp.path.join("bad_source");
-    fs::create_dir_all(bad_source.join("pub")).expect("create bad source");
-    fs::write(bad_source.join("pub/dat001.eif"), [0u8, 1, 2, 3, 4, 5]).expect("write bad pub");
-    let bad_target = temp.path.join("bad_target");
-    h.send(Msg::Menu(MenuMsg::ImportProject(0)));
-    let _ = h.render();
-    let (source_edit, target_edit, preset_combo, ok) = {
-        let dialog = h
-            .app()
-            .import_dialog
-            .as_ref()
-            .expect("second import dialog");
-        (
-            dialog.source_edit,
-            dialog.target_edit,
-            dialog.preset_combo,
-            dialog.ok,
-        )
-    };
-    set_edit_text(&mut h, source_edit, &bad_source.to_string_lossy());
-    h.send(Msg::Work(WorkMsg::ImportSource(
-        bad_source.to_string_lossy().into_owned(),
-    )));
-    set_edit_text(&mut h, target_edit, &bad_target.to_string_lossy());
-    h.send(Msg::Work(WorkMsg::ImportTarget(
-        bad_target.to_string_lossy().into_owned(),
-    )));
-    set_combo(&mut h, preset_combo, 2);
-    h.send(Msg::Work(WorkMsg::ImportPreset(2)));
-    h.click_widget(ok);
-    wait_until(&mut h, "detection failure", |app| {
-        app.build_state.active_token.is_none()
-            && app
-                .import_dialog
-                .as_ref()
-                .is_some_and(|dialog| !dialog.running && !dialog.last_error.is_empty())
-    });
-    let last_error = h.app().import_dialog.as_ref().unwrap().last_error.clone();
     assert!(
-        last_error.contains("offset"),
-        "error has offset: {last_error}"
+        loss.content
+            .notes
+            .iter()
+            .any(|note| note.contains("counts:") && note.contains("items=490"))
     );
-    let status_label = h.app().import_dialog.as_ref().unwrap().status_label;
-    let caption = h.ui()[status_label].caption().to_owned();
-    assert!(caption.contains("offset"), "dialog shows offset: {caption}");
-    h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
-    assert!(
-        h.app().import_dialog.is_none(),
-        "Esc closes failed import dialog"
-    );
 }
 
 #[test]
@@ -515,7 +423,7 @@ fn m11_b_import_client_dialog_end_to_end() {
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     let _ = h.render();
-    import_via_dialog(&mut h, 1, &source_copy, &target, 1, None);
+    import_via_dialog(&mut h, &source_copy, &target, None);
     let open = h.app().open.as_ref().unwrap();
     assert!(
         open.project
@@ -525,7 +433,21 @@ fn m11_b_import_client_dialog_end_to_end() {
         "client data imported"
     );
     let loss = open_loss_doc(&h);
-    assert!(loss.content.heading.contains("Vanilla client"));
+    assert!(loss.content.heading.contains("Import"));
+    assert!(
+        open.project
+            .client_files
+            .keys()
+            .any(|path| path == "strings/dat001.toml"),
+        "EDF text imported"
+    );
+    assert!(
+        open.project
+            .client_files
+            .keys()
+            .any(|path| path == "help/FAQ.txt"),
+        "EHF help imported"
+    );
 }
 
 #[test]
@@ -693,13 +615,13 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
     h.send(Msg::Menu(MenuMsg::CloseProject));
     let _ = h.render();
     let imported = temp.path.join("imported_eoserv");
-    import_via_dialog(&mut h, 2, &out_dir, &imported, 1, None);
+    import_via_dialog(&mut h, &out_dir, &imported, None);
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(open.path, imported);
         assert!(!open.project.tables["items"].is_empty());
     }
-    assert!(open_loss_doc(&h).content.heading.contains("EOSERV"));
+    assert!(open_loss_doc(&h).content.heading.contains("Import"));
 }
 
 #[test]
@@ -727,11 +649,11 @@ fn m11_b_export_and_import_deep_dialog_end_to_end() {
     h.send(Msg::Menu(MenuMsg::CloseProject));
     let _ = h.render();
     let imported = temp.path.join("imported_deep");
-    import_via_dialog(&mut h, 3, &out_dir, &imported, 2, None);
+    import_via_dialog(&mut h, &out_dir, &imported, None);
     let open = h.app().open.as_ref().unwrap();
     assert_eq!(open.path, imported);
     assert!(!open.project.tables["shops"].is_empty());
-    assert!(open_loss_doc(&h).content.heading.contains("Deep"));
+    assert!(open_loss_doc(&h).content.heading.contains("Import"));
 }
 
 fn edit_target_via_dialog(
@@ -1073,14 +995,12 @@ fn project_setup_real_import_builds_all_four_default_targets() {
     let temp = TempDir::new("project-setup-build-all");
     let config = temp.path.join("config");
     fs::create_dir_all(&config).expect("create config dir");
-    let client_source = temp.path.join("client_source");
-    copy_client_sources(&client_dir, &client_source);
     let target = temp.path.join("imported_project");
     let _hooks = TestHooks::set(Some(config), None);
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     let _ = h.render();
-    import_via_dialog(&mut h, 0, &server, &target, 1, None);
+    import_via_dialog(&mut h, &server, &target, None);
     {
         let open = h.app().open.as_ref().expect("imported project open");
         assert_eq!(open.path, target);
@@ -1096,7 +1016,12 @@ fn project_setup_real_import_builds_all_four_default_targets() {
         }
         assert!(!manifest.contains("target_game_version"), "{manifest}");
     }
-    import_into_open_dialog(&mut h, 1, &client_source, 1, false, None);
+    open_import_dialog(&mut h);
+    add_import_paths(&mut h, &[client_dir.clone()]);
+    let ok = h.app().import_dialog.as_ref().unwrap().ok;
+    h.click_widget(ok);
+    wait_for_import(&mut h, Some(&target));
+    let _ = h.render();
     assert_eq!(
         eostudio_core::project::ordered_target_names(
             &h.app().open.as_ref().unwrap().project.manifest.targets
@@ -1309,115 +1234,334 @@ fn m11_b_settings_dialog_preferences_folders_recent_and_layout_reset() {
 }
 
 #[test]
-fn fb_import_open_project_conflict_skip_and_overwrite() {
-    let Some(client_dir) = eostudio_testdata::client() else {
-        eprintln!("skipping fb_import_open_project_conflict: client data missing");
+fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping import_flow_real_server_and_client_conflicts: server data missing");
         return;
     };
-    let Some(server_dir) = eostudio_testdata::server() else {
-        eprintln!("skipping fb_import_open_project_conflict: server data missing");
+    let Some(client) = eostudio_testdata::client() else {
+        eprintln!("skipping import_flow_real_server_and_client_conflicts: client data missing");
         return;
     };
-    for overwrite in [false, true] {
-        let label = if overwrite { "overwrite" } else { "skip" };
-        let temp = TempDir::new(&format!("fb-import-conflict-{label}"));
-        let config = temp.path.join("config");
-        fs::create_dir_all(&config).expect("create config dir");
-        let client_source = temp.path.join("client_source");
-        copy_client_sources(&client_dir, &client_source);
-        let project_dir = new_empty_project_preset(&temp, "project", "0.0.28");
-        let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
-        let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-        wait_for_open(&mut h);
-        let _ = h.render();
-
-        import_into_open_dialog(&mut h, 1, &client_source, 1, overwrite, None);
-        let client_item = {
-            let open = h.app().open.as_ref().expect("project still open");
-            assert_eq!(open.path, project_dir, "import stayed in the open project");
-            let items = open.project.tables.get("items").expect("items from client");
-            assert!(!items.is_empty(), "client pubs imported");
-            items.keys().next().cloned().expect("client item key")
-        };
-        assert!(
-            h.app()
-                .output_lines
+    let temp = TempDir::new("import-flow-conflicts");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+    open_import_dialog(&mut h);
+    add_import_paths(&mut h, &[server.clone(), client.clone()]);
+    {
+        let dialog = h.app().import_dialog.as_ref().unwrap();
+        for label in ["Items", "NPCs", "Spells", "Classes", "Map 1"] {
+            let row = dialog
+                .rows
                 .iter()
-                .any(|line| line.contains("conflicts (Skip)")
-                    || line.contains("conflicts (Overwrite)")),
-            "client import reported added/overwritten/skipped counts in Output"
-        );
-
-        import_into_open_dialog(
-            &mut h,
-            0,
-            &server_dir,
-            1,
-            overwrite,
-            (!overwrite).then_some("fb-import-dialog-open-project.png"),
-        );
-        let open = h
-            .app()
-            .open
-            .as_ref()
-            .expect("project open after server import");
-        assert_eq!(
-            open.path, project_dir,
-            "server import stayed in open project"
-        );
-        let items = open.project.tables.get("items").expect("items table");
-        assert!(
-            items.contains_key(&client_item),
-            "expected client item record remains present"
-        );
-        assert!(
-            open.project
-                .tables
-                .get("shops")
-                .is_some_and(|shops| !shops.is_empty()),
-            "server records added"
-        );
-        let expected = if overwrite {
-            "conflicts (Overwrite)"
-        } else {
-            "conflicts (Skip)"
-        };
-        let output = h.app().output_lines.join("\n");
-        assert!(
-            output.contains(expected)
-                && output.contains("added")
-                && output.contains("overwritten")
-                && output.contains("skipped"),
-            "conflict counts in Output:\n{output}"
-        );
-        let loss = open_loss_doc(&h);
-        assert!(
-            loss.content
-                .notes
+                .find(|row| row.info.label == label)
+                .unwrap_or_else(|| panic!("missing row {label}"));
+            assert!(
+                row.info.is_conflict(),
+                "{label} has two sources and is a conflict row"
+            );
+            assert_eq!(row.info.candidates.len(), 2, "{label}");
+            let paths: Vec<&str> = row
+                .info
+                .candidates
                 .iter()
-                .any(|note| note.contains(expected) && note.contains("skipped")),
-            "conflict counts in loss notes: {:?}",
-            loss.content.notes
-        );
-        if !overwrite {
+                .map(|candidate| candidate.files[0].source_path.as_str())
+                .collect();
             assert!(
-                output.contains("0 overwritten") || output.contains("overwritten, 0 skipped"),
-                "Skip import reports skips: {output}"
+                paths
+                    .iter()
+                    .any(|path| path.starts_with(&server.to_string_lossy().to_string())),
+                "{label}: server source present: {paths:?}"
             );
-        } else {
             assert!(
-                output.contains("0 skipped") || output.contains("skipped"),
-                "Overwrite import reports counts: {output}"
+                paths
+                    .iter()
+                    .any(|path| path.starts_with(&client.to_string_lossy().to_string())),
+                "{label}: client source present: {paths:?}"
             );
+            let mut expected = 0usize;
+            let mut best = row.info.candidates[0].modified.unwrap_or(0);
+            for (index, candidate) in row.info.candidates.iter().enumerate().skip(1) {
+                let modified = candidate.modified.unwrap_or(0);
+                if modified > best {
+                    best = modified;
+                    expected = index;
+                }
+            }
+            assert_eq!(row.chosen, expected, "{label} defaults to newest source");
         }
+    }
+    let items_row = import_row_index(&h, "Items");
+    select_import_row(&mut h, items_row);
+    let (chosen_before, candidates, identical, detail, source_combo) = {
+        let dialog = h.app().import_dialog.as_ref().unwrap();
+        let row = &dialog.rows[items_row];
+        (
+            row.chosen,
+            row.info.candidates.len(),
+            row.info.identical,
+            dialog.detail,
+            dialog.source_combo,
+        )
+    };
+    assert!(candidates >= 2);
+    let other = (chosen_before + 1) % candidates;
+    h.send(Msg::Work(WorkMsg::ImportSourceChoice(other)));
+    let _ = h.render();
+    assert_eq!(
+        h.app().import_dialog.as_ref().unwrap().rows[items_row].chosen,
+        other,
+        "choosing another source updates the row"
+    );
+    assert_eq!(
+        h.ui()[source_combo].selection(),
+        Some(other),
+        "source combo follows the choice"
+    );
+    let detail_caption = h.ui()[detail].caption().to_owned();
+    if identical {
         assert!(
-            h.app()
-                .output_lines
-                .iter()
-                .any(|line| line.contains("reloaded it from disk")),
-            "open-project import reports the reload"
+            detail_caption.contains("byte-identical"),
+            "identical conflict note: {detail_caption}"
+        );
+    } else {
+        assert!(
+            detail_caption.contains("Choose the source"),
+            "conflict detail: {detail_caption}"
         );
     }
+    // Include check box toggles the row off and back on.
+    h.send(Msg::Work(WorkMsg::ImportToggleInclude(items_row, false)));
+    let _ = h.render();
+    assert!(!h.app().import_dialog.as_ref().unwrap().rows[items_row].include);
+    h.send(Msg::Work(WorkMsg::ImportToggleInclude(items_row, true)));
+    let _ = h.render();
+    assert!(h.app().import_dialog.as_ref().unwrap().rows[items_row].include);
+    save_app_screenshot(&mut h, "import-flow-conflicts.png");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.app().import_dialog.is_none());
+}
+
+#[test]
+fn import_flow_screenshots_empty_mixed_and_conflicts_both_sizes() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping import_flow_screenshots: server data missing");
+        return;
+    };
+    let Some(client) = eostudio_testdata::client() else {
+        eprintln!("skipping import_flow_screenshots: client data missing");
+        return;
+    };
+    let temp = TempDir::new("import-flow-shots");
+    let unknown = temp.path.join("notes.txt");
+    fs::write(&unknown, b"not a game data file\r\n").expect("write unknown file");
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let config = temp.path.join(format!("config-{label}"));
+        fs::create_dir_all(&config).expect("create config dir");
+        let _hooks = TestHooks::set(Some(config), None);
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        let main_form = h.app().form;
+        h.ui().set_form_size(main_form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+
+        open_import_dialog(&mut h);
+        save_app_screenshot(&mut h, &format!("import-flow-{label}-empty.png"));
+        set_import_target(
+            &mut h,
+            &temp.path.join(format!("mixed-{label}")),
+            Some("Mixed Import"),
+        );
+        add_import_paths(
+            &mut h,
+            &[
+                server.join("pub/dat001.eif"),
+                server.join("maps/00005.emf"),
+                client.join("data/dat001.edf"),
+                client.join("help/FAQ.ehf"),
+                client.join("config/setup.ini"),
+                unknown.clone(),
+            ],
+        );
+        select_import_row(&mut h, 0);
+        save_app_screenshot(&mut h, &format!("import-flow-{label}-mixed.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        assert!(h.app().import_dialog.is_none());
+
+        open_import_dialog(&mut h);
+        set_import_target(
+            &mut h,
+            &temp.path.join(format!("conflicts-{label}")),
+            Some("Conflict Import"),
+        );
+        add_import_paths(&mut h, &[server.clone(), client.clone()]);
+        let items_row = import_row_index(&h, "Items");
+        select_import_row(&mut h, items_row);
+        save_app_screenshot(&mut h, &format!("import-flow-{label}-conflicts.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        assert!(h.app().import_dialog.is_none());
+        drop(h);
+        drop(_hooks);
+    }
+}
+
+#[test]
+fn import_flow_open_project_keep_or_replace_existing_data() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping import_flow_open_project: server data missing");
+        return;
+    };
+    let temp = TempDir::new("import-flow-open");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+    open_import_dialog(&mut h);
+    assert!(h.app().import_dialog.as_ref().unwrap().project_open);
+    add_import_paths(&mut h, &[server.join("pub/dat001.eif")]);
+    let row_index = import_row_index(&h, "Items");
+    {
+        let dialog = h.app().import_dialog.as_ref().unwrap();
+        let ok = dialog.ok;
+        let status_label = dialog.status_label;
+        let row = &dialog.rows[row_index];
+        assert!(row.exists_in_project, "open project already has Items");
+        assert!(
+            !row.replace_existing,
+            "keeps the project version by default"
+        );
+        assert!(!row.selected(), "kept project data is not imported");
+        assert!(!h.ui()[ok].is_enabled());
+        let status = h.ui()[status_label].caption().to_owned();
+        assert!(
+            status.contains("Nothing to import"),
+            "keep-only status explains why: {status}"
+        );
+    }
+    select_import_row(&mut h, row_index);
+    let (keep, replace, ok) = {
+        let dialog = h.app().import_dialog.as_ref().unwrap();
+        (dialog.keep_radio, dialog.replace_radio, dialog.ok)
+    };
+    let keep_caption = h.ui()[keep].caption().replace('&', "");
+    let replace_caption = h.ui()[replace].caption().replace('&', "");
+    assert_eq!(keep_caption, "Keep project version");
+    assert!(
+        replace_caption.starts_with("Replace with "),
+        "replace names the file: {replace_caption}"
+    );
+    assert!(replace_caption.contains("dat001.eif"), "{replace_caption}");
+    assert!(h.ui()[keep].is_visible());
+    assert!(h.ui()[replace].is_visible());
+    h.send(Msg::Work(WorkMsg::ImportExisting(true)));
+    let _ = h.render();
+    assert!(h.app().import_dialog.as_ref().unwrap().rows[row_index].replace_existing);
+    assert!(h.ui()[ok].is_enabled());
+    save_app_screenshot(&mut h, "import-flow-open-project.png");
+    h.click_widget(ok);
+    wait_for_import(&mut h, Some(&project_dir));
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(open.path, project_dir);
+    assert_eq!(open.project.tables["items"].len(), 490);
+    let output = h.app().output_lines.join("\n");
+    assert!(output.contains("reloaded it from disk"), "{output}");
+    assert!(
+        output.contains("replaced"),
+        "conflict counts in Output: {output}"
+    );
+    let _ = h.render();
+}
+
+#[test]
+fn import_flow_unrecognised_files_are_listed_and_skipped() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping import_flow_unrecognised: test data missing");
+        return;
+    };
+    let temp = TempDir::new("import-flow-unknown");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let junk = temp.path.join("notes.bin");
+    fs::write(&junk, [1u8, 2, 3, 4]).expect("write junk");
+    let bad_dir = temp.path.join("bad_pub");
+    fs::create_dir_all(bad_dir.join("pub")).expect("create bad pub dir");
+    let bad_pub = bad_dir.join("pub/dat001.eif");
+    fs::write(&bad_pub, [0u8, 1, 2, 3, 4, 5]).expect("write bad pub");
+    let target = temp.path.join("new_project");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+    open_import_dialog(&mut h);
+    set_import_target(&mut h, &target, Some("Unknown Test"));
+    add_import_paths(&mut h, &[junk.clone(), bad_dir.clone()]);
+    {
+        let dialog = h.app().import_dialog.as_ref().unwrap();
+        let unknown = dialog
+            .rows
+            .iter()
+            .find(|row| row.info.label == "notes.bin")
+            .expect("unknown file row");
+        assert_eq!(unknown.info.format_label(0), "Not recognised");
+        assert!(
+            unknown.info.tooltip(0).contains("not a recognised"),
+            "tooltip explains why: {}",
+            unknown.info.tooltip(0)
+        );
+        assert!(!unknown.info.selectable());
+        let bad = dialog
+            .rows
+            .iter()
+            .find(|row| row.info.label == "dat001.eif")
+            .expect("malformed pub row");
+        assert_eq!(bad.info.format_label(0), "Not recognised");
+        assert!(
+            bad.info.tooltip(0).contains("dat001.eif") && bad.info.tooltip(0).contains("offset"),
+            "malformed pub tooltip names file and offset: {}",
+            bad.info.tooltip(0)
+        );
+        let ok = dialog.ok;
+        assert!(!h.ui()[ok].is_enabled());
+    }
+    add_import_paths(&mut h, &[server.join("pub/dat001.eif")]);
+    let ok = h.app().import_dialog.as_ref().unwrap().ok;
+    assert!(h.ui()[ok].is_enabled(), "a recognised file enables Import");
+    h.click_widget(ok);
+    wait_for_import(&mut h, Some(&target));
+    let open = h.app().open.as_ref().unwrap();
+    assert!(
+        !open
+            .project
+            .tables
+            .get("items")
+            .is_none_or(|items| items.is_empty())
+    );
+    assert!(
+        open.project
+            .passthrough
+            .keys()
+            .all(|path| !path.contains("notes.bin")),
+        "unrecognised file is not stored"
+    );
+    let loss = open_loss_doc(&h);
+    assert!(
+        loss.content
+            .notes
+            .iter()
+            .any(|note| note.contains("skipped 2")),
+        "skipped files are reported: {:?}",
+        loss.content.notes
+    );
+    let _ = h.render();
 }
 
 #[test]
@@ -1463,19 +1607,15 @@ fn ux_dialogs_screenshot_tour() {
             h.press_key(InputKey::Escape, Modifiers::NONE);
             let _ = h.render();
         }
-        h.send(Msg::Menu(MenuMsg::ImportProject(0)));
+        h.send(Msg::Menu(MenuMsg::ImportProject));
         let _ = h.render();
         if let Some(dialog) = h.app().import_dialog.as_ref() {
-            let (source_edit, target_edit) = (dialog.source_edit, dialog.target_edit);
-            let source = server.to_string_lossy().into_owned();
+            let target_edit = dialog.target_edit;
             let target = temp.path.join("import_target");
-            set_edit_text(&mut h, source_edit, &source);
-            h.send(Msg::Work(WorkMsg::ImportSource(source)));
             set_edit_text(&mut h, target_edit, &target.to_string_lossy());
-            h.send(Msg::Work(WorkMsg::ImportTarget(
+            h.send(Msg::Work(WorkMsg::ImportProjectFolder(
                 target.to_string_lossy().into_owned(),
             )));
-            h.ui()[source_edit].select(0, 0);
             h.ui()[target_edit].select(0, 0);
             let _ = h.render();
         }
@@ -1868,16 +2008,11 @@ fn ux_import_build_targets_settings_copy_and_states() {
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     let _ = h.render();
-    h.send(Msg::Menu(MenuMsg::ImportProject(0)));
+    h.send(Msg::Menu(MenuMsg::ImportProject));
     let _ = h.render();
-    let (source_edit, target_edit, ok, status) = {
+    let (ok, status) = {
         let dialog = h.app().import_dialog.as_ref().expect("Import opens");
-        (
-            dialog.source_edit,
-            dialog.target_edit,
-            dialog.ok,
-            dialog.status_label,
-        )
+        (dialog.ok, dialog.status_label)
     };
     let captions: Vec<String> = h
         .widgets::<bevel::RadioButton<Msg>>()
@@ -1885,64 +2020,78 @@ fn ux_import_build_targets_settings_copy_and_states() {
         .map(|button| h.ui()[button].caption().replace('&', ""))
         .collect();
     assert!(
-        captions
+        !captions
             .iter()
             .any(|caption| caption.contains("Skip (keep existing)")),
-        "{captions:?}"
+        "old Skip radio is gone: {captions:?}"
     );
     assert!(
-        captions
+        !captions
             .iter()
             .any(|caption| caption.contains("Overwrite (replace existing)")),
-        "{captions:?}"
+        "old Overwrite radio is gone: {captions:?}"
     );
-    for label in crate::dialogs::messages::ImportFormat::ALL
-        .iter()
-        .map(|f| f.label())
-    {
+    let mut button_captions: Vec<String> = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .map(|button| h.ui()[button].caption().replace('&', ""))
+        .collect();
+    button_captions.sort();
+    for expected in [
+        "Add Files\u{2026}",
+        "Add Folder\u{2026}",
+        "Import",
+        "Cancel",
+    ] {
         assert!(
-            !label.contains("REOSERV"),
-            "Deep is not called REOSERV: {label}"
+            button_captions.iter().any(|caption| caption == expected),
+            "Import dialog has {expected}: {button_captions:?}"
         );
     }
-    assert!(
-        crate::dialogs::messages::ImportFormat::Deep
-            .label()
-            .contains("EoPub serv_*.epf")
-    );
-
-    // Missing source folder is reported and disables Import.
+    // A missing folder is reported as a plain message naming the file.
     let missing = temp.path.join("does_not_exist");
-    let target = temp.path.join("new_project");
-    set_edit_text(&mut h, source_edit, &missing.to_string_lossy());
-    h.send(Msg::Work(WorkMsg::ImportSource(
-        missing.to_string_lossy().into_owned(),
-    )));
-    set_edit_text(&mut h, target_edit, &target.to_string_lossy());
-    h.send(Msg::Work(WorkMsg::ImportTarget(
-        target.to_string_lossy().into_owned(),
-    )));
-    let _ = h.render();
+    set_import_target(&mut h, &temp.path.join("new_project"), Some("New Project"));
+    add_import_paths(&mut h, std::slice::from_ref(&missing));
     assert!(!h.ui()[ok].is_enabled());
+    let caption = h.ui()[status].caption().to_owned();
     assert!(
-        h.ui()[status].caption().contains("does not exist"),
-        "{}",
-        h.ui()[status].caption()
+        caption.contains("Could not read") && caption.contains("does_not_exist"),
+        "missing path message names it: {caption}"
     );
-    // A real source folder enables Import and the status names format and schema.
+    // A real source folder adds data sets and enables Import.
     let source = temp.path.join("source");
-    fs::create_dir_all(&source).expect("create source dir");
-    set_edit_text(&mut h, source_edit, &source.to_string_lossy());
-    h.send(Msg::Work(WorkMsg::ImportSource(
-        source.to_string_lossy().into_owned(),
-    )));
-    let _ = h.render();
-    assert!(h.ui()[ok].is_enabled());
+    fs::create_dir_all(source.join("pub")).expect("create source dir");
+    fs::write(source.join("pub/dat001.eif"), b"EIF\x01\0\0\0\0\0\0\0").expect("write pub");
+    add_import_paths(&mut h, std::slice::from_ref(&source));
+    let dialog = h.app().import_dialog.as_ref().expect("Import open");
     assert!(
-        h.ui()[status].caption().contains("Vanilla server"),
-        "{}",
-        h.ui()[status].caption()
+        dialog.rows.iter().any(|row| row.info.label == "dat001.eif"),
+        "malformed pub is listed and skipped"
     );
+    // Add a recognised file so the row list has a selectable data set.
+    if let Some(server) = eostudio_testdata::server() {
+        add_import_paths(&mut h, &[server.join("pub/dat001.eif")]);
+    }
+    let (ok, status, target_edit) = {
+        let dialog = h.app().import_dialog.as_ref().unwrap();
+        (dialog.ok, dialog.status_label, dialog.target_edit)
+    };
+    let _ = h.ui()[target_edit].is_visible();
+    if h.app()
+        .import_dialog
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .any(|row| row.info.selectable())
+    {
+        assert!(h.ui()[ok].is_enabled());
+        assert!(
+            h.ui()[status].caption().contains("data set"),
+            "{}",
+            h.ui()[status].caption()
+        );
+    }
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
 

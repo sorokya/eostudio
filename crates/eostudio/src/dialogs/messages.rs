@@ -3,8 +3,11 @@
 //! They are routed through one [`crate::msg::Msg::Work`] variant so the central
 //! [`crate::msg`] module only needs one hook.
 
+use std::path::PathBuf;
+
 use bevel::{
-    FileDialogAction, FileDialogResult, FolderDialogAction, FolderDialogResult, ModalResult,
+    DroppedFile, FileDialogAction, FileDialogResult, FolderDialogAction, FolderDialogResult,
+    ModalResult,
 };
 use eostudio_core::project::Project;
 use eostudio_formats::build::{BuildResult, ValidationSummary};
@@ -16,50 +19,13 @@ use crate::app::OpenProject;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderTarget {
     NewProjectFolder,
-    ImportSource,
-    ImportTarget,
+    ImportFolder,
+    ImportProjectFolder,
     ExportOutput,
     TargetOutput,
     SettingsProjects,
     SettingsImport,
     SettingsExport,
-}
-
-/// The import source formats offered by the Import dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImportFormat {
-    VanillaServer,
-    VanillaClient,
-    Eoserv,
-    Deep,
-}
-
-impl ImportFormat {
-    pub const ALL: [ImportFormat; 4] = [
-        ImportFormat::VanillaServer,
-        ImportFormat::VanillaClient,
-        ImportFormat::Eoserv,
-        ImportFormat::Deep,
-    ];
-
-    pub fn from_index(index: usize) -> Self {
-        Self::ALL.get(index).copied().unwrap_or(Self::VanillaServer)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::VanillaServer => "Vanilla server",
-            Self::VanillaClient => "Vanilla client",
-            Self::Eoserv => "EOSERV / etheos",
-            Self::Deep => "Deep (EoPub serv_*.epf)",
-        }
-    }
-
-    /// Whether schema preset detection is available for this format (matching
-    /// `eostudio-cli import --detect`).
-    pub fn supports_detect(self) -> bool {
-        matches!(self, Self::VanillaServer | Self::Deep)
-    }
 }
 
 /// The export formats offered by the Export dialog.
@@ -123,12 +89,15 @@ pub enum BuildJobFail {
 /// Outcome of a successful import background job.
 #[derive(Debug, Clone)]
 pub struct ImportJobOk {
-    pub format: ImportFormat,
     pub preset: String,
     pub losses: LossReport,
     pub notes: Vec<String>,
     /// Whether the import applied to the already-open project and reloaded it.
     pub applied_to_open: bool,
+    /// How many data sets were selected and applied.
+    pub imported: usize,
+    /// How many listed files were skipped as unrecognised or not tracked.
+    pub skipped: usize,
     /// The newly loaded target project, already validated in the background.
     pub open: Box<OpenProject>,
 }
@@ -150,12 +119,27 @@ pub enum WorkMsg {
     NewProjectResult(ModalResult),
 
     // Import dialog.
-    ImportFormat(usize),
-    ImportSource(String),
-    ImportTarget(String),
+    /// The Add Files button was pressed.
+    ImportAddFiles,
+    /// The Add Folder button was pressed.
+    ImportAddFolder,
+    /// Files or folders chosen or dropped onto the Import dialog.
+    #[allow(dead_code)] // also used by app tests to feed the dialog
+    ImportAddPaths(Vec<PathBuf>),
+    /// Files were dropped on the Import dialog's list or drop area.
+    ImportFilesDropped(Vec<DroppedFile>),
+    /// The Add Files file dialog forwarded a user action.
+    ImportFileDialogAction(FileDialogAction),
+    /// The Add Files file dialog closed.
+    ImportFileDialogResult(FileDialogResult),
+    ImportProjectFolder(String),
+    ImportProjectName(String),
     ImportPreset(usize),
-    /// The Import dialog's conflict policy radio changed (true = Overwrite).
-    ImportConflict(bool),
+    ImportSelect(Option<usize>),
+    ImportToggleInclude(usize, bool),
+    ImportSourceChoice(usize),
+    /// The Import dialog's existing-data choice changed (true = Replace).
+    ImportExisting(bool),
     ImportStart,
     ImportResult(ModalResult),
     ImportFinished {
