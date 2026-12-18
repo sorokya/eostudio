@@ -550,3 +550,112 @@ fn fb5_sheets_screenshots_npc_character_effect_both_sizes() {
     }
 }
 
+#[test]
+fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("fb5-sheets-palette") else {
+        eprintln!("skipping fb5_sheets_palette_fitted_list: test data is missing");
+        return;
+    };
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    let pick = h.app().palette_state.pick;
+    assert!(h.ui()[pick].is_open());
+    let full_rect = h.ui().popup_rect(0).expect("palette popup rect");
+    let rows = {
+        let state = &h.app().palette_state;
+        crate::shell::commands::pick_rows(&state.specs, &state.shown)
+    };
+    let save = rows
+        .iter()
+        .find(|row| row.text == "Save")
+        .expect("Save command row");
+    assert!(save.image.is_some(), "the Save command shows its icon");
+    assert!(
+        save.detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains('S')),
+        "the Save command shows its shortcut: {:?}",
+        save.detail
+    );
+    let add_shop = rows
+        .iter()
+        .find(|row| row.text == "Add Shop")
+        .expect("Add Shop command row");
+    assert!(add_shop.image.is_none(), "dynamic commands have no icon");
+
+    // One matching command fits the popup to a single row.
+    h.type_text("add shop");
+    let _ = h.render();
+    assert_eq!(h.app().palette_state.filter, "add shop");
+    let one_rect = h.ui().popup_rect(0).expect("fitted popup rect");
+    assert!(
+        one_rect.height < full_rect.height,
+        "one match fits the list height: {} < {}",
+        one_rect.height,
+        full_rect.height
+    );
+    let shown = h.app().palette_state.shown.len();
+    assert_eq!(shown, 1, "only Add Shop matches 'add shop'");
+
+    // No matches shows the empty row and stays compact.
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    h.type_text("zzzzzz");
+    let _ = h.render();
+    assert!(h.app().palette_state.shown.is_empty());
+    assert_eq!(h.ui()[pick].len(), 0);
+    let empty_rect = h.ui().popup_rect(0).expect("empty popup rect");
+    assert!(
+        empty_rect.height <= one_rect.height,
+        "the empty row stays one row high: {} <= {}",
+        empty_rect.height,
+        one_rect.height
+    );
+    assert_eq!(h.ui()[pick].empty_text_text(), "No matching commands");
+}
+
+#[test]
+fn fb5_sheets_palette_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping fb5_sheets_palette_screenshots: server test data is missing");
+        return;
+    };
+    let Some(client) = eostudio_testdata::client() else {
+        eprintln!("skipping fb5_sheets_palette_screenshots: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("fb5-sheets-palette-shots");
+    let project_dir = temp.path.join("project");
+    import_test_project_with_client(&server, &client, &project_dir);
+    for (width, height, label) in [(1024u32, 768u32, "1024"), (1920, 1080, "1920")] {
+        let config = temp.path.join(format!("config-{label}"));
+        fs::create_dir_all(&config).expect("create config");
+        let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().open.is_none() {
+            assert!(Instant::now() < deadline, "project load timed out");
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        let _ = h.render();
+        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("fb5-sheets-palette-{label}.png"));
+        h.type_text("save");
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("fb5-sheets-palette-save-{label}.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        let _ = h.render();
+        h.type_text("zzzzzz");
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("fb5-sheets-palette-empty-{label}.png"));
+        drop(h);
+        drop(hooks);
+    }
+}

@@ -970,6 +970,7 @@ fn fuzzy_rank(haystack: &str, needle: &str, needle_chars: &[char]) -> Option<i32
 pub fn build_pick_list() -> PickList<Msg> {
     PickList::new()
         .placeholder("Type a command")
+        .empty_text("No matching commands")
         .width(560)
         .visible_rows(12)
         .image_size(16)
@@ -987,6 +988,11 @@ pub fn pick_rows(specs: &[CommandSpec], shown: &[usize]) -> Vec<PickRow> {
             let mut row = PickRow::new(spec.palette_label());
             if let Some(shortcut) = spec.shortcut {
                 row = row.detail(shortcut.to_string());
+            }
+            if let Some(index) = spec.icon
+                && let Some(icon) = crate::art::icons::Icon::ALL.get(index)
+            {
+                row = row.image(crate::art::icons::image(*icon));
             }
             row
         })
@@ -1021,4 +1027,5 @@ pub fn refresh_pick(ui: &mut Ui<Msg>, state: &mut PaletteState) {
     let rows = pick_rows(&state.specs, &state.shown);
     let pick = state.pick;
     ui[pick].set_rows(rows);
+    ui.update_pick_list(pick);
 }
