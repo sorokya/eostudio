@@ -1853,7 +1853,7 @@ impl App {
                             .apply_thumbnail(ui, self.project_tree, key.clone(), image);
                     }
                 }
-                self.goto_thumb_ready(ui, &key);
+                self.search_thumb_ready(ui, &key);
             }
         }
     }

@@ -846,15 +846,15 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         table: "items".to_owned(),
         key: unique_key.clone(),
     };
-    let entry_count = h.app().goto_state.entries.len();
+    let entry_count = h.app().search_state.entries.len();
     h.press_key(InputKey::Char(','), Modifiers::CTRL);
-    assert!(h.app().goto_state.open, "Ctrl+, opens Go to anything");
-    let pick = h.app().goto_state.pick;
+    assert!(h.app().search_state.open, "Ctrl+, opens Go to anything");
+    let pick = h.app().search_state.pick;
     assert!(h.ui()[pick].is_open());
     let mut filter_timings = Vec::new();
     for ch in unique_name.chars() {
         h.type_text(&ch.to_string());
-        filter_timings.push(h.app().goto_state.last_filter_us);
+        filter_timings.push(h.app().search_state.last_filter_us);
     }
     eprintln!(
         "go-to filter per keystroke over {entry_count} entries ({} build), query {:?}: {:?} us",
@@ -867,12 +867,19 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         filter_timings
     );
     assert_eq!(h.ui()[pick].filter(), unique_name);
-    let selected_index = h.ui()[pick].selected().expect("a selected match");
-    let selected_entry = h.app().goto_state.shown[selected_index];
-    assert_eq!(h.app().goto_state.entries[selected_entry].doc, goto_doc);
+    let selected_row = h.ui()[pick].selected().expect("a selected match");
+    let selected_entry = h
+        .app()
+        .search_state
+        .entry_at_row(selected_row)
+        .expect("the selected picker row is an entry");
+    assert_eq!(
+        h.app().search_state.entries[selected_entry].doc.as_ref(),
+        Some(&goto_doc)
+    );
     // Wait for the matched row's thumbnail so the snapshot shows the icon.
     let thumb_deadline = Instant::now() + Duration::from_secs(30);
-    while !h.app().goto_state.pending_thumbs.is_empty() {
+    while !h.app().search_state.pending_thumbs.is_empty() {
         assert!(
             Instant::now() < thumb_deadline,
             "timed out waiting for the Go to thumbnail"
@@ -884,7 +891,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         .expect("save Go to snapshot");
     h.press_key(InputKey::Enter, Modifiers::NONE);
     assert!(!h.ui()[pick].is_open(), "picking closes the picker");
-    assert!(!h.app().goto_state.open);
+    assert!(!h.app().search_state.open);
     let document = h
         .app()
         .documents
@@ -2857,20 +2864,25 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
         .unwrap_or_default();
     let shop_count = shops_before.len();
 
-    // Ctrl+P opens the shared-registry palette picker with all menu actions and
-    // the project-driven Add/Open/Build commands.
+    // Ctrl+P opens the unified picker in palette mode: commands first plus
+    // records, maps, files, schemas and settings.
     h.press_key(InputKey::Char('p'), Modifiers::CTRL);
     let _ = h.render();
-    assert!(h.app().palette_state.open, "Ctrl+P opens the palette");
-    let picker = h.app().palette_state.pick;
+    assert!(h.app().search_state.open, "Ctrl+P opens the picker");
+    let picker = h.app().search_state.pick;
     assert!(h.ui()[picker].is_open(), "the pick list popup is open");
     assert_eq!(h.ui()[picker].filter(), "");
+    assert_eq!(
+        h.app().search_state.mode,
+        crate::shell::search::SearchMode::Palette
+    );
     let labels: Vec<String> = h
         .app()
-        .palette_state
-        .specs
+        .search_state
+        .entries
         .iter()
-        .map(|spec| spec.palette_label())
+        .filter(|entry| matches!(entry.group, crate::shell::search::SearchGroup::Commands))
+        .map(|entry| entry.text.clone())
         .collect();
     for expected in [
         "Add Item",
@@ -2884,11 +2896,9 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
         "Add Quest",
         "Open Formulas",
         "Open Items Schema",
-        "Build Project\u{2026}",
         "Import\u{2026}",
         "Export Vanilla Server\u{2026}",
         "Export Deep (EoPub serv_*.epf)\u{2026}",
-        "Command Palette\u{2026}",
     ] {
         assert!(
             labels.iter().any(|label| label == expected),
@@ -2903,32 +2913,44 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
         !labels.iter().any(|label| label.starts_with('/')),
         "recent projects show a display caption, not a raw path: {labels:?}"
     );
-
-    let rows = crate::shell::commands::pick_rows(
-        &h.app().palette_state.specs,
-        &h.app().palette_state.shown,
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label == "Command Palette\u{2026}"),
+        "the palette does not offer itself: {labels:?}"
     );
-    let palette_row = rows
+    let save = h
+        .app()
+        .search_state
+        .entries
         .iter()
-        .find(|row| row.text == "Command Palette\u{2026}")
-        .expect("palette lists its own command");
+        .find(|entry| entry.text == "Save")
+        .expect("Save command is offered with a project open");
     assert_eq!(
-        palette_row.detail.as_deref(),
-        Some(bevel::Shortcut::command('p').to_string().as_str()),
-        "the palette row shows the command shortcut"
+        save.detail,
+        bevel::Shortcut::command('s').to_string(),
+        "the command entry shows its shortcut"
     );
 
     // Arrow keys move the selection and Esc closes the palette.
-    assert_eq!(h.ui()[picker].selected(), Some(0));
+    let first = h.ui()[picker].selected().expect("a selected command row");
+    assert!(
+        h.app()
+            .search_state
+            .entry_at_row(first)
+            .is_some_and(|index| h.app().search_state.entries[index].text == "New Project\u{2026}"),
+        "first command row is selected: {first}"
+    );
     h.press_key(InputKey::Down, Modifiers::NONE);
     let _ = h.render();
-    assert_eq!(h.ui()[picker].selected(), Some(1));
+    let second = h.ui()[picker].selected().expect("second command row");
+    assert_ne!(second, first);
     h.press_key(InputKey::Up, Modifiers::NONE);
     let _ = h.render();
-    assert_eq!(h.ui()[picker].selected(), Some(0));
+    assert_eq!(h.ui()[picker].selected(), Some(first));
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
-    assert!(!h.app().palette_state.open);
+    assert!(!h.app().search_state.open);
     assert!(!h.ui()[picker].is_open());
     assert!(h.app().documents.is_empty());
 
@@ -2937,18 +2959,24 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
     let _ = h.render();
     h.type_text("add shop");
     let _ = h.render();
-    assert_eq!(h.app().palette_state.filter, "add shop");
+    assert_eq!(h.app().search_state.filter, "add shop");
     assert_eq!(h.ui()[picker].filter(), "add shop");
-    let shown = h.app().palette_state.shown.clone();
-    assert!(!shown.is_empty());
-    let top = &h.app().palette_state.specs[shown[0]];
-    assert_eq!(top.palette_label(), "Add Shop");
-    assert_eq!(h.ui()[picker].len(), shown.len());
-    assert_eq!(h.ui()[picker].selected(), Some(0));
+    let shown = h.app().search_state.shown.clone();
+    assert_eq!(shown.len(), 1, "only Add Shop matches 'add shop'");
+    let top = &h.app().search_state.entries[shown[0]];
+    assert_eq!(top.text, "Add Shop");
+    let selected_row = h.ui()[picker].selected().expect("the match is selected");
+    assert_eq!(
+        h.app()
+            .search_state
+            .entry_at_row(selected_row)
+            .map(|i| &h.app().search_state.entries[i].text),
+        Some(&"Add Shop".to_owned())
+    );
     save_app_screenshot(&mut h, "fb5-shell-command-palette.png");
     h.press_key(InputKey::Enter, Modifiers::NONE);
     let _ = h.render();
-    assert!(!h.app().palette_state.open);
+    assert!(!h.app().search_state.open);
     assert!(!h.ui()[picker].is_open());
 
     let open = h.app().open.as_ref().expect("project still open");
@@ -2977,5 +3005,837 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
     assert_eq!(
         h.ui()[host].is_panel_preview(&expected_doc.panel_id()),
         Some(false)
+    );
+
+    // Reopening with an empty query puts the recently used command first.
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    let first = h.ui()[picker].selected().expect("a recent row is selected");
+    let recent_entry = h
+        .app()
+        .search_state
+        .entry_at_row(first)
+        .expect("the recent row is an entry");
+    assert_eq!(
+        h.app().search_state.entries[recent_entry].text,
+        "Add Shop",
+        "the recently used command is first"
+    );
+    assert!(matches!(
+        h.app().search_state.rows.first(),
+        Some(crate::shell::search::SearchRow::Heading(title)) if title == "Recent"
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// W4: unified search picker, refresh on edits, Problems navigation and states
+// ---------------------------------------------------------------------------
+
+fn w4_wait_project(h: &mut Harness<App>) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+}
+
+#[test]
+fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("w4-search-modes") else {
+        eprintln!(
+            "skipping w4_unified_search_covers_all_kinds_modes_and_restores_focus: test data is missing"
+        );
+        return;
+    };
+    let filter = h.app().tree.filter_edit();
+    h.ui().focus(filter);
+    let _ = h.render();
+    assert!(h.has_focus(filter));
+
+    // Ctrl+P opens palette mode: commands first plus every other searchable kind.
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.app().search_state.open, "Ctrl+P opens the unified picker");
+    assert_eq!(
+        h.app().search_state.mode,
+        crate::shell::search::SearchMode::Palette
+    );
+    let pick = h.app().search_state.pick;
+    assert_eq!(
+        h.accessible(pick).map(|accessible| accessible.name),
+        Some("Command palette".to_owned()),
+        "the picker popup has an accessible name"
+    );
+    {
+        let entries = &h.app().search_state.entries;
+        for table in [
+            "items",
+            "npcs",
+            "spells",
+            "classes",
+            "shops",
+            "inns",
+            "skill_masters",
+        ] {
+            assert!(
+                entries.iter().any(|entry| matches!(
+                    &entry.group,
+                    crate::shell::search::SearchGroup::Table(name) if name == table
+                )),
+                "search covers records of table {table}"
+            );
+        }
+        for expected in [
+            "maps",
+            "quests",
+            "graphics libraries",
+            "graphics entries",
+            "client strings",
+            "help pages",
+            "formulas",
+            "schemas",
+            "settings",
+            "commands",
+        ] {
+            let found = match expected {
+                "maps" => entries
+                    .iter()
+                    .any(|e| matches!(e.group, crate::shell::search::SearchGroup::Maps)),
+                "quests" => entries
+                    .iter()
+                    .any(|e| matches!(e.group, crate::shell::search::SearchGroup::Quests)),
+                "graphics libraries" => entries.iter().any(|e| {
+                    matches!(
+                        e.group,
+                        crate::shell::search::SearchGroup::GraphicsLibraries
+                    )
+                }),
+                "graphics entries" => entries
+                    .iter()
+                    .any(|e| matches!(e.group, crate::shell::search::SearchGroup::GraphicsEntries)),
+                "client strings" => entries
+                    .iter()
+                    .any(|e| matches!(e.group, crate::shell::search::SearchGroup::ClientStrings)),
+                "help pages" => entries
+                    .iter()
+                    .any(|e| matches!(e.group, crate::shell::search::SearchGroup::HelpPages)),
+                "formulas" => entries
+                    .iter()
+                    .any(|e| matches!(e.group, crate::shell::search::SearchGroup::Formulas)),
+                "schemas" => entries
+                    .iter()
+                    .any(|e| matches!(e.group, crate::shell::search::SearchGroup::Schemas)),
+                "settings" => entries
+                    .iter()
+                    .any(|e| matches!(e.group, crate::shell::search::SearchGroup::Settings)),
+                "commands" => entries
+                    .iter()
+                    .any(|e| matches!(e.group, crate::shell::search::SearchGroup::Commands)),
+                _ => false,
+            };
+            assert!(found, "search covers {expected}");
+        }
+        assert!(matches!(
+            h.app().search_state.rows.first(),
+            Some(crate::shell::search::SearchRow::Heading(title)) if title == "Commands"
+        ));
+    }
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(!h.app().search_state.open);
+    assert!(
+        h.has_focus(filter),
+        "Esc returns focus to the control that opened the picker"
+    );
+
+    // A leading > keeps only commands.
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    h.type_text(">add");
+    let _ = h.render();
+    assert!(!h.app().search_state.shown.is_empty());
+    assert!(
+        h.app().search_state.shown.iter().all(|&index| matches!(
+            h.app().search_state.entries[index].group,
+            crate::shell::search::SearchGroup::Commands
+        )),
+        "the > prefix restricts results to commands"
+    );
+    assert!(
+        h.app()
+            .search_state
+            .shown
+            .iter()
+            .any(|&index| { h.app().search_state.entries[index].text == "Add Shop" })
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Ctrl+, opens record/map-first navigate mode; both share the same picker.
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    let _ = h.render();
+    assert_eq!(
+        h.app().search_state.mode,
+        crate::shell::search::SearchMode::Navigate
+    );
+    assert_eq!(
+        h.accessible(pick).map(|accessible| accessible.name),
+        Some("Go to anything".to_owned())
+    );
+    let rows = h.app().search_state.rows.clone();
+    let heading = |title: &str| {
+        rows.iter().position(
+            |row| matches!(row, crate::shell::search::SearchRow::Heading(name) if name == title),
+        )
+    };
+    assert_eq!(
+        rows.first(),
+        Some(&crate::shell::search::SearchRow::Heading(
+            "Items".to_owned()
+        )),
+        "Ctrl+, starts with records"
+    );
+    assert!(
+        heading("Maps").unwrap() < heading("Commands").unwrap(),
+        "records and maps come before commands in Go to"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.has_focus(filter));
+
+    // Pick a uniquely named item, then its recent entry is first on an empty query.
+    let item = {
+        let entries = &h.app().search_state.project_entries;
+        let mut unique: Vec<_> = entries
+            .iter()
+            .filter(|entry| matches!(&entry.group, crate::shell::search::SearchGroup::Table(table) if table == "items"))
+            .collect();
+        unique.sort_by_key(|entry| entry.text.clone());
+        unique
+            .into_iter()
+            .find(|entry| {
+                entries
+                    .iter()
+                    .filter(|other| other.lower_name == entry.lower_name)
+                    .count()
+                    == 1
+            })
+            .map(|entry| (entry.text.clone(), entry.doc.clone().expect("record doc")))
+            .expect("a uniquely named item")
+    };
+    let (item_name, item_doc) = item;
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    let _ = h.render();
+    h.type_text(&item_name);
+    let _ = h.render();
+    let selected_row = h.ui()[pick].selected().expect("a selected result");
+    let selected_index = h
+        .app()
+        .search_state
+        .entry_at_row(selected_row)
+        .expect("selected entry row");
+    assert_eq!(
+        h.app().search_state.entries[selected_index].doc.as_ref(),
+        Some(&item_doc),
+        "typing a unique name selects that item"
+    );
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == item_doc),
+        "picking opens the record"
+    );
+    // With a record editor active, map-only edit commands are hidden rather than
+    // offered as stubs.
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    h.type_text("cut");
+    let _ = h.render();
+    assert!(
+        h.app().search_state.shown.iter().all(|&index| {
+            !(matches!(
+                h.app().search_state.entries[index].group,
+                crate::shell::search::SearchGroup::Commands
+            ) && h.app().search_state.entries[index].text == "Cut")
+        }),
+        "Cut is hidden when no map selection can use it"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    let _ = h.render();
+    let first_row = h.ui()[pick].selected().expect("a selected recent entry");
+    let first_entry = h
+        .app()
+        .search_state
+        .entry_at_row(first_row)
+        .expect("recent group's first row is an entry");
+    assert_eq!(
+        h.app().search_state.entries[first_entry].doc.as_ref(),
+        Some(&item_doc),
+        "recent items appear first when the query is empty"
+    );
+    assert!(matches!(
+        h.app().search_state.rows.first(),
+        Some(crate::shell::search::SearchRow::Heading(title)) if title == "Recent"
+    ));
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Reference picker popup also has an accessible name and Esc restores focus.
+    let ref_pick = h.app().ref_ui.picker.pick_list();
+    assert_eq!(
+        h.accessible(ref_pick).map(|accessible| accessible.name),
+        Some("Choose a record".to_owned())
+    );
+    assert!(!project.tables.is_empty());
+}
+
+#[test]
+fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("w4-search-refresh") else {
+        eprintln!(
+            "skipping w4_edits_refresh_search_tabs_grids_tree_and_problems: test data is missing"
+        );
+        return;
+    };
+    let Some(npc_key) = npc_with_drops(&project) else {
+        eprintln!("skipping w4_edits_refresh: no NPC with drops in test data");
+        return;
+    };
+    let npc_target = RecordRef::new("npcs", npc_key.clone());
+    let drops_path = FieldPath::new("drops[0].drops");
+    let drop_path = FieldPath::new("drops[0].drops[0].item_id");
+    let old_drop = edit::value_at(&project, &npc_target, &drop_path).expect("drop item reference");
+    let item_key = match old_drop {
+        Value::Ref(RefValue::Key(key)) => key,
+        other => panic!("drop item is a key reference: {other:?}"),
+    };
+    let old_item_name = crate::display::record_name(&project, "items", &item_key);
+    let new_item_name = format!("W4 Renamed Item {}", item_key.as_str());
+    let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let npc_grid = {
+        let app = h.app();
+        let grid = app
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(&drops_path))
+            .map(|grid| grid.grid)
+            .expect("NPC drops grid");
+        assert_eq!(h.ui()[grid].cell(0, 0), old_item_name);
+        grid
+    };
+
+    // Rename the item while the NPC document is open in the background.
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: item_doc.clone(),
+        path: FieldPath::new("name"),
+        value: new_item_name.clone(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[npc_grid].cell(0, 0),
+        new_item_name,
+        "other open docs refresh"
+    );
+    let item_panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == item_doc)
+        .map(|document| document.panel)
+        .expect("item document");
+    assert_eq!(
+        h.ui()[item_panel].title(),
+        new_item_name,
+        "open tab title follows the display name"
+    );
+
+    // The tree row follows the rename.
+    let tree = h.app().project_tree;
+    let tree_root = h.ui()[tree].find("table:items");
+    if let Some(node) = tree_root
+        && h.ui()[tree]
+            .find(&format!("record:items:{}", item_key.as_str()))
+            .is_none()
+    {
+        h.send(Msg::Tree(TreeMsg::Expand(node)));
+        let _ = h.render();
+    }
+    let item_node = h.ui()[tree]
+        .find(&format!("record:items:{}", item_key.as_str()))
+        .expect("item row in the tree");
+    assert_eq!(
+        h.ui()[tree].caption(item_node),
+        Some(new_item_name.as_str())
+    );
+
+    // Go to sees the new name and not the old one.
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    let _ = h.render();
+    h.type_text(&new_item_name);
+    let _ = h.render();
+    assert!(
+        h.app().search_state.shown.iter().any(|&index| {
+            let entry = &h.app().search_state.entries[index];
+            entry.doc.as_ref() == Some(&item_doc) && entry.text == new_item_name
+        }),
+        "Go to refresh shows the renamed item"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    let _ = h.render();
+    h.type_text(&old_item_name);
+    let _ = h.render();
+    assert!(
+        h.app().search_state.shown.iter().all(|&index| {
+            let entry = &h.app().search_state.entries[index];
+            !(entry.doc.as_ref() == Some(&item_doc) && entry.text == old_item_name)
+        }),
+        "Go to no longer lists the stale name"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Problems follow a renamed record that owns a finding.
+    let problem_record = {
+        let open = h.app().open.as_ref().expect("project open");
+        open.problems
+            .iter()
+            .find_map(|problem| match &problem.location {
+                Location::Record { table, key, .. } if table != "maps" => {
+                    let has_name = open.project.schema(table).is_some_and(|schema| {
+                        schema.fields.iter().any(|field| field.role(&Role::Name))
+                    });
+                    has_name.then(|| (table.clone(), key.clone()))
+                }
+                _ => None,
+            })
+    };
+    if let Some((table, key)) = problem_record {
+        let doc = DocKey::Record {
+            table: table.clone(),
+            key: key.clone(),
+        };
+        m47_v1_open_record(&mut h, &table, &key);
+        let old_label = crate::display::record_name(
+            &h.app().open.as_ref().expect("project open").project,
+            &table,
+            &key,
+        );
+        let new_label = format!("W4 Problem Rename {}", key.as_str());
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc,
+            path: FieldPath::new("name"),
+            value: new_label.clone(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+        h.run_timers_after(Duration::from_millis(300));
+        let _ = h.render();
+        assert!(
+            h.app()
+                .problem_state
+                .view
+                .iter()
+                .any(|row| row.location.starts_with(&new_label)
+                    || row.message.contains(&new_label)),
+            "Problems shows the renamed record {new_label:?}"
+        );
+        if old_label != new_label {
+            assert!(
+                h.app()
+                    .problem_state
+                    .view
+                    .iter()
+                    .all(|row| !row.location.starts_with(&old_label)),
+                "Problems drops the stale name {old_label:?}"
+            );
+        }
+    }
+
+    // Creating and deleting a record updates search, tree and open tabs.
+    let shop_key =
+        {
+            let open = h.app().open.as_ref().expect("project open");
+            let before: BTreeSet<String> = open
+                .project
+                .tables
+                .get("shops")
+                .into_iter()
+                .flat_map(|shops| shops.keys().map(|key| key.as_str().to_owned()))
+                .collect();
+            h.send(Msg::Menu(MenuMsg::AddRecord("shops".to_owned())));
+            let _ = h.render();
+            let open = h.app().open.as_ref().expect("project open");
+            let added = open
+                .project
+                .tables
+                .get("shops")
+                .into_iter()
+                .flat_map(|shops| shops.keys().cloned())
+                .find(|key| !before.contains(key.as_str()))
+                .expect("Add Shop created a shop");
+            let doc = DocKey::Record {
+                table: "shops".to_owned(),
+                key: added.clone(),
+            };
+            assert!(
+                h.app().documents.iter().any(|document| document.key == doc),
+                "the new record opens"
+            );
+            h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+            let _ = h.render();
+            let created_name = crate::display::record_name(
+                &h.app().open.as_ref().expect("project open").project,
+                "shops",
+                &added,
+            );
+            h.type_text(&created_name);
+            let _ = h.render();
+            assert!(
+                h.app().search_state.shown.iter().any(|&index| {
+                    h.app().search_state.entries[index].doc.as_ref() == Some(&doc)
+                }),
+                "search lists the created record"
+            );
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            let _ = h.render();
+            added
+        };
+    let delete_node = format!("record:shops:{}", shop_key.as_str());
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Delete,
+        node_key: delete_node,
+    }));
+    let _ = h.render();
+    let dialog_form = h
+        .app()
+        .delete_dialog
+        .as_ref()
+        .expect("delete confirmation opens")
+        .form;
+    h.ui().close(dialog_form);
+    h.send(Msg::Tree(TreeMsg::DeleteResult(bevel::ModalResult::Ok)));
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(300));
+    let deleted_doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key.clone(),
+    };
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .expect("project open")
+            .project
+            .tables
+            .get("shops")
+            .expect("shops table")
+            .contains_key(&shop_key),
+        "the record is deleted"
+    );
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == deleted_doc),
+        "the deleted record's tab closes"
+    );
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    let deleted_name = crate::display::record_name(&project, "shops", &shop_key);
+    h.type_text(&deleted_name);
+    let _ = h.render();
+    assert!(
+        h.app().search_state.shown.iter().all(|&index| {
+            h.app().search_state.entries[index].doc.as_ref() != Some(&deleted_doc)
+        }),
+        "search no longer lists the deleted record"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+}
+
+#[test]
+fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("w4-problems") else {
+        eprintln!(
+            "skipping w4_problems_empty_states_rule_filter_keyboard_and_places: test data is missing"
+        );
+        return;
+    };
+    let problems_panel = h.app().problems_panel;
+    h.ui().activate_panel(problems_panel);
+    let _ = h.render();
+    let list = h.app().problems_list;
+    let original_rows = h.ui()[list].len();
+    assert!(original_rows > 0, "the test project has problems");
+    let empty = h.app().problem_state.empty_label;
+    assert!(!h.ui()[empty].is_visible());
+    assert!(!h.app().problem_state.rule_categories.is_empty());
+
+    // Keyboard: arrows move selection, Enter opens the selected problem.
+    h.ui().focus(list);
+    let _ = h.render();
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    let _ = h.render();
+    let first = h.ui()[list]
+        .selection()
+        .expect("Down selects a problem row");
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    let _ = h.render();
+    let second = h.ui()[list].selection().expect("second row selected");
+    assert_ne!(first, second, "arrows move the Problems selection");
+    assert!(
+        h.app().documents.is_empty(),
+        "selection alone does not open a document"
+    );
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        !h.app().documents.is_empty(),
+        "Enter opens the selected problem's location"
+    );
+
+    // Rule/category filter.
+    h.send(Msg::Problems(ProblemsMsg::ClearFilters));
+    let _ = h.render();
+    let combo = h.app().problem_state.rule_combo;
+    let first_rule = h.app().problem_state.rule_categories[0].clone();
+    h.send(Msg::Problems(ProblemsMsg::SetRuleFilter(Some(1))));
+    let _ = h.render();
+    assert_eq!(h.ui()[combo].selection(), Some(1));
+    assert_eq!(h.ui()[combo].text(), first_rule);
+    assert!(!h.app().problem_state.view.is_empty());
+    assert!(
+        h.app()
+            .problem_state
+            .view
+            .iter()
+            .all(|row| row.category == first_rule),
+        "rule filter keeps only {first_rule:?}"
+    );
+    h.send(Msg::Problems(ProblemsMsg::ClearFilters));
+    let _ = h.render();
+    assert_eq!(h.ui()[combo].selection(), Some(0));
+    assert_eq!(h.ui()[list].len(), original_rows);
+
+    // All severities hidden: explicit empty state and clear action.
+    for severity in [Severity::Error, Severity::Warning, Severity::Info] {
+        h.send(Msg::Problems(ProblemsMsg::SetSeverity(severity, false)));
+    }
+    let _ = h.render();
+    assert_eq!(h.ui()[list].len(), 0);
+    let empty = h.app().problem_state.empty_label;
+    let clear = h.app().problem_state.clear_link;
+    assert!(h.ui()[empty].is_visible());
+    assert_eq!(h.ui()[empty].caption(), "All severities hidden");
+    assert!(h.ui()[clear].is_visible());
+    h.send(Msg::Problems(ProblemsMsg::ClearFilters));
+    let _ = h.render();
+    assert!(!h.ui()[empty].is_visible());
+    assert!(!h.ui()[clear].is_visible());
+    assert_eq!(h.ui()[list].len(), original_rows);
+
+    // Grouped rows expose their places without the mouse.
+    let grouped = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|row| row.count > 1)
+        .expect("a grouped problem row");
+    h.ui()[list].select(Some(grouped));
+    h.send(Msg::Problems(ProblemsMsg::SelectionChanged));
+    let places = h.app().problem_state.places_button;
+    h.ui().focus(places);
+    let _ = h.render();
+    assert!(
+        h.ui()[places].is_enabled(),
+        "Go to Place enables for a grouped row"
+    );
+    assert!(h.has_focus(places));
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.ui().has_popup(),
+        "Go to Place opens the keyboard place menu"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // A project with no findings shows "No problems found".
+    let empty_temp = TempDir::new("w4-problems-empty");
+    let config = empty_temp.path.join("config");
+    let project_dir = empty_temp.path.join("blank_project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let mut blank = Project::from_preset("0.3.x", "Blank W4").expect("blank project preset");
+    blank
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save blank project");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    w4_wait_project(&mut h);
+    if h.app().problem_state.all.is_empty() {
+        let panel = h.app().problems_panel;
+        h.ui().activate_panel(panel);
+        let _ = h.render();
+        let empty = h.app().problem_state.empty_label;
+        assert!(h.ui()[empty].is_visible());
+        assert_eq!(h.ui()[empty].caption(), "No problems found");
+    }
+}
+
+#[test]
+fn w4_search_and_problems_screenshots_both_sizes() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping w4_search_and_problems_screenshots_both_sizes: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping w4_search_and_problems_screenshots_both_sizes: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("w4-search-shots");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&project_dir).expect("create project dir");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    for (width, height) in [(1024, 768), (1920, 1080)] {
+        let config = temp.path.join(format!("config-{width}"));
+        fs::create_dir_all(&config).expect("create config dir");
+        let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        w4_wait_project(&mut h);
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+
+        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w4-search-palette-empty-{width}.png"));
+        h.type_text("wraith");
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w4-search-palette-mixed-{width}.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        let problems_panel = h.app().problems_panel;
+        h.ui().activate_panel(problems_panel);
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w4-search-problems-filled-{width}.png"));
+        for severity in [Severity::Error, Severity::Warning, Severity::Info] {
+            h.send(Msg::Problems(ProblemsMsg::SetSeverity(severity, false)));
+        }
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w4-search-problems-empty-{width}.png"));
+    }
+}
+
+#[test]
+fn w4_palette_hides_unavailable_commands_without_a_project() {
+    let temp = TempDir::new("w4-palette-no-project");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let _ = h.render();
+    let _ = h.render();
+    let previous_focus = h.ui().focused();
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(
+        h.app().search_state.open,
+        "the palette opens without a project"
+    );
+    let commands: Vec<String> = h
+        .app()
+        .search_state
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.group, crate::shell::search::SearchGroup::Commands))
+        .map(|entry| entry.text.clone())
+        .collect();
+    for available in [
+        "New Project\u{2026}",
+        "Open Project\u{2026}",
+        "Import\u{2026}",
+        "Options\u{2026}",
+        "EO Studio Help",
+    ] {
+        assert!(
+            commands.iter().any(|command| command == available),
+            "no-project palette offers {available:?}: {commands:?}"
+        );
+    }
+    for unavailable in [
+        "Save",
+        "Save All",
+        "Close Project",
+        "Undo",
+        "Redo",
+        "Cut",
+        "Copy",
+        "Paste",
+        "Delete",
+        "Find\u{2026}",
+        "Go to\u{2026}",
+        "Validate",
+        "Export Vanilla Server\u{2026}",
+        "Update Schemas from Preset\u{2026}",
+    ] {
+        assert!(
+            !commands.iter().any(|command| command == unavailable),
+            "unavailable command {unavailable:?} is hidden: {commands:?}"
+        );
+    }
+    h.type_text("save");
+    let _ = h.render();
+    assert!(
+        h.app().search_state.shown.is_empty(),
+        "searching for an unavailable command returns no row to run"
+    );
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.app().open.is_none(),
+        "Enter never runs a hidden command stub"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(h.ui().focused(), previous_focus, "Esc restores focus");
+
+    // Clicking away closes the popup and also restores the prior control.
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(h.app().search_state.open);
+    h.click(Point::new(900, 700));
+    let _ = h.render();
+    assert!(
+        !h.app().search_state.open,
+        "clicking away closes the palette"
+    );
+    assert_eq!(
+        h.ui().focused(),
+        previous_focus,
+        "clicking away restores focus to the prior control"
     );
 }

@@ -383,23 +383,27 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
     // Keyboard only from here on: Ctrl+, opens Go to anything; typing part of the NPC's
     // name filters it and Enter opens the NPC document.
     h.press_key(InputKey::Char(','), Modifiers::CTRL);
-    assert!(h.app().goto_state.open, "Ctrl+, opens Go to anything");
-    let goto_pick = h.app().goto_state.pick;
+    assert!(h.app().search_state.open, "Ctrl+, opens Go to anything");
+    let goto_pick = h.app().search_state.pick;
     assert!(h.ui()[goto_pick].is_open());
     h.type_text(&npc_filter);
     assert_eq!(h.ui()[goto_pick].filter(), npc_filter);
     let selected = h.ui()[goto_pick]
         .selected()
         .expect("the unique NPC name has a selected match");
-    let selected_entry = h.app().goto_state.shown[selected];
+    let selected_entry = h
+        .app()
+        .search_state
+        .entry_at_row(selected)
+        .expect("the selected row is an entry");
     assert_eq!(
-        h.app().goto_state.entries[selected_entry].doc,
-        npc_doc,
+        h.app().search_state.entries[selected_entry].doc.as_ref(),
+        Some(&npc_doc),
         "Go to filter {npc_filter:?} selects {npc_name}"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
     assert!(!h.ui()[goto_pick].is_open(), "picking closes the picker");
-    assert!(!h.app().goto_state.open);
+    assert!(!h.app().search_state.open);
     let (npc_panel_id, drops_grid, name_edit) = {
         let app = h.app();
         let document = app

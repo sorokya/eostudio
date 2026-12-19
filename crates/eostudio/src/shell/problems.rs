@@ -8,8 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bevel::{
-    Align, Bevel, Button, Canvas, Column, Handle, Image, ImageList, LinkLabel, ListItem, ListView,
-    Menu, MenuItem, Panel, Point, TimerId, Tooltip, Ui,
+    Align, Alignment, Bevel, Button, Canvas, Column, ComboBox, ComboStyle, Handle, Image,
+    ImageList, Label, LinkLabel, ListItem, ListView, Menu, MenuItem, Panel, Point, TimerId,
+    Tooltip, Ui,
 };
 use eostudio_core::edit::{FieldPath, RecordRef};
 use eostudio_core::keys::Key;
@@ -36,6 +37,10 @@ pub struct ProblemsWidgets {
     pub warning_button: Handle<Button<Msg>>,
     pub info_button: Handle<Button<Msg>>,
     pub collapse_button: Handle<Button<Msg>>,
+    pub rule_combo: Handle<ComboBox<Msg>>,
+    pub places_button: Handle<Button<Msg>>,
+    pub empty_label: Handle<Label>,
+    pub clear_link: Handle<LinkLabel<Msg>>,
 }
 
 /// One displayed problem row (grouped duplicates share one row) with its formatted
@@ -92,6 +97,10 @@ pub struct ProblemsState {
     pub warning_button: Handle<Button<Msg>>,
     pub info_button: Handle<Button<Msg>>,
     pub collapse_button: Handle<Button<Msg>>,
+    pub rule_combo: Handle<ComboBox<Msg>>,
+    pub places_button: Handle<Button<Msg>>,
+    pub empty_label: Handle<Label>,
+    pub clear_link: Handle<LinkLabel<Msg>>,
     pub toolbar_row: Handle<Panel>,
     pub collapsed_row: Handle<Panel>,
     /// Whether the Problems dock is collapsed to its title bar.
@@ -110,6 +119,9 @@ pub struct ProblemsState {
     pub show_error: bool,
     pub show_warning: bool,
     pub show_info: bool,
+    /// Selected rule/category filter (plain category name), or `None` for all.
+    pub rule_filter: Option<String>,
+    pub rule_categories: Vec<String>,
     pub sort_column: usize,
     pub sort_ascending: bool,
     pub timer: Option<TimerId>,
@@ -129,6 +141,10 @@ impl ProblemsState {
             warning_button: widgets.warning_button,
             info_button: widgets.info_button,
             collapse_button: widgets.collapse_button,
+            rule_combo: widgets.rule_combo,
+            places_button: widgets.places_button,
+            empty_label: widgets.empty_label,
+            clear_link: widgets.clear_link,
             toolbar_row: widgets.toolbar_row,
             collapsed_row: widgets.collapsed_row,
             collapsed: false,
@@ -140,6 +156,8 @@ impl ProblemsState {
             show_error: true,
             show_warning: true,
             show_info: true,
+            rule_filter: None,
+            rule_categories: Vec::new(),
             sort_column: 0,
             sort_ascending: true,
             timer: None,
@@ -269,6 +287,24 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
             .bounds(416, 1, 84, 21)
             .on_click(Msg::Problems(ProblemsMsg::ToggleCollapsed)),
     );
+    let rule_combo = ui.add(
+        row,
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .accessible_name("Filter by rule")
+            .items(["All rules"])
+            .selected(0)
+            .bounds(508, 1, 158, 21)
+            .on_change(|row| Msg::Problems(ProblemsMsg::SetRuleFilter(row))),
+    );
+    let places_button = ui.add(
+        row,
+        Button::new("Go to Place\u{2026}")
+            .enabled(false)
+            .hint("Choose one of a grouped problem's places")
+            .bounds(672, 1, 122, 21)
+            .on_click(Msg::Problems(ProblemsMsg::PlacesForSelected)),
+    );
     // A transparent resize probe under the report list reports body width changes so the
     // Location and Message columns can share the remaining width.
     ui.add(
@@ -294,9 +330,27 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
             .virtual_rows(0, |_| ListItem::new(""))
             .on_click(|row| Msg::Problems(ProblemsMsg::Preview(row)))
             .on_activate(|row| Msg::Problems(ProblemsMsg::Activate(row)))
+            .on_change(|_| Msg::Problems(ProblemsMsg::SelectionChanged))
             .on_column_click(|column| Msg::Problems(ProblemsMsg::SortBy(column)))
             .on_context_menu(|row, point| Msg::Problems(ProblemsMsg::ContextMenu { row, point })),
     );
+    let empty_label = ui.add(
+        body,
+        Label::new("No problems found")
+            .alignment(Alignment::Center)
+            .auto_size(false)
+            .show_accel_char(false)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(12, 52, 300, 18),
+    );
+    ui[empty_label].set_visible(false);
+    let clear_link = ui.add(
+        body,
+        LinkLabel::new("Show all problems")
+            .bounds(12, 74, 140, 15)
+            .on_click(Msg::Problems(ProblemsMsg::ClearFilters)),
+    );
+    ui[clear_link].set_visible(false);
     ProblemsWidgets {
         list,
         toolbar_row: row,
@@ -305,6 +359,10 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
         warning_button,
         info_button,
         collapse_button,
+        rule_combo,
+        places_button,
+        empty_label,
+        clear_link,
     }
 }
 
@@ -429,7 +487,7 @@ fn sort_rows(rows: &mut [ProblemRow], column: usize, ascending: bool) {
     rows.sort_by(|left, right| {
         let primary = match column {
             0 => severity_rank(left.problem.severity).cmp(&severity_rank(right.problem.severity)),
-            1 => left.problem.code.cmp(right.problem.code),
+            1 => left.category.cmp(&right.category),
             2 => left.location.cmp(&right.location),
             _ => left.problem.message.cmp(&right.problem.message),
         };
@@ -439,7 +497,7 @@ fn sort_rows(rows: &mut [ProblemRow], column: usize, ascending: bool) {
             .then_with(|| {
                 severity_rank(left.problem.severity).cmp(&severity_rank(right.problem.severity))
             })
-            .then_with(|| left.problem.code.cmp(right.problem.code))
+            .then_with(|| left.category.cmp(&right.category))
             .then_with(|| left.problem.message.cmp(&right.problem.message));
         let order = primary.then(tie);
         if ascending { order } else { order.reverse() }
@@ -550,6 +608,29 @@ impl App {
                 self.problem_state.set_severity_enabled(severity, enabled);
                 self.refresh_problems_view(ui);
             }
+            ProblemsMsg::SetRuleFilter(index) => {
+                self.problem_state.rule_filter = match index {
+                    None | Some(0) => None,
+                    Some(index) => self.problem_state.rule_categories.get(index - 1).cloned(),
+                };
+                self.refresh_problems_view(ui);
+            }
+            ProblemsMsg::ClearFilters => {
+                self.problem_state.show_error = true;
+                self.problem_state.show_warning = true;
+                self.problem_state.show_info = true;
+                self.problem_state.rule_filter = None;
+                self.refresh_problems_view(ui);
+            }
+            ProblemsMsg::SelectionChanged => {
+                self.refresh_problem_buttons(ui);
+            }
+            ProblemsMsg::PlacesForSelected => {
+                if let Some(row) = ui[self.problem_state.list].selection() {
+                    self.problems_places_menu(ui, row);
+                }
+            }
+            ProblemsMsg::PlacesMenu { row } => self.problems_places_menu(ui, row),
             ProblemsMsg::SortBy(column) => {
                 if column == self.problem_state.sort_column {
                     self.problem_state.sort_ascending = !self.problem_state.sort_ascending;
@@ -593,6 +674,7 @@ impl App {
                         ui[list].set_column_width(index, width);
                     }
                 }
+                self.update_problem_empty_state(ui);
             }
             ProblemsMsg::ToggleCollapsed => self.toggle_problems_collapsed(ui),
         }
@@ -691,13 +773,55 @@ impl App {
         }
     }
 
-    fn refresh_problems_view(&mut self, ui: &mut Ui<Msg>) {
+    fn refresh_rule_combo(&mut self, ui: &mut Ui<Msg>) {
+        let mut categories: Vec<String> = self
+            .problem_state
+            .all
+            .iter()
+            .map(|problem| crate::display::problem_category(problem.code))
+            .collect();
+        categories.sort();
+        categories.dedup();
+        if let Some(filter) = self.problem_state.rule_filter.clone()
+            && !categories.contains(&filter)
+        {
+            self.problem_state.rule_filter = None;
+        }
+        let combo = self.problem_state.rule_combo;
+        if categories != self.problem_state.rule_categories {
+            let mut items = vec!["All rules".to_owned()];
+            items.extend(categories.iter().cloned());
+            ui[combo].set_items(items);
+            self.problem_state.rule_categories = categories;
+        }
+        let selected = self
+            .problem_state
+            .rule_filter
+            .as_ref()
+            .and_then(|filter| {
+                self.problem_state
+                    .rule_categories
+                    .iter()
+                    .position(|category| category == filter)
+            })
+            .map_or(0, |index| index + 1);
+        ui[combo].select(Some(selected));
+    }
+
+    pub(crate) fn refresh_problems_view(&mut self, ui: &mut Ui<Msg>) {
+        self.refresh_rule_combo(ui);
         let project = self.open.as_ref().map(|open| open.project.as_ref());
         let filtered: Vec<Problem> = self
             .problem_state
             .all
             .iter()
             .filter(|problem| self.problem_state.severity_enabled(problem.severity))
+            .filter(|problem| {
+                self.problem_state
+                    .rule_filter
+                    .as_ref()
+                    .is_none_or(|filter| crate::display::problem_category(problem.code) == *filter)
+            })
             .cloned()
             .collect();
         let mut rows = build_problem_rows(project, &filtered);
@@ -755,6 +879,48 @@ impl App {
         } else {
             "Collapse"
         });
+        let list = self.problem_state.list;
+        let places = self.problem_state.places_button;
+        let grouped_selected = ui[list]
+            .selection()
+            .and_then(|row| self.problem_state.view.get(row))
+            .is_some_and(|row| row.count > 1);
+        ui[places].set_enabled(grouped_selected && !self.problem_state.collapsed);
+        self.update_problem_empty_state(ui);
+    }
+
+    fn update_problem_empty_state(&mut self, ui: &mut Ui<Msg>) {
+        let list = self.problem_state.list;
+        let label = self.problem_state.empty_label;
+        let link = self.problem_state.clear_link;
+        let width = if self.problem_state.panel_width > 0 {
+            self.problem_state.panel_width
+        } else {
+            ui.widget_rect(list).map_or(600, |rect| rect.width)
+        };
+        let empty = self.problem_state.view.is_empty() && !self.problem_state.collapsed;
+        let all_empty = self.problem_state.all.is_empty();
+        let all_hidden = !self.problem_state.show_error
+            && !self.problem_state.show_warning
+            && !self.problem_state.show_info;
+        let caption = if all_empty {
+            "No problems found"
+        } else if all_hidden {
+            "All severities hidden"
+        } else if self.problem_state.rule_filter.is_some() {
+            "No problems match the filter"
+        } else {
+            "No problems found"
+        };
+        ui[label].set_caption(caption);
+        ui[label].set_bounds(12, 52, (width - 24).max(120), 18);
+        ui[label].set_visible(empty);
+        let show_clear = empty && !all_empty;
+        if show_clear {
+            let x = ((width - 130) / 2).max(12);
+            ui[link].set_bounds(x, 74, 130, 15);
+        }
+        ui[link].set_visible(show_clear);
     }
 
     fn toggle_problems_collapsed(&mut self, ui: &mut Ui<Msg>) {
@@ -795,7 +961,7 @@ impl App {
         self.refresh_problem_buttons(ui);
     }
 
-    fn sync_problem_status(&mut self, ui: &mut Ui<Msg>) {
+    pub(crate) fn sync_problem_status(&mut self, ui: &mut Ui<Msg>) {
         status::set_problems(ui, self.status, &self.problem_state.all);
     }
 
@@ -837,6 +1003,34 @@ impl App {
                 action: ProblemAction::CopyMessage,
             },
         )));
+        ui.popup_menu(self.form, menu, client);
+    }
+
+    fn problems_places_menu(&mut self, ui: &mut Ui<Msg>, row: usize) {
+        let Some(entry) = self.problem_state.view.get(row).cloned() else {
+            return;
+        };
+        if entry.count <= 1 {
+            self.activate_problem(ui, &entry.problem);
+            return;
+        }
+        let button = self.problem_state.places_button;
+        let Some(rect) = ui.widget_rect(button) else {
+            return;
+        };
+        let Some(origin) = ui.form_client_origin(self.form) else {
+            return;
+        };
+        let client = Point::new(rect.x - origin.x, rect.bottom() - origin.y);
+        let mut menu = Menu::new();
+        for (index, place) in entry.places.iter().enumerate() {
+            menu = menu.item(MenuItem::new(format!("{}. {place}", index + 1)).on_click(
+                Msg::Problems(ProblemsMsg::ContextAction {
+                    row,
+                    action: ProblemAction::GoToPlace(index),
+                }),
+            ));
+        }
         ui.popup_menu(self.form, menu, client);
     }
 

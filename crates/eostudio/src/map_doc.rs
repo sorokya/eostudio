@@ -3153,6 +3153,7 @@ pub fn refresh_hover(
 /// main form; double-clicking a tile with several spawns/items fills it.
 pub fn activation_picker() -> PickList<Msg> {
     PickList::new()
+        .accessible_name("Choose what to open")
         .placeholder("Filter\u{2026}")
         .visible_rows(8)
         .width(320)

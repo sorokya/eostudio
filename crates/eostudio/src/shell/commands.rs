@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use bevel::{PickList, PickRow, Shortcut, Ui};
+use bevel::Shortcut;
 use eostudio_core::project::Project;
 
 use crate::art::icon;
@@ -780,17 +780,91 @@ fn plain_command(label: String, action: MenuMsg) -> CommandSpec {
     spec(&esc(&label), None, None, None, CommandAction::Menu(action))
 }
 
+/// Live context used to decide which commands the palette offers. It mirrors
+/// the state the menus are enabled from so the two cannot disagree.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CommandAvailability {
+    pub has_project: bool,
+    pub document_count: usize,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub active_map: bool,
+    pub has_map_selection: bool,
+    pub has_clipboard: bool,
+    pub git_repo: bool,
+    pub has_build_targets: bool,
+}
+
+/// Whether a fixed command can run in the current context.
+pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> bool {
+    let a = availability;
+    match id {
+        CommandId::NewProject
+        | CommandId::OpenProject
+        | CommandId::Exit
+        | CommandId::ViewProject
+        | CommandId::ViewProblems
+        | CommandId::ViewOutput
+        | CommandId::ResetLayout
+        | CommandId::ImportProject
+        | CommandId::Options
+        | CommandId::Help
+        | CommandId::About
+        | CommandId::CommandPalette => true,
+        CommandId::Save
+        | CommandId::SaveAll
+        | CommandId::CloseProject
+        | CommandId::Find
+        | CommandId::FindNext
+        | CommandId::FindPrevious
+        | CommandId::GoTo
+        | CommandId::Validate
+        | CommandId::ExportVanillaServer
+        | CommandId::ExportVanillaClient
+        | CommandId::ExportEoserv
+        | CommandId::ExportDeep
+        | CommandId::UpdateSchemas
+        | CommandId::ManageTargets => a.has_project,
+        CommandId::CloseDocument | CommandId::CloseAllDocuments => a.document_count > 0,
+        CommandId::NextDocument | CommandId::PreviousDocument => a.document_count > 1,
+        CommandId::Undo => a.can_undo,
+        CommandId::Redo => a.can_redo,
+        CommandId::Cut | CommandId::Copy | CommandId::Delete | CommandId::SelectNone => {
+            a.active_map && a.has_map_selection
+        }
+        CommandId::Paste => a.active_map && a.has_clipboard,
+        CommandId::ZoomIn
+        | CommandId::ZoomOut
+        | CommandId::ZoomActual
+        | CommandId::IsoGrid
+        | CommandId::SpecsLayer => a.active_map,
+        CommandId::BuildProject | CommandId::BuildAll => a.has_project && a.has_build_targets,
+        CommandId::GitCommit
+        | CommandId::GitPull
+        | CommandId::GitPush
+        | CommandId::GitFetch
+        | CommandId::GitSwitchBranch
+        | CommandId::GitNewBranch
+        | CommandId::GitHistory => a.has_project && a.git_repo,
+        CommandId::GitInitialize => a.has_project && !a.git_repo,
+    }
+}
+
 /// All palette commands for `project` (fixed registry commands plus the
-/// project-driven record, document, target and tab commands).
+/// project-driven record, document, target and tab commands). Fixed commands
+/// carry their live `enabled` state; the palette hides disabled ones.
 pub fn palette_specs(
     project: Option<&Project>,
     open_docs: &[(DocKey, String)],
     recent: &[String],
+    availability: &CommandAvailability,
 ) -> Vec<CommandSpec> {
     let mut specs: Vec<CommandSpec> = CommandId::ALL
         .iter()
+        .filter(|id| !matches!(id, CommandId::CommandPalette))
         .map(|id| {
             let mut s = spec_for(*id);
+            s.enabled = command_enabled(*id, availability);
             if matches!(id, CommandId::NewProject) && project.is_some() {
                 // Ctrl+N creates a record in the tree once a project is open.
                 s.shortcut = None;
@@ -827,10 +901,12 @@ pub fn palette_specs(
     }
     // Add <record type> for every creatable table, plus maps, quests and help pages.
     for table in project.tables.keys() {
-        specs.push(plain_command(
+        let mut spec = plain_command(
             format!("Add {}", crate::display::table_singular_title(table)),
             MenuMsg::AddRecord(table.clone()),
-        ));
+        );
+        spec.enabled = eostudio_core::edit::create_record_command(project, table).is_ok();
+        specs.push(spec);
     }
     for table in ["maps", "quests", "help"] {
         specs.push(plain_command(
@@ -867,124 +943,4 @@ pub fn palette_specs(
         }
     }
     specs
-}
-
-/// Fuzzy command filtering: exact/prefix/substring first, then in-order
-/// subsequence matches with a gap penalty. Returns indices into `specs`.
-pub fn filter_specs(specs: &[CommandSpec], query: &str) -> Vec<usize> {
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
-        return (0..specs.len()).collect();
-    }
-    let needle_view: Vec<char> = needle.chars().collect();
-    let mut scored: Vec<(i32, usize)> = specs
-        .iter()
-        .enumerate()
-        .filter_map(|(index, spec)| {
-            fuzzy_rank(&spec.palette_label().to_lowercase(), &needle, &needle_view)
-                .map(|rank| (rank, index))
-        })
-        .collect();
-    scored.sort_by_key(|&(rank, index)| (rank, index));
-    scored.into_iter().map(|(_, index)| index).collect()
-}
-
-fn fuzzy_rank(haystack: &str, needle: &str, needle_chars: &[char]) -> Option<i32> {
-    if haystack == needle {
-        return Some(0);
-    }
-    if haystack.starts_with(needle) {
-        return Some(10 + (haystack.len().saturating_sub(needle.len())) as i32);
-    }
-    if let Some(position) = haystack.find(needle) {
-        return Some(100 + position as i32 * 2);
-    }
-    // In-order subsequence match: penalise the initial skip and gaps.
-    let mut hay = haystack.chars().enumerate();
-    let mut last = 0usize;
-    let mut gaps = 0i32;
-    let mut started = false;
-    for &wanted in needle_chars {
-        let mut found = None;
-        for (index, ch) in hay.by_ref() {
-            if ch == wanted {
-                found = Some(index);
-                break;
-            }
-        }
-        let index = found?;
-        if started {
-            gaps = gaps.saturating_add(index.saturating_sub(last + 1) as i32);
-        } else {
-            gaps = gaps.saturating_add(index as i32);
-            started = true;
-        }
-        last = index;
-    }
-    Some(1000 + gaps * 3 + last as i32)
-}
-
-/// The palette picker: a bevel `PickList` with an edit box, fuzzy rows and
-/// right-aligned shortcut details.
-pub fn build_pick_list() -> PickList<Msg> {
-    PickList::new()
-        .placeholder("Type a command")
-        .empty_text("No matching commands")
-        .width(560)
-        .visible_rows(12)
-        .image_size(16)
-        .on_filter(|text| Msg::Palette(crate::msg::PaletteMsg::Filter(text)))
-        .on_pick(|index| Msg::Palette(crate::msg::PaletteMsg::Pick(index)))
-        .on_cancel(Msg::Palette(crate::msg::PaletteMsg::Cancel))
-}
-
-/// Picker rows for the shown specs.
-pub fn pick_rows(specs: &[CommandSpec], shown: &[usize]) -> Vec<PickRow> {
-    shown
-        .iter()
-        .filter_map(|&index| specs.get(index))
-        .map(|spec| {
-            let mut row = PickRow::new(spec.palette_label());
-            if let Some(shortcut) = spec.shortcut {
-                row = row.detail(shortcut.to_string());
-            }
-            if let Some(index) = spec.icon
-                && let Some(icon) = crate::art::icons::Icon::ALL.get(index)
-            {
-                row = row.image(crate::art::icons::image(*icon));
-            }
-            row
-        })
-        .collect()
-}
-
-/// App-side palette state.
-pub struct PaletteState {
-    pub pick: bevel::Handle<PickList<Msg>>,
-    pub specs: Vec<CommandSpec>,
-    pub shown: Vec<usize>,
-    pub filter: String,
-    pub open: bool,
-    pub last_filter_us: u128,
-}
-
-impl PaletteState {
-    pub fn new(pick: bevel::Handle<PickList<Msg>>) -> Self {
-        Self {
-            pick,
-            specs: Vec::new(),
-            shown: Vec::new(),
-            filter: String::new(),
-            open: false,
-            last_filter_us: 0,
-        }
-    }
-}
-
-/// Sets the picker rows and selection from the current state.
-pub fn refresh_pick(ui: &mut Ui<Msg>, state: &mut PaletteState) {
-    let rows = pick_rows(&state.specs, &state.shown);
-    let pick = state.pick;
-    ui[pick].set_rows(rows);
-    ui.update_pick_list(pick);
 }

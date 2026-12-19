@@ -1840,12 +1840,13 @@ pub fn find_caption(project: &Project, found: &SearchMatch) -> String {
     match &found.location {
         SearchLocation::Record { table, key, path } => {
             let name = record_name(project, table, key);
+            let table_name = table_title(table);
             match path {
                 Some(path) if !path.as_str().is_empty() => format!(
-                    "{name} \u{00b7} {}",
+                    "{name} \u{00b7} {table_name} \u{00b7} {}",
                     field_path_label(project.schema(table), path.as_str())
                 ),
-                _ => "Record key".to_owned(),
+                _ => format!("{name} \u{00b7} {table_name} \u{00b7} Key"),
             }
         }
         SearchLocation::Attached {
@@ -1856,12 +1857,13 @@ pub fn find_caption(project: &Project, found: &SearchMatch) -> String {
             ..
         } => {
             let owner = record_name(project, owner_table, owner_key);
+            let table_name = table_title(table);
             match path {
                 Some(path) if !path.as_str().is_empty() => format!(
-                    "{owner} \u{00b7} {}",
+                    "{owner} \u{00b7} {table_name} \u{00b7} {}",
                     field_path_label(project.schema(table), path.as_str())
                 ),
-                _ => format!("{owner} \u{00b7} {}", table_title(table)),
+                _ => format!("{owner} \u{00b7} {table_name}"),
             }
         }
         SearchLocation::Map { .. } => {

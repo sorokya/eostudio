@@ -820,35 +820,32 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
     };
     h.press_key(InputKey::Char('p'), Modifiers::CTRL);
     let _ = h.render();
-    let pick = h.app().palette_state.pick;
+    let pick = h.app().search_state.pick;
     assert!(h.ui()[pick].is_open());
     let full_rect = h.ui().popup_rect(0).expect("palette popup rect");
-    let rows = {
-        let state = &h.app().palette_state;
-        crate::shell::commands::pick_rows(&state.specs, &state.shown)
-    };
-    let save = rows
+    let state = &h.app().search_state;
+    let save = state
+        .entries
         .iter()
-        .find(|row| row.text == "Save")
-        .expect("Save command row");
-    assert!(save.image.is_some(), "the Save command shows its icon");
+        .find(|entry| entry.text == "Save")
+        .expect("Save command entry");
+    assert!(save.fallback.is_some(), "the Save command shows its icon");
     assert!(
-        save.detail
-            .as_deref()
-            .is_some_and(|detail| detail.contains('S')),
+        save.detail.contains('S'),
         "the Save command shows its shortcut: {:?}",
         save.detail
     );
-    let add_shop = rows
+    let add_shop = state
+        .entries
         .iter()
-        .find(|row| row.text == "Add Shop")
-        .expect("Add Shop command row");
-    assert!(add_shop.image.is_none(), "dynamic commands have no icon");
+        .find(|entry| entry.text == "Add Shop")
+        .expect("Add Shop command entry");
+    assert!(add_shop.fallback.is_none(), "dynamic commands have no icon");
 
-    // One matching command fits the popup to a single row.
+    // One matching command fits the popup (heading + one row).
     h.type_text("add shop");
     let _ = h.render();
-    assert_eq!(h.app().palette_state.filter, "add shop");
+    assert_eq!(h.app().search_state.filter, "add shop");
     let one_rect = h.ui().popup_rect(0).expect("fitted popup rect");
     assert!(
         one_rect.height < full_rect.height,
@@ -856,7 +853,7 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
         one_rect.height,
         full_rect.height
     );
-    let shown = h.app().palette_state.shown.len();
+    let shown = h.app().search_state.shown.len();
     assert_eq!(shown, 1, "only Add Shop matches 'add shop'");
 
     // No matches shows the empty row and stays compact.
@@ -866,7 +863,7 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
     let _ = h.render();
     h.type_text("zzzzzz");
     let _ = h.render();
-    assert!(h.app().palette_state.shown.is_empty());
+    assert!(h.app().search_state.shown.is_empty());
     assert_eq!(h.ui()[pick].len(), 0);
     let empty_rect = h.ui().popup_rect(0).expect("empty popup rect");
     assert!(
@@ -875,7 +872,7 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
         empty_rect.height,
         one_rect.height
     );
-    assert_eq!(h.ui()[pick].empty_text_text(), "No matching commands");
+    assert_eq!(h.ui()[pick].empty_text_text(), "No matches");
 }
 
 #[test]

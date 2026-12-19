@@ -32,8 +32,7 @@ pub enum Msg {
     Editor(EditorMsg),
     Tree(TreeMsg),
     Problems(ProblemsMsg),
-    Goto(GotoMsg),
-    Palette(PaletteMsg),
+    Search(SearchMsg),
     Find(FindMsg),
     #[allow(dead_code)] // exercised by Harness tests and available for scripted edits
     Command(CommandMsg),
@@ -1391,12 +1390,22 @@ pub enum ProblemsMsg {
     },
     /// Show or hide one severity in the list.
     SetSeverity(Severity, bool),
+    /// Filter by one rule/category row (`None` or 0 is all rules).
+    SetRuleFilter(Option<usize>),
+    /// Clear severity and rule filters to show every problem.
+    ClearFilters,
     /// Sort by a column index (clicking the same column toggles direction).
     SortBy(usize),
+    /// The selected Problems row changed (keyboard or click).
+    SelectionChanged,
     /// Open the record/document for a problem row (double-click or Enter), persistent.
     Activate(usize),
     /// Single-click preview of a problem row's record/document.
     Preview(usize),
+    /// Open the place chooser for the selected grouped problem row.
+    PlacesForSelected,
+    /// Choose one place of a grouped row directly.
+    PlacesMenu { row: usize },
     /// A problem row was right-clicked at a list-relative point.
     ContextMenu { row: usize, point: Point },
     /// A problem row's context menu item was clicked.
@@ -1415,25 +1424,14 @@ pub enum ProblemAction {
     CopyMessage,
 }
 
-/// Events from the "Go to anything" picker.
+/// Events from the unified search picker (Ctrl+P and Ctrl+,).
 #[derive(Debug, Clone)]
-pub enum GotoMsg {
-    /// The user typed in the picker's filter edit.
+pub enum SearchMsg {
+    /// The filter edit changed (a leading `>` restricts to commands).
     Filter(String),
     /// The user picked the row at this index in the currently shown rows.
     Pick(usize),
     /// The picker was dismissed with Esc, an outside click or focus loss.
-    Cancel,
-}
-
-/// Events from the command palette quick-pick.
-#[derive(Debug, Clone)]
-pub enum PaletteMsg {
-    /// The filter edit changed.
-    Filter(String),
-    /// The user accepted the row at this index in the shown list.
-    Pick(usize),
-    /// The palette was dismissed with Esc, an outside click or focus loss.
     Cancel,
 }
 

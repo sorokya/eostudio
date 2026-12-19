@@ -425,10 +425,9 @@ impl FindState {
             let total = self.results.len();
             let groups = self.group_count;
             format!(
-                "{total} result{} in {groups} group{}, {} ms",
+                "{total} result{} in {groups} group{}",
                 if total == 1 { "" } else { "s" },
                 if groups == 1 { "" } else { "s" },
-                self.last_ms
             )
         };
         ui[label].set_caption(text);
@@ -467,7 +466,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
     );
     let tables = ui.add(
         row,
-        CheckBox::new("&Tables")
+        CheckBox::new("&Records")
             .bounds(6, 34, 62, 17)
             .checked(true)
             .on_change(|on| Msg::Find(FindMsg::SetTables(on))),
@@ -677,6 +676,13 @@ impl App {
             job.cancel();
         }
         self.find.reset(ui, None);
+    }
+
+    /// Re-runs Find when a project mutation changes names or records.
+    pub(crate) fn find_project_revision_changed(&mut self, ui: &mut Ui<Msg>) {
+        if self.open.is_some() && !self.find.query.is_empty() {
+            self.restart_find(ui);
+        }
     }
 
     fn stop_find_timer(&mut self, ui: &mut Ui<Msg>) {
@@ -894,6 +900,17 @@ impl App {
                 started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
             });
             self.stop_find_timer(ui);
+            let total = self.find.results.len();
+            let groups: std::collections::HashSet<_> =
+                self.find.results.iter().map(SearchMatch::group).collect();
+            let summary = format!(
+                "Find: {total} result{} in {} group{} ({} ms)",
+                if total == 1 { "" } else { "s" },
+                groups.len(),
+                if groups.len() == 1 { "" } else { "s" },
+                self.find.last_ms
+            );
+            self.log_output(ui, summary);
         } else {
             self.find.job = job;
         }

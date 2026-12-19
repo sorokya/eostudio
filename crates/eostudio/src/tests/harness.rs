@@ -2186,7 +2186,7 @@ pub(super) fn w2_settle_thumbs(h: &mut Harness<App>) {
             .as_ref()
             .map_or(0, |service| service.pending_len())
             + h.app().tree.pending_count()
-            + h.app().goto_state.pending_thumbs.len()
+            + h.app().search_state.pending_thumbs.len()
             + h.app().find.pending_count();
         if pending == 0 {
             if !h.wait_for_message(Duration::from_millis(100)) {
