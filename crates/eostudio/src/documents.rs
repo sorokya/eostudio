@@ -182,7 +182,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
             crate::git_diff_doc::path_display_name(project, path)
         ),
         DocKey::GitHistory { path: None } => "History".to_owned(),
-        DocKey::LossReport => "Loss report".to_owned(),
+        DocKey::LossReport => "Report".to_owned(),
     }
 }
 
@@ -315,6 +315,6 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
             Some(path) => format!("{path}\n\nHistory."),
             None => "Repository history.".to_owned(),
         },
-        DocKey::LossReport => "Loss report".to_owned(),
+        DocKey::LossReport => "Report".to_owned(),
     }
 }

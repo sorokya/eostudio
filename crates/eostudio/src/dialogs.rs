@@ -337,16 +337,19 @@ pub struct NewHelpDialog {
     pub validation: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
     pub text: String,
+    pub touched: bool,
 }
 
 /// The open New Map width/height dialog.
 #[allow(dead_code)] // handles are kept for tests and future focus tweaks
 pub struct NewMapDialog {
     pub form: FormId,
+    pub name_edit: Handle<Edit<Msg>>,
     pub width_edit: Handle<Edit<Msg>>,
     pub height_edit: Handle<Edit<Msg>>,
     pub validation: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
+    pub name: String,
     pub width: String,
     pub height: String,
 }
@@ -359,8 +362,8 @@ pub struct NewQuestDialog {
     pub dialect: QuestDialect,
 }
 
-pub const DEFAULT_MAP_WIDTH: i32 = 49;
-pub const DEFAULT_MAP_HEIGHT: i32 = 49;
+pub const DEFAULT_MAP_WIDTH: i32 = 50;
+pub const DEFAULT_MAP_HEIGHT: i32 = 50;
 
 fn target_display_name(project: &Project, target: &DeleteTarget) -> String {
     match target {
@@ -431,8 +434,10 @@ fn site_icon(project: &Project, source: &Source, thumbs: Option<&ThumbService>) 
         .unwrap_or_else(|| table_icon(table))
 }
 
-/// Shows the D17 delete confirmation dialog: every reference with an icon and
-/// a name link, and Delete / Cancel buttons.
+/// Shows the D17 delete confirmation dialog: a warning icon, references
+/// grouped by kind with counts and distinct names, plain (non-blue) clickable
+/// rows that open the referencing item after the dialog closes, and Cancel as
+/// the default button.
 pub fn show_delete_dialog(
     ui: &mut Ui<Msg>,
     owner: FormId,
@@ -457,14 +462,81 @@ pub fn show_delete_dialog(
     } else {
         sites.len()
     };
+
+    // Build grouped rows: kind -> list of (caption, image, click message).
+    let mut groups: std::collections::BTreeMap<String, Vec<(String, Image, Msg)>> =
+        std::collections::BTreeMap::new();
+    if help_file.is_some() {
+        let image = table_icon("");
+        for link in &help_links {
+            let page = crate::help_doc::help_stem(&link.file).unwrap_or(&link.file);
+            let caption = format!(
+                "{} \u{2014} line {}: {}",
+                crate::display::help_page_title(page),
+                link.line,
+                link.text
+            );
+            groups.entry("Help Pages".to_owned()).or_default().push((
+                caption,
+                image.clone(),
+                Msg::Tree(TreeMsg::DeleteOpenHelp {
+                    file: link.file.clone(),
+                    line: link.line,
+                }),
+            ));
+        }
+    } else {
+        for site in &sites {
+            let kind = delete_site_kind(site);
+            let caption = delete_site_caption(project, site);
+            let image = site_icon(project, &site.source, thumbs);
+            let state = match &site.source {
+                Source::Quest { .. } if !site.path.as_str().is_empty() => {
+                    Some(eostudio_core::quest::quest_site_state(site.path.as_str()).to_owned())
+                }
+                _ => None,
+            };
+            groups.entry(kind).or_default().push((
+                caption,
+                image,
+                Msg::Tree(TreeMsg::DeleteOpenSource {
+                    source: site.source.clone(),
+                    tile: site_tile(project, &site.source),
+                    state,
+                }),
+            ));
+        }
+    }
+    // If two rows still share a caption after naming slots, number them so
+    // every row is distinguishable.
+    for rows in groups.values_mut() {
+        let mut seen: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for (caption, _, _) in rows.iter() {
+            *seen.entry(caption.clone()).or_insert(0) += 1;
+        }
+        let mut used: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for (caption, _, _) in rows.iter_mut() {
+            if seen.get(caption).copied().unwrap_or(0) > 1 {
+                let nth = used.entry(caption.clone()).or_insert(0);
+                *nth += 1;
+                *caption = format!("{caption} ({nth})");
+            }
+        }
+    }
+
     let width = 640;
+    let content_rows = groups.values().map(|rows| rows.len() + 1).sum::<usize>();
     let scroll_height = if count == 0 {
         24
     } else {
-        (count as i32 * 24 + 8).clamp(84, 280)
+        (content_rows as i32 * 22 + 12).clamp(84, 280)
     };
-    let buttons_y = 92 + scroll_height + 10;
-    let height = buttons_y + 23 + 32;
+    let title_y = 10;
+    let detail_y = 48;
+    let section_y = 88;
+    let scroll_y = 106;
+    let buttons_y = scroll_y + scroll_height + 12;
+    let height = buttons_y + 23 + 30;
     let mut form = ui
         .form()
         .caption(format!("Delete {}", name))
@@ -473,37 +545,39 @@ pub fn show_delete_dialog(
         .modal(owner)
         .centered()
         .on_result(|result| Msg::Tree(TreeMsg::DeleteResult(result)));
+    let warning_icon = bevel::MessageIcon::Warning
+        .image()
+        .unwrap_or_else(|| eostudio::icons::image(eostudio::icons::Icon::Warning));
+    let title = if help_file.is_some() {
+        format!("Delete help page {name}")
+    } else {
+        format!("Delete {name}")
+    };
     form.add(
-        Label::new(if help_file.is_some() {
-            format!("This will delete the help page {name}.")
-        } else {
-            format!("This will delete {name}.")
-        })
-        .show_accel_char(false)
-        .bounds(14, 12, width - 28, 16),
+        Label::new(title)
+            .show_accel_char(false)
+            .bold(true)
+            .image(warning_icon)
+            .bounds(14, title_y, width - 28, 32),
     );
+    let noun = crate::display::table_singular_noun(target.table());
     let detail = if help_file.is_some() {
         match count {
-            0 => format!("No help page links to {name}."),
-            1 => format!(
-                "One help page line links to {name}. Nothing else is deleted; that \
-                 link becomes dangling and shows in Problems."
-            ),
+            0 => "No help page links to this page. You can undo this.".to_owned(),
+            1 => "1 line in another help page will point to a missing page. You can undo this."
+                .to_owned(),
             count => format!(
-                "{count} help page lines link to {name}. Nothing else is deleted; \
-                 those links become dangling and show in Problems."
+                "{count} lines in other help pages will point to a missing page. You can undo this."
             ),
         }
     } else {
         match count {
-            0 => format!("Nothing else references {name}."),
+            0 => format!("Nothing else references {name}. You can undo this."),
             1 => format!(
-                "{name} is referenced once. Nothing else is deleted; this reference \
-                 becomes dangling and shows in Problems."
+                "1 place will point to a missing {noun}. Nothing else is deleted. You can undo this."
             ),
             count => format!(
-                "{name} is referenced {count} times. Nothing else is deleted; these \
-                 references become dangling and show in Problems."
+                "{count} places will point to a missing {noun}. Nothing else is deleted. You can undo this."
             ),
         }
     };
@@ -511,7 +585,7 @@ pub fn show_delete_dialog(
         Label::new(detail)
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(14, 34, width - 28, 36),
+            .bounds(14, detail_y, width - 28, 34),
     );
     form.add(
         Label::new(if help_file.is_some() {
@@ -520,11 +594,11 @@ pub fn show_delete_dialog(
             format!("References ({count})")
         })
         .show_accel_char(false)
-        .bounds(14, 72, width - 28, 14),
+        .bounds(14, section_y, width - 28, 14),
     );
     let scroll = form.add(
         ScrollBox::new()
-            .bounds(14, 90, width - 28, scroll_height)
+            .bounds(14, scroll_y, width - 28, scroll_height)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM),
     );
     if count == 0 {
@@ -535,53 +609,43 @@ pub fn show_delete_dialog(
                 .bounds(4, 4, width - 44, 14)
                 .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
         );
-    } else if help_file.is_some() {
-        let image = table_icon("");
-        for (row, link) in help_links.iter().enumerate() {
-            let page = crate::help_doc::help_stem(&link.file).unwrap_or(&link.file);
-            let caption = format!("{page}:{} \u{2014} {}", link.line, link.text);
-            form.add_to(
-                scroll,
-                LinkLabel::new(caption.clone())
-                    .image(image.clone())
-                    .hint(caption)
-                    .bounds(4, 4 + row as i32 * 24, width - 48, 18)
-                    .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
-                    .on_click(Msg::Tree(TreeMsg::DeleteOpenHelp {
-                        file: link.file.clone(),
-                        line: link.line,
-                    })),
-            );
-        }
     } else {
-        for (row, site) in sites.iter().enumerate() {
-            let caption = format_source_site(project, site);
-            let image = site_icon(project, &site.source, thumbs);
-            let state = match &site.source {
-                Source::Quest { .. } if !site.path.as_str().is_empty() => {
-                    Some(eostudio_core::quest::quest_site_state(site.path.as_str()).to_owned())
-                }
-                _ => None,
-            };
+        let mut y = 4i32;
+        for (kind, rows) in &groups {
             form.add_to(
                 scroll,
-                LinkLabel::new(caption.clone())
-                    .image(image)
-                    .hint(caption)
-                    .bounds(4, 4 + row as i32 * 24, width - 48, 18)
-                    .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
-                    .on_click(Msg::Tree(TreeMsg::DeleteOpenSource {
-                        source: site.source.clone(),
-                        tile: site_tile(project, &site.source),
-                        state,
-                    })),
+                Label::new(format!("{kind} ({})", rows.len()))
+                    .show_accel_char(false)
+                    .bold(true)
+                    .bounds(4, y, width - 44, 16)
+                    .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
             );
+            y += 20;
+            for (caption, image, message) in rows {
+                form.add_to(
+                    scroll,
+                    LinkLabel::new(caption.clone())
+                        .image(image.clone())
+                        .text_color(ColorRole::WindowText)
+                        .hint(caption.clone())
+                        .bounds(12, y, width - 56, 18)
+                        .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
+                        .on_click(message.clone()),
+                );
+                y += 22;
+            }
+            y += 2;
         }
     }
+    let delete_caption = if count > 0 {
+        "Delete &Anyway"
+    } else {
+        "&Delete"
+    };
     form.add(
-        Button::new("&Delete")
+        Button::new(delete_caption)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 14 - 75 - 8 - 78, buttons_y, 75, 23)
+            .bounds(width - 14 - 100 - 8 - 78, buttons_y, 100, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     let cancel = form.add(
@@ -599,6 +663,47 @@ pub fn show_delete_dialog(
     }
 }
 
+fn delete_site_kind(site: &eostudio_core::index::RefSite) -> String {
+    match &site.source {
+        Source::Record { table, .. } => crate::display::table_title(table),
+        Source::Attached { table, .. } => crate::display::table_title(table),
+        Source::Map { .. } => "Maps".to_owned(),
+        Source::Quest { .. } => "Quests".to_owned(),
+    }
+}
+
+/// A row caption for the delete dialog that names the source and the slot
+/// (`Witch \u{2014} Drop 13`, `Marble Shop \u{2014} Craft 2 Ingredient 1`).
+fn delete_site_caption(project: &Project, site: &eostudio_core::index::RefSite) -> String {
+    let path = site.path.as_str();
+    match &site.source {
+        Source::Record { table, key } => {
+            let name = crate::display::record_name(project, table, key);
+            let what = crate::display::field_path_label_indexed(project.schema(table), path);
+            join_delete_caption(name, what)
+        }
+        Source::Attached {
+            owner_table,
+            owner_key,
+            table,
+            ..
+        } => {
+            let name = crate::display::record_name(project, owner_table, owner_key);
+            let what = crate::display::field_path_label_indexed(project.schema(table), path);
+            join_delete_caption(name, what)
+        }
+        Source::Map { .. } | Source::Quest { .. } => format_source_site(project, site),
+    }
+}
+
+fn join_delete_caption(name: String, what: String) -> String {
+    if what.trim().is_empty() {
+        name
+    } else {
+        format!("{name} \u{2014} {what}")
+    }
+}
+
 /// Updates the rename dialog's live validation (allowed characters, unique,
 /// not empty) and enables OK only while the key is valid.
 pub fn update_rename_key_dialog(
@@ -608,6 +713,7 @@ pub fn update_rename_key_dialog(
     text: &str,
 ) -> Result<String, String> {
     let is_help = matches!(&dialog.target, RenameTarget::HelpPage { .. });
+    let unchanged = text == dialog.target.old_label();
     let result = match &dialog.target {
         RenameTarget::Record { table, key } => {
             validate_rename_key_text(project, table, key, text).map(|key| key.to_string())
@@ -623,6 +729,14 @@ pub fn update_rename_key_dialog(
         }
     };
     match &result {
+        Ok(_) if unchanged => {
+            ui[dialog.validation].set_caption(if is_help {
+                "Type a different name to rename this page."
+            } else {
+                "Type a different key to rename it."
+            });
+            ui[dialog.ok].set_enabled(false);
+        }
         Ok(_) => {
             ui[dialog.validation].set_caption(if is_help {
                 "Name is available."
@@ -681,9 +795,9 @@ pub fn show_rename_key_dialog(
         .on_result(|result| Msg::Tree(TreeMsg::RenameKeyResult(result)));
     form.add(
         Label::new(if is_help {
-            format!("Rename the help page {}", old)
+            format!("Rename the help page {name}.")
         } else {
-            format!("Rename the key of {} ({})", name, old)
+            format!("Rename the internal key used to link {name}.")
         })
         .show_accel_char(false)
         .bounds(12, 12, width - 24, 16),
@@ -714,9 +828,9 @@ pub fn show_rename_key_dialog(
     );
     let validation = form.add(
         Label::new(if is_help {
-            "Name is available."
+            "Type a different name to rename this page."
         } else {
-            "Key is available."
+            "Type a different key to rename it."
         })
         .show_accel_char(false)
         .bounds(12, 102, width - 24, 30),
@@ -762,6 +876,11 @@ pub fn update_new_help_dialog(
     text: &str,
 ) -> Result<String, String> {
     let result = crate::help_doc::validate_help_page_name(project, None, text);
+    if !dialog.touched {
+        ui[dialog.validation].set_caption("Keep the suggested name or type a new one.");
+        ui[dialog.ok].set_enabled(result.is_ok());
+        return result;
+    }
     match &result {
         Ok(_) => {
             ui[dialog.validation].set_caption("Name is available.");
@@ -789,7 +908,7 @@ pub fn show_new_help_dialog(ui: &mut Ui<Msg>, owner: FormId, project: &Project) 
         .centered()
         .on_result(|result| Msg::Tree(TreeMsg::NewHelpResult(result)));
     form.add(
-        Label::new("Create a new EHF help page under client/help/:")
+        Label::new("Create a new help page.")
             .show_accel_char(false)
             .bounds(12, 12, width - 24, 16),
     );
@@ -810,7 +929,7 @@ pub fn show_new_help_dialog(ui: &mut Ui<Msg>, owner: FormId, project: &Project) 
             .bounds(12, 86, width - 24, 14),
     );
     let validation = form.add(
-        Label::new("Name is available.")
+        Label::new("Keep the suggested name or type a new one.")
             .show_accel_char(false)
             .bounds(12, 108, width - 24, 28),
     );
@@ -834,12 +953,15 @@ pub fn show_new_help_dialog(ui: &mut Ui<Msg>, owner: FormId, project: &Project) 
         validation,
         ok,
         text: default_name.to_owned(),
+        touched: false,
     };
     let _ = update_new_help_dialog(ui, &dialog, project, default_name);
     dialog
 }
 
-/// Updates the new-map dialog's width/height validation and OK state.
+/// Updates the new-map dialog's name and tile-size validation and OK state.
+/// Width and height are entered as tile counts (`1..=253`) and returned as
+/// the EMF header's stored maximum coordinates (`0..=252`).
 pub fn update_new_map_dialog(
     ui: &mut Ui<Msg>,
     dialog: &NewMapDialog,
@@ -848,27 +970,35 @@ pub fn update_new_map_dialog(
 ) -> Result<(i32, i32), String> {
     let parse = |label: &str, text: &str| -> Result<i32, String> {
         let trimmed = text.trim();
-        let value = trimmed
-            .parse::<i64>()
-            .map_err(|_| format!("{label} must be a whole number from 0 to {EO_CHAR_MAX}"))?;
-        if !(0..=EO_CHAR_MAX).contains(&value) {
+        let value = trimmed.parse::<i64>().map_err(|_| {
+            format!(
+                "{label} must be a whole number from 1 to {}",
+                EO_CHAR_MAX + 1
+            )
+        })?;
+        if !(1..=EO_CHAR_MAX + 1).contains(&value) {
             return Err(format!(
-                "{label} must be a whole number from 0 to {EO_CHAR_MAX}"
+                "{label} must be a whole number from 1 to {}",
+                EO_CHAR_MAX + 1
             ));
         }
         Ok(value as i32)
     };
+    if dialog.name.trim().is_empty() {
+        let error = "Enter a map name.".to_owned();
+        ui[dialog.validation].set_caption(error.clone());
+        ui[dialog.ok].set_enabled(false);
+        return Err(error);
+    }
     let width = parse("Width", width_text);
     let height = parse("Height", height_text);
     match (width, height) {
-        (Ok(width), Ok(height)) => {
+        (Ok(width_tiles), Ok(height_tiles)) => {
             ui[dialog.validation].set_caption(format!(
-                "Map size: {} × {} tiles.",
-                width + 1,
-                height + 1
+                "Map size: {width_tiles} \u{00d7} {height_tiles} tiles."
             ));
             ui[dialog.ok].set_enabled(true);
-            Ok((width, height))
+            Ok((width_tiles - 1, height_tiles - 1))
         }
         (Err(error), _) | (_, Err(error)) => {
             ui[dialog.validation].set_caption(error.clone());
@@ -878,8 +1008,6 @@ pub fn update_new_map_dialog(
     }
 }
 
-/// Shows the New Map width/height dialog. Both values are the EMF header's
-/// stored EO-char width/height (`0..=252`, DESIGN §4.5).
 /// Shows the New Quest dialog: choose the source dialect (`.oqf` or `.eqf`).
 pub fn show_new_quest_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewQuestDialog {
     let width = 400;
@@ -940,7 +1068,8 @@ pub fn show_new_quest_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewQuestDialog 
 
 pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
     let width = 420;
-    let height = 212;
+    let height = 236;
+    let default_name = "New Map";
     let mut form = ui
         .form()
         .caption("New Map")
@@ -950,51 +1079,43 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
         .centered()
         .on_result(|result| Msg::Tree(TreeMsg::NewMapResult(result)));
     form.add(
-        Label::new(
-            "Create an empty map. Width and height are the highest tile coordinate on each axis.",
-        )
-        .show_accel_char(false)
-        .word_wrap(true)
-        .bounds(12, 12, width - 24, 30),
-    );
-    form.add(
-        Label::new("Width:")
+        Label::new("Create an empty map.")
             .show_accel_char(false)
-            .bounds(12, 52, 70, 14),
+            .bounds(12, 12, width - 24, 16),
     );
+    form.add(Label::new("&Name:").bounds(12, 45, 90, 14));
+    let name_edit = form.add(
+        Edit::new(default_name)
+            .accessible_name("Map name")
+            .max_length(64)
+            .bounds(110, 41, width - 122, 21)
+            .on_change(|text| Msg::Tree(TreeMsg::NewMapName(text))),
+    );
+    form.add(Label::new("&Width (tiles):").bounds(12, 75, 96, 14));
     let width_edit = form.add(
         Edit::new(DEFAULT_MAP_WIDTH.to_string())
+            .accessible_name("Width in tiles")
             .max_length(3)
-            .bounds(88, 48, 90, 21)
+            .hint("Width in tiles (1 to 253)")
+            .bounds(110, 71, 96, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewMapWidth(text))),
     );
-    form.add(
-        Label::new("Height:")
-            .show_accel_char(false)
-            .bounds(198, 52, 70, 14),
-    );
+    form.add(Label::new("&Height (tiles):").bounds(12, 105, 96, 14));
     let height_edit = form.add(
         Edit::new(DEFAULT_MAP_HEIGHT.to_string())
+            .accessible_name("Height in tiles")
             .max_length(3)
-            .bounds(274, 48, 90, 21)
+            .hint("Height in tiles (1 to 253)")
+            .bounds(110, 101, 96, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewMapHeight(text))),
-    );
-    form.add(
-        Label::new(format!(
-            "Both must be whole numbers from 0 to {EO_CHAR_MAX}. The grid runs from 0 through the value, so 49 gives 50 tiles across."
-        ))
-        .show_accel_char(false)
-        .word_wrap(true)
-        .bounds(12, 78, width - 24, 18),
     );
     let validation = form.add(
         Label::new(format!(
-            "Map size: {} × {} tiles.",
-            DEFAULT_MAP_WIDTH + 1,
-            DEFAULT_MAP_HEIGHT + 1
+            "Map size: {} \u{00d7} {} tiles.",
+            DEFAULT_MAP_WIDTH, DEFAULT_MAP_HEIGHT
         ))
         .show_accel_char(false)
-        .bounds(12, 112, width - 24, 30),
+        .bounds(12, 136, width - 24, 32),
     );
     let ok = form.add(
         Button::new("&OK")
@@ -1008,14 +1129,16 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
             .modal_result(ModalResult::Cancel)
             .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
     );
-    form.ui().focus(width_edit);
-    form.ui()[width_edit].select_all();
+    form.ui().focus(name_edit);
+    form.ui()[name_edit].select_all();
     let dialog = NewMapDialog {
         form: form.id(),
+        name_edit,
         width_edit,
         height_edit,
         validation,
         ok,
+        name: default_name.to_owned(),
         width: DEFAULT_MAP_WIDTH.to_string(),
         height: DEFAULT_MAP_HEIGHT.to_string(),
     };
@@ -1702,6 +1825,7 @@ pub struct GfxAddDialog {
     pub entry_id: u32,
     pub id_text: String,
     pub id_valid: bool,
+    pub id_touched: bool,
     pub id_edit: Handle<Edit<Msg>>,
     pub id_warning: Handle<Label>,
     pub slot_labels: Vec<Handle<Label>>,
@@ -1867,6 +1991,7 @@ pub fn show_gfx_add_dialog_with_drop(
         entry_id,
         id_text: entry_id.to_string(),
         id_valid: true,
+        id_touched: false,
         id_edit,
         id_warning,
         slot_labels,
@@ -1949,6 +2074,17 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
         }
     };
     dialog.id_valid = valid;
+    let warning = if !dialog.id_touched && valid {
+        if dialog.multi_entry {
+            let first = dialog.entry_id;
+            let last = first.saturating_add(rows as u32 - 1);
+            format!("Using entries #{first}-#{last} (one per file).")
+        } else {
+            format!("Using entry #{}.", dialog.entry_id)
+        }
+    } else {
+        warning
+    };
     ui[dialog.id_warning].set_caption(&warning);
     if let Ok(id) = parsed
         && id > 0
@@ -2093,10 +2229,13 @@ pub fn show_gfx_remove_dialog(
         .modal(owner)
         .centered()
         .on_result(|result| Msg::Gfx(GfxMsg::DialogResult(result)));
+    let warning_icon = eostudio::icons::image(eostudio::icons::Icon::Warning);
     form.add(
-        Label::new(format!("Remove {title}?"))
+        Label::new(format!("Remove {title}"))
             .show_accel_char(false)
-            .bounds(12, 12, width - 24, 16),
+            .bold(true)
+            .image(warning_icon)
+            .bounds(12, 12, width - 24, 20),
     );
     let bitmap_count = resources.len();
     let bitmaps = if bitmap_count == 1 {
@@ -2105,12 +2244,12 @@ pub fn show_gfx_remove_dialog(
         format!("{bitmap_count} bitmaps")
     };
     let detail = match usages.len() {
-        0 => format!("This removes {bitmaps}. Nothing references {title}."),
+        0 => format!("This removes {bitmaps}. Nothing references {title}. You can undo this."),
         1 => format!(
-            "This removes {bitmaps}. {title} is referenced once. Nothing else is deleted; this reference becomes dangling and shows in Problems."
+            "This removes {bitmaps}. 1 place will point to a missing graphic. Nothing else is deleted. You can undo this."
         ),
         count => format!(
-            "This removes {bitmaps}. {title} is referenced {count} times. Nothing else is deleted; these references become dangling and show in Problems."
+            "This removes {bitmaps}. {count} places will point to a missing graphic. Nothing else is deleted. You can undo this."
         ),
     };
     form.add(
@@ -2142,6 +2281,7 @@ pub fn show_gfx_remove_dialog(
                     scroll,
                     LinkLabel::new(caption.clone())
                         .image(image)
+                        .text_color(ColorRole::WindowText)
                         .hint(caption)
                         .bounds(4, 4 + row as i32 * 24, width - 44, 18)
                         .on_click(Msg::Gfx(GfxMsg::RemoveOpenReference {

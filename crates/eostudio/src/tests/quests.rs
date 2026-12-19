@@ -1014,7 +1014,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
         "{captions:?}"
     );
     save_app_screenshot(&mut h, "m8-d-quest-delete-dialog.png");
-    let delete_button = button_with_caption(&mut h, "Delete").expect("Delete button");
+    let delete_button = button_with_caption(&mut h, "Delete Anyway").expect("Delete Anyway button");
     h.click_widget(delete_button);
     let _ = h.render();
     {

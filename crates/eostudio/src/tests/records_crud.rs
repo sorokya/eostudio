@@ -112,14 +112,63 @@ fn m5_a_delete_dialog_lists_references_links_and_undoes() {
         .iter()
         .map(|link| h.ui()[*link].caption().to_owned())
         .collect();
-    let expected: Vec<String> = {
+    let unique: std::collections::BTreeSet<&String> = captions.iter().collect();
+    assert_eq!(
+        unique.len(),
+        captions.len(),
+        "reference rows have distinct names: {captions:?}"
+    );
+    assert!(
+        captions.iter().all(|caption| !caption.contains(" - ")),
+        "reference rows use the en dash separator: {captions:?}"
+    );
+    {
         let open = h.app().open.as_ref().unwrap();
-        sites
+        for site in &sites {
+            let name = match &site.source {
+                Source::Record { table, key } => {
+                    crate::display::record_name(&open.project, table, key)
+                }
+                Source::Attached {
+                    owner_table,
+                    owner_key,
+                    ..
+                } => crate::display::record_name(&open.project, owner_table, owner_key),
+                Source::Map { key, .. } => crate::display::map_name(&open.project, key),
+                Source::Quest { key } => crate::display::quest_name(&open.project, key),
+            };
+            assert!(
+                captions.iter().any(|caption| caption.contains(&name)),
+                "reference row names {name}: {captions:?}"
+            );
+        }
+    }
+    let mut visible_labels: Vec<String> = Vec::new();
+    for label in h.widgets::<Label>() {
+        if h.widget_rect(label).is_some() {
+            visible_labels.push(h.ui()[label].caption().to_owned());
+        }
+    }
+    for kind in ["Drops (", "Maps (", "Quests (", "Shops ("] {
+        assert!(
+            visible_labels
+                .iter()
+                .any(|caption| caption.starts_with(kind)),
+            "references are grouped by kind ({kind}): {visible_labels:?}"
+        );
+    }
+    assert!(
+        visible_labels
             .iter()
-            .map(|site| crate::editor::record::format_source_site(&open.project, site))
-            .collect()
-    };
-    assert_eq!(captions, expected);
+            .any(|caption| caption.starts_with("Delete ")),
+        "dialog has a warning heading: {visible_labels:?}"
+    );
+    assert!(
+        visible_labels
+            .iter()
+            .all(|caption| !caption.contains("dangling")),
+        "plain wording: {visible_labels:?}"
+    );
     let delete_form = h.app().delete_dialog.as_ref().unwrap().form;
     assert!(
         h.ui()
@@ -130,42 +179,37 @@ fn m5_a_delete_dialog_lists_references_links_and_undoes() {
     save_app_screenshot(&mut h, "m5-a-delete-dialog.png");
 
     // Clicking a name link closes the dialog and opens the referencing record.
-    let target_site = sites
+    let expected_docs: Vec<DocKey> = sites
         .iter()
-        .position(|site| {
-            matches!(
-                site.source,
-                Source::Record { .. } | Source::Attached { .. } | Source::Map { .. }
-            )
+        .filter_map(|site| match &site.source {
+            Source::Record { table, key } => Some(DocKey::Record {
+                table: table.clone(),
+                key: key.clone(),
+            }),
+            Source::Attached {
+                owner_table,
+                owner_key,
+                ..
+            } => Some(DocKey::Record {
+                table: owner_table.clone(),
+                key: owner_key.clone(),
+            }),
+            Source::Map { key, .. } => Some(DocKey::Map(key.clone())),
+            Source::Quest { .. } => None,
         })
-        .expect("a linkable reference");
-    let site = &sites[target_site];
-    let expected_doc = match &site.source {
-        Source::Record { table, key } => Some(DocKey::Record {
-            table: table.clone(),
-            key: key.clone(),
-        }),
-        Source::Attached {
-            owner_table,
-            owner_key,
-            ..
-        } => Some(DocKey::Record {
-            table: owner_table.clone(),
-            key: owner_key.clone(),
-        }),
-        Source::Map { key, .. } => Some(DocKey::Map(key.clone())),
-        Source::Quest { .. } => None,
-    };
-    let link = links[target_site];
+        .collect();
+    let link = links[0];
     h.click_widget(link);
     let _ = h.render();
     assert!(h.app().delete_dialog.is_none(), "link closes the dialog");
-    if let Some(expected_doc) = expected_doc {
-        assert!(
-            h.app().documents.iter().any(|doc| doc.key == expected_doc),
-            "link opened {expected_doc:?}"
-        );
-    }
+    assert!(
+        expected_docs.iter().any(|expected| h
+            .app()
+            .documents
+            .iter()
+            .any(|doc| &doc.key == expected)),
+        "link opens its referencing record"
+    );
 
     // Deleting leaves references dangling and closes the record if open.
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Record {
@@ -178,7 +222,7 @@ fn m5_a_delete_dialog_lists_references_links_and_undoes() {
         node_key: format!("record:items:{item_key}"),
     }));
     let _ = h.render();
-    let delete_button = button_with_caption(&mut h, "Delete").expect("Delete button");
+    let delete_button = button_with_caption(&mut h, "Delete Anyway").expect("Delete Anyway button");
     h.click_widget(delete_button);
     let _ = h.render();
     assert!(h.app().delete_dialog.is_none());
@@ -314,6 +358,22 @@ fn m5_a_rename_dialog_validates_rewrites_and_undoes_as_one_step() {
         references_caption.contains(&ref_count.to_string())
             && references_caption.contains("reference"),
         "reference count shown: {references_caption}"
+    );
+    assert!(
+        !h.ui()[ok].is_enabled(),
+        "an unchanged key keeps OK disabled"
+    );
+    assert!(
+        h.ui()[validation]
+            .caption()
+            .contains("Type a different key"),
+        "guidance before typing: {}",
+        h.ui()[validation].caption()
+    );
+    assert_ne!(
+        h.ui()[validation].caption(),
+        "Key is available.",
+        "no availability message before the user types"
     );
 
     // Live validation: allowed characters, empty, uniqueness.
@@ -518,8 +578,8 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
             .iter()
             .find(|(_, map)| map_name(map, schema) == "New Map")
             .expect("new map created");
-        assert_eq!(map_width(map, schema), 10);
-        assert_eq!(map_height(map, schema), 8);
+        assert_eq!(map_width(map, schema), 9);
+        assert_eq!(map_height(map, schema), 7);
         key.clone()
     };
     assert_eq!(
@@ -552,8 +612,8 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
             .iter()
             .find(|(key, map)| **key != new_map_key && map_name(map, schema) == "New Map copy")
             .expect("duplicated map");
-        assert_eq!(map_width(map, schema), 10);
-        assert_eq!(map_height(map, schema), 8);
+        assert_eq!(map_width(map, schema), 9);
+        assert_eq!(map_height(map, schema), 7);
         key.clone()
     };
     assert!(
@@ -870,7 +930,9 @@ fn m5_a_undo_routing_follows_focus_and_drops_deleted_undo_entries() {
         node_key: format!("record:items:{item_key}"),
     }));
     let _ = h.render();
-    let delete_button = button_with_caption(&mut h, "Delete").expect("Delete button");
+    let delete_button = button_with_caption(&mut h, "Delete Anyway")
+        .or_else(|| button_with_caption(&mut h, "Delete"))
+        .expect("Delete button");
     h.click_widget(delete_button);
     let _ = h.render();
     assert!(
@@ -890,4 +952,94 @@ fn m5_a_undo_routing_follows_focus_and_drops_deleted_undo_entries() {
         let open = h.app().open.as_ref().unwrap();
         assert!(open.project.tables["items"].contains_key(&item_key));
     }
+}
+
+#[test]
+fn w3_new_map_asks_for_name_and_tile_size() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping w3_new_map_asks_for_name_and_tile_size: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("w3-new-map");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    load_project(&mut h, &project_dir);
+
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:maps".to_owned(),
+    }));
+    let _ = h.render();
+    let (name_edit, width_edit, height_edit, validation, ok) = {
+        let dialog = h
+            .app()
+            .new_map_dialog
+            .as_ref()
+            .expect("new map dialog opens");
+        (
+            dialog.name_edit,
+            dialog.width_edit,
+            dialog.height_edit,
+            dialog.validation,
+            dialog.ok,
+        )
+    };
+    assert_eq!(h.ui()[name_edit].text(), "New Map");
+    assert_eq!(h.ui()[width_edit].text(), "50");
+    assert_eq!(h.ui()[height_edit].text(), "50");
+    assert!(
+        h.ui()[validation]
+            .caption()
+            .contains("50 \u{00d7} 50 tiles"),
+        "size guidance in tiles: {}",
+        h.ui()[validation].caption()
+    );
+    let mut labels = Vec::new();
+    for label in h.widgets::<Label>() {
+        if h.widget_rect(label).is_some() {
+            labels.push(h.ui()[label].caption().replace('&', ""));
+        }
+    }
+    for expected in ["Name:", "Width (tiles):", "Height (tiles):"] {
+        assert!(
+            labels.iter().any(|caption| caption == expected),
+            "New Map has a {expected} field: {labels:?}"
+        );
+    }
+    assert!(
+        labels
+            .iter()
+            .all(|caption| !caption.contains("highest tile coordinate")
+                && !caption.contains("grid runs")),
+        "no highest-coordinate explanation: {labels:?}"
+    );
+
+    type_into(&mut h, name_edit, "Harbor Yard");
+    h.send(Msg::Tree(TreeMsg::NewMapName("Harbor Yard".to_owned())));
+    type_into(&mut h, width_edit, "12");
+    h.send(Msg::Tree(TreeMsg::NewMapWidth("12".to_owned())));
+    type_into(&mut h, height_edit, "9");
+    h.send(Msg::Tree(TreeMsg::NewMapHeight("9".to_owned())));
+    let _ = h.render();
+    assert!(
+        h.ui()[validation].caption().contains("12 \u{00d7} 9 tiles"),
+        "size updates in tiles: {}",
+        h.ui()[validation].caption()
+    );
+    h.click_widget(ok);
+    let _ = h.render();
+    let open = h.app().open.as_ref().expect("project open");
+    let schema = open.project.map_schema().expect("maps schema");
+    let (_, map) = open
+        .project
+        .map_documents
+        .iter()
+        .find(|(_, map)| map_model::map_name(map, schema) == "Harbor Yard")
+        .expect("created map uses the entered name");
+    assert_eq!(map_model::map_width(map, schema), 11);
+    assert_eq!(map_model::map_height(map, schema), 8);
 }

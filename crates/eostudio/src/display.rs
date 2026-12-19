@@ -22,6 +22,7 @@ use eostudio_core::validate::{
     UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE, WARP_OFF_MAP,
     WARP_TARGET_OFF_MAP,
 };
+use eostudio_formats::loss::{LossAction, LossEntry};
 
 // ---------------------------------------------------------------------------
 // Names
@@ -561,6 +562,92 @@ pub fn field_path_label(schema: Option<&Schema>, path: &str) -> String {
     parts.join(" ")
 }
 
+/// Plain label for a field path that keeps list slot numbers
+/// (`crafts[0].ingredients[2].item_id` -> `Craft 1 Ingredient 3`). Used where
+/// repeated references need names that tell rows apart.
+pub fn field_path_label_indexed(schema: Option<&Schema>, path: &str) -> String {
+    enum Token {
+        Field(String),
+        Index(usize),
+    }
+    let mut tokens = Vec::new();
+    let chars: Vec<char> = path.chars().collect();
+    let mut index = 0usize;
+    while index < chars.len() {
+        match chars[index] {
+            '.' => index += 1,
+            '[' => {
+                index += 1;
+                let start = index;
+                while index < chars.len() && chars[index] != ']' {
+                    index += 1;
+                }
+                let number: String = chars[start..index].iter().collect();
+                if index < chars.len() {
+                    index += 1;
+                }
+                if let Ok(row) = number.parse::<usize>() {
+                    tokens.push(Token::Index(row));
+                }
+            }
+            _ => {
+                let start = index;
+                while index < chars.len() && !matches!(chars[index], '.' | '[') {
+                    index += 1;
+                }
+                tokens.push(Token::Field(chars[start..index].iter().collect()));
+            }
+        }
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut fields: Option<&[Field]> = schema.map(|schema| schema.fields.as_slice());
+    let mut current_type: Option<&FieldType> = None;
+    for (token_index, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Field(name) => {
+                let last = token_index + 1 == tokens.len();
+                let field = fields.and_then(|fields| fields.iter().find(|f| f.name == *name));
+                if last && field.is_some_and(|field| field.reference.is_some()) && !parts.is_empty()
+                {
+                    break;
+                }
+                let label = match field {
+                    Some(field) => {
+                        current_type = Some(&field.ty);
+                        fields = match &field.ty {
+                            FieldType::Struct(subfields) => Some(subfields.as_slice()),
+                            FieldType::List { .. } => None,
+                            _ => None,
+                        };
+                        field_label(field)
+                    }
+                    None => {
+                        current_type = None;
+                        fields = None;
+                        humanize_slug(name)
+                    }
+                };
+                parts.push(label);
+            }
+            Token::Index(row) => {
+                if let Some(last) = parts.last_mut() {
+                    *last = format!("{} {}", singularize_label(last), row + 1);
+                }
+                let item = match current_type {
+                    Some(FieldType::List { item, .. }) => Some(item.as_ref()),
+                    _ => None,
+                };
+                current_type = item;
+                fields = match item {
+                    Some(FieldType::Struct(fields)) => Some(fields.as_slice()),
+                    _ => None,
+                };
+            }
+        }
+    }
+    parts.join(" ")
+}
+
 fn singularize_label(label: &str) -> String {
     if let Some(stem) = label.strip_suffix("ies") {
         return format!("{stem}y");
@@ -684,6 +771,342 @@ pub fn formula_label(field: &eostudio_core::formulas::FormulaField) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// Loss reports
+// ---------------------------------------------------------------------------
+
+/// Plain label for a built-in game version / schema preset, used in the
+/// project dialogs and the schema update summary so the same preset always
+/// reads the same way.
+pub fn game_version_label(preset: &str) -> String {
+    match preset {
+        "0.3.x" => "EO 0.3.x (default)".to_owned(),
+        "0.0.28" => "EO 0.0.28 (vanilla)".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// Plain category name for a loss report entry, replacing its internal code
+/// (`drop-rate-normalised`, `formula-conversion`, ...).
+pub fn loss_category(entry: &LossEntry) -> String {
+    let category = match entry.code.as_str() {
+        "drop-rate-normalised" if entry.detail.contains("percentage was rounded") => {
+            "Drop chance rounded"
+        }
+        "drop-rate-normalised" => "Drop chance adjusted",
+        "drop-odds-changed" => "Drop chance changed",
+        "formula-conversion" | "formula-omitted" => match entry.action {
+            LossAction::Dropped => "Formula not exported",
+            LossAction::Approximated => "Formula approximated",
+            LossAction::Normalised => "Formula adjusted",
+            LossAction::Defaulted => "Formula defaulted",
+        },
+        "value-clamped" => "Value clamped",
+        "value-normalised" => "Value adjusted",
+        "field-dropped" => "Field removed",
+        "field-defaulted" => "Field defaulted",
+        "field-normalised" => "Field adjusted",
+        "missing-role" => "Missing schema role",
+        "missing-table" => "Table not exported",
+        "owner-missing" => "Owner missing",
+        "home-tier-dropped" => "Home tier removed",
+        "speech-frequency-dropped" => "Speech frequency removed",
+        "unknown-ini-key" => "Unknown setting",
+        "unknown-reference" => "Missing reference",
+        "defaulted" => "Value defaulted",
+        "unsupported-action"
+        | "unsupported-rule"
+        | "branch-dropped"
+        | "rule-action-dropped"
+        | "goal-marker-dropped"
+        | "hidden-dropped"
+        | "disabled-dropped" => "Quest line removed",
+        "default-added" => "Quest default added",
+        "arguments-truncated"
+        | "missing-arguments"
+        | "state-renamed"
+        | "begin-state-added"
+        | "version-packed"
+        | "number-clamped"
+        | "text-sanitized" => "Quest script adjusted",
+        "unknown-state" | "semantic-note" => "Quest note",
+        other => return title_case_label(&other.replace(['-', '_'], " ")),
+    };
+    category.to_owned()
+}
+
+/// Plain verb for the action taken on one loss entry.
+pub fn loss_action_word(action: LossAction) -> &'static str {
+    match action {
+        LossAction::Dropped => "Removed",
+        LossAction::Approximated => "Approximated",
+        LossAction::Normalised => "Adjusted",
+        LossAction::Defaulted => "Defaulted",
+    }
+}
+
+/// Readable field name for a loss entry, using the project schema labels and
+/// never showing a raw schema field or role key.
+pub fn loss_field_label(project: Option<&Project>, entry: &LossEntry) -> String {
+    let raw = entry.field.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    if entry.table == "formulas" {
+        return loss_formula_parts(raw).1;
+    }
+    if entry.table == "quests" && raw == "dialect" {
+        return "Quest format".to_owned();
+    }
+    if let Some(role) = raw.strip_prefix("role:") {
+        return role_plain_name(role);
+    }
+    match project.and_then(|project| project.schema(&entry.table)) {
+        Some(schema) => field_path_label(Some(schema), raw),
+        None => humanize_slug(raw),
+    }
+}
+
+fn role_plain_name(role: &str) -> String {
+    match role {
+        "name" => "Name".to_owned(),
+        "graphic" => "Graphic".to_owned(),
+        "ref" => "Reference".to_owned(),
+        "npc_type" => "NPC type".to_owned(),
+        "behavior_id" => "Behaviour ID".to_owned(),
+        "item_type" => "Item type".to_owned(),
+        "equip_slot" => "Equipment slot".to_owned(),
+        "doll_graphic" => "Worn graphic".to_owned(),
+        "coord_map" => "Map".to_owned(),
+        "coord_x" => "Map X".to_owned(),
+        "coord_y" => "Map Y".to_owned(),
+        "owner" => "Owner".to_owned(),
+        "id" => "Record ID".to_owned(),
+        "drop_rate" => "Drop rate".to_owned(),
+        "talk_rate" => "Talk rate".to_owned(),
+        "amount" => "Amount".to_owned(),
+        "min_level" => "Minimum level".to_owned(),
+        "max_level" => "Maximum level".to_owned(),
+        "trade_list" => "Trades".to_owned(),
+        "buy_price" => "Buy price".to_owned(),
+        "sell_price" => "Sell price".to_owned(),
+        "max_amount" => "Maximum amount".to_owned(),
+        "craft_list" => "Crafting".to_owned(),
+        "ingredient_list" => "Ingredients".to_owned(),
+        "price" => "Price".to_owned(),
+        "skill_list" => "Skills".to_owned(),
+        "level_requirement" => "Level requirement".to_owned(),
+        "skill_requirements" => "Skill requirements".to_owned(),
+        "min_amount" => "Minimum amount".to_owned(),
+        "sleep_cost" => "Sleep cost".to_owned(),
+        "question_list" => "Questions".to_owned(),
+        "question" => "Question".to_owned(),
+        "answer" => "Answer".to_owned(),
+        "talk_messages" => "Talk messages".to_owned(),
+        "talk_message" => "Talk message".to_owned(),
+        "map_width" => "Map width".to_owned(),
+        "map_height" => "Map height".to_owned(),
+        "map_music" => "Map music".to_owned(),
+        "direction" => "Direction".to_owned(),
+        other => humanize_slug(other),
+    }
+}
+
+/// Splits a formula loss entry's raw field text into a readable formula name
+/// and a readable construct name. The raw text stays in the details pane.
+fn loss_formula_parts(raw: &str) -> (Option<String>, String) {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("formula `")
+        && let Some((name, tail)) = rest.split_once('`')
+    {
+        let formula = formula_name_label(name);
+        let construct = tail
+            .trim()
+            .strip_prefix('(')
+            .and_then(|text| text.strip_suffix(')'))
+            .map(plain_construct_name)
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| formula.clone());
+        return (Some(formula), construct);
+    }
+    if let Some(rest) = trimmed.strip_prefix('`')
+        && let Some((key, tail)) = rest.split_once('`')
+    {
+        let formula = formula_name_label(key);
+        let construct = tail
+            .trim()
+            .strip_prefix('(')
+            .and_then(|text| text.strip_suffix(')'))
+            .map(plain_construct_name)
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| formula.clone());
+        return (Some(formula), construct);
+    }
+    (None, plain_construct_name(trimmed))
+}
+
+fn formula_name_label(name: &str) -> String {
+    if let Some(field) = eostudio_core::eoserv_formulas::formula_field_for_eoserv_key(name) {
+        return formula_label(&field);
+    }
+    formula_label(&eostudio_core::formulas::FormulaField::Named(
+        name.to_owned(),
+    ))
+}
+
+fn plain_construct_name(text: &str) -> String {
+    let cleaned = text.replace('`', "");
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut chars = trimmed.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    format!("{}{}", first.to_uppercase(), chars.as_str())
+}
+
+/// Readable record name for a formula loss entry, if it is one.
+pub fn loss_formula_name(entry: &LossEntry) -> Option<String> {
+    if entry.table != "formulas" {
+        return None;
+    }
+    loss_formula_parts(&entry.field).0
+}
+
+/// Formats a drop rate as a percentage (`51200/64000` -> `80%`).
+fn rate_percent(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(percent) = trimmed.strip_suffix('%') {
+        let value = percent.trim().parse::<f64>().ok()?;
+        return Some(format_percent(value));
+    }
+    let (numerator, denominator) = trimmed.split_once('/')?;
+    let numerator = numerator.trim().parse::<f64>().ok()?;
+    let denominator = denominator.trim().parse::<f64>().ok()?;
+    if denominator <= 0.0 {
+        return None;
+    }
+    Some(format_percent(numerator * 100.0 / denominator))
+}
+
+fn format_percent(value: f64) -> String {
+    let rounded = (value * 100.0).round() / 100.0;
+    let mut text = format!("{rounded:.2}");
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    format!("{text}%")
+}
+
+/// Human-readable change summary for a loss entry (`80% -> 74%` for drop
+/// odds, or a plain action verb when there is no old/new value).
+pub fn loss_change_text(entry: &LossEntry) -> String {
+    if entry.table == "quests" && entry.field == "dialect" {
+        return format!(
+            "{} to {}",
+            quest_dialect_plain(&entry.old),
+            quest_dialect_plain(&entry.new)
+        );
+    }
+    let is_rate = matches!(
+        entry.code.as_str(),
+        "drop-rate-normalised" | "drop-odds-changed"
+    );
+    if is_rate {
+        let old = rate_percent(&entry.old);
+        let new = rate_percent(&entry.new);
+        match (old, new) {
+            (Some(old), Some(new)) => return format!("{old} to {new}"),
+            (None, Some(new)) => return new,
+            (Some(old), None) => return old,
+            (None, None) => {}
+        }
+    }
+    if !entry.old.trim().is_empty() && !entry.new.trim().is_empty() {
+        return format!("{} to {}", entry.old.trim(), entry.new.trim());
+    }
+    loss_action_word(entry.action).to_owned()
+}
+
+fn quest_dialect_plain(text: &str) -> String {
+    match text.trim() {
+        "original" | "oqf" | "Original" => "Original".to_owned(),
+        "eqf" | "eoplus" | "EO+" => "EO+".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// Plain, readable record name for one loss entry (never a raw key or bare
+/// numeric id). Formula entries name their formula.
+pub fn loss_record_name(project: Option<&Project>, entry: &LossEntry, key: &str) -> String {
+    if let Some(formula) = loss_formula_name(entry) {
+        return formula;
+    }
+    let raw = key.trim();
+    if raw.is_empty() {
+        return if entry.table.is_empty() {
+            "Project".to_owned()
+        } else {
+            table_title(&entry.table)
+        };
+    }
+    let Some(project) = project else {
+        return humanize_record_fallback(entry, raw);
+    };
+    let mut key = Key::new(raw).ok();
+    let mut table = entry.table.clone();
+    if let Some(schema) = project.schema(&entry.table)
+        && let Some(attachment) = &schema.attach_to
+    {
+        table = attachment.table.clone();
+    }
+    let exists = |table: &str, key: &Key| {
+        if table == "maps" {
+            project.map_documents.contains_key(key)
+        } else if table == "quests" {
+            project.quests.contains_key(key)
+        } else {
+            project
+                .tables
+                .get(table)
+                .is_some_and(|records| records.contains_key(key))
+        }
+    };
+    if key
+        .as_ref()
+        .is_none_or(|record_key| !exists(&table, record_key))
+        && let Ok(id) = raw.parse::<u32>()
+    {
+        key = project
+            .lock
+            .table(&table)
+            .and_then(|lock| lock.key_of(id))
+            .cloned();
+    }
+    let Some(record_key) = key else {
+        return humanize_record_fallback(entry, raw);
+    };
+    if table.is_empty() || !exists(&table, &record_key) {
+        return humanize_record_fallback(entry, raw);
+    }
+    record_name(project, &table, &record_key)
+}
+
+fn humanize_record_fallback(entry: &LossEntry, raw: &str) -> String {
+    if raw.chars().all(|ch| ch.is_ascii_digit()) && !raw.is_empty() {
+        return format!("{} {raw}", table_singular_title(&entry.table));
+    }
+    humanize_slug(raw)
+}
+
+// ---------------------------------------------------------------------------
 // Schema update dialog descriptions
 // ---------------------------------------------------------------------------
 
@@ -785,9 +1208,9 @@ pub fn schema_update_description(project: &Project, item: &SchemaUpdateItem) -> 
         SchemaUpdateOp::AddEnumValue {
             enum_name,
             label,
-            value,
+            value: _,
         } => format!(
-            "{}: new choice {} ({value})",
+            "{}: new choice {}",
             schema_enum_label(enum_name),
             enum_variant_plain(project, table, enum_name, label)
         ),
@@ -799,9 +1222,9 @@ pub fn schema_update_description(project: &Project, item: &SchemaUpdateItem) -> 
         SchemaUpdateOp::SetEnumValue {
             enum_name,
             label,
-            value,
+            value: _,
         } => format!(
-            "{}: change choice {} value to {value}",
+            "{}: change the stored value of choice {}",
             schema_enum_label(enum_name),
             enum_variant_plain(project, table, enum_name, label)
         ),

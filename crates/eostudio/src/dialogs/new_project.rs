@@ -30,6 +30,7 @@ pub struct NewProjectDialog {
     pub name: String,
     pub preset_index: usize,
     pub git_init: bool,
+    pub edited: bool,
 }
 
 pub fn show_new_project_dialog(
@@ -51,12 +52,10 @@ pub fn show_new_project_dialog(
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::NewProjectResult(result)));
     form.add(
-        Label::new(
-            "Create a project folder with a manifest, schema files, build targets and Git setup.",
-        )
-        .show_accel_char(false)
-        .word_wrap(true)
-        .bounds(14, 12, width - 28, 20),
+        Label::new("Create an empty EO Studio project.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(14, 12, width - 28, 20),
     );
     form.add(Label::new("&Folder:").bounds(14, 52, 72, 14));
     let folder_edit = form.add(
@@ -80,18 +79,25 @@ pub fn show_new_project_dialog(
             .bounds(90, 80, width - 90 - 14, 21)
             .on_change(|text| Msg::Work(WorkMsg::NewProjectName(text))),
     );
-    form.add(Label::new("&Preset:").bounds(14, 116, 72, 14));
+    form.add(Label::new("Game &version:").bounds(14, 116, 80, 14));
     let preset_combo = form.add(
         ComboBox::new()
-            .accessible_name("Preset")
+            .accessible_name("Game version")
             .style(ComboStyle::DropDownList)
-            .items(presets.iter().copied())
+            .items(
+                presets
+                    .iter()
+                    .map(|preset| crate::display::game_version_label(preset)),
+            )
             .selected(preset_index)
-            .bounds(90, 112, 180, 21)
+            .bounds(90, 112, 240, 21)
             .on_change(|row| Msg::Work(WorkMsg::NewProjectPreset(row.unwrap_or(0)))),
     );
     let git_check = form.add(
-        CheckBox::new("Initialize a Git repository and configure the ID-lock merge driver")
+        CheckBox::new("Track changes with Git")
+            .hint(
+                "Creates a Git repository and configures the ID-lock merge driver so ids.lock.toml merges cleanly.",
+            )
             .checked(true)
             .bounds(90, 144, 520, 17)
             .on_change(|checked| Msg::Work(WorkMsg::NewProjectGitInit(checked))),
@@ -144,6 +150,7 @@ pub fn show_new_project_dialog(
         name,
         preset_index,
         git_init: true,
+        edited: false,
     };
     update_dialog(ui, &dialog);
     dialog
@@ -202,13 +209,25 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &NewProjectDialog) {
     });
     match validate_new_project(&dialog.folder, &dialog.name, dialog.preset_index) {
         Ok((folder, _, preset)) => {
-            ui[dialog.validation].set_caption(format!(
-                "Folder is available. Preset {preset} will copy the schema files."
-            ));
+            let caption = if dialog.edited {
+                format!(
+                    "Ready to create the project with {}.",
+                    crate::display::game_version_label(&preset)
+                )
+            } else {
+                "Choose a folder and name; the selected game version's schema files will be copied."
+                    .to_owned()
+            };
+            ui[dialog.validation].set_caption(caption);
             ui[dialog.ok].set_enabled(!folder.as_os_str().is_empty());
         }
         Err(error) => {
-            ui[dialog.validation].set_caption(error);
+            let caption = if dialog.edited {
+                error
+            } else {
+                "Enter a folder and project name to create the project.".to_owned()
+            };
+            ui[dialog.validation].set_caption(caption);
             ui[dialog.ok].set_enabled(false);
         }
     }
@@ -271,18 +290,21 @@ impl App {
             WorkMsg::NewProjectFolder(text) => {
                 if let Some(dialog) = self.new_project_dialog.as_mut() {
                     dialog.folder = text;
+                    dialog.edited = true;
                     update_dialog(ui, dialog);
                 }
             }
             WorkMsg::NewProjectName(text) => {
                 if let Some(dialog) = self.new_project_dialog.as_mut() {
                     dialog.name = text;
+                    dialog.edited = true;
                     update_dialog(ui, dialog);
                 }
             }
             WorkMsg::NewProjectPreset(row) => {
                 if let Some(dialog) = self.new_project_dialog.as_mut() {
                     dialog.preset_index = row;
+                    dialog.edited = true;
                     update_dialog(ui, dialog);
                 }
             }

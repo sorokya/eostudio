@@ -1572,14 +1572,31 @@ fn validate_map_size(width: i32, height: i32) -> Result<(), EditError> {
     Ok(())
 }
 
-/// Builds a command that creates a new empty map of `width` x `height`.
+/// Builds a command that creates a new empty map of `width` x `height` with
+/// the default name `"New Map"`.
 pub fn create_map_command(
     project: &Project,
     width: i32,
     height: i32,
 ) -> Result<Command, EditError> {
+    create_named_map_command(project, "New Map", width, height)
+}
+
+/// Builds a command that creates a new empty map with `name` and the header's
+/// stored `width` x `height` (maximum tile coordinates, `0..=252`).
+pub fn create_named_map_command(
+    project: &Project,
+    name: &str,
+    width: i32,
+    height: i32,
+) -> Result<Command, EditError> {
     validate_map_size(width, height)?;
-    let name = "New Map";
+    let trimmed = name.trim();
+    let name = if trimmed.is_empty() {
+        "New Map"
+    } else {
+        trimmed
+    };
     let key = unique_map_key(project, name);
     Ok(Command::CreateMap {
         key,

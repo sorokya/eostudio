@@ -1096,13 +1096,21 @@ pub fn detect(files: &[DeepFile]) -> Result<DeepDetection, DeepError> {
         return Err(DeepError::Detect(failures.join("; ")));
     }
     if candidates.len() > 1 && candidates.contains(presets::DEFAULT_PRESET) {
-        let names = candidates.into_iter().collect::<Vec<_>>().join(", ");
+        let names = candidates.into_iter().collect::<Vec<_>>();
+        let note = match names.as_slice() {
+            [first, second] => format!(
+                "Both {first} and {second} can read the Deep files; using {}",
+                presets::DEFAULT_PRESET
+            ),
+            names => format!(
+                "{} all parse the Deep files; using {}",
+                names.join(", "),
+                presets::DEFAULT_PRESET
+            ),
+        };
         return Ok(DeepDetection {
             preset: presets::DEFAULT_PRESET.to_owned(),
-            notes: vec![format!(
-                "presets {names} all parse the Deep files; using {}",
-                presets::DEFAULT_PRESET
-            )],
+            notes: vec![note],
         });
     }
     let preset = candidates

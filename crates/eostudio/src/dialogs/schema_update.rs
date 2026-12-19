@@ -77,8 +77,13 @@ pub fn show_schema_update_dialog(
     form.add(Label::new("&Preset:").bounds(14, 50, 60, 14));
     let preset_combo = form.add(
         ComboBox::new()
+            .accessible_name("Preset")
             .style(ComboStyle::DropDownList)
-            .items(presets_list.iter().copied())
+            .items(
+                presets_list
+                    .iter()
+                    .map(|preset| display::game_version_label(preset)),
+            )
             .selected(preset_index)
             .bounds(78, 46, 180, 21)
             .on_change(|row| Msg::Work(WorkMsg::SchemaUpdatePreset(row.unwrap_or(0)))),
@@ -222,8 +227,8 @@ fn populate(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog, project: &Project
             y += 18;
             for (index, item) in entries {
                 let mut caption = display::schema_update_description(project, item);
-                if item.warning.is_some() {
-                    caption.push_str(" \u{2014} alters or removes existing data");
+                if let Some(warning) = &item.warning {
+                    caption.push_str(&format!(" \u{2014} {warning}"));
                 }
                 let mut detail = item.description.clone();
                 if let Some(warning) = &item.warning {
@@ -252,16 +257,35 @@ fn populate(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog, project: &Project
     refresh_summary(ui, dialog);
 }
 
+fn join_names(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        many => {
+            let (last, rest) = many.split_last().expect("non-empty");
+            format!("{} and {last}", rest.join(", "))
+        }
+    }
+}
+
 fn refresh_summary(ui: &mut Ui<Msg>, dialog: &SchemaUpdateDialog) {
     let selected = dialog.selected.iter().filter(|selected| **selected).count();
     let total = dialog.plan.items.len();
-    let tables = dialog.plan.grouped().len();
+    let preset = display::game_version_label(&dialog.plan.preset);
     let text = if total == 0 {
-        format!("No differences from preset {}.", dialog.plan.preset)
+        format!("No differences from {preset}.")
     } else {
+        let tables: Vec<String> = dialog
+            .plan
+            .grouped()
+            .into_iter()
+            .map(|(table, _)| display::table_title(table))
+            .collect();
         format!(
-            "{selected} of {total} change(s) selected across {tables} table(s) (preset {}).",
-            dialog.plan.preset
+            "{selected} of {total} {} selected in {} ({preset}).",
+            if total == 1 { "change" } else { "changes" },
+            join_names(&tables)
         )
     };
     ui[dialog.summary].set_caption(text);
@@ -350,14 +374,17 @@ fn apply_selected(app: &mut App, ui: &mut Ui<Msg>, all: bool) {
                     entries
                         .iter()
                         .any(|(index, _)| selected.get(*index).copied().unwrap_or(false))
-                        .then(|| table.to_owned())
+                        .then(|| display::table_title(table))
                 })
                 .collect();
+            let count = selected.iter().filter(|checked| **checked).count();
             let message = format!(
-                "Updated schema(s) {} from preset {} ({} change(s) selected)",
-                changed.join(", "),
-                plan.preset,
-                selected.iter().filter(|checked| **checked).count()
+                "Updated {} schema{} from {} ({} {} selected)",
+                join_names(&changed),
+                if changed.len() == 1 { "" } else { "s" },
+                display::game_version_label(&plan.preset),
+                count,
+                if count == 1 { "change" } else { "changes" }
             );
             if let Some(notice) = notice {
                 app.log_output(ui, format!("{message} ({notice})"));
@@ -409,6 +436,7 @@ impl App {
                 let Some(mut dialog) = self.schema_update_dialog.take() else {
                     return;
                 };
+                ui[dialog.preset_combo].select(Some(dialog.preset_index));
                 rebuild_for_preset(self, ui, &mut dialog);
                 self.schema_update_dialog = Some(dialog);
             }

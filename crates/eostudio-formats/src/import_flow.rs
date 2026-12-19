@@ -147,13 +147,14 @@ pub struct SourceCandidate {
 }
 
 impl SourceCandidate {
-    /// A readable label for the source (the file path, or the first path plus
-    /// the number of extra parts).
+    /// A readable label for the source relative to the folder the user added
+    /// (`server/pub/dat001.eif`), or the first relative path plus the number of
+    /// extra parts.
     pub fn display_source(&self) -> String {
         match self.files.as_slice() {
             [] => self.origin.clone(),
-            [only] => only.source_path.clone(),
-            [first, rest @ ..] => format!("{} (+{} more)", first.source_path, rest.len()),
+            [only] => only.relative.clone(),
+            [first, rest @ ..] => format!("{} (+{} more)", first.relative, rest.len()),
         }
     }
 
@@ -164,10 +165,10 @@ impl SourceCandidate {
             .files
             .first()
             .map(|file| {
-                file.source_path
+                file.relative
                     .rsplit(['/', '\\'])
                     .next()
-                    .unwrap_or(&file.source_path)
+                    .unwrap_or(&file.relative)
                     .to_owned()
             })
             .unwrap_or_else(|| self.origin.clone());
@@ -203,14 +204,16 @@ pub struct DiscoveryRow {
     pub format: DetectedFormat,
     /// The source file of a skipped row (when `candidates` is empty).
     pub source_path: Option<String>,
+    /// The skipped source path relative to its added folder, when known.
+    pub source_relative: Option<String>,
     /// Why this row is listed and skipped, if it cannot be imported.
     pub skipped_reason: Option<String>,
 }
 
 impl DiscoveryRow {
-    /// Whether two or more sources provide this data set.
+    /// Whether two or more differing sources provide this data set.
     pub fn is_conflict(&self) -> bool {
-        self.candidates.len() > 1
+        self.candidates.len() > 1 && !self.identical
     }
 
     /// Whether the row can be included in an import.
@@ -258,14 +261,15 @@ impl DiscoveryRow {
                 candidate.format.label()
             ));
             for file in &candidate.files {
-                if file.relative != file.source_path {
-                    lines.push(format!("    {}", file.relative));
+                if file.source_path != file.relative {
+                    lines.push(format!("    {}", file.source_path));
                 }
             }
         }
         if self.identical && self.candidates.len() > 1 {
-            lines
-                .push("All sources are byte-identical; the choice makes no difference.".to_owned());
+            lines.push(
+                "Both sources are byte-identical; the choice makes no difference.".to_owned(),
+            );
         }
         lines.join("\n")
     }
@@ -867,6 +871,7 @@ pub fn discover(files: &[DetectedFile]) -> Discovery {
                     identical: false,
                     format: file.format,
                     source_path: Some(file.source_path.clone()),
+                    source_relative: Some(file.relative.clone()),
                     skipped_reason: file
                         .skipped_reason
                         .clone()
@@ -886,6 +891,7 @@ pub fn discover(files: &[DetectedFile]) -> Discovery {
                 identical: false,
                 format: file.format,
                 source_path: None,
+                source_relative: None,
                 skipped_reason: None,
             });
         let candidate = row
@@ -977,13 +983,19 @@ fn preset_detection(schema_matches: Option<BTreeSet<String>>) -> PresetDetection
             .filter(|name| matched.contains(**name))
             .map(|name| (*name).to_owned())
             .collect();
-        let names = names_ordered.join(" and ");
+        let note = match names_ordered.as_slice() {
+            [first, second] => format!(
+                "Both {first} and {second} can read the added files; choose the game version."
+            ),
+            names => format!(
+                "{} all parse the added files; choose the game version.",
+                names.join(", ")
+            ),
+        };
         return PresetDetection {
             detected: None,
             choices: names_ordered,
-            notes: vec![format!(
-                "{names} all parse the added files; choose the game version."
-            )],
+            notes: vec![note],
         };
     }
     // Files parsed individually but no single preset parses them all.
@@ -1484,6 +1496,11 @@ mod tests {
         // Both presets share the layouts, so the real data is ambiguous.
         assert!(discovery.preset.is_ambiguous());
         assert_eq!(discovery.preset.choices, vec!["0.3.x", "0.0.28"]);
+        assert!(
+            discovery.preset.notes[0].starts_with("Both 0.3.x and 0.0.28 can read"),
+            "two presets are described with 'both': {:?}",
+            discovery.preset.notes
+        );
         // Split parts from one folder are grouped into one candidate.
         let rows = discover(&[
             DetectedFile {
@@ -1657,6 +1674,20 @@ mod tests {
         let discovery = discover(&[same_a, same_b]);
         let row = &discovery.rows[0];
         assert!(row.identical);
+        assert!(
+            !row.is_conflict(),
+            "byte-identical copies are not a conflict"
+        );
         assert!(row.tooltip(0).contains("byte-identical"));
+        assert!(
+            row.candidates[0]
+                .display_source()
+                .starts_with("pub/dat001.eif")
+        );
+        assert!(
+            row.tooltip(1).contains("client/pub/dat001.eif"),
+            "tooltip keeps the full source path: {}",
+            row.tooltip(1)
+        );
     }
 }
