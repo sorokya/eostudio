@@ -18,9 +18,9 @@ use eostudio_core::search::{SearchLocation, SearchMatch};
 use eostudio_core::validate::{
     BEHAVIOR_TARGET_MISSING, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF, ENTITY_REQUIRES,
     HELP_BROKEN_LINK, HELP_ENCODING, HELP_UNKNOWN_TAG, LEVEL_ABOVE_CAP, LIST_SIZE, Location,
-    MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP, TILE_OFF_MAP,
-    UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE, WARP_OFF_MAP,
-    WARP_TARGET_OFF_MAP,
+    MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP, STRING_ENCODING,
+    TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE,
+    WARP_OFF_MAP, WARP_TARGET_OFF_MAP, WORD_FILTER_DELIMITER,
 };
 use eostudio_formats::loss::{LossAction, LossEntry};
 
@@ -1576,7 +1576,8 @@ pub fn problem_category(code: &str) -> String {
         ENTITY_REQUIRES => "Missing tile below",
         HELP_UNKNOWN_TAG => "Unknown help tag",
         HELP_BROKEN_LINK => "Broken help link",
-        HELP_ENCODING => "Text not supported",
+        HELP_ENCODING | STRING_ENCODING => "Text not supported",
+        WORD_FILTER_DELIMITER => "Invalid word entry",
         "schema-error" => "Schema error",
         other => {
             let text = other.replace(['_', '-'], " ");

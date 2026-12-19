@@ -25,6 +25,6 @@ pub use model::{
     GridLayerDef, GroupHints, Header, HeaderItem, HeaderRole, Layout, LayoutItem, LayoutKind,
     LengthPrefix, MapSchema, NamedEncoding, PAPERDOLL_ATTR_VALUES, PREVIEW_ATTR_VALUES,
     PreviewPane, ROLE_NAMES, Role, ScalarEncoding, Schema, Stat, StringDerived, StringEncoding,
-    StringGroupColumn, StringGroupDef, StringLayout, StringLength, StringTableDef, TextLength,
-    TextTransform,
+    StringGroupColumn, StringGroupDef, StringGroupLayout, StringLayout, StringLength,
+    StringTableDef, TextLength, TextTransform,
 };

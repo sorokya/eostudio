@@ -1091,6 +1091,11 @@ pub enum StringsMsg {
         doc: DocKey,
         row: usize,
     },
+    /// The detail editor below the grid changed the selected cell's text.
+    DetailChanged {
+        doc: DocKey,
+        text: String,
+    },
     AddLine {
         doc: DocKey,
     },

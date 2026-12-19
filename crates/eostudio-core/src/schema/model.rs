@@ -455,6 +455,46 @@ pub struct StringGroupColumn {
     pub file: String,
 }
 
+/// How a grouped document's lines map to logical rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StringGroupLayout {
+    /// One line per row and language (`dat006` UI texts).
+    #[default]
+    Lines,
+    /// Two lines per row and language: a title followed by a message
+    /// (eo-verity client/game-0.3.29k/Stringunit.cpp:68-83, where
+    /// `GetDialogText(dialog_id, want_body)` reads lines `2*id-2` and
+    /// `2*id-1`).
+    Pairs,
+}
+
+impl StringGroupLayout {
+    /// Parses the schema's group layout name.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "lines" => Some(Self::Lines),
+            "pairs" => Some(Self::Pairs),
+            _ => None,
+        }
+    }
+
+    /// The canonical schema name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lines => "lines",
+            Self::Pairs => "pairs",
+        }
+    }
+
+    /// Number of EDF lines per logical row and language.
+    pub fn lines_per_row(self) -> usize {
+        match self {
+            Self::Lines => 1,
+            Self::Pairs => 2,
+        }
+    }
+}
+
 /// A grouped document presenting the same string ids in several languages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StringGroupDef {
@@ -462,6 +502,8 @@ pub struct StringGroupDef {
     pub id: String,
     /// User-facing document title, e.g. `Dialog Texts`.
     pub title: String,
+    /// How each language file's lines map to rows.
+    pub layout: StringGroupLayout,
     /// Language columns in display order.
     pub columns: Vec<StringGroupColumn>,
 }

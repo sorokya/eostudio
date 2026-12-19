@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::drops::effective_drop_rates;
 use crate::edit::RecordRef;
@@ -31,6 +31,10 @@ pub const HELP_UNKNOWN_TAG: &str = "help-unknown-tag";
 pub const HELP_BROKEN_LINK: &str = "help-broken-link";
 /// The stable code for help text that cannot be encoded as Windows-1252.
 pub const HELP_ENCODING: &str = "help-encoding";
+/// The stable code for EDF string text that cannot be encoded as Windows-1252.
+pub const STRING_ENCODING: &str = "string-encoding";
+/// The stable code for a Word Filter entry split by an extra `:` delimiter.
+pub const WORD_FILTER_DELIMITER: &str = "word-filter-delimiter";
 /// The stable code for a missing referenced key.
 pub const MISSING_REF: &str = "missing-ref";
 /// The stable code for a value outside its schema bounds.
@@ -91,6 +95,8 @@ pub const CODE_NAMES: &[&str] = &[
     HELP_UNKNOWN_TAG,
     HELP_BROKEN_LINK,
     HELP_ENCODING,
+    STRING_ENCODING,
+    WORD_FILTER_DELIMITER,
 ];
 
 /// The severity of a validation problem.
@@ -245,6 +251,7 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     validate_unreachable_drops(project, &mut problems);
     validate_orphan_attached(project, &mut problems);
     validate_help_pages(project, &mut problems);
+    validate_string_tables(project, &mut problems);
     validate_quests(project, &mut problems);
 
     sort_problems(&mut problems);
@@ -348,6 +355,94 @@ fn validate_help_pages(project: &Project, problems: &mut Vec<Problem>) {
                         "unknown EHF tag argument `{argument}` in <{tag}> (expected `noicon`)"
                     ),
                 });
+            }
+        }
+    }
+}
+
+/// Validates the stored EDF string tables under `client/strings/` against the
+/// character set the 0.3.29K client can load. Borland's `TStringList` reads
+/// files in the system ANSI code page (Windows-1252 on the English client;
+/// eo-verity client/game-0.3.29k/Ctrl_credits.cpp:70-100,
+/// Stringunit.cpp:46-120), and the EDF byte scramblers do not change the
+/// character set. Word Filter (`layout = "list"`) entries are
+/// separated by the schema delimiter (`Packetcontrols.cpp:52-83`), so an empty
+/// token means an entry contained a stray `:` when it was edited by hand.
+fn validate_string_tables(project: &Project, problems: &mut Vec<Problem>) {
+    for table in &project.string_schema.tables {
+        if table.is_derived() {
+            continue;
+        }
+        let relative = format!("strings/{}.toml", table.file);
+        let Some(bytes) = project.client_files.get(&relative) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        #[derive(Deserialize)]
+        struct StoredStringTable {
+            lines: Vec<String>,
+        }
+        let Ok(stored) = toml::from_str::<StoredStringTable>(text) else {
+            continue;
+        };
+        for (index, line) in stored.lines.iter().enumerate() {
+            let line_number = index + 1;
+            let location = Location::File {
+                path: format!("client/{relative}:{line_number}"),
+            };
+            if let Some(ch) = crate::text::cp1252_unencodable(line) {
+                let shown = if ch.is_control() {
+                    "a control character".to_owned()
+                } else {
+                    format!("'{ch}'")
+                };
+                problems.push(Problem {
+                    severity: Severity::Error,
+                    code: STRING_ENCODING,
+                    location: location.clone(),
+                    message: format!(
+                        "line {line_number} contains {shown}, which the game can't display; use characters from the game's character set"
+                    ),
+                });
+            }
+            if line.contains(['\r', '\n']) {
+                problems.push(Problem {
+                    severity: Severity::Error,
+                    code: STRING_ENCODING,
+                    location: location.clone(),
+                    message: format!(
+                        "line {line_number} contains a line break; each text entry must be one line"
+                    ),
+                });
+            }
+            if let crate::schema::StringLayout::List { delimiter } = table.layout
+                && !line.is_empty()
+            {
+                let mut tokens: Vec<&str> = line.split(delimiter).collect();
+                if line.ends_with(delimiter) {
+                    tokens.pop();
+                }
+                if tokens.iter().any(|token| token.is_empty()) {
+                    problems.push(Problem {
+                        severity: Severity::Error,
+                        code: WORD_FILTER_DELIMITER,
+                        location: location.clone(),
+                        message: format!(
+                            "word filter entry is empty because a '{delimiter}' splits words; each entry must be one word"
+                        ),
+                    });
+                } else if !line.ends_with(delimiter) {
+                    problems.push(Problem {
+                        severity: Severity::Error,
+                        code: WORD_FILTER_DELIMITER,
+                        location,
+                        message: format!(
+                            "word filter entry is missing its '{delimiter}' terminator"
+                        ),
+                    });
+                }
             }
         }
     }
@@ -3118,6 +3213,47 @@ mod tests {
     fn all_codes_are_unique_and_documented() {
         let unique: std::collections::BTreeSet<&str> = CODE_NAMES.iter().copied().collect();
         assert_eq!(unique.len(), CODE_NAMES.len());
+    }
+
+    #[test]
+    fn string_tables_report_unencodable_text_and_bad_word_entries() {
+        let mut project = Project::from_preset("0.3.x", "Strings validation").expect("preset");
+        project.insert_client_file(
+            "strings/dat001.toml".to_owned(),
+            "encoding = \"plain\"\nlines = [\"ok\", \"not \u{4e16}\"]\ntrailing_newline = true\n"
+                .as_bytes()
+                .to_vec(),
+        );
+        project.insert_client_file(
+            "strings/dat003.toml".to_owned(),
+            "encoding = \"whole_file_scramble_26\"\nlines = [\"good::bad:\"]\ntrailing_newline = false\n"
+                .as_bytes()
+                .to_vec(),
+        );
+        let refs = RefIndex::build(&project);
+        let problems = validate(&project, &refs);
+        assert!(
+            problems.iter().any(|problem| {
+                problem.code == STRING_ENCODING
+                    && problem.severity == Severity::Error
+                    && problem.location
+                        == Location::File {
+                            path: "client/strings/dat001.toml:2".to_owned(),
+                        }
+                    && problem.message.contains('世')
+            }),
+            "{problems:?}"
+        );
+        assert!(
+            problems.iter().any(|problem| {
+                problem.code == WORD_FILTER_DELIMITER
+                    && problem.location
+                        == Location::File {
+                            path: "client/strings/dat003.toml:1".to_owned(),
+                        }
+            }),
+            "{problems:?}"
+        );
     }
 
     #[test]

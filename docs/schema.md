@@ -90,6 +90,7 @@ delimiter = ":"
 [[string_groups]]
 id = "dialog"
 title = "Dialog Texts"
+layout = "pairs"          # lines (default) | pairs
 
 [[string_groups.columns]]
 language = "English"
@@ -105,12 +106,18 @@ file = "dat005"
   `DAT001.ID{size*3013-11:145:aeo_count:size*21}` from the encoded credits
   table (`../eo-verity/client/game/Ctrl_credits.cpp:141-214`) and is what
   client export writes for `dat002.edf`.
-- A **group** declares a multilingual document: its title and ordered
-  columns, each naming a language and an EDF file. The studio shows one row
-  per string id and one column per language; a cell edit writes the target
-  language's `client/strings/<file>.toml`, and a missing entry shows empty.
-  Grouped files have no individual tree rows; the group document is keyed by
-  its first column's file.
+- A **group** declares a multilingual document: its title, optional `layout`
+  (`lines` by default, or `pairs`) and ordered columns, each naming a language
+  and an EDF file. The studio shows one row per string id and one column per
+  language; a cell edit writes the target language's
+  `client/strings/<file>.toml`, and a missing entry shows empty. A `pairs`
+  group reads two lines per row and language, shown as Title and Message
+  columns: the 0.3.29K client reads dialog `id` as title line `2*id-2` and
+  message line `2*id-1` (`../eo-verity/client/game-0.3.29k/Stringunit.cpp:68-83`).
+  Rows can be added, inserted, moved and removed across every language file in
+  one undo step; the detail pane below the grid shows and edits the full
+  selected cell. Grouped files have no individual tree rows; the group
+  document is keyed by its first column's file.
 - Table and group titles, languages, files, encodings and layouts all come
   from this schema; the app has no built-in language or EDF-file table.
 
