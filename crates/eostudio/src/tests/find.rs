@@ -738,3 +738,109 @@ fn find_quest_result_opens_quest_at_the_matched_line() {
     let expected_start = crate::shell::find::line_char_range(&memo_text, line).0;
     assert_eq!(h.ui()[memo].caret(), expected_start);
 }
+
+#[test]
+fn w4_find_rows_name_records_plain_labels_no_timing_and_screenshots_both_sizes() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping w4_find rows test: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping w4_find rows test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("w4-find-rows");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&project_dir).expect("create project dir");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    for (width, height) in [(1024, 768), (1920, 1080)] {
+        let config = temp.path.join(format!("config-{width}"));
+        fs::create_dir_all(&config).expect("create config dir");
+        let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().open.is_none() {
+            assert!(Instant::now() < deadline, "project load timed out");
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+        h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+        let _ = h.render();
+        h.run_timers();
+        h.type_text("wraith");
+        drive_find(&mut h);
+        let _ = h.render();
+
+        let tables_check = h.app().find.widgets.tables;
+        let status_label = h.app().find.widgets.status;
+        let list = h.app().find.widgets.list;
+        assert_eq!(
+            h.ui()[tables_check].caption(),
+            "&Records",
+            "the scope checkbox uses plain Records wording"
+        );
+        let status = h.ui()[status_label].caption().to_owned();
+        assert!(
+            !status.contains(" ms") && !status.contains("ms"),
+            "Find status has no timing noise: {status:?}"
+        );
+        assert!(
+            h.app()
+                .output_lines
+                .iter()
+                .any(|line| line.starts_with("Find:") && line.contains(" ms")),
+            "Find timing goes to Output: {:?}",
+            h.app().output_lines
+        );
+        let results = h.app().find.results.clone();
+        assert!(!results.is_empty());
+        let mut saw_key_match = false;
+        for (result_index, result) in results.iter().enumerate() {
+            let Some(item_row) = h
+                .app()
+                .find
+                .view_rows
+                .iter()
+                .position(|index| *index == result_index)
+            else {
+                continue;
+            };
+            let item = h.ui()[list].item(item_row);
+            let caption = item.caption().to_owned();
+            assert!(
+                !caption.contains("Record key"),
+                "Find rows never show 'Record key': {caption:?}"
+            );
+            if let SearchLocation::Record { table, key, path } = &result.location {
+                let project = h.app().open.as_ref().expect("project open").project.clone();
+                let name = crate::display::record_name(&project, table, key);
+                let table_title = crate::display::table_title(table);
+                assert!(
+                    caption.contains(&name),
+                    "Find result caption shows the record's display name {name:?}: {caption:?}"
+                );
+                assert!(
+                    caption.contains(&table_title),
+                    "Find result caption shows the table {table_title:?}: {caption:?}"
+                );
+                if path.is_none() {
+                    saw_key_match = true;
+                    assert!(
+                        caption.contains("Key"),
+                        "a key match names the key field plainly: {caption:?}"
+                    );
+                    assert!(
+                        !item.text(1).contains('_'),
+                        "key match text is humanised: {:?}",
+                        item.text(1)
+                    );
+                }
+            }
+        }
+        assert!(saw_key_match, "the search includes a record key match");
+        save_app_screenshot(&mut h, &format!("w4-search-find-{width}.png"));
+    }
+}

@@ -46,7 +46,7 @@ use crate::msg::{
 use crate::settings::{ProjectWorkspace, Settings};
 use crate::shell::git_panel::{self, GitPanelState};
 use crate::shell::project_tree::{self, ProjectTreeState};
-use crate::shell::{dock, find, goto, menus, palette, problems, status, toolbar, welcome};
+use crate::shell::{dock, find, menus, problems, search, status, toolbar, welcome};
 
 const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
 
@@ -123,8 +123,7 @@ pub struct App {
     // kept as the public list handle for shell/tests; state owns the same handle
     pub(crate) problems_list: Handle<ListView<Msg>>,
     pub(crate) problem_state: problems::ProblemsState,
-    pub(crate) goto_state: goto::GotoState,
-    pub(crate) palette_state: palette::PaletteState,
+    pub(crate) search_state: search::SearchState,
     pub(crate) output: Handle<Memo<Msg>>,
     pub(crate) toolbar: Handle<ToolBar<Msg>>,
     pub(crate) status: Handle<StatusBar>,
@@ -274,10 +273,8 @@ impl Application for App {
         let problem_state = problems::ProblemsState::new(chrome.problems_widgets);
         let find_state = find::FindState::new(chrome.find_widgets);
         let git_state = GitPanelState::new(chrome.git_widgets);
-        let goto_pick = form.add(goto::build_pick_list());
-        let goto_state = goto::GotoState::new(goto_pick);
-        let palette_pick = form.add(palette::build_pick_list());
-        let palette_state = palette::PaletteState::new(palette_pick);
+        let search_pick = form.add(search::build_pick_list());
+        let search_state = search::SearchState::new(search_pick);
         let map_pick = form.add(map_doc::activation_picker());
 
         let mut app = App {
@@ -294,8 +291,7 @@ impl Application for App {
             tree,
             problems_list,
             problem_state,
-            goto_state,
-            palette_state,
+            search_state,
             output: chrome.output,
             toolbar,
             status,
@@ -408,11 +404,41 @@ impl Application for App {
         self.sync_preview_promotions(ui);
         if revision != self.open.as_ref().map(|open| open.project.revision()) {
             self.promote_active_preview(ui);
+            self.refresh_after_project_revision(ui);
         }
     }
 }
 
 impl App {
+    /// Refreshes every derived surface after a project mutation: other open
+    /// record editors (reference grids and fields), open tab titles, the
+    /// window menu, the search index and Find results.
+    fn refresh_after_project_revision(&mut self, ui: &mut Ui<Msg>) {
+        if self.open.is_none() {
+            return;
+        }
+        self.refresh_open_record_editors(ui);
+        if let Some(open) = self.open.as_ref() {
+            let project = open.project.clone();
+            let panels: Vec<(Handle<bevel::DockPanel>, DocKey)> = self
+                .documents
+                .iter()
+                .map(|document| (document.panel, document.key.clone()))
+                .collect();
+            for (panel, key) in panels {
+                let title = document_title(Some(&project), &key);
+                ui.set_panel_title(panel, title);
+            }
+        }
+        self.refresh_window_menu(ui);
+        self.refresh_search_after_revision(ui);
+        self.find_project_revision_changed(ui);
+        self.refresh_problems_view(ui);
+        self.sync_problem_status(ui);
+        self.refresh_commands(ui);
+        self.sync_caption(ui);
+    }
+
     /// Routes one project mutation through `edit_project_fields`, keeping the
     /// tree tooltip context's weak project/ref handles valid.
     pub(crate) fn edit_project<R>(
@@ -432,7 +458,17 @@ impl App {
             Msg::Help(message) => self.handle_help(ui, message),
             Msg::Editor(message) => self.handle_editor(ui, message),
             Msg::Tree(TreeMsg::ContextMenu(point)) => {
-                if !crate::map_edit::context_menu::map_context_menu(self, ui, point)
+                if ui.has_focus(self.problem_state.list) {
+                    if let Some(row) = ui[self.problem_state.list].selection()
+                        && self
+                            .problem_state
+                            .view
+                            .get(row)
+                            .is_some_and(|entry| entry.count > 1)
+                    {
+                        self.handle_problems(ui, crate::msg::ProblemsMsg::PlacesMenu { row });
+                    }
+                } else if !crate::map_edit::context_menu::map_context_menu(self, ui, point)
                     && !git_panel::editor_context_menu(self, ui, point)
                 {
                     self.handle_tree_message(ui, TreeMsg::ContextMenu(point));
@@ -447,8 +483,7 @@ impl App {
                 self.handle_ref_message(ui, message)
             }
             Msg::Problems(message) => self.handle_problems(ui, message),
-            Msg::Goto(message) => self.handle_goto_message(ui, message),
-            Msg::Palette(message) => self.handle_palette_message(ui, message),
+            Msg::Search(message) => self.handle_search_message(ui, message),
             Msg::Find(message) => self.handle_find(ui, message),
             Msg::Command(message) => self.handle_command_message(ui, message),
             Msg::Map(message) => self.handle_map_message(ui, message),
@@ -1521,7 +1556,7 @@ impl App {
         self.tree_project_loaded(ui);
         self.tree
             .restore_expanded(ui, &mut self.project_tree, &workspace.tree_expanded);
-        self.goto_project_loaded(ui);
+        self.search_project_loaded(ui);
         self.find_project_loaded(ui);
         status::set_project(ui, self.status, name);
         self.load_problems(ui, problems, validate_ms);
@@ -1652,7 +1687,7 @@ impl App {
         self.activate_palette_tab = false;
         self.bitmaps = None;
         self.tree_project_closed(ui);
-        self.clear_goto_project(ui);
+        self.search_project_closed(ui);
         self.find_project_closed(ui);
         git_panel::project_closed(self, ui);
         self.clear_problems(ui);
@@ -6064,13 +6099,17 @@ impl App {
         self.sync_empty_workspace(ui);
     }
 
-    pub(crate) fn refresh_commands(&self, ui: &mut Ui<Msg>) {
-        let has_project = self.open.is_some();
-        menus::set_new_project_shortcut(ui, self.form, !has_project);
-        menus::set_project_commands(ui, self.form, has_project);
-        menus::set_git_commands(ui, self.form, has_project, self.git.repo_root.is_some());
-        let targets: Vec<(String, String)> = self
-            .open
+    fn active_open_document<'a>(&'a self, ui: &Ui<Msg>) -> Option<&'a Document> {
+        let active = ui[self.dock].active_document_id().map(str::to_owned);
+        active.as_deref().and_then(|id| {
+            self.documents
+                .iter()
+                .find(|document| document.open && document.key.panel_id() == id)
+        })
+    }
+
+    fn build_target_labels(&self) -> Vec<(String, String)> {
+        self.open
             .as_ref()
             .map(|open| {
                 eostudio_core::project::ordered_target_names(&open.project.manifest.targets)
@@ -6082,16 +6121,12 @@ impl App {
                     })
                     .collect()
             })
-            .unwrap_or_default();
-        menus::update_build_menu(ui, self.form, has_project, &targets);
-        toolbar::set_enabled(ui, self.toolbar, has_project);
-        let active = ui[self.dock].active_document_id().map(str::to_owned);
-        let active_document = active.as_deref().and_then(|id| {
-            self.documents
-                .iter()
-                .find(|document| document.open && document.key.panel_id() == id)
-        });
-        let tree_focus = ui.has_focus(self.project_tree) || self.tree.filter_has_focus(ui);
+            .unwrap_or_default()
+    }
+
+    fn undo_redo_labels(&self, ui: &Ui<Msg>) -> (Option<String>, Option<String>) {
+        let active_document = self.active_open_document(ui);
+        let tree_focus = self.tree_or_filter_focused(ui);
         let use_project = match active_document {
             None => true,
             Some(document) => {
@@ -6133,6 +6168,52 @@ impl App {
                 redo_label = self.project_undo.redo_command().map(Command::label);
             }
         }
+        (undo_label, redo_label)
+    }
+
+    /// The live context used by the command palette, mirroring the menu enable
+    /// state computed in `refresh_commands`.
+    pub(crate) fn command_availability(
+        &self,
+        ui: &Ui<Msg>,
+    ) -> crate::shell::commands::CommandAvailability {
+        let has_project = self.open.is_some();
+        let active_document = self.active_open_document(ui);
+        let (undo, redo) = self.undo_redo_labels(ui);
+        let targets = self.build_target_labels();
+        let has_map = active_document
+            .and_then(|document| document.map.as_ref())
+            .is_some();
+        let has_selection = active_document
+            .and_then(|document| document.map.as_ref())
+            .is_some_and(|map| map.edit.selection.is_some());
+        crate::shell::commands::CommandAvailability {
+            has_project,
+            document_count: self
+                .documents
+                .iter()
+                .filter(|document| document.open)
+                .count(),
+            can_undo: undo.is_some(),
+            can_redo: redo.is_some(),
+            active_map: has_map,
+            has_map_selection: has_selection,
+            has_clipboard: self.clipboard.is_some(),
+            git_repo: has_project && self.git.repo_root.is_some(),
+            has_build_targets: has_project && !targets.is_empty(),
+        }
+    }
+
+    pub(crate) fn refresh_commands(&self, ui: &mut Ui<Msg>) {
+        let has_project = self.open.is_some();
+        menus::set_new_project_shortcut(ui, self.form, !has_project);
+        menus::set_project_commands(ui, self.form, has_project);
+        menus::set_git_commands(ui, self.form, has_project, self.git.repo_root.is_some());
+        let targets = self.build_target_labels();
+        menus::update_build_menu(ui, self.form, has_project, &targets);
+        toolbar::set_enabled(ui, self.toolbar, has_project);
+        let active_document = self.active_open_document(ui);
+        let (undo_label, redo_label) = self.undo_redo_labels(ui);
         menus::set_edit_commands(ui, self.form, undo_label.is_some(), redo_label.is_some());
         set_edit_menu_captions(ui, self.form, undo_label.as_deref(), redo_label.as_deref());
         ui[self.toolbar].set_button_enabled(toolbar::UNDO, undo_label.is_some());

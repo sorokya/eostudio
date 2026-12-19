@@ -3854,13 +3854,13 @@ fn ux_audit_tour() {
         ux_tour_settle(&mut h);
         h.type_text("item");
         ux_tour_settle(&mut h);
-        if h.app().palette_state.filter.is_empty() {
-            h.send(Msg::Palette(crate::msg::PaletteMsg::Filter(
+        if h.app().search_state.filter.is_empty() {
+            h.send(Msg::Search(crate::msg::SearchMsg::Filter(
                 "item".to_owned(),
             )));
             ux_tour_settle(&mut h);
         }
-        if h.app().palette_state.open {
+        if h.app().search_state.open {
             tour.shot(
                 &mut h,
                 "command-palette",
@@ -3878,7 +3878,7 @@ fn ux_audit_tour() {
         h.type_text("wraith");
         w2_settle_thumbs(&mut h);
         ux_tour_settle(&mut h);
-        if h.app().goto_state.open {
+        if h.app().search_state.open {
             tour.shot(
                 &mut h,
                 "goto-anything",

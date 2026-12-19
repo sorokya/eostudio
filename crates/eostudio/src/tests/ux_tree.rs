@@ -1252,37 +1252,65 @@ fn ux_tree_goto_and_graphics_management() {
         return;
     };
 
-    // Go to: entries show plain category details, never raw ids or keys.
+    // Go to: entries show plain category details; only duplicate display names
+    // add a disambiguator (key or map number) in the dimmed column.
     h.press_key(InputKey::Char(','), Modifiers::CTRL);
     settle(&mut h);
-    assert!(h.app().goto_state.open, "Ctrl+, opens Go to");
-    assert!(!h.app().goto_state.entries.is_empty());
-    for entry in &h.app().goto_state.entries {
+    assert!(h.app().search_state.open, "Ctrl+, opens Go to");
+    assert!(!h.app().search_state.entries.is_empty());
+    let mut counts = std::collections::HashMap::new();
+    for entry in &h.app().search_state.entries {
+        *counts
+            .entry((entry.group.clone(), entry.lower_name.clone()))
+            .or_insert(0usize) += 1;
+    }
+    for entry in &h.app().search_state.entries {
+        if matches!(entry.group, crate::shell::search::SearchGroup::Commands) {
+            assert!(
+                !entry.detail.is_empty(),
+                "command detail shows its shortcut or kind"
+            );
+            continue;
+        }
+        let duplicate = counts
+            .get(&(entry.group.clone(), entry.lower_name.clone()))
+            .copied()
+            .unwrap_or(0)
+            > 1;
         assert!(
-            !entry.detail.contains('#') && !entry.detail.contains('\u{00b7}'),
-            "Go to detail has no raw id or key: {:?}",
+            !entry.detail.contains('#'),
+            "detail has no raw id: {:?}",
             entry.detail
         );
+        let (kind, extra) = match entry.detail.split_once(" \u{00b7} ") {
+            Some((kind, extra)) => (kind, Some(extra)),
+            None => (entry.detail.as_str(), None),
+        };
         assert!(
-            !entry.detail.contains(entry.lower_key.as_str()),
-            "Go to detail does not repeat the key: {:?}",
+            kind.chars().all(|ch| ch.is_alphabetic() || ch == ' '),
+            "Go to kind detail is plain: {:?}",
             entry.detail
         );
-        assert!(
-            entry
-                .detail
-                .chars()
-                .all(|ch| ch.is_alphabetic() || ch == ' '),
-            "Go to detail is a plain category name: {:?}",
-            entry.detail
-        );
+        if duplicate {
+            assert!(
+                extra.is_some_and(|extra| !extra.is_empty()),
+                "duplicate display names add a disambiguator: {:?}",
+                entry.detail
+            );
+        } else {
+            assert!(
+                extra.is_none(),
+                "unique names keep a plain kind detail: {:?}",
+                entry.detail
+            );
+        }
     }
     h.type_text("potion");
     settle(&mut h);
-    assert!(!h.app().goto_state.shown.is_empty());
+    assert!(!h.app().search_state.shown.is_empty());
     h.press_key(InputKey::Escape, Modifiers::NONE);
     settle(&mut h);
-    assert!(!h.app().goto_state.open);
+    assert!(!h.app().search_state.open);
 
     // Graphics browser: Replace keeps filter/selection; Remove keeps the
     // document open and asks first; Add selects the new entry.
@@ -1534,7 +1562,7 @@ fn ux_placeholder_all_search_and_filter_boxes() {
     assert_eq!(h.ui()[find_query].placeholder_text(), "Search the project");
     assert_eq!(h.ui()[find_query].text(), "");
 
-    let goto_pick = h.app().goto_state.pick;
+    let goto_pick = h.app().search_state.pick;
     assert_eq!(h.ui()[goto_pick].placeholder_text(), "Search the project");
     let ref_pick = h.app().ref_ui.picker.pick_list();
     assert_eq!(h.ui()[ref_pick].placeholder_text(), "Filter\u{2026}");
