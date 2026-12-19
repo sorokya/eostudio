@@ -435,7 +435,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         }
         CommandId::GoTo => {
             let mut s = spec(
-                "&Go to\u{2026}",
+                "&Go To\u{2026}",
                 Some(Shortcut::ctrl(',')),
                 None,
                 None,

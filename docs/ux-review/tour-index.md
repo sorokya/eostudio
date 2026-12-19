@@ -16,7 +16,7 @@
 - `1024x768-10-find-results.png` — Find results panel grouped by table and map for the query 'wraith', with result counts and matched text — Reached: pressed Ctrl+F, typed 'wraith' and waited for the search and thumbnails.
 - `1024x768-11-problems-panel.png` — Problems panel populated with 44 grouped validation rows and severity filters for the imported project — Reached: activated the Problems bottom dock after project validation.
 - `1024x768-12-output-panel.png` — Output panel showing the project load, validation and command log lines — Reached: activated the Output bottom dock (View > Output).
-- `1024x768-13-settings-dialog.png` — Tools > Options dialog with default folders, recent projects and Reset layout — Reached: Tools > Options….
+- `1024x768-13-settings-dialog.png` — Tools > Options dialog with Default Folders, Recent Projects and Reset Layout — Reached: Tools > Options….
 - `1024x768-14-about-dialog.png` — Help > About EO Studio dialog with app icon, version, licence and bevel credit — Reached: Help > About EO Studio.
 - `1024x768-15-help-dialog.png` — EO Studio Help dialog (F1) summarising the main areas and keyboard shortcuts — Reached: Help > EO Studio Help (F1).
 - `1024x768-16-item-editor-general.png` — Item editor for Ablo Staff (final tour) (`ablo_staff`) — General tab with icon, ground and equipment previews and fields — Reached: double-clicked the item in the Items table (or Project tree).
@@ -101,7 +101,7 @@
 - `1920x1080-10-find-results.png` — Find results panel grouped by table and map for the query 'wraith', with result counts and matched text — Reached: pressed Ctrl+F, typed 'wraith' and waited for the search and thumbnails.
 - `1920x1080-11-problems-panel.png` — Problems panel populated with 44 grouped validation rows and severity filters for the imported project — Reached: activated the Problems bottom dock after project validation.
 - `1920x1080-12-output-panel.png` — Output panel showing the project load, validation and command log lines — Reached: activated the Output bottom dock (View > Output).
-- `1920x1080-13-settings-dialog.png` — Tools > Options dialog with default folders, recent projects and Reset layout — Reached: Tools > Options….
+- `1920x1080-13-settings-dialog.png` — Tools > Options dialog with Default Folders, Recent Projects and Reset Layout — Reached: Tools > Options….
 - `1920x1080-14-about-dialog.png` — Help > About EO Studio dialog with app icon, version, licence and bevel credit — Reached: Help > About EO Studio.
 - `1920x1080-15-help-dialog.png` — EO Studio Help dialog (F1) summarising the main areas and keyboard shortcuts — Reached: Help > EO Studio Help (F1).
 - `1920x1080-16-item-editor-general.png` — Item editor for Ablo Staff (final tour) (`ablo_staff`) — General tab with icon, ground and equipment previews and fields — Reached: double-clicked the item in the Items table (or Project tree).

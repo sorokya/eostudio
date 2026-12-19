@@ -116,7 +116,7 @@ pub fn show_welcome(
     );
     let recent_heading = ui.add(
         root,
-        Label::new("Recent projects")
+        Label::new("Recent Projects")
             .show_accel_char(false)
             .bold(true)
             .bounds(0, 0, 300, 18),

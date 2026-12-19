@@ -122,7 +122,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .bounds(16, 40, width - 32, 46),
     );
     form.add(
-        Label::new("Keyboard shortcuts")
+        Label::new("Keyboard Shortcuts")
             .show_accel_char(false)
             .bold(true)
             .bounds(16, 94, width - 32, 16),

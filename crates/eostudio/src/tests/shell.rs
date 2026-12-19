@@ -2373,7 +2373,7 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
         .iter()
         .map(|label| h.ui()[*label].caption().to_owned())
         .collect();
-    assert!(labels.iter().any(|text| text == "Keyboard shortcuts"));
+    assert!(labels.iter().any(|text| text == "Keyboard Shortcuts"));
     assert!(labels.iter().any(|text| text.contains("Ctrl+Tab")));
     assert!(h.find::<Button<Msg>>("Close").is_some());
     h.press_key(InputKey::Escape, Modifiers::NONE);
@@ -3810,7 +3810,7 @@ fn w4_palette_hides_unavailable_commands_without_a_project() {
         "Paste",
         "Delete",
         "Find\u{2026}",
-        "Go to\u{2026}",
+        "Go To\u{2026}",
         "Validate",
         "Export Vanilla Server\u{2026}",
         "Update Schemas from Preset\u{2026}",
@@ -4029,4 +4029,23 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
         Some(map_doc.panel_id().as_str()),
         "Forward returns to the map location"
     );
+}
+
+#[test]
+fn ux_shell_maximised_window_fills_desktop_and_keeps_status_bar_inside() {
+    for (width, height) in [(1024u32, 768u32), (1920u32, 1080u32)] {
+        let temp = TempDir::new(&format!("ux-shell-maximise-{width}x{height}"));
+        let config = temp.path.join("config");
+        fs::create_dir_all(&config).expect("create test config directory");
+        let _hooks = TestHooks::set(Some(config), None);
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        maximize_main_form(&mut h);
+        assert_main_window_fills(&h, width, height);
+        let image = h.render();
+        assert_eq!(
+            (image.width, image.height),
+            (width, height),
+            "the capture is exactly the {width}x{height} desktop"
+        );
+    }
 }

@@ -67,13 +67,13 @@ pub fn show_open_project_dialog(
         .centered()
         .on_result(|result| Msg::Project(ProjectMsg::OpenDialogResult(result)));
     form.add(
-        Label::new("Project folder or eostudio.toml:")
+        Label::new("Project folder:")
             .show_accel_char(false)
             .bounds(12, 12, 300, 14),
     );
     let edit = form.add(
         Edit::new(initial_path)
-            .accessible_name("Project folder or eostudio.toml")
+            .accessible_name("Project folder")
             .hint(initial_path)
             .bounds(12, 30, 456, 21)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
@@ -86,7 +86,7 @@ pub fn show_open_project_dialog(
             .on_click(Msg::Project(ProjectMsg::OpenDialogBrowse)),
     );
     form.add(
-        Label::new("Recent projects:")
+        Label::new("Recent Projects:")
             .show_accel_char(false)
             .bounds(12, 62, 200, 14),
     );
@@ -104,7 +104,7 @@ pub fn show_open_project_dialog(
         .collect();
     form.add(
         ListView::new()
-            .accessible_name("Recent projects")
+            .accessible_name("Recent Projects")
             .row_select(!empty_recent)
             .show_header(false)
             .column(bevel::Column::new("Project").width(520))
@@ -2087,7 +2087,7 @@ pub fn show_gfx_add_dialog_with_drop(
         let add_x = cancel_x - 8 - 75;
         let blank_x = add_x - 8 - 118;
         ok = form.add(
-            Button::new("&Add")
+            Button::new("&Add Entry")
                 .default(true)
                 .modal_result(ModalResult::Ok)
                 .bounds(add_x, height - 12 - 23 - 8, 75, 23),
@@ -2151,7 +2151,7 @@ pub fn show_gfx_add_dialog_with_drop(
                 .bounds(12, 56 + scroll_height + 6, width - 24, 44),
         );
         ok = form.add(
-            Button::new("&Add")
+            Button::new("&Add Entry")
                 .default(true)
                 .modal_result(ModalResult::Ok)
                 .bounds(width - 12 - 75 - 8 - 78, height - 12 - 23 - 8, 75, 23),

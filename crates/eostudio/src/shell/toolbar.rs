@@ -109,7 +109,7 @@ fn shape_menu() -> Menu<Msg> {
         );
     }
     menu.separator().item(
-        MenuItem::new("Custom shape\u{2026}")
+        MenuItem::new("Custom Shape\u{2026}")
             .image(icon::BRUSH_SHAPE)
             .on_click(Msg::View(ViewMsg::OpenBrushShapeEditor)),
     )

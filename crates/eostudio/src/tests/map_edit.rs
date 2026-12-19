@@ -1331,7 +1331,7 @@ fn fb_mapui_screenshots() {
     let _ = h.render();
     save_app_screenshot(&mut h, "fb-mapui-brush-dropdown.png");
     let items: Vec<String> = h.menu_items().into_iter().map(|(c, _)| c).collect();
-    for expected in ["1×1", "2×2", "3×3", "5×5", "Custom shape"] {
+    for expected in ["1×1", "2×2", "3×3", "5×5", "Custom Shape"] {
         assert!(
             items.iter().any(|caption| caption.starts_with(expected)),
             "brush shape menu has {expected}: {items:?}"

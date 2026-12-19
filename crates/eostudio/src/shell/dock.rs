@@ -116,7 +116,7 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
     let find_body = Panel::new().bevel_outer(bevel::Bevel::None);
     let (find_panel, find_body) = form.ui().dock_tool(
         host,
-        DockPanel::new("Find results").id(FIND_ID),
+        DockPanel::new("Find Results").id(FIND_ID),
         DockSide::Bottom,
         find_body,
     );
