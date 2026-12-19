@@ -3318,7 +3318,7 @@ fn m11_final_tour() {
         tour.shot(
             &mut h,
             "settings-dialog",
-            "Tools > Options (Settings) dialog with default folders, recent projects and Reset layout.",
+            "Tools > Options (Settings) dialog with Default Folders, Recent Projects and Reset Layout.",
         );
         h.press_key(InputKey::Escape, Modifiers::NONE);
         let _ = h.render();
@@ -3420,8 +3420,10 @@ struct UxTour {
     entries: Vec<(String, String, String)>, // (size, filename, description)
     skipped: Vec<(String, String)>,
     size: String,
+    expected_size: (u32, u32),
     counter: usize,
     written: bool,
+    last_shot: Option<(String, Vec<u8>)>,
 }
 
 impl UxTour {
@@ -3433,14 +3435,18 @@ impl UxTour {
             entries: Vec::new(),
             skipped: Vec::new(),
             size: String::new(),
+            expected_size: (0, 0),
             counter: 0,
             written: false,
+            last_shot: None,
         }
     }
 
-    fn start_size(&mut self, size: &str) {
+    fn start_size(&mut self, size: &str, width: u32, height: u32) {
         self.size = size.to_owned();
+        self.expected_size = (width, height);
         self.counter = 0;
+        self.last_shot = None;
     }
 
     fn shot(&mut self, h: &mut Harness<App>, screen: &str, what: &str, how: &str) -> String {
@@ -3449,12 +3455,26 @@ impl UxTour {
         let filename = format!("{}-{:02}-{}.png", self.size, self.counter, slug);
         let path = self.dir.join(&filename);
         let _ = h.render();
-        h.render()
+        let image = h.render();
+        assert_eq!(
+            (image.width, image.height),
+            self.expected_size,
+            "{filename}: review capture must cover the exact window size"
+        );
+        image
             .save_png(&path)
             .unwrap_or_else(|error| panic!("save {filename}: {error}"));
+        let bytes = fs::read(&path).unwrap_or_else(|error| panic!("read {filename}: {error}"));
+        if let Some((previous, previous_bytes)) = &self.last_shot {
+            assert_ne!(
+                previous_bytes, &bytes,
+                "consecutive tour shots {previous} and {filename} are byte-identical"
+            );
+        }
         let description = format!("{what} — Reached: {how}.");
         self.entries
             .push((self.size.clone(), filename.clone(), description));
+        self.last_shot = Some((filename.clone(), bytes));
         filename
     }
 
@@ -3687,13 +3707,15 @@ fn ux_audit_tour() {
         ("1024x768", 1024u32, 768u32),
         ("1920x1080", 1920u32, 1080u32),
     ] {
-        tour.start_size(size_label);
+        tour.start_size(size_label, width, height);
         let config = temp.path.join(format!("config-{size_label}"));
         fs::create_dir_all(&config).expect("create test config directory");
         let hooks = TestHooks::set(Some(config), None);
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let main_form = h.app().form;
         h.ui().set_form_size(main_form, width as i32, height as i32);
+        maximize_main_form(&mut h);
+        assert_main_window_fills(&h, width, height);
         ux_tour_settle(&mut h);
 
         // ---- Welcome, New Project, Import (empty and conflicts), Open Project ----
@@ -3950,7 +3972,7 @@ fn ux_audit_tour() {
             tour.shot(
                 &mut h,
                 "settings-dialog",
-                "Tools > Options dialog with default folders, recent projects and Reset layout",
+                "Tools > Options dialog with Default Folders, Recent Projects and Reset Layout",
                 "Tools > Options…",
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
@@ -4610,25 +4632,34 @@ fn ux_audit_tour() {
                 ("item_spawn", "map-layer-item-spawn", "Item Spawn"),
                 ("sign", "map-layer-sign", "Sign"),
             ] {
-                let Some(layer_key) =
-                    entity_layer_by_role(&schema, role).map(|layer| layer.key.clone())
-                else {
+                let Some(layer_def) = entity_layer_by_role(&schema, role).cloned() else {
                     tour.skip(
                         &format!("Map {label} layer"),
                         "no such entity layer in the map schema",
                     );
                     continue;
                 };
+                let layer_key = layer_def.key.clone();
                 if let Some((map_key, tile, _)) =
                     ux_tour_layer_with_tile(&project, role, Some(&town_key))
                 {
-                    let doc = if map_key == town_key {
-                        town_doc.clone()
-                    } else {
-                        m47_v1_open_map(&mut h, &map_key)
-                    };
+                    // Always activate the map the chosen tile lies on: reusing
+                    // the earlier town document without reopening it left the
+                    // previous map's layer on screen for the Sign shot.
+                    let doc = m47_v1_open_map(&mut h, &map_key);
                     w2_settle_thumbs(&mut h);
                     ux_tour_settle(&mut h);
+                    let expected_panel = doc.panel_id();
+                    let active_doc = {
+                        let dock = h.app().dock;
+                        h.ui()[dock].active_document_id().map(str::to_owned)
+                    };
+                    assert_eq!(
+                        active_doc.as_deref(),
+                        Some(expected_panel.as_str()),
+                        "{screen}: map `{}` is the active document before capturing the {label} layer",
+                        map_key.as_str()
+                    );
                     m11_send_map_edit(
                         &mut h,
                         &doc,
@@ -4647,6 +4678,52 @@ fn ux_audit_tour() {
                     }
                     w2_settle_thumbs(&mut h);
                     ux_tour_settle(&mut h);
+                    let expected_layer = LayerId::Entity(layer_key.clone());
+                    let (active_layer, list_active, stamp_records) = {
+                        let map = h
+                            .app()
+                            .documents
+                            .iter()
+                            .find(|document| document.key == doc)
+                            .and_then(|document| document.map.as_ref())
+                            .expect("map document open");
+                        let stamp = map.edit.stamp(&layer_key).expect("stamp form loaded");
+                        (
+                            map.edit.active_layer.clone(),
+                            map.layers_ui
+                                .as_ref()
+                                .and_then(|layers| layers.active_layer()),
+                            stamp.records.clone(),
+                        )
+                    };
+                    assert_eq!(
+                        active_layer, expected_layer,
+                        "{screen}: the {label} entity layer is active in the map document"
+                    );
+                    assert_eq!(
+                        list_active,
+                        Some(expected_layer),
+                        "{screen}: the layer list highlights the {label} layer"
+                    );
+                    assert!(
+                        !stamp_records.is_empty()
+                            && stamp_records.iter().all(|record| {
+                                entity_coord(&layer_def.fields, record) == Some(tile)
+                            }),
+                        "{screen}: the stamp holds the {label} at {tile:?}: {stamp_records:?}"
+                    );
+                    let palette_title = h
+                        .app()
+                        .palette_dock
+                        .as_ref()
+                        .and_then(|palette| palette.help_title);
+                    let palette_title =
+                        palette_title.map(|label| h.ui()[label].caption().to_owned());
+                    assert_eq!(
+                        palette_title.as_deref(),
+                        Some(layer_def.label.as_str()),
+                        "{screen}: the palette shows the {label} form"
+                    );
                     tour.shot(
                         &mut h,
                         screen,
@@ -4659,9 +4736,10 @@ fn ux_audit_tour() {
                         ),
                     );
                 } else {
+                    let doc = m47_v1_open_map(&mut h, &town_key);
                     m11_send_map_edit(
                         &mut h,
-                        &town_doc,
+                        &doc,
                         MapEditMsg::SetActiveLayer(LayerId::Entity(layer_key.clone())),
                     );
                     if let Some(panel) = palette_panel {

@@ -134,9 +134,9 @@ fn open_project_dialog_tab_sequence() {
     assert_eq!(
         names,
         [
-            "Project folder or eostudio.toml",
+            "Project folder",
             "Browse\u{2026}",
-            "Recent projects",
+            "Recent Projects",
             "OK",
             "Cancel",
         ],

@@ -873,6 +873,174 @@ fn capture_size(width: u32, height: u32, size: &str) {
 }
 
 #[test]
+fn shell_and_dialog_captions_are_title_case_with_unicode_ellipsis() {
+    let temp = TempDir::new("ux-words-captions");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    maximize_main_form(&mut h);
+    settle(&mut h);
+
+    let visible_texts = |h: &mut Harness<App>| -> Vec<String> {
+        let mut texts = Vec::new();
+        for label in h.widgets::<bevel::Label>() {
+            if h.widget_rect(label).is_some() {
+                texts.push(h.ui()[label].caption().to_owned());
+            }
+        }
+        for button in h.widgets::<Button<Msg>>() {
+            if h.widget_rect(button).is_some() {
+                texts.push(button_text(&h.ui()[button]));
+            }
+        }
+        for group in h.widgets::<bevel::GroupBox>() {
+            if h.widget_rect(group).is_some() {
+                texts.push(h.ui()[group].caption().to_owned());
+            }
+        }
+        texts
+    };
+    fn button_text(button: &Button<Msg>) -> String {
+        button.caption().replace('&', "")
+    }
+    let assert_no_ascii_ellipsis = |context: &str, texts: &[String]| {
+        for text in texts {
+            assert!(
+                !text.contains("..."),
+                "{context}: visible caption uses three periods instead of an ellipsis: {text:?}"
+            );
+        }
+    };
+
+    // Welcome start page.
+    let welcome = visible_texts(&mut h);
+    assert!(
+        welcome.iter().any(|text| text == "Recent Projects"),
+        "welcome recent heading is Title Case: {welcome:?}"
+    );
+    assert_no_ascii_ellipsis("welcome", &welcome);
+
+    // Options: Title Case group captions and buttons matching Help's Reset Layout.
+    h.send(Msg::Menu(crate::msg::MenuMsg::Options));
+    settle(&mut h);
+    assert!(h.app().settings_dialog.is_some(), "Options dialog opened");
+    let options = visible_texts(&mut h);
+    for expected in [
+        "Default Folders",
+        "Recent Projects",
+        "Clear Recent",
+        "Reset Layout",
+    ] {
+        assert!(
+            options.iter().any(|text| text == expected),
+            "Options shows {expected:?}: {options:?}"
+        );
+    }
+    assert_no_ascii_ellipsis("Options", &options);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    if h.app().settings_dialog.is_some() {
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::SettingsResult(bevel::ModalResult::Cancel),
+        ));
+        settle(&mut h);
+    }
+
+    // Help summary heading.
+    h.send(Msg::Help(crate::msg::HelpMsg::Help));
+    settle(&mut h);
+    let help = visible_texts(&mut h);
+    assert!(
+        help.iter().any(|text| text == "Keyboard Shortcuts"),
+        "Help shows the Keyboard Shortcuts heading: {help:?}"
+    );
+    assert_no_ascii_ellipsis("Help", &help);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+
+    // Dialog titles/buttons/labels use an ellipsis and plain labels.
+    for (menu, dialog, open) in [
+        (
+            crate::msg::MenuMsg::NewProject,
+            "new project",
+            (|h: &Harness<App>| h.app().new_project_dialog.is_some()) as fn(&Harness<App>) -> bool,
+        ),
+        (
+            crate::msg::MenuMsg::ImportProject,
+            "import",
+            |h: &Harness<App>| h.app().import_dialog.is_some(),
+        ),
+        (
+            crate::msg::MenuMsg::OpenProject,
+            "open project",
+            |h: &Harness<App>| h.app().open_dialog,
+        ),
+    ] {
+        h.send(Msg::Menu(menu));
+        settle(&mut h);
+        if open(&h) {
+            let texts = visible_texts(&mut h);
+            assert_no_ascii_ellipsis(dialog, &texts);
+            if dialog == "import" {
+                for expected in ["Add Files\u{2026}", "Add Folder\u{2026}"] {
+                    assert!(
+                        texts.iter().any(|text| text == expected),
+                        "Import shows {expected:?}: {texts:?}"
+                    );
+                }
+            }
+            if dialog == "open project" {
+                for expected in ["Project folder:", "Recent Projects:"] {
+                    assert!(
+                        texts.iter().any(|text| text == expected),
+                        "Open Project shows {expected:?}: {texts:?}"
+                    );
+                }
+            }
+        }
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+        if h.app().new_project_dialog.is_some() {
+            h.send(Msg::Work(
+                crate::dialogs::messages::WorkMsg::NewProjectResult(bevel::ModalResult::Cancel),
+            ));
+            settle(&mut h);
+        }
+        if h.app().import_dialog.is_some() {
+            h.send(Msg::Work(crate::dialogs::messages::WorkMsg::ImportResult(
+                bevel::ModalResult::Cancel,
+            )));
+            settle(&mut h);
+        }
+        if h.app().open_dialog {
+            h.send(Msg::Project(crate::msg::ProjectMsg::OpenDialogResult(
+                bevel::ModalResult::Cancel,
+            )));
+            settle(&mut h);
+        }
+    }
+
+    // Commands and the Find Results dock tab: Title Case and unicode ellipsis.
+    let find_panel = h.app().find_panel;
+    assert_eq!(h.ui()[find_panel].title(), "Find Results");
+    for id in crate::shell::commands::CommandId::ALL {
+        let spec = crate::shell::commands::spec_for(*id);
+        assert!(
+            !spec.caption.contains("..."),
+            "command {id:?} uses an ellipsis: {:?}",
+            spec.caption
+        );
+    }
+    assert_eq!(
+        crate::shell::commands::plain_caption(
+            &crate::shell::commands::spec_for(crate::shell::commands::CommandId::GoTo).caption
+        ),
+        "Go To\u{2026}"
+    );
+}
+
+#[test]
 #[ignore = "UX words screenshot tour (writes PNGs to target/review; run with --ignored)"]
 fn ux_words_screenshots() {
     let Some(_) = eostudio_testdata::server() else {

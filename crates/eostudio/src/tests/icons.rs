@@ -270,7 +270,7 @@ fn fb2_toolbar_map_and_record_screenshots() {
         .into_iter()
         .map(|(caption, _)| caption)
         .collect();
-    for expected in ["1×1", "2×2", "3×3", "5×5", "Custom shape"] {
+    for expected in ["1×1", "2×2", "3×3", "5×5", "Custom Shape"] {
         assert!(
             items.iter().any(|caption| caption.starts_with(expected)),
             "brush shape menu has {expected}: {items:?}"

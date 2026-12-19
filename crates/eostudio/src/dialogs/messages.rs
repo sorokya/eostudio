@@ -51,8 +51,8 @@ impl ExportFormat {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Vanilla => "Vanilla server",
-            Self::Client => "Vanilla client",
+            Self::Vanilla => "Vanilla Server",
+            Self::Client => "Vanilla Client",
             Self::Eoserv => "EOSERV / etheos",
             Self::Deep => "Deep (EoPub serv_*.epf)",
         }

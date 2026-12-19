@@ -2240,6 +2240,57 @@ pub(super) fn m48_c_leaf_screen_point(
     ))
 }
 
+/// Maximises the main window on the headless desktop through its own system
+/// menu (Alt+Space, End, Up, Enter).
+///
+/// The virtual desktop cascades normal windows from (8, 8), so a window sized
+/// to the desktop used to run 8 px past its right and bottom edges and clip the
+/// status bar in review captures. A maximized virtual window fills the desktop
+/// exactly (`layouts` uses the desktop rect).
+pub(super) fn maximize_main_form(h: &mut Harness<App>) {
+    let form = h.app().form;
+    if h.form_state(form) == Some("maximized") {
+        return;
+    }
+    h.press_key(InputKey::Space, Modifiers::ALT);
+    h.press_key(InputKey::End, Modifiers::NONE);
+    h.press_key(InputKey::Up, Modifiers::NONE);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        h.form_state(form),
+        Some("maximized"),
+        "the main window maximises on the headless desktop"
+    );
+}
+
+/// Asserts the maximised main window covers the whole `width`x`height`
+/// desktop and the status bar sits completely inside it.
+pub(super) fn assert_main_window_fills(h: &Harness<App>, width: u32, height: u32) {
+    let form = h.app().form;
+    let rect = h.form_rect(form).expect("the main form is laid out");
+    assert_eq!(
+        (rect.x, rect.y, rect.width, rect.height),
+        (0, 0, width as i32, height as i32),
+        "the main window fills the {width}x{height} desktop"
+    );
+    let status = h.app().status;
+    let status_rect = h
+        .widget_rect(status)
+        .expect("the status bar is visible inside the main window");
+    assert!(
+        status_rect.x >= 0
+            && status_rect.y >= 0
+            && status_rect.right() <= width as i32
+            && status_rect.bottom() <= height as i32,
+        "the status bar stays inside the {width}x{height} window: {status_rect:?}"
+    );
+    assert!(
+        status_rect.height > 0,
+        "the status bar has a visible height: {status_rect:?}"
+    );
+}
+
 /// Opens a fresh imported test project at `width`x`height` and settles the
 /// responsive dock/editor layout, for the W1 layout tests.
 pub(super) fn open_review_project(
@@ -2263,6 +2314,7 @@ pub(super) fn open_review_project(
     }
     let form = h.app().form;
     h.ui().set_form_size(form, width, height);
+    maximize_main_form(&mut h);
     let _ = h.render();
     let _ = h.render();
     Some((h, temp, hooks, project))

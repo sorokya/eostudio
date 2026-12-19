@@ -1164,7 +1164,7 @@ impl App {
             ui[dialog.ok].set_enabled(false);
             ui[dialog.cancel].set_enabled(false);
             ui[dialog.progress].set_position(0);
-            ui[dialog.status_label].set_caption("Starting import...".to_owned());
+            ui[dialog.status_label].set_caption("Starting import\u{2026}".to_owned());
         }
     }
 

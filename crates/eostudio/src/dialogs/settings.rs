@@ -28,7 +28,7 @@ pub struct SettingsDialog {
 
 fn recent_items(recent: &[String]) -> Vec<ListItem> {
     if recent.is_empty() {
-        vec![ListItem::new("(No recent projects)")]
+        vec![ListItem::new("(No Recent Projects)")]
     } else {
         recent
             .iter()
@@ -61,7 +61,7 @@ pub fn show_settings_dialog(
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::SettingsResult(result)));
 
-    let folders = form.add(GroupBox::new("Default folders").bounds(12, 10, width - 24, 160));
+    let folders = form.add(GroupBox::new("Default Folders").bounds(12, 10, width - 24, 160));
     form.add_to(folders, Label::new("&Projects:").bounds(12, 28, 80, 14));
     let projects_edit = form.add_to(
         folders,
@@ -125,11 +125,11 @@ pub fn show_settings_dialog(
         .bounds(98, 120, 480, 32),
     );
 
-    let recent_group = form.add(GroupBox::new("Recent projects").bounds(12, 178, width - 24, 174));
+    let recent_group = form.add(GroupBox::new("Recent Projects").bounds(12, 178, width - 24, 174));
     let recent_list = form.add_to(
         recent_group,
         ListView::new()
-            .accessible_name("Recent projects")
+            .accessible_name("Recent Projects")
             .row_select(true)
             .show_header(false)
             .column(Column::new("Project").width(492))
@@ -138,7 +138,7 @@ pub fn show_settings_dialog(
     );
     form.add_to(
         recent_group,
-        Button::new("&Clear recent")
+        Button::new("&Clear Recent")
             .bounds(520, 24, 96, 23)
             .on_click(Msg::Work(WorkMsg::SettingsClearRecent)),
     );
@@ -153,7 +153,7 @@ pub fn show_settings_dialog(
     let layout_group = form.add(GroupBox::new("Layout").bounds(12, 360, width - 24, 76));
     form.add_to(
         layout_group,
-        Button::new("&Reset layout")
+        Button::new("&Reset Layout")
             .bounds(12, 24, 120, 23)
             .on_click(Msg::Work(WorkMsg::SettingsResetLayout)),
     );

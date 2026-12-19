@@ -107,7 +107,7 @@ pub fn escape_mnemonic(text: &str) -> String {
 pub fn recent_menu(entries: &[String]) -> Menu<Msg> {
     let mut menu = Menu::new();
     if entries.is_empty() {
-        menu = menu.item(MenuItem::new("(No recent projects)").enabled(false));
+        menu = menu.item(MenuItem::new("(No Recent Projects)").enabled(false));
     } else {
         for entry in entries {
             menu = menu.item(commands::recent_spec(entry).menu_item());
@@ -131,7 +131,7 @@ pub fn window_menu(documents: &[(DocKey, String)]) -> Menu<Msg> {
         ))
         .separator();
     if documents.is_empty() {
-        return menu.item(MenuItem::new("(No open documents)").enabled(false));
+        return menu.item(MenuItem::new("(No Open Documents)").enabled(false));
     }
     for (key, title) in documents {
         menu = menu.item(commands::document_spec(key, title).menu_item());
@@ -259,7 +259,7 @@ pub fn build_menu(has_project: bool, targets: &[(String, String)]) -> Menu<Msg> 
         menu = menu.item(spec.menu_item());
     }
     if !has_targets {
-        menu = menu.item(MenuItem::new("(No build targets)").enabled(false));
+        menu = menu.item(MenuItem::new("(No Build Targets)").enabled(false));
     }
     menu.separator()
         .item(command_with(
