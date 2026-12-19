@@ -218,6 +218,7 @@ pub fn show_import_dialog(
 
     let list = form.add(
         ListView::new()
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .accessible_name("Detected data sets")
             .row_select(true)
             .column(Column::new("Data Set").width(SOURCE_COL_W))
@@ -238,7 +239,7 @@ pub fn show_import_dialog(
             .word_wrap(true)
             .bounds(left, detail_y, width - left * 2, detail_h),
     );
-    let source_label = form.add(Label::new("Source &file:").bounds(left, source_y + 4, 112, 14));
+    let source_label = form.add(Label::new("Source &File:").bounds(left, source_y + 4, 112, 14));
     let source_combo = form.add(
         ComboBox::new()
             .accessible_name("Source file")
@@ -249,7 +250,7 @@ pub fn show_import_dialog(
             .on_change(|row| Msg::Work(WorkMsg::ImportSourceChoice(row.unwrap_or(0)))),
     );
 
-    let existing_label = form.add(Label::new("Existing &data:").visible(project_open).bounds(
+    let existing_label = form.add(Label::new("Existing &Data:").visible(project_open).bounds(
         left,
         existing_y.unwrap_or(0) + 1,
         112,
@@ -263,21 +264,21 @@ pub fn show_import_dialog(
             .bounds(field_x, existing_y.unwrap_or(0), width - field_x - 14, 16),
     );
     let keep_radio = form.add(
-        RadioButton::new("&Keep project version")
+        RadioButton::new("&Keep Project Version")
             .checked(true)
             .visible(false)
             .bounds(field_x, existing_y.unwrap_or(0) - 1, 170, 18)
             .on_select(Msg::Work(WorkMsg::ImportExisting(false))),
     );
     let replace_radio = form.add(
-        RadioButton::new("&Replace with file")
+        RadioButton::new("&Replace with File")
             .visible(false)
             .bounds(field_x + 176, existing_y.unwrap_or(0) - 1, 520, 18)
             .on_select(Msg::Work(WorkMsg::ImportExisting(true))),
     );
 
     let target_label = form.add(
-        Label::new("Project &folder:")
+        Label::new("Project &Folder:")
             .visible(!project_open)
             .bounds(left, folder_y.unwrap_or(0) + 4, 112, 14),
     );
@@ -314,7 +315,7 @@ pub fn show_import_dialog(
             .bounds(field_x, name_y.unwrap_or(0), width - field_x - 14, 21)
             .on_change(|text| Msg::Work(WorkMsg::ImportProjectName(text))),
     );
-    let version_label = form.add(Label::new("Game &version:").visible(!project_open).bounds(
+    let version_label = form.add(Label::new("Game &Version:").visible(!project_open).bounds(
         left,
         version_y.unwrap_or(0) + 4,
         112,
@@ -918,7 +919,7 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
                 let short = row
                     .chosen_candidate()
                     .map(SourceCandidate::short_label)
-                    .unwrap_or_else(|| "the source file".to_owned());
+                    .unwrap_or_else(|| "File".to_owned());
                 ui[dialog.replace_radio].set_caption(format!("&Replace with {short}"));
                 let hint = row
                     .chosen_candidate()

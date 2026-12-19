@@ -64,7 +64,7 @@ pub fn show_export_dialog(
             .bounds(126, 50, 280, 21)
             .on_change(|row| Msg::Work(WorkMsg::ExportFormat(row.unwrap_or(0)))),
     );
-    form.add(Label::new("&Output folder:").bounds(14, 86, 104, 14));
+    form.add(Label::new("&Output Folder:").bounds(14, 86, 104, 14));
     let output_edit = form.add(
         Edit::new(initial_output)
             .accessible_name("Output folder")

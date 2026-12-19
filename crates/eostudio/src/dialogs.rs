@@ -67,7 +67,7 @@ pub fn show_open_project_dialog(
         .centered()
         .on_result(|result| Msg::Project(ProjectMsg::OpenDialogResult(result)));
     form.add(
-        Label::new("Project folder:")
+        Label::new("Project Folder:")
             .show_accel_char(false)
             .bounds(12, 12, 300, 14),
     );
@@ -104,6 +104,7 @@ pub fn show_open_project_dialog(
         .collect();
     form.add(
         ListView::new()
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .accessible_name("Recent Projects")
             .row_select(!empty_recent)
             .show_header(false)
@@ -916,7 +917,7 @@ pub fn show_new_help_dialog(ui: &mut Ui<Msg>, owner: FormId, project: &Project) 
             .bounds(12, 12, width - 24, 16),
     );
     form.add(
-        Label::new("Page name:")
+        Label::new("Page Name:")
             .show_accel_char(false)
             .bounds(12, 40, 100, 14),
     );
@@ -1094,7 +1095,7 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
             .bounds(110, 41, width - 122, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewMapName(text))),
     );
-    form.add(Label::new("&Width (tiles):").bounds(12, 75, 96, 14));
+    form.add(Label::new("&Width (Tiles):").bounds(12, 75, 96, 14));
     let width_edit = form.add(
         Edit::new(DEFAULT_MAP_WIDTH.to_string())
             .accessible_name("Width in tiles")
@@ -1103,7 +1104,7 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
             .bounds(110, 71, 96, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewMapWidth(text))),
     );
-    form.add(Label::new("&Height (tiles):").bounds(12, 105, 96, 14));
+    form.add(Label::new("&Height (Tiles):").bounds(12, 105, 96, 14));
     let height_edit = form.add(
         Edit::new(DEFAULT_MAP_HEIGHT.to_string())
             .accessible_name("Height in tiles")
@@ -2011,7 +2012,7 @@ pub fn show_gfx_add_dialog_with_drop(
         .centered()
         .on_result(|result| Msg::Gfx(GfxMsg::DialogResult(result)));
     form.add(
-        Label::new("Entry id:")
+        Label::new("Entry ID:")
             .show_accel_char(false)
             .bounds(12, 12, 64, 14),
     );
@@ -2060,7 +2061,7 @@ pub fn show_gfx_add_dialog_with_drop(
             ),
         );
         form.add(
-            Label::new("Sheet image (one strip or grid PNG containing every frame):")
+            Label::new("Sheet Image (One Strip or Grid PNG Containing Every Frame):")
                 .show_accel_char(false)
                 .bounds(12, 72, width - 24, 14),
         );
@@ -2108,7 +2109,7 @@ pub fn show_gfx_add_dialog_with_drop(
         );
     } else {
         form.add(
-            Label::new("Frame slots (choose a PNG or BMP file for each slot to add):")
+            Label::new("Frame Slots (Choose a PNG or BMP File for Each Slot to Add):")
                 .show_accel_char(false)
                 .bounds(12, 38, width - 24, 14),
         );

@@ -1498,7 +1498,7 @@ impl App {
         let token = self.next_load_token;
         self.next_load_token += 1;
         self.pending_load = Some(token);
-        status::set_message(ui, self.status, format!("Opening {}...", path.display()));
+        status::set_message(ui, self.status, format!("Opening {}…", path.display()));
         self.log_output(ui, format!("Opening project: {}", path.display()));
 
         let loaded_path = path.clone();

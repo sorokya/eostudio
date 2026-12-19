@@ -105,6 +105,7 @@ pub fn show_build_dialog(
         .collect();
     let list = form.add(
         ListView::new()
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .accessible_name("Build targets")
             .row_select(true)
             .show_header(true)

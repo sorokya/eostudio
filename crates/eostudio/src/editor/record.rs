@@ -9171,6 +9171,7 @@ pub(crate) fn open_ref_list_modal(
         ListView::new()
             .accessible_name("Spells")
             .style(ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .show_header(true)
             .images(list_images.clone())

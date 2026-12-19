@@ -41,7 +41,7 @@ pub use translate::QuestTranslationDialog;
 const MONO_FONT: &[u8] = include_bytes!("../../../../../bevel/assets/fonts/bevel-mono.bvf");
 
 /// The completion item that opens the M5 coordinate picker for a coordinate argument.
-pub const PICK_ON_MAP_LABEL: &str = "Pick on map\u{2026}";
+pub const PICK_ON_MAP_LABEL: &str = "Pick on Map\u{2026}";
 
 /// One undo/redo snapshot of a quest document, including its dialect.
 #[derive(Debug, Clone)]
@@ -1419,6 +1419,7 @@ fn open_reference_list(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let list = form.add(
         ListView::new()
             .style(ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)

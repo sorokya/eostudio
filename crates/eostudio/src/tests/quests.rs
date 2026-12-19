@@ -487,7 +487,7 @@ fn m8_c_quest_editor_coordinate_picker_inserts_map_x_y() {
     assert!(h.ui()[memo].completion_open());
     assert_eq!(
         h.ui()[memo].completion_selected(),
-        Some("Pick on map\u{2026}"),
+        Some("Pick on Map\u{2026}"),
         "coordinate arguments offer the map picker"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);

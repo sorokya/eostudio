@@ -1577,7 +1577,7 @@ fn import_flow_open_project_keep_or_replace_existing_data() {
     };
     let keep_caption = h.ui()[keep].caption().replace('&', "");
     let replace_caption = h.ui()[replace].caption().replace('&', "");
-    assert_eq!(keep_caption, "Keep project version");
+    assert_eq!(keep_caption, "Keep Project Version");
     assert!(
         replace_caption.starts_with("Replace with "),
         "replace names the file: {replace_caption}"
@@ -2423,8 +2423,8 @@ fn w3_new_project_uses_game_version_and_plain_git_caption() {
     assert!(
         visible_names
             .iter()
-            .any(|name| name.contains("Game version")),
-        "the preset field is labelled Game version: {visible_names:?}"
+            .any(|name| name.contains("Game Version")),
+        "the preset field is labelled Game Version: {visible_names:?}"
     );
     assert!(
         visible_names
@@ -2434,7 +2434,7 @@ fn w3_new_project_uses_game_version_and_plain_git_caption() {
     );
     assert_eq!(
         h.ui()[git_check].caption().replace('&', ""),
-        "Track changes with Git"
+        "Track Changes with Git"
     );
     assert!(
         h.ui()[git_check]

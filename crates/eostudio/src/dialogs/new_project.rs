@@ -79,7 +79,7 @@ pub fn show_new_project_dialog(
             .bounds(90, 80, width - 90 - 14, 21)
             .on_change(|text| Msg::Work(WorkMsg::NewProjectName(text))),
     );
-    form.add(Label::new("Game &version:").bounds(14, 116, 80, 14));
+    form.add(Label::new("Game &Version:").bounds(14, 116, 80, 14));
     let preset_combo = form.add(
         ComboBox::new()
             .accessible_name("Game version")
@@ -94,7 +94,7 @@ pub fn show_new_project_dialog(
             .on_change(|row| Msg::Work(WorkMsg::NewProjectPreset(row.unwrap_or(0)))),
     );
     let git_check = form.add(
-        CheckBox::new("Track changes with Git")
+        CheckBox::new("Track Changes with Git")
             .hint(
                 "Creates a Git repository and configures the ID-lock merge driver so ids.lock.toml merges cleanly.",
             )

@@ -290,6 +290,7 @@ fn open_history_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         root,
         ListView::new()
             .style(ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
@@ -1279,7 +1280,6 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) -
                     history.list,
                     width,
                     history.commits.len(),
-                    0,
                 );
                 let commit = 84;
                 let author = 150;

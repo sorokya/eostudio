@@ -1004,7 +1004,7 @@ fn w3_new_map_asks_for_name_and_tile_size() {
             labels.push(h.ui()[label].caption().replace('&', ""));
         }
     }
-    for expected in ["Name:", "Width (tiles):", "Height (tiles):"] {
+    for expected in ["Name:", "Width (Tiles):", "Height (Tiles):"] {
         assert!(
             labels.iter().any(|caption| caption == expected),
             "New Map has a {expected} field: {labels:?}"

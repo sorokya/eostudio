@@ -312,7 +312,7 @@ pub fn build_curve_tab(
 ) -> StatCurve {
     ui.add(
         parent,
-        Label::new("Stat points:")
+        Label::new("Stat Points:")
             .show_accel_char(false)
             .bounds(8, 8, 72, 14),
     );

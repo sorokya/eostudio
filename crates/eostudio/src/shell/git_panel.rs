@@ -324,6 +324,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         ListView::new()
             .accessible_name("Changed files")
             .style(ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .small_images(base_images())
             .row_select(true)
             .hide_selection(false)
@@ -1087,7 +1088,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
                 }
             }
             let inner =
-                crate::list_style::report_usable_width(ui, list, width, display_rows, 16).max(200);
+                crate::list_style::report_usable_width(ui, list, width, display_rows).max(200);
             let status_w = (inner / 3).clamp(110, 360);
             let name_w = (inner - status_w).max(120);
             ui[list].set_column_width(0, name_w);
@@ -1487,7 +1488,7 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
                     })
                 });
             form.add(
-                Label::new("Switch to branch:")
+                Label::new("Switch to Branch:")
                     .show_accel_char(false)
                     .bounds(12, 14, width - 24, 14),
             );
@@ -1562,7 +1563,7 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
                     })
                 });
             form.add(
-                Label::new("New branch name (created at the current commit):")
+                Label::new("New Branch Name (Created at the Current Commit):")
                     .show_accel_char(false)
                     .bounds(12, 14, width - 24, 14),
             );

@@ -318,6 +318,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
         ListView::new()
             .accessible_name("Problems")
             .style(bevel::ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
@@ -681,7 +682,6 @@ impl App {
                         list,
                         width,
                         self.problem_state.view.len(),
-                        16,
                     );
                     for (index, width) in problem_column_widths(usable).into_iter().enumerate() {
                         ui[list].set_column_width(index, width);
@@ -851,7 +851,7 @@ impl App {
             ui.widget_rect(list).map_or(600, |rect| rect.width)
         };
         if !self.problem_state.custom_widths {
-            let usable = crate::list_style::report_usable_width(ui, list, width, view.len(), 16);
+            let usable = crate::list_style::report_usable_width(ui, list, width, view.len());
             for (index, width) in problem_column_widths(usable).into_iter().enumerate() {
                 ui[list].set_column_width(index, width);
             }

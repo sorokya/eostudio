@@ -810,6 +810,7 @@ pub(super) fn build(
         ListView::new()
             .accessible_name("Sample records")
             .style(ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .show_header(true)
             .images(sample_images.clone())
@@ -2433,7 +2434,6 @@ fn layout_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
             state.sample_records,
             list_w,
             state.sample_record_rows.len(),
-            16,
         );
         ui[state.sample_records].set_column_width(0, records_w);
         let right_x = margin + list_w + 8;
@@ -2480,7 +2480,6 @@ fn layout_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
             state.sample_records,
             full_w,
             state.sample_record_rows.len(),
-            16,
         );
         ui[state.sample_records].set_column_width(0, records_w);
         let combo_w = full_w.saturating_sub(48).min(150);

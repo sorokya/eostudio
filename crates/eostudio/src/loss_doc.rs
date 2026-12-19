@@ -406,7 +406,7 @@ impl LossDoc {
             .position(|column| *column == LossColumn::Change)
         {
             let rows = self.rows.len() + self.groups.len();
-            let usable = crate::list_style::report_usable_width(ui, self.list, width, rows, 0);
+            let usable = crate::list_style::report_usable_width(ui, self.list, width, rows);
             let change_w = (usable - fixed).max(160);
             ui[self.list].set_column_width(index, change_w);
         }
@@ -598,6 +598,7 @@ pub fn build_loss_document(
     let with_severity = columns.contains(&LossColumn::Severity);
     let mut list_view = ListView::new()
         .style(ListViewStyle::Report)
+        .row_height(crate::list_style::TEXT_ROW_HEIGHT)
         .row_select(true)
         .show_header(true)
         .align(Align::Client)

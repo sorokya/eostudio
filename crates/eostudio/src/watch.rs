@@ -8,7 +8,7 @@
 //! content for that path regardless of the current model. Other changed files are external.
 //! Dirty open documents (including model paths with unsaved edits) are held back: their external
 //! paths stay pending behind a notice bar ("<document> changed on disk while you have unsaved
-//! edits." with Reload / Keep mine buttons) until the user chooses, so an external edit never
+//! edits." with Reload / Keep Mine buttons) until the user chooses, so an external edit never
 //! silently discards unsaved studio edits.
 
 use std::collections::{BTreeSet, HashMap};
@@ -501,7 +501,7 @@ fn show_notice(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let label = ui.add(bar_panel, Label::new(&text).bounds(8, 8, 460, 15));
     let keep = ui.add(
         bar_panel,
-        Button::new("Keep mine")
+        Button::new("Keep Mine")
             .align(Align::Right)
             .bounds(0, 0, 88, 30)
             .on_click(Msg::Watch(WatchMsg::KeepMine(key.clone()))),
