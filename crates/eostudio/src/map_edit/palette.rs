@@ -34,6 +34,7 @@ use crate::map_edit::layers::LayerId;
 use crate::map_edit::properties::{
     door_state, lookup_choices, presentation_help, presentation_label,
 };
+use crate::map_edit::tools::Tool;
 use crate::map_edit::{EditState, MapEditMsg, layer_accepts_blank, record_value_path};
 use crate::msg::{MapMsg, Msg};
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize};
@@ -48,6 +49,8 @@ const TILE_CELL: i32 = 36;
 const GRID_WIDTH: i32 = PALETTE_WIDTH - 22;
 /// Padding around palette grid thumbnails.
 const GRID_PAD: i32 = 1;
+/// Height of the focusable selection strip under the palette grid.
+const SELECTION_INFO_HEIGHT: i32 = 18;
 
 /// A build key deciding when the dynamic palette content must be rebuilt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +72,10 @@ struct GraphicGridState {
     animation_frames: u8,
     animated: bool,
     hover_hint: String,
+    /// The palette's current value (mirror of `PaletteUi::grid_selected` for key handlers).
+    selected: i32,
+    /// Spec labels by enum value for the grid palette (empty for graphic palettes).
+    labels: HashMap<i32, String>,
 }
 
 impl PaletteUi {
@@ -141,6 +148,8 @@ pub struct PaletteUi {
     pub content: Option<Handle<Panel>>,
     pub list: Option<Handle<ListView<Msg>>>,
     pub canvas: Option<Handle<Canvas<Msg>>>,
+    /// Focusable bottom strip announcing the current tile/spec selection.
+    pub selection_info: Option<Handle<Canvas<Msg>>>,
     pub scroll: Option<Handle<ScrollBox>>,
     pub ref_links: HashMap<String, Handle<LinkLabel<Msg>>>,
     /// Key/lookup picker links by `layer|path` (icons + click to open record).
@@ -162,6 +171,8 @@ pub struct PaletteUi {
     grid: Option<Arc<Mutex<GraphicGridState>>>,
     grid_selected: i32,
     grid_layer: Option<String>,
+    grid_label: String,
+    grid_description: String,
     stamp_rows: Vec<StampRow>,
     images: ImageList,
     pub(crate) thumb_indices: HashMap<ThumbKey, usize>,
@@ -219,6 +230,7 @@ pub fn build_dock(
         content: None,
         list: None,
         canvas: None,
+        selection_info: None,
         scroll: None,
         ref_links: HashMap::new(),
         stamp_lookup_links: HashMap::new(),
@@ -235,6 +247,8 @@ pub fn build_dock(
         grid: None,
         grid_selected: 0,
         grid_layer: None,
+        grid_label: String::new(),
+        grid_description: String::new(),
         stamp_rows: Vec::new(),
         images: ImageList::new(16, 16),
         thumb_indices: HashMap::new(),
@@ -305,6 +319,7 @@ fn new_content(ui: &mut Ui<Msg>, palette: &mut PaletteUi) -> Handle<Panel> {
     }
     palette.list = None;
     palette.canvas = None;
+    palette.selection_info = None;
     palette.scroll = None;
     palette.ref_links.clear();
     palette.stamp_lookup_links.clear();
@@ -330,6 +345,8 @@ fn new_content(ui: &mut Ui<Msg>, palette: &mut PaletteUi) -> Handle<Panel> {
     palette.graphic_entries.clear();
     palette.grid_entries.clear();
     palette.grid_layer = None;
+    palette.grid_label.clear();
+    palette.grid_description.clear();
     let content = ui.add(
         palette.body,
         Panel::new()
@@ -538,19 +555,35 @@ fn build_graphic_palette(
         animation_frames,
         animated: animation_frames > 1,
         hover_hint: String::new(),
+        selected,
+        labels: HashMap::new(),
     }));
 
+    palette.grid_label = def.label.clone();
     let scroll = ui.add(
         content,
         ScrollBox::new().align(Align::Client).bounds(0, 0, 0, 0),
     );
     let grid_for_mouse = grid.clone();
+    let grid_for_key = grid.clone();
+    let key_doc = doc_key.clone();
+    let key_layer = def.key.clone();
     let canvas = ui.add(
         scroll,
         Canvas::new()
             .focusable(true)
             .accessible_name(def.label.clone())
+            .hint("Arrow keys choose a tile; Enter or Space paints with it.")
             .bounds(0, 0, GRID_WIDTH, grid_canvas_height(rows.len()))
+            .on_key(move |event| {
+                palette_key(
+                    &grid_for_key,
+                    &key_doc,
+                    &key_layer,
+                    PaletteKind::Graphic,
+                    event,
+                )
+            })
             .on_mouse({
                 let doc = doc_key.clone();
                 let layer = def.key.clone();
@@ -625,8 +658,30 @@ fn build_graphic_palette(
                 }
             }),
     );
+    let info_grid = grid.clone();
+    let info_doc = doc_key.clone();
+    let info_layer = def.key.clone();
+    let selection_info = ui.add(
+        content,
+        Canvas::new()
+            .focusable(true)
+            .accessible_name("Palette selection")
+            .hint("Current palette selection")
+            .align(Align::Bottom)
+            .bounds(0, 0, GRID_WIDTH, SELECTION_INFO_HEIGHT)
+            .on_key(move |event| {
+                palette_key(
+                    &info_grid,
+                    &info_doc,
+                    &info_layer,
+                    PaletteKind::Graphic,
+                    event,
+                )
+            }),
+    );
     palette.grid = Some(grid.clone());
     palette.canvas = Some(canvas);
+    palette.selection_info = Some(selection_info);
     palette.scroll = Some(scroll);
 
     // Seed images from the thumbnail cache and request missing ones.
@@ -645,6 +700,8 @@ fn build_graphic_palette(
     }
     draw_graphic_canvas(ui, palette);
     ensure_selected_visible(ui, palette);
+    let description = palette_description(palette, selected);
+    update_palette_description(ui, palette, &description);
 }
 
 fn ensure_selected_visible(ui: &mut Ui<Msg>, palette: &PaletteUi) {
@@ -758,18 +815,34 @@ fn build_grid_palette(
         animation_frames: 0,
         animated: false,
         hover_hint: String::new(),
+        selected,
+        labels: labels.clone(),
     }));
+    palette.grid_label = def.label.clone();
     let scroll = ui.add(
         content,
         ScrollBox::new().align(Align::Client).bounds(0, 0, 0, 0),
     );
     let grid_for_mouse = grid.clone();
+    let grid_for_key = grid.clone();
+    let key_doc = doc_key.clone();
+    let key_layer = def.key.clone();
     let canvas = ui.add(
         scroll,
         Canvas::new()
             .focusable(true)
             .accessible_name(def.label.clone())
+            .hint("Arrow keys choose a spec; Enter or Space selects it.")
             .bounds(0, 0, GRID_WIDTH, grid_canvas_height(rows.len()))
+            .on_key(move |event| {
+                palette_key(
+                    &grid_for_key,
+                    &key_doc,
+                    &key_layer,
+                    PaletteKind::Grid,
+                    event,
+                )
+            })
             .on_mouse({
                 let doc = doc_key.clone();
                 let layer = def.key.clone();
@@ -829,11 +902,176 @@ fn build_grid_palette(
                 }
             }),
     );
+    let info_grid = grid.clone();
+    let info_doc = doc_key.clone();
+    let info_layer = def.key.clone();
+    let selection_info = ui.add(
+        content,
+        Canvas::new()
+            .focusable(true)
+            .accessible_name("Palette selection")
+            .hint("Current palette selection")
+            .align(Align::Bottom)
+            .bounds(0, 0, GRID_WIDTH, SELECTION_INFO_HEIGHT)
+            .on_key(move |event| {
+                palette_key(&info_grid, &info_doc, &info_layer, PaletteKind::Grid, event)
+            }),
+    );
     palette.grid = Some(grid.clone());
     palette.canvas = Some(canvas);
+    palette.selection_info = Some(selection_info);
     palette.scroll = Some(scroll);
     draw_graphic_canvas(ui, palette);
     ensure_selected_visible(ui, palette);
+    let description = palette_description(palette, selected);
+    update_palette_description(ui, palette, &description);
+}
+
+#[derive(Clone, Copy)]
+enum PaletteKind {
+    Graphic,
+    Grid,
+}
+
+/// Handles palette grid keys: arrows/Home/End/Page keys select the next tile or
+/// spec, Enter/Space select the current one, and plain tool letters switch tools.
+fn palette_key(
+    grid: &Arc<Mutex<GraphicGridState>>,
+    doc: &DocKey,
+    layer: &str,
+    kind: PaletteKind,
+    event: &bevel::KeyEvent,
+) -> Option<Msg> {
+    if !event.pressed {
+        return None;
+    }
+    let plain = !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo;
+    if !plain {
+        return None;
+    }
+    if let bevel::Key::Char(ch) = event.key
+        && let Some(tool) = Tool::from_shortcut(ch)
+    {
+        return Some(Msg::Map(MapMsg::Edit {
+            doc: doc.clone(),
+            edit: MapEditMsg::SetTool(tool),
+        }));
+    }
+    let selected = {
+        let state = grid.lock().unwrap_or_else(|error| error.into_inner());
+        if state.rows.is_empty() {
+            return None;
+        }
+        let columns = grid_columns();
+        let last = state.rows.len() - 1;
+        let current = state
+            .rows
+            .iter()
+            .position(|(value, _)| *value == state.selected)
+            .unwrap_or(0);
+        let row = current / columns;
+        let page_rows = 4usize;
+        let target = match event.key {
+            bevel::Key::Left => current.saturating_sub(1),
+            bevel::Key::Right => (current + 1).min(last),
+            bevel::Key::Up if row > 0 => current - columns,
+            bevel::Key::Up => current,
+            bevel::Key::Down => (current + columns).min(last),
+            bevel::Key::Home => 0,
+            bevel::Key::End => last,
+            bevel::Key::PageUp => current.saturating_sub(columns * page_rows),
+            bevel::Key::PageDown => (current + columns * page_rows).min(last),
+            bevel::Key::Enter | bevel::Key::Space => current,
+            _ => return None,
+        };
+        if target == current && !matches!(event.key, bevel::Key::Enter | bevel::Key::Space) {
+            return None;
+        }
+        state.rows.get(target).map(|(value, _)| *value)?
+    };
+    let edit = match kind {
+        PaletteKind::Graphic => MapEditMsg::SelectGraphicTile {
+            layer: layer.to_owned(),
+            graphic: selected,
+        },
+        PaletteKind::Grid => MapEditMsg::SelectGridValue {
+            layer: layer.to_owned(),
+            value: selected,
+        },
+    };
+    Some(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit,
+    }))
+}
+
+fn palette_description(palette: &PaletteUi, value: i32) -> String {
+    if palette.grid_entries.is_empty() {
+        if value == 0 {
+            "Blank — no ground; overrides the fill tile".to_owned()
+        } else {
+            format!("Tile {value}")
+        }
+    } else {
+        palette
+            .grid
+            .as_ref()
+            .and_then(|grid| {
+                grid.lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .labels
+                    .get(&value)
+                    .cloned()
+            })
+            .unwrap_or_else(|| format!("Spec {value}"))
+    }
+}
+
+fn update_palette_description(ui: &mut Ui<Msg>, palette: &mut PaletteUi, description: &str) {
+    let label = palette.grid_label.clone();
+    palette.grid_description = description.to_owned();
+    if let Some(canvas) = palette.canvas {
+        let name = if description.is_empty() {
+            label.clone()
+        } else {
+            format!("{label}: {description}")
+        };
+        ui[canvas].set_accessible_name(name);
+        ui[canvas].set_hint(description.to_owned());
+    }
+    if let Some(info) = palette.selection_info {
+        let name = if description.is_empty() {
+            format!("{label} selection")
+        } else {
+            format!("{label} selection: {description}")
+        };
+        ui[info].set_accessible_name(name);
+        ui[info].set_hint(description.to_owned());
+        draw_selection_info(ui, palette);
+    }
+    if let Some(grid) = &palette.grid {
+        let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
+        state.hover_hint = description.to_owned();
+    }
+}
+
+fn draw_selection_info(ui: &mut Ui<Msg>, palette: &PaletteUi) {
+    let Some(info) = palette.selection_info else {
+        return;
+    };
+    let text = if palette.grid_description.is_empty() {
+        "Selected: —".to_owned()
+    } else {
+        format!("Selected: {}", palette.grid_description)
+    };
+    let face = bevel::Color::rgb(0xd4d0c8);
+    let text_color = bevel::Color::rgb(0x000000);
+    let line = bevel::Color::rgb(0xa0a0a0);
+    ui[info].draw(move |d| {
+        d.fill_rect(Rect::new(0, 0, GRID_WIDTH, SELECTION_INFO_HEIGHT), face);
+        d.line(Point::new(0, 0), Point::new(GRID_WIDTH, 0), line);
+        d.text(Point::new(4, 2), text, text_color);
+    });
 }
 
 const FORM_WIDTH: i32 = PALETTE_WIDTH - 24;
@@ -2768,6 +3006,12 @@ fn refresh_dynamic(
                 draw_graphic_canvas(ui, palette);
             }
             if selection_changed {
+                if let Some(grid) = &palette.grid {
+                    let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
+                    state.selected = selected;
+                }
+                let description = palette_description(palette, selected);
+                update_palette_description(ui, palette, &description);
                 ensure_selected_visible(ui, palette);
             }
         }
@@ -2775,7 +3019,13 @@ fn refresh_dynamic(
             let selected = edit.grid_selected(key);
             if palette.grid_selected != selected {
                 palette.grid_selected = selected;
+                if let Some(grid) = &palette.grid {
+                    let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
+                    state.selected = selected;
+                }
                 draw_graphic_canvas(ui, palette);
+                let description = palette_description(palette, selected);
+                update_palette_description(ui, palette, &description);
                 ensure_selected_visible(ui, palette);
             }
         }

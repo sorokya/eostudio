@@ -1408,3 +1408,77 @@ fn w2_map_resize_confirmation_and_tab_screenshots_at_both_sizes() {
         }
     }
 }
+
+#[test]
+fn w3_map_keys_review_screenshots() {
+    for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
+        let Some(mut app) = ux_open_width(width, height, &format!("keys-{suffix}")) else {
+            eprintln!("skipping w3_map_keys_review_screenshots: test data is missing");
+            return;
+        };
+        let project = app.project.clone();
+        let schema = project.map_schema().expect("maps schema").clone();
+        let map_schema = schema.map.as_ref().expect("map schema");
+        let h = &mut app.h;
+        let map_key = find_town_map(&project)
+            .or_else(|| find_map_with_ground(&project))
+            .unwrap_or_else(|| project.map_documents.keys().next().cloned().expect("map"));
+        let doc = m47_v1_open_map(h, &map_key);
+        w2_settle_thumbs(h);
+        let ground_key = map_schema
+            .graphic_layers
+            .first()
+            .map(|layer| layer.key.clone())
+            .expect("ground layer");
+        ux_send_map_edit(
+            h,
+            &doc,
+            MapEditMsg::SetActiveLayer(LayerId::Graphic(ground_key.clone())),
+        );
+        w2_settle_thumbs(h);
+        let _ = h.render();
+
+        let layers_canvas = ux_map_doc(h, &doc)
+            .layers_ui
+            .as_ref()
+            .expect("layer list")
+            .canvas;
+        h.ui().set_keyboard_cues(bevel::KeyboardCues::Always);
+        h.ui().focus(layers_canvas);
+        h.press_key(InputKey::Down, Modifiers::NONE);
+        let _ = h.render();
+        save_app_screenshot(h, &format!("w3-map-keys-layers-{suffix}.png"));
+
+        ux_send_map_edit(
+            h,
+            &doc,
+            MapEditMsg::SetActiveLayer(LayerId::Graphic(ground_key)),
+        );
+        w2_settle_thumbs(h);
+        let _ = h.render();
+        let palette_canvas = h
+            .app()
+            .palette_dock
+            .as_ref()
+            .and_then(|palette| palette.canvas)
+            .expect("palette canvas");
+        h.ui().focus(palette_canvas);
+        h.press_key(InputKey::Right, Modifiers::NONE);
+        h.press_key(InputKey::Down, Modifiers::NONE);
+        let _ = h.render();
+        save_app_screenshot(h, &format!("w3-map-keys-palette-{suffix}.png"));
+
+        h.send(Msg::View(crate::msg::ViewMsg::OpenBrushShapeEditor));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(h, &format!("w3-map-keys-brush-shape-{suffix}.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        h.ui().focus(palette_canvas);
+        let _ = h.render();
+        h.press_key(InputKey::Char('g'), Modifiers::NONE);
+        let _ = h.render();
+        save_app_screenshot(h, &format!("w3-map-keys-tool-status-{suffix}.png"));
+    }
+}

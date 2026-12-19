@@ -459,6 +459,8 @@ pub enum MapEditMsg {
         dx: i32,
         dy: i32,
     },
+    /// Reset the brush shape to the default 1×1 centre cell.
+    ResetShape,
     /// Scroll the tile palette by `delta` logical pixels.
     ScrollPalette {
         layer: String,
@@ -1028,6 +1030,29 @@ pub fn handle_edit(
         MapEditMsg::ToggleShapeCell { dx, dy } => {
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.shape.toggle(dx, dy);
+            }
+            if let Some(dialog) = app.brush_shape_dialog.as_ref()
+                && &dialog.doc == doc_key
+                && let Some(shape) = app.documents[index]
+                    .map
+                    .as_ref()
+                    .map(|doc| doc.edit.shape.clone())
+            {
+                crate::map_doc::sync_brush_shape_dialog(ui, dialog, &shape);
+            }
+        }
+        MapEditMsg::ResetShape => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.shape = BrushShape::default();
+            }
+            if let Some(dialog) = app.brush_shape_dialog.as_ref()
+                && &dialog.doc == doc_key
+                && let Some(shape) = app.documents[index]
+                    .map
+                    .as_ref()
+                    .map(|doc| doc.edit.shape.clone())
+            {
+                crate::map_doc::sync_brush_shape_dialog(ui, dialog, &shape);
             }
         }
         MapEditMsg::CopyLayer { tile, layer } => {

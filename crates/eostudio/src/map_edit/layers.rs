@@ -13,6 +13,7 @@ use eostudio_core::schema::Schema;
 use crate::documents::DocKey;
 use crate::map_doc::MapDocument;
 use crate::map_edit::MapEditMsg;
+use crate::map_edit::tools::Tool;
 use crate::msg::{MapMsg, Msg};
 
 /// Identifies one schema layer in the layer list.
@@ -179,9 +180,14 @@ pub fn build(
     }));
     let click_state = state.clone();
     let click_doc = doc_key.clone();
+    let key_state = state.clone();
+    let key_doc = doc_key.clone();
     let canvas = ui.add(
         panel,
         Canvas::new()
+            .focusable(true)
+            .accessible_name("Layers")
+            .hint("Layers: Up and Down choose the active layer; Space shows or hides it.")
             .align(Align::Client)
             .bounds(
                 0,
@@ -189,6 +195,67 @@ pub fn build(
                 LAYERS_WIDTH,
                 entries.len() as i32 * ROW_HEIGHT + HEADER_HEIGHT,
             )
+            .on_key(move |event| {
+                if !event.pressed {
+                    return None;
+                }
+                let plain = !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo;
+                if !plain {
+                    return None;
+                }
+                if let bevel::Key::Char(ch) = event.key
+                    && let Some(tool) = Tool::from_shortcut(ch)
+                {
+                    return Some(Msg::Map(MapMsg::Edit {
+                        doc: key_doc.clone(),
+                        edit: MapEditMsg::SetTool(tool),
+                    }));
+                }
+                let state = key_state.lock().unwrap_or_else(|error| error.into_inner());
+                let len = state.rows.len();
+                if len == 0 {
+                    return None;
+                }
+                match event.key {
+                    bevel::Key::Up | bevel::Key::Down | bevel::Key::Home | bevel::Key::End => {
+                        let current = state
+                            .active
+                            .as_ref()
+                            .and_then(|active| {
+                                state.rows.iter().position(|(layer, _)| layer == active)
+                            })
+                            .unwrap_or(0);
+                        let target = match event.key {
+                            bevel::Key::Up => current.saturating_sub(1),
+                            bevel::Key::Down => (current + 1).min(len - 1),
+                            bevel::Key::Home => 0,
+                            bevel::Key::End => len - 1,
+                            _ => current,
+                        };
+                        if target == current {
+                            return None;
+                        }
+                        let (layer, _) = state.rows.get(target)?.clone();
+                        Some(Msg::Map(MapMsg::Edit {
+                            doc: key_doc.clone(),
+                            edit: MapEditMsg::SetActiveLayer(layer),
+                        }))
+                    }
+                    bevel::Key::Space | bevel::Key::Enter => {
+                        let active = state.active.clone()?;
+                        let index = state.rows.iter().position(|(layer, _)| layer == &active)?;
+                        let visible = !state.visible.get(index).copied().unwrap_or(true);
+                        Some(Msg::Map(MapMsg::Edit {
+                            doc: key_doc.clone(),
+                            edit: MapEditMsg::ToggleLayerVisibility {
+                                layer: active,
+                                visible,
+                            },
+                        }))
+                    }
+                    _ => None,
+                }
+            })
             .on_mouse(move |event| {
                 if event.kind != bevel::MouseKind::Down(bevel::MouseButton::Left) {
                     return None;
