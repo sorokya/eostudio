@@ -438,6 +438,8 @@ impl App {
             let panels: Vec<(Handle<bevel::DockPanel>, DocKey)> = self
                 .documents
                 .iter()
+                // The loss report's title names the action that produced it.
+                .filter(|document| document.key != DocKey::LossReport)
                 .map(|document| (document.panel, document.key.clone()))
                 .collect();
             for (panel, key) in panels {
@@ -3777,6 +3779,8 @@ impl App {
             let panels: Vec<(Handle<DockPanel>, DocKey)> = self
                 .documents
                 .iter()
+                // The loss report's title names the action that produced it.
+                .filter(|document| document.key != DocKey::LossReport)
                 .map(|document| (document.panel, document.key.clone()))
                 .collect();
             for (panel, key) in panels {
