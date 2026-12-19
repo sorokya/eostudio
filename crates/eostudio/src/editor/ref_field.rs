@@ -9,7 +9,7 @@
 //! request because `LinkLabel` has no key hook; the name remains a real
 //! `LinkLabel` for click and Enter. "(none)" is plain field text with no icon
 //! or link colour. Broken references use a red `Label` (`ColorRole::ErrorText`)
-//! with "pick a record" and "clear" quick-fix links inside the same frame.
+//! with "Pick a Record" and "Clear" quick-fix links inside the same frame.
 //!
 //! `RecordPicker` owns the form's single `PickList` and builds rows for any
 //! table from arbitrary form-client rectangles, so Grid ref cells can reuse it
@@ -105,9 +105,9 @@ pub struct RefField {
     pub drop: Handle<Button<Msg>>,
     /// Red broken-reference text, with the same icon.
     pub broken: Handle<Label>,
-    /// Quick fix "pick a record".
+    /// Quick fix "Pick a Record".
     pub pick_fix: Handle<LinkLabel<Msg>>,
-    /// Quick fix "clear".
+    /// Quick fix "Clear".
     pub clear_fix: Handle<LinkLabel<Msg>>,
     /// The field's help text, kept so the link tooltip can append the id.
     help: RefCell<String>,
@@ -184,7 +184,7 @@ impl RefField {
         ui[self.none].set_bounds(none_x, y + 3, (input_right - none_x - 2).max(1), 14);
         // Place the broken-reference quick fixes from the right edge of the
         // input area so a narrow field (encoding range labels take trailing
-        // space) never puts "clear" under the drop button.
+        // space) never puts "Clear" under the drop button.
         let pick_caption = ui[self.pick_fix].caption().to_owned();
         let clear_caption = ui[self.clear_fix].caption().to_owned();
         let pick_width = ui.text_size(&pick_caption, false).width + 2;
@@ -359,7 +359,7 @@ pub(crate) fn build_ref_field_with_path(
     );
     let pick_fix = ui.add(
         group,
-        LinkLabel::new("pick a record")
+        LinkLabel::new("Pick a Record")
             .auto_size(false)
             .bounds(x + PICK_FIX_X, y + 3, 10, 15)
             .visible(false)
@@ -371,7 +371,7 @@ pub(crate) fn build_ref_field_with_path(
     );
     let clear_fix = ui.add(
         group,
-        LinkLabel::new("clear")
+        LinkLabel::new("Clear")
             .auto_size(false)
             .bounds(x + CLEAR_FIX_X, y + 3, 10, 15)
             .visible(false)

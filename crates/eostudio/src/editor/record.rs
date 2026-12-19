@@ -8,8 +8,9 @@
 //! type: spin/text edit for ints, edit with max length for strings, check box
 //! for bools, combo for enums, a read-only reference stub with a "Go to" button
 //! for refs, and a grid with row buttons for list of structs. Numeric and
-//! string fields show their encoding range or maximum length in a dim label and
-//! their tooltip. Reserved fields are hidden. Attached tables (drops, talk) get
+//! string fields keep their exact encoding range or maximum length in their
+//! tooltip and the bottom help strip (never as inline row clutter). Reserved
+//! fields are hidden. Attached tables (drops, talk) get
 //! their own tabs.
 //!
 //! Reference cells in list grids are app-driven (`GridEdit::App`): F2, Enter,
@@ -104,10 +105,10 @@ const REFERENCES_HEADING_HEIGHT: i32 = 14;
 const REFERENCES_LIST_TOP: i32 = 17;
 const REFERENCES_ROW_HEIGHT: i32 = 20;
 const REFERENCES_GROUP_HEADING_HEIGHT: i32 = 16;
-const REFERENCES_MIN_LIST_HEIGHT: i32 = 84;
 const REFERENCES_MAX_LIST_HEIGHT: i32 = 104;
-const REFERENCES_MIN_HEIGHT: i32 = REFERENCES_LIST_TOP + REFERENCES_MIN_LIST_HEIGHT;
 const REFERENCES_MAX_HEIGHT: i32 = REFERENCES_LIST_TOP + REFERENCES_MAX_LIST_HEIGHT;
+/// Smallest references panel: the heading plus one compact status line.
+const REFERENCES_MIN_PANEL_HEIGHT: i32 = 35;
 const REFERENCES_GAP: i32 = 12;
 const REFERENCES_HEADER_Y: i32 = 17;
 const REFERENCES_HEADER_PAD_BOTTOM: i32 = 8;
@@ -343,7 +344,8 @@ pub(crate) struct ScalarCell {
     pub(crate) schema_table: String,
     pub(crate) label: Handle<Label>,
     pub(crate) unit: Option<Handle<Label>>,
-    /// Dim encoding range/max-length label shown after the unit.
+    /// Hidden range/max-length label retained for tooltip data and tests; it
+    /// is never drawn in the field row.
     pub(crate) range: Option<Handle<Label>>,
     pub(crate) hint: Option<Handle<Label>>,
     /// The "..." smart graphic picker button for a `graphic:<file>` or
@@ -611,7 +613,8 @@ pub struct RecordEditor {
     pub(crate) hints: BTreeMap<FieldPath, HintBinding>,
     pub(crate) field_meta: BTreeMap<FieldPath, FieldMeta>,
     pub(crate) field_tabs: BTreeMap<FieldPath, usize>,
-    /// Whether a field's dim range/max-length label is currently shown.
+    /// Whether a field logically carries an inline range (hidden in the form;
+    /// its exact bounds live in the tooltip and help strip).
     pub(crate) range_visible: BTreeMap<FieldPath, bool>,
     /// Generic master-detail lists, keyed by list field path.
     pub(crate) master_details: BTreeMap<FieldPath, MasterDetailUi>,
@@ -664,8 +667,8 @@ impl RecordEditor {
         self.hints.get(path).map(|hint| hint.label)
     }
 
-    /// The dim encoding range/max-length label bound to a field, if it has one
-    /// and is currently shown for this record.
+    /// The hidden encoding range/max-length label bound to a field, if it has
+    /// one and applies to the current record (tests inspect its caption).
     pub(crate) fn range_label(&self, path: &FieldPath) -> Option<Handle<Label>> {
         if !self.range_visible.get(path).copied().unwrap_or(true) {
             return None;
@@ -700,6 +703,11 @@ impl RecordEditor {
     /// The "Record" group box beside (or under) the preview, for tests.
     pub fn record_group(&self) -> Handle<GroupBox> {
         self.header_layout.group
+    }
+
+    /// Scalar fields shown in the Record header group, for layout tests.
+    pub(crate) fn header_cells(&self) -> &[ScalarCell] {
+        &self.header_layout.cells
     }
 
     /// Reports scalar controls whose input is narrower than `min_input_width`
@@ -1991,6 +1999,20 @@ fn presentation_unit(field: &Field, presentation: &FieldPresentation) -> Option<
         .or_else(|| field.hints.unit.clone())
 }
 
+/// Whether a unit word repeats the field label (so `Level requirement: 0`
+/// with unit `level` does not print "level" twice, and `Gold` after
+/// `Sleep cost` stays visible).
+fn unit_redundant(label: &str, unit: &str) -> bool {
+    let unit = unit.trim().to_lowercase();
+    if unit.is_empty() {
+        return true;
+    }
+    label
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .any(|word| word.to_lowercase() == unit)
+}
+
 /// Appends a schema unit label to a formatted value unless the label already
 /// contains that unit as a word (so `HP: 10` with unit `hp` does not repeat it,
 /// while `Cast time: 2` with unit `units` and `Respawn: 60` with unit `s` do).
@@ -1998,12 +2020,7 @@ pub(crate) fn format_value_with_unit(label: &str, value: String, unit: Option<&s
     let Some(unit) = unit.map(str::trim).filter(|unit| !unit.is_empty()) else {
         return value;
     };
-    let unit_lower = unit.to_lowercase();
-    let label_has_unit = label
-        .split(|ch: char| !ch.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .any(|word| word.to_lowercase() == unit_lower);
-    if label_has_unit {
+    if unit_redundant(label, unit) {
         value
     } else {
         format!("{value} {unit}")
@@ -2549,9 +2566,11 @@ fn build_scalar_cell_with_path(
             .iter()
             .any(|case| case.unit.as_deref().is_some_and(|unit| !unit.is_empty()))
     {
+        let unit = unit_text.unwrap_or_default();
+        let show = !unit_redundant(&full_label, &unit);
         Some(ui.add(
             group,
-            Label::new(unit_text.unwrap_or_default()).bounds(0, 0, UNIT_WIDTH, 14),
+            Label::new(unit).bounds(0, 0, UNIT_WIDTH, 14).visible(show),
         ))
     } else {
         None
@@ -2573,7 +2592,8 @@ fn build_scalar_cell_with_path(
                     .show_accel_char(false)
                     .text_color(ColorRole::GrayText)
                     .hint(hint)
-                    .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14),
+                    .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14)
+                    .visible(false),
             )
         });
 
@@ -2646,7 +2666,7 @@ fn build_scalar_cell_with_path(
         path.clone(),
         FieldMeta {
             label: full_label,
-            help: raw_help,
+            help,
         },
     );
     let error = ui.add(
@@ -3001,7 +3021,7 @@ fn build_list_cell(
     let simulate = drop_rate_field(&item_fields).map(|_| {
         ui.add(
             group,
-            Button::new("Simulate drops")
+            Button::new("Simulate Drops")
                 .hint("Run 100,000 simulated kills with the server's drop roll and show each row's chance.")
                 .bounds(0, 0, SIMULATE_BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::SimulateDrops {
@@ -4314,6 +4334,9 @@ fn cell_natural_input_width(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
         Some(FieldBinding::Bool { .. }) | Some(FieldBinding::Checkbox { .. }) => {
             CHECKBOX_INPUT_WIDTH
         }
+        // The framed reference field's focus/drop span is inset 2 px from the
+        // frame, so ask for the 2 px border to keep a readable input area.
+        Some(FieldBinding::Ref { .. }) => MIN_INPUT_WIDTH + 2,
         _ => MIN_INPUT_WIDTH,
     }
 }
@@ -4581,18 +4604,22 @@ pub fn layout_editor_in(
         _ => fields_y + 21,
     };
     let fields_required_height = fields_bottom + pad_bottom;
+    // Size the references list to its rows (capped at five rows plus scrolling)
+    // instead of reserving a fixed multi-row block: a record with no or one
+    // reference keeps a compact header instead of an empty band.
+    let refs_desired_height = references_panel_height(&editor.references);
     let (identity_height, refs_y_abs) = if hide_references {
         (fields_required_height, fields_bottom)
     } else if references_side {
         let refs_required =
-            REFERENCES_HEADER_Y + REFERENCES_MIN_HEIGHT + REFERENCES_HEADER_PAD_BOTTOM;
+            REFERENCES_HEADER_Y + refs_desired_height + REFERENCES_HEADER_PAD_BOTTOM;
         (
             fields_required_height.max(refs_required),
             REFERENCES_HEADER_Y,
         )
     } else {
         let refs_top = fields_bottom + 4;
-        let refs_required = refs_top + REFERENCES_MIN_HEIGHT + REFERENCES_HEADER_PAD_BOTTOM;
+        let refs_required = refs_top + refs_desired_height + REFERENCES_HEADER_PAD_BOTTOM;
         (fields_required_height.max(refs_required), refs_top)
     };
     let (header_height, group_y, group_height) = if stacked {
@@ -4610,7 +4637,8 @@ pub fn layout_editor_in(
         ui[preview_host].set_bounds(0, 0, preview_w, host_height);
     }
     let refs_available_height = group_height - refs_y_abs - REFERENCES_HEADER_PAD_BOTTOM;
-    let refs_panel_height = fit_references_height(refs_available_height);
+    let refs_panel_height =
+        refs_desired_height.min(refs_available_height.max(REFERENCES_MIN_PANEL_HEIGHT));
     layout_references_list(
         ui,
         &editor.references,
@@ -5679,17 +5707,11 @@ fn layout_scalar_at_impl(
             ui[unit].set_bounds(trailing_x, y + trailing_dy, UNIT_WIDTH, 14);
         }
     }
-    if let Some(range) = cell.range {
-        if !allow_range {
+    if cell.range.is_some() {
+        // The range label is retained for tooltip/help data only and stays
+        // hidden; the field row shows just the value and meaningful unit.
+        if let Some(range) = cell.range {
             ui[range].set_visible(false);
-        } else if ui[range].is_visible() {
-            trailing_x += 4;
-            let width = scalar_range_width(ui, cell);
-            ui[range].set_bounds(trailing_x, y + trailing_dy, width, 14);
-            trailing_x += width;
-        } else {
-            let width = scalar_range_width(ui, cell);
-            ui[range].set_bounds(trailing_x, y + trailing_dy, width, 14);
         }
     }
     if ui[cell.error].is_visible() {
@@ -6374,10 +6396,24 @@ fn join_source_label(name: String, what: String) -> String {
     }
 }
 
-/// Fits a references panel into the height its container has available:
-/// about four rows minimum, five rows maximum, growing in between.
-pub(crate) fn fit_references_height(available: i32) -> i32 {
-    available.clamp(REFERENCES_MIN_HEIGHT, REFERENCES_MAX_HEIGHT)
+/// Height a references panel needs for its current rows: the heading plus
+/// the empty note or the link/heading rows, capped at five rows of links so
+/// longer lists scroll inside the panel.
+fn references_panel_height(widget: &ReferencesWidget) -> i32 {
+    let content = if widget.links.is_empty() && widget.group_headings.is_empty() {
+        REFERENCES_LIST_TOP + REFERENCES_HEADING_HEIGHT + 2
+    } else {
+        let rows: i32 = widget
+            .row_kinds
+            .iter()
+            .map(|row| match row {
+                ReferenceListRow::Heading(_) => REFERENCES_GROUP_HEADING_HEIGHT,
+                ReferenceListRow::Link(_) => REFERENCES_ROW_HEIGHT,
+            })
+            .sum();
+        REFERENCES_LIST_TOP + 2 + rows + 2
+    };
+    content.clamp(REFERENCES_MIN_PANEL_HEIGHT, REFERENCES_MAX_HEIGHT)
 }
 
 /// Adds the reusable "Referenced by (N)" panel to `parent`. It contains a
@@ -6401,7 +6437,7 @@ pub(crate) fn build_references_list(
         parent,
         Panel::new()
             .bevel_outer(Bevel::None)
-            .bounds(0, 0, 240, REFERENCES_MIN_HEIGHT),
+            .bounds(0, 0, 240, REFERENCES_MIN_PANEL_HEIGHT),
     );
     let heading = ui.add(
         panel,
@@ -6415,7 +6451,7 @@ pub(crate) fn build_references_list(
             0,
             REFERENCES_LIST_TOP,
             240,
-            REFERENCES_MIN_LIST_HEIGHT,
+            REFERENCES_ROW_HEIGHT,
         ),
     );
     let empty = ui.add(
@@ -6585,7 +6621,7 @@ pub(crate) fn layout_references_list(
     height: i32,
 ) {
     let width = width.max(80);
-    let height = height.max(REFERENCES_MIN_HEIGHT);
+    let height = height.max(REFERENCES_MIN_PANEL_HEIGHT);
     widget.layout_bounds.set(Some((x, y, width, height)));
     ui[widget.panel].set_bounds(x, y, width, height);
     ui[widget.heading].set_bounds(0, 0, width, REFERENCES_HEADING_HEIGHT);
@@ -6997,17 +7033,20 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
 
         if let Some(unit) = cell.unit {
             let text = presentation_unit(field, &presentation).unwrap_or_default();
-            ui[unit].set_caption(text.clone());
-            ui[unit].set_visible(!text.is_empty());
+            let show = !unit_redundant(&label, &text);
+            ui[unit].set_caption(text);
+            ui[unit].set_visible(show);
             ui[unit].set_enabled(applies);
         }
         if let Some(range) = cell.range {
+            // Range info lives in tooltips and the help strip; the old inline
+            // dim label stays out of the field row.
             let visible = if matches!(field.ty, FieldType::String { .. }) {
                 true
             } else {
                 active_is_numeric && !gfx_visible
             };
-            ui[range].set_visible(visible);
+            ui[range].set_visible(false);
             ui[range].set_enabled(applies);
             editor.range_visible.insert(cell.path.clone(), visible);
         }
@@ -7073,13 +7112,9 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
                 hint.kind = HintKind::Hidden;
             }
         }
-        editor.field_meta.insert(
-            cell.path.clone(),
-            FieldMeta {
-                label,
-                help: raw_help,
-            },
-        );
+        editor
+            .field_meta
+            .insert(cell.path.clone(), FieldMeta { label, help });
     }
 
     refresh_master_detail_presentation(ui, editor, project);
@@ -7266,8 +7301,9 @@ fn refresh_master_detail_presentation(
             ui[cell.label].set_enabled(applies);
             if let Some(unit) = cell.unit {
                 let text = presentation_unit(field, &presentation).unwrap_or_default();
-                ui[unit].set_caption(text.clone());
-                ui[unit].set_visible(!text.is_empty());
+                let show = !unit_redundant(&full_label, &text);
+                ui[unit].set_caption(text);
+                ui[unit].set_visible(show);
                 ui[unit].set_enabled(applies);
             }
             if let Some(range) = cell.range {
@@ -7276,7 +7312,7 @@ fn refresh_master_detail_presentation(
                 } else {
                     active_is_numeric
                 };
-                ui[range].set_visible(visible);
+                ui[range].set_visible(false);
                 ui[range].set_enabled(applies);
                 editor.range_visible.insert(cell.path.clone(), visible);
             }
@@ -7333,7 +7369,7 @@ fn refresh_master_detail_presentation(
                 cell.path.clone(),
                 FieldMeta {
                     label: full_label,
-                    help: raw_help,
+                    help,
                 },
             );
         }
@@ -8910,7 +8946,7 @@ pub(crate) fn format_grid_value(
         }
         (FieldType::Enum { .. }, Value::Int(number)) => format!("Unknown ({number})"),
         (FieldType::List { .. }, Value::List(items)) => format!("{} item(s)", items.len()),
-        (FieldType::Struct(_), Value::Struct(_)) => "{...}".to_owned(),
+        (FieldType::Struct(_), Value::Struct(_)) => "{\u{2026}}".to_owned(),
         (_, Value::Enum(variant)) => variant.clone(),
         (_, Value::Int(number)) => number.to_string(),
         (_, Value::Str(text)) => text.clone(),

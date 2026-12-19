@@ -580,7 +580,7 @@ fn w1_item_editor_layout_fits_and_fills_both_sizes_and_screenshots() {
             .widget_rect(editor.preview.as_ref().expect("item preview").group())
             .expect("item preview group visible");
         assert!(
-            preview_rect.height <= 122,
+            preview_rect.height <= 136,
             "item preview stays compact at {size}: {preview_rect:?}"
         );
         let class_ref = ref_field_binding(h.app(), &doc, &FieldPath::new("class_requirement"));

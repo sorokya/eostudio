@@ -871,16 +871,16 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
     );
     save_app_screenshot(&mut h, "f5-npc-drops.png");
 
-    // "Simulate drops" runs the server's deterministic roll and shows each
+    // "Simulate Drops" runs the server's deterministic roll and shows each
     // row's simulated percentage plus the nothing rate; it is view-only.
     let before_dirty = h.app().open.as_ref().expect("project").project.is_dirty();
     let simulate_button = h
         .widgets::<Button<Msg>>()
         .into_iter()
         .find(|button| {
-            h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate drops"
+            h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate Drops"
         })
-        .expect("Simulate drops button");
+        .expect("Simulate Drops button");
     h.click_widget(simulate_button);
     let _ = h.render();
     let _ = h.render();
@@ -2106,15 +2106,15 @@ fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
             .widgets::<Button<Msg>>()
             .into_iter()
             .find(|button| {
-                h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate drops"
+                h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate Drops"
             })
-            .expect("Simulate drops button");
+            .expect("Simulate Drops button");
         let simulate_rect = h.widget_rect(simulate).expect("Simulate button rect");
         let scroll = w2_editor(&h, &doc).scroll;
         let scroll_rect = h.widget_rect(scroll).expect("drops scroll visible");
         assert!(
             simulate_rect.y >= scroll_rect.y && simulate_rect.bottom() <= scroll_rect.bottom(),
-            "{size}: Simulate drops is visible above the help strip: {simulate_rect:?} in {scroll_rect:?}"
+            "{size}: Simulate Drops is visible above the help strip: {simulate_rect:?} in {scroll_rect:?}"
         );
         h.click_widget(simulate);
         let _ = h.render();

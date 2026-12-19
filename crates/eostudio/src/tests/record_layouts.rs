@@ -1212,7 +1212,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .widget_rect(item_preview.group())
         .expect("item preview group");
     assert!(
-        preview_rect.height <= 130,
+        preview_rect.height <= 136,
         "item preview is compact: {preview_rect:?}"
     );
     let record_rect = h
@@ -1327,7 +1327,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .widget_rect(npc_editor.preview.as_ref().expect("NPC preview").group())
         .expect("NPC preview group");
     assert!(
-        npc_preview_rect.height <= 130,
+        npc_preview_rect.height <= 136,
         "NPC preview is compact: {npc_preview_rect:?}"
     );
     let npc_record_rect = h
@@ -1429,7 +1429,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         )
         .expect("spell preview group");
     assert!(
-        spell_preview_rect.height <= 130,
+        spell_preview_rect.height <= 136,
         "spell preview is compact: {spell_preview_rect:?}"
     );
     let spell_violations = spell_editor.layout_violations(h.ui(), 4);

@@ -560,9 +560,9 @@ fn build_picker_dialog(
                     .or_else(|| name.strip_prefix("Female "))
                     .unwrap_or(&name)
                     .to_owned();
-                format!("Choose {label} graphic")
+                format!("Choose {label} Graphic")
             }
-            [] => "Choose graphic".to_owned(),
+            [] => "Choose Graphic".to_owned(),
         },
     };
     let names: HashMap<String, String> = library_files
