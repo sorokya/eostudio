@@ -1883,6 +1883,27 @@ fn check_save_reload(h: &mut Harness<App>) {
         return;
     };
     let root_string = root.to_string_lossy().into_owned();
+    // Invalid input typed by the fuzzer stays in its field and blocks Save
+    // (W6 S10); cancel it as a user pressing Esc would before saving the rest.
+    let pending: Vec<(DocKey, FieldPath)> = h
+        .app()
+        .documents
+        .iter()
+        .filter_map(|document| {
+            let editor = document.editor.as_ref()?;
+            let paths: Vec<FieldPath> = editor.field_errors.keys().cloned().collect();
+            (!paths.is_empty()).then(|| {
+                paths
+                    .into_iter()
+                    .map(|path| (document.key.clone(), path))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .flatten()
+        .collect();
+    for (doc, path) in pending {
+        h.send(Msg::Editor(EditorMsg::CancelField { doc, path }));
+    }
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();
     assert!(

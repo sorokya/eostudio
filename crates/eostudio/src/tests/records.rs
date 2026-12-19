@@ -853,3 +853,462 @@ fn m47_w4_ref_links_show_names_only_and_id_in_tooltip() {
         }
     }
 }
+
+fn w6_npcs_with_drops(project: &Project) -> Vec<Key> {
+    let Some(npcs) = project.tables.get("npcs") else {
+        return Vec::new();
+    };
+    let Some(drops) = project.attached.get("drops") else {
+        return Vec::new();
+    };
+    npcs.keys()
+        .filter(|key| {
+            drops
+                .get(*key)
+                .and_then(|records| records.first())
+                .and_then(|record| record.get("drops"))
+                .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()))
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn w6_record_editor_text_spin_and_grid_clipboard() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("w6-record-clipboard", 1100, 720)
+    else {
+        eprintln!("skipping w6_record_editor_text_spin_and_grid_clipboard: test data missing");
+        return;
+    };
+    let npcs = w6_npcs_with_drops(&project);
+    assert!(npcs.len() >= 2, "two NPCs with drops in test data");
+    let src_key = npcs[0].clone();
+    let dst_key = npcs[1].clone();
+    let src_target = RecordRef::new("npcs", src_key.clone());
+    let src_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: src_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(src_doc.clone())));
+    let _ = h.render();
+    let (name_path, name_edit, hp_path, hp_spin, drops_grid) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == src_doc)
+            .expect("source NPC document");
+        let editor = document.editor.as_ref().expect("editor");
+        let name_edit = match editor.fields.get(&FieldPath::new("name")) {
+            Some(FieldBinding::Str { widget }) => *widget,
+            other => panic!("name binding: {other:?}"),
+        };
+        let hp_spin = match editor.fields.get(&FieldPath::new("hp")) {
+            Some(FieldBinding::IntSpin { widget }) => *widget,
+            other => panic!("hp binding: {other:?}"),
+        };
+        let drops_grid = editor
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .expect("drops grid")
+            .grid;
+        (
+            FieldPath::new("name"),
+            name_edit,
+            FieldPath::new("hp"),
+            hp_spin,
+            drops_grid,
+        )
+    };
+
+    // Edit > Copy/Cut/Paste/Delete work on a record text field.
+    let old_name = match edit::value_at(&project, &src_target, &name_path).unwrap() {
+        Value::Str(text) => text,
+        other => panic!("name: {other:?}"),
+    };
+    h.focus_widget(name_edit);
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    assert_eq!(
+        h.clipboard(),
+        old_name,
+        "Edit > Copy copies selected field text"
+    );
+    h.send(Msg::Menu(MenuMsg::Cut));
+    let _ = h.render();
+    assert_eq!(h.clipboard(), old_name);
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().unwrap().project,
+            &src_target,
+            &name_path
+        )
+        .unwrap(),
+        Value::Str(String::new()),
+        "Edit > Cut removes selected field text"
+    );
+    h.focus_widget(name_edit);
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().unwrap().project,
+            &src_target,
+            &name_path
+        )
+        .unwrap(),
+        Value::Str(old_name.clone()),
+        "Edit > Paste restores the clipboard text into the field"
+    );
+    h.focus_widget(name_edit);
+    h.ui()[name_edit].select_all();
+    h.send(Msg::Menu(MenuMsg::Delete));
+    let _ = h.render();
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().unwrap().project,
+            &src_target,
+            &name_path
+        )
+        .unwrap(),
+        Value::Str(String::new()),
+        "Edit > Delete clears the selected field text"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().unwrap().project,
+            &src_target,
+            &name_path
+        )
+        .unwrap(),
+        Value::Str(old_name.clone())
+    );
+
+    // Spin boxes also copy and paste through the Edit menu.
+    select_doc_tab(&mut h, &src_doc, "Combat");
+    let old_hp = match edit::value_at(&project, &src_target, &hp_path).unwrap() {
+        Value::Int(value) => value,
+        other => panic!("hp: {other:?}"),
+    };
+    h.focus_widget(hp_spin);
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    assert_eq!(
+        h.clipboard(),
+        old_hp.to_string(),
+        "Copy reads spin box text"
+    );
+    h.set_clipboard("42");
+    h.focus_widget(hp_spin);
+    h.send(Msg::Menu(MenuMsg::Paste));
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().unwrap().project,
+            &src_target,
+            &hp_path
+        )
+        .unwrap(),
+        Value::Int(42),
+        "Paste and Enter commit the spin box text"
+    );
+
+    // Copy a drops row and paste it into another NPC's drops grid.
+    select_doc_tab(&mut h, &src_doc, "Drops");
+    let src_rows =
+        match edit::value_at(&project, &src_target, &FieldPath::new("drops[0].drops")).unwrap() {
+            Value::List(rows) => rows,
+            other => panic!("drops: {other:?}"),
+        };
+    let copied_row = src_rows[0].clone();
+    h.ui()[drops_grid].select(Some((0, 0)));
+    h.focus_widget(drops_grid);
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    assert!(
+        !h.clipboard().is_empty(),
+        "copying a drops row also puts readable text on the clipboard"
+    );
+    assert!(h.app().grid_clipboard.is_some());
+    let dst_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: dst_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(dst_doc.clone())));
+    let _ = h.render();
+    select_doc_tab(&mut h, &dst_doc, "Drops");
+    let dst_grid = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == dst_doc)
+            .expect("destination NPC document");
+        document
+            .editor
+            .as_ref()
+            .and_then(|editor| editor.grids.get(&FieldPath::new("drops[0].drops")))
+            .map(|grid| grid.grid)
+            .expect("destination drops grid")
+    };
+    let dst_target = RecordRef::new("npcs", dst_key.clone());
+    let dst_before = match edit::value_at(
+        &h.app().open.as_ref().unwrap().project,
+        &dst_target,
+        &FieldPath::new("drops[0].drops"),
+    )
+    .unwrap()
+    {
+        Value::List(rows) => rows.len(),
+        _ => panic!("drops list"),
+    };
+    h.focus_widget(dst_grid);
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let dst_rows = match edit::value_at(
+        &h.app().open.as_ref().unwrap().project,
+        &dst_target,
+        &FieldPath::new("drops[0].drops"),
+    )
+    .unwrap()
+    {
+        Value::List(rows) => rows,
+        _ => panic!("drops list"),
+    };
+    assert_eq!(dst_rows.len(), dst_before + 1, "paste inserts one row");
+    assert!(
+        dst_rows.iter().any(|row| row == &copied_row),
+        "the pasted row matches the copied drops row"
+    );
+    assert_eq!(
+        h.ui()[dst_grid].rows(),
+        dst_before + 1,
+        "the destination grid shows the pasted row"
+    );
+
+    // Delete removes the selected row in one step and Undo restores it.
+    h.ui()[dst_grid].select(Some((0, 0)));
+    h.focus_widget(dst_grid);
+    h.send(Msg::Menu(MenuMsg::Delete));
+    let _ = h.render();
+    let after_delete = match edit::value_at(
+        &h.app().open.as_ref().unwrap().project,
+        &dst_target,
+        &FieldPath::new("drops[0].drops"),
+    )
+    .unwrap()
+    {
+        Value::List(rows) => rows.len(),
+        _ => panic!("drops list"),
+    };
+    assert_eq!(after_delete, dst_before, "Delete removes the selected row");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let restored = match edit::value_at(
+        &h.app().open.as_ref().unwrap().project,
+        &dst_target,
+        &FieldPath::new("drops[0].drops"),
+    )
+    .unwrap()
+    {
+        Value::List(rows) => rows.len(),
+        _ => panic!("drops list"),
+    };
+    assert_eq!(restored, dst_before + 1);
+}
+
+#[test]
+fn w6_inline_field_error_keeps_value_blocks_save_and_focuses_field() {
+    let Some((mut h, temp, _hooks, project)) = open_review_project("w6-field-error", 1100, 720)
+    else {
+        eprintln!(
+            "skipping w6_inline_field_error_keeps_value_blocks_save_and_focuses_field: test data missing"
+        );
+        return;
+    };
+    let Some(npc_key) = w6_npcs_with_drops(&project).into_iter().next() else {
+        panic!("an NPC with drops");
+    };
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    select_doc_tab(&mut h, &doc, "Combat");
+    let (hp_spin, name_edit, hp_path, name_path) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("NPC document");
+        let editor = document.editor.as_ref().expect("editor");
+        let hp_spin = match editor.fields.get(&FieldPath::new("hp")) {
+            Some(FieldBinding::IntSpin { widget }) => *widget,
+            other => panic!("hp binding: {other:?}"),
+        };
+        let name_edit = match editor.fields.get(&FieldPath::new("name")) {
+            Some(FieldBinding::Str { widget }) => *widget,
+            other => panic!("name binding: {other:?}"),
+        };
+        (
+            hp_spin,
+            name_edit,
+            FieldPath::new("hp"),
+            FieldPath::new("name"),
+        )
+    };
+    let target = RecordRef::new("npcs", npc_key.clone());
+    let old_hp = edit::value_at(&project, &target, &hp_path).unwrap();
+    let old_name = edit::value_at(&project, &target, &name_path).unwrap();
+
+    h.focus_widget(hp_spin);
+    h.type_text("abc");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert_eq!(h.ui()[hp_spin].text(), "abc", "invalid spin text is kept");
+    assert!(
+        h.ui()[hp_spin].hint_text().contains("whole number"),
+        "field tooltip carries the inline error: {}",
+        h.ui()[hp_spin].hint_text()
+    );
+    let editor_has_error = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .is_some_and(|editor| crate::editor::record::field_error(editor, &hp_path).is_some());
+    assert!(editor_has_error, "editor records the inline field error");
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &hp_path).unwrap(),
+        old_hp,
+        "invalid text is not stored in the record"
+    );
+
+    // A valid change in another field stays unsaved while the invalid field exists.
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: name_path.clone(),
+        value: "W6 Unsaved".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    assert!(
+        h.app().open.as_ref().unwrap().project.is_dirty(),
+        "valid edit dirties the project"
+    );
+    let before_save = tree_contents(&temp.path.join("project"));
+    h.focus_widget(name_edit);
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(
+        h.ui().has_focus(hp_spin),
+        "saving moves focus to the first invalid field"
+    );
+    assert_eq!(
+        h.ui()[hp_spin].text(),
+        "abc",
+        "invalid text survives the save attempt"
+    );
+    let status = h.app().status;
+    let status_text = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        status_text.contains("Fix the highlighted"),
+        "status explains why saving stopped: {status_text:?}"
+    );
+    assert_eq!(
+        tree_contents(&temp.path.join("project")),
+        before_save,
+        "the record is not written while invalid"
+    );
+
+    // Fixing the value clears the error and lets Save write the record.
+    h.focus_widget(name_edit);
+    h.focus_widget(hp_spin);
+    h.type_text("43");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &hp_path).unwrap(),
+        Value::Int(43)
+    );
+    let error_cleared = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .is_some_and(|editor| crate::editor::record::field_error(editor, &hp_path).is_none());
+    assert!(error_cleared, "fixing the field clears its inline error");
+    h.focus_widget(hp_spin);
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(
+        !h.app().open.as_ref().unwrap().project.is_dirty(),
+        "saving succeeds once the invalid value is fixed"
+    );
+    let after_save = tree_contents(&temp.path.join("project"));
+    assert_ne!(after_save, before_save, "the edited record was written");
+    let _ = old_name;
+}
+
+#[test]
+fn w6_editing_screenshots_inline_error_and_grid_paste() {
+    for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("w6-shots-{size}"), width, height)
+        else {
+            eprintln!("skipping w6_editing_screenshots: test data missing");
+            return;
+        };
+        let Some(npc_key) = w6_npcs_with_drops(&project).into_iter().next() else {
+            panic!("an NPC with drops");
+        };
+        let doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: npc_key.clone(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let (hp_spin, drops_grid) = {
+            let document = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .expect("NPC document");
+            let editor = document.editor.as_ref().expect("editor");
+            let hp_spin = match editor.fields.get(&FieldPath::new("hp")) {
+                Some(FieldBinding::IntSpin { widget }) => *widget,
+                other => panic!("hp binding: {other:?}"),
+            };
+            let drops_grid = editor
+                .grids
+                .get(&FieldPath::new("drops[0].drops"))
+                .expect("drops grid")
+                .grid;
+            (hp_spin, drops_grid)
+        };
+        select_doc_tab(&mut h, &doc, "Drops");
+        let _ = h.render();
+        h.ui()[drops_grid].select(Some((0, 0)));
+        h.focus_widget(drops_grid);
+        h.send(Msg::Menu(MenuMsg::Copy));
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::Paste));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w6-editing-grid-paste-{size}.png"));
+
+        select_doc_tab(&mut h, &doc, "Combat");
+        let _ = h.render();
+        h.focus_widget(hp_spin);
+        h.type_text("abc");
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w6-editing-field-error-{size}.png"));
+    }
+}

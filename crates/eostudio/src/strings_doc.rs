@@ -1136,6 +1136,7 @@ impl App {
                 strings.selected = strings.visible.get(row).copied();
                 update_strings_hint(ui, strings);
                 sync_strings_buttons(ui, strings);
+                self.refresh_commands(ui);
             }
             StringsMsg::Resize { doc, width, height } => {
                 let Some(document) = self.documents.iter_mut().find(|d| d.key == doc) else {
@@ -1354,7 +1355,7 @@ impl App {
         }
     }
 
-    fn edit_strings_entries(
+    pub(crate) fn edit_strings_entries(
         &mut self,
         ui: &mut Ui<Msg>,
         doc: DocKey,

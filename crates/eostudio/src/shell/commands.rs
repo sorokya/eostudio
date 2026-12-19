@@ -107,6 +107,8 @@ pub enum CommandId {
     Paste,
     Delete,
     SelectNone,
+    Back,
+    Forward,
     Find,
     FindNext,
     FindPrevious,
@@ -163,6 +165,8 @@ impl CommandId {
         Self::Paste,
         Self::Delete,
         Self::SelectNone,
+        Self::Back,
+        Self::Forward,
         Self::Find,
         Self::FindNext,
         Self::FindPrevious,
@@ -370,6 +374,28 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
                 Some(icon::SELECT),
                 None,
                 Menu(MenuMsg::SelectNone),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::Back => {
+            let mut s = spec(
+                "&Back",
+                Some(Shortcut::new(bevel::Key::Left, bevel::Modifiers::ALT)),
+                Some(icon::BACK),
+                None,
+                View(ViewMsg::MapBack),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::Forward => {
+            let mut s = spec(
+                "&Forward",
+                Some(Shortcut::new(bevel::Key::Right, bevel::Modifiers::ALT)),
+                Some(icon::FORWARD),
+                None,
+                View(ViewMsg::MapForward),
             );
             s.enabled = false;
             s
@@ -789,8 +815,17 @@ pub struct CommandAvailability {
     pub can_undo: bool,
     pub can_redo: bool,
     pub active_map: bool,
+    #[allow(dead_code)]
     pub has_map_selection: bool,
+    #[allow(dead_code)]
     pub has_clipboard: bool,
+    pub can_cut: bool,
+    pub can_copy: bool,
+    pub can_paste: bool,
+    pub can_delete: bool,
+    pub can_select_none: bool,
+    pub can_back: bool,
+    pub can_forward: bool,
     pub git_repo: bool,
     pub has_build_targets: bool,
 }
@@ -829,10 +864,13 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         CommandId::NextDocument | CommandId::PreviousDocument => a.document_count > 1,
         CommandId::Undo => a.can_undo,
         CommandId::Redo => a.can_redo,
-        CommandId::Cut | CommandId::Copy | CommandId::Delete | CommandId::SelectNone => {
-            a.active_map && a.has_map_selection
-        }
-        CommandId::Paste => a.active_map && a.has_clipboard,
+        CommandId::Cut => a.can_cut,
+        CommandId::Copy => a.can_copy,
+        CommandId::Delete => a.can_delete,
+        CommandId::SelectNone => a.can_select_none,
+        CommandId::Paste => a.can_paste,
+        CommandId::Back => a.can_back,
+        CommandId::Forward => a.can_forward,
         CommandId::ZoomIn
         | CommandId::ZoomOut
         | CommandId::ZoomActual

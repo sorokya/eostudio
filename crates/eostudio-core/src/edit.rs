@@ -4413,6 +4413,7 @@ impl UndoStack {
         };
         self.entries[index].command.revert(project, refs)?;
         self.cursor = index;
+        project.recompute_dirty();
         Ok(true)
     }
 
@@ -4423,6 +4424,7 @@ impl UndoStack {
         };
         entry.command.apply(project, refs)?;
         self.cursor += 1;
+        project.recompute_dirty();
         Ok(true)
     }
 

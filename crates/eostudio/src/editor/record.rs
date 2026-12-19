@@ -230,6 +230,15 @@ pub(crate) struct GridBinding {
     pub summary: Option<Handle<Label>>,
     /// Last view-only simulation run for a drop grid.
     pub simulated: RefCell<Option<SimulatedDrops>>,
+    /// Kept invalid cell input (typed text and reason) until corrected or cancelled.
+    pub errors: RefCell<BTreeMap<(usize, usize), CellError>>,
+}
+
+/// One grid cell's pending invalid input.
+#[derive(Debug, Clone)]
+pub(crate) struct CellError {
+    pub text: String,
+    pub message: String,
 }
 
 /// A view-only drop simulation cached on its grid so edits can invalidate it.
@@ -350,6 +359,8 @@ pub(crate) struct ScalarCell {
     pub(crate) coord_axis: Option<CoordAxis>,
     /// Every widget variant this field can present for its cases.
     pub(crate) variants: ScalarVariants,
+    /// Inline validation message shown next to the field (hidden when valid).
+    pub(crate) error: Handle<Label>,
 }
 
 /// One nested list (e.g. shop craft ingredients) inside an outer list cell.
@@ -597,6 +608,8 @@ pub struct RecordEditor {
     pub(crate) ref_list_modal: Option<RefListModal>,
     /// Project revision the references list was last built from.
     pub(crate) references_revision: u64,
+    /// Field paths with kept invalid input and the inline reason to show.
+    pub(crate) field_errors: BTreeMap<FieldPath, String>,
 }
 
 #[allow(dead_code)]
@@ -2250,6 +2263,17 @@ fn build_scalar_cell_with_path(
                         })
                     }
                 })
+                .on_text({
+                    let doc = doc_key.clone();
+                    let source = path_source.clone();
+                    move |text| {
+                        Msg::Editor(EditorMsg::SpinText {
+                            doc: doc.clone(),
+                            path: source.current(),
+                            text,
+                        })
+                    }
+                })
                 .bounds(0, 0, INPUT_MAX_WIDTH, 21)
                 .visible(false);
             variants.int_spin = Some(ui.add(group, widget));
@@ -2267,6 +2291,10 @@ fn build_scalar_cell_with_path(
                         })
                     }
                 })
+                .on_escape(Msg::Editor(EditorMsg::CancelField {
+                    doc: doc_key.clone(),
+                    path: path_source.current(),
+                }))
                 .bounds(0, 0, INPUT_MAX_WIDTH, 21)
                 .visible(false);
             variants.int_edit = Some(ui.add(group, widget));
@@ -2610,6 +2638,14 @@ fn build_scalar_cell_with_path(
             help: raw_help,
         },
     );
+    let error = ui.add(
+        group,
+        Label::new("")
+            .show_accel_char(false)
+            .text_color(ColorRole::ErrorText)
+            .bounds(0, 0, 200, 14)
+            .visible(false),
+    );
     let cell = ScalarCell {
         path: path.clone(),
         field: field.clone(),
@@ -2624,6 +2660,7 @@ fn build_scalar_cell_with_path(
         coord: coord_binding,
         coord_axis,
         variants,
+        error,
     };
     if let Some(binding) = binding_for_presentation(
         &cell.variants,
@@ -2985,6 +3022,7 @@ fn build_list_cell(
             fixed_len,
             summary,
             simulated: RefCell::new(None),
+            errors: RefCell::new(BTreeMap::new()),
         },
     );
 
@@ -3083,6 +3121,7 @@ fn build_list_cell(
                     fixed_len: nested_fixed,
                     summary,
                     simulated: RefCell::new(None),
+                    errors: RefCell::new(BTreeMap::new()),
                 },
             );
             nested_cells.push(NestedCell {
@@ -3486,6 +3525,7 @@ fn build_master_detail_page(
             fixed_len: None,
             summary: None,
             simulated: RefCell::new(None),
+            errors: RefCell::new(BTreeMap::new()),
         },
     );
 
@@ -3784,6 +3824,7 @@ pub fn build_record_editor(
         master_details: BTreeMap::new(),
         ref_list_modal: None,
         references_revision: project.revision(),
+        field_errors: BTreeMap::new(),
     };
     if let (Some(schema), Some(record)) = (schema_opt.clone(), record_opt) {
         {
@@ -4244,6 +4285,9 @@ fn cell_trailing_width(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -
     }
     if cell.range.is_some_and(|range| ui[range].is_visible()) {
         width += 4 + scalar_range_width(ui, cell);
+    }
+    if ui[cell.error].is_visible() {
+        width += 4 + ui.text_size(ui[cell.error].caption(), false).width + 2;
     }
     if cell.hint.is_some_and(|hint| ui[hint].is_visible()) {
         width += 4 + HINT_WIDTH;
@@ -5636,6 +5680,12 @@ fn layout_scalar_at_impl(
             let width = scalar_range_width(ui, cell);
             ui[range].set_bounds(trailing_x, y + trailing_dy, width, 14);
         }
+    }
+    if ui[cell.error].is_visible() {
+        trailing_x += 4;
+        let width = ui.text_size(ui[cell.error].caption(), false).width + 2;
+        ui[cell.error].set_bounds(trailing_x, y + trailing_dy, width, 14);
+        trailing_x += width;
     }
     if let Some(hint) = cell.hint
         && ui[hint].is_visible()
@@ -7311,7 +7361,8 @@ pub fn refresh_record_editor(
     let paths: Vec<FieldPath> = editor.fields.keys().cloned().collect();
     for path in &paths {
         if let Some(binding) = editor.fields.get(path) {
-            refresh_binding(ui, &editor.target, project, path, binding, thumbs);
+            let invalid = editor.field_errors.contains_key(path);
+            refresh_binding(ui, &editor.target, project, path, binding, thumbs, invalid);
         }
     }
     refresh_gfx_fields(ui, editor, project, thumbs, None);
@@ -7334,6 +7385,7 @@ pub fn refresh_record_editor(
     if let Some(curve) = &editor.stat_curve {
         stat_curve::refresh_curve(ui, curve, &editor.target.table, &editor.target.key, project);
     }
+    refresh_error_ui(ui, editor, project);
     let width = editor.width.get();
     layout_editor(ui, editor, width);
     refresh_help(ui, editor, project);
@@ -7350,7 +7402,8 @@ pub fn refresh_fields(
     let paths: Vec<FieldPath> = editor.fields.keys().cloned().collect();
     for path in &paths {
         if let Some(binding) = editor.fields.get(path) {
-            refresh_binding(ui, &editor.target, project, path, binding, thumbs);
+            let invalid = editor.field_errors.contains_key(path);
+            refresh_binding(ui, &editor.target, project, path, binding, thumbs, invalid);
         }
     }
     refresh_gfx_fields(ui, editor, project, thumbs, None);
@@ -7370,6 +7423,7 @@ pub fn refresh_fields(
     if let Some(curve) = &editor.stat_curve {
         stat_curve::refresh_curve(ui, curve, &editor.target.table, &editor.target.key, project);
     }
+    refresh_error_ui(ui, editor, project);
     let width = editor.width.get();
     layout_editor(ui, editor, width);
     refresh_help(ui, editor, project);
@@ -7798,6 +7852,83 @@ pub fn focus_field(
     true
 }
 
+/// The focused field path and grid cell in this record form, for navigation history.
+pub(crate) fn focused_location(
+    ui: &Ui<Msg>,
+    editor: &RecordEditor,
+) -> (Option<FieldPath>, Option<(usize, usize)>) {
+    let Some(id) = ui.focused() else {
+        return (None, None);
+    };
+    for (path, grid) in &editor.grids {
+        if id == grid.grid.id() {
+            return (Some(path.clone()), ui[grid.grid].caret());
+        }
+    }
+    for (path, binding) in &editor.fields {
+        if id == binding_id(binding) {
+            return (Some(path.clone()), None);
+        }
+        if let FieldBinding::Ref { field } = binding
+            && [
+                field.focus.id(),
+                field.link.id(),
+                field.drop.id(),
+                field.none.id(),
+                field.broken.id(),
+                field.pick_fix.id(),
+                field.clear_fix.id(),
+            ]
+            .contains(&id)
+        {
+            return (Some(path.clone()), None);
+        }
+    }
+    (None, None)
+}
+
+/// Restores a record document's remembered field or grid cell before falling
+/// back to its first field.
+pub(crate) fn restore_location(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+    field: Option<&FieldPath>,
+    cell: Option<(usize, usize)>,
+) -> bool {
+    if let Some(path) = field {
+        if let Some(tab_index) = editor.field_tabs.get(path).copied()
+            && editor.active_tab != tab_index
+        {
+            select_tab(ui, editor, project, tab_index);
+        }
+        if editor.fields.contains_key(path) && focus_field(ui, editor, project, path) {
+            return true;
+        }
+        let grid = editor
+            .grids
+            .iter()
+            .find(|(grid_path, _)| *grid_path == path)
+            .map(|(_, grid)| (grid.tab_index, grid.grid));
+        if let Some((tab_index, grid_handle)) = grid {
+            if editor.active_tab != tab_index {
+                select_tab(ui, editor, project, tab_index);
+            }
+            if let Some(tab) = editor.tab_layouts.get(tab_index) {
+                focus_and_reveal(ui, tab.scroll, grid_handle);
+            } else {
+                ui.focus(grid_handle);
+            }
+            if let Some(cell) = cell {
+                ui[grid_handle].select(Some(cell));
+            }
+            refresh_help_for_focus(ui, editor, ui.focused());
+            return true;
+        }
+    }
+    focus_first_field(ui, editor)
+}
+
 /// Focuses the first field of the record form and scrolls it into view.
 pub fn focus_first_field(ui: &mut Ui<Msg>, editor: &RecordEditor) -> bool {
     for path in &editor.field_order {
@@ -7897,6 +8028,173 @@ pub fn ensure_widget_visible<W: Widget<Msg>>(
     ));
 }
 
+/// One scalar field's layout info for an error lookup.
+fn scalar_cells(editor: &RecordEditor) -> Vec<ScalarCell> {
+    let mut cells = editor.header_layout.cells.clone();
+    for tab in &editor.tab_layouts {
+        for section in &tab.sections {
+            for item in &section.items {
+                if let TabItem::Scalar(cell) = item {
+                    cells.push(cell.clone());
+                }
+            }
+        }
+    }
+    for detail in editor.master_details.values() {
+        cells.extend(detail.detail_cells.iter().cloned());
+    }
+    cells
+}
+
+/// Applies each field's kept invalid-input message inline beside the field
+/// (replacing the dim range hint while the error is shown).
+fn refresh_error_ui(ui: &mut Ui<Msg>, editor: &mut RecordEditor, _project: &Project) {
+    for cell in scalar_cells(editor) {
+        if let Some(message) = editor.field_errors.get(&cell.path).cloned() {
+            ui[cell.error].set_caption(message.clone());
+            ui[cell.error].set_hint(message.clone());
+            ui[cell.error].set_visible(true);
+            ui[cell.label].set_text_color(Some(TextColor::Role(ColorRole::ErrorText)));
+            if let Some(range) = cell.range {
+                ui[range].set_visible(false);
+            }
+            set_scalar_variants_hint(ui, &cell.variants, &message);
+            if let Some(reference) = &cell.variants.reference {
+                reference.set_help(ui, message);
+            }
+        } else {
+            ui[cell.error].set_visible(false);
+            ui[cell.error].set_caption("");
+            ui[cell.error].set_hint("");
+        }
+    }
+}
+
+/// Records or clears the inline error for one field. The typed invalid text
+/// stays in its widget until the user corrects or cancels it.
+pub(crate) fn set_field_error(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+    path: &FieldPath,
+    message: Option<String>,
+) {
+    let had = editor.field_errors.remove(path).is_some();
+    if let Some(message) = message {
+        editor.field_errors.insert(path.clone(), message);
+    } else if had {
+        refresh_dynamic_presentation(ui, editor, project);
+    }
+    refresh_error_ui(ui, editor, project);
+    let width = editor.width.get();
+    layout_editor(ui, editor, width);
+}
+
+/// The inline error on `path`, if that field currently holds invalid input.
+#[allow(dead_code)]
+pub fn field_error<'a>(editor: &'a RecordEditor, path: &FieldPath) -> Option<&'a str> {
+    editor.field_errors.get(path).map(String::as_str)
+}
+
+/// Whether any field or grid cell holds invalid input that blocks saving.
+pub fn has_invalid_input(editor: &RecordEditor) -> bool {
+    !editor.field_errors.is_empty()
+        || editor
+            .grids
+            .values()
+            .any(|grid| !grid.errors.borrow().is_empty())
+}
+
+/// Keeps invalid text in a grid cell with `message` as its tooltip.
+pub(crate) fn set_grid_cell_error(
+    editor: &mut RecordEditor,
+    path: &FieldPath,
+    row: usize,
+    col: usize,
+    text: String,
+    message: String,
+) {
+    if let Some(grid) = editor.grids.get_mut(path) {
+        grid.errors
+            .borrow_mut()
+            .insert((row, col), CellError { text, message });
+    }
+}
+
+/// Clears one grid cell's kept invalid input.
+pub(crate) fn clear_grid_cell_error(
+    editor: &mut RecordEditor,
+    path: &FieldPath,
+    row: usize,
+    col: usize,
+) {
+    if let Some(grid) = editor.grids.get_mut(path) {
+        grid.errors.borrow_mut().remove(&(row, col));
+    }
+}
+
+/// Clears every kept invalid cell in a list grid (for example after a
+/// structural add/remove or undo).
+pub(crate) fn clear_grid_errors(editor: &mut RecordEditor, path: &FieldPath) {
+    if let Some(grid) = editor.grids.get_mut(path) {
+        grid.errors.borrow_mut().clear();
+    }
+}
+
+/// Focuses the first field or grid cell holding an invalid value, switching
+/// to its tab and revealing it. Returns whether one was focused.
+pub(crate) fn focus_first_invalid(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+) -> bool {
+    let mut field_order = editor.field_order.clone();
+    for path in editor.field_errors.keys() {
+        if !field_order.contains(path) {
+            field_order.push(path.clone());
+        }
+    }
+    for path in field_order {
+        if !editor.field_errors.contains_key(&path) {
+            continue;
+        }
+        if let Some(tab) = editor.field_tabs.get(&path).copied()
+            && editor.active_tab != tab
+        {
+            select_tab(ui, editor, project, tab);
+        }
+        let binding = editor.fields.get(&path).cloned();
+        if let Some(binding) = binding {
+            let scroll = if editor.field_tabs.contains_key(&path) {
+                Some(editor.scroll)
+            } else {
+                None
+            };
+            focus_binding(ui, scroll, &binding);
+            refresh_help(ui, editor, project);
+            return true;
+        }
+    }
+    let first_grid = editor.grids.values().find_map(|grid| {
+        let cell = grid.errors.borrow().keys().next().copied()?;
+        Some((grid.tab_index, grid.grid, cell))
+    });
+    let Some((tab_index, grid, cell)) = first_grid else {
+        return false;
+    };
+    if editor.active_tab != tab_index {
+        select_tab(ui, editor, project, tab_index);
+    }
+    if let Some(tab) = editor.tab_layouts.get(tab_index) {
+        focus_and_reveal(ui, tab.scroll, grid);
+    } else {
+        ui.focus(grid);
+    }
+    ui[grid].select(Some(cell));
+    refresh_help(ui, editor, project);
+    true
+}
+
 fn refresh_binding(
     ui: &mut Ui<Msg>,
     target: &RecordRef,
@@ -7904,7 +8202,11 @@ fn refresh_binding(
     path: &FieldPath,
     binding: &FieldBinding,
     thumbs: Option<&ThumbService>,
+    invalid: bool,
 ) {
+    if invalid {
+        return;
+    }
     match binding {
         FieldBinding::IntSpin { widget } => {
             if let Ok(Value::Int(number)) = edit::value_at(project, target, path)
@@ -8279,15 +8581,26 @@ pub(crate) fn refresh_grid(
         }
     }
     *grid.cell_icons.borrow_mut() = icons;
+    let cell_errors = grid.errors.borrow().clone();
+    for (&(row, col), error) in &cell_errors {
+        if row < ui[grid.grid].rows() && col < grid.columns.len() {
+            ui[grid.grid].set_text(row, col, error.text.clone());
+            ui[grid.grid].set_cell_color(row, col, Some(TextColor::Role(ColorRole::ErrorText)));
+            ui[grid.grid].set_cell_hint(row, col, Some(error.message.clone()));
+        }
+    }
     let selected = ui[grid.grid]
         .caret()
         .or_else(|| ui[grid.grid].selection().map(|((row, col), _)| (row, col)));
     let hint = selected
-        .and_then(|(row, col)| {
-            warnings
-                .get(row)
-                .and_then(|row| row.get(col))
-                .and_then(|warning| warning.clone())
+        .and_then(|cell| cell_errors.get(&cell).map(|error| error.message.clone()))
+        .or_else(|| {
+            selected.and_then(|(row, col)| {
+                warnings
+                    .get(row)
+                    .and_then(|row| row.get(col))
+                    .and_then(|warning| warning.clone())
+            })
         })
         .or_else(|| {
             warnings

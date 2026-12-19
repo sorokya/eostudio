@@ -3250,20 +3250,20 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
             .any(|document| document.key == item_doc),
         "picking opens the record"
     );
-    // With a record editor active, map-only edit commands are hidden rather than
-    // offered as stubs.
+    // With a record editor active and its first text field focused (selected),
+    // Cut is available rather than a map-only stub.
     h.press_key(InputKey::Char('p'), Modifiers::CTRL);
     let _ = h.render();
     h.type_text("cut");
     let _ = h.render();
     assert!(
-        h.app().search_state.shown.iter().all(|&index| {
-            !(matches!(
+        h.app().search_state.shown.iter().any(|&index| {
+            matches!(
                 h.app().search_state.entries[index].group,
                 crate::shell::search::SearchGroup::Commands
-            ) && h.app().search_state.entries[index].text == "Cut")
+            ) && h.app().search_state.entries[index].text == "Cut"
         }),
-        "Cut is hidden when no map selection can use it"
+        "Cut is available in a record text field"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
@@ -3659,6 +3659,15 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
         .expect("a grouped problem row");
     h.ui()[list].select(Some(grouped));
     h.send(Msg::Problems(ProblemsMsg::SelectionChanged));
+    // A map workspace auto-hides the bottom docks; reopen Problems as a user
+    // would through the auto-hide flyout before focusing its grouped-row button.
+    let problems_panel = h.app().problems_panel;
+    h.ui().set_panel_auto_hidden(problems_panel, false);
+    h.ui().activate_panel(problems_panel);
+    let _ = h.render();
+    let dock_host = h.app().dock;
+    let active_probs = h.ui()[dock_host].is_panel_active(crate::shell::dock::PROBLEMS_ID);
+    assert_eq!(active_probs, Some(true), "Problems is active again");
     let places = h.app().problem_state.places_button;
     h.ui().focus(places);
     let _ = h.render();
@@ -3837,5 +3846,183 @@ fn w4_palette_hides_unavailable_commands_without_a_project() {
         h.ui().focused(),
         previous_focus,
         "clicking away restores focus to the prior control"
+    );
+}
+
+#[test]
+fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("w6-navigation-history", 1100, 720)
+    else {
+        eprintln!("skipping w6_navigation_history_records_quests_maps: test data missing");
+        return;
+    };
+    let item_key = item_for_ref_test(&project);
+    let class_key = match project
+        .tables
+        .get("items")
+        .and_then(|items| items.get(&item_key))
+        .and_then(|record| record.get("class_requirement"))
+    {
+        Some(Value::Ref(RefValue::Key(key))) => key.clone(),
+        other => panic!("item class reference: {other:?}"),
+    };
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    let class_doc = DocKey::Record {
+        table: "classes".to_owned(),
+        key: class_key.clone(),
+    };
+    let name_edit = {
+        h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+        let _ = h.render();
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_doc)
+            .expect("item document");
+        let editor = document.editor.as_ref().expect("item editor");
+        match editor.fields.get(&FieldPath::new("name")) {
+            Some(FieldBinding::Str { widget }) => *widget,
+            other => panic!("item name binding: {other:?}"),
+        }
+    };
+    h.focus_widget(name_edit);
+    assert!(
+        h.has_focus(name_edit),
+        "item name edit has focus before following"
+    );
+    assert!(
+        !h.app().nav_history.can_back(),
+        "opening the first document starts a fresh history"
+    );
+
+    // Following a reference link pushes the item location.
+    h.send(Msg::Editor(EditorMsg::OpenRef {
+        doc: item_doc.clone(),
+        path: FieldPath::new("class_requirement"),
+    }));
+    let _ = h.render();
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(class_doc.panel_id().as_str()),
+        "following the reference opens the class document"
+    );
+    assert!(h.app().nav_history.can_back());
+    assert!(!h.app().nav_history.can_forward());
+    let toolbar = h.app().toolbar;
+    assert!(h.ui()[toolbar].is_button_visible(crate::shell::toolbar::BACK));
+    assert!(h.ui()[toolbar].is_button_visible(crate::shell::toolbar::FORWARD));
+    assert!(h.ui()[toolbar].is_button_enabled(crate::shell::toolbar::BACK));
+    assert!(!h.ui()[toolbar].is_button_enabled(crate::shell::toolbar::FORWARD));
+
+    // Alt+Left returns to the item and restores the focused field; Alt+Right returns.
+    h.press_key(InputKey::Left, Modifiers::ALT);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(item_doc.panel_id().as_str()),
+        "Alt+Left goes back to the item document"
+    );
+    assert!(
+        h.has_focus(name_edit),
+        "Back restores the record field that was focused"
+    );
+    h.press_key(InputKey::Right, Modifiers::ALT);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(class_doc.panel_id().as_str()),
+        "Alt+Right goes forward to the class document"
+    );
+
+    // The main toolbar arrows use the same shared history.
+    click_toolbar_button(&mut h, crate::shell::toolbar::BACK);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(item_doc.panel_id().as_str())
+    );
+    click_toolbar_button(&mut h, crate::shell::toolbar::FORWARD);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(class_doc.panel_id().as_str())
+    );
+
+    // Mouse Back/Forward side buttons navigate from a record editor too.
+    let class_panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == class_doc)
+        .map(|document| document.panel)
+        .expect("class panel");
+    let class_rect = h.widget_rect(class_panel).expect("class panel visible");
+    h.pointer_move(Point::new(
+        class_rect.x + class_rect.width / 2,
+        class_rect.y + class_rect.height / 2,
+    ));
+    h.mouse_button(MouseButton::Back, true);
+    h.mouse_button(MouseButton::Back, false);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(item_doc.panel_id().as_str()),
+        "mouse Back returns to the item"
+    );
+    h.mouse_button(MouseButton::Forward, true);
+    h.mouse_button(MouseButton::Forward, false);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(class_doc.panel_id().as_str()),
+        "mouse Forward returns to the class"
+    );
+
+    // Quests and maps share the same history stack.
+    let quest_key = project
+        .quests
+        .keys()
+        .next()
+        .cloned()
+        .expect("a quest in the test project");
+    let quest_doc = DocKey::Quest(quest_key);
+    h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(quest_doc.panel_id().as_str())
+    );
+    let map_key = project
+        .map_documents
+        .keys()
+        .next()
+        .cloned()
+        .expect("a map in the test project");
+    let map_doc = DocKey::Map(map_key);
+    h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(map_doc.panel_id().as_str())
+    );
+    h.press_key(InputKey::Left, Modifiers::ALT);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(quest_doc.panel_id().as_str()),
+        "Back from a map returns to the quest location"
+    );
+    h.press_key(InputKey::Right, Modifiers::ALT);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(map_doc.panel_id().as_str()),
+        "Forward returns to the map location"
     );
 }

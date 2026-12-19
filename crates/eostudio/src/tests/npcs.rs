@@ -75,14 +75,29 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(false));
     assert_eq!(h.ui()[dock].active_document_id(), Some(doc_id.as_str()));
 
-    // Invalid grid input is refused with a readable reason and the cell reverts.
+    // Invalid grid input is kept in the cell with an inline red error and tooltip;
+    // the stored record is not changed and does not become dirty.
     select_doc_tab(&mut h, &doc, "Drops");
     h.ui()[drops_grid].select(Some((0, 1)));
     h.focus_widget(drops_grid);
     h.press_key(InputKey::Enter, Modifiers::NONE);
     h.type_text("abc");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    assert_eq!(h.ui()[drops_grid].cell(0, 1), min_old.to_string());
+    assert_eq!(
+        h.ui()[drops_grid].cell(0, 1),
+        "abc",
+        "typed invalid cell text stays in the cell"
+    );
+    assert_eq!(
+        h.ui()[drops_grid].cell_color(0, 1),
+        Some(TextColor::Role(ColorRole::ErrorText)),
+        "invalid cell is marked with the error colour"
+    );
+    let cell_hint = h.ui()[drops_grid].cell_hint(0, 1).unwrap_or("").to_owned();
+    assert!(
+        cell_hint.contains("whole number"),
+        "invalid cell tooltip gives the reason: {cell_hint}"
+    );
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -180,6 +195,15 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
         );
     }
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(false));
+    assert!(
+        !h.app().open.as_ref().unwrap().project.is_dirty(),
+        "undo back to the save point clears the project dirty state"
+    );
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(
+        !caption.ends_with(" *"),
+        "undo back to the save point clears the dirty caption: {caption}"
+    );
 
     h.send(Msg::Menu(MenuMsg::Redo));
     h.send(Msg::Menu(MenuMsg::Redo));
@@ -195,6 +219,11 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
         );
     }
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(
+        caption.ends_with(" *"),
+        "redo marks the dirty caption again: {caption}"
+    );
 
     // Snapshot the open NPC editor to the review directory.
     h.ui()[scroll].scroll_to(Point::new(0, 0));

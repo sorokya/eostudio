@@ -12,25 +12,29 @@ pub const OPEN: usize = 0;
 pub const SAVE: usize = 1;
 pub const UNDO: usize = 2;
 pub const REDO: usize = 3;
-pub const SEP_MAP: usize = 4;
-pub const TOOL_BRUSH: usize = 5;
-pub const TOOL_ERASER: usize = 6;
-pub const TOOL_FILL: usize = 7;
-pub const TOOL_EYEDROPPER: usize = 8;
-pub const TOOL_SELECT: usize = 9;
-pub const SHAPE: usize = 10;
-pub const SEP_VIEW: usize = 11;
-pub const GRID: usize = 12;
-pub const SPECS: usize = 13;
-pub const ANIMATE: usize = 14;
-pub const OVERLAYS: usize = 15;
-pub const SEP_ZOOM: usize = 16;
-pub const ZOOM_OUT: usize = 17;
-pub const ZOOM_IN: usize = 18;
-pub const ZOOM_ACTUAL: usize = 19;
-pub const SEP_NAV: usize = 20;
-pub const BACK: usize = 21;
-pub const FORWARD: usize = 22;
+pub const CUT: usize = 4;
+pub const COPY: usize = 5;
+pub const PASTE: usize = 6;
+pub const DELETE: usize = 7;
+pub const SEP_MAP: usize = 8;
+pub const TOOL_BRUSH: usize = 9;
+pub const TOOL_ERASER: usize = 10;
+pub const TOOL_FILL: usize = 11;
+pub const TOOL_EYEDROPPER: usize = 12;
+pub const TOOL_SELECT: usize = 13;
+pub const SHAPE: usize = 14;
+pub const SEP_VIEW: usize = 15;
+pub const GRID: usize = 16;
+pub const SPECS: usize = 17;
+pub const ANIMATE: usize = 18;
+pub const OVERLAYS: usize = 19;
+pub const SEP_ZOOM: usize = 20;
+pub const ZOOM_OUT: usize = 21;
+pub const ZOOM_IN: usize = 22;
+pub const ZOOM_ACTUAL: usize = 23;
+pub const SEP_NAV: usize = 24;
+pub const BACK: usize = 25;
+pub const FORWARD: usize = 26;
 
 /// Every button hidden when the active document is not a map document.
 pub const MAP_BUTTONS: &[usize] = &[
@@ -50,10 +54,10 @@ pub const MAP_BUTTONS: &[usize] = &[
     ZOOM_OUT,
     ZOOM_IN,
     ZOOM_ACTUAL,
-    SEP_NAV,
-    BACK,
-    FORWARD,
 ];
+
+/// Back/Forward navigation buttons, visible whenever a project is open.
+pub const NAV_BUTTONS: &[usize] = &[SEP_NAV, BACK, FORWARD];
 
 /// Width of an ordinary toolbar button in the Classic flat style.
 #[allow(dead_code)]
@@ -143,6 +147,34 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
                 .hint("Redo (Ctrl+Y)")
                 .on_click(|| Msg::Menu(MenuMsg::Redo)),
         )
+        .button(
+            ToolButton::new("Cut")
+                .image(icon::CUT)
+                .enabled(false)
+                .hint("Cut (Ctrl+X)")
+                .on_click(|| Msg::Menu(MenuMsg::Cut)),
+        )
+        .button(
+            ToolButton::new("Copy")
+                .image(icon::COPY)
+                .enabled(false)
+                .hint("Copy (Ctrl+C)")
+                .on_click(|| Msg::Menu(MenuMsg::Copy)),
+        )
+        .button(
+            ToolButton::new("Paste")
+                .image(icon::PASTE)
+                .enabled(false)
+                .hint("Paste (Ctrl+V)")
+                .on_click(|| Msg::Menu(MenuMsg::Paste)),
+        )
+        .button(
+            ToolButton::new("Delete")
+                .image(icon::DELETE)
+                .enabled(false)
+                .hint("Delete (Delete)")
+                .on_click(|| Msg::Menu(MenuMsg::Delete)),
+        )
         .button(ToolButton::separator());
 
     for tool in Tool::ALL {
@@ -211,14 +243,14 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
             ToolButton::new("Back")
                 .image(icon::BACK)
                 .enabled(false)
-                .hint("Back in map history (Alt+Left)")
+                .hint("Back in navigation history (Alt+Left)")
                 .on_click(|| Msg::View(ViewMsg::MapBack)),
         )
         .button(
             ToolButton::new("Forward")
                 .image(icon::FORWARD)
                 .enabled(false)
-                .hint("Forward in map history (Alt+Right)")
+                .hint("Forward in navigation history (Alt+Right)")
                 .on_click(|| Msg::View(ViewMsg::MapForward)),
         );
     bar
@@ -247,15 +279,44 @@ fn set_enabled_at(bar: &mut ToolBar<Msg>, index: usize, enabled: bool) {
     }
 }
 
-/// Shows the map controls only for a map document and mirrors its per-document
-/// tool, view toggle, zoom and history state.
-pub fn set_map_state(
+/// Shows or hides and enables the shared Back/Forward navigation arrows.
+pub fn set_navigation_state(
     ui: &mut Ui<Msg>,
     toolbar: Handle<ToolBar<Msg>>,
-    map: Option<&MapDocument>,
+    visible: bool,
     can_back: bool,
     can_forward: bool,
 ) {
+    let bar = &mut ui[toolbar];
+    for &index in NAV_BUTTONS {
+        if bar.is_button_visible(index) != visible {
+            bar.set_button_visible(index, visible);
+        }
+    }
+    set_enabled_at(bar, BACK, can_back);
+    set_enabled_at(bar, FORWARD, can_forward);
+}
+
+/// Enables or disables the toolbar Cut/Copy/Paste/Delete buttons from the
+/// focused widget, grid or map availability.
+pub fn set_edit_actions(
+    ui: &mut Ui<Msg>,
+    toolbar: Handle<ToolBar<Msg>>,
+    cut: bool,
+    copy: bool,
+    paste: bool,
+    delete: bool,
+) {
+    let bar = &mut ui[toolbar];
+    set_enabled_at(bar, CUT, cut);
+    set_enabled_at(bar, COPY, copy);
+    set_enabled_at(bar, PASTE, paste);
+    set_enabled_at(bar, DELETE, delete);
+}
+
+/// Shows the map controls only for a map document and mirrors its per-document
+/// tool, view toggle and zoom state.
+pub fn set_map_state(ui: &mut Ui<Msg>, toolbar: Handle<ToolBar<Msg>>, map: Option<&MapDocument>) {
     let bar = &mut ui[toolbar];
     let visible = map.is_some();
     for &index in MAP_BUTTONS {
@@ -280,6 +341,4 @@ pub fn set_map_state(
         map.zoom < *ZOOM_LEVELS.last().unwrap_or(&ZOOM_DEFAULT),
     );
     set_enabled_at(bar, ZOOM_ACTUAL, map.zoom != ZOOM_DEFAULT);
-    set_enabled_at(bar, BACK, can_back);
-    set_enabled_at(bar, FORWARD, can_forward);
 }

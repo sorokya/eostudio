@@ -2278,3 +2278,83 @@ fn quest_edges_screenshots_four_real_quests_at_both_sizes() {
         }
     }
 }
+
+#[test]
+fn w6_quest_editor_edit_menu_clipboard_and_dirty_caption_after_undo() {
+    let source = "state Begin\n{\n}\n";
+    let Some((mut h, _temp, _hooks, _project, key)) =
+        load_fixture("w6-quest-clipboard", |project| {
+            insert_quest(project, "w6_quest_clipboard", source)
+        })
+    else {
+        eprintln!("skipping w6_quest_editor_edit_menu_clipboard: test data missing");
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+    h.focus_widget(memo);
+    let source_chars = source.chars().count();
+    let begin_end = source.find("Begin").unwrap() + "Begin".len();
+    let begin_start = source[..source.find("Begin").unwrap()].chars().count();
+    let begin_end_chars = source[..begin_end].chars().count();
+    h.ui()[memo].select(begin_start, begin_end_chars);
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    assert_eq!(
+        h.clipboard(),
+        "Begin",
+        "Edit > Copy copies quest memo selection"
+    );
+
+    h.ui()[memo].set_caret(source_chars);
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    assert_eq!(
+        quest_current(&h, &doc),
+        format!("{source}Begin"),
+        "Edit > Paste inserts the clipboard text into the quest memo"
+    );
+
+    let pasted_end = source_chars + "Begin".chars().count();
+    h.ui()[memo].select(source_chars, pasted_end);
+    h.send(Msg::Menu(MenuMsg::Delete));
+    let _ = h.render();
+    assert_eq!(
+        quest_current(&h, &doc),
+        source,
+        "Edit > Delete removes the selected quest text"
+    );
+
+    h.ui()[memo].select(begin_start, begin_end_chars);
+    h.send(Msg::Menu(MenuMsg::Cut));
+    let _ = h.render();
+    assert_eq!(h.clipboard(), "Begin", "Edit > Cut copies the selection");
+    assert_eq!(
+        quest_current(&h, &doc),
+        "state \n{\n}\n",
+        "Edit > Cut removes the selected quest text"
+    );
+    assert!(h.app().open.as_ref().unwrap().project.is_dirty());
+    let form = h.app().form;
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(
+        caption.ends_with(" *"),
+        "quest edit marks the caption dirty: {caption}"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        quest_current(&h, &doc),
+        source,
+        "undo restores the quest source"
+    );
+    assert!(
+        !h.app().open.as_ref().unwrap().project.is_dirty(),
+        "undo back to the saved quest clears project dirtiness"
+    );
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(
+        !caption.ends_with(" *"),
+        "undo back to the saved quest clears the dirty caption: {caption}"
+    );
+}

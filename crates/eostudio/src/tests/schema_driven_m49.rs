@@ -2030,9 +2030,26 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     assert_eq!(
         value(&h, "drops[0].drops[0].rate"),
         Value::Int(64005),
-        "beyond-capacity value is rejected"
+        "beyond-capacity value is not stored"
     );
-    assert_eq!(h.ui()[drops_grid].cell(0, rate_col), "64005");
+    assert_eq!(
+        h.ui()[drops_grid].cell(0, rate_col),
+        "64009",
+        "the typed invalid cell value is kept for correction"
+    );
+    assert_eq!(
+        h.ui()[drops_grid].cell_color(0, rate_col),
+        Some(TextColor::Role(ColorRole::ErrorText)),
+        "the invalid cell is marked in the error colour"
+    );
+    let hint = h.ui()[drops_grid]
+        .cell_hint(0, rate_col)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        hint.contains("64009") || hint.contains("range") || hint.contains("capacity"),
+        "the invalid cell tooltip gives the reason: {hint}"
+    );
 
     drop(h);
     set_startup_path_for_test(None);

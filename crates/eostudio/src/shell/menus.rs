@@ -77,6 +77,8 @@ pub mod view {
     pub const SPECS_LAYER: usize = 11;
     #[allow(dead_code)]
     pub const COMMAND_PALETTE: usize = 13;
+    pub const BACK: usize = 15;
+    pub const FORWARD: usize = 16;
 }
 
 /// Project submenu item indices.
@@ -188,7 +190,10 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(command(CommandId::IsoGrid))
                 .item(command(CommandId::SpecsLayer))
                 .separator()
-                .item(command(CommandId::CommandPalette)),
+                .item(command(CommandId::CommandPalette))
+                .separator()
+                .item(command(CommandId::Back))
+                .item(command(CommandId::Forward)),
         )
         .submenu(
             "&Project",
@@ -483,7 +488,54 @@ pub fn set_map_view_checks(ui: &mut Ui<Msg>, form: FormId, iso_grid: bool, specs
     }
 }
 
+/// Enables or disables the Edit menu's selection/clipboard commands from the
+/// focused widget/grid/map capability.
+pub fn set_edit_selection_commands(
+    ui: &mut Ui<Msg>,
+    form: FormId,
+    cut: bool,
+    copy: bool,
+    paste: bool,
+    delete: bool,
+    select_none: bool,
+) {
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::EDIT))
+        .and_then(MenuItem::submenu_mut)
+    {
+        for (index, enabled) in [
+            (edit::CUT, cut),
+            (edit::COPY, copy),
+            (edit::PASTE, paste),
+            (edit::DELETE, delete),
+            (edit::SELECT_NONE, select_none),
+        ] {
+            if let Some(item) = items.items_mut().get_mut(index) {
+                item.set_enabled(enabled);
+            }
+        }
+    }
+}
+
+/// Enables or disables View > Back / Forward from the navigation history.
+pub fn set_navigation_commands(ui: &mut Ui<Msg>, form: FormId, can_back: bool, can_forward: bool) {
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::VIEW))
+        .and_then(MenuItem::submenu_mut)
+    {
+        if let Some(item) = items.items_mut().get_mut(view::BACK) {
+            item.set_enabled(can_back);
+        }
+        if let Some(item) = items.items_mut().get_mut(view::FORWARD) {
+            item.set_enabled(can_forward);
+        }
+    }
+}
+
 /// Enables or disables the Edit menu's map selection commands.
+#[allow(dead_code)]
 pub fn set_map_selection_commands(
     ui: &mut Ui<Msg>,
     form: FormId,
