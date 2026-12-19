@@ -1816,6 +1816,14 @@ impl App {
             TreeMsg::RenameKeyResult(result) => self.finish_rename_key_dialog(ui, result),
             TreeMsg::NewHelpText(text) => self.new_help_text(ui, text),
             TreeMsg::NewHelpResult(result) => self.finish_new_help_dialog(ui, result),
+            TreeMsg::NewMapName(text) => {
+                if let Some(dialog) = self.new_map_dialog.as_mut() {
+                    dialog.name = text;
+                    let width = dialog.width.clone();
+                    let height = dialog.height.clone();
+                    let _ = dialogs::update_new_map_dialog(ui, dialog, &width, &height);
+                }
+            }
             TreeMsg::NewMapWidth(text) => self.new_map_size_text(ui, Some(text), None),
             TreeMsg::NewMapHeight(text) => self.new_map_size_text(ui, None, Some(text)),
             TreeMsg::NewMapResult(result) => self.finish_new_map_dialog(ui, result),
@@ -2575,6 +2583,7 @@ impl App {
             return;
         };
         dialog.text = text.clone();
+        dialog.touched = true;
         let _ = dialogs::update_new_help_dialog(ui, dialog, &open.project, &text);
     }
 
@@ -2653,7 +2662,7 @@ impl App {
             let Some(open) = self.open.as_ref() else {
                 return;
             };
-            edit::create_map_command(&open.project, width, height)
+            edit::create_named_map_command(&open.project, &dialog.name, width, height)
         };
         let command = match command {
             Ok(command) => command,

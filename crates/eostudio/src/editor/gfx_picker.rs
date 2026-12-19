@@ -1246,6 +1246,7 @@ impl App {
                 ui[dialog.id_edit].set_text(text.clone());
             }
             dialog.id_text = text;
+            dialog.id_touched = true;
             dialogs::refresh_gfx_add_dialog(ui, dialog, &project);
         }
     }

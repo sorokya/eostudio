@@ -12,7 +12,7 @@ use bevel::{
 use eostudio_core::idlock::IdPolicy;
 use eostudio_core::keys::Key;
 use eostudio_core::project::{
-    ServerSchema, SqlEngine, Target, default_targets, ordered_target_names,
+    ServerSchema, SqlEngine, Target, TargetFormat, default_targets, ordered_target_names,
 };
 
 use crate::app::App;
@@ -25,6 +25,12 @@ const SERVER_SCHEMAS: [Option<ServerSchema>; 4] = [
     Some(ServerSchema::EoVerity),
     Some(ServerSchema::Eoserv),
     Some(ServerSchema::Reoserv),
+];
+
+/// File-ID policy wording shared by the target list and the combo box.
+const ID_POLICY_LABELS: [&str; 2] = [
+    "Keep existing IDs (stable)",
+    "Renumber in key order (compact)",
 ];
 
 pub struct TargetsDialog {
@@ -66,7 +72,7 @@ pub fn show_targets_dialog(
     targets: &BTreeMap<String, Target>,
     game_version: &str,
 ) -> TargetsDialog {
-    let width = 840;
+    let width = 900;
     let list_width = width - 24 - 24;
     let list_height = (26 + targets.len() as i32 * 22).clamp(44, 140);
     let targets_group_height = 60 + list_height;
@@ -76,7 +82,7 @@ pub fn show_targets_dialog(
     let height = buttons_y + 23 + 32;
     let mut form = ui
         .form()
-        .caption("Manage Build Targets")
+        .caption("Manage Targets")
         .size(width, height)
         .border(BorderStyle::ResizableDialog)
         .modal(owner)
@@ -84,7 +90,7 @@ pub fn show_targets_dialog(
         .on_result(|result| Msg::Work(WorkMsg::TargetsResult(result)));
     form.add(
         Label::new(
-            "Each project builds Client, Vanilla Server, EOSERV Server and Deep Server. Choose a target to edit its output folder, file IDs or SQL migrations; the game version comes from the project schema.",
+            "Each project builds Client, Vanilla Server, EOSERV Server and Deep Server. Choose a target to edit its output folder, file IDs or SQL migrations.",
         )
         .show_accel_char(false)
         .word_wrap(true)
@@ -96,17 +102,17 @@ pub fn show_targets_dialog(
             .bounds(12, 46, width - 24, targets_group_height)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM),
     );
-    let output_width = (list_width - 4 - 136 - 84 - 230).max(120);
+    let output_width = (list_width - 4 - 110 - 200 - 245).max(120);
     let list = form.add_to(
         targets_group,
         ListView::new()
             .accessible_name("Targets")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Target").width(136))
+            .column(Column::new("Target").width(110))
             .column(Column::new("Output").width(output_width))
-            .column(Column::new("File IDs").width(84))
-            .column(Column::new("Migrations").width(230))
+            .column(Column::new("File IDs").width(200))
+            .column(Column::new("Migrations").width(245))
             .bounds(12, 22, list_width, list_height)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
             .on_change(|row| Msg::Work(WorkMsg::TargetsSelect(row.unwrap_or(usize::MAX)))),
@@ -160,10 +166,7 @@ pub fn show_targets_dialog(
         ComboBox::new()
             .accessible_name("File IDs")
             .style(ComboStyle::DropDownList)
-            .items([
-                "Keep existing IDs (stable)",
-                "Renumber in key order (compact)",
-            ])
+            .items(ID_POLICY_LABELS)
             .selected(0)
             .bounds(84, 88, 220, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsIdPolicy(row.unwrap_or(0)))),
@@ -305,10 +308,15 @@ fn validate_fields(dialog: &TargetsDialog) -> Result<Target, String> {
     } else {
         IdPolicy::Compact
     };
-    let server_schema = SERVER_SCHEMAS
-        .get(dialog.server_schema_index)
-        .copied()
-        .flatten();
+    let is_client = format == TargetFormat::Client;
+    let server_schema = if is_client {
+        None
+    } else {
+        SERVER_SCHEMAS
+            .get(dialog.server_schema_index)
+            .copied()
+            .flatten()
+    };
     let mut engines = Vec::new();
     if server_schema.is_some() {
         if dialog.sqlite {
@@ -333,6 +341,9 @@ fn validate_fields(dialog: &TargetsDialog) -> Result<Target, String> {
 }
 
 fn target_migrations_label(target: &Target) -> String {
+    if target.format == TargetFormat::Client {
+        return "(none)".to_owned();
+    }
     let Some(schema) = target.server_schema else {
         return "(none)".to_owned();
     };
@@ -355,8 +366,8 @@ fn target_migrations_label(target: &Target) -> String {
 
 fn id_policy_short(policy: IdPolicy) -> &'static str {
     match policy {
-        IdPolicy::Stable => "Keep IDs",
-        IdPolicy::Compact => "Renumber",
+        IdPolicy::Stable => ID_POLICY_LABELS[0],
+        IdPolicy::Compact => ID_POLICY_LABELS[1],
     }
 }
 
@@ -395,13 +406,20 @@ fn load_target(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog, name: &str) {
     } else {
         0
     };
-    dialog.server_schema_index = schema_index_of(target.server_schema);
-    dialog.sqlite = target.engines.contains(&SqlEngine::Sqlite)
-        || target.server_schema.is_none()
-        || target.engines.is_empty();
-    dialog.mysql = target.engines.contains(&SqlEngine::Mysql)
-        || target.server_schema.is_none()
-        || target.engines.is_empty();
+    let is_client = target.format == TargetFormat::Client;
+    dialog.server_schema_index = if is_client {
+        0
+    } else {
+        schema_index_of(target.server_schema)
+    };
+    dialog.sqlite = !is_client
+        && (target.engines.contains(&SqlEngine::Sqlite)
+            || target.server_schema.is_none()
+            || target.engines.is_empty());
+    dialog.mysql = !is_client
+        && (target.engines.contains(&SqlEngine::Mysql)
+            || target.server_schema.is_none()
+            || target.engines.is_empty());
     ui[dialog.target_label].set_caption(crate::display::target_name(target.format));
     ui[dialog.output_edit].set_text(dialog.output.clone());
     ui[dialog.output_edit].set_hint(dialog.output.clone());
@@ -410,8 +428,14 @@ fn load_target(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog, name: &str) {
     ui[dialog.server_schema_combo].select(Some(dialog.server_schema_index));
     ui[dialog.sqlite_check].set_checked(dialog.sqlite);
     ui[dialog.mysql_check].set_checked(dialog.mysql);
-    ui[dialog.validation]
-        .set_caption("Output folder, file IDs and SQL migrations are saved when you choose OK.");
+    ui[dialog.server_schema_combo].set_enabled(!is_client);
+    ui[dialog.sqlite_check].set_enabled(!is_client);
+    ui[dialog.mysql_check].set_enabled(!is_client);
+    ui[dialog.validation].set_caption(if is_client {
+        "Client builds have no database."
+    } else {
+        ""
+    });
     update_dialog(ui, dialog);
 }
 
@@ -427,8 +451,11 @@ fn clear_fields(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {
     ui[dialog.output_edit].set_hint("");
     ui[dialog.id_policy_combo].select(Some(0));
     ui[dialog.server_schema_combo].select(Some(0));
-    ui[dialog.sqlite_check].set_checked(true);
-    ui[dialog.mysql_check].set_checked(true);
+    ui[dialog.sqlite_check].set_checked(false);
+    ui[dialog.mysql_check].set_checked(false);
+    ui[dialog.server_schema_combo].set_enabled(false);
+    ui[dialog.sqlite_check].set_enabled(false);
+    ui[dialog.mysql_check].set_enabled(false);
     ui[dialog.validation]
         .set_caption("All targets were removed. Choose Restore Defaults to bring them back.");
     update_dialog(ui, dialog);
@@ -441,10 +468,15 @@ fn apply_fields(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {
     };
     match validate_fields(dialog) {
         Ok(target) => {
+            let is_client = target.format == TargetFormat::Client;
             dialog.pending.insert(name, target);
             rebuild_list(ui, dialog);
             update_dialog(ui, dialog);
-            ui[dialog.validation].set_caption("Changes saved.");
+            ui[dialog.validation].set_caption(if is_client {
+                "Client builds have no database."
+            } else {
+                "Changes saved."
+            });
         }
         Err(error) => {
             ui[dialog.validation].set_caption(error);
@@ -530,10 +562,11 @@ impl App {
                     if let Some(first) = added.first().cloned() {
                         load_target(ui, dialog, &first);
                     }
-                    ui[dialog.validation].set_caption(format!(
-                        "Restored {} missing default target(s).",
-                        added.len()
-                    ));
+                    ui[dialog.validation].set_caption(if added.len() == 1 {
+                        "Restored 1 missing default target.".to_owned()
+                    } else {
+                        format!("Restored {} missing default targets.", added.len())
+                    });
                     update_dialog(ui, dialog);
                 } else if dialog.selected.is_none()
                     && let Some(first) = dialog.names.first().cloned()

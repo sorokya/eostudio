@@ -1362,7 +1362,8 @@ pub enum TreeMsg {
     NewHelpText(String),
     /// The new-help-page dialog closed.
     NewHelpResult(ModalResult),
-    /// The new-map size dialog's width/height edits changed.
+    /// The new-map dialog's name and width/height edits changed.
+    NewMapName(String),
     NewMapWidth(String),
     NewMapHeight(String),
     /// The new-map size dialog closed.

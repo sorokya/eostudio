@@ -482,29 +482,47 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
         let list = open_loss_doc(&h).list;
         let report = open_loss_doc(&h).content.report.clone();
         let labels = open_loss_doc(&h).record_labels.clone();
-        let action_index = h.ui()[list]
+        let categories = open_loss_doc(&h).categories.clone();
+        let changes = open_loss_doc(&h).changes.clone();
+        let columns: Vec<String> = h.ui()[list]
             .columns()
             .iter()
-            .position(|column| column.caption() == "Action")
-            .expect("Action column is shown");
-        let action_width = h.ui()[list].columns()[action_index].get_width();
-        let needed = h.ui().text_size("approximated", false).width + 8;
+            .map(|column| column.caption().to_owned())
+            .collect();
+        for expected in ["What", "Record", "Field", "Change"] {
+            assert!(
+                columns.iter().any(|column| column == expected),
+                "loss report has a {expected} column: {columns:?}"
+            );
+        }
         assert!(
-            action_width >= needed,
-            "Action column fits 'approximated' by default: {action_width} < {needed}"
+            !columns.iter().any(|column| column == "Code"),
+            "internal codes are not a table column: {columns:?}"
         );
+        let what_index = columns
+            .iter()
+            .position(|column| column == "What")
+            .expect("What column");
+        let what_width = h.ui()[list].columns()[what_index].get_width();
+        let needed = h.ui().text_size("Drop chance rounded", false).width + 8;
         assert!(
-            h.ui()[list]
-                .columns()
-                .iter()
-                .all(|column| column.caption() != "Severity"),
-            "uniform Loss severity column is hidden"
+            what_width >= needed,
+            "What column fits plain categories: {what_width} < {needed}"
         );
         let mut checked_drop = false;
         for (index, issue) in report.issues.iter().enumerate() {
+            let label = labels.get(index).expect("record display label");
+            assert!(!label.is_empty(), "every loss row has a record: {issue:?}");
+            let category = categories.get(index).expect("plain category");
+            assert!(
+                !category.is_empty()
+                    && !category.contains('-')
+                    && !category.contains('_')
+                    && !category.contains('`'),
+                "category is plain language: {category:?}"
+            );
             if issue.file == "drops.ini" && issue.code == "drop-rate-normalised" {
                 checked_drop = true;
-                let label = labels.get(index).expect("record display label");
                 assert!(
                     !label.chars().all(|ch| ch.is_ascii_digit()),
                     "drop loss record is not a raw numeric id: {label:?}"
@@ -512,6 +530,26 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
                 assert!(
                     !label.contains('(') && !label.contains('_'),
                     "drop loss record shows a plain display name: {label:?}"
+                );
+                let change = changes.get(index).expect("change text");
+                assert!(
+                    change.contains('%') && change.contains(" to "),
+                    "drop odds are shown as percentages: {change:?}"
+                );
+                assert!(
+                    !change.contains("/64000"),
+                    "raw drop fractions stay in the technical detail: {change:?}"
+                );
+            }
+            if issue.table == "formulas" {
+                assert!(
+                    issue.code != "formula-conversion" || !label.is_empty(),
+                    "formula rows name their formula: {issue:?}"
+                );
+                let field = open_loss_doc(&h).field_labels[index].clone();
+                assert!(
+                    !field.contains('`') && !field.contains("formula"),
+                    "formula row field is readable: {field:?}"
                 );
             }
         }
@@ -525,6 +563,12 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
         assert!(
             groups.iter().all(|group| group.title().contains(" (")),
             "group headings carry entry counts: {groups:?}"
+        );
+        assert!(
+            groups
+                .iter()
+                .all(|group| !group.title().contains(".ini") && !group.title().contains('-')),
+            "group headings name plain categories, not files or codes: {groups:?}"
         );
     }
     {
@@ -542,14 +586,31 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
             .expect("a loss entry row");
         let issue = open_loss_doc(&h).content.report.issues[entry].clone();
         assert!(
-            caption.contains("File:") && caption.contains(&issue.detail),
-            "detail pane shows the full detail: {caption}"
+            caption.contains("Technical details")
+                && caption.contains("Code:")
+                && caption.contains("File:")
+                && caption.contains(&issue.detail),
+            "detail pane shows the readable text and technical detail: {caption}"
         );
     }
     assert!(
-        open_loss_doc(&h).content.heading.contains("EOSERV Server"),
-        "loss heading uses the plain target name"
+        open_loss_doc(&h)
+            .content
+            .heading
+            .starts_with("Export to EOSERV"),
+        "loss heading names the export action and format: {}",
+        open_loss_doc(&h).content.heading
     );
+    {
+        let panel = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::LossReport)
+            .map(|document| document.panel)
+            .expect("loss report document");
+        assert_eq!(h.ui()[panel].title(), "Export Report");
+    }
 
     // Sorting and link activation on the loss tab.
     h.send(Msg::Work(WorkMsg::LossSort(2)));
@@ -1259,11 +1320,12 @@ fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
                 .iter()
                 .find(|row| row.info.label == label)
                 .unwrap_or_else(|| panic!("missing row {label}"));
-            assert!(
-                row.info.is_conflict(),
-                "{label} has two sources and is a conflict row"
-            );
             assert_eq!(row.info.candidates.len(), 2, "{label}");
+            assert_eq!(
+                row.info.is_conflict(),
+                !row.info.identical,
+                "{label} is a conflict only when its two sources differ"
+            );
             let paths: Vec<&str> = row
                 .info
                 .candidates
@@ -1293,6 +1355,36 @@ fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
             }
             assert_eq!(row.chosen, expected, "{label} defaults to newest source");
         }
+    }
+    // Relative source paths and identical-copy status are shown in the list.
+    {
+        let list = h.app().import_dialog.as_ref().unwrap().list;
+        let rows = h.ui()[list].len();
+        let mut identical_status = false;
+        for row in 0..rows {
+            let item = h.ui()[list].item(row);
+            let source = item.text(1).to_owned();
+            assert!(
+                !source.starts_with('/'),
+                "source path is relative to its added folder: {source:?}"
+            );
+            assert!(
+                source.starts_with("server/") || source.starts_with("client/"),
+                "source path names its added folder: {source:?}"
+            );
+            let status = item.text(3).to_owned();
+            if status == "Ready (2 identical copies)" {
+                identical_status = true;
+            }
+            assert!(
+                !status.contains("Conflict, identical"),
+                "identical copies are not called a conflict: {status:?}"
+            );
+        }
+        assert!(
+            identical_status,
+            "identical sources show the identical-copy status"
+        );
     }
     let items_row = import_row_index(&h, "Items");
     select_import_row(&mut h, items_row);
@@ -1965,8 +2057,15 @@ fn ux_new_project_uses_settings_folder_and_short_validation() {
     );
     assert!(h.ui()[ok].is_enabled());
     assert!(
-        h.ui()[validation].caption().contains("Folder is available"),
-        "{}",
+        h.ui()[validation]
+            .caption()
+            .contains("Choose a folder and name"),
+        "guidance before the user types: {}",
+        h.ui()[validation].caption()
+    );
+    assert!(
+        !h.ui()[validation].caption().contains("available"),
+        "no validation message before the user types: {}",
         h.ui()[validation].caption()
     );
 
@@ -2166,4 +2265,317 @@ fn ux_import_build_targets_settings_copy_and_states() {
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
+}
+
+#[test]
+fn w3_targets_client_hides_sql_migrations_and_matches_id_wording() {
+    let temp = TempDir::new("w3-targets");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project_dir = new_empty_project(&temp, "project");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+
+    h.send(Msg::Menu(MenuMsg::ManageTargets));
+    let _ = h.render();
+    let (form, list, names, id_policy_combo, server_schema_combo, sqlite, mysql, validation) = {
+        let dialog = h
+            .app()
+            .targets_dialog
+            .as_ref()
+            .expect("Targets dialog opens");
+        (
+            dialog.form,
+            dialog.list,
+            dialog.names.clone(),
+            dialog.id_policy_combo,
+            dialog.server_schema_combo,
+            dialog.sqlite_check,
+            dialog.mysql_check,
+            dialog.validation,
+        )
+    };
+    assert_eq!(
+        h.ui().form_caption(form),
+        Some("Manage Targets"),
+        "dialog title matches the menu item"
+    );
+    let mut visible_labels = Vec::new();
+    for label in h.widgets::<Label>() {
+        if h.widget_rect(label).is_some() {
+            visible_labels.push(h.ui()[label].caption().to_owned());
+        }
+    }
+    assert!(
+        visible_labels
+            .iter()
+            .all(|caption| !caption.contains("project.schema")
+                && !caption.contains("saved when you choose OK")),
+        "plain intro without the file name or footnote: {visible_labels:?}"
+    );
+
+    // The Client target has no database: migration controls are disabled.
+    let client_row = names
+        .iter()
+        .position(|name| name == "client")
+        .expect("client target");
+    h.send(Msg::Work(WorkMsg::TargetsSelect(client_row)));
+    let _ = h.render();
+    assert!(!h.ui()[server_schema_combo].is_enabled());
+    assert!(!h.ui()[sqlite].is_enabled());
+    assert!(!h.ui()[mysql].is_enabled());
+    assert!(
+        h.ui()[validation]
+            .caption()
+            .contains("Client builds have no database"),
+        "client note: {}",
+        h.ui()[validation].caption()
+    );
+
+    // A server target enables the migration controls.
+    let deep_row = names
+        .iter()
+        .position(|name| name == "deep")
+        .expect("deep target");
+    h.send(Msg::Work(WorkMsg::TargetsSelect(deep_row)));
+    let _ = h.render();
+    assert!(h.ui()[server_schema_combo].is_enabled());
+    assert!(h.ui()[sqlite].is_enabled());
+    assert!(h.ui()[mysql].is_enabled());
+
+    // The list and the combo use the same wording for File IDs.
+    for (row, expected) in [
+        (0usize, "Keep existing IDs (stable)"),
+        (1usize, "Renumber in key order (compact)"),
+    ] {
+        set_combo(&mut h, id_policy_combo, row);
+        h.send(Msg::Work(WorkMsg::TargetsIdPolicy(row)));
+        let _ = h.render();
+        assert_eq!(h.ui()[id_policy_combo].text(), expected);
+        let item = h.ui()[list].item(deep_row);
+        assert_eq!(
+            item.text(2),
+            expected,
+            "the File IDs column matches the combo wording"
+        );
+    }
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+}
+
+#[test]
+fn w3_new_project_uses_game_version_and_plain_git_caption() {
+    let temp = TempDir::new("w3-new-project");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    let _ = h.render();
+    let dialog = h
+        .app()
+        .new_project_dialog
+        .as_ref()
+        .expect("New Project opens");
+    let (preset_combo, git_check, validation) =
+        (dialog.preset_combo, dialog.git_check, dialog.validation);
+    let mut visible_names = Vec::new();
+    for label in h.widgets::<Label>() {
+        if h.widget_rect(label).is_some()
+            && let Some(access) = h.accessible(label)
+        {
+            visible_names.push(access.name);
+        }
+    }
+    assert!(
+        visible_names
+            .iter()
+            .any(|name| name.contains("Game version")),
+        "the preset field is labelled Game version: {visible_names:?}"
+    );
+    assert!(
+        visible_names
+            .iter()
+            .all(|name| !name.contains("Preset:") && !name.contains("ID-lock")),
+        "no Preset or ID-lock jargon in labels: {visible_names:?}"
+    );
+    assert_eq!(
+        h.ui()[git_check].caption().replace('&', ""),
+        "Track changes with Git"
+    );
+    assert!(
+        h.ui()[git_check]
+            .hint_text()
+            .contains("ID-lock merge driver")
+            && h.ui()[git_check].hint_text().contains("ids.lock.toml"),
+        "the merge-driver detail stays in the tooltip: {}",
+        h.ui()[git_check].hint_text()
+    );
+    assert_eq!(h.ui()[preset_combo].text(), "EO 0.3.x (default)");
+    assert!(
+        !h.ui()[validation].caption().contains("available"),
+        "no validation message before typing: {}",
+        h.ui()[validation].caption()
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+}
+
+#[test]
+#[ignore = "W3 dialog screenshot tour (writes w3-dialogs-*.png to target/review; run with --ignored)"]
+fn w3_dialogs_screenshot_tour() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping w3_dialogs_screenshot_tour: server test data is missing");
+        return;
+    };
+    let client = eostudio_testdata::client();
+    let temp = TempDir::new("w3-dialogs-shots");
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let project_dir = temp.path.join(format!("project-{label}"));
+        import_test_project(&server, &project_dir);
+        let config = temp.path.join(format!("config-{label}"));
+        fs::create_dir_all(&config).expect("create config dir");
+        let _hooks = TestHooks::set(Some(config), None);
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        let main_form = h.app().form;
+        h.ui().set_form_size(main_form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+        let shot = |h: &mut Harness<App>, name: &str| {
+            save_app_screenshot(h, &format!("w3-dialogs-{label}-{name}.png"));
+        };
+
+        // New Project.
+        h.send(Msg::Menu(MenuMsg::NewProject));
+        let _ = h.render();
+        shot(&mut h, "new-project");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        // Import dialog with relative source paths.
+        h.send(Msg::Menu(MenuMsg::ImportProject));
+        let _ = h.render();
+        {
+            let target = temp.path.join(format!("import-{label}"));
+            set_import_target(&mut h, &target, Some("Imported World"));
+            let mut paths = vec![server.clone()];
+            if let Some(client) = client.as_ref() {
+                paths.push(client.clone());
+            }
+            add_import_paths(&mut h, &paths);
+            if let Ok(row) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                import_row_index(&h, "Items")
+            })) {
+                select_import_row(&mut h, row);
+            }
+            let _ = h.render();
+            let _ = h.render();
+            shot(&mut h, "import");
+        }
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        // Open the project and capture the report and confirmation dialogs.
+        h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+        wait_for_open(&mut h);
+        let _ = h.render();
+        let item_key = h
+            .app()
+            .open
+            .as_ref()
+            .and_then(|open| {
+                open.project.tables.get("items").and_then(|items| {
+                    items
+                        .keys()
+                        .find(|key| !open.refs.refs_to("items", key).is_empty())
+                        .cloned()
+                })
+            })
+            .expect("referenced item");
+
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::Delete,
+            node_key: format!("record:items:{item_key}"),
+        }));
+        let _ = h.render();
+        shot(&mut h, "delete");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::RenameKey,
+            node_key: format!("record:items:{item_key}"),
+        }));
+        let _ = h.render();
+        shot(&mut h, "rename-key");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::New,
+            node_key: "table:maps".to_owned(),
+        }));
+        let _ = h.render();
+        shot(&mut h, "new-map");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::New,
+            node_key: "table:help".to_owned(),
+        }));
+        let _ = h.render();
+        shot(&mut h, "new-help");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        h.send(Msg::Menu(MenuMsg::ManageTargets));
+        let _ = h.render();
+        if let Some(row) = h
+            .app()
+            .targets_dialog
+            .as_ref()
+            .and_then(|dialog| dialog.names.iter().position(|name| name == "client"))
+        {
+            h.send(Msg::Work(WorkMsg::TargetsSelect(row)));
+            let _ = h.render();
+        }
+        shot(&mut h, "targets");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        h.send(Msg::Menu(MenuMsg::UpdateSchemas));
+        let _ = h.render();
+        h.send(Msg::Work(WorkMsg::SchemaUpdatePreset(0)));
+        let _ = h.render();
+        h.render();
+        shot(&mut h, "schema-update");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        let out_dir = temp.path.join(format!("out-{label}"));
+        export_via_dialog(&mut h, format_export_index(), &out_dir, None);
+        wait_until(&mut h, "loss report tab", |app| {
+            app.documents
+                .iter()
+                .any(|document| document.key == DocKey::LossReport && document.loss.is_some())
+        });
+        if let Some(list) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::LossReport)
+            .and_then(|document| document.loss.as_ref())
+            .map(|loss| loss.list)
+        {
+            h.ui()[list].select(Some(0));
+            h.send(Msg::Work(WorkMsg::LossSelect(0)));
+        }
+        let _ = h.render();
+        let _ = h.render();
+        shot(&mut h, "loss-report");
+    }
 }

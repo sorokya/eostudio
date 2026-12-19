@@ -1,6 +1,7 @@
-//! The "Loss report" document tab (M11 C): grouped by file/table, sortable,
-//! linkable entries, migration scripts with an "Open folder" link, and an
-//! "Export JSON" button.
+//! The report document tab: plain categories grouped by severity, readable
+//! records and fields, drop odds as percentages, technical details in the
+//! detail pane/tooltip, migration scripts with an "Open folder" link, and a
+//! "Save Report…" button.
 
 use bevel::{
     Align, Anchors, Bevel, Button, Canvas, Column, FileDialog, FileDialogOptions, FileDialogResult,
@@ -36,61 +37,52 @@ pub enum LossRowData {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LossColumn {
     Severity,
-    Action,
-    Code,
+    What,
     Record,
     Field,
-    Detail,
+    Change,
 }
 
 impl LossColumn {
     fn caption(self) -> &'static str {
         match self {
             Self::Severity => "Severity",
-            Self::Action => "Action",
-            Self::Code => "Code",
+            Self::What => "What",
             Self::Record => "Record",
             Self::Field => "Field",
-            Self::Detail => "Detail",
+            Self::Change => "Change",
         }
     }
 
     fn width(self, with_severity: bool) -> i32 {
         match self {
             Self::Severity => 72,
-            Self::Action => {
+            Self::What => {
                 if with_severity {
-                    108
+                    164
                 } else {
-                    112
-                }
-            }
-            Self::Code => {
-                if with_severity {
-                    132
-                } else {
-                    148
+                    176
                 }
             }
             Self::Record => {
                 if with_severity {
-                    200
+                    190
                 } else {
-                    222
+                    210
                 }
             }
             Self::Field => {
                 if with_severity {
-                    92
+                    112
                 } else {
-                    100
+                    126
                 }
             }
-            Self::Detail => {
+            Self::Change => {
                 if with_severity {
-                    220
+                    200
                 } else {
-                    258
+                    240
                 }
             }
         }
@@ -125,19 +117,18 @@ pub struct LossDoc {
     pub columns: Vec<LossColumn>,
     /// Display labels for each report issue's Record column.
     pub record_labels: Vec<String>,
+    /// Plain category, field and change labels for each report issue.
+    pub categories: Vec<String>,
+    pub field_labels: Vec<String>,
+    pub changes: Vec<String>,
     pub sort_column: usize,
     pub sort_ascending: bool,
     pub exported_json: Option<String>,
 }
 
-fn group_key(entry: &LossEntry) -> String {
-    if !entry.file.trim().is_empty() {
-        return entry.file.clone();
-    }
-    if !entry.table.trim().is_empty() {
-        return entry.table.clone();
-    }
-    "(no file or table)".to_owned()
+fn group_key(entry: &LossEntry) -> (u8, String) {
+    let category = crate::display::loss_category(entry);
+    (severity_rank(entry.severity), category)
 }
 
 fn severity_rank(severity: LossSeverity) -> u8 {
@@ -158,6 +149,15 @@ fn severity_label(severity: LossSeverity) -> &'static str {
     }
 }
 
+fn severity_label_from_rank(rank: u8) -> &'static str {
+    match rank {
+        0 => "Error",
+        1 => "Warning",
+        2 => "Loss",
+        _ => "Info",
+    }
+}
+
 fn columns_for(report: &LossReport) -> Vec<LossColumn> {
     let mixed = report.issues.first().is_some_and(|first| {
         report
@@ -170,26 +170,21 @@ fn columns_for(report: &LossReport) -> Vec<LossColumn> {
         columns.push(LossColumn::Severity);
     }
     columns.extend([
-        LossColumn::Action,
-        LossColumn::Code,
+        LossColumn::What,
         LossColumn::Record,
         LossColumn::Field,
-        LossColumn::Detail,
+        LossColumn::Change,
     ]);
     columns
 }
 
-fn sort_entries(
-    report: &LossReport,
-    groups: &mut [(String, Vec<usize>)],
-    columns: &[LossColumn],
-    column_index: usize,
-    ascending: bool,
-) {
-    let column = columns
-        .get(column_index)
+fn sort_groups(doc: &LossDoc, groups: &mut [(String, Vec<usize>)], ascending: bool) {
+    let column = doc
+        .columns
+        .get(doc.sort_column)
         .copied()
-        .unwrap_or(LossColumn::Action);
+        .unwrap_or(LossColumn::What);
+    let report = &doc.content.report;
     for (_, indices) in groups.iter_mut() {
         indices.sort_by(|left, right| {
             let left_entry = &report.issues[*left];
@@ -198,11 +193,40 @@ fn sort_entries(
                 LossColumn::Severity => {
                     severity_rank(left_entry.severity).cmp(&severity_rank(right_entry.severity))
                 }
-                LossColumn::Action => left_entry.action.as_str().cmp(right_entry.action.as_str()),
-                LossColumn::Code => left_entry.code.cmp(&right_entry.code),
-                LossColumn::Record => left_entry.record.cmp(&right_entry.record),
-                LossColumn::Field => left_entry.field.cmp(&right_entry.field),
-                LossColumn::Detail => left_entry.detail.cmp(&right_entry.detail),
+                LossColumn::What => doc
+                    .categories
+                    .get(*left)
+                    .map(String::as_str)
+                    .unwrap_or("")
+                    .cmp(doc.categories.get(*right).map(String::as_str).unwrap_or("")),
+                LossColumn::Record => doc
+                    .record_labels
+                    .get(*left)
+                    .map(String::as_str)
+                    .unwrap_or("")
+                    .cmp(
+                        doc.record_labels
+                            .get(*right)
+                            .map(String::as_str)
+                            .unwrap_or(""),
+                    ),
+                LossColumn::Field => doc
+                    .field_labels
+                    .get(*left)
+                    .map(String::as_str)
+                    .unwrap_or("")
+                    .cmp(
+                        doc.field_labels
+                            .get(*right)
+                            .map(String::as_str)
+                            .unwrap_or(""),
+                    ),
+                LossColumn::Change => doc
+                    .changes
+                    .get(*left)
+                    .map(String::as_str)
+                    .unwrap_or("")
+                    .cmp(doc.changes.get(*right).map(String::as_str).unwrap_or("")),
             };
             let order = order.then_with(|| left.cmp(right));
             if ascending { order } else { order.reverse() }
@@ -210,24 +234,37 @@ fn sort_entries(
     }
 }
 
+fn mixed_severity(report: &LossReport) -> bool {
+    report.issues.first().is_some_and(|first| {
+        report
+            .issues
+            .iter()
+            .any(|issue| issue.severity != first.severity)
+    })
+}
+
 impl LossDoc {
     fn group_entries(&self) -> Vec<(String, Vec<usize>)> {
-        let mut map: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let mut map: BTreeMap<(u8, String), Vec<usize>> = BTreeMap::new();
         for (index, entry) in self.content.report.issues.iter().enumerate() {
             map.entry(group_key(entry)).or_default().push(index);
         }
-        map.into_iter().collect()
+        let mixed = mixed_severity(&self.content.report);
+        map.into_iter()
+            .map(|((severity, category), entries)| {
+                let label = if mixed {
+                    format!("{} \u{2014} {category}", severity_label_from_rank(severity))
+                } else {
+                    category
+                };
+                (label, entries)
+            })
+            .collect()
     }
 
     pub(crate) fn rebuild_rows(&mut self) {
         let mut groups = self.group_entries();
-        sort_entries(
-            &self.content.report,
-            &mut groups,
-            &self.columns,
-            self.sort_column,
-            self.sort_ascending,
-        );
+        sort_groups(self, &mut groups, self.sort_ascending);
         let mut rows = Vec::new();
         let mut headings = Vec::new();
         for (label, entries) in groups {
@@ -245,9 +282,9 @@ impl LossDoc {
             .record_labels
             .get(entry)
             .cloned()
-            .unwrap_or_else(|| issue.record.clone());
+            .unwrap_or_else(|| crate::display::loss_record_name(None, issue, &issue.record));
         match issue.line {
-            Some(line) if !issue.record.is_empty() => format!("{record_label} (line {line})"),
+            Some(line) if !record_label.is_empty() => format!("{record_label} (line {line})"),
             Some(line) => format!("line {line}"),
             None => record_label,
         }
@@ -256,11 +293,14 @@ impl LossDoc {
     fn cell_text(&self, entry: usize, issue: &LossEntry, column: LossColumn) -> String {
         match column {
             LossColumn::Severity => severity_label(issue.severity).to_owned(),
-            LossColumn::Action => issue.action.as_str().to_owned(),
-            LossColumn::Code => issue.code.clone(),
+            LossColumn::What => self
+                .categories
+                .get(entry)
+                .cloned()
+                .unwrap_or_else(|| crate::display::loss_category(issue)),
             LossColumn::Record => self.record_cell(entry, issue),
-            LossColumn::Field => issue.field.clone(),
-            LossColumn::Detail => issue.detail.clone(),
+            LossColumn::Field => self.field_labels.get(entry).cloned().unwrap_or_default(),
+            LossColumn::Change => self.changes.get(entry).cloned().unwrap_or_default(),
         }
     }
 
@@ -284,13 +324,37 @@ impl LossDoc {
     }
 
     /// Full, readable text for one entry, shown in the detail pane and tooltip.
+    /// Technical details (codes, file names, raw values) live at the bottom.
     pub fn detail_text(&self, entry: usize) -> String {
         let Some(issue) = self.content.report.issues.get(entry) else {
             return String::new();
         };
-        let mut text = String::new();
+        let category = self
+            .categories
+            .get(entry)
+            .cloned()
+            .unwrap_or_else(|| crate::display::loss_category(issue));
+        let record = self
+            .record_labels
+            .get(entry)
+            .cloned()
+            .unwrap_or_else(|| crate::display::loss_record_name(None, issue, &issue.record));
+        let field = self.field_labels.get(entry).cloned().unwrap_or_default();
+        let change = self.changes.get(entry).cloned().unwrap_or_default();
+        let mut text = format!("{category} \u{00b7} {record}");
+        if !field.is_empty() {
+            text.push_str(&format!(" \u{00b7} {field}"));
+        }
+        if !change.is_empty() {
+            text.push_str(&format!("\nChange: {change}"));
+        }
+        text.push('\n');
+        text.push_str(&issue.detail);
+        text.push_str("\nTechnical details\n");
         text.push_str(&format!(
-            "File: {}",
+            "Code: {} \u{00b7} Severity: {} \u{00b7} File: {}",
+            issue.code,
+            severity_label(issue.severity),
             if issue.file.is_empty() {
                 "(none)"
             } else {
@@ -298,28 +362,11 @@ impl LossDoc {
             }
         ));
         if !issue.table.is_empty() {
-            text.push_str(&format!("   Table: {}", issue.table));
+            text.push_str(&format!(" \u{00b7} Table: {}", issue.table));
         }
-        if !issue.record.is_empty() {
-            text.push_str(&format!(
-                "   Record: {}",
-                self.record_labels
-                    .get(entry)
-                    .map(String::as_str)
-                    .unwrap_or(&issue.record)
-            ));
+        if !issue.field.is_empty() && issue.table == "formulas" {
+            text.push_str(&format!(" \u{00b7} Field: {}", issue.field));
         }
-        text.push('\n');
-        if !issue.field.is_empty() {
-            text.push_str(&format!("Field: {}   ", issue.field));
-        }
-        text.push_str(&format!(
-            "{} ({})   Severity: {}\n",
-            issue.action.as_str(),
-            issue.code,
-            severity_label(issue.severity)
-        ));
-        text.push_str(&issue.detail);
         if !issue.old.is_empty() || !issue.new.is_empty() {
             text.push_str(&format!("\nBefore: {}   After: {}", issue.old, issue.new));
         }
@@ -368,18 +415,17 @@ impl LossDoc {
         {
             ui[*link].set_bounds(width - 14 - 120, *y, 120, 16);
         }
-        ui[self.detail_label].set_bounds(10, 6, (width - 20).max(100), 78);
+        ui[self.detail_label].set_bounds(10, 6, (width - 20).max(100), 94);
         let mut fixed = 0;
         for (index, column) in self.columns.iter().enumerate() {
             let w = match column {
                 LossColumn::Severity => 72,
-                LossColumn::Action => 112,
-                LossColumn::Code => 142,
+                LossColumn::What => 176,
                 LossColumn::Record => 200,
-                LossColumn::Field => 92,
-                LossColumn::Detail => 0,
+                LossColumn::Field => 120,
+                LossColumn::Change => 0,
             };
-            if *column != LossColumn::Detail {
+            if *column != LossColumn::Change {
                 fixed += w;
                 ui[self.list].set_column_width(index, w);
             }
@@ -387,61 +433,50 @@ impl LossDoc {
         if let Some(index) = self
             .columns
             .iter()
-            .position(|column| *column == LossColumn::Detail)
+            .position(|column| *column == LossColumn::Change)
         {
             // Reserve border and vertical scrollbar room so a long report does
             // not show a horizontal scrollbar.
-            let detail_w = (width - 22 - fixed).max(150);
-            ui[self.list].set_column_width(index, detail_w);
+            let change_w = (width - 22 - fixed).max(160);
+            ui[self.list].set_column_width(index, change_w);
         }
     }
 }
 
-/// Formats a loss entry's Record column as the project record's display name with its key
-/// (for attached tables such as drops, the owner record's name and key).
 fn loss_record_label(project: Option<&Project>, issue: &LossEntry) -> String {
-    let raw = issue.record.trim();
-    if raw.is_empty() {
-        return issue.record.clone();
-    }
-    let Some(project) = project else {
-        return crate::display::humanize_slug(raw);
-    };
-    let mut key = Key::new(raw).ok();
-    let mut table = issue.table.clone();
-    if let Some(schema) = project.schema(&issue.table)
-        && let Some(attachment) = &schema.attach_to
-    {
-        table = attachment.table.clone();
-        if key.is_none()
-            && let Ok(id) = raw.parse::<u32>()
-        {
-            key = project
-                .lock
-                .table(&table)
-                .and_then(|lock| lock.key_of(id))
-                .cloned();
-        }
-    }
-    let Some(key) = key else {
-        return crate::display::humanize_slug(raw);
-    };
-    if table.is_empty() {
-        return crate::display::humanize_slug(raw);
-    }
-    let exists = if table == "maps" || table == "quests" {
-        table == "maps" && project.map_documents.contains_key(&key)
-            || table == "quests" && project.quests.contains_key(&key)
+    crate::display::loss_record_name(project, issue, &issue.record)
+}
+
+fn count_word(count: usize, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
     } else {
-        project
-            .tables
-            .get(&table)
-            .is_some_and(|records| records.contains_key(&key))
-    };
-    if !exists {
-        return crate::display::humanize_slug(raw);
+        format!("{count} {plural}")
     }
-    crate::display::record_name(project, &table, &key)
+}
+
+fn report_summary_text(heading: &str, report: &LossReport) -> String {
+    if report.is_empty() {
+        return format!("{heading} \u{2014} no changes");
+    }
+    let mut counts = Vec::new();
+    if report.summary.dropped > 0 {
+        counts.push(format!("{} removed", report.summary.dropped));
+    }
+    if report.summary.approximated > 0 {
+        counts.push(format!("{} approximated", report.summary.approximated));
+    }
+    if report.summary.normalised > 0 {
+        counts.push(format!("{} adjusted", report.summary.normalised));
+    }
+    if report.summary.defaulted > 0 {
+        counts.push(format!("{} defaulted", report.summary.defaulted));
+    }
+    format!(
+        "{heading} \u{2014} {}: {}. Double-click an entry to open its record.",
+        count_word(report.summary.total, "change", "changes"),
+        counts.join(", ")
+    )
 }
 
 /// Builds the Loss report document body into `root`.
@@ -476,18 +511,7 @@ pub fn build_loss_document(
             .align(Align::Top)
             .bounds(0, 0, 860, header_height),
     );
-    let summary_text = if report.is_empty() {
-        format!("{heading} \u{2014} no losses")
-    } else {
-        format!(
-            "{heading} \u{2014} {} issue(s): {} dropped, {} approximated, {} normalised, {} defaulted. Double-click an entry to open its record, map, quest or line.",
-            report.summary.total,
-            report.summary.dropped,
-            report.summary.approximated,
-            report.summary.normalised,
-            report.summary.defaulted
-        )
-    };
+    let summary_text = report_summary_text(&heading, &report);
     let summary = ui.add(
         header,
         Label::new(summary_text)
@@ -498,7 +522,7 @@ pub fn build_loss_document(
     );
     let export_button = ui.add(
         header,
-        Button::new("Export &JSON\u{2026}")
+        Button::new("Save &Report\u{2026}")
             .bounds(700, 8, 146, 23)
             .anchors(Anchors::RIGHT | Anchors::TOP)
             .on_click(Msg::Work(WorkMsg::LossExportJson)),
@@ -582,14 +606,14 @@ pub fn build_loss_document(
         Panel::new()
             .bevel_outer(Bevel::Lowered)
             .align(Align::Bottom)
-            .bounds(0, 0, 860, 92),
+            .bounds(0, 0, 860, 108),
     );
     let detail_label = ui.add(
         detail_panel,
         Label::new("Select an entry to see its full details.")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(10, 6, 840, 78)
+            .bounds(10, 6, 840, 94)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
     );
     // A transparent resize probe reports the document width so the header
@@ -616,11 +640,36 @@ pub fn build_loss_document(
             list_view.column(Column::new(column.caption()).width(column.width(with_severity)));
     }
     let list = ui.add(root, list_view);
-    let record_labels = content
+    let record_labels: Vec<String> = content
         .report
         .issues
         .iter()
         .map(|issue| loss_record_label(project, issue))
+        .collect();
+    let categories: Vec<String> = content
+        .report
+        .issues
+        .iter()
+        .map(crate::display::loss_category)
+        .collect();
+    let field_labels: Vec<String> = content
+        .report
+        .issues
+        .iter()
+        .map(|issue| {
+            let label = crate::display::loss_field_label(project, issue);
+            if label.is_empty() {
+                crate::display::loss_action_word(issue.action).to_owned()
+            } else {
+                label
+            }
+        })
+        .collect();
+    let changes: Vec<String> = content
+        .report
+        .issues
+        .iter()
+        .map(crate::display::loss_change_text)
         .collect();
     let mut doc = LossDoc {
         list,
@@ -635,6 +684,9 @@ pub fn build_loss_document(
         groups: Vec::new(),
         columns,
         record_labels,
+        categories,
+        field_labels,
+        changes,
         sort_column: 0,
         sort_ascending: true,
         exported_json: None,
@@ -650,7 +702,15 @@ pub fn build_loss_document(
 /// Opens (or replaces) the single Loss report tab with `content`.
 pub(crate) fn open_loss_report(app: &mut App, ui: &mut Ui<Msg>, content: LossContent) {
     let key = DocKey::LossReport;
-    let title = "Loss report";
+    let title = if content.heading.starts_with("Export") {
+        "Export Report"
+    } else if content.heading.starts_with("Build") {
+        "Build Report"
+    } else if content.heading.starts_with("Import") {
+        "Import Report"
+    } else {
+        "Report"
+    };
     let id = key.panel_id();
     let position = app.documents.iter().position(|doc| doc.key == key);
     if let Some(index) = position {
@@ -773,7 +833,7 @@ impl App {
             return;
         }
         let mut options = FileDialogOptions::new()
-            .title("Export Loss Report")
+            .title("Save Report")
             .view(FileView::Details)
             .initial_name("loss-report.json")
             .filters([
@@ -950,7 +1010,8 @@ pub fn content_from_build(
 ) -> LossContent {
     let format = crate::dialogs::build::target_format_label(result.format);
     let heading = if label == "export" {
-        format!("Export ({format})")
+        let export_name = format.strip_suffix(" Server").unwrap_or(format);
+        format!("Export to {export_name}")
     } else if label == format {
         format!("Build {format}")
     } else {

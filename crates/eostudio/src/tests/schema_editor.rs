@@ -1454,8 +1454,8 @@ fn fb_import_schema_update_dialog_applies_and_undoes() {
         "item type attributes listed: {attrs_count}"
     );
     assert!(
-        summary.contains("change(s) selected"),
-        "summary reports selected changes: {summary}"
+        summary.contains("changes selected in Items") && summary.contains("EO 0.3.x (default)"),
+        "summary reports selected changes with the preset label: {summary}"
     );
     assert!(h.ui()[preset_combo].is_enabled(), "preset combo is usable");
     let target = eostudio_core::schema::presets::load_table("0.3.x", "items").expect("preset");
@@ -1486,10 +1486,10 @@ fn fb_import_schema_update_dialog_applies_and_undoes() {
         );
     }
     assert!(
-        h.app()
-            .output_lines
-            .iter()
-            .any(|line| line.contains("Updated schema(s) items from preset 0.3.x")),
+        h.app().output_lines.iter().any(|line| {
+            line.contains("Updated Items schema from EO 0.3.x (default)")
+                && line.contains("changes selected")
+        }),
         "schema update logged to Output"
     );
     h.send(Msg::Menu(crate::msg::MenuMsg::Undo));
@@ -1735,7 +1735,7 @@ fn fb5_nosim_fresh_import_schema_update_has_no_changes() {
     assert_eq!(items_len, 0);
     let summary = h.ui()[summary_handle].caption().to_owned();
     assert!(
-        summary.contains("No differences from preset 0.0.28"),
+        summary.contains("No differences from EO 0.0.28 (vanilla)"),
         "empty dialog summary: {summary}"
     );
 }
@@ -1784,4 +1784,123 @@ fn fb5_records_schema_update_screenshots() {
             &format!("fb5-records-schema-update-{width}x{height}.png"),
         );
     }
+}
+
+#[test]
+fn w3_schema_update_plain_wording_warnings_and_values() {
+    let temp = TempDir::new("w3-schema-update");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&project_dir).expect("create project dir");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::from_preset("0.3.x", "W3 Schema").expect("preset");
+    let mut spells = project.schema("spells").expect("spells schema").clone();
+    // Missing from the project: the preset adds Discover (3).
+    spells
+        .enums
+        .get_mut("SkillType")
+        .expect("SkillType")
+        .values
+        .shift_remove("Discover");
+    // Extra in the project: the preset removes it.
+    spells
+        .enums
+        .get_mut("SkillType")
+        .expect("SkillType")
+        .values
+        .insert("LegacyOnly".to_owned(), 9);
+    // Harmless label change.
+    if let Some(field) = spells.fields.iter_mut().find(|field| field.name == "type") {
+        field.hints.label = Some("Old Type".to_owned());
+    }
+    let source = spells.to_toml().into_bytes();
+    project.schemas.insert("spells".to_owned(), spells);
+    project.schema_files.insert("spells".to_owned(), source);
+    project.save(&NativeFs, &root).expect("save project");
+
+    let (_guard, mut h) = launch(project_dir, 1100, 720);
+    let _ = h.render();
+    h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
+    let _ = h.render();
+    let _ = h.render();
+    let (preset_combo, summary, checks, headings) = {
+        let dialog = h
+            .app()
+            .schema_update_dialog
+            .as_ref()
+            .expect("Schema update dialog opens");
+        (
+            dialog.preset_combo,
+            dialog.summary,
+            dialog.checks.clone(),
+            dialog.headings.clone(),
+        )
+    };
+    assert_eq!(h.ui()[preset_combo].text(), "EO 0.3.x (default)");
+    let summary_text = h.ui()[summary].caption().to_owned();
+    assert!(
+        summary_text.contains("changes selected in Spells")
+            && summary_text.contains("EO 0.3.x (default)"),
+        "preset name is consistent and plurals are correct: {summary_text}"
+    );
+    assert!(
+        !summary_text.contains("(s)"),
+        "no '(s)' plurals in summary: {summary_text}"
+    );
+    let captions: Vec<String> = checks
+        .iter()
+        .map(|check| h.ui()[*check].caption().to_owned())
+        .collect();
+    let discover = captions
+        .iter()
+        .position(|caption| caption == "Skill type: new choice Discover")
+        .unwrap_or_else(|| panic!("plain new-choice caption missing: {captions:?}"));
+    assert!(
+        !captions[discover].contains("(3)"),
+        "raw enum value moves to the tooltip: {:?}",
+        captions[discover]
+    );
+    let hints = captions
+        .iter()
+        .position(|caption| caption.starts_with("Update labels and help for "))
+        .unwrap_or_else(|| panic!("hints caption missing: {captions:?}"));
+    assert!(
+        h.ui()[checks[hints]].is_checked(),
+        "a label/help change is checked by default"
+    );
+    assert!(
+        !captions[hints].contains("remove") && !captions[hints].contains("alter"),
+        "a label change has no data-loss warning: {:?}",
+        captions[hints]
+    );
+    let remove = captions
+        .iter()
+        .position(|caption| caption.contains("remove choice"))
+        .unwrap_or_else(|| panic!("remove-choice caption missing: {captions:?}"));
+    assert!(
+        captions[remove].contains("removes a choice records may use"),
+        "a real removal carries an accurate data warning: {:?}",
+        captions[remove]
+    );
+    assert!(
+        !h.ui()[checks[remove]].is_checked(),
+        "a removal is unchecked by default"
+    );
+    let _ = headings;
+    let mut visible_buttons: Vec<String> = Vec::new();
+    for button in h.widgets::<Button<Msg>>() {
+        if h.widget_rect(button).is_some() {
+            visible_buttons.push(h.ui()[button].caption().replace('&', ""));
+        }
+    }
+    assert!(
+        visible_buttons
+            .iter()
+            .any(|caption| caption == "Apply Selected"),
+        "Apply Selected is present: {visible_buttons:?}"
+    );
+    assert!(
+        visible_buttons.iter().any(|caption| caption == "Cancel"),
+        "Cancel is present: {visible_buttons:?}"
+    );
+    let _ = (preset_combo, summary, checks, headings);
 }

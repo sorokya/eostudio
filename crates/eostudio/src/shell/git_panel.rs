@@ -1098,8 +1098,8 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
                 let text = dialog.text.clone();
                 let result = validate_new_branch(&text, &branches);
                 match &result {
-                    Ok(name) => {
-                        ui[validation].set_caption(format!("Branch `{name}` is available."));
+                    Ok(_) => {
+                        ui[validation].set_caption("Branch name is available.");
                         ui[ok].set_enabled(true);
                     }
                     Err(message) => {
@@ -1484,6 +1484,7 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
                     .style(ComboStyle::DropDownList)
                     .items(others.clone())
                     .selected(0)
+                    .enabled(!others.is_empty())
                     .bounds(12, 34, width - 24, 22)
                     .on_change(|row| Msg::Git(GitMsg::BranchDialogSelect(row))),
             );
@@ -1560,7 +1561,7 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
                     .on_change(|text| Msg::Git(GitMsg::BranchDialogText(text))),
             );
             let validation = form.add(
-                Label::new("Enter a branch name.")
+                Label::new("Choose a short name for the new branch.")
                     .show_accel_char(false)
                     .bounds(12, 70, width - 24, 30),
             );
@@ -1616,7 +1617,7 @@ fn validate_new_branch(text: &str, branches: &[String]) -> Result<String, String
         return Err("The branch name contains characters git does not allow.".to_owned());
     }
     if branches.iter().any(|branch| branch == name) {
-        return Err(format!("Branch `{name}` already exists."));
+        return Err(format!("A branch named {name} already exists."));
     }
     Ok(name.to_owned())
 }

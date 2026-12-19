@@ -278,8 +278,7 @@ fn push(
     additive: bool,
     op: SchemaUpdateOp,
 ) {
-    let warning = (!additive)
-        .then(|| format!("Warning: this alters or removes existing schema data ({description})."));
+    let warning = warning_for(&op, additive);
     items.push(SchemaUpdateItem {
         table: table.to_owned(),
         category,
@@ -290,9 +289,29 @@ fn push(
     });
 }
 
+fn warning_for(op: &SchemaUpdateOp, additive: bool) -> Option<String> {
+    if additive {
+        return None;
+    }
+    let warning = match op {
+        SchemaUpdateOp::RemoveField { .. } => "removes stored field values",
+        SchemaUpdateOp::SetFieldType { .. } => "changes the stored type or range",
+        SchemaUpdateOp::RemoveEnum { .. } => "removes a choice list records may use",
+        SchemaUpdateOp::RemoveEnumValue { .. } => "removes a choice records may use",
+        SchemaUpdateOp::SetEnumValue { .. } => "changes the stored value of an existing choice",
+        SchemaUpdateOp::RemoveLayout { .. }
+        | SchemaUpdateOp::SetLayoutItems { .. }
+        | SchemaUpdateOp::SetLayoutHeader { .. }
+        | SchemaUpdateOp::SetLayoutEncodings { .. } => "changes the exported file layout",
+        SchemaUpdateOp::SetMapSchema { .. } => "changes the map file layout",
+        _ => return None,
+    };
+    Some(warning.to_owned())
+}
+
 fn diff_schema(table: &str, current: &Schema, target: &Schema, items: &mut Vec<SchemaUpdateItem>) {
     if current.description != target.description {
-        let additive = current.description.is_none();
+        let additive = true;
         push(
             items,
             table,
@@ -407,7 +426,7 @@ fn diff_fields(
             }
         }
         if current_field.reserved != target_field.reserved {
-            let additive = target_field.reserved;
+            let additive = true;
             push(
                 items,
                 table,
@@ -425,16 +444,13 @@ fn diff_fields(
             );
         }
         if current_field.roles != target_field.roles {
-            let all_added = current_field
-                .roles
-                .iter()
-                .all(|role| target_field.roles.contains(role));
+            let additive = true;
             push(
                 items,
                 table,
                 "Roles",
                 format!("Update roles of field `{display}`"),
-                all_added,
+                additive,
                 SchemaUpdateOp::SetFieldRoles {
                     path: path.clone(),
                     roles: target_field.roles.clone(),
@@ -442,7 +458,7 @@ fn diff_fields(
             );
         }
         if current_field.reference != target_field.reference {
-            let additive = current_field.reference.is_none();
+            let additive = true;
             push(
                 items,
                 table,
@@ -456,7 +472,7 @@ fn diff_fields(
             );
         }
         if current_field.element_reference != target_field.element_reference {
-            let additive = current_field.element_reference.is_none();
+            let additive = true;
             push(
                 items,
                 table,
@@ -470,7 +486,7 @@ fn diff_fields(
             );
         }
         if current_field.default != target_field.default {
-            let additive = current_field.default.is_none();
+            let additive = true;
             push(
                 items,
                 table,
@@ -484,7 +500,7 @@ fn diff_fields(
             );
         }
         if !hints_equal(&current_field.hints, &target_field.hints) {
-            let additive = hints_additive(&current_field.hints, &target_field.hints);
+            let additive = true;
             push(
                 items,
                 table,
@@ -516,30 +532,6 @@ fn diff_fields(
             SchemaUpdateOp::RemoveField { path },
         );
     }
-}
-
-fn hints_additive(old: &EditorHints, new: &EditorHints) -> bool {
-    let opt = |old: &Option<String>, new: &Option<String>| -> bool {
-        match (old, new) {
-            (None, None) => true,
-            (None, Some(_)) => true,
-            (Some(a), Some(b)) => a == b,
-            (Some(_), None) => false,
-        }
-    };
-    opt(&old.label, &new.label)
-        && opt(&old.group, &new.group)
-        && opt(&old.tab, &new.tab)
-        && opt(&old.help, &new.help)
-        && opt(&old.unit, &new.unit)
-        && opt(&old.widget, &new.widget)
-        && opt(&old.short_label, &new.short_label)
-        && (old.order == new.order || old.order.is_none())
-        && (!new.tooltip || old.tooltip)
-        && (old.labels == new.labels || old.labels.is_empty())
-        && (old.columns == new.columns || old.columns.is_empty())
-        && (old.applies == new.applies || old.applies.is_none())
-        && (cases_equal(&old.cases, &new.cases) || old.cases.is_empty())
 }
 
 fn case_eq(old: &FieldCase, new: &FieldCase) -> bool {
@@ -695,7 +687,7 @@ fn diff_enums(
                     },
                 ),
                 Some(old_labels) if old_labels != labels => {
-                    let additive = old_labels.iter().all(|label| labels.contains(label));
+                    let additive = true;
                     push(
                         items,
                         table,
@@ -719,7 +711,7 @@ fn diff_enums(
                     table,
                     "Flags",
                     format!("Remove flag `{flag}` from enum `{name}`"),
-                    false,
+                    true,
                     SchemaUpdateOp::SetEnumFlag {
                         enum_name: name.clone(),
                         flag: flag.clone(),
@@ -735,7 +727,7 @@ fn diff_enums(
                 if old_value == Some(value) {
                     continue;
                 }
-                let additive = old_value.is_none();
+                let additive = true;
                 push(
                     items,
                     table,
@@ -767,7 +759,7 @@ fn diff_enums(
                         table,
                         "Attributes",
                         format!("Remove attribute `{label}.{attr}` on enum `{name}`"),
-                        false,
+                        true,
                         SchemaUpdateOp::SetEnumAttr {
                             enum_name: name.clone(),
                             label: label.clone(),
@@ -815,14 +807,13 @@ fn diff_groups(
             continue;
         };
         if current_hints != target_hints {
-            let additive = current_hints.help.is_none() && target_hints.help.is_some()
-                || current_hints.help == target_hints.help;
+            let additive = true;
             push(
                 items,
                 table,
                 "Groups",
                 format!("Update group `{name}` hints"),
-                additive && current_hints.help.is_none(),
+                additive,
                 SchemaUpdateOp::SetGroup {
                     name: name.clone(),
                     hints: Some(target_hints.clone()),
@@ -837,7 +828,7 @@ fn diff_groups(
                 table,
                 "Groups",
                 format!("Remove group `{name}`"),
-                false,
+                true,
                 SchemaUpdateOp::SetGroup {
                     name: name.clone(),
                     hints: None,

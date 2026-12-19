@@ -1618,3 +1618,75 @@ fn ux_dialogs_git_state_screens() {
         save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-conflict.png"));
     }
 }
+
+#[test]
+fn w3_branch_dialogs_have_guidance_before_typing_and_disable_empty_switch() {
+    let temp = TempDir::new("w3-branch-dialogs");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    let _ = &mut project;
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+
+    // Only "main" exists: Switch Branch has nothing selectable and no
+    // highlighted empty combo.
+    h.send(Msg::Menu(MenuMsg::GitSwitchBranch));
+    let _ = h.render();
+    let (combo, validation, ok) = {
+        let dialog = h.app().git.dialog.as_ref().expect("switch dialog");
+        (
+            dialog.combo.expect("switch combo"),
+            dialog.validation,
+            dialog.ok,
+        )
+    };
+    assert!(!h.ui()[combo].is_enabled(), "empty combo is disabled");
+    assert_eq!(h.ui()[combo].selection(), None);
+    assert_eq!(
+        h.ui()[validation].caption(),
+        "There is no other local branch to switch to."
+    );
+    assert!(!h.ui()[ok].is_enabled());
+    h.send(Msg::Git(GitMsg::BranchDialogResult {
+        kind: GitBranchDialogKind::Switch,
+        result: ModalResult::Cancel,
+    }));
+    let _ = h.render();
+
+    // New Branch shows guidance until the user types, then validates.
+    h.send(Msg::Menu(MenuMsg::GitNewBranch));
+    let _ = h.render();
+    let (validation, ok) = {
+        let dialog = h.app().git.dialog.as_ref().expect("new branch dialog");
+        (dialog.validation, dialog.ok)
+    };
+    assert_eq!(
+        h.ui()[validation].caption(),
+        "Choose a short name for the new branch.",
+        "guidance before typing, not an error"
+    );
+    assert!(!h.ui()[ok].is_enabled(), "OK starts disabled");
+    h.send(Msg::Git(GitMsg::BranchDialogText("topic".to_owned())));
+    let _ = h.render();
+    assert_eq!(h.ui()[validation].caption(), "Branch name is available.");
+    assert!(h.ui()[ok].is_enabled());
+    h.send(Msg::Git(GitMsg::BranchDialogText("bad name".to_owned())));
+    let _ = h.render();
+    assert!(h.ui()[validation].caption().contains("characters git"));
+    assert!(!h.ui()[ok].is_enabled());
+    h.send(Msg::Git(GitMsg::BranchDialogText("main".to_owned())));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[validation].caption(),
+        "A branch named main already exists."
+    );
+    assert!(!h.ui()[ok].is_enabled());
+    h.send(Msg::Git(GitMsg::BranchDialogResult {
+        kind: GitBranchDialogKind::New,
+        result: ModalResult::Cancel,
+    }));
+    let _ = h.render();
+}

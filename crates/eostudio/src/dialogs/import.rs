@@ -91,6 +91,7 @@ pub struct ImportDialog {
     pub running: bool,
     pub last_error: String,
     pub add_error: Option<String>,
+    pub touched: bool,
 }
 
 impl ImportDialog {
@@ -430,6 +431,7 @@ pub fn show_import_dialog(
         running: false,
         last_error: String::new(),
         add_error: None,
+        touched: false,
     };
     update_dialog(ui, &mut dialog);
     dialog
@@ -513,7 +515,7 @@ fn scan_folder(
         if metadata.is_dir() {
             scan_folder(root, &path, origin, out, errors);
         } else if metadata.is_file() {
-            let relative = match path.strip_prefix(root) {
+            let inner = match path.strip_prefix(root) {
                 Ok(relative) => relative
                     .components()
                     .map(|part| part.as_os_str().to_string_lossy().into_owned())
@@ -523,6 +525,15 @@ fn scan_folder(
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default(),
+            };
+            let folder = root
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .filter(|name| !name.is_empty());
+            let relative = match folder {
+                Some(folder) if !inner.is_empty() => format!("{folder}/{inner}"),
+                Some(folder) => folder,
+                None => inner,
             };
             read_source_file(&path, relative, origin, out, errors);
         }
@@ -638,23 +649,30 @@ fn refresh_list(ui: &mut Ui<Msg>, dialog: &ImportDialog) {
             let source = row
                 .info
                 .source_label(chosen)
+                .or_else(|| row.info.source_relative.clone())
                 .or_else(|| row.info.source_path.clone())
                 .unwrap_or_default();
             let format = row.info.format_label(chosen);
+            let copies = row.info.candidates.len();
+            let identical = row.info.identical && copies > 1;
             let status = if row.info.skipped_reason.is_some() {
-                "Skipped"
+                "Skipped".to_owned()
+            } else if identical {
+                if row.exists_in_project {
+                    format!("In project ({copies} identical copies)")
+                } else {
+                    format!("Ready ({copies} identical copies)")
+                }
             } else if row.info.is_conflict() {
                 if row.exists_in_project {
-                    "Conflict, in project"
-                } else if row.info.identical {
-                    "Conflict, identical"
+                    "Conflict, in project".to_owned()
                 } else {
-                    "Conflict"
+                    "Conflict".to_owned()
                 }
             } else if row.exists_in_project {
-                "In project"
+                "In project".to_owned()
             } else {
-                "Ready"
+                "Ready".to_owned()
             };
             let mut hint = row.info.tooltip(chosen);
             if row.exists_in_project {
@@ -857,21 +875,18 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
             .unwrap_or_else(|| "This file is skipped.".to_owned()),
         Some(row) => {
             let chosen = row.chosen.min(row.info.candidates.len().saturating_sub(1));
-            let mut text = if row.info.is_conflict() {
-                if row.info.identical {
-                    format!(
-                        "{}: the {} sources are byte-identical, so the choice makes no \
-                         difference.",
-                        row.info.label,
-                        row.info.candidates.len()
-                    )
-                } else {
-                    format!(
-                        "{}: {} sources provide this data. Choose the source to use.",
-                        row.info.label,
-                        row.info.candidates.len()
-                    )
-                }
+            let copies = row.info.candidates.len();
+            let mut text = if row.info.identical && copies > 1 {
+                format!(
+                    "{}: the {copies} sources are byte-identical, so the choice makes no \
+                     difference.",
+                    row.info.label
+                )
+            } else if row.info.is_conflict() {
+                format!(
+                    "{}: {} sources provide this data. Choose the source to use.",
+                    row.info.label, copies
+                )
             } else if row.exists_in_project {
                 format!(
                     "{} already exists in the project. Keep the project version or replace it.",
@@ -880,7 +895,7 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
             } else {
                 format!("Ready to import {}.", row.info.label)
             };
-            if row.exists_in_project && row.info.is_conflict() {
+            if row.exists_in_project && (row.info.is_conflict() || row.info.identical) {
                 text.push_str(" The project already has this data too.");
             }
             let _ = chosen;
@@ -932,6 +947,8 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
         format!("Import failed: {}", dialog.last_error)
     } else if let Some(error) = &dialog.add_error {
         error.clone()
+    } else if !dialog.touched && dialog.rows.is_empty() {
+        "Add files or folders to import.".to_owned()
     } else if let Err(error) = &validation {
         error.clone()
     } else {
@@ -1053,6 +1070,7 @@ impl App {
             dialog.add_error = None;
         }
         dialog.last_error.clear();
+        dialog.touched = true;
         rebuild_rows(&mut dialog, project.as_deref());
         update_dialog(ui, &mut dialog);
         self.import_dialog = Some(dialog);
@@ -1202,6 +1220,7 @@ impl App {
             WorkMsg::ImportProjectFolder(text) => {
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.target = text;
+                    dialog.touched = true;
                     dialog.clear_errors();
                     update_dialog(ui, dialog);
                 }
@@ -1209,6 +1228,7 @@ impl App {
             WorkMsg::ImportProjectName(text) => {
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.name = text;
+                    dialog.touched = true;
                     dialog.clear_errors();
                     update_dialog(ui, dialog);
                 }
@@ -1219,6 +1239,7 @@ impl App {
                         dialog.preset_choice = Some(choice);
                         dialog.preset_manual = true;
                     }
+                    dialog.touched = true;
                     dialog.clear_errors();
                     update_dialog(ui, dialog);
                 }
@@ -1226,6 +1247,7 @@ impl App {
             WorkMsg::ImportSelect(row) => {
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.selected_row = row.filter(|row| *row < dialog.rows.len());
+                    dialog.touched = true;
                     dialog.clear_errors();
                     update_dialog(ui, dialog);
                 }
@@ -1238,6 +1260,7 @@ impl App {
                         entry.include = checked;
                         dialog.clear_errors();
                     }
+                    dialog.touched = true;
                     dialog.selected_row = Some(row.min(dialog.rows.len().saturating_sub(1)));
                     update_dialog(ui, dialog);
                 }
@@ -1251,6 +1274,7 @@ impl App {
                         entry.chosen = index.min(entry.info.candidates.len() - 1);
                         dialog.clear_errors();
                     }
+                    dialog.touched = true;
                     update_dialog(ui, dialog);
                 }
             }
@@ -1266,6 +1290,7 @@ impl App {
                         }
                         dialog.clear_errors();
                     }
+                    dialog.touched = true;
                     update_dialog(ui, dialog);
                 }
             }

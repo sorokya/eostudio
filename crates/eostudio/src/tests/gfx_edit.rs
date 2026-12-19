@@ -1037,8 +1037,8 @@ fn m6_b2_add_dialog_id_and_availability_agree_and_pluralise_slots() {
         let warning = ui[id_warning].caption().to_owned();
         assert_eq!(
             warning,
-            format!("Entry #{next} is available (3 slots)."),
-            "availability text matches the id box and uses plural slots"
+            format!("Using entry #{next}."),
+            "no validation message before the user edits the id"
         );
     }
     h.send(Msg::Gfx(GfxMsg::AddIdChanged(chosen.to_string())));
@@ -1083,7 +1083,7 @@ fn m6_b2_add_dialog_id_and_availability_agree_and_pluralise_slots() {
     };
     assert_eq!(
         h.ui()[id_warning].caption(),
-        format!("Entry #{next_icon} is available (1 slot).")
+        format!("Using entry #{next_icon}.")
     );
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
     let _ = h.render();
@@ -1238,7 +1238,7 @@ fn m6_b2_drag_drop_adds_consecutive_single_resources_and_multi_frame_entry() {
         assert_eq!(ui[id_edit].text(), start.to_string());
         assert_eq!(
             ui[id_warning].caption(),
-            format!("Entries #{start}-#{} are available (2 entries).", start + 1)
+            format!("Using entries #{start}-#{} (one per file).", start + 1)
         );
         assert!(ui[ok].is_enabled());
     }
@@ -1379,7 +1379,7 @@ fn m6_b2_drag_drop_adds_consecutive_single_resources_and_multi_frame_entry() {
     };
     assert_eq!(
         h.ui()[id_warning].caption(),
-        format!("Entry #{effect_start} is available (3 slots).")
+        format!("Using entry #{effect_start}.")
     );
     assert_labels_render_no_literal_ampersand(&h, "multi-frame Add dialog");
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));

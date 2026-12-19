@@ -852,7 +852,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
     assert!(
         captions
             .iter()
-            .any(|caption| { caption.contains("buttons:") && caption.contains("Back to index") }),
+            .any(|caption| { caption.contains("Buttons") && caption.contains("Back to index") }),
         "linking page and line are listed: {captions:?}"
     );
     save_app_screenshot(&mut h, "m6-a-help-delete-dialog.png");
@@ -860,7 +860,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
     // Clicking a linking page opens it at the linking line.
     let buttons_link = captions
         .iter()
-        .position(|caption| caption.starts_with("buttons:"))
+        .position(|caption| caption.starts_with("Buttons"))
         .map(|index| dialog_links[index])
         .expect("buttons linking row");
     h.click_widget(buttons_link);
@@ -879,7 +879,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
         node_key: "help:help/index.txt".to_owned(),
     }));
     let _ = h.render();
-    let delete_button = button_with_caption(&mut h, "Delete").expect("Delete button");
+    let delete_button = button_with_caption(&mut h, "Delete Anyway").expect("Delete Anyway button");
     h.click_widget(delete_button);
     let _ = h.render();
     assert!(h.app().delete_dialog.is_none());

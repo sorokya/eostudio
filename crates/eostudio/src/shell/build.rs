@@ -300,6 +300,7 @@ fn run_build_job(
     sender: bevel::Sender<Msg>,
     token: u64,
 ) -> Result<BuildJobOk, BuildJobFail> {
+    let is_export_request = matches!(&request, JobRequest::Export { .. });
     let targets: Vec<(String, Target)> = match &request {
         JobRequest::Targets(names) => {
             let mut out = Vec::new();
@@ -372,10 +373,12 @@ fn run_build_job(
                         base + (70 / total),
                     );
                 }
-                results.push((
-                    crate::display::target_name(target.format).to_owned(),
-                    result,
-                ));
+                let result_label = if is_export_request {
+                    "export".to_owned()
+                } else {
+                    crate::display::target_name(target.format).to_owned()
+                };
+                results.push((result_label, result));
             }
             Err(error) => return Err(build_error_failure(error)),
         }

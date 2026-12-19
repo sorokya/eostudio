@@ -120,6 +120,7 @@ impl App {
             FolderTarget::NewProjectFolder => {
                 if let Some(dialog) = self.new_project_dialog.as_mut() {
                     dialog.folder = path.clone();
+                    dialog.edited = true;
                     ui[dialog.folder_edit].set_text(path.clone());
                     ui[dialog.folder_edit].select(0, 0);
                     if dialog.name.trim().is_empty() {
@@ -139,6 +140,7 @@ impl App {
             FolderTarget::ImportProjectFolder => {
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.target = path.clone();
+                    dialog.touched = true;
                     ui[dialog.target_edit].set_text(path.clone());
                     ui[dialog.target_edit].select(0, 0);
                     if dialog.name.trim().is_empty() {
