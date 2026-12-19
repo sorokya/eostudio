@@ -415,7 +415,7 @@ fn dirty_document_shows_notice_and_reload_and_keep_mine_work() {
     let expected_notice = notice_text(&h, &doc);
     assert_eq!(h.ui()[bar.label].caption(), expected_notice);
     assert!(
-        !h.ui()[bar.label].caption().contains("Reload / Keep mine"),
+        !h.ui()[bar.label].caption().contains("Reload / Keep Mine"),
         "notice text is informative without repeating button labels"
     );
     save_app_screenshot(&mut h, "m10-c-notice.png");

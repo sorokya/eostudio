@@ -886,7 +886,7 @@ fn shell_and_dialog_captions_are_title_case_with_unicode_ellipsis() {
         let mut texts = Vec::new();
         for label in h.widgets::<bevel::Label>() {
             if h.widget_rect(label).is_some() {
-                texts.push(h.ui()[label].caption().to_owned());
+                texts.push(h.ui()[label].caption().replace('&', ""));
             }
         }
         for button in h.widgets::<Button<Msg>>() {
@@ -897,6 +897,16 @@ fn shell_and_dialog_captions_are_title_case_with_unicode_ellipsis() {
         for group in h.widgets::<bevel::GroupBox>() {
             if h.widget_rect(group).is_some() {
                 texts.push(h.ui()[group].caption().to_owned());
+            }
+        }
+        for check in h.widgets::<bevel::CheckBox<Msg>>() {
+            if h.widget_rect(check).is_some() {
+                texts.push(h.ui()[check].caption().replace('&', ""));
+            }
+        }
+        for radio in h.widgets::<bevel::RadioButton<Msg>>() {
+            if h.widget_rect(radio).is_some() {
+                texts.push(h.ui()[radio].caption().replace('&', ""));
             }
         }
         texts
@@ -983,15 +993,29 @@ fn shell_and_dialog_captions_are_title_case_with_unicode_ellipsis() {
             let texts = visible_texts(&mut h);
             assert_no_ascii_ellipsis(dialog, &texts);
             if dialog == "import" {
-                for expected in ["Add Files\u{2026}", "Add Folder\u{2026}"] {
+                for expected in [
+                    "Add Files\u{2026}",
+                    "Add Folder\u{2026}",
+                    "Project Folder:",
+                    "Name:",
+                    "Game Version:",
+                ] {
                     assert!(
                         texts.iter().any(|text| text == expected),
                         "Import shows {expected:?}: {texts:?}"
                     );
                 }
             }
+            if dialog == "new project" {
+                for expected in ["Game Version:", "Track Changes with Git"] {
+                    assert!(
+                        texts.iter().any(|text| text == expected),
+                        "New Project shows {expected:?}: {texts:?}"
+                    );
+                }
+            }
             if dialog == "open project" {
-                for expected in ["Project folder:", "Recent Projects:"] {
+                for expected in ["Project Folder:", "Recent Projects:"] {
                     assert!(
                         texts.iter().any(|text| text == expected),
                         "Open Project shows {expected:?}: {texts:?}"

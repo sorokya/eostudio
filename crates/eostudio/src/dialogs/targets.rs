@@ -112,6 +112,7 @@ pub fn show_targets_dialog(
     let list = form.add_to(
         targets_group,
         ListView::new()
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .accessible_name("Targets")
             .row_select(true)
             .show_header(true)
@@ -179,7 +180,7 @@ pub fn show_targets_dialog(
     );
     form.add_to(
         settings,
-        Label::new("SQL &migrations:").bounds(330, 92, 92, 14),
+        Label::new("SQL &Migrations:").bounds(330, 92, 92, 14),
     );
     let server_schema_combo = form.add_to(
         settings,
@@ -198,7 +199,7 @@ pub fn show_targets_dialog(
     );
     form.add_to(
         settings,
-        Label::new("Migration engines:")
+        Label::new("Migration Engines:")
             .show_accel_char(false)
             .bounds(12, 124, 130, 14),
     );

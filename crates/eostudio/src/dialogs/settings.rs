@@ -129,6 +129,7 @@ pub fn show_settings_dialog(
     let recent_list = form.add_to(
         recent_group,
         ListView::new()
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .accessible_name("Recent Projects")
             .row_select(true)
             .show_header(false)

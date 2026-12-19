@@ -1780,7 +1780,7 @@ fn build_chest_form(
         );
         let add_item = ui.add(
             form,
-            Button::new("+ Add item")
+            Button::new("Add Item")
                 .hint("Add another alternative item to this slot")
                 .bounds(FORM_WIDTH - 8 - 72, y, 72, 19)
                 .on_click(Msg::Map(MapMsg::Edit {
@@ -1998,7 +1998,7 @@ fn build_chest_form(
     if let Some(next_slot) = (slot_min..=slot_max).find(|value| !slots.contains_key(value)) {
         ui.add(
             form,
-            Button::new("+ Add slot")
+            Button::new("Add Slot")
                 .hint("Add another slot to this chest")
                 .bounds(FORM_LABEL_X, y, 88, 21)
                 .on_click(Msg::Map(MapMsg::Edit {
@@ -2018,11 +2018,11 @@ fn build_chest_form(
 fn add_caption(def: &EntityLayerDef) -> String {
     let label = def.label.trim();
     if label.to_ascii_lowercase().starts_with("npc") {
-        "+ Add NPC".to_owned()
+        "Add NPC".to_owned()
     } else if label.to_ascii_lowercase().contains("item") {
-        "+ Add item".to_owned()
+        "Add Item".to_owned()
     } else {
-        "+ Add".to_owned()
+        "Add".to_owned()
     }
 }
 
@@ -2451,7 +2451,7 @@ fn build_stamp_field(
         if let Some(coord) = &stamp_field.coord {
             let pick = ui.add(
                 form,
-                Button::new("Pick on map\u{2026}")
+                Button::new("Pick on Map\u{2026}")
                     .hint("Choose the destination map, X and Y on the map")
                     .bounds(x, y + 24, width, 21)
                     .on_click(Msg::Map(MapMsg::Edit {
@@ -3127,4 +3127,29 @@ pub fn open_stamp_picker(
         PickerValueKind::Reference,
     );
     let _ = map_key;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layer(label: &str) -> EntityLayerDef {
+        EntityLayerDef {
+            key: "x".to_owned(),
+            label: label.to_owned(),
+            role: None,
+            stack: false,
+            row_grouped: false,
+            requires: None,
+            fields: Vec::new(),
+            span: None,
+        }
+    }
+
+    #[test]
+    fn add_captions_are_title_case_without_a_plus_prefix() {
+        assert_eq!(add_caption(&layer("NPC Spawn")), "Add NPC");
+        assert_eq!(add_caption(&layer("Item Spawn")), "Add Item");
+        assert_eq!(add_caption(&layer("Sign")), "Add");
+    }
 }

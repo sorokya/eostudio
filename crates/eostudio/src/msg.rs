@@ -60,7 +60,7 @@ pub enum WatchMsg {
     Unavailable(String),
     /// The user chose "Reload" on a changed-on-disk document.
     Reload(DocKey),
-    /// The user chose "Keep mine" on a changed-on-disk document.
+    /// The user chose "Keep Mine" on a changed-on-disk document.
     KeepMine(DocKey),
 }
 

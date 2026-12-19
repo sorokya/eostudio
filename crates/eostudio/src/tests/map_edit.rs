@@ -1594,7 +1594,7 @@ fn fb_mapdata_warp_and_chest_forms() {
     assert_eq!(h.ui()[check].caption(), "", "door checkbox caption");
     assert!(!h.ui()[check].is_checked(), "new warp is not a door");
     assert_eq!(h.ui()[combo].caption(), "(none)");
-    assert_eq!(h.ui()[pick_button].caption(), "Pick on map\u{2026}");
+    assert_eq!(h.ui()[pick_button].caption(), "Pick on Map\u{2026}");
 
     // Toggling the checkbox encodes a keyless door (1); choosing a key
     // encodes its key number (>= 2).

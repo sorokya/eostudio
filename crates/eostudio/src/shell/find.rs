@@ -337,7 +337,7 @@ impl FindState {
         };
         let Some(project) = project else {
             if !self.custom_widths {
-                let usable = crate::list_style::report_usable_width(ui, list, width, 0, 16);
+                let usable = crate::list_style::report_usable_width(ui, list, width, 0);
                 for (index, width) in find_column_widths(usable).into_iter().enumerate() {
                     ui[list].set_column_width(index, width);
                 }
@@ -388,13 +388,8 @@ impl FindState {
         self.view_rows = view_rows;
         let count = rows.len();
         if !self.custom_widths {
-            let usable = crate::list_style::report_usable_width(
-                ui,
-                list,
-                width,
-                count + self.group_count,
-                16,
-            );
+            let usable =
+                crate::list_style::report_usable_width(ui, list, width, count + self.group_count);
             for (index, width) in find_column_widths(usable).into_iter().enumerate() {
                 ui[list].set_column_width(index, width);
             }
@@ -525,6 +520,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
         ListView::new()
             .accessible_name("Find results")
             .style(ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .images(initial_images)
             .row_select(true)
             .hide_selection(false)
@@ -798,7 +794,7 @@ impl App {
                 if !self.find.custom_widths {
                     let list = self.find.widgets.list;
                     let rows = self.find.results.len() + self.find.group_count;
-                    let usable = crate::list_style::report_usable_width(ui, list, width, rows, 16);
+                    let usable = crate::list_style::report_usable_width(ui, list, width, rows);
                     for (index, width) in find_column_widths(usable).into_iter().enumerate() {
                         ui[list].set_column_width(index, width);
                     }

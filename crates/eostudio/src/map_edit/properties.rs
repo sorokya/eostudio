@@ -1056,6 +1056,7 @@ pub fn show_resize_confirm_dialog(
         ListView::new()
             .accessible_name("Removed content")
             .style(bevel::ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .show_header(true)
             .row_select(false)
             .column(Column::new("Kind").width(kind_width))
