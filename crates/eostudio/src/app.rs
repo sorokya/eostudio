@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevel::{
-    Application, Bevel, CommandBarStyle, DockGroupLayout, DockHost, DockLayout, DockPanel,
-    DockPanelLayout, DockSide, Edit, Font, FormId, Handle, ListView, Memo, MenuItem,
+    Anchors, Application, Bevel, Canvas, CommandBarStyle, DockGroupLayout, DockHost, DockLayout,
+    DockPanel, DockPanelLayout, DockSide, Edit, Font, FormId, Handle, ListView, Memo, MenuItem,
     MessageButtons, MessageIcon, ModalResult, Panel, PickList, ScrollBars, ScrollBox, StatusBar,
     ToolBar, TreeView, Ui, WidgetId,
 };
@@ -129,6 +129,9 @@ pub struct App {
     pub(crate) toolbar: Handle<ToolBar<Msg>>,
     pub(crate) status: Handle<StatusBar>,
     pub(crate) default_layout: Option<DockLayout>,
+    /// Last responsive default bottom height applied, so resizing only moves a
+    /// dock that is still at the default instead of overriding a user drag.
+    last_default_bottom: i32,
     pub(crate) settings: Settings,
     pub(crate) open: Option<OpenProject>,
     pub(crate) documents: Vec<Document>,
@@ -269,6 +272,17 @@ impl Application for App {
         let ref_picker = form.add(ref_field::picker_widget());
         let chrome = dock::build(&mut form);
         let default_layout = chrome.default_layout;
+        let last_default_bottom = default_layout
+            .as_ref()
+            .map(|layout| layout.sizes.bottom)
+            .unwrap_or(crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT);
+        form.add(
+            Canvas::new()
+                .visible(false)
+                .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
+                .bounds(0, 0, 1_000_000, 1_000_000)
+                .on_resize(|_size| Msg::View(ViewMsg::AppResize)),
+        );
         let tree = ProjectTreeState::new(chrome.project_filter, chrome.tree_tooltip_context);
         let problems_list = chrome.problems_list;
         let problem_state = problems::ProblemsState::new(chrome.problems_widgets);
@@ -300,6 +314,7 @@ impl Application for App {
             toolbar,
             status,
             default_layout,
+            last_default_bottom,
             settings,
             open: None,
             documents: Vec::new(),
@@ -604,7 +619,7 @@ impl App {
         match message {
             DockMsg::CloseRequested(id) => self.request_close_panel(ui, &id),
             DockMsg::Activate(id) => {
-                if id == dock::PROBLEMS_ID {
+                if matches!(id.as_str(), dock::PROBLEMS_ID | dock::OUTPUT_ID) {
                     self.restore_problems_height(ui);
                 }
                 if let Some(key) = self
@@ -990,6 +1005,7 @@ impl App {
                 self.persist_layout(ui);
             }
             ViewMsg::ResetLayout => self.reset_layout(ui),
+            ViewMsg::AppResize => self.handle_app_resize(ui),
             ViewMsg::WelcomeResize { width, height } => {
                 if let Some(layout) = &self.welcome_layout {
                     // Prefer the panel's laid-out size: the hidden resize probe
@@ -5795,6 +5811,7 @@ impl App {
             self.refresh_view_checks(ui);
             return;
         };
+        self.last_default_bottom = layout.sizes.bottom;
         self.apply_layout_keep_documents(ui, layout);
         if self.git.repo_root.is_none() {
             ui.close_panel(self.git_panel);
@@ -5816,8 +5833,34 @@ impl App {
         let height = self
             .settings
             .problems_dock_height
-            .unwrap_or(crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT);
+            .unwrap_or_else(|| dock::default_bottom_height(ui, self.dock));
         dock::set_bottom_height(ui, self.dock, height);
+    }
+
+    /// Keeps the default bottom dock proportional to the window height (a
+    /// smaller share at 1024x768, roomier at 1920x1080) unless the user saved
+    /// or dragged a custom height.
+    fn handle_app_resize(&mut self, ui: &mut Ui<Msg>) {
+        let next = dock::default_bottom_height(ui, self.dock);
+        let old = self.last_default_bottom;
+        if next == old {
+            return;
+        }
+        self.last_default_bottom = next;
+        if let Some(layout) = self.default_layout.as_mut()
+            && layout.sizes.bottom == old
+        {
+            layout.sizes.bottom = next;
+        }
+        if let Some(mut layout) = ui.dock_layout(self.dock)
+            && layout.sizes.bottom == old
+        {
+            layout.sizes.bottom = next;
+            ui.apply_dock_layout(self.dock, &layout);
+            if self.settings.problems_dock_height == Some(old) {
+                self.settings.problems_dock_height = Some(next);
+            }
+        }
     }
 
     pub(crate) fn persist_layout(&mut self, ui: &mut Ui<Msg>) {
@@ -5845,7 +5888,7 @@ impl App {
             layout.sizes.bottom = self
                 .settings
                 .problems_dock_height
-                .unwrap_or(crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT);
+                .unwrap_or_else(|| dock::default_bottom_height(ui, self.dock));
         }
         Some(layout)
     }

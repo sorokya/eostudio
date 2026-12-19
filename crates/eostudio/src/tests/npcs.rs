@@ -2018,3 +2018,130 @@ order = 999
         "Ancient Wraith preview shows its first visible frame"
     );
 }
+
+#[test]
+fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
+    for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("w1-npc-drops-{size}"), width, height)
+        else {
+            eprintln!("skipping w1_npc_drops_layout: test data is missing");
+            return;
+        };
+        let npc_key = u1_find_npc_with_drops_and_talk(&project)
+            .or_else(|| npc_with_drops(&project))
+            .expect("an NPC with drops");
+        let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+        w2_settle_thumbs(&mut h);
+        select_doc_tab(&mut h, &doc, "Drops");
+        w2_scroll_top(&mut h, &doc);
+        let _ = h.render();
+        assert_editor_layout_fits(&mut h, &doc, &format!("NPC drops {size}"));
+
+        // One clear drop explanation, never the old contradicting pair.
+        let doc_panel = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .map(|document| document.panel)
+            .expect("NPC document panel");
+        let panel_rect = h.widget_rect(doc_panel).expect("NPC panel visible");
+        let mut labels = Vec::new();
+        for label in h.widgets::<Label>() {
+            let inside = h
+                .widget_rect(label)
+                .is_some_and(|rect| rect.x >= panel_rect.x && rect.right() <= panel_rect.right());
+            if h.ui()[label].is_visible() && inside {
+                labels.push(h.ui()[label].caption().to_owned());
+            }
+        }
+        assert!(
+            !labels.iter().any(|text| text.contains("Drop rows rolled")),
+            "{size}: old drop explanation is gone: {labels:?}"
+        );
+        assert_eq!(
+            labels
+                .iter()
+                .filter(|text| text.contains("Each time this NPC spawns"))
+                .count(),
+            1,
+            "{size}: the drops tab has one clear explanation line"
+        );
+
+        let simulate = h
+            .widgets::<Button<Msg>>()
+            .into_iter()
+            .find(|button| {
+                h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate drops"
+            })
+            .expect("Simulate drops button");
+        let simulate_rect = h.widget_rect(simulate).expect("Simulate button rect");
+        let scroll = w2_editor(&h, &doc).scroll;
+        let scroll_rect = h.widget_rect(scroll).expect("drops scroll visible");
+        assert!(
+            simulate_rect.y >= scroll_rect.y && simulate_rect.bottom() <= scroll_rect.bottom(),
+            "{size}: Simulate drops is visible above the help strip: {simulate_rect:?} in {scroll_rect:?}"
+        );
+        h.click_widget(simulate);
+        let _ = h.render();
+        let _ = h.render();
+        assert_editor_layout_fits(&mut h, &doc, &format!("NPC drops simulated {size}"));
+
+        let editor = w2_editor(&h, &doc);
+        let grid = editor
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .expect("drops grid")
+            .grid;
+        let grid_rect = h.widget_rect(grid).expect("drops grid visible");
+        let summary = editor
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .and_then(|grid| grid.summary)
+            .expect("drops summary");
+        let summary_rect = h.widget_rect(summary).expect("drops summary visible");
+        assert!(
+            summary_rect.y >= grid_rect.bottom() && summary_rect.bottom() <= scroll_rect.bottom(),
+            "{size}: simulated results and summary stay visible: grid={grid_rect:?} summary={summary_rect:?} scroll={scroll_rect:?}"
+        );
+        assert!(
+            h.ui()[summary].caption().contains("Nothing:")
+                && h.ui()[summary].caption().contains("100,000 kills"),
+            "{size}: simulation shows the Nothing rate and kill count: {}",
+            h.ui()[summary].caption()
+        );
+        let widths: Vec<i32> = h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        assert!(widths.len() > 1, "{size}: drops grid has several columns");
+        let name_width = widths[0];
+        for (index, width) in widths.iter().enumerate().skip(1) {
+            assert!(
+                name_width >= *width,
+                "{size}: Item name column {name_width} is at least as wide as column {index} ({width}): {widths:?}"
+            );
+        }
+        // The stretched columns fill the grid width, with no empty filler column.
+        let metrics = h.ui().theme_metrics();
+        let border = metrics.field_border.max(0) * 2;
+        let inner_h = (grid_rect.height - border).max(0);
+        let rows = h.ui()[grid].rows() as i32;
+        let vbar = rows * 24 > (inner_h - 24).max(0);
+        let usable = grid_rect.width
+            - border
+            - if vbar {
+                metrics.scrollbar_size.max(0)
+            } else {
+                0
+            };
+        let total: i32 = widths.iter().sum();
+        assert!(
+            total >= usable - 2 && total <= usable + 1,
+            "{size}: stretched drops columns fill the grid with no filler: total={total} usable={usable} widths={widths:?}"
+        );
+        save_app_screenshot(&mut h, &format!("w1-layout-{size}-npc-drops.png"));
+    }
+}

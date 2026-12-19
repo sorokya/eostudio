@@ -1265,13 +1265,13 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     let _ = h.render();
     let _ = h.render();
 
-    // Problems dock defaults to about 120 px and the editor gets the freed height.
+    // Problems dock gets a responsive default share and the editor gets the rest.
     let dock = h.app().dock;
+    let expected_1600 = crate::shell::dock::default_bottom_height(h.ui(), dock);
     let layout = h.ui().dock_layout(dock).expect("dock layout");
     assert_eq!(
-        layout.sizes.bottom,
-        crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT,
-        "default Problems dock height is ~120 px"
+        layout.sizes.bottom, expected_1600,
+        "default Problems dock height follows the window height"
     );
     save_app_screenshot(&mut h, "m47-w1-problems-1600.png");
 
@@ -1628,12 +1628,15 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     );
     save_app_screenshot(&mut h, "m47-w1-problems-900.png");
 
-    // The restored height from the other config shouldn't leak; fresh config uses 120.
+    // The restored height from the other config shouldn't leak; a fresh config
+    // shrinks the default dock with the smaller window.
     let dock = h.app().dock;
+    let expected_900 = crate::shell::dock::default_bottom_height(h.ui(), dock);
     let layout = h.ui().dock_layout(dock).expect("900 dock layout");
-    assert_eq!(
-        layout.sizes.bottom,
-        crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT
+    assert_eq!(layout.sizes.bottom, expected_900);
+    assert!(
+        expected_900 < expected_1600,
+        "smaller window gets a smaller default bottom dock: {expected_900} vs {expected_1600}"
     );
     drop(h);
     drop(hooks);

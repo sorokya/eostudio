@@ -779,7 +779,7 @@ impl App {
             let height = self
                 .settings
                 .problems_dock_height
-                .unwrap_or(crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT);
+                .unwrap_or_else(|| dock::default_bottom_height(ui, self.dock));
             dock::set_bottom_height(ui, self.dock, height);
             if self.problem_state.collapsed_output_open {
                 ui.show_panel(self.output_panel);

@@ -12,7 +12,7 @@ attach_to = "npcs"
 owner_field = "npc_id"
 
 [groups.Drops]
-help = "Drop rows rolled once when a fightable NPC spawns; a winning row puts its item on the ground when the NPC dies."
+help = "Each time this NPC spawns, one roll picks at most one drop; Chance shows each row's odds."
 applies = { field = "type", flag = "combat" }
 
 [[fields]]
@@ -35,7 +35,6 @@ min_items = 0
 max_items = 64008
 default = []
 applies = { field = "type", flag = "combat" }
-help = "Drop rows rolled once when the NPC spawns. Rates are out of 64000 and summed top to bottom in one roll; keep the total at or under 64000, because the row that crosses 64000 gets only the remainder and rows after it never drop."
 order = 2
 label = "Drops"
 group = "Drops"

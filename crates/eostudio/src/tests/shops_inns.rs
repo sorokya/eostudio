@@ -407,3 +407,98 @@ fn fb4_shop_editor_is_one_panel_with_trades_and_crafts_sized_at_both_resolutions
     );
     save_app_screenshot(&mut wide, "fb4-shell-shop-1920.png");
 }
+
+#[test]
+fn w1_inn_coordinate_pairs_layout_fits_both_sizes_and_screenshots() {
+    for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("w1-inn-{size}"), width, height)
+        else {
+            eprintln!("skipping w1_inn_layout: test data is missing");
+            return;
+        };
+        let inn_key = u1_find_inn_with_map(&project).expect("an inn with a map");
+        let doc = m47_v1_open_record(&mut h, "inns", &inn_key);
+        w2_settle_thumbs(&mut h);
+        w2_scroll_top(&mut h, &doc);
+        let _ = h.render();
+        assert_editor_layout_fits(&mut h, &doc, &format!("inn {size}"));
+
+        let editor = w2_editor(&h, &doc);
+        for (x_name, y_name) in [
+            ("spawn_x", "spawn_y"),
+            ("sleep_x", "sleep_y"),
+            ("alternate_spawn_x", "alternate_spawn_y"),
+        ] {
+            let x_widget = match editor.fields.get(&FieldPath::new(x_name)) {
+                Some(FieldBinding::IntSpin { widget }) => *widget,
+                other => panic!("{size}: {x_name} spin binding: {other:?}"),
+            };
+            let y_widget = match editor.fields.get(&FieldPath::new(y_name)) {
+                Some(FieldBinding::IntSpin { widget }) => *widget,
+                other => panic!("{size}: {y_name} spin binding: {other:?}"),
+            };
+            let x_rect = h.widget_rect(x_widget).expect("X spin visible");
+            let y_rect = h.widget_rect(y_widget).expect("Y spin visible");
+            assert_eq!(
+                x_rect.y, y_rect.y,
+                "{size}: coordinate pair {x_name}/{y_name} stays on one row: {x_rect:?} / {y_rect:?}"
+            );
+            assert!(
+                y_rect.x > x_rect.x,
+                "{size}: coordinate pair keeps X left of Y: {x_rect:?} / {y_rect:?}"
+            );
+        }
+        for path in ["spawn_map", "sleep_map", "alternate_spawn_map"] {
+            let field = ref_field_binding(h.app(), &doc, &FieldPath::new(path));
+            assert_ref_picker_framed(&h, &field, &format!("{size} inn {path}"));
+            if path == "alternate_spawn_map" {
+                assert_eq!(
+                    h.ui()[field.none].caption(),
+                    "(none)",
+                    "{size}: unset map reference uses plain (none) text"
+                );
+            }
+        }
+        save_app_screenshot(&mut h, &format!("w1-layout-{size}-inn.png"));
+    }
+}
+
+#[test]
+fn w1_shop_editor_layout_fits_both_sizes_and_screenshots() {
+    for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("w1-shop-{size}"), width, height)
+        else {
+            eprintln!("skipping w1_shop_layout: test data is missing");
+            return;
+        };
+        let (shop_key, _) =
+            u1_find_shop_with_trades_and_crafts(&project).expect("a shop with trades and crafts");
+        let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
+        w2_settle_thumbs(&mut h);
+        w2_scroll_top(&mut h, &doc);
+        let _ = h.render();
+        assert_editor_layout_fits(&mut h, &doc, &format!("shop {size}"));
+        let editor = w2_editor(&h, &doc);
+        let class_ref = ref_field_binding(h.app(), &doc, &FieldPath::new("class_requirement"));
+        assert_ref_picker_framed(&h, &class_ref, &format!("{size} shop class requirement"));
+        let scroll_rect = h.widget_rect(editor.scroll).expect("shop scroll visible");
+        for path in ["trades", "crafts", "crafts[0].ingredients"] {
+            let grid = editor
+                .grids
+                .get(&FieldPath::new(path))
+                .unwrap_or_else(|| panic!("{size}: {path} grid"))
+                .grid;
+            let grid_rect = h.widget_rect(grid).expect("shop grid visible");
+            assert!(
+                grid_rect.x >= scroll_rect.x
+                    && grid_rect.right() <= scroll_rect.right()
+                    && grid_rect.y >= scroll_rect.y
+                    && grid_rect.bottom() <= scroll_rect.bottom(),
+                "{size}: {path} grid is inside the visible shop page: {grid_rect:?} in {scroll_rect:?}"
+            );
+        }
+        save_app_screenshot(&mut h, &format!("w1-layout-{size}-shop.png"));
+    }
+}

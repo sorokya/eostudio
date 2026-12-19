@@ -2240,6 +2240,113 @@ pub(super) fn m48_c_leaf_screen_point(
     ))
 }
 
+/// Opens a fresh imported test project at `width`x`height` and settles the
+/// responsive dock/editor layout, for the W1 layout tests.
+pub(super) fn open_review_project(
+    label: &str,
+    width: i32,
+    height: i32,
+) -> Option<(Harness<App>, TempDir, TestHooks, Project)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, width, height);
+    let _ = h.render();
+    let _ = h.render();
+    Some((h, temp, hooks, project))
+}
+
+/// Asserts a record editor has no clipped controls, readable fields, a
+/// bottom-anchored help strip, a tab body filling the space above it, and
+/// fills the document area.
+pub(super) fn assert_editor_layout_fits(h: &mut Harness<App>, doc: &DocKey, label: &str) {
+    let _ = h.render();
+    let _ = h.render();
+    let editor = w2_editor(h, doc);
+    let violations = editor.layout_violations(h.ui(), 4);
+    assert!(
+        violations.is_empty(),
+        "{label}: layout violations: {violations:#?}"
+    );
+    let readability = editor.readability_violations(h.ui(), 120);
+    assert!(
+        readability.is_empty(),
+        "{label}: readability violations: {readability:#?}"
+    );
+    let root = h.widget_rect(editor.root).expect("editor root visible");
+    let help = h.widget_rect(editor.help_pane).expect("help strip visible");
+    let scroll = h
+        .widget_rect(editor.scroll)
+        .expect("active tab scroll visible");
+    assert!(
+        help.bottom() >= root.bottom() - 4 && help.bottom() <= root.bottom() + 1,
+        "{label}: help strip is anchored to the bottom of the editor: help={help:?} root={root:?}"
+    );
+    assert!(
+        help.x >= root.x && help.right() <= root.right(),
+        "{label}: help strip stays inside the editor width: help={help:?} root={root:?}"
+    );
+    assert!(
+        scroll.y >= root.y && scroll.bottom() <= help.y + 1,
+        "{label}: tab body sits above the help strip: scroll={scroll:?} help={help:?}"
+    );
+    assert!(
+        scroll.height >= 120,
+        "{label}: tab body has usable height at this window size: {scroll:?}"
+    );
+    if let Some(pages) = editor.pages {
+        let pages_rect = h.widget_rect(pages).expect("page control visible");
+        assert!(
+            (pages_rect.bottom() - help.y).abs() <= 4,
+            "{label}: page body fills the space to the help strip: pages={pages_rect:?} help={help:?}"
+        );
+    }
+    if let Some(panel) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .map(|document| document.panel)
+        && let Some(panel_rect) = h.widget_rect(panel)
+    {
+        assert!(
+            root.height >= panel_rect.height - 40,
+            "{label}: editor fills its document panel: root={root:?} panel={panel_rect:?}"
+        );
+    }
+}
+
+/// Asserts a reference field is one sunken framed field with the drop arrow
+/// attached flush to the value area.
+pub(super) fn assert_ref_picker_framed(h: &Harness<App>, field: &RefField, label: &str) {
+    let frame = h.widget_rect(field.frame).expect("ref field frame visible");
+    let focus = h.widget_rect(field.focus).expect("ref field input visible");
+    let drop = h.widget_rect(field.drop).expect("ref field arrow visible");
+    assert!(
+        drop.x >= focus.right() && drop.x - focus.right() <= 1,
+        "{label}: picker arrow is attached to its field: focus={focus:?} drop={drop:?}"
+    );
+    assert!(
+        frame.x <= focus.x
+            && frame.right() >= drop.right()
+            && frame.y <= drop.y
+            && frame.bottom() >= drop.bottom(),
+        "{label}: one frame encloses the value and arrow: frame={frame:?} focus={focus:?} drop={drop:?}"
+    );
+}
+
 /// Audits a record editor's layout and readability; shared by the screenshot/edit suites.
 pub(super) fn assert_editor_audits(h: &mut Harness<App>, doc: &DocKey, label: &str) {
     let editor = w2_editor(h, doc);
