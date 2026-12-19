@@ -193,6 +193,7 @@ fn create_fixture(label: &str, kind: FixtureKind) -> Option<Fixture> {
         fs::create_dir_all(&config).expect("create test config directory");
         import_test_project_with_client(&server, &client_dir, &project_dir);
         let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+        keep_new_projects_in(&temp);
         Some(Fixture {
             _temp: temp,
             _hooks: hooks,
@@ -208,12 +209,25 @@ fn create_fixture(label: &str, kind: FixtureKind) -> Option<Fixture> {
         let root = project_dir.to_string_lossy().into_owned();
         project.save(&NativeFs, &root).expect("save empty project");
         let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+        keep_new_projects_in(&temp);
         Some(Fixture {
             _temp: temp,
             _hooks: hooks,
             project_dir,
         })
     }
+}
+
+/// Random New Project / Import actions must create projects inside the fixture's
+/// temp dir, never in the process's current directory (the crate folder).
+fn keep_new_projects_in(temp: &TempDir) {
+    let projects = temp.path.join("projects");
+    fs::create_dir_all(&projects).expect("create test projects directory");
+    let settings = crate::settings::Settings {
+        default_projects_folder: projects.to_string_lossy().into_owned(),
+        ..crate::settings::Settings::default()
+    };
+    settings.save().expect("save test settings");
 }
 
 fn wait_for_project_open(h: &mut Harness<App>, path: &Path, timeout: Duration) {
@@ -1973,6 +1987,14 @@ fn exercise_random(label: &str, kind: FixtureKind, seed: u64, steps: usize) -> b
             );
         }
     }
+    let stray = std::env::current_dir()
+        .map(|cwd| cwd.join("New Project"))
+        .ok()
+        .filter(|path| path.exists());
+    assert!(
+        stray.is_none(),
+        "random UI actions created a project outside the fixture: {stray:?}"
+    );
     true
 }
 
