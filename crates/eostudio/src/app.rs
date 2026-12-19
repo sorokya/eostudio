@@ -2979,6 +2979,7 @@ impl App {
                     group: minimap_group,
                     floating: None,
                     auto_hidden: false,
+                    pinned: false,
                 });
             }
             // Map documents give the canvas more room than record editors:
