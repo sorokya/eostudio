@@ -358,6 +358,13 @@ pub(crate) fn form_key(
                 _ => {}
             }
         }
+        if event.modifiers.alt && !event.modifiers.ctrl && !event.modifiers.logo {
+            match event.key {
+                bevel::Key::Left => return Some(Msg::View(ViewMsg::MapBack)),
+                bevel::Key::Right => return Some(Msg::View(ViewMsg::MapForward)),
+                _ => {}
+            }
+        }
         if !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
             match event.key {
                 bevel::Key::Delete if tree_focused => {

@@ -221,6 +221,7 @@ fn write_project_source(app: &mut App, key: &Key, dialect: Dialect, text: &str) 
             };
             let _ = command.apply(project, refs);
         }
+        project.recompute_dirty();
         project.revision()
     })?;
     Some(revision)

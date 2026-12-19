@@ -2594,3 +2594,88 @@ fn w9_strings_problems_report_existing_unencodable_text_and_bad_words() {
         "Credits \u{00b7} Line 1"
     );
 }
+
+#[test]
+fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("w6-strings-clipboard") else {
+        eprintln!("skipping w6_strings_grid_edit_menu_clipboard: test data missing");
+        return;
+    };
+    let doc = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.grid)
+        .expect("dat001 grid");
+    let total = h.ui()[grid].rows();
+    assert!(total > 3);
+    let (clip_row, line_one) = (1..total)
+        .find_map(|row| {
+            let text = h.ui()[grid].cell(row, 1);
+            (!text.is_empty()).then_some((row, text))
+        })
+        .expect("a non-empty credit line");
+    let next_row = clip_row + 1;
+    let next_text = h.ui()[grid].cell(next_row, 1);
+
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((clip_row, 1)));
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    assert_eq!(
+        h.clipboard(),
+        line_one,
+        "Copy copies the selected string line"
+    );
+
+    h.send(Msg::Menu(MenuMsg::Delete));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[grid].rows(),
+        total - 1,
+        "Delete removes one string line"
+    );
+    assert_eq!(h.ui()[grid].cell(clip_row, 1), next_text);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(h.ui()[grid].rows(), total);
+    assert_eq!(h.ui()[grid].cell(clip_row, 1), line_one);
+
+    h.ui()[grid].select(Some((clip_row - 1, 1)));
+    assert!(h.has_focus(grid), "strings grid keeps focus after undo");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[grid].rows(),
+        total + 1,
+        "Paste inserts a string line"
+    );
+    assert_eq!(h.ui()[grid].cell(clip_row, 1), line_one);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(h.ui()[grid].rows(), total);
+
+    h.ui()[grid].select(Some((clip_row, 1)));
+    h.send(Msg::Menu(MenuMsg::Cut));
+    let _ = h.render();
+    assert_eq!(
+        h.clipboard(),
+        line_one,
+        "Cut copies the selected string line"
+    );
+    assert_eq!(
+        h.ui()[grid].rows(),
+        total - 1,
+        "Cut removes the selected string line"
+    );
+    assert_eq!(h.ui()[grid].cell(clip_row, 1), next_text);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(h.ui()[grid].rows(), total);
+    assert_eq!(h.ui()[grid].cell(clip_row, 1), line_one);
+}

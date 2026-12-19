@@ -311,6 +311,9 @@ pub struct Project {
     /// saves, keyed by project-relative path. A `None` value records a deleted
     /// file. Watcher events matching this snapshot are the studio's own writes.
     saved_content: BTreeMap<String, Option<String>>,
+    /// Canonical content hashes of the project files at load/save, used to clear
+    /// dirty markers when undo returns an item to its saved content.
+    clean_content: BTreeMap<String, String>,
     /// Incremented after every successful studio save.
     save_generation: u64,
     dirty: Dirty,
@@ -389,6 +392,7 @@ impl Project {
             schema_backups: IndexMap::new(),
             revision: 0,
             saved_content: BTreeMap::new(),
+            clean_content: BTreeMap::new(),
             save_generation: 0,
             dirty,
         })
@@ -1354,7 +1358,7 @@ impl Project {
             }
             None => (Catalog::default_catalog(), None),
         };
-        Ok(Self {
+        let mut project = Self {
             manifest,
             schemas,
             tables,
@@ -1375,9 +1379,16 @@ impl Project {
             schema_backups: IndexMap::new(),
             revision: 0,
             saved_content: BTreeMap::new(),
+            clean_content: BTreeMap::new(),
             save_generation: 0,
             dirty,
-        })
+        };
+        project.clean_content = project.canonical_snapshot();
+        // A repaired conflicted lock differs from the file still on disk until saved.
+        if project.dirty.lock {
+            project.clean_content.remove(LOCK_FILE);
+        }
+        Ok(project)
     }
 
     /// Saves only dirty items to `root` through `fs`, comparing bytes before
@@ -1581,10 +1592,221 @@ impl Project {
             }
         }
 
+        for (path, hash) in &saved {
+            match hash {
+                Some(hash) => {
+                    self.clean_content.insert(path.clone(), hash.clone());
+                }
+                None => {
+                    self.clean_content.remove(path);
+                }
+            }
+        }
         self.dirty = Dirty::default();
         self.saved_content.extend(saved);
         self.save_generation = self.save_generation.wrapping_add(1);
         Ok(())
+    }
+
+    /// Canonical content hashes of every serialisable project file, keyed by
+    /// project-relative path. Attached records live inside their owner's file,
+    /// exactly as [`Self::save`] writes them.
+    fn canonical_snapshot(&self) -> BTreeMap<String, String> {
+        let mut files = BTreeMap::new();
+        let mut put = |path: String, bytes: &[u8]| {
+            files.insert(path, hash_bytes(bytes));
+        };
+        put(MANIFEST_FILE.to_owned(), self.manifest.to_toml().as_bytes());
+        put(LOCK_FILE.to_owned(), self.lock.to_toml().as_bytes());
+        put(FORMULAS_FILE.to_owned(), self.formulas.to_toml().as_bytes());
+        for (table, bytes) in &self.schema_files {
+            put(format!("{SCHEMA_DIR}/{table}.toml"), bytes);
+        }
+        for (relative, bytes) in &self.schema_backups {
+            put(format!("{BACKUP_DIR}/{relative}"), bytes);
+        }
+        for (table, records) in &self.tables {
+            let Some(schema) = self.schemas.get(table) else {
+                continue;
+            };
+            let attached_schemas = self.attached_schemas(table);
+            for (key, record) in records {
+                let bytes = if schema.attach_to.is_none() {
+                    let attached_lists: Vec<(&Schema, &[Record])> = attached_schemas
+                        .iter()
+                        .map(|attached_schema| {
+                            let records = self
+                                .attached
+                                .get(&attached_schema.table)
+                                .and_then(|owners| owners.get(key))
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
+                            (*attached_schema, records)
+                        })
+                        .collect();
+                    record_to_toml(schema, record, &attached_lists).into_bytes()
+                } else {
+                    record_to_toml(schema, record, &[]).into_bytes()
+                };
+                put(format!("{table}/{key}.toml"), &bytes);
+            }
+        }
+        if let Some(schema) = self.schemas.get("maps") {
+            for (key, document) in &self.map_documents {
+                put(
+                    format!("{MAPS_DIR}/{key}.toml"),
+                    document.to_toml(schema).as_bytes(),
+                );
+            }
+        }
+        for (key, source) in &self.quests {
+            if let Ok(bytes) = crate::text::encode_cp1252(&source.text) {
+                put(
+                    format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()),
+                    &bytes,
+                );
+            }
+        }
+        for (key, meta) in &self.quest_meta {
+            if let Some(source) = self.quests.get(key) {
+                put(
+                    format!("{QUESTS_DIR}/{key}.toml"),
+                    meta.to_toml(key, source.dialect).as_bytes(),
+                );
+            }
+        }
+        for (relative, bytes) in &self.passthrough {
+            put(format!("{PASSTHROUGH_DIR}/{relative}"), bytes);
+        }
+        for (relative, bytes) in &self.client_files {
+            put(format!("{CLIENT_DIR}/{relative}"), bytes);
+        }
+        files
+    }
+
+    /// Clears dirty markers for items whose canonical content now matches the
+    /// last-loaded or last-saved file, for example after undo returns an edit
+    /// to the save point. Only dirty entries are hashed, so callers can run it
+    /// after every interactive edit.
+    pub fn recompute_dirty(&mut self) {
+        let matches = |path: &str, current: Option<&[u8]>| -> bool {
+            let current = current.map(hash_bytes);
+            current.as_deref() == self.clean_content.get(path).map(String::as_str)
+        };
+        let record_bytes = |table: &str, key: &Key| -> Option<Vec<u8>> {
+            let schema = self.schemas.get(table)?;
+            let record = self.tables.get(table)?.get(key)?;
+            if schema.attach_to.is_none() {
+                let attached_lists: Vec<(&Schema, &[Record])> = self
+                    .attached_schemas(table)
+                    .into_iter()
+                    .map(|attached_schema| {
+                        let records = self
+                            .attached
+                            .get(&attached_schema.table)
+                            .and_then(|owners| owners.get(key))
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        (attached_schema, records)
+                    })
+                    .collect();
+                Some(record_to_toml(schema, record, &attached_lists).into_bytes())
+            } else {
+                Some(record_to_toml(schema, record, &[]).into_bytes())
+            }
+        };
+        let mut dirty = self.dirty.clone();
+        dirty.schemas.retain(|table| {
+            !matches(
+                &format!("{SCHEMA_DIR}/{table}.toml"),
+                self.schema_files.get(table).map(Vec::as_slice),
+            )
+        });
+        dirty.backups.retain(|relative| {
+            !matches(
+                &format!("{BACKUP_DIR}/{relative}"),
+                self.schema_backups.get(relative).map(Vec::as_slice),
+            )
+        });
+        if dirty.manifest {
+            let text = self.manifest.to_toml();
+            if matches(MANIFEST_FILE, Some(text.as_bytes())) {
+                dirty.manifest = false;
+            }
+        }
+        if dirty.lock {
+            let text = self.lock.to_toml();
+            if matches(LOCK_FILE, Some(text.as_bytes())) {
+                dirty.lock = false;
+            }
+        }
+        if dirty.formulas {
+            let text = self.formulas.to_toml();
+            if matches(FORMULAS_FILE, Some(text.as_bytes())) {
+                dirty.formulas = false;
+            }
+        }
+        dirty.records.retain(|(table, key)| {
+            let bytes = record_bytes(table, key);
+            !matches(&format!("{table}/{key}.toml"), bytes.as_deref())
+        });
+        dirty
+            .deleted_records
+            .retain(|(table, key)| !matches(&format!("{table}/{key}.toml"), None));
+        let map_bytes = |key: &Key| -> Option<Vec<u8>> {
+            let schema = self.schemas.get("maps")?;
+            let document = self.map_documents.get(key)?;
+            Some(document.to_toml(schema).into_bytes())
+        };
+        dirty.maps.retain(|key| {
+            let bytes = map_bytes(key);
+            !matches(&format!("{MAPS_DIR}/{key}.toml"), bytes.as_deref())
+        });
+        dirty
+            .deleted_maps
+            .retain(|key| !matches(&format!("{MAPS_DIR}/{key}.toml"), None));
+        dirty.quests.retain(|key| {
+            let Some(source) = self.quests.get(key) else {
+                return !(matches(&format!("{QUESTS_DIR}/{key}.oqf"), None)
+                    && matches(&format!("{QUESTS_DIR}/{key}.eqf"), None));
+            };
+            let Ok(bytes) = crate::text::encode_cp1252(&source.text) else {
+                return true;
+            };
+            !matches(
+                &format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()),
+                Some(&bytes),
+            )
+        });
+        dirty.deleted_quests.retain(|path| !matches(path, None));
+        dirty.quest_meta.retain(|key| {
+            let bytes = self
+                .quest_meta
+                .get(key)
+                .zip(self.quests.get(key))
+                .map(|(meta, source)| meta.to_toml(key, source.dialect).into_bytes());
+            !matches(&format!("{QUESTS_DIR}/{key}.toml"), bytes.as_deref())
+        });
+        dirty.deleted_quest_meta.retain(|path| !matches(path, None));
+        dirty.passthrough.retain(|relative| {
+            !matches(
+                &format!("{PASSTHROUGH_DIR}/{relative}"),
+                self.passthrough.get(relative).map(Vec::as_slice),
+            )
+        });
+        dirty
+            .deleted_passthrough
+            .retain(|relative| !matches(&format!("{PASSTHROUGH_DIR}/{relative}"), None));
+        dirty.client_files.retain(|relative| {
+            !matches(
+                &format!("{CLIENT_DIR}/{relative}"),
+                self.client_files.get(relative).map(Vec::as_slice),
+            )
+        });
+        dirty
+            .deleted_client_files
+            .retain(|relative| !matches(&format!("{CLIENT_DIR}/{relative}"), None));
+        self.dirty = dirty;
     }
 }
 

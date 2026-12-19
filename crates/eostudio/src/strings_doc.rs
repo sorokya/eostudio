@@ -1454,6 +1454,7 @@ impl App {
                 update_strings_hint(ui, strings);
                 refresh_detail(ui, strings);
                 sync_strings_buttons(ui, strings);
+                self.refresh_commands(ui);
             }
             StringsMsg::DetailChanged { doc, text } => {
                 let Some((actual, col)) = self.strings_doc_state(&doc).and_then(|strings| {
@@ -1981,7 +1982,7 @@ impl App {
         status::set_message(ui, self.status, message);
     }
 
-    fn edit_strings_entries(
+    pub(crate) fn edit_strings_entries(
         &mut self,
         ui: &mut Ui<Msg>,
         doc: DocKey,

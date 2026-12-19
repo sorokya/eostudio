@@ -1247,6 +1247,14 @@ pub enum EditorMsg {
         path: FieldPath,
         text: String,
     },
+    /// A spin edit's typed text changed (possibly not a valid whole number).
+    SpinText {
+        doc: DocKey,
+        path: FieldPath,
+        text: String,
+    },
+    /// Esc cancelled an invalid field edit, restoring its stored value.
+    CancelField { doc: DocKey, path: FieldPath },
     /// A string edit changed value; `coalesce` merges a typing burst.
     Str {
         doc: DocKey,

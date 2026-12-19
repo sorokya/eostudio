@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevel::{
     Anchors, Application, Bevel, Canvas, CommandBarStyle, DockGroupLayout, DockHost, DockLayout,
-    DockPanel, DockPanelLayout, DockSide, Edit, Font, FormId, Handle, ListView, Memo, MenuItem,
-    MessageButtons, MessageIcon, ModalResult, Panel, PickList, ScrollBars, ScrollBox, StatusBar,
-    ToolBar, TreeView, Ui, WidgetId,
+    DockPanel, DockPanelLayout, DockSide, Edit, EditAction, Font, FormId, Grid, Handle, ListView,
+    Memo, MenuItem, MessageButtons, MessageIcon, ModalResult, Panel, PickList, ScrollBars,
+    ScrollBox, StatusBar, ToolBar, TreeView, Ui, WidgetId,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef, UndoStack};
 use eostudio_core::gfx_usage::MapUsageCache;
@@ -92,6 +92,44 @@ fn edit_project_fields<R>(
 enum PendingAppClose {
     Project,
     Exit,
+}
+
+/// Clipboard contents owned by the app for grid rows and cells (maps keep their
+/// own rich clipboard). The plain text is also put on the system clipboard.
+#[derive(Debug, Clone)]
+pub(crate) enum GridClipboard {
+    /// Whole rows copied from a record list grid, with the field shape they came from.
+    RecordRows {
+        fields: Vec<(String, eostudio_core::schema::FieldType)>,
+        rows: Vec<Value>,
+        text: String,
+    },
+    /// Rows copied from a client-string table grid.
+    StringRows {
+        rows: Vec<Vec<String>>,
+        text: String,
+    },
+}
+
+/// The focused record list grid and the model state needed for row clipboard actions.
+struct RecordGridContext {
+    doc_key: DocKey,
+    path: FieldPath,
+    grid: Handle<Grid<Msg>>,
+    target: RecordRef,
+    rows: Vec<Value>,
+    columns: Vec<GridColumnSpec>,
+    item_fields: Vec<eostudio_core::schema::Field>,
+    fixed_len: Option<usize>,
+}
+
+/// The focused client-string grid and its loaded table.
+struct StringsGridContext {
+    doc_key: DocKey,
+    grid: Handle<Grid<Msg>>,
+    mode: crate::strings_doc::StringsMode,
+    visible: Vec<usize>,
+    read_only: bool,
 }
 
 /// A project switch waiting for the Save / Don't Save / Cancel prompt.
@@ -180,10 +218,14 @@ pub struct App {
     map_pick_from: Option<Key>,
     /// App-owned map clipboard shared across maps and documents (M7 D32).
     pub(crate) clipboard: Option<crate::map_edit::clipboard::MapClipboard>,
+    /// App-owned clipboard for record and client-string grids.
+    pub(crate) grid_clipboard: Option<GridClipboard>,
     /// Which map layers copy, cut, paste and delete act on.
     pub(crate) clipboard_scope: crate::map_edit::clipboard::ClipboardScope,
-    /// Warp navigation Back/Forward history.
+    /// Shared document/record/quest/map Back/Forward history.
     pub(crate) nav_history: crate::map_edit::history::NavigationHistory,
+    /// True while Back/Forward is restoring an entry, so it does not push again.
+    pub(crate) navigating_history: bool,
     /// Project-level undo history (record/map commands and manifest edits).
     pub(crate) project_undo: UndoStack,
     /// Whether the project tree (or its filter) had keyboard focus; updated on
@@ -277,6 +319,13 @@ impl Application for App {
             .menu(menus::main_menu(&settings.recent_projects, &[]))
             .accelerators_first(true)
             .on_key(form_key)
+            .on_nav_button(|forward| {
+                Msg::View(if forward {
+                    ViewMsg::MapForward
+                } else {
+                    ViewMsg::MapBack
+                })
+            })
             .on_context_menu(project_tree::form_context_menu)
             .on_focus_change(|_old, new| Msg::Editor(EditorMsg::FocusChanged { new }))
             .on_close(Msg::Menu(MenuMsg::Exit));
@@ -363,8 +412,10 @@ impl Application for App {
             map_pick_targets: Vec::new(),
             map_pick_from: None,
             clipboard: None,
+            grid_clipboard: None,
             clipboard_scope: crate::map_edit::clipboard::ClipboardScope::default(),
             nav_history: crate::map_edit::history::NavigationHistory::new(),
+            navigating_history: false,
             project_undo: UndoStack::new(),
             tree_focused,
             quest_focused,
@@ -571,69 +622,11 @@ impl App {
             MenuMsg::Exit => self.request_exit(ui),
             MenuMsg::Undo => self.undo_redo(ui, true),
             MenuMsg::Redo => self.undo_redo(ui, false),
-            MenuMsg::Cut => {
-                if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
-                    crate::map_edit::handle_edit(
-                        self,
-                        ui,
-                        &doc,
-                        crate::map_edit::MapEditMsg::CutSelection,
-                    );
-                    self.refresh_commands(ui);
-                } else {
-                    status::set_message(ui, self.status, "Cut is not available yet");
-                }
-            }
-            MenuMsg::Copy => {
-                if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
-                    crate::map_edit::handle_edit(
-                        self,
-                        ui,
-                        &doc,
-                        crate::map_edit::MapEditMsg::CopySelection,
-                    );
-                    self.refresh_commands(ui);
-                } else {
-                    status::set_message(ui, self.status, "Copy is not available yet");
-                }
-            }
-            MenuMsg::Paste => {
-                if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
-                    crate::map_edit::handle_edit(
-                        self,
-                        ui,
-                        &doc,
-                        crate::map_edit::MapEditMsg::PasteClipboard,
-                    );
-                    self.refresh_commands(ui);
-                } else {
-                    status::set_message(ui, self.status, "Paste is not available yet");
-                }
-            }
-            MenuMsg::Delete => {
-                if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
-                    crate::map_edit::handle_edit(
-                        self,
-                        ui,
-                        &doc,
-                        crate::map_edit::MapEditMsg::DeleteSelection,
-                    );
-                    self.refresh_commands(ui);
-                } else {
-                    status::set_message(ui, self.status, "Delete is not available yet");
-                }
-            }
-            MenuMsg::SelectNone => {
-                if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
-                    crate::map_edit::handle_edit(
-                        self,
-                        ui,
-                        &doc,
-                        crate::map_edit::MapEditMsg::ClearSelection,
-                    );
-                    self.refresh_commands(ui);
-                }
-            }
+            MenuMsg::Cut => self.handle_edit_clipboard(ui, EditAction::Cut),
+            MenuMsg::Copy => self.handle_edit_clipboard(ui, EditAction::Copy),
+            MenuMsg::Paste => self.handle_edit_clipboard(ui, EditAction::Paste),
+            MenuMsg::Delete => self.handle_edit_clipboard(ui, EditAction::Delete),
+            MenuMsg::SelectNone => self.handle_select_none(ui),
             MenuMsg::Find => self.open_find(ui),
             MenuMsg::FindNext => self.find_next(ui, true),
             MenuMsg::FindPrevious => self.find_next(ui, false),
@@ -1566,6 +1559,7 @@ impl App {
         };
         self.last_map_key = None;
         self.nav_history.clear();
+        self.navigating_history = false;
         self.gfx_usage_cache = MapUsageCache::new();
         self.restore_map_bottom_docks(ui);
         self.map_workspace_sizes = None;
@@ -1685,6 +1679,9 @@ impl App {
         else {
             return false;
         };
+        if self.block_save_if_invalid(ui) {
+            return false;
+        }
         let Some(result) = self.edit_project(|project, _| project.save(&NativeFs, &root)) else {
             return false;
         };
@@ -1748,6 +1745,7 @@ impl App {
         self.discard_documents(ui);
         self.retire_map_docks(ui);
         self.nav_history.clear();
+        self.navigating_history = false;
         self.last_map_key = None;
         self.ref_project_closed(ui);
         self.gfx_usage_cache = MapUsageCache::new();
@@ -1883,6 +1881,9 @@ impl App {
                 self.refresh_commands(ui);
             }
             return;
+        }
+        if !self.navigating_history && self.active_document_key(ui).as_ref() != Some(&key) {
+            crate::map_edit::history::record_navigation(self, ui, key.clone(), None);
         }
         if let Some(index) = self.documents.iter().position(|doc| doc.key == key) {
             if !preview {
@@ -2124,6 +2125,9 @@ impl App {
             self.open_document(key.clone(), ui);
             return;
         };
+        if !self.navigating_history && self.active_document_key(ui).as_ref() != Some(key) {
+            crate::map_edit::history::record_navigation(self, ui, key.clone(), None);
+        }
         let panel = self.documents[index].panel;
         if let DocKey::Map(map_key) = key {
             self.last_map_key = Some(map_key.clone());
@@ -3434,31 +3438,49 @@ impl App {
         new: Value,
         coalesce: bool,
     ) -> bool {
+        let result = self.apply_new_value_checked(ui, key, path, new, coalesce);
+        match result {
+            Ok(()) => {
+                self.refresh_fields_for_doc(ui, key);
+                true
+            }
+            Err(message) => {
+                status::set_message(ui, self.status, message);
+                self.refresh_fields_for_doc(ui, key);
+                false
+            }
+        }
+    }
+
+    /// Applies one value change without refreshing the widgets, returning the
+    /// validation or edit error so field/grid handlers can keep the typed value
+    /// and show the reason inline.
+    fn apply_new_value_checked(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        path: FieldPath,
+        new: Value,
+        coalesce: bool,
+    ) -> Result<(), String> {
         let Some(index) = self
             .documents
             .iter()
             .position(|document| &document.key == key)
         else {
-            return false;
+            return Err("Document is not open".to_owned());
         };
         let Some(open) = self.open.as_ref() else {
-            return false;
+            return Err("No project open".to_owned());
         };
         let Some(editor) = self.documents[index].editor.as_ref() else {
-            return false;
+            return Err("Not a record editor".to_owned());
         };
         let target = editor.target.clone();
-        let old = match edit::value_at(&open.project, &target, &path) {
-            Ok(value) => value,
-            Err(error) => {
-                status::set_message(ui, self.status, format!("Edit failed: {error}"));
-                self.refresh_fields_for_doc(ui, key);
-                return false;
-            }
-        };
+        let old = edit::value_at(&open.project, &target, &path)
+            .map_err(|error| format!("Edit failed: {error}"))?;
         if old == new {
-            self.refresh_fields_for_doc(ui, key);
-            return true;
+            return Ok(());
         }
         let mut commands = Vec::new();
         let dependents = edit::polymorphic_dependent_changes(&open.project, &target, &path, &new);
@@ -3487,13 +3509,116 @@ impl App {
         } else {
             Command::Composite(commands)
         };
-        let result = self.execute_command(ui, key, command, coalesce);
-        let ok = result.is_ok();
-        if let Err(message) = result {
-            status::set_message(ui, self.status, message);
+        self.execute_command(ui, key, command, coalesce)
+    }
+
+    /// Sets or clears a field's inline validation message, keeping any typed
+    /// invalid text in its widget.
+    fn set_record_field_error(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        path: &FieldPath,
+        message: Option<String>,
+    ) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(editor) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_mut())
+        else {
+            return;
+        };
+        record_editor::set_field_error(ui, editor, &project, path, message);
+    }
+
+    fn set_grid_cell_error(
+        &mut self,
+        doc: &DocKey,
+        path: &FieldPath,
+        row: usize,
+        col: usize,
+        text: String,
+        message: String,
+    ) {
+        if let Some(editor) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_mut())
+        {
+            record_editor::set_grid_cell_error(editor, path, row, col, text, message);
         }
-        self.refresh_fields_for_doc(ui, key);
-        ok
+    }
+
+    fn clear_grid_cell_error(&mut self, doc: &DocKey, path: &FieldPath, row: usize, col: usize) {
+        if let Some(editor) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_mut())
+        {
+            record_editor::clear_grid_cell_error(editor, path, row, col);
+        }
+    }
+
+    /// Applies a scalar field's value through the checked path, showing an inline
+    /// error and keeping the typed text when it is refused.
+    fn apply_field_value(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        path: FieldPath,
+        new: Value,
+        coalesce: bool,
+    ) -> bool {
+        match self.apply_new_value_checked(ui, doc, path.clone(), new, coalesce) {
+            Ok(()) => {
+                self.set_record_field_error(ui, doc, &path, None);
+                self.refresh_fields_for_doc(ui, doc);
+                true
+            }
+            Err(message) => {
+                let inline = message
+                    .strip_prefix("Invalid value: ")
+                    .unwrap_or(&message)
+                    .to_owned();
+                self.set_record_field_error(ui, doc, &path, Some(inline));
+                status::set_message(ui, self.status, message);
+                false
+            }
+        }
+    }
+
+    /// Blocks saving while any open record form holds invalid input, activating
+    /// that document and focusing its first invalid field or cell.
+    fn block_save_if_invalid(&mut self, ui: &mut Ui<Msg>) -> bool {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return false;
+        };
+        let Some(index) = self.documents.iter().position(|document| {
+            document
+                .editor
+                .as_ref()
+                .is_some_and(record_editor::has_invalid_input)
+        }) else {
+            return false;
+        };
+        let panel = self.documents[index].panel;
+        ui.activate_panel(panel);
+        ui.relayout(self.form);
+        if let Some(editor) = self.documents[index].editor.as_mut() {
+            record_editor::focus_first_invalid(ui, editor, &project);
+        }
+        status::set_message(
+            ui,
+            self.status,
+            "Fix the highlighted invalid value before saving",
+        );
+        true
     }
 
     /// Applies a project-wide command on the project undo stack, refreshing
@@ -3536,6 +3661,578 @@ impl App {
             .iter()
             .find(|document| document.open && document.key.panel_id() == active)
             .map(|document| document.key.clone())
+    }
+
+    /// The focused record editor's list grid, if any.
+    fn focused_record_grid(&self, ui: &Ui<Msg>) -> Option<RecordGridContext> {
+        let open = self.open.as_ref()?;
+        for document in &self.documents {
+            let Some(editor) = document.editor.as_ref() else {
+                continue;
+            };
+            for (path, grid) in &editor.grids {
+                if !ui.has_focus(grid.grid) {
+                    continue;
+                }
+                let rows = match edit::value_at(&open.project, &editor.target, path) {
+                    Ok(Value::List(rows)) => rows,
+                    _ => Vec::new(),
+                };
+                return Some(RecordGridContext {
+                    doc_key: document.key.clone(),
+                    path: path.clone(),
+                    grid: grid.grid,
+                    target: editor.target.clone(),
+                    rows,
+                    columns: grid.columns.clone(),
+                    item_fields: grid.item_fields.clone(),
+                    fixed_len: grid.fixed_len,
+                });
+            }
+        }
+        None
+    }
+
+    fn focused_strings_grid(&self, ui: &Ui<Msg>) -> Option<StringsGridContext> {
+        for document in &self.documents {
+            let Some(strings) = document.strings.as_ref() else {
+                continue;
+            };
+            if !ui.has_focus(strings.grid) {
+                continue;
+            }
+            return Some(StringsGridContext {
+                doc_key: document.key.clone(),
+                grid: strings.grid,
+                mode: strings.mode.clone(),
+                visible: strings.visible.clone(),
+                read_only: strings.read_only,
+            });
+        }
+        None
+    }
+
+    fn record_grid_selected_rows(
+        &self,
+        ui: &Ui<Msg>,
+        ctx: &RecordGridContext,
+    ) -> Option<(usize, usize)> {
+        let ((r0, _), (r1, _)) = ui[ctx.grid].selection()?;
+        if ctx.rows.is_empty() || r0 >= ctx.rows.len() {
+            return None;
+        }
+        Some((r0, r1.min(ctx.rows.len() - 1)))
+    }
+
+    fn record_grid_fields(grid: &RecordGridContext) -> Vec<(String, FieldType)> {
+        grid.item_fields
+            .iter()
+            .map(|field| (field.name.clone(), field.ty.clone()))
+            .collect()
+    }
+
+    fn record_clipboard_rows(&self, ui: &Ui<Msg>, ctx: &RecordGridContext) -> Option<Vec<Value>> {
+        let text = ui.clipboard_text();
+        match &self.grid_clipboard {
+            Some(GridClipboard::RecordRows {
+                fields,
+                rows,
+                text: copied,
+            }) if copied == text && *fields == Self::record_grid_fields(ctx) => Some(rows.clone()),
+            _ => None,
+        }
+    }
+
+    fn record_grid_copy(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        ctx: &RecordGridContext,
+        r0: usize,
+        r1: usize,
+    ) -> bool {
+        if r0 > r1 || r1 >= ctx.rows.len() {
+            return false;
+        }
+        let rows: Vec<Value> = ctx.rows[r0..=r1].to_vec();
+        let count = rows.len();
+        let col_count = ctx.columns.len();
+        let text = (r0..=r1)
+            .map(|row| {
+                (0..col_count)
+                    .map(|col| ui[ctx.grid].cell(row, col))
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        ui.set_clipboard_text(text.clone());
+        self.grid_clipboard = Some(GridClipboard::RecordRows {
+            fields: Self::record_grid_fields(ctx),
+            rows,
+            text,
+        });
+        status::set_message(
+            ui,
+            self.status,
+            format!("Copied {count} row{}", if count == 1 { "" } else { "s" }),
+        );
+        true
+    }
+
+    fn clear_grid_errors_for(&mut self, doc: &DocKey, path: &FieldPath) {
+        if let Some(editor) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_mut())
+        {
+            record_editor::clear_grid_errors(editor, path);
+        }
+    }
+
+    fn record_grid_delete(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        ctx: &RecordGridContext,
+        selected: &[usize],
+    ) -> bool {
+        if selected.is_empty() {
+            return false;
+        }
+        if ctx.fixed_len.is_some() {
+            status::set_message(ui, self.status, "Fixed lists cannot remove rows");
+            return false;
+        }
+        let mut commands = Vec::new();
+        let mut indices = selected.to_vec();
+        indices.sort_unstable();
+        indices.dedup();
+        for &index in indices.iter().rev() {
+            let Some(value) = ctx.rows.get(index).cloned() else {
+                continue;
+            };
+            commands.push(Command::RemoveListItem {
+                target: ctx.target.clone(),
+                path: ctx.path.clone(),
+                index,
+                value,
+            });
+        }
+        if commands.is_empty() {
+            return false;
+        }
+        let count = commands.len();
+        let command = if commands.len() == 1 {
+            commands.remove(0)
+        } else {
+            Command::Composite(commands)
+        };
+        match self.execute_command(ui, &ctx.doc_key, command, false) {
+            Ok(()) => {
+                self.clear_grid_errors_for(&ctx.doc_key, &ctx.path);
+                self.refresh_fields_for_doc(ui, &ctx.doc_key);
+                self.refresh_grid_for_doc(ui, &ctx.doc_key, &ctx.path);
+                self.refresh_after_selection(ui, &ctx.doc_key);
+                status::set_message(
+                    ui,
+                    self.status,
+                    format!("Deleted {count} row{}", if count == 1 { "" } else { "s" }),
+                );
+                true
+            }
+            Err(message) => {
+                status::set_message(ui, self.status, message);
+                false
+            }
+        }
+    }
+
+    fn record_grid_paste(&mut self, ui: &mut Ui<Msg>, ctx: &RecordGridContext) -> bool {
+        let clipboard_text = ui.clipboard_text().to_owned();
+        if let Some(rows) = self.record_clipboard_rows(ui, ctx) {
+            if ctx.fixed_len.is_some() {
+                status::set_message(ui, self.status, "Fixed lists cannot add rows");
+                return true;
+            }
+            let count = rows.len();
+            if count == 0 {
+                return true;
+            }
+            let insert_at = if ctx.rows.is_empty() {
+                0
+            } else {
+                ui[ctx.grid]
+                    .selection()
+                    .map(|(_, (r1, _))| (r1 + 1).min(ctx.rows.len()))
+                    .unwrap_or(ctx.rows.len())
+            };
+            let commands: Vec<Command> = rows
+                .into_iter()
+                .enumerate()
+                .map(|(offset, value)| Command::InsertListItem {
+                    target: ctx.target.clone(),
+                    path: ctx.path.clone(),
+                    index: insert_at + offset,
+                    value,
+                })
+                .collect();
+            let command = if commands.len() == 1 {
+                commands
+                    .into_iter()
+                    .next()
+                    .unwrap_or(Command::Composite(Vec::new()))
+            } else {
+                Command::Composite(commands)
+            };
+            return match self.execute_command(ui, &ctx.doc_key, command, false) {
+                Ok(()) => {
+                    self.clear_grid_errors_for(&ctx.doc_key, &ctx.path);
+                    self.refresh_fields_for_doc(ui, &ctx.doc_key);
+                    self.refresh_grid_for_doc(ui, &ctx.doc_key, &ctx.path);
+                    ui[ctx.grid].select(Some((insert_at, 0)));
+                    self.refresh_after_selection(ui, &ctx.doc_key);
+                    status::set_message(
+                        ui,
+                        self.status,
+                        format!("Pasted {count} row{}", if count == 1 { "" } else { "s" }),
+                    );
+                    true
+                }
+                Err(message) => {
+                    status::set_message(ui, self.status, message);
+                    true
+                }
+            };
+        }
+        if let Some(GridClipboard::RecordRows { text: copied, .. }) = &self.grid_clipboard
+            && copied == &clipboard_text
+        {
+            status::set_message(ui, self.status, "Copied rows do not match this grid");
+            return true;
+        }
+        if clipboard_text.is_empty() {
+            return false;
+        }
+        let Some(((row, col), _)) = ui[ctx.grid].selection() else {
+            return false;
+        };
+        let Some(spec) = ctx.columns.get(col) else {
+            return false;
+        };
+        if spec.reference || spec.computed.is_some() {
+            status::set_message(ui, self.status, "This cell is read-only");
+            return true;
+        }
+        self.handle_editor(
+            ui,
+            EditorMsg::Cell {
+                doc: ctx.doc_key.clone(),
+                path: ctx.path.clone(),
+                row,
+                col,
+                text: clipboard_text,
+            },
+        );
+        true
+    }
+
+    fn strings_grid_selected_visual(
+        &self,
+        ui: &Ui<Msg>,
+        ctx: &StringsGridContext,
+    ) -> Option<(usize, usize)> {
+        let ((r0, _), (r1, _)) = ui[ctx.grid].selection()?;
+        if ctx.visible.is_empty() || r0 >= ctx.visible.len() {
+            return None;
+        }
+        Some((r0, r1.min(ctx.visible.len() - 1)))
+    }
+
+    fn strings_grid_copy(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        ctx: &StringsGridContext,
+        r0: usize,
+        r1: usize,
+    ) -> bool {
+        if r0 > r1 || r1 >= ctx.visible.len() || r1 >= ui[ctx.grid].rows() {
+            return false;
+        }
+        let col_count = ui[ctx.grid].columns().len();
+        let rows: Vec<Vec<String>> = (r0..=r1)
+            .map(|row| {
+                (0..col_count)
+                    .map(|col| ui[ctx.grid].cell(row, col))
+                    .collect()
+            })
+            .collect();
+        let count = rows.len();
+        let text = if matches!(
+            ctx.mode,
+            crate::strings_doc::StringsMode::Lines | crate::strings_doc::StringsMode::List { .. }
+        ) && col_count == 2
+        {
+            rows.iter()
+                .map(|row| row.get(1).cloned().unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            rows.iter()
+                .map(|row| row.join("\t"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        ui.set_clipboard_text(text.clone());
+        self.grid_clipboard = Some(GridClipboard::StringRows { rows, text });
+        status::set_message(
+            ui,
+            self.status,
+            format!("Copied {count} row{}", if count == 1 { "" } else { "s" }),
+        );
+        true
+    }
+
+    fn strings_grid_delete(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        ctx: &StringsGridContext,
+        r0: usize,
+        r1: usize,
+    ) -> bool {
+        if ctx.read_only
+            || !matches!(
+                ctx.mode,
+                crate::strings_doc::StringsMode::Lines
+                    | crate::strings_doc::StringsMode::List { .. }
+            )
+        {
+            status::set_message(ui, self.status, "Delete is not available for this document");
+            return false;
+        }
+        let mut actual: Vec<usize> = (r0..=r1)
+            .filter_map(|row| ctx.visible.get(row).copied())
+            .collect();
+        if actual.is_empty() {
+            return false;
+        }
+        actual.sort_unstable();
+        actual.dedup();
+        self.edit_strings_entries(
+            ui,
+            ctx.doc_key.clone(),
+            move |entries, mode| {
+                let label = if matches!(mode, crate::strings_doc::StringsMode::List { .. }) {
+                    "word"
+                } else {
+                    "line"
+                };
+                let mut removed = 0usize;
+                let mut next: Option<usize> = None;
+                for index in actual.iter().rev() {
+                    if *index < entries.len() {
+                        entries.remove(*index);
+                        removed += 1;
+                        let candidate = (*index).min(entries.len().saturating_sub(1));
+                        if !entries.is_empty() {
+                            next = Some(match next {
+                                Some(existing) => existing.min(candidate),
+                                None => candidate,
+                            });
+                        }
+                    }
+                }
+                if removed == 0 {
+                    return Err(format!("Select a {label} to delete"));
+                }
+                Ok((
+                    next,
+                    format!(
+                        "Deleted {removed} {label}{}",
+                        if removed == 1 { "" } else { "s" }
+                    ),
+                ))
+            },
+            "Delete is not available for this document",
+        );
+        true
+    }
+
+    fn strings_grid_paste(&mut self, ui: &mut Ui<Msg>, ctx: &StringsGridContext) -> bool {
+        if ctx.read_only {
+            status::set_message(ui, self.status, "This generated file is read-only");
+            return true;
+        }
+        let clipboard_text = ui.clipboard_text().to_owned();
+        if clipboard_text.is_empty() {
+            return false;
+        }
+        if matches!(
+            ctx.mode,
+            crate::strings_doc::StringsMode::Lines | crate::strings_doc::StringsMode::List { .. }
+        ) {
+            let lines: Vec<String> = match &self.grid_clipboard {
+                Some(GridClipboard::StringRows { rows, text: copied })
+                    if copied == &clipboard_text =>
+                {
+                    rows.iter()
+                        .map(|row| row.get(1).cloned().unwrap_or_default())
+                        .collect()
+                }
+                _ => clipboard_text
+                    .split('\n')
+                    .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+                    .collect(),
+            };
+            if lines.is_empty() {
+                return false;
+            }
+            let actual_selected = self
+                .strings_grid_selected_visual(ui, ctx)
+                .and_then(|(r0, _)| ctx.visible.get(r0).copied());
+            let count = lines.len();
+            self.edit_strings_entries(
+                ui,
+                ctx.doc_key.clone(),
+                move |entries, mode| {
+                    let label = if matches!(mode, crate::strings_doc::StringsMode::List { .. }) {
+                        "word"
+                    } else {
+                        "line"
+                    };
+                    let at = actual_selected
+                        .map(|index| (index + 1).min(entries.len()))
+                        .unwrap_or(entries.len());
+                    for (offset, line) in lines.iter().enumerate() {
+                        entries.insert(at + offset, line.clone());
+                    }
+                    Ok((
+                        Some(at.min(entries.len().saturating_sub(1))),
+                        format!(
+                            "Pasted {count} {label}{}",
+                            if count == 1 { "" } else { "s" }
+                        ),
+                    ))
+                },
+                "Paste is not available for this document",
+            );
+            return true;
+        }
+        let Some(((row, col), _)) = ui[ctx.grid].selection() else {
+            return false;
+        };
+        let text = match &self.grid_clipboard {
+            Some(GridClipboard::StringRows { rows, text: copied }) if copied == &clipboard_text => {
+                rows.get(row)
+                    .and_then(|cells| cells.get(col).cloned())
+                    .unwrap_or(clipboard_text)
+            }
+            _ => clipboard_text,
+        };
+        self.handle_strings_message(
+            ui,
+            crate::msg::StringsMsg::EditCell {
+                doc: ctx.doc_key.clone(),
+                row,
+                col,
+                text,
+            },
+        );
+        true
+    }
+
+    fn handle_edit_clipboard(&mut self, ui: &mut Ui<Msg>, action: EditAction) {
+        if ui.perform_edit_action(action) {
+            self.refresh_commands(ui);
+            return;
+        }
+        if let Some(ctx) = self.focused_record_grid(ui) {
+            let selected = self.record_grid_selected_rows(ui, &ctx);
+            match action {
+                EditAction::Copy => {
+                    if let Some((r0, r1)) = selected {
+                        self.record_grid_copy(ui, &ctx, r0, r1);
+                    }
+                }
+                EditAction::Cut => {
+                    if let Some((r0, r1)) = selected {
+                        let copied = self.record_grid_copy(ui, &ctx, r0, r1);
+                        if copied {
+                            let rows: Vec<usize> = (r0..=r1).collect();
+                            self.record_grid_delete(ui, &ctx, &rows);
+                        }
+                    }
+                }
+                EditAction::Paste => {
+                    self.record_grid_paste(ui, &ctx);
+                }
+                EditAction::Delete => {
+                    if let Some((r0, r1)) = selected {
+                        let rows: Vec<usize> = (r0..=r1).collect();
+                        self.record_grid_delete(ui, &ctx, &rows);
+                    }
+                }
+                EditAction::SelectAll => {}
+            }
+            self.refresh_commands(ui);
+            return;
+        }
+        if let Some(ctx) = self.focused_strings_grid(ui) {
+            let selected = self.strings_grid_selected_visual(ui, &ctx);
+            match action {
+                EditAction::Copy => {
+                    if let Some((r0, r1)) = selected {
+                        self.strings_grid_copy(ui, &ctx, r0, r1);
+                    }
+                }
+                EditAction::Cut => {
+                    if let Some((r0, r1)) = selected {
+                        let copied = self.strings_grid_copy(ui, &ctx, r0, r1);
+                        if copied {
+                            self.strings_grid_delete(ui, &ctx, r0, r1);
+                        }
+                    }
+                }
+                EditAction::Paste => {
+                    self.strings_grid_paste(ui, &ctx);
+                }
+                EditAction::Delete => {
+                    if let Some((r0, r1)) = selected {
+                        self.strings_grid_delete(ui, &ctx, r0, r1);
+                    }
+                }
+                EditAction::SelectAll => {}
+            }
+            self.refresh_commands(ui);
+            return;
+        }
+        let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) else {
+            return;
+        };
+        let edit = match action {
+            EditAction::Cut => crate::map_edit::MapEditMsg::CutSelection,
+            EditAction::Copy => crate::map_edit::MapEditMsg::CopySelection,
+            EditAction::Paste => crate::map_edit::MapEditMsg::PasteClipboard,
+            EditAction::Delete => crate::map_edit::MapEditMsg::DeleteSelection,
+            EditAction::SelectAll => return,
+        };
+        crate::map_edit::handle_edit(self, ui, &doc, edit);
+        self.refresh_commands(ui);
+    }
+
+    fn handle_select_none(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(ctx) = self.focused_record_grid(ui) {
+            ui[ctx.grid].select(None);
+        } else if let Some(ctx) = self.focused_strings_grid(ui) {
+            ui[ctx.grid].select(None);
+        } else if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
+            crate::map_edit::handle_edit(
+                self,
+                ui,
+                &doc,
+                crate::map_edit::MapEditMsg::ClearSelection,
+            );
+        }
+        self.refresh_commands(ui);
     }
 
     fn build_record_document(&self, ui: &mut Ui<Msg>, key: &DocKey) -> Option<Document> {
@@ -4235,6 +4932,7 @@ impl App {
         };
         match self.execute_command(ui, &doc, command, false) {
             Ok(()) => {
+                self.clear_grid_errors_for(&doc, &path);
                 self.refresh_grid_for_doc(ui, &doc, &path);
                 if let Some(grid) = self
                     .documents
@@ -4297,6 +4995,7 @@ impl App {
         };
         match self.execute_command(ui, &doc, command, false) {
             Ok(()) => {
+                self.clear_grid_errors_for(&doc, &path);
                 self.refresh_grid_for_doc(ui, &doc, &path);
                 self.refresh_after_selection(ui, &doc);
             }
@@ -4351,6 +5050,7 @@ impl App {
         };
         match self.execute_command(ui, &doc, command, false) {
             Ok(()) => {
+                self.clear_grid_errors_for(&doc, &path);
                 self.refresh_grid_for_doc(ui, &doc, &path);
                 if let Some(grid) = self
                     .documents
@@ -4440,31 +5140,41 @@ impl App {
     fn handle_editor(&mut self, ui: &mut Ui<Msg>, message: EditorMsg) {
         match message {
             EditorMsg::Int { doc, path, value } => {
-                self.apply_new_value(ui, &doc, path, Value::Int(value), false);
+                let _ = self.apply_field_value(ui, &doc, path, Value::Int(value), false);
             }
             EditorMsg::IntText { doc, path, text } => match text.trim().parse::<i64>() {
                 Ok(value) => {
-                    self.apply_new_value(ui, &doc, path, Value::Int(value), false);
+                    let _ = self.apply_field_value(ui, &doc, path, Value::Int(value), false);
                 }
                 Err(_) => {
-                    status::set_message(
-                        ui,
-                        self.status,
-                        format!("Invalid value: `{}` is not a whole number", text.trim()),
-                    );
-                    self.refresh_field_for_doc(ui, &doc, &path);
+                    let message = format!("`{}` is not a whole number", text.trim());
+                    self.set_record_field_error(ui, &doc, &path, Some(message.clone()));
+                    status::set_message(ui, self.status, format!("Invalid value: {message}"));
                 }
             },
+            EditorMsg::SpinText { doc, path, text } => {
+                if text.trim().parse::<i32>().is_ok() {
+                    self.set_record_field_error(ui, &doc, &path, None);
+                } else {
+                    let message = format!("`{}` is not a whole number", text.trim());
+                    self.set_record_field_error(ui, &doc, &path, Some(message.clone()));
+                    status::set_message(ui, self.status, format!("Invalid value: {message}"));
+                }
+            }
+            EditorMsg::CancelField { doc, path } => {
+                self.set_record_field_error(ui, &doc, &path, None);
+                self.refresh_field_for_doc(ui, &doc, &path);
+            }
             EditorMsg::Str {
                 doc,
                 path,
                 value,
                 coalesce,
             } => {
-                self.apply_new_value(ui, &doc, path, Value::Str(value), coalesce);
+                let _ = self.apply_field_value(ui, &doc, path, Value::Str(value), coalesce);
             }
             EditorMsg::Bool { doc, path, value } => {
-                self.apply_new_value(ui, &doc, path, Value::Bool(value), false);
+                let _ = self.apply_field_value(ui, &doc, path, Value::Bool(value), false);
             }
             EditorMsg::Enum { doc, path, row } => {
                 let Some(index) = self
@@ -4498,15 +5208,12 @@ impl App {
                     .and_then(|definition| definition.values.keys().nth(row).cloned());
                 match variant {
                     Some(variant) => {
-                        self.apply_new_value(ui, &doc, path, Value::Enum(variant), false);
+                        let _ = self.apply_field_value(ui, &doc, path, Value::Enum(variant), false);
                     }
                     None => {
-                        status::set_message(
-                            ui,
-                            self.status,
-                            "Invalid value: choose one of the listed options.".to_owned(),
-                        );
-                        self.refresh_field_for_doc(ui, &doc, &path);
+                        let message = "Choose one of the listed options.".to_owned();
+                        self.set_record_field_error(ui, &doc, &path, Some(message.clone()));
+                        status::set_message(ui, self.status, format!("Invalid value: {message}"));
                     }
                 }
             }
@@ -4531,6 +5238,20 @@ impl App {
                     Some(field) => path.clone().index(row).field(&field.name),
                     None => path.clone().index(row),
                 };
+                let refuse = |app: &mut Self, ui: &mut Ui<Msg>, text: &str, message: String| {
+                    let inline = message
+                        .strip_prefix("Invalid value: ")
+                        .unwrap_or(&message)
+                        .to_owned();
+                    app.set_grid_cell_error(&doc, &path, row, col, text.to_owned(), inline);
+                    let status_message = if message.starts_with("Invalid value: ") {
+                        message
+                    } else {
+                        format!("Invalid value: {message}")
+                    };
+                    status::set_message(ui, app.status, status_message);
+                    app.refresh_grid_for_doc(ui, &doc, &path);
+                };
                 match parse_cell_value(&spec, &text) {
                     Ok(mut new) => {
                         if let (Value::Enum(label), FieldType::Enum { name }) = (&new, &spec.ty)
@@ -4542,24 +5263,31 @@ impl App {
                             match crate::display::enum_variant_from_label(schema, name, label) {
                                 Some(variant) => new = Value::Enum(variant),
                                 None => {
-                                    status::set_message(
+                                    refuse(
+                                        self,
                                         ui,
-                                        self.status,
-                                        "Invalid value: choose one of the listed options."
-                                            .to_owned(),
+                                        &text,
+                                        "Choose one of the listed options.".to_owned(),
                                     );
-                                    self.refresh_grid_for_doc(ui, &doc, &path);
                                     return;
                                 }
                             }
                         }
-                        self.apply_new_value(ui, &doc, cell_path, new, false);
+                        match self.apply_new_value_checked(ui, &doc, cell_path, new, false) {
+                            Ok(()) => {
+                                self.clear_grid_cell_error(&doc, &path, row, col);
+                                self.refresh_fields_for_doc(ui, &doc);
+                                self.refresh_grid_for_doc(ui, &doc, &path);
+                            }
+                            Err(message) => {
+                                refuse(self, ui, &text, message);
+                            }
+                        }
                     }
                     Err(reason) => {
-                        status::set_message(ui, self.status, format!("Invalid value: {reason}"));
+                        refuse(self, ui, &text, reason);
                     }
                 }
-                self.refresh_grid_for_doc(ui, &doc, &path);
             }
             EditorMsg::SimulateDrops { doc, path } => {
                 let result = {
@@ -4610,6 +5338,7 @@ impl App {
                     record_editor::select_nested_row(editor, &path, row);
                 }
                 self.refresh_after_selection(ui, &doc);
+                self.refresh_commands(ui);
             }
             EditorMsg::NestedAddRow {
                 doc,
@@ -5065,6 +5794,12 @@ impl App {
         }
         let doc_key = DocKey::Map(key.clone());
         if let Some(index) = self.documents.iter().position(|doc| doc.key == doc_key) {
+            if !self.navigating_history && tile.is_some() {
+                let mut extra = crate::map_edit::history::HistoryEntry::for_doc(doc_key.clone());
+                extra.tile = tile;
+                extra.view = self.settings.map_view.clone();
+                crate::map_edit::history::record_navigation(self, ui, doc_key.clone(), Some(extra));
+            }
             self.last_map_key = Some(key.clone());
             let panel = self.documents[index].panel;
             ui.activate_panel(panel);
@@ -5138,6 +5873,19 @@ impl App {
             return;
         }
         let doc_key = DocKey::Map(key.clone());
+        if !self.navigating_history {
+            let mut extra = crate::map_edit::history::HistoryEntry::for_doc(doc_key.clone());
+            extra.tile = tile;
+            extra.view = view
+                .cloned()
+                .unwrap_or_else(|| self.settings.map_view.clone());
+            extra.active_layer = active_layer.cloned();
+            let same_map_without_tile =
+                tile.is_none() && self.active_document_key(ui).as_ref() == Some(&doc_key);
+            if !same_map_without_tile {
+                crate::map_edit::history::record_navigation(self, ui, doc_key.clone(), Some(extra));
+            }
+        }
         if let Some(index) = self.documents.iter().position(|doc| doc.key == doc_key) {
             if !preview {
                 self.promote_preview_index(ui, index);
@@ -6620,6 +7368,63 @@ impl App {
         let has_selection = active_document
             .and_then(|document| document.map.as_ref())
             .is_some_and(|map| map.edit.selection.is_some());
+        let mut can_cut = ui.edit_action_enabled(EditAction::Cut);
+        let mut can_copy = ui.edit_action_enabled(EditAction::Copy);
+        let mut can_paste = ui.edit_action_enabled(EditAction::Paste);
+        let mut can_delete = ui.edit_action_enabled(EditAction::Delete);
+        let mut can_select_none = false;
+        let clipboard_text = !ui.clipboard_text().is_empty() || ui.clipboard_has_text();
+        if let Some(ctx) = self.focused_record_grid(ui) {
+            let selected = self.record_grid_selected_rows(ui, &ctx);
+            if selected.is_some() {
+                can_copy = true;
+                can_select_none = true;
+                if ctx.fixed_len.is_none() {
+                    can_cut = true;
+                    can_delete = true;
+                }
+            }
+            let cell_paste = ui[ctx.grid].selection().is_some_and(|((_, col), _)| {
+                ctx.columns
+                    .get(col)
+                    .is_some_and(|spec| !spec.reference && spec.computed.is_none())
+            });
+            if ctx.fixed_len.is_none()
+                && (self.record_clipboard_rows(ui, &ctx).is_some()
+                    || (clipboard_text && cell_paste))
+            {
+                can_paste = true;
+            }
+        } else if let Some(ctx) = self.focused_strings_grid(ui) {
+            let selected = self.strings_grid_selected_visual(ui, &ctx);
+            let editable = !ctx.read_only
+                && matches!(
+                    ctx.mode,
+                    crate::strings_doc::StringsMode::Lines
+                        | crate::strings_doc::StringsMode::List { .. }
+                );
+            if selected.is_some() {
+                can_copy = true;
+                can_select_none = true;
+                if editable {
+                    can_cut = true;
+                    can_delete = true;
+                }
+            }
+            if !ctx.read_only && clipboard_text && (editable || ui[ctx.grid].selection().is_some())
+            {
+                can_paste = true;
+            }
+        }
+        if has_map && has_selection {
+            can_cut = true;
+            can_copy = true;
+            can_delete = true;
+            can_select_none = true;
+        }
+        if has_map && self.clipboard.is_some() {
+            can_paste = true;
+        }
         crate::shell::commands::CommandAvailability {
             has_project,
             document_count: self
@@ -6632,6 +7437,13 @@ impl App {
             active_map: has_map,
             has_map_selection: has_selection,
             has_clipboard: self.clipboard.is_some(),
+            can_cut,
+            can_copy,
+            can_paste,
+            can_delete,
+            can_select_none,
+            can_back: self.nav_history.can_back(),
+            can_forward: self.nav_history.can_forward(),
             git_repo: has_project && self.git.repo_root.is_some(),
             has_build_targets: has_project && !targets.is_empty(),
         }
@@ -6657,14 +7469,39 @@ impl App {
         menus::set_map_commands(ui, self.form, map_state.is_some());
         let (grid, specs) = map_state.unwrap_or((false, false));
         menus::set_map_view_checks(ui, self.form, grid, specs);
-        let has_selection = active_document
-            .and_then(|document| document.map.as_ref())
-            .is_some_and(|map| map.edit.selection.is_some());
-        menus::set_map_selection_commands(ui, self.form, has_selection, self.clipboard.is_some());
-        let can_back = self.nav_history.can_back();
-        let can_forward = self.nav_history.can_forward();
+        let availability = self.command_availability(ui);
+        menus::set_edit_selection_commands(
+            ui,
+            self.form,
+            availability.can_cut,
+            availability.can_copy,
+            availability.can_paste,
+            availability.can_delete,
+            availability.can_select_none,
+        );
+        menus::set_navigation_commands(
+            ui,
+            self.form,
+            availability.can_back,
+            availability.can_forward,
+        );
         let active_map = active_document.and_then(|document| document.map.as_ref());
-        toolbar::set_map_state(ui, self.toolbar, active_map, can_back, can_forward);
+        toolbar::set_map_state(ui, self.toolbar, active_map);
+        toolbar::set_navigation_state(
+            ui,
+            self.toolbar,
+            has_project,
+            availability.can_back,
+            availability.can_forward,
+        );
+        toolbar::set_edit_actions(
+            ui,
+            self.toolbar,
+            availability.can_cut,
+            availability.can_copy,
+            availability.can_paste,
+            availability.can_delete,
+        );
     }
 
     pub(crate) fn refresh_view_checks(&self, ui: &mut Ui<Msg>) {

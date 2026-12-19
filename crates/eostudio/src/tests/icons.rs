@@ -184,7 +184,10 @@ fn fb2_toolbar_map_and_record_screenshots() {
     w2_settle_thumbs(&mut h);
     let _ = h.render();
     let toolbar = h.app().toolbar;
-    for &index in crate::shell::toolbar::MAP_BUTTONS {
+    for &index in crate::shell::toolbar::MAP_BUTTONS
+        .iter()
+        .chain(crate::shell::toolbar::NAV_BUTTONS)
+    {
         assert!(
             h.ui()[toolbar].is_button_visible(index),
             "map toolbar button {index} is visible on a map tab"
@@ -329,6 +332,12 @@ fn fb2_toolbar_map_and_record_screenshots() {
         assert!(
             !h.ui()[toolbar].is_button_visible(index),
             "map toolbar button {index} is hidden on a record tab"
+        );
+    }
+    for &index in crate::shell::toolbar::NAV_BUTTONS {
+        assert!(
+            h.ui()[toolbar].is_button_visible(index),
+            "navigation toolbar button {index} stays visible on a record tab"
         );
     }
     for index in [
