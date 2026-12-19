@@ -144,6 +144,7 @@ pub(super) fn build(
             .accessible_name("Fields")
             .row_select(true)
             .indicator(false)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 600, 300)
             .column(GridColumn::new("Name").width(96))
             .column(GridColumn::new("Type").width(72))
@@ -255,6 +256,7 @@ pub(super) fn build(
             .accessible_name("Cases")
             .row_select(true)
             .indicator(false)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 400, 160)
             .column(GridColumn::new("When").width(125))
             .column(GridColumn::new("Label").width(90))
@@ -327,6 +329,7 @@ pub(super) fn build(
             .accessible_name("Groups")
             .row_select(true)
             .indicator(false)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 500, 300)
             .column(GridColumn::new("Name").width(130))
             .column(GridColumn::new("Help").width(190))
@@ -478,6 +481,7 @@ pub(super) fn build(
             .accessible_name("Choice values")
             .row_select(true)
             .indicator(false)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 500, 180)
             .on_select({
                 let doc = doc_key.clone();
@@ -566,6 +570,7 @@ pub(super) fn build(
             .accessible_name("Attributes")
             .row_select(true)
             .indicator(false)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 400, 120)
             .column(GridColumn::new("Attribute").width(150).read_only())
             .column(GridColumn::new("Value").width(250))
@@ -704,6 +709,7 @@ pub(super) fn build(
             .accessible_name("Layout items")
             .row_select(true)
             .indicator(false)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 500, 320)
             .column(GridColumn::new("Item").width(130).read_only())
             .column(GridColumn::new("Field").width(110))
@@ -778,7 +784,7 @@ pub(super) fn build(
             .accessible_name("File header")
             .row_select(true)
             .indicator(false)
-            .row_height(22)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 400, 90)
             .column(GridColumn::new("Role").width(120))
             .column(GridColumn::new("Encoding").width(130))
@@ -865,6 +871,7 @@ pub(super) fn build(
             .accessible_name("Sample fields")
             .row_select(true)
             .indicator(false)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 220, 200)
             .column(GridColumn::new("Field").width(130).read_only())
             .column(GridColumn::new("Range").width(64).read_only())
@@ -2421,6 +2428,14 @@ fn layout_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
         let list_w = 210;
         let list_h = (h - 40).max(240);
         set_bounds!(ui, state.sample_records, margin, 8, list_w, list_h);
+        let records_w = crate::list_style::report_usable_width(
+            ui,
+            state.sample_records,
+            list_w,
+            state.sample_record_rows.len(),
+            16,
+        );
+        ui[state.sample_records].set_column_width(0, records_w);
         let right_x = margin + list_w + 8;
         let right_w = (content_w - right_x - margin).max(260);
         let combo_w = right_w.min(170);
@@ -2460,6 +2475,14 @@ fn layout_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
         reveal_sample_field(ui, state);
     } else {
         set_bounds!(ui, state.sample_records, margin, 8, full_w, 110);
+        let records_w = crate::list_style::report_usable_width(
+            ui,
+            state.sample_records,
+            full_w,
+            state.sample_record_rows.len(),
+            16,
+        );
+        ui[state.sample_records].set_column_width(0, records_w);
         let combo_w = full_w.saturating_sub(48).min(150);
         set_bounds!(ui, state.sample_layout_label, margin, 128, 46, 14);
         set_bounds!(ui, state.sample_layout_combo, margin + 48, 124, combo_w, 21);

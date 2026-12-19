@@ -335,12 +335,13 @@ impl FindState {
         } else {
             ui.widget_rect(list).map_or(842, |rect| rect.width)
         };
-        if !self.custom_widths {
-            for (index, width) in find_column_widths(width).into_iter().enumerate() {
-                ui[list].set_column_width(index, width);
-            }
-        }
         let Some(project) = project else {
+            if !self.custom_widths {
+                let usable = crate::list_style::report_usable_width(ui, list, width, 0, 16);
+                for (index, width) in find_column_widths(usable).into_iter().enumerate() {
+                    ui[list].set_column_width(index, width);
+                }
+            }
             self.view_rows.clear();
             self.group_count = 0;
             ui[list].set_virtual_rows(0, |_| ListItem::new(""));
@@ -386,6 +387,18 @@ impl FindState {
         self.group_count = groups.len();
         self.view_rows = view_rows;
         let count = rows.len();
+        if !self.custom_widths {
+            let usable = crate::list_style::report_usable_width(
+                ui,
+                list,
+                width,
+                count + self.group_count,
+                16,
+            );
+            for (index, width) in find_column_widths(usable).into_iter().enumerate() {
+                ui[list].set_column_width(index, width);
+            }
+        }
         let rows = Arc::new(rows);
         let closure_rows = rows.clone();
         ui[list].set_images(self.images.clone());
@@ -454,13 +467,13 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
     );
     let match_case = ui.add(
         row,
-        CheckBox::new("Match &case")
+        CheckBox::new("Match &Case")
             .bounds(204, 8, 86, 17)
             .on_change(|on| Msg::Find(FindMsg::SetMatchCase(on))),
     );
     let whole_word = ui.add(
         row,
-        CheckBox::new("&Whole word")
+        CheckBox::new("&Whole Word")
             .bounds(296, 8, 92, 17)
             .on_change(|on| Msg::Find(FindMsg::SetWholeWord(on))),
     );
@@ -536,8 +549,8 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
     }
 }
 
-fn find_column_widths(total: i32) -> [i32; 2] {
-    let available = (total - 24).max(260);
+fn find_column_widths(usable: i32) -> [i32; 2] {
+    let available = usable.max(260);
     let result = ((available * 42) / 100).clamp(190, 380);
     let matched = (available - result).max(160);
     [result, matched]
@@ -784,7 +797,9 @@ impl App {
                 self.find.panel_width = width;
                 if !self.find.custom_widths {
                     let list = self.find.widgets.list;
-                    for (index, width) in find_column_widths(width).into_iter().enumerate() {
+                    let rows = self.find.results.len() + self.find.group_count;
+                    let usable = crate::list_style::report_usable_width(ui, list, width, rows, 16);
+                    for (index, width) in find_column_widths(usable).into_iter().enumerate() {
                         ui[list].set_column_width(index, width);
                     }
                 }

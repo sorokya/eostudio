@@ -215,7 +215,7 @@ fn ellipsized(ui: &Ui<Msg>, text: &str, width: i32) -> String {
     if ui.text_size(text, false).width <= width {
         return text.to_owned();
     }
-    let dots = "...";
+    let dots = "\u{2026}";
     let dots_w = ui.text_size(dots, false).width;
     let mut out = String::new();
     for ch in text.chars() {

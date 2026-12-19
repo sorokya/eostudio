@@ -466,6 +466,38 @@ fn git_history_and_semantic_diff_documents() {
         history.commits.len()
     };
     assert_eq!(history_len, 2);
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == history_doc)
+            .expect("history doc");
+        let Some(GitDoc::History(history)) = document.git.as_ref() else {
+            panic!("expected history document");
+        };
+        let list = history.list;
+        let rect = h.widget_rect(list).expect("history list visible");
+        let widths: Vec<i32> = h.ui()[list]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        let border = h.ui().theme_metrics().field_border.max(0) * 2;
+        let total: i32 = widths.iter().sum();
+        assert!(
+            widths[1] > 380,
+            "history Summary column stretches past its initial width: {widths:?}"
+        );
+        assert!(
+            total <= rect.width - border && total >= rect.width - border - 16,
+            "history columns fill the list without a header stub: {total} in {} ({widths:?})",
+            rect.width
+        );
+    }
+    save_app_screenshot(&mut h, "w5-git-history.png");
 
     // Double-clicking the newest commit opens the record field diff document.
     h.send(Msg::Git(GitMsg::HistoryActivate {
@@ -1430,6 +1462,55 @@ fn polish1_screenshots_record_diff_and_map_diff() {
     let _ = h.render();
     let _ = h.render();
     save_app_screenshot(&mut h, "polish1-map-diff.png");
+}
+
+#[test]
+fn w5_git_history_list_columns_fill_both_sizes() {
+    let temp = TempDir::new("w5-git-history-sizes");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    edit_working_tree(&mut project);
+    save_project(&mut project, &repo);
+    git_commit_all(&repo, "Update data");
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let config = temp.path.join(format!("config-{label}"));
+        let (_hooks, mut h) = start_app_sized(&repo, &config, width, height);
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::History,
+            node_key: "record:items:wooden_sword".to_owned(),
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        let list = h
+            .app()
+            .documents
+            .iter()
+            .find_map(|document| match document.git.as_ref() {
+                Some(GitDoc::History(history)) => Some(history.list),
+                _ => None,
+            })
+            .expect("history list");
+        let rect = h.widget_rect(list).expect("history list visible");
+        let widths: Vec<i32> = h.ui()[list]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        let border = h.ui().theme_metrics().field_border.max(0) * 2;
+        let total: i32 = widths.iter().sum();
+        assert!(
+            widths[1] > 380,
+            "{label}: history Summary column stretches: {widths:?}"
+        );
+        assert!(
+            total <= rect.width - border && total >= rect.width - border - 16,
+            "{label}: history columns fill the list width without a stub: {total} in {} ({widths:?})",
+            rect.width
+        );
+        save_app_screenshot(&mut h, &format!("w5-git-history-{label}.png"));
+    }
 }
 
 fn start_app_sized(

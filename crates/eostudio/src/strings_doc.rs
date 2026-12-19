@@ -45,8 +45,9 @@ use crate::shell::status;
 
 /// Width of the fixed No. column.
 const LINE_COL_WIDTH: i32 = 58;
-/// bevel Grid's default row height, also the header row height (`grid.rs`).
-const GRID_ROW_HEIGHT: i32 = 24;
+/// Single-line text row height shared by the list documents (also the grid
+/// header row height, VC1).
+pub(crate) const GRID_ROW_HEIGHT: i32 = crate::list_style::TEXT_ROW_HEIGHT;
 /// Minimum width of one language column in a grouped table.
 const MIN_LANGUAGE_COL_WIDTH: i32 = 80;
 /// Initial width of a language column before the grid fills its body.
@@ -536,23 +537,35 @@ pub fn build_strings_document(
     } else {
         "line"
     };
+    let add_caption = if is_list {
+        "Add &Word"
+    } else if is_lines {
+        "Add &Line"
+    } else if paired {
+        "Add &Dialog"
+    } else if is_group {
+        "Add &Text"
+    } else {
+        "Add"
+    };
+    let add_hint = if is_list {
+        "Add a blank word at the end of the list"
+    } else if is_lines {
+        "Add a blank line at the end of the table"
+    } else if paired {
+        "Add a blank dialog at the end of the table"
+    } else if is_group {
+        "Add a blank text row at the end of the table"
+    } else {
+        "Add"
+    };
     let add_button = ui.add(
         toolbar,
         button(
-            "&Add",
-            if is_list {
-                "Add a blank word at the end of the list"
-            } else if is_lines {
-                "Add a blank line at the end of the table"
-            } else if paired {
-                "Add a blank dialog at the end of the table"
-            } else if is_group {
-                "Add a blank text row at the end of the table"
-            } else {
-                "Add"
-            },
+            add_caption,
+            add_hint,
             204,
-            52,
+            80,
             StringsMsg::AddLine {
                 doc: doc_key.clone(),
             },
@@ -568,7 +581,7 @@ pub fn build_strings_document(
         button(
             "Insert &Above",
             &insert_hint,
-            262,
+            290,
             86,
             StringsMsg::InsertLine {
                 doc: doc_key.clone(),
@@ -585,7 +598,7 @@ pub fn build_strings_document(
         button(
             "&Remove",
             &remove_hint,
-            354,
+            382,
             64,
             StringsMsg::RemoveLine {
                 doc: doc_key.clone(),
@@ -598,7 +611,7 @@ pub fn build_strings_document(
         button(
             "Move &Up",
             &up_hint,
-            424,
+            452,
             76,
             StringsMsg::MoveLine {
                 doc: doc_key.clone(),
@@ -612,7 +625,7 @@ pub fn build_strings_document(
         button(
             "Move &Down",
             &down_hint,
-            506,
+            534,
             88,
             StringsMsg::MoveLine {
                 doc: doc_key.clone(),
@@ -625,7 +638,7 @@ pub fn build_strings_document(
         button(
             "&Sort",
             "Sort the words alphabetically",
-            600,
+            628,
             50,
             StringsMsg::SortWords {
                 doc: doc_key.clone(),
@@ -760,6 +773,7 @@ pub fn build_strings_document(
         .align(Align::Client)
         .header(true)
         .indicator(false)
+        .row_height(GRID_ROW_HEIGHT)
         .row_select(true)
         .row_resize(false)
         .visible(!is_derived)

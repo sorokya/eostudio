@@ -276,6 +276,16 @@ fn open_history_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
                 .subitem(format_commit_time(commit.time))
         })
         .collect();
+    let resize_doc = doc_key.clone();
+    ui.add(
+        root,
+        Canvas::new().align(Align::Client).on_resize(move |size| {
+            Msg::Git(GitMsg::HistoryResize {
+                doc: resize_doc.clone(),
+                width: size.width,
+            })
+        }),
+    );
     let list = ui.add(
         root,
         ListView::new()
@@ -1258,6 +1268,28 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) -
     match message {
         GitMsg::HistoryActivate { doc, row } => {
             open_commit_diff(app, ui, &doc, row);
+            true
+        }
+        GitMsg::HistoryResize { doc, width } => {
+            if let Some(document) = app.documents.iter().find(|document| document.key == doc)
+                && let Some(GitDoc::History(history)) = document.git.as_ref()
+            {
+                let usable = crate::list_style::report_usable_width(
+                    ui,
+                    history.list,
+                    width,
+                    history.commits.len(),
+                    0,
+                );
+                let commit = 84;
+                let author = 150;
+                let date = 140;
+                let summary = (usable - commit - author - date).max(120);
+                for (index, column_width) in [commit, summary, author, date].into_iter().enumerate()
+                {
+                    ui[history.list].set_column_width(index, column_width);
+                }
+            }
             true
         }
         GitMsg::DiffScroll { doc, delta } => {

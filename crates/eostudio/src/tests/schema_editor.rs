@@ -1933,6 +1933,11 @@ fn assert_schema_grid_fits(
     let border = metrics.field_border.max(0) * 2;
     let rows = h.ui()[grid].rows() as i32;
     let row_h = h.ui()[grid].get_row_height(0).max(1);
+    assert_eq!(
+        row_h,
+        crate::list_style::TEXT_ROW_HEIGHT,
+        "{label}: schema grids share the single-line text row height"
+    );
     let inner_h = (rect.height - border).max(0);
     let vbar = rows * row_h > (inner_h - row_h).max(0);
     let usable = rect.width

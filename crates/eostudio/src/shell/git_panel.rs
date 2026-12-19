@@ -645,7 +645,7 @@ fn refresh_git_ui(app: &mut App, ui: &mut Ui<Msg>) {
     }
 
     let mut notice = if let Some(operation) = app.git.busy {
-        format!("Running {}...", operation_label(operation))
+        format!("Running {}\u{2026}", operation_label(operation))
     } else if !has_repo {
         "No Git repository. Use Git > Initialize Repository to create one.".to_owned()
     } else if !app.git.git_available {
@@ -1077,7 +1077,17 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
                 return;
             }
             let list = app.git.widgets.list;
-            let inner = (width - 22).max(200);
+            let mut display_rows = app.git.rows.len();
+            let mut previous: Option<(u8, &str)> = None;
+            for row in &app.git.rows {
+                let key = (row.group_rank, row.group_title.as_str());
+                if previous != Some(key) {
+                    display_rows += 1;
+                    previous = Some(key);
+                }
+            }
+            let inner =
+                crate::list_style::report_usable_width(ui, list, width, display_rows, 16).max(200);
             let status_w = (inner / 3).clamp(110, 360);
             let name_w = (inner - status_w).max(120);
             ui[list].set_column_width(0, name_w);
@@ -1126,7 +1136,8 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
         | GitMsg::DiffMapKey { .. }
         | GitMsg::DiffMapResize { .. }
         | GitMsg::DiffMapZoom { .. }
-        | GitMsg::HistoryActivate { .. } => {}
+        | GitMsg::HistoryActivate { .. }
+        | GitMsg::HistoryResize { .. } => {}
     }
 }
 

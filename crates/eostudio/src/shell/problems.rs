@@ -83,7 +83,7 @@ impl ProblemRow {
                 text.push_str(&format!("\n  {place}"));
             }
             if self.places.len() > 24 {
-                text.push_str(&format!("\n  ... and {} more", self.places.len() - 24));
+                text.push_str(&format!("\n  \u{2026} and {} more", self.places.len() - 24));
             }
         }
         text
@@ -249,7 +249,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
     );
     ui.add(
         collapsed_row,
-        LinkLabel::new("Show problems")
+        LinkLabel::new("Show Problems")
             .bounds(8, 2, 120, 16)
             .on_click(Msg::Problems(ProblemsMsg::ToggleCollapsed)),
     );
@@ -346,7 +346,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
     ui[empty_label].set_visible(false);
     let clear_link = ui.add(
         body,
-        LinkLabel::new("Show all problems")
+        LinkLabel::new("Show All Problems")
             .bounds(12, 74, 140, 15)
             .on_click(Msg::Problems(ProblemsMsg::ClearFilters)),
     );
@@ -370,8 +370,8 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
 /// compact so Message gets the flexible remainder, even in the narrow dock
 /// beside an open map. Location ellipsizes (the row tooltip carries the full
 /// text).
-fn problem_column_widths(total: i32) -> [i32; 4] {
-    let available = (total - 24).max(260);
+fn problem_column_widths(usable: i32) -> [i32; 4] {
+    let available = usable.max(260);
     let severity = if available < 620 { 72 } else { 96 };
     let code = if available < 620 {
         104
@@ -676,7 +676,14 @@ impl App {
                 self.problem_state.panel_width = width;
                 if !self.problem_state.custom_widths {
                     let list = self.problem_state.list;
-                    for (index, width) in problem_column_widths(width).into_iter().enumerate() {
+                    let usable = crate::list_style::report_usable_width(
+                        ui,
+                        list,
+                        width,
+                        self.problem_state.view.len(),
+                        16,
+                    );
+                    for (index, width) in problem_column_widths(usable).into_iter().enumerate() {
                         ui[list].set_column_width(index, width);
                     }
                 }
@@ -730,7 +737,7 @@ impl App {
             return;
         }
         if announce {
-            status::set_message(ui, self.status, "Validating project...");
+            status::set_message(ui, self.status, "Validating project\u{2026}");
         }
         self.start_full_validation(ui, announce);
     }
@@ -844,7 +851,8 @@ impl App {
             ui.widget_rect(list).map_or(600, |rect| rect.width)
         };
         if !self.problem_state.custom_widths {
-            for (index, width) in problem_column_widths(width).into_iter().enumerate() {
+            let usable = crate::list_style::report_usable_width(ui, list, width, view.len(), 16);
+            for (index, width) in problem_column_widths(usable).into_iter().enumerate() {
                 ui[list].set_column_width(index, width);
             }
         }
@@ -1167,22 +1175,21 @@ mod tests {
 
     #[test]
     fn narrow_map_dock_gives_message_the_flexible_width() {
-        for total in [540, 620, 760, 1100, 1660] {
-            let widths = problem_column_widths(total);
-            let available = (total - 24).max(260);
+        for available in [516, 596, 736, 1076, 1636] {
+            let widths = problem_column_widths(available);
             assert_eq!(
                 widths.iter().sum::<i32>(),
                 available,
-                "total {total}: {widths:?}"
+                "usable {available}: {widths:?}"
             );
             assert!(
                 widths[3] >= widths[2] * 2,
-                "total {total}: Message {widths:?} gets the flexible width while Location ellipsizes"
+                "usable {available}: Message {widths:?} gets the flexible width while Location ellipsizes"
             );
-            let location_cap = if total < 620 { 120 } else { 220 };
+            let location_cap = if available < 620 { 120 } else { 220 };
             assert!(
                 widths[2] <= location_cap,
-                "total {total}: Location stays compact: {widths:?}"
+                "usable {available}: Location stays compact: {widths:?}"
             );
         }
     }

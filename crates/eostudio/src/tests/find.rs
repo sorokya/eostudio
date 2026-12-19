@@ -529,8 +529,24 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
     drive_find(&mut h);
     assert_eq!(h.app().find.results.len(), results_len);
 
-    // Screenshot: grouped Find results for "wraith" on the real project.
+    // The two columns fill the list width (no header stub after Match).
     let _ = h.render();
+    {
+        let list = h.app().find.widgets.list;
+        let rect = h.widget_rect(list).expect("find list in the dock");
+        let total: i32 = h.ui()[list]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .sum();
+        let border = h.ui().theme_metrics().field_border.max(0) * 2;
+        assert!(
+            total <= rect.width - border && total + 16 >= rect.width - border,
+            "find columns fill the list: {total} in {}",
+            rect.width
+        );
+    }
+    // Screenshot: grouped Find results for "wraith" on the real project.
     save_app_screenshot(&mut h, "m5-b-find-results.png");
 
     // Activate an NPC name result: opens the record and focuses+selects the field.

@@ -127,6 +127,11 @@ pub enum GitMsg {
         doc: DocKey,
         size: Size,
     },
+    /// A history document was resized; stretch its columns to the new width.
+    HistoryResize {
+        doc: DocKey,
+        width: i32,
+    },
     /// The map diff document switched between Before and After.
     DiffMapSide {
         doc: DocKey,
