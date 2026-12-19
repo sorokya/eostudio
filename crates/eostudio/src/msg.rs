@@ -13,7 +13,7 @@ use eostudio_core::index::Source;
 use eostudio_core::keys::Key;
 use eostudio_core::record::Value;
 use eostudio_core::validate::{Problem, Severity};
-use eostudio_render::{Direction, NpcAction};
+use eostudio_render::{CharacterAction, Direction, NpcAction};
 
 use crate::app::OpenProject;
 use crate::documents::DocKey;
@@ -847,6 +847,27 @@ pub enum PreviewMsg {
         doc: DocKey,
         direction: Direction,
     },
+    /// Item equipment preview appearance and pose controls.
+    ItemGender {
+        doc: DocKey,
+        male: bool,
+    },
+    ItemSkin {
+        doc: DocKey,
+        skin: i64,
+    },
+    ItemHair {
+        doc: DocKey,
+        style: i64,
+    },
+    ItemHairColour {
+        doc: DocKey,
+        colour: i64,
+    },
+    ItemAction {
+        doc: DocKey,
+        action: CharacterAction,
+    },
     SpellPlay {
         doc: DocKey,
         playing: bool,
@@ -879,6 +900,11 @@ impl PreviewMsg {
             | Self::NpcAction { doc, .. }
             | Self::NpcAnimate { doc, .. }
             | Self::ItemDirection { doc, .. }
+            | Self::ItemGender { doc, .. }
+            | Self::ItemSkin { doc, .. }
+            | Self::ItemHair { doc, .. }
+            | Self::ItemHairColour { doc, .. }
+            | Self::ItemAction { doc, .. }
             | Self::SpellPlay { doc, .. }
             | Self::SpellLoop { doc, .. }
             | Self::CurveAllocation { doc, .. }

@@ -840,6 +840,108 @@ pub fn sheet_frames(
     frames
 }
 
+/// The complete bitmap layout a new sheet entry needs, derived from an
+/// existing entry of the same library (its template): one row of frames per
+/// resource, keeping the kind's client frame sizes and resource offsets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SheetTemplate {
+    /// Frames in row-major order across the entry's resources.
+    pub frames: Vec<SheetFrame>,
+    /// Each bitmap to create: `(resource id, width, height)`, ascending by
+    /// resource id.
+    pub resources: Vec<(u32, u32, u32)>,
+    /// The common frame cell size when every frame has the same size.
+    pub frame_size: Option<(u32, u32)>,
+}
+
+/// Builds the expected frame and resource layout for a new entry `new_id`
+/// from an existing `template_id` in the same library.
+///
+/// `stored_resources` is every resource id stored in the library and
+/// `sizes(resource)` returns a bitmap's pixel size. Effect strips adjust
+/// their frame count for `new_id` (`effect_frame_count`); other sheet kinds
+/// keep the template's one-frame-per-resource sizes.
+pub fn sheet_template(
+    file: &str,
+    template_id: u32,
+    new_id: u32,
+    stored_resources: &[u32],
+    sizes: &impl Fn(u32) -> Option<(u32, u32)>,
+) -> Option<SheetTemplate> {
+    let layout = gfx_lib::library_info(file)?.layout;
+    let LibraryLayout::Sheets(kind) = layout else {
+        return None;
+    };
+    let template_base = *gfx_lib::entry_resources(file, template_id).first()?;
+    let new_base = *gfx_lib::entry_resources(file, new_id).first()?;
+    let template_frames = sheet_frames(file, template_id, stored_resources, sizes);
+    if template_frames.is_empty() {
+        return None;
+    }
+    // One template sample per resource offset; sheet_frames groups resources
+    // in ascending resource order.
+    let mut samples: std::collections::BTreeMap<u32, SheetFrame> =
+        std::collections::BTreeMap::new();
+    for frame in template_frames {
+        let Some(offset) = frame.resource.checked_sub(template_base) else {
+            continue;
+        };
+        samples.entry(offset).or_insert(frame);
+    }
+    if samples.is_empty() {
+        return None;
+    }
+    let effect_frames = if kind == SheetKind::Effect {
+        let effect_id = u8::try_from(new_id.saturating_sub(1)).ok()?;
+        Some(effect_frame_count(effect_id).unwrap_or(1).max(1))
+    } else {
+        None
+    };
+    let mut frames = Vec::new();
+    let mut resources = Vec::new();
+    for (offset, sample) in samples {
+        let Some(template_dims) = sizes(sample.resource) else {
+            continue;
+        };
+        let Some(new_resource) = new_base.checked_add(offset) else {
+            continue;
+        };
+        if let Some(count) = effect_frames {
+            let cell_w = sample.rect.width.max(1);
+            let cell_h = sample.rect.height.max(1);
+            let new_w = cell_w.checked_mul(count)?;
+            let new_h = cell_h;
+            let layout = resource_layout(file, new_id, new_resource, new_w, new_h);
+            for mut frame in layout.frames {
+                frame.resource = new_resource;
+                frame.slice = frames.len();
+                frames.push(frame);
+            }
+            resources.push((new_resource, new_w, new_h));
+        } else {
+            let mut frame = sample;
+            frame.resource = new_resource;
+            frame.slice = frames.len();
+            frames.push(frame);
+            resources.push((new_resource, template_dims.0, template_dims.1));
+        }
+    }
+    if frames.is_empty() {
+        return None;
+    }
+    let first = (frames[0].rect.width, frames[0].rect.height);
+    let frame_size = frames
+        .iter()
+        .all(|frame| (frame.rect.width, frame.rect.height) == first)
+        .then_some(first);
+    resources.sort_unstable_by_key(|(resource, _, _)| *resource);
+    Some(SheetTemplate {
+        frames,
+        resources,
+        frame_size,
+    })
+}
+
 /// Copies the pixels of `rect` out of `image`.
 pub fn slice_image(image: &Rgba8Image, rect: SheetRect) -> Option<Rgba8Image> {
     if !rect.fits(image.width, image.height) {
@@ -1103,6 +1205,35 @@ mod tests {
         let layout = resource_layout("gfx021", 1, 105, 23, 23);
         assert_eq!(layout.frames.len(), 1);
         assert_eq!(layout.frames[0].caption, "Walk Down 1");
+    }
+
+    #[test]
+    fn sheet_template_maps_resources_and_effect_frame_counts() {
+        let npc_ids: Vec<u32> = (101..=118).collect();
+        let tpl =
+            sheet_template("gfx021", 1, 2, &npc_ids, &|_| Some((23, 23))).expect("NPC template");
+        assert_eq!(tpl.frame_size, Some((23, 23)));
+        assert_eq!(tpl.frames.len(), 18);
+        assert_eq!(tpl.resources.len(), 18);
+        assert_eq!(tpl.resources[0], (141, 23, 23));
+        assert_eq!(tpl.frames[0].resource, 141);
+        assert_eq!(tpl.frames[0].caption, "Stand Down");
+
+        // Effect strips keep the frame cell size but use the new entry's
+        // magic-mapper frame count.
+        let effect_ids: Vec<u32> = (101..=103).collect();
+        let same = sheet_template("gfx024", 1, 2, &effect_ids, &|_| Some((400, 100)))
+            .expect("effect template");
+        assert_eq!(same.resources[0], (104, 400, 100));
+        assert_eq!(same.frames.len(), 12);
+        let single = sheet_template("gfx024", 1, 35, &effect_ids, &|_| Some((400, 100)))
+            .expect("single-frame effect template");
+        assert_eq!(single.resources[0], (203, 100, 100));
+        assert_eq!(single.frames.len(), 3);
+        assert_eq!(single.frame_size, Some((100, 100)));
+
+        // Non-sheet libraries have no sheet template.
+        assert!(sheet_template("gfx003", 101, 500, &[101], &|_| Some((64, 32))).is_none());
     }
 
     #[test]

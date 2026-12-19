@@ -1355,7 +1355,7 @@ fn apply_frame_edits(
         status::set_message(ui, app.status, "No frame pixels changed");
         return false;
     };
-    match app.execute_project_command(ui, command) {
+    match app.execute_command(ui, key, command, false) {
         Ok(_) => {
             let title = display::gfx_sheet_title(Some(&project), &file, entry_id);
             status::set_message(ui, app.status, format!("{verb} in {title}"));

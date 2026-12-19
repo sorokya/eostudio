@@ -1,8 +1,11 @@
 use super::harness::*;
 
+use crate::dialogs;
+
 use bevel::{DroppedFile, FolderDialogResult, ModalResult};
 use eostudio_core::gfx_sheet;
 use eostudio_core::project::NativeFs;
+use eostudio_core::record::Value;
 use eostudio_egf::bitmap::{Rgba8Image, decode_dib};
 use eostudio_egf::png::{decode_png, encode_png};
 
@@ -248,13 +251,22 @@ fn fb5_sheets_replace_effect_frame_export_and_undo() {
     }
     assert_eq!(load_resource_png(&h, "gfx024", 102), original_102_png);
     assert_eq!(load_resource_png(&h, "gfx024", 103), original_103_png);
+    let sheet_undo = {
+        let index = doc_index(&h, &doc);
+        let document = &h.app().documents[index];
+        (
+            document.undo.undo_command().map(|command| command.label()),
+            document.dirty,
+        )
+    };
     assert!(
-        h.app()
-            .project_undo
-            .undo_command()
-            .is_some_and(|command| command.label().contains("gfx024")),
-        "frame replace is one project undo step"
+        sheet_undo
+            .0
+            .as_deref()
+            .is_some_and(|label| label.contains("gfx024")),
+        "frame replace is one document undo step"
     );
+    assert!(sheet_undo.1, "sheet tab shows unsaved changes");
 
     // Export after the edit: only the replaced frame's pixels in resource 101 differ.
     let edited_egf = client_egf_bytes(&h, "gfx024");
@@ -917,4 +929,303 @@ fn fb5_sheets_palette_screenshots() {
         drop(h);
         drop(hooks);
     }
+}
+
+#[test]
+fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("w7-sheet-add") else {
+        eprintln!("skipping w7_sheet_add: test data is missing");
+        return;
+    };
+    let next = dialogs::gfx_next_free_entry(&project, "gfx021");
+    let library = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(library.clone())));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: library,
+        action: crate::msg::GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let (template, warnings_label, ok, blank_button) = {
+        let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        assert!(dialog.sheet_mode);
+        assert!(dialog.slots.is_empty(), "no 40-row slot list");
+        (
+            dialog.template.clone().expect("sheet template"),
+            dialog.warnings_label,
+            dialog.ok,
+            dialog.blank_button.expect("blank entry button"),
+        )
+    };
+    let (fw, fh) = template.frame_size.expect("uniform NPC frame cells");
+    let count = template.frames.len();
+    assert_eq!(count, 18, "NPC sheet has 18 frames");
+    assert_eq!((fw, fh), (23, 23));
+    assert!(
+        !h.ui()[ok].is_enabled(),
+        "Add is disabled until a complete image is chosen"
+    );
+    let waiting = h.ui()[warnings_label].caption().to_owned();
+    assert!(
+        waiting.contains("Choose one strip or grid image for all 18 frames")
+            && waiting.contains("blank entry"),
+        "plain waiting reason: {waiting}"
+    );
+
+    // A wrong-size image is refused with a plain reason, never added silently.
+    let wrong = temp.path.join("wrong.png");
+    fs::write(&wrong, solid_png(40, 40, [120, 30, 200, 255])).expect("write wrong PNG");
+    h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Open {
+            path: wrong.to_string_lossy().into_owned(),
+            filter: 0,
+            read_only: false,
+        },
+    )));
+    let _ = h.render();
+    assert!(
+        !h.ui()[ok].is_enabled(),
+        "an incomplete or wrongly sized image cannot be added"
+    );
+    let refusal = h.ui()[warnings_label].caption().to_owned();
+    assert!(
+        refusal.contains("The image is 40 \u{00d7} 40")
+            && refusal.contains("18 frames of 23 \u{00d7} 23")
+            && !refusal.contains("Ready"),
+        "plain refusal reason: {refusal}"
+    );
+
+    // A 6-column x 3-row grid PNG slices into the 18 frames in order.
+    let grid = temp.path.join("npc-grid.png");
+    let color_for = |index: usize| [10 + index as u8 * 9, 60, 200, 255];
+    let png = make_png(fw * 6, fh * 3, |x, y| {
+        let col = x / fw;
+        let row = y / fh;
+        color_for((row * 6 + col) as usize)
+    });
+    fs::write(&grid, png).expect("write grid PNG");
+    h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Open {
+            path: grid.to_string_lossy().into_owned(),
+            filter: 0,
+            read_only: false,
+        },
+    )));
+    let _ = h.render();
+    assert!(
+        h.ui()[ok].is_enabled(),
+        "a complete grid PNG enables Add: {}",
+        h.ui()[warnings_label].caption()
+    );
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none());
+
+    let created: Vec<u32> = template
+        .resources
+        .iter()
+        .map(|(resource, _, _)| *resource)
+        .collect();
+    let open = h.app().open.as_ref().unwrap();
+    let root = open.path.to_string_lossy().into_owned();
+    for (resource, _, _) in &template.resources {
+        let image = open
+            .project
+            .gfx_load_image(&NativeFs, &root, "gfx021", *resource)
+            .expect("created NPC sheet bitmap");
+        assert_eq!((image.width, image.height), (fw, fh));
+    }
+    // Frame order matches the template frames: resource slot k's pixels come
+    // from grid cell k, including the right edge of each cell.
+    for (index, frame) in template.frames.iter().enumerate() {
+        let image = open
+            .project
+            .gfx_load_image(&NativeFs, &root, "gfx021", frame.resource)
+            .expect("frame resource");
+        let expected = color_for(index);
+        for (x, y) in [(0u32, 0u32), (fw - 1, 0), (0, fh - 1), (fw - 1, fh - 1)] {
+            let at = ((y * image.width + x) * 4) as usize;
+            assert_eq!(
+                &image.pixels[at..at + 4],
+                &expected,
+                "frame {index} pixel ({x},{y})"
+            );
+        }
+    }
+    let new_frames = gfx_sheet::sheet_frames(
+        "gfx021",
+        next,
+        &open.project.gfx_ids("gfx021"),
+        &|resource| {
+            open.project
+                .gfx_load_image(&NativeFs, &root, "gfx021", resource)
+                .ok()
+                .map(|image| (image.width, image.height))
+        },
+    );
+    assert_eq!(new_frames.len(), 18, "added entry is complete");
+
+    // Undo removes every bitmap of the entry from this library document.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        for resource in &created {
+            assert!(
+                open.project.gfx_format("gfx021", *resource).is_none(),
+                "undo removes bitmap {resource}"
+            );
+        }
+    }
+
+    // Blank Entry creates every template bitmap at the template size in black.
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Gfx(
+        "gfx021".to_owned(),
+    ))));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: DocKey::Gfx("gfx021".to_owned()),
+        action: crate::msg::GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let (blank_template, current_blank) = {
+        let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        (
+            dialog.template.clone().expect("template"),
+            dialog.blank_button.expect("blank button"),
+        )
+    };
+    assert!(h.ui()[current_blank].is_enabled());
+    let _ = blank_button;
+    // The template updates with the entry id on undo/redo; use its resources.
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Yes)));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none());
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let root = open.path.to_string_lossy().into_owned();
+        for (resource, width, height) in &blank_template.resources {
+            let image = open
+                .project
+                .gfx_load_image(&NativeFs, &root, "gfx021", *resource)
+                .expect("blank sheet bitmap");
+            assert_eq!((image.width, image.height), (*width, *height));
+            assert!(
+                image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|pixel| *pixel == [0, 0, 0, 255]),
+                "blank frame is the black colour key"
+            );
+        }
+    }
+}
+
+#[test]
+fn w7_sheet_undo_history_is_isolated_and_survives_other_tabs() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("w7-sheet-undo") else {
+        eprintln!("skipping w7_sheet_undo: test data is missing");
+        return;
+    };
+    let doc_a = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: 7,
+    };
+    let doc_b = DocKey::GfxSheet {
+        file: "gfx024".to_owned(),
+        id: 1,
+    };
+    for doc in [&doc_a, &doc_b] {
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+    }
+    h.send(Msg::Document(DocumentMsg::Activate(doc_a.clone())));
+    click_sheet_frame(&mut h, &doc_a, 0, false, false);
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: doc_a.clone(),
+        action: crate::msg::GfxSheetAction::Clear,
+    }));
+    h.send(Msg::Document(DocumentMsg::Activate(doc_b.clone())));
+    click_sheet_frame(&mut h, &doc_b, 0, false, false);
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: doc_b.clone(),
+        action: crate::msg::GfxSheetAction::Clear,
+    }));
+    let _ = h.render();
+    let (dirty_a, dirty_b) = {
+        let a = &h.app().documents[doc_index(&h, &doc_a)];
+        let b = &h.app().documents[doc_index(&h, &doc_b)];
+        (a.dirty, b.dirty)
+    };
+    assert!(dirty_a && dirty_b, "both sheet tabs show unsaved changes");
+
+    // Undo in sheet B leaves sheet A's history and pixels untouched.
+    let a_resource = sheet_doc(&h, &doc_a).frames[0].resource;
+    let b_resource = sheet_doc(&h, &doc_b).frames[0].resource;
+    let a_after = load_resource_image(&h, "gfx021", a_resource);
+    let b_before = load_resource_image(&h, "gfx024", b_resource);
+    assert_eq!(&b_before.pixels[..4], &[0, 0, 0, 255]);
+    h.send(Msg::Document(DocumentMsg::Activate(doc_b.clone())));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        load_resource_image(&h, "gfx024", b_resource)
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| *pixel != [0, 0, 0, 255]),
+        "undo in sheet B restores its own frame"
+    );
+    assert_eq!(load_resource_image(&h, "gfx021", a_resource), a_after);
+    assert!(
+        h.app().documents[doc_index(&h, &doc_a)].dirty,
+        "sheet A stays dirty"
+    );
+    assert!(!h.app().documents[doc_index(&h, &doc_b)].dirty);
+
+    // A record edit has its own history; undoing it does not disturb sheet A.
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned())
+        .expect("an item");
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let old_name =
+        match h.app().open.as_ref().unwrap().project.tables["items"][&item_key].get("name") {
+            Some(Value::Str(name)) => name.clone(),
+            other => panic!("item name: {other:?}"),
+        };
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: item_doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Renamed for undo".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let name_after =
+        match h.app().open.as_ref().unwrap().project.tables["items"][&item_key].get("name") {
+            Some(Value::Str(name)) => name.clone(),
+            other => panic!("item name: {other:?}"),
+        };
+    assert_eq!(name_after, old_name);
+    assert_eq!(
+        load_resource_image(&h, "gfx021", a_resource),
+        a_after,
+        "record undo never touches the sheet document's edits"
+    );
 }

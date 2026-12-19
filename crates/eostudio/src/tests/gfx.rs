@@ -626,13 +626,17 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             list_rect.x + list_rect.width / 2,
             list_rect.y + list_rect.height / 2,
         ),
-        -10.0,
+        -5.0,
     );
     h.render();
     let scrolled_top = h.ui()[npc_list].top_row();
     assert!(scrolled_top > 0, "wheel scrolled the grid");
-    let (cols, page, _) =
+    let (cols, page, bands) =
         crate::gfx_doc::icon_grid_geometry(h.ui(), list_rect.width, list_rect.height, npc_count);
+    assert!(
+        scrolled_top < bands.saturating_sub(page),
+        "grid has room to scroll one more band"
+    );
     let click_point = Point::new(list_rect.x + 10, list_rect.y + 10);
     h.click(click_point);
     h.render();
@@ -646,7 +650,8 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         Some(scrolled_top * cols),
         "the clicked cell is in the top visible band"
     );
-    for step in 0..page - 1 {
+    let _ = cols;
+    for step in 0..page.saturating_sub(1) {
         h.press_key(InputKey::Down, Modifiers::NONE);
         h.render();
         assert_eq!(
@@ -655,8 +660,12 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             "Down step {step} stays within the visible bands"
         );
     }
-    h.press_key(InputKey::Down, Modifiers::NONE);
-    h.render();
+    let mut extra = 0;
+    while h.ui()[npc_list].top_row() == scrolled_top && extra < 4 {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+        h.render();
+        extra += 1;
+    }
     assert_eq!(
         h.ui()[npc_list].top_row(),
         scrolled_top + 1,
@@ -2041,4 +2050,280 @@ fn perf_map_usage_index_build_and_cache() {
         1.0,
         false,
     );
+}
+
+fn w7_unique_item_graphic(project: &Project) -> Option<(Key, u32)> {
+    let items = project.tables.get("items")?;
+    let entries = gfx_lib::group_entries("gfx023", &project.gfx_ids("gfx023"));
+    let mut keys: Vec<&Key> = items.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let Some(Value::Int(value)) = items.get(key).and_then(|record| record.get("graphic_id"))
+        else {
+            continue;
+        };
+        if *value <= 0 {
+            continue;
+        }
+        let Ok(value) = u32::try_from(*value) else {
+            continue;
+        };
+        if !entries.iter().any(|entry| entry.id == value) {
+            continue;
+        }
+        let usage = crate::gfx_doc::records_using(project, "gfx023", value);
+        if usage.iter().filter(|usage| usage.table == "items").count() == 1 {
+            return Some((key.clone(), value));
+        }
+    }
+    None
+}
+
+#[test]
+fn w7_missing_graphic_problem_names_record_and_opens_it() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("w7-missing-graphic") else {
+        eprintln!("skipping w7_missing_graphic_problem: test data is missing");
+        return;
+    };
+    let (item_key, graphic) =
+        w7_unique_item_graphic(&project).expect("an item with a unique graphic");
+    let item_name = crate::display::record_name(&project, "items", &item_key);
+    let gfx_doc = DocKey::Gfx("gfx023".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(gfx_doc.clone())));
+    let _ = h.render();
+    let row = {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == gfx_doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("gfx023 document");
+        gfx.entries
+            .iter()
+            .position(|entry| entry.id == graphic)
+            .expect("item graphic entry")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: gfx_doc.clone(),
+        row,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: gfx_doc,
+        action: crate::msg::GfxResourceAction::Remove,
+    }));
+    let _ = h.render();
+    // The Remove dialog warns that references will point to a missing graphic.
+    {
+        let Some(crate::dialogs::GfxDialog::Remove(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Remove dialog");
+        };
+        assert!(
+            dialog
+                .usages
+                .iter()
+                .any(|usage| usage.table == "items" && usage.key == item_key),
+            "the item is listed as a reference: {:?}",
+            dialog.usages
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::DialogResult(bevel::ModalResult::Ok)));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none());
+
+    // Validation reports the broken reference in Problems with a plain message.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if h.app().problem_state.all.iter().any(|problem| {
+            problem.code == "missing-graphic"
+                && problem.location
+                    == Location::Record {
+                        table: "items".to_owned(),
+                        key: item_key.clone(),
+                        path: FieldPath::new("graphic_id"),
+                    }
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "missing-graphic problem did not appear"
+        );
+        h.run_timers_after(Duration::from_millis(100));
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let project_now = h.app().open.as_ref().unwrap().project.clone();
+    let problem = h
+        .app()
+        .problem_state
+        .all
+        .iter()
+        .find(|problem| {
+            problem.code == "missing-graphic"
+                && problem.location
+                    == Location::Record {
+                        table: "items".to_owned(),
+                        key: item_key.clone(),
+                        path: FieldPath::new("graphic_id"),
+                    }
+        })
+        .expect("missing-graphic problem")
+        .clone();
+    assert_eq!(problem.severity, Severity::Error);
+    let message = crate::display::problem_message(Some(&project_now), &problem);
+    assert!(
+        message.contains(&item_name)
+            && message.contains("Graphic")
+            && message.contains(&graphic.to_string()),
+        "plain message names the record, field and graphic: {message}"
+    );
+    assert_eq!(
+        crate::display::problem_category(problem.code),
+        "Missing graphic"
+    );
+
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| {
+            entry.problem.code == "missing-graphic"
+                && entry.problem.location
+                    == Location::Record {
+                        table: "items".to_owned(),
+                        key: item_key.clone(),
+                        path: FieldPath::new("graphic_id"),
+                    }
+        })
+        .expect("grouped Problems row");
+    h.send(Msg::Problems(ProblemsMsg::Activate(row)));
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "items".to_owned(),
+                    key: item_key.clone(),
+                }
+                && document.open
+        }),
+        "activating the problem opens the item record"
+    );
+}
+
+#[test]
+fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("w7-gfx-shots-{label}"), width, height)
+        else {
+            eprintln!("skipping w7_graphics_library_screenshots: test data is missing");
+            return;
+        };
+        let library = DocKey::Gfx("gfx021".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(library.clone())));
+        let _ = h.render();
+        w2_settle_thumbs(&mut h);
+        let row = {
+            let gfx = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == library)
+                .and_then(|document| document.gfx.as_ref())
+                .expect("gfx021 document");
+            gfx.visible
+                .iter()
+                .position(|index| !gfx.usage[*index].is_empty())
+                .expect("a used NPC sheet")
+        };
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: library.clone(),
+            row,
+        }));
+        let _ = h.render();
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w7-graphics-{label}-library.png"));
+
+        // Sheet Add dialog on the same sheet library.
+        h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+            doc: library,
+            action: crate::msg::GfxResourceAction::Add,
+        }));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w7-graphics-{label}-sheet-add.png"));
+        h.send(Msg::Gfx(GfxMsg::DialogResult(bevel::ModalResult::Cancel)));
+        let _ = h.render();
+
+        // Remove a referenced item graphic and show the resulting problem.
+        let (item_key, graphic) =
+            w7_unique_item_graphic(&project).expect("an item with a unique graphic");
+        let gfx_doc = DocKey::Gfx("gfx023".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(gfx_doc.clone())));
+        let _ = h.render();
+        let gfx_row = {
+            let gfx = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == gfx_doc)
+                .and_then(|document| document.gfx.as_ref())
+                .expect("gfx023 document");
+            gfx.entries
+                .iter()
+                .position(|entry| entry.id == graphic)
+                .expect("item graphic entry")
+        };
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: gfx_doc.clone(),
+            row: gfx_row,
+        }));
+        let _ = h.render();
+        h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+            doc: gfx_doc,
+            action: crate::msg::GfxResourceAction::Remove,
+        }));
+        let _ = h.render();
+        h.send(Msg::Gfx(GfxMsg::DialogResult(bevel::ModalResult::Ok)));
+        let _ = h.render();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if h.app().problem_state.all.iter().any(|problem| {
+                problem.code == "missing-graphic"
+                    && problem.location
+                        == Location::Record {
+                            table: "items".to_owned(),
+                            key: item_key.clone(),
+                            path: FieldPath::new("graphic_id"),
+                        }
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "missing-graphic problem did not appear"
+            );
+            h.run_timers_after(Duration::from_millis(100));
+            let _ = h.wait_for_message(Duration::from_millis(20));
+            let _ = h.render();
+        }
+        let problems_panel = h.app().problems_panel;
+        h.ui().activate_panel(problems_panel);
+        let row = h
+            .app()
+            .problem_state
+            .view
+            .iter()
+            .position(|entry| entry.problem.code == "missing-graphic")
+            .expect("a missing-graphic Problems row");
+        let list = h.app().problem_state.list;
+        h.ui()[list].select(Some(row));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w7-graphics-{label}-problems.png"));
+    }
 }

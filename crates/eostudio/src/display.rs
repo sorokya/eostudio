@@ -18,9 +18,9 @@ use eostudio_core::search::{SearchLocation, SearchMatch};
 use eostudio_core::validate::{
     BEHAVIOR_TARGET_MISSING, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF, ENTITY_REQUIRES,
     HELP_BROKEN_LINK, HELP_ENCODING, HELP_UNKNOWN_TAG, LEVEL_ABOVE_CAP, LIST_SIZE, Location,
-    MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP, TILE_OFF_MAP,
-    UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE, WARP_OFF_MAP,
-    WARP_TARGET_OFF_MAP,
+    MISSING_GRAPHIC, MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP,
+    TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE,
+    WARP_OFF_MAP, WARP_TARGET_OFF_MAP,
 };
 use eostudio_formats::loss::{LossAction, LossEntry};
 
@@ -1535,6 +1535,7 @@ pub fn problem_category(code: &str) -> String {
         UNREACHABLE_DROP => "Drop never drops",
         ORPHAN_ATTACHED => "Orphaned entry",
         LEVEL_ABOVE_CAP => "Level above the cap",
+        MISSING_GRAPHIC => "Missing graphic",
         COORD_OFF_MAP => "Location off the map",
         ENTITY_REQUIRES => "Missing tile below",
         HELP_UNKNOWN_TAG => "Unknown help tag",

@@ -1444,8 +1444,8 @@ fn ux_tree_goto_and_graphics_management() {
         !status.contains("bitmap(s)"),
         "pluralised feedback: {status:?}"
     );
-    let tree = h.app().project_tree;
-    h.focus_widget(tree);
+    h.send(Msg::Document(DocumentMsg::Activate(gfx_doc.clone())));
+    settle(&mut h);
     h.send(Msg::Menu(MenuMsg::Undo));
     settle(&mut h);
     {
@@ -1508,8 +1508,8 @@ fn ux_tree_goto_and_graphics_management() {
         !status.contains("bitmap(s)"),
         "singular feedback: {status:?}"
     );
-    let tree = h.app().project_tree;
-    h.focus_widget(tree);
+    h.send(Msg::Document(DocumentMsg::Activate(gfx_doc.clone())));
+    settle(&mut h);
     h.send(Msg::Menu(MenuMsg::Undo));
     settle(&mut h);
     assert!(

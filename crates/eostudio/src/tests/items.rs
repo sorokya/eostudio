@@ -588,3 +588,198 @@ fn w1_item_editor_layout_fits_and_fills_both_sizes_and_screenshots() {
         save_app_screenshot(&mut h, &format!("w1-layout-{size}-item.png"));
     }
 }
+
+#[test]
+fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("w7-item-preview") else {
+        eprintln!("skipping w7_item_equipment_preview: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let item_key = scan_equipment_item(&project, &source).expect("an equipment item");
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (
+        char_viewport,
+        direction_buttons,
+        pose_buttons,
+        gender_combo,
+        skin_combo,
+        hair_combo,
+        hair_colour_combo,
+        controls_panel,
+    ) = {
+        let editor = w2_editor(&h, &doc);
+        let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
+            panic!("item preview");
+        };
+        (
+            item.character_viewport,
+            item.direction_buttons,
+            item.pose_buttons,
+            item.gender_combo,
+            item.skin_combo,
+            item.hair_combo,
+            item.hair_colour_combo,
+            item.controls_panel,
+        )
+    };
+    assert!(
+        h.ui()[controls_panel].is_visible(),
+        "appearance controls visible"
+    );
+    let mut current = h.ui()[char_viewport].renderer().scene().clone();
+    assert!(
+        !current.sprites.is_empty(),
+        "equipment preview renders a character"
+    );
+
+    // Direction is a toggle group with exactly the current direction checked.
+    for (index, button) in direction_buttons.iter().enumerate() {
+        assert_eq!(
+            h.ui()[*button].is_checked(),
+            Direction::ALL[index] == Direction::Down,
+            "only Down starts checked"
+        );
+    }
+    h.send(Msg::Preview(PreviewMsg::ItemDirection {
+        doc: doc.clone(),
+        direction: Direction::Left,
+    }));
+    let _ = h.render();
+    assert!(h.ui()[direction_buttons[1]].is_checked());
+    assert!(!h.ui()[direction_buttons[0]].is_checked());
+    let left_scene = h.ui()[char_viewport].renderer().scene().clone();
+    assert_ne!(left_scene, current, "direction changes the rendered body");
+    current = left_scene;
+    h.send(Msg::Preview(PreviewMsg::ItemDirection {
+        doc: doc.clone(),
+        direction: Direction::Down,
+    }));
+    let _ = h.render();
+
+    // Walk, attack and sit poses are toggle buttons; each changes the frame
+    // and leaves exactly its own button selected.
+    for (index, action) in [
+        eostudio_render::CharacterAction::Walk,
+        eostudio_render::CharacterAction::Attack,
+        eostudio_render::CharacterAction::SitChair,
+        eostudio_render::CharacterAction::SitFloor,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let button_index = index + 1;
+        h.send(Msg::Preview(PreviewMsg::ItemAction {
+            doc: doc.clone(),
+            action,
+        }));
+        let _ = h.render();
+        let scene = h.ui()[char_viewport].renderer().scene().clone();
+        assert_ne!(
+            scene, current,
+            "pose {action:?} renders a different frame than the previous pose"
+        );
+        current = scene;
+        for (pose_index, button) in pose_buttons.iter().enumerate() {
+            assert_eq!(
+                h.ui()[*button].is_checked(),
+                pose_index == button_index,
+                "pose {action:?} checks only its own button"
+            );
+        }
+    }
+    // Restore standing for the appearance checks.
+    h.send(Msg::Preview(PreviewMsg::ItemAction {
+        doc: doc.clone(),
+        action: eostudio_render::CharacterAction::Stand,
+    }));
+    let _ = h.render();
+    current = h.ui()[char_viewport].renderer().scene().clone();
+    assert!(h.ui()[pose_buttons[0]].is_checked());
+    assert!(
+        !pose_buttons[1..]
+            .iter()
+            .any(|button| h.ui()[*button].is_checked()),
+        "Stand is checked alone"
+    );
+
+    // Gender choice changes the rendered character and follows the combo.
+    h.send(Msg::Preview(PreviewMsg::ItemGender {
+        doc: doc.clone(),
+        male: true,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[gender_combo].selection(), Some(1));
+    let male_scene = h.ui()[char_viewport].renderer().scene().clone();
+    assert_ne!(male_scene, current, "male body renders differently");
+    current = male_scene;
+
+    // Skin rows come from the gfx008 StandSheet (12 skins in 0.3.29K, 7 in
+    // the 0.0.28 art; `docs/rendering/actors.md` §2.2).
+    assert!(h.ui()[skin_combo].len() >= 7);
+    h.send(Msg::Preview(PreviewMsg::ItemSkin {
+        doc: doc.clone(),
+        skin: 3,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[skin_combo].selection(), Some(3));
+    let skin_scene = h.ui()[char_viewport].renderer().scene().clone();
+    assert_ne!(skin_scene, current, "skin row changes the body crop");
+    current = skin_scene;
+
+    // Hair style and colour select layers from the gendered hair library
+    // (`40*hair_style + 4*hair_color + 61`; `K/Sys_players.cpp:544`).
+    assert!(h.ui()[hair_combo].len() > 1);
+    h.send(Msg::Preview(PreviewMsg::ItemHair {
+        doc: doc.clone(),
+        style: 1,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[hair_combo].selection(), Some(1));
+    let hair_scene = h.ui()[char_viewport].renderer().scene().clone();
+    assert_ne!(hair_scene, current, "hair style adds hair layers");
+    current = hair_scene;
+    h.send(Msg::Preview(PreviewMsg::ItemHairColour {
+        doc: doc.clone(),
+        colour: 1,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[hair_colour_combo].selection(), Some(1));
+    let colour_scene = h.ui()[char_viewport].renderer().scene().clone();
+    assert_ne!(colour_scene, current, "hair colour changes the hair sheet");
+
+    assert_editor_layout_fits(&mut h, &doc, "w7 item equipment preview");
+}
+
+#[test]
+fn w7_item_equipment_preview_screenshots_both_sizes() {
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("w7-item-shot-{label}"), width, height)
+        else {
+            eprintln!("skipping w7_item_equipment_preview_screenshots: test data is missing");
+            return;
+        };
+        let source = h.app().bitmaps.clone().expect("bitmap source");
+        let item_key = scan_equipment_item(&project, &source).expect("equipment item");
+        let doc = m47_v1_open_record(&mut h, "items", &item_key);
+        w2_settle_thumbs(&mut h);
+        h.send(Msg::Preview(PreviewMsg::ItemDirection {
+            doc: doc.clone(),
+            direction: Direction::Left,
+        }));
+        h.send(Msg::Preview(PreviewMsg::ItemAction {
+            doc: doc.clone(),
+            action: eostudio_render::CharacterAction::Attack,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w7-graphics-{label}-item.png"));
+    }
+}
