@@ -51,23 +51,29 @@ pub const ITEM_PREVIEW_GROUP_WIDTH: i32 = 422;
 pub const NPC_PREVIEW_GROUP_WIDTH: i32 = 330;
 /// Width of the compact spell preview group.
 pub const SPELL_PREVIEW_GROUP_WIDTH: i32 = 270;
-const ITEM_PREVIEW_GROUP_HEIGHT: i32 = 122;
-const ITEM_PREVIEW_LABEL_Y: i32 = 8;
-const ITEM_PREVIEW_VIEW_Y: i32 = 20;
+const ITEM_PREVIEW_GROUP_HEIGHT: i32 = 128;
+/// First content row below the group box caption band (the caption sits in
+/// the top `line_height` pixels of the group box, so labels and viewports
+/// start at 20 px to stay clear of it).
+const PREVIEW_CONTENT_Y: i32 = 20;
+const ITEM_PREVIEW_LABEL_Y: i32 = PREVIEW_CONTENT_Y;
+const ITEM_PREVIEW_VIEW_Y: i32 = ITEM_PREVIEW_LABEL_Y + 14;
 const ITEM_PREVIEW_INVENTORY_X: i32 = 10;
 const ITEM_PREVIEW_GAP: i32 = 8;
-const NPC_PREVIEW_GROUP_HEIGHT: i32 = 122;
+const NPC_PREVIEW_GROUP_HEIGHT: i32 = 134;
 const NPC_PREVIEW_VIEW: (i32, i32) = (110, 110);
 const NPC_PREVIEW_VIEW_X: i32 = 10;
-const NPC_PREVIEW_VIEW_Y: i32 = 8;
-const SPELL_PREVIEW_GROUP_HEIGHT: i32 = 122;
-const SPELL_VIEW_TOP: i32 = 8;
+const NPC_PREVIEW_VIEW_Y: i32 = PREVIEW_CONTENT_Y;
+const NPC_PREVIEW_LABEL_X: i32 = 126;
+const NPC_PREVIEW_CONTROLS_X: i32 = 230;
+const SPELL_PREVIEW_GROUP_HEIGHT: i32 = 134;
+const SPELL_VIEW_TOP: i32 = PREVIEW_CONTENT_Y;
 const SPELL_VIEW_SIZE: (i32, i32) = (180, 110);
 /// Compact preview viewports crop native 1:1 pixel-art scenes around the
 /// anchored actor/ground tile instead of scaling sprites down.
-const PREVIEW_VIEW_HEIGHT_LIMIT: i32 = 98;
-const ITEM_GROUND_DISPLAY: (i32, i32) = (100, 96);
-const ITEM_CHARACTER_DISPLAY: (i32, i32) = (104, 98);
+const PREVIEW_VIEW_HEIGHT_LIMIT: i32 = 90;
+const ITEM_GROUND_DISPLAY: (i32, i32) = (100, 90);
+const ITEM_CHARACTER_DISPLAY: (i32, i32) = (104, 90);
 const ITEM_INVENTORY_DISPLAY_WIDTH: i32 = 78;
 /// The inventory item grid origin relative to the panel at client `(102, 330)`:
 /// item blits use `(26*grid_x + 114, 26*grid_y + 339)`
@@ -670,7 +676,7 @@ const ITEM_POSE_ACTIONS: [CharacterAction; 5] = [
     CharacterAction::SitChair,
     CharacterAction::SitFloor,
 ];
-const ITEM_APPEARANCE_HEIGHT: i32 = 48;
+const ITEM_APPEARANCE_HEIGHT: i32 = 46;
 
 fn item_pose_frame(action: CharacterAction) -> u8 {
     match action {
@@ -756,7 +762,10 @@ pub(crate) fn build_preview(
                 source,
                 true,
             );
-            let direction_label = ui.add(group, Label::new("Direction:").bounds(126, 8, 72, 14));
+            let direction_label = ui.add(
+                group,
+                Label::new("Direction:").bounds(NPC_PREVIEW_LABEL_X, PREVIEW_CONTENT_Y, 72, 14),
+            );
             let mut buttons_vec = Vec::with_capacity(4);
             for (index, direction) in Direction::ALL.iter().enumerate() {
                 let caption = match direction {
@@ -773,7 +782,7 @@ pub(crate) fn build_preview(
                         Button::new(caption)
                             .toggle(true)
                             .checked(*direction == Direction::Down)
-                            .bounds(126 + col * 50, 24 + row * 23, 46, 21)
+                            .bounds(NPC_PREVIEW_LABEL_X + col * 50, 34 + row * 23, 46, 21)
                             .on_click(Msg::Preview(PreviewMsg::NpcDirection {
                                 doc: doc_key.clone(),
                                 direction: *direction,
@@ -784,7 +793,10 @@ pub(crate) fn build_preview(
             let direction_buttons: [Handle<Button<Msg>>; 4] = buttons_vec
                 .try_into()
                 .unwrap_or_else(|_| unreachable!("four direction buttons"));
-            let action_label = ui.add(group, Label::new("Action:").bounds(230, 8, 60, 14));
+            let action_label = ui.add(
+                group,
+                Label::new("Action:").bounds(NPC_PREVIEW_CONTROLS_X, PREVIEW_CONTENT_Y, 60, 14),
+            );
             let action_combo = ui.add(
                 group,
                 ComboBox::new()
@@ -792,7 +804,7 @@ pub(crate) fn build_preview(
                     .style(ComboStyle::DropDownList)
                     .items(["Stand", "Walk", "Attack"])
                     .selected(0)
-                    .bounds(230, 24, 88, 21)
+                    .bounds(NPC_PREVIEW_CONTROLS_X, 34, 88, 21)
                     .on_change({
                         let doc = doc_key.clone();
                         move |row| {
@@ -813,7 +825,7 @@ pub(crate) fn build_preview(
                 Button::new("Animate")
                     .toggle(true)
                     .checked(true)
-                    .bounds(230, 50, 72, 21)
+                    .bounds(NPC_PREVIEW_CONTROLS_X, 60, 72, 21)
                     .on_toggle({
                         let doc = doc_key.clone();
                         move |animate| {
@@ -1140,7 +1152,7 @@ pub(crate) fn build_preview(
             refresh_preview(ui, table, key, &record_preview, project);
             (
                 Some(record_preview),
-                y + ITEM_PREVIEW_GROUP_HEIGHT + 4 + ITEM_APPEARANCE_HEIGHT + 2,
+                y + ITEM_PREVIEW_GROUP_HEIGHT + 2 + ITEM_APPEARANCE_HEIGHT,
             )
         }
         "spells" => {
@@ -1169,7 +1181,7 @@ pub(crate) fn build_preview(
                 Button::new("Play")
                     .toggle(true)
                     .checked(true)
-                    .bounds(198, 8, 60, 21)
+                    .bounds(198, SPELL_VIEW_TOP, 60, 21)
                     .on_toggle({
                         let doc = doc_key.clone();
                         move |playing| {
@@ -1185,7 +1197,7 @@ pub(crate) fn build_preview(
                 Button::new("Loop")
                     .toggle(true)
                     .checked(true)
-                    .bounds(198, 34, 60, 21)
+                    .bounds(198, SPELL_VIEW_TOP + 26, 60, 21)
                     .on_toggle({
                         let doc = doc_key.clone();
                         move |looping| {
@@ -1917,6 +1929,9 @@ fn check_preview_control<W: bevel::Widget<Msg>>(
         group.width - 2 * margin,
         group.height - 2 * margin,
     );
+    // The group box paints its caption inside the top band of the frame, so
+    // every preview control starts below the measured caption line.
+    let caption_bottom = group.y + ui.text_size("0", false).height + 2;
     if rect.x < inner.x
         || rect.y < inner.y
         || rect.right() > inner.right()
@@ -1924,6 +1939,11 @@ fn check_preview_control<W: bevel::Widget<Msg>>(
     {
         violations.push(format!(
             "preview {name}: {rect:?} outside group inner {inner:?}"
+        ));
+    }
+    if rect.y < caption_bottom {
+        violations.push(format!(
+            "preview {name}: {rect:?} overlaps the group caption band (ends at {caption_bottom})"
         ));
     }
 }

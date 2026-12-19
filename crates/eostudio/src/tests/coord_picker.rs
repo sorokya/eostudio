@@ -133,8 +133,8 @@ fn open_teleport_picker(
     let link = cell.action_link.expect("Show on map link");
     assert!(h.ui()[pick].is_visible(), "Pick on map button visible");
     assert!(h.ui()[link].is_visible(), "Show on map link visible");
-    assert_eq!(h.ui()[pick].caption(), "Pick on map\u{2026}");
-    assert_eq!(h.ui()[link].caption(), "Show on map");
+    assert_eq!(h.ui()[pick].caption(), "Pick on Map\u{2026}");
+    assert_eq!(h.ui()[link].caption(), "Show on Map");
     scroll_widget_visible(h, doc, pick);
     h.click_widget(pick);
     let _ = h.render();

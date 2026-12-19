@@ -3,7 +3,7 @@
 //!
 //! A coordinate triple is resolved from schema roles (`coord_map`, `coord_x`,
 //! `coord_y`, optional group), never from field names. The map field gets a
-//! "Pick on map…" button and the unified "Show on map" link. Picking opens the
+//! "Pick on Map…" button and the unified "Show on Map" link. Picking opens the
 //! shared map viewer (`map_doc::build_map_view_into`) in a modal dialog; a
 //! tile click fills map + X + Y as one composite undoable edit.
 
@@ -31,7 +31,7 @@ use crate::map_edit::{MapEditMsg, record_value_path};
 use crate::msg::{CoordPickerMsg, EditorMsg, Msg};
 use crate::shell::status;
 
-/// Width of the "Pick on map…" button in the record editor's trailing column.
+/// Width of the "Pick on Map…" button in the record editor's trailing column.
 pub(crate) const COORD_BUTTON_WIDTH: i32 = 98;
 /// Row height for a coordinate field (button + link stacked beside the input).
 pub(crate) const COORD_ROW_HEIGHT: i32 = 44;
@@ -327,7 +327,7 @@ pub(crate) fn active_triple_for_map<'a>(
         .find(|triple| triple.map.name == field.name)
 }
 
-/// Builds the "Pick on map…" button and "Show on map" link for a map field.
+/// Builds the "Pick on Map…" button and "Show on Map" link for a map field.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_coord_controls(
     ui: &mut Ui<Msg>,
@@ -343,7 +343,7 @@ pub(crate) fn build_coord_controls(
 ) -> (Handle<Button<Msg>>, Handle<LinkLabel<Msg>>) {
     let pick = ui.add(
         group,
-        Button::new("Pick on map\u{2026}")
+        Button::new("Pick on Map\u{2026}")
             .hint("Choose the map, X and Y on the map")
             .bounds(0, 0, COORD_BUTTON_WIDTH, 21)
             .visible(active)
@@ -360,7 +360,7 @@ pub(crate) fn build_coord_controls(
     );
     let link = ui.add(
         group,
-        LinkLabel::new("Show on map")
+        LinkLabel::new("Show on Map")
             .bounds(0, 0, 86, 15)
             .visible(active)
             .on_click(Msg::Editor(EditorMsg::ShowOnMap {
@@ -718,7 +718,7 @@ fn open_purpose(
     let ok_x = cancel_x - 8 - 80;
     let mut form = ui
         .form()
-        .caption("Pick map coordinate")
+        .caption("Pick Map Coordinate")
         .size(dialog_width, dialog_height)
         .border(BorderStyle::Dialog)
         .modal(owner);
@@ -958,7 +958,7 @@ pub(crate) fn show_grid_context_menu(
         );
         menu = menu
             .item(
-                MenuItem::new(format!("Pick on map\u{2026}{suffix}")).on_click(Msg::Editor(
+                MenuItem::new(format!("Pick on Map\u{2026}{suffix}")).on_click(Msg::Editor(
                     EditorMsg::PickOnMap {
                         doc: doc.clone(),
                         map_path: map_path.clone(),
@@ -972,7 +972,7 @@ pub(crate) fn show_grid_context_menu(
                 )),
             )
             .item(
-                MenuItem::new(format!("Show on map{suffix}")).on_click(Msg::Editor(
+                MenuItem::new(format!("Show on Map{suffix}")).on_click(Msg::Editor(
                     EditorMsg::ShowOnMap {
                         doc: doc.clone(),
                         map_path,

@@ -1940,6 +1940,358 @@ fn ux_polish_preview_labels_and_record_captions_are_consistent() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// W5: preview caption clearance, compact inn header, range/unit and wording
+// ---------------------------------------------------------------------------
+
+fn w5_scalar_cell(
+    editor: &crate::editor::record::RecordEditor,
+    path: &FieldPath,
+) -> Option<crate::editor::record::ScalarCell> {
+    let mut cells = editor.header_cells().to_vec();
+    for tab in &editor.tab_layouts {
+        for section in &tab.sections {
+            for item in &section.items {
+                if let crate::editor::record::TabItem::Scalar(cell) = item {
+                    cells.push(cell.clone());
+                }
+            }
+        }
+    }
+    for detail in editor.master_details.values() {
+        cells.extend(detail.detail_cells.iter().cloned());
+    }
+    cells.into_iter().find(|cell| &cell.path == path)
+}
+
+#[test]
+fn w5_records_preview_labels_clear_caption_and_inn_header_is_compact() {
+    for (width, height) in [(1024, 768), (1920, 1080)] {
+        let Some((mut h, _temp, _hooks)) =
+            open_project(&format!("w5-records-geometry-{width}"), width, height)
+        else {
+            eprintln!(
+                "skipping w5_records_preview_labels_clear_caption_and_inn_header_is_compact: test data is missing"
+            );
+            return;
+        };
+        let project = h.app().open.as_ref().expect("project").project.clone();
+
+        // Item preview: labels and viewports sit below the Preview caption
+        // band, and the labels do not overlap their viewports.
+        let item_key = m47_v1_sorted_keys(&project, "items")
+            .into_iter()
+            .find(|key| {
+                project
+                    .tables
+                    .get("items")
+                    .and_then(|items| items.get(key))
+                    .is_some_and(|record| {
+                        let previews = project.item_previews(record);
+                        previews.contains(&eostudio_core::schema::PreviewPane::Inventory)
+                            && previews.contains(&eostudio_core::schema::PreviewPane::Ground)
+                            && previews.contains(&eostudio_core::schema::PreviewPane::Equipment)
+                    })
+            })
+            .or_else(|| m47_v1_sorted_keys(&project, "items").first().cloned())
+            .expect("an item");
+        let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+        w2_settle_thumbs(&mut h);
+        let editor = w2_editor(&h, &item_doc);
+        let RecordPreview::Item(item) = editor.preview.clone().expect("item preview") else {
+            panic!("item editor has an item preview");
+        };
+        let group = h.widget_rect(item.group).expect("item preview group");
+        let caption_height = h.ui().text_size("0", false).height;
+        let caption_bottom = group.y + caption_height + 2;
+        for (name, label, viewport) in [
+            ("inventory", item.inventory_label, item.icon_viewport),
+            ("ground", item.ground_label, item.ground_viewport),
+            ("equipment", item.character_label, item.character_viewport),
+        ] {
+            if !h.ui()[label].is_visible() {
+                continue;
+            }
+            let label_rect = h.widget_rect(label).expect("preview label");
+            let view_rect = h.widget_rect(viewport).expect("preview viewport");
+            assert!(
+                label_rect.y >= caption_bottom && view_rect.y >= caption_bottom,
+                "{width}: {name} preview clears the Preview caption band ({caption_bottom}): label {label_rect:?}, view {view_rect:?}"
+            );
+            assert!(
+                label_rect.bottom() <= view_rect.y,
+                "{width}: {name} label {label_rect:?} sits above its viewport {view_rect:?}"
+            );
+        }
+        for direction in &item.direction_buttons {
+            if h.ui()[*direction].is_visible() {
+                let rect = h.widget_rect(*direction).expect("direction button");
+                assert!(
+                    rect.y >= caption_bottom,
+                    "{width}: item direction button clears the caption band: {rect:?}"
+                );
+            }
+        }
+        assert!(
+            editor.layout_violations(h.ui(), 4).is_empty(),
+            "{width}: item preview layout violations: {:#?}",
+            editor.layout_violations(h.ui(), 4)
+        );
+
+        // NPC and spell previews: every control clears the group caption.
+        m47_v1_close_all_docs(&mut h);
+        let npc_key = m47_v1_sorted_keys(&project, "npcs")
+            .first()
+            .cloned()
+            .expect("an npc");
+        let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+        w2_settle_thumbs(&mut h);
+        let editor = w2_editor(&h, &npc_doc);
+        let RecordPreview::Npc(npc) = editor.preview.clone().expect("npc preview") else {
+            panic!("NPC editor has an NPC preview");
+        };
+        let npc_group = h.widget_rect(npc.group).expect("NPC preview group");
+        let npc_caption_bottom = npc_group.y + caption_height + 2;
+        for (name, rect) in [
+            ("viewport", h.widget_rect(npc.viewport)),
+            ("direction label", h.widget_rect(npc.direction_label)),
+            ("action label", h.widget_rect(npc.action_label)),
+            ("animate", h.widget_rect(npc.animate_button)),
+        ] {
+            let rect = rect.unwrap_or_else(|| panic!("NPC preview {name} visible"));
+            assert!(
+                rect.y >= npc_caption_bottom,
+                "{width}: NPC preview {name} {rect:?} clears the caption band ({npc_caption_bottom})"
+            );
+        }
+        assert!(
+            editor.layout_violations(h.ui(), 4).is_empty(),
+            "{width}: NPC preview layout violations: {:#?}",
+            editor.layout_violations(h.ui(), 4)
+        );
+
+        m47_v1_close_all_docs(&mut h);
+        let spell_key = m47_v1_sorted_keys(&project, "spells")
+            .first()
+            .cloned()
+            .expect("a spell");
+        let spell_doc = m47_v1_open_record(&mut h, "spells", &spell_key);
+        let editor = w2_editor(&h, &spell_doc);
+        let RecordPreview::Spell(spell) = editor.preview.clone().expect("spell preview") else {
+            panic!("spell editor has a spell preview");
+        };
+        let spell_group = h.widget_rect(spell.group).expect("spell preview group");
+        let spell_caption_bottom = spell_group.y + caption_height + 2;
+        for (name, rect) in [
+            ("viewport", h.widget_rect(spell.viewport)),
+            ("play", h.widget_rect(spell.play_button)),
+            ("loop", h.widget_rect(spell.loop_button)),
+        ] {
+            let rect = rect.unwrap_or_else(|| panic!("spell preview {name} visible"));
+            assert!(
+                rect.y >= spell_caption_bottom,
+                "{width}: spell preview {name} {rect:?} clears the caption band ({spell_caption_bottom})"
+            );
+        }
+        assert!(
+            editor.layout_violations(h.ui(), 4).is_empty(),
+            "{width}: spell preview layout violations: {:#?}",
+            editor.layout_violations(h.ui(), 4)
+        );
+
+        // Inn header: the Record group fits its single header field and the
+        // references panel content instead of reserving a tall empty block.
+        m47_v1_close_all_docs(&mut h);
+        let inn_key = u1_find_inn_with_map(&project)
+            .or_else(|| m47_v1_sorted_keys(&project, "inns").first().cloned())
+            .expect("an inn");
+        let inn_doc = m47_v1_open_record(&mut h, "inns", &inn_key);
+        w2_settle_thumbs(&mut h);
+        let editor = w2_editor(&h, &inn_doc);
+        let group_rect = h
+            .widget_rect(editor.record_group())
+            .expect("inn Record group");
+        let refs_rect = h
+            .widget_rect(editor.references.panel)
+            .expect("inn references panel");
+        let header_violations = editor.layout_violations(h.ui(), 4);
+        assert!(
+            header_violations.is_empty(),
+            "{width}: inn header layout violations: {header_violations:#?}"
+        );
+        assert!(
+            refs_rect.x >= group_rect.x
+                && refs_rect.right() <= group_rect.right()
+                && refs_rect.y >= group_rect.y
+                && refs_rect.bottom() <= group_rect.bottom(),
+            "{width}: inn references stay inside the Record group: {refs_rect:?} in {group_rect:?}"
+        );
+        let rows_height: i32 = editor
+            .references
+            .row_kinds
+            .iter()
+            .map(|row| match row {
+                crate::editor::record::ReferenceListRow::Heading(_) => 16,
+                crate::editor::record::ReferenceListRow::Link(_) => 20,
+            })
+            .sum();
+        let expected_refs_height =
+            if editor.references.links.is_empty() && editor.references.group_headings.is_empty() {
+                35
+            } else {
+                (17 + 2 + rows_height + 2).clamp(35, 121)
+            };
+        assert!(
+            refs_rect.height <= expected_refs_height,
+            "{width}: inn references panel {} px fits its content ({expected_refs_height} px)",
+            refs_rect.height
+        );
+        let fields_bottom = editor
+            .header_cells()
+            .iter()
+            .filter_map(|cell| h.widget_rect(cell.label).map(|rect| rect.bottom()))
+            .max()
+            .unwrap_or(group_rect.y + 40);
+        let used_bottom = fields_bottom.max(refs_rect.bottom());
+        assert!(
+            group_rect.bottom() - used_bottom <= 16,
+            "{width}: inn Record group has no inert empty band: group {group_rect:?}, used bottom {used_bottom}"
+        );
+        assert!(
+            group_rect.height <= 150,
+            "{width}: inn Record header is compact: {group_rect:?}"
+        );
+    }
+}
+
+#[test]
+fn w5_record_range_hints_use_tooltips_units_and_title_case_captions() {
+    let Some((mut h, _temp, _hooks)) = open_project("w5-records-wording", 1024, 768) else {
+        eprintln!(
+            "skipping w5_record_range_hints_use_tooltips_units_and_title_case_captions: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+
+    // Item: inline range text is hidden, exact bounds stay in tooltips and
+    // the help strip, and the redundant "level" unit is dropped.
+    let item_key = m47_v1_sorted_keys(&project, "items")
+        .first()
+        .cloned()
+        .expect("an item");
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    w2_settle_thumbs(&mut h);
+    select_doc_tab(&mut h, &item_doc, "General");
+    let editor = w2_editor(&h, &item_doc);
+    let level_path = FieldPath::new("level_requirement");
+    let level_cell = w5_scalar_cell(&editor, &level_path).expect("level requirement cell");
+    if let Some(range) = level_cell.range {
+        assert!(
+            !h.ui()[range].is_visible(),
+            "range label is not shown inline"
+        );
+    }
+    if let Some(unit) = level_cell.unit {
+        assert!(
+            !h.ui()[unit].is_visible(),
+            "redundant level unit is not shown after Level requirement"
+        );
+    }
+    let level_widget = match editor.fields.get(&level_path) {
+        Some(FieldBinding::IntSpin { widget }) => *widget,
+        other => panic!("level requirement spin: {other:?}"),
+    };
+    assert!(
+        h.ui()[level_widget]
+            .hint_text()
+            .contains("Range 0\u{2013}253"),
+        "level requirement tooltip keeps the range: {}",
+        h.ui()[level_widget].hint_text()
+    );
+    focus_with_tab(&mut h, level_widget);
+    let (title, body) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == item_doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("item editor")
+        .help_text();
+    assert_eq!(title, "Level requirement");
+    assert!(
+        body.contains("Range 0\u{2013}253"),
+        "help strip keeps the exact range: {body}"
+    );
+    // Every scalar range label in the editor stays hidden.
+    let mut cells = editor.header_cells().to_vec();
+    for tab in &editor.tab_layouts {
+        for section in &tab.sections {
+            for item in &section.items {
+                if let crate::editor::record::TabItem::Scalar(cell) = item {
+                    cells.push(cell.clone());
+                }
+            }
+        }
+    }
+    for cell in cells {
+        if let Some(range) = cell.range {
+            assert!(
+                !h.ui()[range].is_visible(),
+                "{} range hint is out of the field row",
+                cell.path.as_str()
+            );
+        }
+    }
+
+    // Inn: meaningful units stay (gold), while level is dropped; the map
+    // controls use Title Case captions with the ellipsis glyph.
+    m47_v1_close_all_docs(&mut h);
+    let inn_key = u1_find_inn_with_map(&project)
+        .or_else(|| m47_v1_sorted_keys(&project, "inns").first().cloned())
+        .expect("an inn");
+    let inn_doc = m47_v1_open_record(&mut h, "inns", &inn_key);
+    w2_settle_thumbs(&mut h);
+    let editor = w2_editor(&h, &inn_doc);
+    let sleep_cost = w5_scalar_cell(&editor, &FieldPath::new("sleep_cost")).expect("sleep cost");
+    let unit = sleep_cost.unit.expect("sleep cost unit label");
+    assert!(h.ui()[unit].is_visible(), "gold unit stays visible");
+    assert_eq!(h.ui()[unit].caption(), "gold");
+    let alternate_level =
+        w5_scalar_cell(&editor, &FieldPath::new("alternate_spawn_level")).expect("alt level");
+    if let Some(unit) = alternate_level.unit {
+        assert!(
+            !h.ui()[unit].is_visible(),
+            "redundant level unit is hidden on the alternate spawn level"
+        );
+    }
+    let spawn_map = w5_scalar_cell(&editor, &FieldPath::new("spawn_map")).expect("spawn map");
+    let pick = spawn_map.coord_pick.expect("Pick on Map button");
+    let link = spawn_map.action_link.expect("Show on Map link");
+    assert_eq!(h.ui()[pick].caption(), "Pick on Map\u{2026}");
+    assert_eq!(h.ui()[link].caption(), "Show on Map");
+    assert!(h.ui()[link].hint_text() == "" || !h.ui()[link].hint_text().contains("#"));
+
+    // NPC Drops: the simulate button is Title Case.
+    m47_v1_close_all_docs(&mut h);
+    let npc_key = u1_find_npc_with_drops_and_talk(&project)
+        .or_else(|| npc_with_drops(&project))
+        .or_else(|| m47_v1_sorted_keys(&project, "npcs").first().cloned())
+        .expect("an npc");
+    let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+    w2_settle_thumbs(&mut h);
+    if m47_v1_select_tab(&mut h, &npc_doc, "Drops") {
+        let simulate = h
+            .widgets::<Button<Msg>>()
+            .into_iter()
+            .find(|button| {
+                h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate Drops"
+            })
+            .expect("Simulate Drops button");
+        assert_eq!(h.ui()[simulate].caption(), "Simulate Drops");
+    }
+}
+
 #[test]
 #[ignore = "fb5 records feedback screenshots (writes PNGs to target/review; run with --ignored)"]
 fn fb5_records_feedback_screenshots() {
@@ -1984,7 +2336,7 @@ fn fb5_records_feedback_screenshots() {
             let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
             select_doc_tab(&mut h, &doc, "Drops");
             if let Some(button) = h.widgets::<Button<Msg>>().into_iter().find(|button| {
-                h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate drops"
+                h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate Drops"
             }) {
                 h.click_widget(button);
                 let _ = h.render();

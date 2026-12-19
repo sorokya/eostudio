@@ -4071,7 +4071,7 @@ fn ux_audit_tour() {
                 if tab == "Drops" {
                     let simulate_button = h.widgets::<Button<Msg>>().into_iter().find(|button| {
                         h.widget_rect(*button).is_some()
-                            && h.ui()[*button].caption() == "Simulate drops"
+                            && h.ui()[*button].caption() == "Simulate Drops"
                     });
                     if let Some(button) = simulate_button {
                         h.click_widget(button);
@@ -4080,15 +4080,15 @@ fn ux_audit_tour() {
                             &mut h,
                             "npc-editor-drops-simulated",
                             &format!(
-                                "NPC editor for {npc_name} (`{}`) — Drops tab after Simulate drops: Simulated column populated and Nothing rate in the summary",
+                                "NPC editor for {npc_name} (`{}`) — Drops tab after Simulate Drops: Simulated column populated and Nothing rate in the summary",
                                 npc_key.as_str()
                             ),
-                            "clicked the Simulate drops button on the Drops tab",
+                            "clicked the Simulate Drops button on the Drops tab",
                         );
                     } else {
                         tour.skip(
                             "NPC simulated drops",
-                            "Simulate drops button was not visible on the Drops tab",
+                            "Simulate Drops button was not visible on the Drops tab",
                         );
                     }
                 }
