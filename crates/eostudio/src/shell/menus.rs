@@ -48,6 +48,11 @@ pub mod window {
     pub const CLOSE_ALL: usize = 0;
     pub const NEXT: usize = 2;
     pub const PREVIOUS: usize = 3;
+    pub const SPLIT_EDITOR: usize = 5;
+    pub const CLOSE_SPLIT: usize = 6;
+    pub const MOVE_TAB_OTHER_GROUP: usize = 7;
+    pub const PIN_TAB: usize = 9;
+    pub const UNPIN_TAB: usize = 10;
 }
 
 /// Edit submenu item indices.
@@ -130,6 +135,13 @@ pub fn window_menu(documents: &[(DocKey, String)]) -> Menu<Msg> {
             CommandId::PreviousDocument,
             documents.len() > 1,
         ))
+        .separator()
+        .item(command(CommandId::SplitEditor))
+        .item(command(CommandId::CloseSplit))
+        .item(command(CommandId::MoveTabToOtherGroup))
+        .separator()
+        .item(command(CommandId::PinTab))
+        .item(command(CommandId::UnpinTab))
         .separator();
     if documents.is_empty() {
         return menu.item(MenuItem::new("(No Open Documents)").enabled(false));
@@ -343,6 +355,35 @@ pub fn set_document_commands(ui: &mut Ui<Msg>, form: FormId, count: usize) {
             (window::CLOSE_ALL, count > 0),
             (window::NEXT, count > 1),
             (window::PREVIOUS, count > 1),
+        ] {
+            if let Some(item) = window.items_mut().get_mut(index) {
+                item.set_enabled(enabled);
+            }
+        }
+    }
+}
+
+/// Enables or disables the Window menu's document-group and pin commands.
+pub fn set_document_group_commands(
+    ui: &mut Ui<Msg>,
+    form: FormId,
+    split: bool,
+    can_split: bool,
+    can_move: bool,
+    can_pin: bool,
+    can_unpin: bool,
+) {
+    if let Some(window) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::WINDOW))
+        .and_then(MenuItem::submenu_mut)
+    {
+        for (index, enabled) in [
+            (window::SPLIT_EDITOR, can_split),
+            (window::CLOSE_SPLIT, split),
+            (window::MOVE_TAB_OTHER_GROUP, can_move),
+            (window::PIN_TAB, can_pin),
+            (window::UNPIN_TAB, can_unpin),
         ] {
             if let Some(item) = window.items_mut().get_mut(index) {
                 item.set_enabled(enabled);

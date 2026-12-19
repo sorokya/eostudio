@@ -85,6 +85,9 @@ pub struct Document {
     /// A VS Code-style preview tab: italic title, replaced by the next single-click
     /// preview and made persistent on double-click or first edit.
     pub preview: bool,
+    /// Pinned document tab: stays left in its group, is never replaced by a preview and
+    /// is remembered by the workspace.
+    pub pinned: bool,
     /// Whether the record differs from its last save point.
     pub dirty: bool,
     /// Per-document undo history.
@@ -134,6 +137,7 @@ impl Document {
             panel,
             open: true,
             preview: false,
+            pinned: false,
             dirty: false,
             undo,
             save_point,

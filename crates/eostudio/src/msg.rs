@@ -1039,6 +1039,16 @@ pub enum MenuMsg {
     OpenDocument(DocKey),
     /// Activate an already open document tab.
     ActivateDocument(DocKey),
+    /// Split the active document area into side-by-side groups.
+    SplitEditor,
+    /// Close the side-by-side document split.
+    CloseSplit,
+    /// Move the active document tab to the other side-by-side group.
+    MoveTabToOtherGroup,
+    /// Pin the active document tab.
+    PinTab,
+    /// Unpin the active document tab.
+    UnpinTab,
 }
 
 /// Events from the dock host.

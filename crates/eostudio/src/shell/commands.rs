@@ -146,6 +146,11 @@ pub enum CommandId {
     CloseAllDocuments,
     NextDocument,
     PreviousDocument,
+    SplitEditor,
+    CloseSplit,
+    MoveTabToOtherGroup,
+    PinTab,
+    UnpinTab,
     Help,
     About,
 }
@@ -205,6 +210,11 @@ impl CommandId {
         Self::CloseAllDocuments,
         Self::NextDocument,
         Self::PreviousDocument,
+        Self::SplitEditor,
+        Self::CloseSplit,
+        Self::MoveTabToOtherGroup,
+        Self::PinTab,
+        Self::UnpinTab,
         Self::Help,
         Self::About,
     ];
@@ -753,6 +763,65 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             None,
             Menu(MenuMsg::PreviousDocument),
         ),
+        CommandId::SplitEditor => {
+            let mut s = spec(
+                "&Split Editor",
+                Some(Shortcut::new(
+                    bevel::Key::Char('\\'),
+                    bevel::Modifiers::CTRL,
+                )),
+                None,
+                None,
+                Menu(MenuMsg::SplitEditor),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::CloseSplit => {
+            let mut s = spec(
+                "&Close Split",
+                Some(Shortcut::new(
+                    bevel::Key::Char('\\'),
+                    bevel::Modifiers {
+                        shift: true,
+                        ..bevel::Modifiers::CTRL
+                    },
+                )),
+                None,
+                None,
+                Menu(MenuMsg::CloseSplit),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::MoveTabToOtherGroup => {
+            let mut s = spec(
+                "Move Tab to &Other Group",
+                Some(Shortcut::new(
+                    bevel::Key::Right,
+                    bevel::Modifiers {
+                        ctrl: true,
+                        alt: true,
+                        ..bevel::Modifiers::NONE
+                    },
+                )),
+                None,
+                None,
+                Menu(MenuMsg::MoveTabToOtherGroup),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::PinTab => {
+            let mut s = spec("&Pin Tab", None, None, None, Menu(MenuMsg::PinTab));
+            s.enabled = false;
+            s
+        }
+        CommandId::UnpinTab => {
+            let mut s = spec("&Unpin Tab", None, None, None, Menu(MenuMsg::UnpinTab));
+            s.enabled = false;
+            s
+        }
         CommandId::Help => spec(
             "&EO Studio Help",
             Some(Shortcut::key(bevel::Key::F(1))),
@@ -841,6 +910,11 @@ pub struct CommandAvailability {
     pub can_forward: bool,
     pub git_repo: bool,
     pub has_build_targets: bool,
+    pub document_split: bool,
+    pub can_split_document: bool,
+    pub can_move_document: bool,
+    pub can_pin_tab: bool,
+    pub can_unpin_tab: bool,
 }
 
 /// Whether a fixed command can run in the current context.
@@ -875,6 +949,11 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ManageTargets => a.has_project,
         CommandId::CloseDocument | CommandId::CloseAllDocuments => a.document_count > 0,
         CommandId::NextDocument | CommandId::PreviousDocument => a.document_count > 1,
+        CommandId::SplitEditor => a.can_split_document,
+        CommandId::CloseSplit => a.document_split,
+        CommandId::MoveTabToOtherGroup => a.can_move_document,
+        CommandId::PinTab => a.can_pin_tab,
+        CommandId::UnpinTab => a.can_unpin_tab,
         CommandId::Undo => a.can_undo,
         CommandId::Redo => a.can_redo,
         CommandId::Cut => a.can_cut,
