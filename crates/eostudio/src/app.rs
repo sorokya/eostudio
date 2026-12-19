@@ -464,6 +464,11 @@ impl App {
                 .map(|document| (document.panel, document.key.clone()))
                 .collect();
             for (panel, key) in panels {
+                // The loss report keeps the action-specific title set when it
+                // was opened (Export/Build/Import Report).
+                if matches!(key, DocKey::LossReport) {
+                    continue;
+                }
                 let title = document_title(Some(&project), &key);
                 ui.set_panel_title(panel, title);
             }
@@ -909,7 +914,12 @@ impl App {
             _ => None,
         };
         let is_formula = self.documents[index].formula.is_some();
+        let is_gfx = matches!(
+            self.documents[index].key,
+            DocKey::Gfx(_) | DocKey::GfxSheet { .. }
+        );
         let mut error = None;
+        let mut gfx_steps = Vec::new();
         {
             let document = &mut self.documents[index];
             let target_cursor = document.save_cursor;
@@ -920,15 +930,24 @@ impl App {
                 |project, refs| {
                     while !document.undo.is_clean_at(document.save_point) {
                         let cursor = document.undo.cursor();
-                        let step = if cursor > target_cursor {
-                            document.undo.undo(project, refs)
+                        let step_command = if cursor > target_cursor {
+                            document.undo.undo_command().cloned()
                         } else if cursor < target_cursor {
-                            document.undo.redo(project, refs)
+                            document.undo.redo_command().cloned()
                         } else {
                             break;
                         };
+                        let step = if cursor > target_cursor {
+                            document.undo.undo(project, refs)
+                        } else {
+                            document.undo.redo(project, refs)
+                        };
                         match step {
-                            Ok(true) => {}
+                            Ok(true) => {
+                                if let Some(command) = step_command {
+                                    gfx_steps.push((command, cursor <= target_cursor));
+                                }
+                            }
                             Ok(false) => break,
                             Err(failure) => {
                                 error = Some(failure.to_string());
@@ -957,6 +976,13 @@ impl App {
             if matches!(document.key, DocKey::Text(_)) {
                 crate::help_doc::refresh_document(ui, document, &open.project);
             }
+        }
+        if is_gfx {
+            let mut effects = Vec::new();
+            for (command, applied) in gfx_steps {
+                effects.extend(command_effects(&command, applied));
+            }
+            self.apply_gfx_effects(ui, &effects);
         }
         if let Some(error) = error {
             status::set_message(ui, self.status, format!("Revert failed: {error}"));
@@ -2281,12 +2307,7 @@ impl App {
         let use_project = match active_index {
             None => true,
             Some(index) => {
-                doc_fallback
-                    || tree_focus
-                    || matches!(
-                        self.documents[index].key,
-                        DocKey::Gfx(_) | DocKey::GfxSheet { .. } | DocKey::Schema(_)
-                    )
+                doc_fallback || tree_focus || matches!(self.documents[index].key, DocKey::Schema(_))
             }
         };
         if use_project {
@@ -2369,6 +2390,22 @@ impl App {
             DocKey::Map(key) => Some(RecordRef::new("maps".to_owned(), key.clone())),
             _ => None,
         };
+        // Graphics and sheet documents keep their own undo stacks. Capture the
+        // command before applying it so the bitmap sources and tree refresh
+        // through the same project effects as any other command.
+        let gfx_command = if matches!(
+            self.documents[index].key,
+            DocKey::Gfx(_) | DocKey::GfxSheet { .. }
+        ) {
+            let undo_stack = &self.documents[index].undo;
+            if undo {
+                undo_stack.undo_command().cloned()
+            } else {
+                undo_stack.redo_command().cloned()
+            }
+        } else {
+            None
+        };
         let result = {
             let document = &mut self.documents[index];
             edit_project_fields(
@@ -2389,6 +2426,29 @@ impl App {
         };
         match result {
             Ok(true) => {
+                if let Some(command) = gfx_command {
+                    {
+                        let document = &mut self.documents[index];
+                        document.dirty = !document.undo.is_clean_at(document.save_point);
+                        let panel = document.panel;
+                        let dirty = document.dirty;
+                        ui.set_panel_dirty(panel, dirty);
+                    }
+                    let effects = command_effects(&command, !undo);
+                    let notice = self.apply_gfx_effects(ui, &effects);
+                    status::set_message(
+                        ui,
+                        self.status,
+                        notice.unwrap_or_else(|| {
+                            if undo {
+                                "Undid edit".to_owned()
+                            } else {
+                                "Redid edit".to_owned()
+                            }
+                        }),
+                    );
+                    return;
+                }
                 let service = self.ref_ui.service();
                 {
                     let Some(open) = self.open.as_ref() else {
@@ -3295,18 +3355,26 @@ impl App {
                 .validate(&open.project)
                 .map_err(|error| format!("Invalid value: {error}"))?;
         }
+        let is_gfx = matches!(key, DocKey::Gfx(_) | DocKey::GfxSheet { .. });
+        let gfx_effects = is_gfx.then(|| command_effects(&command, true));
         let Some(applied) = self.edit_project(|project, refs| command.apply(project, refs)) else {
             return Err("No project open".to_owned());
         };
         applied.map_err(|error| format!("Edit failed: {error}"))?;
         let sets_formula = matches!(command, Command::SetFormula { .. });
         let doc_key = self.documents[index].key.clone();
-        let document = &mut self.documents[index];
-        document.undo.push(command, coalesce);
-        document.dirty = !document.undo.is_clean_at(document.save_point);
-        let panel = document.panel;
-        let dirty = document.dirty;
-        ui.set_panel_dirty(panel, dirty);
+        {
+            let document = &mut self.documents[index];
+            document.undo.push(command, coalesce);
+            document.dirty = !document.undo.is_clean_at(document.save_point);
+            let panel = document.panel;
+            let dirty = document.dirty;
+            ui.set_panel_dirty(panel, dirty);
+        }
+        if let Some(effects) = gfx_effects {
+            self.apply_gfx_effects(ui, &effects);
+            return Ok(());
+        }
         if matches!(doc_key, DocKey::Map(_)) {
             self.refresh_map_document(ui, &doc_key);
             if let Some(index) = self
@@ -3654,6 +3722,46 @@ impl App {
                 map_doc::refresh(ui, state, map, &open.project, source);
             }
         }
+    }
+
+    /// Applies graphics-only command effects: refresh the bitmap sources,
+    /// thumbnails, tree captions and open graphics/sheet documents without
+    /// rebuilding unrelated record or map documents (so their undo history and
+    /// view state stay intact).
+    pub(crate) fn apply_gfx_effects(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        effects: &[ProjectEffect],
+    ) -> Option<String> {
+        let mut changed_gfx_files: Vec<String> = Vec::new();
+        for effect in effects {
+            if let ProjectEffect::GfxChanged { file, changes } = effect {
+                for (id, png) in changes {
+                    if let Some(source) = self.bitmaps.as_ref() {
+                        source.set_png_bytes(file, *id, png.clone());
+                    }
+                    if let Some(thumbs) = self.ref_ui.service() {
+                        thumbs.set_bitmap(file, *id, png.clone());
+                    }
+                    self.tree.set_gfx_bitmap(file, *id, png.clone());
+                }
+                if !changed_gfx_files.contains(file) {
+                    changed_gfx_files.push(file.clone());
+                }
+            }
+        }
+        if let Some(open) = self.open.as_ref() {
+            let model = crate::shell::project_tree::build_model_for_app(
+                &open.project,
+                self.bitmaps.as_ref(),
+            );
+            self.tree.update_model(ui, &mut self.project_tree, model);
+        }
+        for file in changed_gfx_files {
+            self.refresh_gfx_doc(ui, &DocKey::Gfx(file));
+        }
+        self.schedule_validation(ui, None, false);
+        None
     }
 
     /// Applies document/tree refreshes after a project command was applied,
@@ -6460,13 +6568,7 @@ impl App {
         let tree_focus = self.tree_or_filter_focused(ui);
         let use_project = match active_document {
             None => true,
-            Some(document) => {
-                tree_focus
-                    || matches!(
-                        document.key,
-                        DocKey::Gfx(_) | DocKey::GfxSheet { .. } | DocKey::Schema(_)
-                    )
-            }
+            Some(document) => tree_focus || matches!(document.key, DocKey::Schema(_)),
         };
         let (mut undo_label, mut redo_label) = if tree_focus {
             (

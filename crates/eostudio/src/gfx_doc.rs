@@ -37,6 +37,9 @@ use eostudio::table_icons::table_icon;
 
 pub const GFX_PREVIEW_SIZE: (i32, i32) = (220, 200);
 pub const GFX_THUMB_SIZE: u32 = crate::gfx_preview::THUMBNAIL_CELL;
+/// Fixed width of the details column; the thumbnail grid takes the rest of
+/// the window so it gains columns at large sizes.
+pub const GFX_DETAIL_WIDTH: i32 = 440;
 
 /// What kind of preview a graphics library needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +150,8 @@ pub struct GfxDocument {
     pub search: Handle<Edit<Msg>>,
     pub list: Handle<ListView<Msg>>,
     pub preview: Handle<Viewport<Msg, SceneViewport>>,
+    /// Last observed size of the fixed-width details pane.
+    pub detail_size: (i32, i32),
     /// Standalone interface preview (`gfx001`/`gfx002`) drawn unkeyed on an
     /// opaque black background instead of the scene viewport.
     pub image_preview: Option<Handle<ImageView>>,
@@ -202,6 +207,7 @@ struct SyncedControls {
     kind: GfxDocKind,
     action_row: Option<usize>,
     gender_male: bool,
+    direction: Direction,
     animate: bool,
     playing: bool,
     looping: bool,
@@ -336,8 +342,8 @@ pub fn build_gfx_document(
             .hide_selection(false)
             .show_header(false)
             .images(ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE))
-            .align(Align::Left)
-            .bounds(0, 0, 360, 0)
+            .align(Align::Client)
+            .bounds(0, 0, 0, 0)
             .tooltip_for({
                 let model = tooltip_model.clone();
                 move |row| {
@@ -396,8 +402,8 @@ pub fn build_gfx_document(
         body,
         Panel::new()
             .bevel_outer(Bevel::None)
-            .align(Align::Client)
-            .bounds(0, 0, 0, 0),
+            .align(Align::Right)
+            .bounds(0, 0, GFX_DETAIL_WIDTH, 0),
     );
     let probe_doc = doc_key.clone();
     ui.add(
@@ -467,6 +473,8 @@ pub fn build_gfx_document(
         let button = ui.add(
             detail,
             Button::new(caption)
+                .toggle(true)
+                .checked(*direction == Direction::Down)
                 .bounds(
                     244 + (index % 2) as i32 * 76,
                     30 + (index / 2) as i32 * 24,
@@ -650,6 +658,7 @@ pub fn build_gfx_document(
         search,
         list,
         preview,
+        detail_size: (GFX_DETAIL_WIDTH, 0),
         image_preview: Some(image_preview),
         info,
         used_by,
@@ -694,21 +703,53 @@ pub fn build_gfx_document(
     (panel, document)
 }
 
-fn list_items(document: &GfxDocument) -> Vec<ListItem> {
+fn entry_caption(document: &GfxDocument, entry_index: usize) -> String {
+    let entry = &document.entries[entry_index];
     let bodies_raw = gfx_lib::library_info(&document.file)
         .is_some_and(|info| info.layout == LibraryLayout::CharacterBodies)
         && document.resources_mode;
+    if bodies_raw {
+        return gfx_lib::entry_label(entry.id);
+    }
+    let usage = document
+        .usage
+        .get(entry_index)
+        .map_or(&[][..], Vec::as_slice);
+    match usage.first() {
+        None => crate::display::gfx_entry_caption(&document.file, entry.id),
+        Some(first) if usage.len() == 1 => first.name.clone(),
+        Some(first) => format!("{} and {} more", first.name, usage.len() - 1),
+    }
+}
+
+fn truncate_caption(ui: &Ui<Msg>, text: &str, width: i32) -> String {
+    if ui.text_size(text, false).width <= width {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut candidate = out.clone();
+        candidate.push(ch);
+        candidate.push('\u{2026}');
+        if ui.text_size(&candidate, false).width > width {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push('\u{2026}');
+    out
+}
+
+fn list_items(ui: &Ui<Msg>, document: &GfxDocument) -> Vec<ListItem> {
+    let caption_width = GFX_THUMB_SIZE as i32 - 6;
     document
         .visible
         .iter()
         .map(|&entry_index| {
             let entry = &document.entries[entry_index];
             let id = entry.id;
-            let caption = if bodies_raw {
-                gfx_lib::entry_label(id)
-            } else {
-                crate::display::gfx_entry_caption(&document.file, id)
-            };
+            let caption =
+                truncate_caption(ui, &entry_caption(document, entry_index), caption_width);
             match document.image_indices.get(&id) {
                 Some(index) => ListItem::new(caption).image(*index),
                 None => ListItem::new(caption),
@@ -754,7 +795,8 @@ pub fn refresh_list(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
     if let Ok(mut model) = document.tooltip_model.lock() {
         model.visible = document.visible.clone();
     }
-    ui[document.list].set_items(list_items(document));
+    let items = list_items(ui, document);
+    ui[document.list].set_items(items);
     if let Some(selected) = document.selected
         && let Some(row) = document.visible.iter().position(|index| *index == selected)
     {
@@ -943,6 +985,7 @@ fn sync_controls(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
         kind,
         action_row: action_row(document),
         gender_male: document.male,
+        direction: document.direction,
         animate: document.animate,
         playing: document.playing,
         looping: document.looping,
@@ -1003,6 +1046,14 @@ fn sync_controls(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
     }
     if show_player {
         ui[document.action_combo].select(desired.action_row);
+        for (index, direction) in Direction::ALL.iter().enumerate() {
+            if let Some(button) = document.direction_buttons.get(index) {
+                let checked = *direction == document.direction;
+                if ui[*button].is_checked() != checked {
+                    ui[*button].set_checked(checked);
+                }
+            }
+        }
     }
     if show_bodies {
         ui[document.gender_combo].select(Some(if document.male { 1 } else { 0 }));
@@ -1249,6 +1300,8 @@ pub fn refresh_document(
     thumbs: Option<&ThumbService>,
 ) {
     sync_controls(ui, document);
+    let (detail_w, detail_h) = document.detail_size;
+    layout_details(ui, document, detail_w, detail_h);
     let bodies = document.kind == GfxDocKind::Bodies;
     if ui[document.used_by].is_visible() == bodies {
         ui[document.used_by].set_visible(!bodies);
@@ -1310,13 +1363,18 @@ pub fn refresh_document(
         Some(LibraryLayout::OffsetResources { .. }) => plural("icon"),
         _ => plural("bitmap"),
     };
-    let info_caption = match layout {
-        Some(LibraryLayout::CharacterBodies) if !document.resources_mode => format!(
-            "{} skin #{} \u{00b7} {}",
-            project.gfx_display_name(&document.file),
-            entry.id,
-            summary
-        ),
+    let usage = document
+        .usage
+        .get(entry_index)
+        .map_or(&[][..], Vec::as_slice);
+    let fallback = match layout {
+        Some(LibraryLayout::CharacterBodies) if !document.resources_mode => {
+            format!(
+                "{} skin {}",
+                project.gfx_display_name(&document.file),
+                entry.id
+            )
+        }
         _ => {
             let kind_label = match layout {
                 Some(LibraryLayout::Sheets(_)) => "sheet",
@@ -1325,15 +1383,19 @@ pub fn refresh_document(
                 _ => "resource",
             };
             format!(
-                "{} {} #{} \u{00b7} {}",
+                "{} {} {}",
                 project.gfx_display_name(&document.file),
                 kind_label,
-                entry.id,
-                summary
+                entry.id
             )
         }
     };
-    ui[document.info].set_caption(info_caption);
+    let subject = match usage.first() {
+        Some(first) if usage.len() == 1 => first.name.clone(),
+        Some(first) => format!("{} and {} more", first.name, usage.len() - 1),
+        None => fallback,
+    };
+    ui[document.info].set_caption(format!("{subject} \u{00b7} {summary}"));
     if !bodies {
         sync_usage_links(ui, document, project, entry_index, thumbs);
     }
@@ -1430,19 +1492,26 @@ pub fn refresh_document(
     }
 }
 
-/// Stretches the detail labels and Used-by panel to the detail pane's size so
-/// the browser uses the whole window at large resolutions.
+/// Lays out the fixed-width details column: the preview stays its native
+/// size and the Used-by list takes only the rows it needs (capped and
+/// scrollable beyond that) instead of stretching over empty space.
 fn layout_details(ui: &mut Ui<Msg>, document: &mut GfxDocument, width: i32, height: i32) {
     if width <= 0 || height <= 0 {
         return;
     }
     let content_w = (width - 20).max(200);
     ui[document.info].set_bounds(10, 222, content_w, 14);
-    let panel_h = (height - 246 - 8).max(80);
+    let rows = document
+        .selected
+        .and_then(|index| document.usage.get(index))
+        .map_or(0, Vec::len);
+    let shown = rows.clamp(1, 5);
+    let desired_h = 18 + shown as i32 * USAGE_ROW_HEIGHT + 4;
+    let panel_h = desired_h.min((height - 246 - 8).max(54));
     ui[document.used_by].set_bounds(10, 246, content_w, panel_h);
     ui[document.used_by_heading].set_bounds(0, 0, content_w, 14);
-    ui[document.used_by_scroll].set_bounds(0, 18, content_w, (panel_h - 20).max(40));
-    ui[document.used_by_empty].set_bounds(0, 20, content_w, 14);
+    ui[document.used_by_scroll].set_bounds(0, 18, content_w, (panel_h - 20).max(18));
+    ui[document.used_by_empty].set_bounds(0, 18, content_w, 14);
 }
 
 /// Handles one graphics-document message. Returns whether the message belonged
@@ -1467,6 +1536,7 @@ pub fn handle_message(
     };
     match message {
         GfxMsg::DocResize { width, height, .. } => {
+            document.detail_size = (*width, *height);
             layout_details(ui, document, *width, *height);
         }
         GfxMsg::DocFilter { text, .. } => {
@@ -1761,7 +1831,11 @@ fn sync_usage_links(
         &mut document.usage_link_icons,
     );
     let usage = document.usage.get(entry_index).cloned().unwrap_or_default();
-    ui[document.used_by_heading].set_caption("Used by:");
+    ui[document.used_by_heading].set_caption(if usage.is_empty() {
+        "Used by:".to_owned()
+    } else {
+        format!("Used by ({}):", usage.len())
+    });
     if usage.is_empty() {
         ui[document.used_by_scroll].set_visible(false);
         ui[document.used_by_empty].set_visible(true);
@@ -1773,6 +1847,8 @@ fn sync_usage_links(
         document.usage_link_icons = widgets.icons;
     }
     document.usage_links_for = Some(entry_index);
+    let (detail_w, detail_h) = document.detail_size;
+    layout_details(ui, document, detail_w, detail_h);
 }
 
 /// Link widgets created for one used-by list; icons still awaiting their

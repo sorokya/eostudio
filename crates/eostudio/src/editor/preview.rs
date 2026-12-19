@@ -10,13 +10,13 @@
 use std::cell::RefCell;
 
 use bevel::{
-    Anchors, Button, ComboBox, ComboStyle, GroupBox, Handle, Label, ScrollBox, Ui, Viewport,
+    Anchors, Button, ComboBox, ComboStyle, GroupBox, Handle, Label, Panel, ScrollBox, Ui, Viewport,
 };
-use eostudio_core::gfx_ids;
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::{FieldType, PreviewPane, Role};
+use eostudio_core::{gfx_ids, gfx_lib};
 use eostudio_render::effects::{
     EffectAnchor, EffectLayer, effect_preview_start_frame, effect_sprites, ground_item_sprites,
     inventory_icon,
@@ -93,8 +93,10 @@ struct ItemSceneKey {
     graphic: i64,
     size: u8,
     equipment: Option<DollGraphic>,
-    gender: Gender,
+    appearance: Appearance,
     direction: Direction,
+    action: CharacterAction,
+    frame: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +137,15 @@ pub struct ItemPreviewState {
     pub size: u8,
     pub equipment: Option<DollGraphic>,
     pub gender: Gender,
+    /// Paperdoll appearance rendered on the equipment preview: gender,
+    /// skin row, hair style and hair colour (`docs/rendering/actors.md` §2.1,
+    /// `K/Sys_players.cpp:542-549`).
+    pub appearance: Appearance,
+    /// Selected pose (Stand, Walk, Attack, Chair Sit or Floor Sit).
+    pub action: CharacterAction,
+    /// The item type's own gender (armour), so record edits still follow it
+    /// until the previewer picks another gender.
+    record_gender: Option<bool>,
     pub previews: Vec<PreviewPane>,
     last_inventory: Option<InventorySceneKey>,
     last_ground: Option<IconSceneKey>,
@@ -177,6 +188,18 @@ pub struct ItemPreview {
     pub character_label: Handle<Label>,
     pub direction_label: Handle<Label>,
     pub direction_buttons: [Handle<Button<Msg>>; 4],
+    /// Appearance and pose controls below the preview group in the header.
+    pub controls_panel: Handle<Panel>,
+    pub gender_label: Handle<Label>,
+    pub gender_combo: Handle<ComboBox<Msg>>,
+    pub skin_label: Handle<Label>,
+    pub skin_combo: Handle<ComboBox<Msg>>,
+    pub hair_label: Handle<Label>,
+    pub hair_combo: Handle<ComboBox<Msg>>,
+    pub hair_colour_label: Handle<Label>,
+    pub hair_colour_combo: Handle<ComboBox<Msg>>,
+    pub pose_label: Handle<Label>,
+    pub pose_buttons: [Handle<Button<Msg>>; 5],
     pub state: RefCell<ItemPreviewState>,
     ground_tile: Option<BitmapRef>,
     source: AppBitmapSource,
@@ -194,6 +217,7 @@ pub struct SpellPreview {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum RecordPreview {
     Npc(NpcPreview),
     Item(ItemPreview),
@@ -479,11 +503,22 @@ pub(crate) fn item_ground_preview_frame(
     }
 }
 
-/// Builds the item equipment preview frame and its fit camera.
-pub(crate) fn item_character_preview_frame(
+/// Builds the item equipment preview frame and its fit camera for the chosen
+/// paperdoll appearance, direction and pose. The gender selects the client's
+/// gendered equipment library pair (`gfx011`/`gfx012` … `gfx019`/`gfx020`;
+/// `eo-verity client/game-0.3.29k/Sys_players.cpp:470-510,542-549`); skin
+/// rows are the gfx008 body sheets (12 in 0.3.29K, 7 in 0.0.28;
+/// `client/game-0.3.29k/Gfx_global_sprites.cpp:115-274`,
+/// `docs/rendering/actors.md` §2.1-2.2); hair is
+/// `40*hair_style + 4*hair_color + 61` with style 0 bald and 101..=10000
+/// valid (`client/game-0.3.29k/Sys_players.cpp:544-566`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn item_character_preview_frame_with(
     doll: DollGraphic,
-    gender: Gender,
+    appearance: Appearance,
     direction: Direction,
+    action: CharacterAction,
+    frame: u8,
     source: &AppBitmapSource,
     ground: Option<BitmapRef>,
 ) -> PreviewFrame {
@@ -494,11 +529,11 @@ pub(crate) fn item_character_preview_frame(
         ITEM_CHARACTER_VIEWPORT.1,
     );
     let sprites = character_sprites(
-        Appearance::new(gender),
+        appearance,
         equipment_with(doll),
         direction,
-        CharacterAction::Stand,
-        0,
+        action,
+        frame,
         crate::gfx_preview::character_stage_anchor(stage.anchor),
     );
     let subject = sprite_bounds(&sprites, source);
@@ -510,6 +545,27 @@ pub(crate) fn item_character_preview_frame(
         view,
         subject,
     }
+}
+
+/// Builds the default standing item equipment preview frame (used by the
+/// preview-coverage tests and legacy callers).
+#[allow(dead_code)]
+pub(crate) fn item_character_preview_frame(
+    doll: DollGraphic,
+    gender: Gender,
+    direction: Direction,
+    source: &AppBitmapSource,
+    ground: Option<BitmapRef>,
+) -> PreviewFrame {
+    item_character_preview_frame_with(
+        doll,
+        Appearance::new(gender),
+        direction,
+        CharacterAction::Stand,
+        0,
+        source,
+        ground,
+    )
 }
 
 /// Builds the spell effect preview frame and its fit camera.
@@ -606,6 +662,62 @@ fn add_preview_group(
     )
 }
 
+const ITEM_POSE_LABELS: [&str; 5] = ["Stand", "Walk", "Attack", "Chair Sit", "Floor Sit"];
+const ITEM_POSE_ACTIONS: [CharacterAction; 5] = [
+    CharacterAction::Stand,
+    CharacterAction::Walk,
+    CharacterAction::Attack,
+    CharacterAction::SitChair,
+    CharacterAction::SitFloor,
+];
+const ITEM_APPEARANCE_HEIGHT: i32 = 48;
+
+fn item_pose_frame(action: CharacterAction) -> u8 {
+    match action {
+        CharacterAction::Ranged => 1,
+        _ => 0,
+    }
+}
+
+fn pose_index(action: CharacterAction) -> usize {
+    ITEM_POSE_ACTIONS
+        .iter()
+        .position(|candidate| *candidate == action)
+        .unwrap_or(0)
+}
+
+/// Hair style sheets present in the project's hair libraries (`gfx009`
+/// male, `gfx010` female), or a small default when neither has entries.
+fn hair_styles(project: &Project) -> Vec<u32> {
+    let mut styles = Vec::new();
+    for file in ["gfx009", "gfx010"] {
+        let ids = project.gfx_ids(file);
+        for entry in gfx_lib::group_entries(file, &ids) {
+            if entry.id > 0 && !styles.contains(&entry.id) {
+                styles.push(entry.id);
+            }
+        }
+    }
+    styles.sort_unstable();
+    if styles.is_empty() {
+        styles.extend(1..=20);
+    }
+    styles
+}
+
+fn sync_direction_buttons(
+    ui: &mut Ui<Msg>,
+    buttons: &[Handle<Button<Msg>>; 4],
+    direction: Direction,
+) {
+    for (index, button) in buttons.iter().enumerate() {
+        let checked = Direction::ALL.get(index).copied() == Some(direction);
+        if ui[*button].is_checked() != checked {
+            ui[*button].set_checked(checked);
+        }
+    }
+}
+
 /// Builds the preview group at the top of a record form, if the table has one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_preview(
@@ -659,6 +771,8 @@ pub(crate) fn build_preview(
                     ui.add(
                         group,
                         Button::new(caption)
+                            .toggle(true)
+                            .checked(*direction == Direction::Down)
                             .bounds(126 + col * 50, 24 + row * 23, 46, 21)
                             .on_click(Msg::Preview(PreviewMsg::NpcDirection {
                                 doc: doc_key.clone(),
@@ -816,6 +930,8 @@ pub(crate) fn build_preview(
                 let button = ui.add(
                     group,
                     Button::new(caption)
+                        .toggle(true)
+                        .checked(*direction == Direction::Down)
                         .bounds(
                             direction_x + col * 50,
                             ITEM_PREVIEW_VIEW_Y + row * 23,
@@ -835,6 +951,153 @@ pub(crate) fn build_preview(
             let graphic = graphic_value(project, "items", record, "gfx023");
             let equipment = item_doll(project, record);
             let ground_tile = iso_stage::ground_tile(project, source);
+
+            // Appearance and pose controls below the preview: the client's
+            // two genders, its available skin rows, hair style (0 = no hair)
+            // and one of the 10 colours per style, then the stand, walk,
+            // attack and chair/floor sit character poses
+            // (`eo-verity client/game-0.3.29k/Sys_players.cpp:542-588`,
+            // `docs/rendering/actors.md` §2.1-2.3).
+            let controls_y = y + ITEM_PREVIEW_GROUP_HEIGHT + 2;
+            let controls_panel = ui.add(
+                scroll,
+                Panel::new()
+                    .bevel_outer(bevel::Bevel::None)
+                    .anchors(Anchors::LEFT | Anchors::TOP)
+                    .bounds(
+                        GROUP_X,
+                        controls_y,
+                        ITEM_PREVIEW_GROUP_WIDTH,
+                        ITEM_APPEARANCE_HEIGHT,
+                    ),
+            );
+            let label = |ui: &mut Ui<Msg>, text: &str, x: i32, width: i32| {
+                ui.add(
+                    controls_panel,
+                    Label::new(text)
+                        .show_accel_char(false)
+                        .bounds(x, 3, width, 14),
+                )
+            };
+            let gender_label = label(ui, "Gender:", 0, 44);
+            let gender_combo = ui.add(
+                controls_panel,
+                ComboBox::new()
+                    .accessible_name("Preview gender")
+                    .style(ComboStyle::DropDownList)
+                    .items(["Female", "Male"])
+                    .selected(0)
+                    .bounds(44, 0, 58, 21)
+                    .on_change({
+                        let doc = doc_key.clone();
+                        move |row| {
+                            Msg::Preview(PreviewMsg::ItemGender {
+                                doc: doc.clone(),
+                                male: row == Some(1),
+                            })
+                        }
+                    }),
+            );
+            let skin_label = label(ui, "Skin:", 106, 28);
+            let skin_count = crate::gfx_preview::body_skins(source).max(1);
+            let skin_items: Vec<String> = (1..=skin_count).map(|n| format!("Skin {n}")).collect();
+            let skin_combo = ui.add(
+                controls_panel,
+                ComboBox::new()
+                    .accessible_name("Preview skin")
+                    .style(ComboStyle::DropDownList)
+                    .items(skin_items)
+                    .selected(0)
+                    .bounds(134, 0, 64, 21)
+                    .on_change({
+                        let doc = doc_key.clone();
+                        move |row| {
+                            Msg::Preview(PreviewMsg::ItemSkin {
+                                doc: doc.clone(),
+                                skin: row.unwrap_or(0) as i64,
+                            })
+                        }
+                    }),
+            );
+            let hair_label = label(ui, "Hair:", 202, 28);
+            let styles = hair_styles(project);
+            let mut hair_items = vec!["No Hair".to_owned()];
+            hair_items.extend(styles.iter().map(|style| format!("Style {style}")));
+            let hair_combo = ui.add(
+                controls_panel,
+                ComboBox::new()
+                    .accessible_name("Preview hair style")
+                    .style(ComboStyle::DropDownList)
+                    .items(hair_items)
+                    .selected(0)
+                    .bounds(230, 0, 72, 21)
+                    .on_change({
+                        let doc = doc_key.clone();
+                        let styles = styles.clone();
+                        move |row| {
+                            let style = row
+                                .and_then(|row| row.checked_sub(1))
+                                .and_then(|index| styles.get(index))
+                                .copied()
+                                .unwrap_or(0);
+                            Msg::Preview(PreviewMsg::ItemHair {
+                                doc: doc.clone(),
+                                style: i64::from(style),
+                            })
+                        }
+                    }),
+            );
+            let hair_colour_label = label(ui, "Colour:", 306, 44);
+            let colour_items: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
+            let hair_colour_combo = ui.add(
+                controls_panel,
+                ComboBox::new()
+                    .accessible_name("Preview hair colour")
+                    .style(ComboStyle::DropDownList)
+                    .items(colour_items)
+                    .selected(0)
+                    .bounds(350, 0, 56, 21)
+                    .on_change({
+                        let doc = doc_key.clone();
+                        move |row| {
+                            Msg::Preview(PreviewMsg::ItemHairColour {
+                                doc: doc.clone(),
+                                colour: row.unwrap_or(0) as i64,
+                            })
+                        }
+                    }),
+            );
+            let pose_label = label(ui, "Pose:", 0, 34);
+            ui[pose_label].set_bounds(0, 28, 34, 14);
+            let mut pose_vec = Vec::with_capacity(5);
+            for (index, (caption, action)) in ITEM_POSE_LABELS
+                .iter()
+                .zip(ITEM_POSE_ACTIONS.iter())
+                .enumerate()
+            {
+                let action = *action;
+                pose_vec.push(
+                    ui.add(
+                        controls_panel,
+                        Button::new(*caption)
+                            .toggle(true)
+                            .checked(action == CharacterAction::Stand)
+                            .bounds(38 + index as i32 * 76, 25, 72, 21)
+                            .on_click(Msg::Preview(PreviewMsg::ItemAction {
+                                doc: doc_key.clone(),
+                                action,
+                            })),
+                    ),
+                );
+            }
+            let pose_buttons: [Handle<Button<Msg>>; 5] = pose_vec
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("five pose buttons"));
+            let record_gender = project
+                .item_gender(record)
+                .map(|male| if male { Gender::Male } else { Gender::Female });
+            let initial_gender = record_gender.unwrap_or(Gender::Female);
+            let appearance = Appearance::new(initial_gender);
             let preview = ItemPreview {
                 group,
                 icon_viewport,
@@ -845,12 +1108,26 @@ pub(crate) fn build_preview(
                 character_label,
                 direction_label,
                 direction_buttons,
+                controls_panel,
+                gender_label,
+                gender_combo,
+                skin_label,
+                skin_combo,
+                hair_label,
+                hair_combo,
+                hair_colour_label,
+                hair_colour_combo,
+                pose_label,
+                pose_buttons,
                 state: RefCell::new(ItemPreviewState {
                     direction: Direction::Down,
                     graphic,
                     size,
                     equipment,
-                    gender: Gender::Female,
+                    gender: initial_gender,
+                    appearance,
+                    action: CharacterAction::Stand,
+                    record_gender: record_gender.map(|gender| gender == Gender::Male),
                     previews,
                     last_inventory: None,
                     last_ground: None,
@@ -861,7 +1138,10 @@ pub(crate) fn build_preview(
             };
             let record_preview = RecordPreview::Item(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (Some(record_preview), y + ITEM_PREVIEW_GROUP_HEIGHT + 4)
+            (
+                Some(record_preview),
+                y + ITEM_PREVIEW_GROUP_HEIGHT + 4 + ITEM_APPEARANCE_HEIGHT + 2,
+            )
         }
         "spells" => {
             let group = add_preview_group(
@@ -989,6 +1269,7 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
     if ui[preview.viewport].is_animating() != state.animate {
         ui[preview.viewport].set_animating(state.animate);
     }
+    sync_direction_buttons(ui, &preview.direction_buttons, state.direction);
     state.last_key = Some(scene_key);
 }
 
@@ -1145,14 +1426,19 @@ fn refresh_item(
         .map(|record| item_size_value(project, record))
         .unwrap_or(0);
     let equipment = record.and_then(|record| item_doll(project, record));
-    let gender = record
-        .and_then(|record| project.item_gender(record))
-        .map(|male| if male { Gender::Male } else { Gender::Female })
-        .unwrap_or(Gender::Female);
+    let record_gender = record.and_then(|record| project.item_gender(record));
     let previews = record
         .map(|record| project.item_previews(record))
         .unwrap_or_else(|| vec![PreviewPane::Inventory, PreviewPane::Ground]);
     let mut state = preview.state.borrow_mut();
+    if state.record_gender != record_gender {
+        state.record_gender = record_gender;
+        if let Some(male) = record_gender {
+            let gender = if male { Gender::Male } else { Gender::Female };
+            state.gender = gender;
+            state.appearance.gender = gender;
+        }
+    }
     let layout_changed = state.previews != previews
         || state
             .last_inventory
@@ -1161,7 +1447,6 @@ fn refresh_item(
     state.graphic = graphic;
     state.size = size;
     state.equipment = equipment;
-    state.gender = gender;
     state.previews = previews.clone();
     let inventory_key = InventorySceneKey { graphic, size };
     let (width, height) = compact_inventory_display_viewport(size);
@@ -1210,6 +1495,42 @@ fn refresh_item(
         for button in preview.direction_buttons {
             ui[button].set_visible(show_character);
         }
+        ui[preview.controls_panel].set_visible(show_character);
+    }
+    if show_character {
+        sync_direction_buttons(ui, &preview.direction_buttons, state.direction);
+        let gender_row = if state.gender == Gender::Male { 1 } else { 0 };
+        if ui[preview.gender_combo].selection() != Some(gender_row) {
+            ui[preview.gender_combo].select(Some(gender_row));
+        }
+        let skin_row = usize::try_from(state.appearance.skin.max(0)).unwrap_or(0);
+        let skin_row = skin_row.min(ui[preview.skin_combo].len().saturating_sub(1));
+        if ui[preview.skin_combo].selection() != Some(skin_row) {
+            ui[preview.skin_combo].select(Some(skin_row));
+        }
+        let styles = hair_styles(project);
+        let hair_row = if state.appearance.hair_style <= 0 {
+            0
+        } else {
+            styles
+                .iter()
+                .position(|style| i64::from(*style) == state.appearance.hair_style)
+                .map_or(0, |index| index + 1)
+        };
+        if ui[preview.hair_combo].selection() != Some(hair_row) {
+            ui[preview.hair_combo].select(Some(hair_row));
+        }
+        let colour_row = usize::try_from(state.appearance.hair_color.clamp(0, 9)).unwrap_or(0);
+        if ui[preview.hair_colour_combo].selection() != Some(colour_row) {
+            ui[preview.hair_colour_combo].select(Some(colour_row));
+        }
+        let pose = pose_index(state.action);
+        for (index, button) in preview.pose_buttons.iter().enumerate() {
+            let checked = index == pose;
+            if ui[*button].is_checked() != checked {
+                ui[*button].set_checked(checked);
+            }
+        }
     }
     if state.last_inventory.as_ref() != Some(&inventory_key) {
         let rendered = item_inventory_preview_frame(graphic, size, &preview.source);
@@ -1229,20 +1550,27 @@ fn refresh_item(
             .set_scene(rendered.scene, rendered.camera);
         state.last_ground = Some(ground_key);
     }
+    let appearance = state.appearance;
+    let action = state.action;
+    let frame = item_pose_frame(action);
     let char_key = ItemSceneKey {
         graphic,
         size,
         equipment,
-        gender,
+        appearance,
         direction: state.direction,
+        action,
+        frame,
     };
     if state.last_character.as_ref() != Some(&char_key) {
         let (scene, camera) = match equipment {
             Some(doll) => {
-                let rendered = item_character_preview_frame(
+                let rendered = item_character_preview_frame_with(
                     doll,
-                    gender,
+                    appearance,
                     state.direction,
+                    action,
+                    frame,
                     &preview.source,
                     preview.ground_tile,
                 );
@@ -1475,6 +1803,39 @@ impl RecordPreview {
                         violations,
                     );
                 }
+                if let Some(panel) = ui.widget_rect(preview.controls_panel)
+                    && ui[preview.controls_panel].is_visible()
+                {
+                    let controls: [(&str, Handle<Label>); 5] = [
+                        ("item gender label", preview.gender_label),
+                        ("item skin label", preview.skin_label),
+                        ("item hair label", preview.hair_label),
+                        ("item hair colour label", preview.hair_colour_label),
+                        ("item pose label", preview.pose_label),
+                    ];
+                    for (name, handle) in controls {
+                        check_inside_rect(ui, panel, 0, name, handle, violations);
+                    }
+                    let combos: [(&str, Handle<ComboBox<Msg>>); 4] = [
+                        ("item gender combo", preview.gender_combo),
+                        ("item skin combo", preview.skin_combo),
+                        ("item hair combo", preview.hair_combo),
+                        ("item hair colour combo", preview.hair_colour_combo),
+                    ];
+                    for (name, handle) in combos {
+                        check_inside_rect(ui, panel, 0, name, handle, violations);
+                    }
+                    for (index, button) in preview.pose_buttons.iter().enumerate() {
+                        check_inside_rect(
+                            ui,
+                            panel,
+                            0,
+                            &format!("item pose button {index}"),
+                            *button,
+                            violations,
+                        );
+                    }
+                }
             }
             Self::Spell(preview) => {
                 check_preview_control(
@@ -1528,6 +1889,11 @@ impl RecordPreview {
                 check("item ground", preview.ground_label, violations);
                 check("item equipment", preview.character_label, violations);
                 check("item direction", preview.direction_label, violations);
+                check("item gender", preview.gender_label, violations);
+                check("item skin", preview.skin_label, violations);
+                check("item hair", preview.hair_label, violations);
+                check("item hair colour", preview.hair_colour_label, violations);
+                check("item pose", preview.pose_label, violations);
             }
             Self::Spell(_) => {}
         }
@@ -1558,6 +1924,34 @@ fn check_preview_control<W: bevel::Widget<Msg>>(
     {
         violations.push(format!(
             "preview {name}: {rect:?} outside group inner {inner:?}"
+        ));
+    }
+}
+
+fn check_inside_rect<W: bevel::Widget<Msg>>(
+    ui: &Ui<Msg>,
+    outer: bevel::Rect,
+    margin: i32,
+    name: &str,
+    handle: Handle<W>,
+    violations: &mut Vec<String>,
+) {
+    let Some(rect) = ui.widget_rect(handle) else {
+        return;
+    };
+    let inner = bevel::Rect::new(
+        outer.x + margin,
+        outer.y + margin,
+        outer.width - 2 * margin,
+        outer.height - 2 * margin,
+    );
+    if rect.x < inner.x
+        || rect.y < inner.y
+        || rect.right() > inner.right()
+        || rect.bottom() > inner.bottom()
+    {
+        violations.push(format!(
+            "preview {name}: {rect:?} outside panel inner {inner:?}"
         ));
     }
 }
@@ -1618,6 +2012,45 @@ pub fn handle_preview_message(
         PreviewMsg::ItemDirection { direction, .. } => {
             if let RecordPreview::Item(item) = preview {
                 item.state.borrow_mut().direction = *direction;
+                refresh_preview(ui, table, key, preview, project);
+            }
+        }
+        PreviewMsg::ItemGender { male, .. } => {
+            if let RecordPreview::Item(item) = preview {
+                {
+                    let mut state = item.state.borrow_mut();
+                    let gender = if *male { Gender::Male } else { Gender::Female };
+                    state.gender = gender;
+                    state.appearance.gender = gender;
+                }
+                refresh_preview(ui, table, key, preview, project);
+            }
+        }
+        PreviewMsg::ItemSkin { skin, .. } => {
+            if let RecordPreview::Item(item) = preview {
+                {
+                    let mut state = item.state.borrow_mut();
+                    let count = i64::from(crate::gfx_preview::body_skins(&item.source).max(1));
+                    state.appearance.skin = (*skin).clamp(0, count - 1);
+                }
+                refresh_preview(ui, table, key, preview, project);
+            }
+        }
+        PreviewMsg::ItemHair { style, .. } => {
+            if let RecordPreview::Item(item) = preview {
+                item.state.borrow_mut().appearance.hair_style = (*style).max(0);
+                refresh_preview(ui, table, key, preview, project);
+            }
+        }
+        PreviewMsg::ItemHairColour { colour, .. } => {
+            if let RecordPreview::Item(item) = preview {
+                item.state.borrow_mut().appearance.hair_color = (*colour).clamp(0, 9);
+                refresh_preview(ui, table, key, preview, project);
+            }
+        }
+        PreviewMsg::ItemAction { action, .. } => {
+            if let RecordPreview::Item(item) = preview {
+                item.state.borrow_mut().action = *action;
                 refresh_preview(ui, table, key, preview, project);
             }
         }

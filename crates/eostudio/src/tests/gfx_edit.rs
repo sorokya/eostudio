@@ -2,6 +2,7 @@ use super::harness::*;
 
 use bevel::{DroppedFile, ModalResult};
 use eostudio_core::edit::GfxSnapshot;
+use eostudio_core::gfx_sheet;
 use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image, encode_dib};
 use eostudio_egf::png::encode_png;
 
@@ -29,16 +30,64 @@ fn open_gfx_and_select(h: &mut Harness<App>, file: &str, entry_id: u32) -> DocKe
     doc
 }
 
+fn active_graphics_doc(h: &mut Harness<App>) -> Option<DocKey> {
+    let dock = h.app().dock;
+    let active = h.ui()[dock].active_document_id().map(str::to_owned)?;
+    h.app()
+        .documents
+        .iter()
+        .find(|document| document.key.panel_id() == active)
+        .map(|document| document.key.clone())
+}
+
 fn focus_tree_and_undo(h: &mut Harness<App>) {
-    let tree = h.app().project_tree;
-    h.focus_widget(tree);
+    let active = active_graphics_doc(h);
+    let target = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| {
+            matches!(document.key, DocKey::Gfx(_) | DocKey::GfxSheet { .. })
+                && Some(&document.key) == active.as_ref()
+                && document.undo.can_undo()
+        })
+        .or_else(|| {
+            h.app().documents.iter().find(|document| {
+                matches!(document.key, DocKey::Gfx(_) | DocKey::GfxSheet { .. })
+                    && document.undo.can_undo()
+            })
+        })
+        .map(|document| document.key.clone());
+    if let Some(doc) = target {
+        h.send(Msg::Document(DocumentMsg::Activate(doc)));
+        let _ = h.render();
+    }
     h.send(Msg::Menu(MenuMsg::Undo));
     let _ = h.render();
 }
 
 fn focus_tree_and_redo(h: &mut Harness<App>) {
-    let tree = h.app().project_tree;
-    h.focus_widget(tree);
+    let active = active_graphics_doc(h);
+    let target = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| {
+            matches!(document.key, DocKey::Gfx(_) | DocKey::GfxSheet { .. })
+                && Some(&document.key) == active.as_ref()
+                && document.undo.can_redo()
+        })
+        .or_else(|| {
+            h.app().documents.iter().find(|document| {
+                matches!(document.key, DocKey::Gfx(_) | DocKey::GfxSheet { .. })
+                    && document.undo.can_redo()
+            })
+        })
+        .map(|document| document.key.clone());
+    if let Some(doc) = target {
+        h.send(Msg::Document(DocumentMsg::Activate(doc)));
+        let _ = h.render();
+    }
     h.send(Msg::Menu(MenuMsg::Redo));
     let _ = h.render();
 }
@@ -52,6 +101,12 @@ fn make_png(width: u32, height: u32, color: impl Fn(u32, u32) -> [u8; 4]) -> Vec
     }
     let image = Rgba8Image::new(width, height, pixels).expect("test image");
     encode_png(&image).expect("encode test PNG")
+}
+
+fn sheet_strip_png(template: &gfx_sheet::SheetTemplate, color: [u8; 4]) -> Vec<u8> {
+    let (fw, fh) = template.frame_size.expect("uniform template frames");
+    let count = template.frames.len() as u32;
+    make_png(fw * count, fh, |_, _| color)
 }
 
 fn bmp_file(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
@@ -68,6 +123,10 @@ fn bmp_file(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
     out.extend_from_slice(&((14 + dib.len()) as u32).to_le_bytes());
     out.extend_from_slice(&dib);
     out
+}
+
+fn files_dropped_single(h: &mut Harness<App>, point: Point, path: &std::path::Path) -> bool {
+    h.files_dropped(point, vec![DroppedFile::from_path(path.to_path_buf())])
 }
 
 fn project_bytes(h: &Harness<App>, file: &str, id: u32) -> Vec<u8> {
@@ -109,7 +168,8 @@ fn m6_b_add_entry_free_and_chosen_ids_multi_frame_and_undo() {
         gfx_lib::group_entries("gfx024", &ids)[0].id
     };
 
-    // Multi-frame Add dialog on Effects (three layer slots).
+    // Sheet libraries take one strip/grid image (or a blank template)
+    // instead of one file per frame slot.
     open_gfx_and_select(&mut h, "gfx024", existing);
     let doc = DocKey::Gfx("gfx024".to_owned());
     h.send(Msg::Gfx(GfxMsg::DocResourceAction {
@@ -117,99 +177,112 @@ fn m6_b_add_entry_free_and_chosen_ids_multi_frame_and_undo() {
         action: GfxResourceAction::Add,
     }));
     let _ = h.render();
-    let (default_id, slot_names, slot_count) = match h.app().gfx_dialog.as_ref() {
-        Some(GfxDialog::Add(dialog)) => (
+    let (default_id, template_frames, template_resources, blank_button, ok) = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog opens");
+        };
+        assert!(dialog.sheet_mode);
+        assert!(dialog.slots.is_empty(), "sheet add has no slot rows");
+        let template = dialog.template.as_ref().expect("sheet template");
+        assert!(!template.frames.is_empty());
+        assert!(template.frame_size.is_some());
+        (
             dialog.entry_id,
-            dialog
-                .slots
-                .iter()
-                .map(|slot| slot.name.clone())
-                .collect::<Vec<_>>(),
-            dialog.slots.len(),
-        ),
-        _ => panic!("Add dialog opens"),
+            template.frames.len(),
+            template.resources.len(),
+            dialog.blank_button.expect("blank button"),
+            dialog.ok,
+        )
     };
     assert_eq!(default_id, next_free, "Add defaults to the next free id");
-    assert_eq!(
-        slot_names,
-        vec!["Base layer", "Blend layer", "Solid layer"],
-        "multi-frame slots are named"
+    assert!(template_resources >= 1);
+    assert!(!h.ui()[ok].is_enabled(), "no sheet image chosen yet");
+    assert!(
+        h.ui()[blank_button].is_enabled(),
+        "blank entry is available from the template"
     );
-    assert_eq!(slot_count, 3);
 
-    // A taken id warns and disables Add.
+    // A taken id warns and disables both Add and Blank Entry.
     h.send(Msg::Gfx(GfxMsg::AddIdChanged(existing.to_string())));
     let _ = h.render();
     {
-        let (valid, warning_label, ok) = match h.app().gfx_dialog.as_ref() {
-            Some(GfxDialog::Add(dialog)) => (dialog.id_valid, dialog.id_warning, dialog.ok),
+        let (valid, warning_label, ok, blank) = match h.app().gfx_dialog.as_ref() {
+            Some(GfxDialog::Add(dialog)) => (
+                dialog.id_valid,
+                dialog.id_warning,
+                dialog.ok,
+                dialog.blank_button.expect("blank button"),
+            ),
             _ => panic!("Add dialog"),
         };
         assert!(!valid);
         let warning = h.ui()[warning_label].caption().to_owned();
         assert!(warning.contains("already in use"), "warning: {warning}");
         assert!(!h.ui()[ok].is_enabled());
+        assert!(!h.ui()[blank].is_enabled());
     }
 
-    // A chosen free id is accepted and updates the frame resource labels.
+    // A chosen free id is accepted and updates the template's resource ids.
     h.send(Msg::Gfx(GfxMsg::AddIdChanged(chosen.to_string())));
     let _ = h.render();
-    let slot_resources: Vec<u32> = {
-        let (valid, ok, slots) = match h.app().gfx_dialog.as_ref() {
-            Some(GfxDialog::Add(dialog)) => (dialog.id_valid, dialog.ok, dialog.slots.clone()),
-            _ => panic!("Add dialog"),
+    let (template, id_warning) = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
         };
-        assert!(valid);
-        assert!(!h.ui()[ok].is_enabled(), "no files chosen yet");
-        slots.iter().map(|slot| slot.resource).collect()
+        assert!(dialog.id_valid);
+        let ok = dialog.ok;
+        let id_warning = dialog.id_warning;
+        let template = dialog.template.clone().expect("template");
+        (template, (ok, id_warning))
     };
+    let (ok, id_warning) = id_warning;
+    assert!(!h.ui()[ok].is_enabled(), "no image chosen yet");
     assert_eq!(
-        slot_resources,
+        h.ui()[id_warning].caption(),
+        format!("Entry #{chosen} is available ({template_frames} frames).")
+    );
+    assert_eq!(
+        template
+            .resources
+            .iter()
+            .map(|(resource, _, _)| *resource)
+            .collect::<Vec<_>>(),
         gfx_lib::entry_resources("gfx024", chosen),
         "chosen id maps to that sheet's frame resources"
     );
+    assert_eq!(template.frames.len(), template_frames);
 
     let add_dir = temp.path.join("add-pngs");
     fs::create_dir_all(&add_dir).expect("create add png dir");
-    let files: Vec<PathBuf> = (0..3)
-        .map(|index| {
-            let path = add_dir.join(format!("layer{index}.png"));
-            let color = match index {
-                0 => [200, 20, 20, 255],
-                1 => [20, 200, 20, 255],
-                _ => [20, 20, 200, 255],
-            };
-            fs::write(&path, make_png(6, 5, |_, _| color)).expect("write slot PNG");
-            path
-        })
-        .collect();
-    for (slot, path) in files.iter().enumerate() {
-        h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(slot)));
-        let _ = h.render();
-        assert!(
-            h.app().gfx_file_dialog.is_some(),
-            "Browse opens bevel's file dialog for slot {slot}"
-        );
-        h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
-            bevel::FileDialogResult::Open {
-                path: path.to_string_lossy().into_owned(),
-                filter: 0,
-                read_only: false,
-            },
-        )));
-        let _ = h.render();
-        assert!(h.app().gfx_file_dialog.is_none());
-    }
-    {
-        let (ok, all_prepared) = match h.app().gfx_dialog.as_ref() {
-            Some(GfxDialog::Add(dialog)) => {
-                (dialog.ok, dialog.prepared.iter().all(Option::is_some))
-            }
-            _ => panic!("Add dialog"),
+    let sheet_png = add_dir.join("effect-strip.png");
+    fs::write(&sheet_png, sheet_strip_png(&template, [200, 20, 20, 255]))
+        .expect("write sheet strip PNG");
+    h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
+    let _ = h.render();
+    assert!(
+        h.app().gfx_file_dialog.is_some(),
+        "Browse opens bevel's file dialog for the sheet image"
+    );
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Open {
+            path: sheet_png.to_string_lossy().into_owned(),
+            filter: 0,
+            read_only: false,
+        },
+    )));
+    let _ = h.render();
+    assert!(h.app().gfx_file_dialog.is_none());
+    let after_ok = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
         };
-        assert!(h.ui()[ok].is_enabled(), "all slots chosen enables Add");
-        assert!(all_prepared);
-    }
+        assert!(dialog.sheet_prepared.is_some());
+        dialog.ok
+    };
+    assert!(
+        h.ui()[after_ok].is_enabled(),
+        "a complete strip image enables Add"
+    );
     save_app_screenshot(&mut h, "m6-b-add-entry.png");
 
     let common = h
@@ -222,15 +295,23 @@ fn m6_b_add_entry_free_and_chosen_ids_multi_frame_and_undo() {
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
     let _ = h.render();
     assert!(h.app().gfx_dialog.is_none());
+    let (undo_label, dirty) = {
+        let index = doc_index(&h, &doc);
+        let document = &h.app().documents[index];
+        (
+            document.undo.undo_command().map(|command| command.label()),
+            document.dirty,
+        )
+    };
     assert!(
-        h.app()
-            .project_undo
-            .undo_command()
-            .is_some_and(|command| command.label().contains("Add gfx024")),
-        "Add is one project undo step"
+        undo_label
+            .as_deref()
+            .is_some_and(|label| label.contains("gfx024")),
+        "Add is one document undo step"
     );
+    assert!(dirty, "graphics tab shows unsaved changes");
     let mut after = Vec::new();
-    for (index, resource) in slot_resources.iter().enumerate() {
+    for (resource, width, height) in &template.resources {
         assert_eq!(
             h.app()
                 .open
@@ -260,27 +341,32 @@ fn m6_b_add_entry_free_and_chosen_ids_multi_frame_and_undo() {
                 *resource,
             )
             .expect("added image");
-        assert_eq!((image.width, image.height), (6, 5));
-        let expected = match index {
-            0 => [200, 20, 20, 255],
-            1 => [20, 200, 20, 255],
-            _ => [20, 20, 200, 255],
-        };
-        assert_eq!(&image.pixels[..4], &expected);
+        assert_eq!((image.width, image.height), (*width, *height));
+        assert!(
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| *pixel == [200, 20, 20, 255]),
+            "sliced frame pixels fill the new bitmap"
+        );
         after.push(project_snapshot(&h, "gfx024", *resource));
     }
+    let first_resource = template.resources[0].0;
+    let (first_w, first_h) = (template.resources[0].1, template.resources[0].2);
     assert!(
         h.app()
             .bitmaps
             .as_ref()
             .unwrap()
-            .size(BitmapRef::new(24, slot_resources[0]))
-            == Some((6, 5)),
+            .size(BitmapRef::new(24, first_resource))
+            == Some((first_w, first_h)),
         "render bitmap source sees the unsaved addition"
     );
 
     focus_tree_and_undo(&mut h);
-    for resource in &slot_resources {
+    for (resource, _, _) in &template.resources {
         assert!(
             h.app()
                 .open
@@ -292,8 +378,12 @@ fn m6_b_add_entry_free_and_chosen_ids_multi_frame_and_undo() {
             "undo removes the added bitmaps"
         );
     }
+    assert!(
+        !h.app().documents[doc_index(&h, &doc)].dirty,
+        "undo back to the save point clears the dirty marker"
+    );
     focus_tree_and_redo(&mut h);
-    for (resource, expected) in slot_resources.iter().zip(after.iter()) {
+    for ((resource, _, _), expected) in template.resources.iter().zip(after.iter()) {
         assert_eq!(
             &project_snapshot(&h, "gfx024", *resource),
             expected,
@@ -1023,12 +1113,17 @@ fn m6_b2_add_dialog_id_and_availability_agree_and_pluralise_slots() {
         action: GfxResourceAction::Add,
     }));
     let _ = h.render();
-    let (entry, id_edit, id_warning) = {
+    let (entry, id_edit, id_warning, template_frames) = {
         let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog");
         };
         assert_eq!(dialog.entry_id, next);
-        (dialog.entry_id, dialog.id_edit, dialog.id_warning)
+        assert!(dialog.sheet_mode);
+        let frames = dialog
+            .template
+            .as_ref()
+            .map_or(0, |template| template.frames.len());
+        (dialog.entry_id, dialog.id_edit, dialog.id_warning, frames)
     };
     assert_eq!(entry, next);
     {
@@ -1059,7 +1154,7 @@ fn m6_b2_add_dialog_id_and_availability_agree_and_pluralise_slots() {
         );
         assert_eq!(
             ui[id_warning].caption(),
-            format!("Entry #{chosen} is available (3 slots).")
+            format!("Entry #{chosen} is available ({template_frames} frames).")
         );
     }
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
@@ -1311,7 +1406,7 @@ fn m6_b2_drag_drop_adds_consecutive_single_resources_and_multi_frame_entry() {
     }
     focus_tree_and_undo(&mut h);
 
-    // Multi-resource library: dropped files fill the frame slots in sorted name order.
+    // Sheet library: one dropped strip/grid image fills every frame in order.
     let effect_doc = DocKey::Gfx("gfx024".to_owned());
     let effect_existing = project.gfx_ids("gfx024")[0];
     open_gfx_and_select(&mut h, "gfx024", effect_existing);
@@ -1330,78 +1425,66 @@ fn m6_b2_drag_drop_adds_consecutive_single_resources_and_multi_frame_entry() {
         effect_rect.y + effect_rect.height / 2,
     );
     let effect_start = dialogs::gfx_next_free_entry(&project, "gfx024");
-    let slots = dialogs::gfx_entry_slots("gfx024", effect_start);
-    assert_eq!(slots.len(), 3);
-    let z_png = temp.path.join("z-red.png");
-    let a_png = temp.path.join("a-green.png");
-    let m_png = temp.path.join("m-blue.png");
-    fs::write(&z_png, make_png(6, 5, |_, _| [220, 20, 20, 255])).expect("write z PNG");
-    fs::write(&a_png, make_png(6, 5, |_, _| [20, 220, 20, 255])).expect("write a PNG");
-    fs::write(&m_png, make_png(6, 5, |_, _| [20, 20, 220, 255])).expect("write m PNG");
-    assert!(h.files_dropped(
-        effect_empty,
-        vec![
-            DroppedFile::from_path(z_png),
-            DroppedFile::from_path(a_png),
-            DroppedFile::from_path(m_png),
-        ]
-    ));
+    let strip_png = temp.path.join("effect-strip.png");
+    // Build the expected template geometry for this new free id.
+    let effect_ids = project.gfx_ids("gfx024");
+    let template = {
+        let source = h.app().bitmaps.clone().expect("bitmap source");
+        let template_id = gfx_lib::group_entries("gfx024", &effect_ids)[0].id;
+        gfx_sheet::sheet_template(
+            "gfx024",
+            template_id,
+            effect_start,
+            &effect_ids,
+            &|resource| source.size(BitmapRef::new(24, resource)),
+        )
+        .expect("effect template")
+    };
+    fs::write(&strip_png, sheet_strip_png(&template, [20, 100, 220, 255]))
+        .expect("write effect strip PNG");
+    assert!(files_dropped_single(&mut h, effect_empty, &strip_png));
     let _ = h.render();
-    let id_warning = {
+    let (id_warning, image_ok) = {
         let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
-            panic!("multi-frame drop opens the Add dialog");
+            panic!("sheet drop opens the Add dialog");
         };
+        assert!(dialog.sheet_mode);
         assert!(!dialog.multi_entry);
         assert_eq!(dialog.entry_id, effect_start);
-        assert_eq!(dialog.slots.len(), 3);
-        assert_eq!(
-            dialog
-                .slots
-                .iter()
-                .map(|slot| slot.resource)
-                .collect::<Vec<_>>(),
-            slots.iter().map(|slot| slot.resource).collect::<Vec<_>>()
-        );
-        assert_eq!(dialog.slots[0].name, "Base layer");
-        assert_eq!(
-            dialog.files[0].as_ref().unwrap().file_name().unwrap(),
-            "a-green.png"
-        );
-        assert_eq!(
-            dialog.files[1].as_ref().unwrap().file_name().unwrap(),
-            "m-blue.png"
-        );
-        assert_eq!(
-            dialog.files[2].as_ref().unwrap().file_name().unwrap(),
-            "z-red.png"
-        );
-        dialog.id_warning
+        assert!(dialog.sheet_prepared.is_some());
+        (dialog.id_warning, dialog.ok)
     };
     assert_eq!(
         h.ui()[id_warning].caption(),
         format!("Using entry #{effect_start}.")
     );
-    assert_labels_render_no_literal_ampersand(&h, "multi-frame Add dialog");
+    assert!(
+        h.ui()[image_ok].is_enabled(),
+        "a matching dropped strip enables Add"
+    );
+    assert_labels_render_no_literal_ampersand(&h, "sheet Add dialog");
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
     let _ = h.render();
-    let effect_snapshots: Vec<GfxSnapshot> = slots
+    let effect_resources: Vec<u32> = template
+        .resources
         .iter()
-        .map(|slot| project_snapshot(&h, "gfx024", slot.resource))
+        .map(|(resource, _, _)| *resource)
+        .collect();
+    let effect_snapshots: Vec<GfxSnapshot> = effect_resources
+        .iter()
+        .map(|resource| project_snapshot(&h, "gfx024", *resource))
         .collect();
     {
         let open = h.app().open.as_ref().unwrap();
         let root = open.path.to_string_lossy().into_owned();
-        let expected = [[20, 220, 20, 255], [20, 20, 220, 255], [220, 20, 20, 255]];
-        for (index, expected) in expected.iter().enumerate() {
+        for (index, resource) in effect_resources.iter().enumerate() {
+            let (_, width, height) = template.resources[index];
             let image = open
                 .project
-                .gfx_load_image(&NativeFs, &root, "gfx024", slots[index].resource)
+                .gfx_load_image(&NativeFs, &root, "gfx024", *resource)
                 .expect("added frame");
-            assert_eq!(
-                &image.pixels[..4],
-                expected,
-                "slot {index} follows sorted names"
-            );
+            assert_eq!((image.width, image.height), (width, height));
+            assert_eq!(&image.pixels[..4], &[20, 100, 220, 255]);
         }
     }
     // Select the new entry and screenshot the grid after the drop.
@@ -1421,20 +1504,20 @@ fn m6_b2_drag_drop_adds_consecutive_single_resources_and_multi_frame_entry() {
     save_app_screenshot(&mut h, "m6-b2-grid-after-drop.png");
 
     focus_tree_and_undo(&mut h);
-    for (offset, _) in slots.iter().enumerate() {
+    for resource in &effect_resources {
         assert!(
             h.app()
                 .open
                 .as_ref()
                 .unwrap()
                 .project
-                .gfx_format("gfx024", slots[offset].resource)
+                .gfx_format("gfx024", *resource)
                 .is_none()
         );
     }
     focus_tree_and_redo(&mut h);
-    for (slot, snapshot) in slots.iter().zip(effect_snapshots.iter()) {
-        assert_eq!(project_snapshot(&h, "gfx024", slot.resource), *snapshot);
+    for (resource, snapshot) in effect_resources.iter().zip(effect_snapshots.iter()) {
+        assert_eq!(project_snapshot(&h, "gfx024", *resource), *snapshot);
     }
     focus_tree_and_undo(&mut h);
 }
@@ -1526,4 +1609,201 @@ fn m6_b2_folder_export_of_multi_resource_entry_offers_png_and_bmp() {
         assert_eq!(decoded.height, original.height);
         assert_eq!(decoded.pixels, original.pixels);
     }
+}
+
+#[test]
+fn w7_graphics_document_undo_histories_are_separate_and_isolated_from_records() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("w7-gfx-undo") else {
+        eprintln!("skipping w7_graphics_document_undo_histories: test data is missing");
+        return;
+    };
+    let doc_a = DocKey::Gfx("gfx003".to_owned());
+    let doc_b = DocKey::Gfx("gfx025".to_owned());
+    for doc in [&doc_a, &doc_b] {
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+    }
+    let cmd_a = edit::Command::SetGfxBitmap {
+        file: "gfx003".to_owned(),
+        id: 9991,
+        before: None,
+        after: Some(GfxSnapshot {
+            png: make_png(3, 3, |_, _| [210, 30, 30, 255]),
+            format: project.gfx_common_format("gfx003"),
+        }),
+    };
+    let cmd_b = edit::Command::SetGfxBitmap {
+        file: "gfx025".to_owned(),
+        id: 9992,
+        before: None,
+        after: Some(GfxSnapshot {
+            png: make_png(2, 2, |_, _| [30, 30, 210, 255]),
+            format: project.gfx_common_format("gfx025"),
+        }),
+    };
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc_a.clone(),
+        command: cmd_a,
+        coalesce: false,
+    }));
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc_b.clone(),
+        command: cmd_b,
+        coalesce: false,
+    }));
+    let _ = h.render();
+    {
+        let a = &h.app().documents[doc_index(&h, &doc_a)];
+        let b = &h.app().documents[doc_index(&h, &doc_b)];
+        assert!(
+            a.dirty && b.dirty,
+            "both graphics tabs mark unsaved changes"
+        );
+        assert!(a.undo.can_undo() && b.undo.can_undo());
+        assert!(
+            h.app().project_undo.undo_command().is_none(),
+            "graphics edits never land on the shared project stack"
+        );
+    }
+    let dock = h.app().dock;
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_a.panel_id()), Some(true));
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_b.panel_id()), Some(true));
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_format("gfx003", 9991)
+            .is_some()
+            && h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .gfx_format("gfx025", 9992)
+                .is_some()
+    );
+
+    // Undo in library A removes only A's bitmap.
+    h.send(Msg::Document(DocumentMsg::Activate(doc_a.clone())));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert!(open.project.gfx_format("gfx003", 9991).is_none());
+        assert!(open.project.gfx_format("gfx025", 9992).is_some());
+        assert!(!h.app().documents[doc_index(&h, &doc_a)].dirty);
+        assert!(h.app().documents[doc_index(&h, &doc_b)].dirty);
+    }
+    let dock = h.app().dock;
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_a.panel_id()), Some(false));
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_b.panel_id()), Some(true));
+
+    // A record edit uses its own undo stack.
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned())
+        .expect("an item");
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let old_name =
+        match h.app().open.as_ref().unwrap().project.tables["items"][&item_key].get("name") {
+            Some(Value::Str(name)) => name.clone(),
+            other => panic!("item name: {other:?}"),
+        };
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: item_doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Record edit".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    assert!(h.app().documents[doc_index(&h, &item_doc)].dirty);
+
+    // Undo in graphics library B leaves the record edit and library A history alone.
+    h.send(Msg::Document(DocumentMsg::Activate(doc_b.clone())));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert!(open.project.gfx_format("gfx025", 9992).is_none());
+        assert_eq!(
+            open.project.tables["items"][&item_key].get("name"),
+            Some(&Value::Str("Record edit".to_owned()))
+        );
+        assert!(h.app().documents[doc_index(&h, &item_doc)].dirty);
+        assert!(!h.app().documents[doc_index(&h, &doc_b)].dirty);
+        assert!(h.app().documents[doc_index(&h, &doc_a)].undo.can_redo());
+    }
+
+    // Undo in the record document reverts only the record.
+    h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(
+        open.project.tables["items"][&item_key].get("name"),
+        Some(&Value::Str(old_name))
+    );
+    assert!(open.project.gfx_format("gfx003", 9991).is_none());
+    assert!(open.project.gfx_format("gfx025", 9992).is_none());
+    assert!(!h.app().documents[doc_index(&h, &item_doc)].dirty);
+
+    // A map edit keeps its own undo history across graphics edits.
+    let map_key = project.map_documents.keys().next().cloned().expect("a map");
+    let map_doc = DocKey::Map(map_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
+    let _ = h.render();
+    let old_map_name = h.app().open.as_ref().unwrap().project.map_documents[&map_key]
+        .header
+        .get("name")
+        .cloned()
+        .unwrap_or_else(|| Value::Str(String::new()));
+    let new_map_name = Value::Str("Undo isolation map".to_owned());
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: map_doc.clone(),
+        command: edit::Command::SetMapHeader {
+            map: map_key.clone(),
+            path: FieldPath::new("name"),
+            old: old_map_name.clone(),
+            new: new_map_name.clone(),
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    assert!(
+        h.app().documents[doc_index(&h, &map_doc)].undo.can_undo(),
+        "map edit is on the map document's stack"
+    );
+    // Redo in A still restores only A's edit and never rebuilds the map tab.
+    h.send(Msg::Document(DocumentMsg::Activate(doc_a.clone())));
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert!(open.project.gfx_format("gfx003", 9991).is_some());
+        assert!(open.project.gfx_format("gfx025", 9992).is_none());
+        assert_eq!(
+            open.project.map_documents[&map_key].header.get("name"),
+            Some(&new_map_name)
+        );
+    }
+    assert!(!h.app().documents[doc_index(&h, &doc_b)].dirty);
+    assert!(
+        h.app().documents[doc_index(&h, &map_doc)].undo.can_undo(),
+        "graphics undo preserves the map document's undo stack"
+    );
+    assert!(h.app().documents[doc_index(&h, &map_doc)].dirty);
+    // Undo in the map document restores the map without touching graphics.
+    h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(
+        open.project.map_documents[&map_key].header.get("name"),
+        Some(&old_map_name)
+    );
+    assert!(open.project.gfx_format("gfx003", 9991).is_some());
+    assert!(!h.app().documents[doc_index(&h, &map_doc)].dirty);
 }

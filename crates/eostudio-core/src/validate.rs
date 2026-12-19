@@ -67,6 +67,9 @@ pub const UNREACHABLE_DROP: &str = "unreachable-drop";
 pub const ORPHAN_ATTACHED: &str = "orphan-attached";
 /// The stable code for a level value above the project's level cap.
 pub const LEVEL_ABOVE_CAP: &str = "level-above-cap";
+/// The stable code for a field or map tile naming a graphic that is not in
+/// its graphics library.
+pub const MISSING_GRAPHIC: &str = "missing-graphic";
 /// The stable code for a coordinate triple pointing outside its map's bounds.
 pub const COORD_OFF_MAP: &str = "coord-off-map";
 /// The stable code for a map entity whose schema `requires` grid flag is missing.
@@ -90,6 +93,7 @@ pub const CODE_NAMES: &[&str] = &[
     UNREACHABLE_DROP,
     ORPHAN_ATTACHED,
     LEVEL_ABOVE_CAP,
+    MISSING_GRAPHIC,
     COORD_OFF_MAP,
     ENTITY_REQUIRES,
     HELP_UNKNOWN_TAG,
@@ -832,11 +836,37 @@ fn validate_fields(
             continue;
         };
         let path = prefix.field(&field.name);
+        let presentation = field.presentation_for(record);
+        for role in &presentation.roles {
+            match role {
+                Role::Graphic(Some(file)) => validate_graphic_field(
+                    project,
+                    origin,
+                    field,
+                    &presentation,
+                    &path,
+                    value,
+                    file,
+                    problems,
+                ),
+                Role::DollGraphic => validate_doll_graphic(
+                    project,
+                    schema,
+                    origin,
+                    field,
+                    &presentation,
+                    &path,
+                    value,
+                    record,
+                    problems,
+                ),
+                _ => {}
+            }
+        }
         if let (Value::Int(number), FieldType::Int { min, max }) = (value, &field.ty) {
             // Per-case `min`/`max` override the field's base game range for
             // presentation and validation only; the encoding capacity still
             // comes from the layouts.
-            let presentation = field.presentation_for(record);
             let resolved_min = presentation.min.unwrap_or(*min);
             let resolved_max = presentation.max.unwrap_or(*max);
             let (min, max) = (&resolved_min, &resolved_max);
@@ -1076,6 +1106,148 @@ fn validate_reference(
         _ => {}
     }
     let _ = schema;
+}
+
+/// Whether a graphics library entry `value` has at least one bitmap stored
+/// in the project's lazy graphics store.
+fn graphic_entry_exists(project: &Project, file: &str, value: i64) -> bool {
+    if value <= 0 {
+        return true;
+    }
+    let Ok(id) = u32::try_from(value) else {
+        return false;
+    };
+    let ids = project.gfx_ids(file);
+    if ids.is_empty() {
+        return false;
+    }
+    match crate::gfx_lib::library_info(file).map(|info| info.layout) {
+        Some(crate::gfx_lib::LibraryLayout::CharacterBodies) => {
+            id < crate::gfx_lib::BODY_SKIN_COUNT
+                && ids
+                    .iter()
+                    .any(|resource| crate::gfx_lib::BODY_SHEETS.contains(resource))
+        }
+        Some(crate::gfx_lib::LibraryLayout::Sheets(_))
+        | Some(crate::gfx_lib::LibraryLayout::OffsetResources { .. })
+        | Some(crate::gfx_lib::LibraryLayout::Resources) => ids
+            .iter()
+            .any(|resource| crate::gfx_lib::entry_id_for_resource(file, *resource) == Some(id)),
+        None => ids.contains(&id),
+    }
+}
+
+fn graphic_field_label(field: &Field, presentation: &crate::schema::FieldPresentation) -> String {
+    presentation
+        .label
+        .clone()
+        .or_else(|| field.hints.label.clone())
+        .unwrap_or_else(|| field.name.replace(['_', '-'], " "))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_graphic_field(
+    project: &Project,
+    origin: &Origin,
+    field: &Field,
+    presentation: &crate::schema::FieldPresentation,
+    path: &FieldPath,
+    value: &Value,
+    file: &str,
+    problems: &mut Vec<Problem>,
+) {
+    let Value::Int(number) = value else {
+        return;
+    };
+    if !graphic_entry_exists(project, file, *number) {
+        let label = graphic_field_label(field, presentation);
+        let subject = match origin {
+            Origin::Record { key, .. } | Origin::Attached { owner_key: key, .. } => {
+                format!("`{key}` ({label})")
+            }
+        };
+        push(
+            problems,
+            Severity::Error,
+            MISSING_GRAPHIC,
+            origin.location(path),
+            format!(
+                "{subject} refers to graphic {number}, which does not exist in {}",
+                project.gfx_display_name(file)
+            ),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_doll_graphic(
+    project: &Project,
+    schema: &Schema,
+    origin: &Origin,
+    field: &Field,
+    presentation: &crate::schema::FieldPresentation,
+    path: &FieldPath,
+    value: &Value,
+    record: &Record,
+    problems: &mut Vec<Problem>,
+) {
+    let Value::Int(number) = value else {
+        return;
+    };
+    if *number <= 0 {
+        return;
+    }
+    let Some(kind) = crate::gfx_usage::item_slot_kind_for_record(schema, record) else {
+        return;
+    };
+    let type_field = schema.fields.iter().find(|f| f.role(&Role::ItemType));
+    let gender_field = type_field
+        .and_then(|f| schema.field_enum_attr(f, record, "gender_field"))
+        .and_then(crate::schema::EnumAttrValue::as_str)
+        .map(str::to_owned);
+    let male = gender_field
+        .as_deref()
+        .and_then(|name| record.get(name))
+        .map(|value| match value {
+            Value::Int(value) => *value != 0,
+            Value::Bool(value) => *value,
+            _ => false,
+        })
+        .unwrap_or(false);
+    let mut files: Vec<&'static str> = Vec::new();
+    if gender_field.is_some() {
+        if let Some(file) = crate::gfx_lib::paperdoll_file(kind, male) {
+            files.push(file);
+        }
+    } else {
+        for male in [true, false] {
+            if let Some(file) = crate::gfx_lib::paperdoll_file(kind, male)
+                && !files.contains(&file)
+            {
+                files.push(file);
+            }
+        }
+    }
+    let label = graphic_field_label(field, presentation);
+    let subject = match origin {
+        Origin::Record { key, .. } | Origin::Attached { owner_key: key, .. } => {
+            format!("`{key}` ({label})")
+        }
+    };
+    for file in files {
+        if !graphic_entry_exists(project, file, *number) {
+            push(
+                problems,
+                Severity::Error,
+                MISSING_GRAPHIC,
+                origin.location(path),
+                format!(
+                    "{subject} refers to graphic {number}, which does not exist in {}",
+                    project.gfx_display_name(file)
+                ),
+            );
+        }
+    }
 }
 
 /// Whether a schema field holds a character level (NPC level, level
@@ -1340,6 +1512,13 @@ fn validate_map(
     let Some(map_schema) = &schema.map else {
         return;
     };
+    let mut present_graphics: std::collections::BTreeMap<String, BTreeSet<u32>> =
+        std::collections::BTreeMap::new();
+    for layer_def in &map_schema.graphic_layers {
+        present_graphics
+            .entry(layer_def.gfx.clone())
+            .or_insert_with(|| project.gfx_ids(&layer_def.gfx).into_iter().collect());
+    }
 
     for layer in &map_schema.entity_layers {
         let records = entity_layer_records(map, &layer.key);
@@ -1592,10 +1771,39 @@ fn validate_map(
     }
 
     for layer_def in &map_schema.graphic_layers {
+        let layer_name = &layer_def.key;
+        let present = present_graphics.get(&layer_def.gfx);
+        let resource_present = |resource: i64| -> bool {
+            u32::try_from(resource)
+                .ok()
+                .is_some_and(|resource| present.is_some_and(|ids| ids.contains(&resource)))
+        };
+        // Header fill field pre-fills every cell of this graphic layer.
+        if let Some(fill_field) = layer_def.fill_field.as_deref() {
+            let fill = crate::map_model::layer_fill_tile(map, layer_def);
+            if fill >= 1 {
+                let resource = i64::from(fill) + i64::from(layer_def.resource_offset);
+                if !resource_present(resource) {
+                    let path = FieldPath::new(fill_field);
+                    push(
+                        problems,
+                        Severity::Error,
+                        MISSING_GRAPHIC,
+                        map_location(map_key, None, None, &path),
+                        format!(
+                            "{} fill uses graphic {fill}, which does not exist in {}",
+                            layer_def.label,
+                            project.gfx_display_name(&layer_def.gfx)
+                        ),
+                    );
+                }
+            }
+        }
         let Some(layer) = map.graphic_layers.get(&layer_def.key) else {
             continue;
         };
-        let layer_name = &layer_def.key;
+        let mut missing: std::collections::BTreeMap<i32, (usize, i32, i32)> =
+            std::collections::BTreeMap::new();
         for row in &layer.rows {
             for tile in &row.tiles {
                 if !map_in_bounds(schema, map, tile.x, row.y) {
@@ -1611,6 +1819,70 @@ fn validate_map(
                         ),
                     );
                 }
+                if tile.graphic >= 1 {
+                    let resource = i64::from(tile.graphic) + i64::from(layer_def.resource_offset);
+                    if !resource_present(resource) {
+                        let entry = missing.entry(tile.graphic).or_insert((0, tile.x, row.y));
+                        entry.0 += 1;
+                        if (row.y, tile.x) < (entry.2, entry.1) {
+                            entry.1 = tile.x;
+                            entry.2 = row.y;
+                        }
+                    }
+                }
+            }
+        }
+        for (graphic, (count, first_x, first_y)) in missing {
+            let path = FieldPath::new(format!("layers.{layer_name}[{},{}]", first_y, first_x));
+            let message = if count == 1 {
+                format!(
+                    "{} tile ({},{}) uses graphic {graphic}, which does not exist in {}",
+                    layer_def.label,
+                    first_x,
+                    first_y,
+                    project.gfx_display_name(&layer_def.gfx)
+                )
+            } else {
+                format!(
+                    "{count} {} tiles from ({},{}) use graphic {graphic}, which does not exist in {}",
+                    layer_def.label,
+                    first_x,
+                    first_y,
+                    project.gfx_display_name(&layer_def.gfx)
+                )
+            };
+            push(
+                problems,
+                Severity::Error,
+                MISSING_GRAPHIC,
+                map_location(map_key, Some(first_x), Some(first_y), &path),
+                message,
+            );
+        }
+    }
+
+    // Header fields with an explicit graphic role (custom schemas).
+    for field in &schema.fields {
+        let Some(Value::Int(number)) = map.header.get(&field.name) else {
+            continue;
+        };
+        let presentation = field.presentation_for(&map.header);
+        for role in &presentation.roles {
+            if let Role::Graphic(Some(file)) = role
+                && !graphic_entry_exists(project, file, *number)
+            {
+                let path = FieldPath::new(&field.name);
+                push(
+                    problems,
+                    Severity::Error,
+                    MISSING_GRAPHIC,
+                    map_location(map_key, None, None, &path),
+                    format!(
+                        "{} uses graphic {number}, which does not exist in {}",
+                        graphic_field_label(field, &presentation),
+                        project.gfx_display_name(file)
+                    ),
+                );
             }
         }
     }
@@ -3380,6 +3652,130 @@ mod tests {
                     Location::File { path } if path == "quests/tutorial.oqf:5"
                 )
         }));
+    }
+
+    #[test]
+    fn missing_graphics_are_reported_for_records_and_map_layers() {
+        use eostudio_egf::bitmap::BitmapFormat;
+
+        let mut project = project();
+        let item_schema = project.schema("items").expect("items schema").clone();
+        let mut item = blank_record(&item_schema);
+        item.insert("name".to_owned(), Value::Str("Broken Sword".into()));
+        item.insert("graphic_id".to_owned(), Value::Int(5));
+        project.insert_record("items", key("broken_sword"), item);
+        let npc_schema = project.schema("npcs").expect("npcs schema").clone();
+        let mut npc = blank_record(&npc_schema);
+        npc.insert("name".to_owned(), Value::Str("Ghost Fox".into()));
+        npc.insert("graphic_id".to_owned(), Value::Int(2));
+        project.insert_record("npcs", key("ghost_fox"), npc);
+        let spell_schema = project.schema("spells").expect("spells schema").clone();
+        let mut spell = blank_record(&spell_schema);
+        spell.insert("name".to_owned(), Value::Str("Missing Spark".into()));
+        spell.insert("graphic_id".to_owned(), Value::Int(3));
+        project.insert_record("spells", key("missing_spark"), spell);
+
+        let mut map = empty_map(10, 10);
+        map.header.insert("fill_tile".to_owned(), Value::Int(2));
+        map.graphic_layers
+            .get_mut("ground")
+            .unwrap()
+            .rows
+            .push(GraphicRow {
+                y: 4,
+                tiles: vec![GraphicTile { x: 3, graphic: 7 }],
+            });
+        map.graphic_layers
+            .get_mut("objects")
+            .unwrap()
+            .rows
+            .push(GraphicRow {
+                y: 5,
+                tiles: vec![GraphicTile { x: 6, graphic: 8 }],
+            });
+        project.insert_map_document(key("test_map"), map);
+
+        let found = problems(&project);
+        let missing: Vec<&Problem> = found
+            .iter()
+            .filter(|problem| problem.code == MISSING_GRAPHIC)
+            .collect();
+        let has_record = |table: &str, record: &str, path: &str| {
+            missing.iter().any(|problem| {
+                problem.location
+                    == Location::Record {
+                        table: table.to_owned(),
+                        key: key(record),
+                        path: FieldPath::new(path),
+                    }
+            })
+        };
+        assert!(
+            has_record("items", "broken_sword", "graphic_id"),
+            "{missing:?}"
+        );
+        assert!(has_record("npcs", "ghost_fox", "graphic_id"), "{missing:?}");
+        assert!(
+            has_record("spells", "missing_spark", "graphic_id"),
+            "{missing:?}"
+        );
+        assert!(
+            missing.iter().any(|problem| {
+                problem.message.contains("Ground fill")
+                    && matches!(
+                        &problem.location,
+                        Location::Map { key: map_key, x: None, y: None, path }
+                            if map_key == &key("test_map") && path.as_str() == "fill_tile"
+                    )
+            }),
+            "{missing:?}"
+        );
+        assert!(
+            missing.iter().any(|problem| {
+                problem.message.contains("Ground tile (3,4)")
+                    && matches!(
+                        &problem.location,
+                        Location::Map { key: map_key, x: Some(3), y: Some(4), .. }
+                            if map_key == &key("test_map")
+                    )
+            }),
+            "{missing:?}"
+        );
+        assert!(
+            missing.iter().any(|problem| {
+                problem.message.contains("Objects tile (6,5)")
+                    && matches!(
+                        &problem.location,
+                        Location::Map { key: map_key, x: Some(6), y: Some(5), .. }
+                            if map_key == &key("test_map")
+                    )
+            }),
+            "{missing:?}"
+        );
+        assert!(
+            missing
+                .iter()
+                .all(|problem| problem.severity == Severity::Error),
+            "missing graphics are errors"
+        );
+
+        // Adding the referenced bitmaps clears the related problems.
+        let format = BitmapFormat::default_new();
+        for (entry_id, resource) in [("gfx023", 109u32), ("gfx021", 141), ("gfx024", 107)] {
+            project.gfx_insert_png(entry_id, resource, Vec::new(), format.clone());
+        }
+        for resource in [102u32, 107, 108] {
+            project.gfx_insert_png("gfx003", resource, Vec::new(), format.clone());
+        }
+        for resource in [100u32, 108] {
+            project.gfx_insert_png("gfx004", resource, Vec::new(), format.clone());
+        }
+        let after = problems(&project);
+        let remaining: Vec<&Problem> = after
+            .iter()
+            .filter(|problem| problem.code == MISSING_GRAPHIC)
+            .collect();
+        assert!(remaining.is_empty(), "{remaining:?}");
     }
 
     #[test]
