@@ -7,6 +7,7 @@ pub mod context_menu;
 pub mod entity_list;
 pub mod history;
 pub mod layers;
+pub mod minimap;
 pub mod palette;
 pub mod preview;
 pub mod properties;

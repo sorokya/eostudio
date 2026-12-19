@@ -1481,3 +1481,540 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         assert_eq!(state.zoom, 125);
     }
 }
+
+#[test]
+fn w3_minimap_geometry_and_viewport_rectangle() {
+    let geometry = crate::map_edit::minimap::geometry((280, 220), 80, 60)
+        .expect("geometry for a map and canvas");
+    assert!(geometry.x >= 0 && geometry.y >= 0);
+    assert!(geometry.x + geometry.width <= 280);
+    assert!(geometry.y + geometry.height <= 220);
+    assert_eq!(geometry.cells_x, 81);
+    assert_eq!(geometry.cells_y, 61);
+    assert_eq!(geometry.tile_origin((0, 0)), (geometry.x, geometry.y));
+    let last = (geometry.cells_x - 1, geometry.cells_y - 1);
+    assert_eq!(
+        geometry.point_to_tile(Point::new(geometry.x, geometry.y)),
+        (0, 0)
+    );
+    let bottom_right = geometry.tile_origin((geometry.cells_x, geometry.cells_y));
+    assert_eq!(
+        geometry.point_to_tile(Point::new(
+            (bottom_right.0 - 1).max(geometry.x),
+            (bottom_right.1 - 1).max(geometry.y)
+        )),
+        last
+    );
+    let cell = geometry.tile_rect(3, 4, 3, 4);
+    assert!(cell.width >= 1 && cell.height >= 1);
+    assert!(cell.x >= geometry.x && cell.y >= geometry.y);
+    assert!(
+        crate::map_edit::minimap::geometry((16, 16), 80, 60).is_none(),
+        "a canvas too small for any margin has no geometry"
+    );
+    assert!(crate::map_edit::minimap::geometry((280, 220), 0, 0).is_none());
+}
+
+#[test]
+fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping w3 minimap test: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping w3 minimap test: client data missing");
+        return;
+    };
+    let temp = TempDir::new("w3-minimap");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_key = project
+        .map_documents
+        .iter()
+        .filter(|(_, map)| {
+            let width = map_model::map_width(map, &schema);
+            let height = map_model::map_height(map, &schema);
+            (20..=90).contains(&width) && (20..=90).contains(&height)
+        })
+        .max_by_key(|(_, map)| {
+            map_model::map_width(map, &schema) * map_model::map_height(map, &schema)
+        })
+        .map(|(key, _)| key.clone())
+        .or_else(|| find_map_with_ground(&project))
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    let map = project.map_documents.get(&map_key).expect("map");
+    let width = map_model::map_width(map, &schema);
+    let height = map_model::map_height(map, &schema);
+    assert!(width >= 6 && height >= 6, "map is large enough to pan");
+    let ground_key = schema.map.as_ref().expect("map schema").graphic_layers[0]
+        .key
+        .clone();
+    let alternate_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map_schema| {
+            map_schema
+                .graphic_layers
+                .get(1)
+                .map(|layer| crate::map_edit::layers::LayerId::Graphic(layer.key.clone()))
+        })
+        .or_else(|| {
+            schema.map.as_ref().and_then(|map_schema| {
+                map_schema
+                    .grid_layers
+                    .first()
+                    .map(|layer| crate::map_edit::layers::LayerId::Grid(layer.key.clone()))
+            })
+        })
+        .unwrap_or_else(|| crate::map_edit::layers::LayerId::Graphic(ground_key.clone()));
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+
+    let host = h.app().dock;
+    let minimap_id = crate::map_edit::minimap::MINIMAP_PANEL_ID;
+    let (panel, canvas) = {
+        let dock = h.app().minimap_dock.as_ref().expect("Minimap dock built");
+        (dock.panel, dock.canvas)
+    };
+    let layout = h.ui()[host].layout();
+    let minimap_panel = layout
+        .panels
+        .iter()
+        .find(|panel| panel.id == minimap_id)
+        .expect("Minimap is in the dock layout");
+    let palette_panel = layout
+        .panels
+        .iter()
+        .find(|panel| panel.id == crate::map_edit::palette::PALETTE_PANEL_ID)
+        .expect("Palette is in the dock layout");
+    assert_eq!(minimap_panel.side, bevel::DockSide::Right);
+    assert_ne!(
+        minimap_panel.group, palette_panel.group,
+        "the Minimap sits in its own right-hand group so it stays visible beside the palette"
+    );
+    assert_eq!(
+        h.ui()[host].panel_side(minimap_id),
+        Some(bevel::DockSide::Right)
+    );
+    assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(false));
+    let canvas_rect = h.widget_rect(canvas).expect("Minimap canvas visible");
+    assert!(
+        canvas_rect.width <= crate::map_edit::palette::PALETTE_WIDTH && canvas_rect.height >= 110,
+        "Minimap is compact but readable at 1024x768: {canvas_rect:?}"
+    );
+    let accessible = h.accessible(canvas).expect("Minimap accessibility");
+    assert_eq!(
+        accessible.name,
+        crate::map_edit::minimap::MINIMAP_ACCESSIBLE_NAME
+    );
+    assert!(
+        accessible
+            .description
+            .as_deref()
+            .is_some_and(|text| text.contains("Overview")),
+        "Minimap has a descriptive hint: {:?}",
+        accessible.description
+    );
+    let toolbar = h.app().toolbar;
+    assert!(h.ui()[toolbar].is_button_visible(crate::shell::toolbar::MINIMAP));
+    assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::MINIMAP));
+    assert!(
+        h.ui()[toolbar]
+            .button_hint(crate::shell::toolbar::MINIMAP)
+            .is_some_and(|hint| hint.contains("Minimap"))
+    );
+    assert!(m47_v1_map_doc(&h, &doc).expect("map").show_minimap);
+
+    // The command registry powers both the View menu and the command palette.
+    let spec = crate::shell::commands::spec_for(crate::shell::commands::CommandId::Minimap);
+    assert_eq!(spec.palette_label(), "Minimap");
+    assert!(matches!(
+        spec.action.message(),
+        Msg::View(ViewMsg::ToggleMapMinimap)
+    ));
+    assert!(
+        crate::shell::commands::palette_specs(
+            h.app().open.as_ref().map(|open| open.project.as_ref()),
+            &[],
+            &[],
+            &crate::shell::commands::CommandAvailability {
+                has_project: true,
+                active_map: true,
+                ..Default::default()
+            },
+        )
+        .iter()
+        .any(|spec| spec.palette_label() == "Minimap" && spec.enabled)
+    );
+
+    // Prepare map state: an undoable edit, zoom, centre, selection, tool and
+    // active layer, then verify minimap navigation preserves all of them.
+    let before_map = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .project
+        .map_documents
+        .get(&map_key)
+        .cloned()
+        .expect("map");
+    let old_value = map_model::graphic_cell(&before_map, &ground_key, 1, 1);
+    let new_value = if old_value == Some(5) { 6 } else { 5 };
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapGraphicTile {
+            key: map_key.clone(),
+            layer: ground_key.clone(),
+            x: 1,
+            y: 1,
+            old: old_value,
+            new: Some(new_value),
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: doc.clone(),
+        zoom: 150,
+    }));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some((width / 2, height / 2)),
+    }));
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit: crate::map_edit::MapEditMsg::SetActiveLayer(alternate_layer.clone()),
+    }));
+    h.send(Msg::View(ViewMsg::MapTool(
+        crate::map_edit::tools::Tool::Select,
+    )));
+    let _ = h.render();
+    let viewport = m47_v1_map_doc(&h, &doc).expect("map").viewport;
+    let viewport_rect = h.widget_rect(viewport).expect("viewport");
+    let (center_x, center_y) = (width / 2, height / 2);
+    let first_tile = (center_x.saturating_sub(1), center_y);
+    let second_tile = (center_x, center_y);
+    let (sx1, sy1) = m47_v1_map_doc(&h, &doc)
+        .expect("map")
+        .tile_screen_point(first_tile);
+    let (sx2, sy2) = m47_v1_map_doc(&h, &doc)
+        .expect("map")
+        .tile_screen_point(second_tile);
+    h.pointer_move(Point::new(viewport_rect.x + sx1, viewport_rect.y + sy1));
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(Point::new(viewport_rect.x + sx2, viewport_rect.y + sy2));
+    h.mouse_button(MouseButton::Left, false);
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit: crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Eraser),
+    }));
+    let _ = h.render();
+    let doc_index_value = doc_index(&h, &doc);
+    let (active_layer, tool, selection, zoom, undo_len, dirty) = {
+        let map = m47_v1_map_doc(&h, &doc).expect("map");
+        (
+            map.edit.active_layer.clone(),
+            map.edit.tool,
+            map.edit.selection,
+            map.zoom,
+            h.app().documents[doc_index_value].undo.len(),
+            h.app().documents[doc_index_value].dirty,
+        )
+    };
+    assert!(selection.is_some(), "selection setup drag selected cells");
+    assert_eq!(tool, crate::map_edit::tools::Tool::Eraser);
+    assert_eq!(zoom, 150);
+    assert!(undo_len >= 1);
+    let edited_map = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .project
+        .map_documents
+        .get(&map_key)
+        .cloned()
+        .expect("map");
+
+    // Viewport rectangle geometry: inside the fitted map with a smaller extent
+    // at 150% zoom than at 100%, and centred around the view centre.
+    let (minimap_size, canvas_rect, geometry) = {
+        let dock = h.app().minimap_dock.as_ref().expect("Minimap dock");
+        let canvas_rect = h.widget_rect(canvas).expect("Minimap canvas");
+        (
+            dock.size,
+            canvas_rect,
+            crate::map_edit::minimap::geometry(dock.size, width, height).expect("minimap geometry"),
+        )
+    };
+    let view_rect = crate::map_edit::minimap::viewport_rect(
+        minimap_size,
+        width,
+        height,
+        m47_v1_map_doc(&h, &doc).expect("map"),
+    )
+    .expect("viewport rectangle");
+    assert!(
+        view_rect.x >= geometry.x
+            && view_rect.y >= geometry.y
+            && view_rect.x + view_rect.width <= geometry.x + geometry.width
+            && view_rect.y + view_rect.height <= geometry.y + geometry.height,
+        "viewport rectangle {view_rect:?} stays inside map geometry {geometry:?}"
+    );
+    let (vx0, vy0, vx1, vy1) = crate::map_edit::minimap::viewport_tile_rect(
+        m47_v1_map_doc(&h, &doc).expect("map"),
+        width,
+        height,
+    );
+    assert!(
+        vx0 <= m47_v1_map_doc(&h, &doc).unwrap().center.0
+            && m47_v1_map_doc(&h, &doc).unwrap().center.0 <= vx1
+            && vy0 <= m47_v1_map_doc(&h, &doc).unwrap().center.1
+            && m47_v1_map_doc(&h, &doc).unwrap().center.1 <= vy1,
+        "viewport tile rectangle ({vx0},{vy0})..=({vx1},{vy1}) contains the view centre"
+    );
+
+    // Clicking another map tile on the minimap centres the view there, keeps
+    // zoom and every editing state/undo entry, and moves the viewport rectangle.
+    let target_tile = ((width / 4).max(1), (height / 4).max(1));
+    assert_ne!(target_tile, m47_v1_map_doc(&h, &doc).unwrap().center);
+    let cell = geometry.tile_rect(target_tile.0, target_tile.1, target_tile.0, target_tile.1);
+    let local_click = Point::new(cell.x + cell.width / 2, cell.y + cell.height / 2);
+    assert_eq!(
+        geometry.point_to_tile(local_click),
+        target_tile,
+        "test click point resolves to the target tile"
+    );
+    let click = Point::new(canvas_rect.x + local_click.x, canvas_rect.y + local_click.y);
+    h.click(click);
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+    {
+        let map = m47_v1_map_doc(&h, &doc).expect("map");
+        assert_eq!(
+            map.center, target_tile,
+            "minimap click centres the target tile"
+        );
+        assert_eq!(map.zoom, 150, "minimap click preserves zoom");
+        assert_eq!(map.edit.tool, tool, "minimap click preserves the tool");
+        assert_eq!(
+            map.edit.active_layer, active_layer,
+            "minimap click preserves the active layer"
+        );
+        assert_eq!(
+            map.edit.selection, selection,
+            "minimap click preserves the selection"
+        );
+        assert_eq!(
+            h.app().documents[doc_index_value].undo.len(),
+            undo_len,
+            "minimap navigation is not an undo step"
+        );
+        assert_eq!(h.app().documents[doc_index_value].dirty, dirty);
+        assert_eq!(
+            h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .map_documents
+                .get(&map_key),
+            Some(&edited_map),
+            "minimap navigation does not alter map data"
+        );
+    }
+    let view_after = crate::map_edit::minimap::viewport_rect(
+        minimap_size,
+        width,
+        height,
+        m47_v1_map_doc(&h, &doc).expect("map"),
+    )
+    .expect("viewport rectangle");
+    assert_ne!(
+        view_after, view_rect,
+        "the viewport rectangle follows minimap navigation"
+    );
+    let (sx_after, sy_after) = m47_v1_map_doc(&h, &doc)
+        .expect("map")
+        .tile_screen_point(target_tile);
+    let _ = (sx_after, sy_after);
+
+    // Dragging on the minimap also moves the view live.
+    let drag_target = (
+        (width * 3 / 4).min(width - 1),
+        (height * 3 / 4).min(height - 1),
+    );
+    let drag_cell = geometry.tile_rect(drag_target.0, drag_target.1, drag_target.0, drag_target.1);
+    let local_drag = Point::new(
+        drag_cell.x + drag_cell.width / 2,
+        drag_cell.y + drag_cell.height / 2,
+    );
+    assert_eq!(geometry.point_to_tile(local_drag), drag_target);
+    let drag_point = Point::new(canvas_rect.x + local_drag.x, canvas_rect.y + local_drag.y);
+    h.pointer_move(click);
+    h.pointer_down();
+    h.pointer_move(drag_point);
+    h.pointer_up();
+    let _ = h.render();
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc).unwrap().center,
+        drag_target,
+        "dragging on the minimap centres the pointer tile"
+    );
+
+    // Keyboard arrows on the focused minimap nudge the view one tile without
+    // changing zoom, selection, tool, active layer or undo.
+    h.focus_widget(canvas);
+    let _ = h.render();
+    h.press_key(InputKey::Left, Modifiers::NONE);
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+    {
+        let map = m47_v1_map_doc(&h, &doc).expect("map");
+        assert_eq!(
+            map.center,
+            (drag_target.0 - 1, drag_target.1),
+            "Left arrow nudges the view one tile left"
+        );
+        assert_eq!(map.zoom, 150);
+        assert_eq!(map.edit.tool, tool);
+        assert_eq!(map.edit.active_layer, active_layer);
+        assert_eq!(map.edit.selection, selection);
+        assert_eq!(h.app().documents[doc_index_value].undo.len(), undo_len);
+    }
+
+    // The View menu toggles the minimap off and the toolbar toggles it back on.
+    h.press_key(InputKey::Char('v'), Modifiers::ALT);
+    let _ = h.render();
+    let items = h.menu_items();
+    let minimap_item = items
+        .iter()
+        .position(|(caption, _)| caption.replace('&', "") == "Minimap")
+        .unwrap_or_else(|| panic!("View menu lists Minimap: {items:?}"));
+    assert!(items[minimap_item].1, "Minimap is enabled on a map");
+    let _ = minimap_item;
+    h.press_key(InputKey::Char('m'), Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        !m47_v1_map_doc(&h, &doc).unwrap().show_minimap,
+        "View > Minimap turns the minimap off"
+    );
+    assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(true));
+    assert_eq!(h.widget_rect(canvas), None);
+    assert!(!h.ui()[toolbar].is_down(crate::shell::toolbar::MINIMAP));
+    assert!(!h.app().settings.map_view.show_minimap);
+    m47_v1_close_menus(&mut h);
+
+    click_toolbar_button(&mut h, crate::shell::toolbar::MINIMAP);
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+    assert!(m47_v1_map_doc(&h, &doc).unwrap().show_minimap);
+    assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(false));
+    assert!(h.widget_rect(canvas).is_some());
+    assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::MINIMAP));
+    assert!(h.app().settings.map_view.show_minimap);
+
+    // Switching to a non-map document hides it through the map-dock machinery
+    // and returning to the map restores it.
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(true));
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(false));
+    assert!(h.widget_rect(canvas).is_some());
+
+    // Screenshot at 1024x768 with the default map workspace.
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some((width / 2, height / 2)),
+    }));
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "w3-minimap-map-1024x768.png");
+
+    // Reset Layout keeps the minimap in the right-hand map column.
+    h.send(Msg::View(ViewMsg::ResetLayout));
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_side(minimap_id),
+        Some(bevel::DockSide::Right)
+    );
+    assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(false));
+    let reset_layout = h.ui()[host].layout();
+    assert_eq!(
+        reset_layout
+            .panels
+            .iter()
+            .find(|panel| panel.id == minimap_id)
+            .map(|panel| panel.side),
+        Some(bevel::DockSide::Right)
+    );
+    let _ = panel;
+    drop(h);
+
+    // 1920x1080: a fresh harness sized to the window, with the same project.
+    set_startup_path_for_test(Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1920, 1080);
+    let _ = h.render();
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+    let host = h.app().dock;
+    let canvas = h
+        .app()
+        .minimap_dock
+        .as_ref()
+        .expect("Minimap dock at 1920")
+        .canvas;
+    let big_canvas_rect = h.widget_rect(canvas).expect("Minimap canvas at 1920");
+    let big_viewport_rect = h
+        .widget_rect(m47_v1_map_doc(&h, &doc).expect("map").viewport)
+        .expect("viewport at 1920");
+    assert!(
+        big_canvas_rect.width <= crate::map_edit::palette::PALETTE_WIDTH
+            && big_viewport_rect.width >= 900
+            && big_viewport_rect.height >= 600,
+        "1920x1080 map workspace keeps a roomy viewport beside the minimap: {big_viewport_rect:?} / {big_canvas_rect:?}"
+    );
+    assert!(m47_v1_map_doc(&h, &doc).expect("map").show_minimap);
+    assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(false));
+    save_app_screenshot(&mut h, "w3-minimap-map-1920x1080.png");
+
+    // Toggling off survives a document switch too.
+    h.send(Msg::View(ViewMsg::ToggleMapMinimap));
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(true));
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].is_panel_hidden(minimap_id),
+        Some(true),
+        "a minimap turned off stays off after visiting a non-map document"
+    );
+}
