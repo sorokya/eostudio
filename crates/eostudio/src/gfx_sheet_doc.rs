@@ -867,7 +867,7 @@ pub fn build_gfx_sheet_document(
             .bounds(8, 5, 400, 15),
     );
     let mut buttons = Vec::new();
-    let button_specs: [(&str, &str, i32, i32, i32, GfxSheetAction); 13] = [
+    let button_specs: [(&str, &str, i32, i32, i32, GfxSheetAction); 14] = [
         (
             "Replace\u{2026}",
             "Replace the selected frame(s) from a PNG or BMP image",
@@ -899,6 +899,14 @@ pub fn build_gfx_sheet_document(
             26,
             94,
             GfxSheetAction::Clear,
+        ),
+        (
+            "Paint\u{2026}",
+            "Paint the current frame on a canvas",
+            458,
+            26,
+            76,
+            GfxSheetAction::Paint,
         ),
         (
             "Move Left",
@@ -991,13 +999,13 @@ pub fn build_gfx_sheet_document(
         export_frames: buttons[1],
         export_sheet: buttons[2],
         clear: buttons[3],
-        move_left: buttons[4],
-        move_right: buttons[5],
-        add_frame: buttons[6],
-        remove_frame: buttons[7],
-        animate: buttons[8],
-        zoom_in: buttons[9],
-        zoom_out: buttons[10],
+        move_left: buttons[5],
+        move_right: buttons[6],
+        add_frame: buttons[7],
+        remove_frame: buttons[8],
+        animate: buttons[9],
+        zoom_in: buttons[10],
+        zoom_out: buttons[11],
     };
     let body = ui.add(
         content,
@@ -1653,6 +1661,25 @@ impl App {
             return;
         };
         match action {
+            GfxSheetAction::Paint => {
+                let Some(sheet_doc) = sheet_doc_ref(self, doc) else {
+                    return;
+                };
+                let index = sheet_doc
+                    .current
+                    .filter(|index| *index < sheet_doc.frames.len())
+                    .or_else(|| sheet_doc.selected.iter().next().copied())
+                    .unwrap_or(0);
+                let Some(frame) = sheet_doc.frames.get(index) else {
+                    status::set_message(ui, self.status, "This sheet has no frames to paint");
+                    return;
+                };
+                let file = sheet_doc.file.clone();
+                let entry_id = sheet_doc.entry_id;
+                let resource = frame.resource;
+                let rect = frame.rect;
+                self.open_gfx_paint(ui, &file, entry_id, Some(resource), Some(rect));
+            }
             GfxSheetAction::Replace => {
                 let Some(sheet_doc) = sheet_doc_ref(self, doc) else {
                     return;

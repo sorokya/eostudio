@@ -473,6 +473,9 @@ struct Shared {
     /// In-memory PNG bytes for unsaved graphics edits (M6 B); `Some(None)`
     /// means the bitmap is removed until saved or undone.
     overrides: Mutex<HashMap<BitmapRef, Option<Vec<u8>>>>,
+    /// Live draft pixels while a paint stroke is in progress, shown by
+    /// previews before the stroke is committed as one undoable command.
+    drafts: Mutex<HashMap<BitmapRef, Arc<Rgba8>>>,
     /// The open project's map schema for schema-driven spec marker art and
     /// graphics previews.
     map_schema: Mutex<Option<Schema>>,
@@ -622,6 +625,7 @@ impl AppBitmapSource {
             fs,
             root,
             overrides: Mutex::new(HashMap::new()),
+            drafts: Mutex::new(HashMap::new()),
             map_schema: Mutex::new(None),
             fitted: Mutex::new(FittedMarkers::default()),
         });
@@ -726,6 +730,9 @@ impl AppBitmapSource {
             return synthetic_bitmap_with_schema(r, schema.as_ref());
         }
         let shared = &self.inner.shared;
+        if let Some(draft) = lock(&shared.drafts).get(&r).cloned() {
+            return Some(draft);
+        }
         let mut state = lock(&shared.state);
         if let Some(cached) = state.cache.get(&r) {
             return cached;
@@ -768,6 +775,47 @@ impl AppBitmapSource {
         };
         let r = BitmapRef::new(gfx, resource_id);
         lock(&self.inner.shared.overrides).insert(r, png);
+        lock(&self.inner.shared.drafts).remove(&r);
+        let shared = &self.inner.shared;
+        let mut state = lock(&shared.state);
+        state.cache.remove(r);
+        state.pending.remove(&r);
+        state.queue.retain(|queued| *queued != r);
+        state.generation = state.generation.wrapping_add(1);
+        let mut fitted = lock(&shared.fitted);
+        fitted.by_key.clear();
+        fitted.by_id.clear();
+        shared.result_ready.notify_all();
+    }
+
+    /// Shows draft pixels for one bitmap while a paint stroke is still being
+    /// dragged, so previews update live before the stroke is committed.
+    pub fn set_draft_image(&self, gfx_file: &str, resource_id: u32, image: Rgba8) {
+        let Some(number) = eostudio_core::gfx_lib::library_number(gfx_file) else {
+            return;
+        };
+        let Ok(gfx) = u16::try_from(number) else {
+            return;
+        };
+        let r = BitmapRef::new(gfx, resource_id);
+        lock(&self.inner.shared.drafts).insert(r, Arc::new(image));
+        self.invalidate_bitmap_in_cache(r);
+    }
+
+    /// Removes the paint draft for one bitmap (cancelled or finished stroke).
+    pub fn clear_draft_image(&self, gfx_file: &str, resource_id: u32) {
+        let Some(number) = eostudio_core::gfx_lib::library_number(gfx_file) else {
+            return;
+        };
+        let Ok(gfx) = u16::try_from(number) else {
+            return;
+        };
+        let r = BitmapRef::new(gfx, resource_id);
+        lock(&self.inner.shared.drafts).remove(&r);
+        self.invalidate_bitmap_in_cache(r);
+    }
+
+    fn invalidate_bitmap_in_cache(&self, r: BitmapRef) {
         let shared = &self.inner.shared;
         let mut state = lock(&shared.state);
         state.cache.remove(r);

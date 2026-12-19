@@ -251,6 +251,23 @@ pub fn gfx_sheet_title(project: Option<&Project>, file: &str, entry_id: u32) -> 
     format!("{subject} \u{2014} {}", gfx_usage_noun(file))
 }
 
+/// Plain title of a paint canvas tab: the graphic's subject and "Paint"
+/// (`Goat — Paint`, `NPC graphic 1 — Paint`). Never includes raw ids.
+pub fn gfx_paint_title(project: Option<&Project>, file: &str, entry_id: u32) -> String {
+    let subject = match project {
+        Some(project) => {
+            let usages = gfx_sheet_usages(project, file, entry_id);
+            match usages.first() {
+                Some(first) if usages.len() == 1 => first.name.clone(),
+                Some(first) => format!("{} and {} more", first.name, usages.len() - 1),
+                None => gfx_entry_caption(file, entry_id),
+            }
+        }
+        None => gfx_entry_caption(file, entry_id),
+    };
+    format!("{subject} \u{2014} Paint")
+}
+
 /// Plain humanised text for a key-like slug (`getting_started` -> `Getting
 /// started`, `wooden_sword` -> `Wooden sword`).
 pub fn humanize_slug(text: &str) -> String {

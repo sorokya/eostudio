@@ -19,6 +19,7 @@ mod map_preview;
 mod map_select;
 mod maps;
 mod npcs;
+mod paint;
 mod quests;
 mod record_layouts;
 mod records;

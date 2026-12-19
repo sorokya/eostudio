@@ -1151,6 +1151,14 @@ impl App {
             .as_ref()
             .map(|open| open.path.to_string_lossy().into_owned());
         match action {
+            GfxResourceAction::Paint => {
+                let resources = crate::gfx_paint_doc::entry_resources(&project, &file, entry.id);
+                if resources.is_empty() {
+                    status::set_message(ui, self.status, "The selected entry has no bitmap");
+                    return;
+                }
+                self.open_gfx_paint(ui, &file, entry.id, None, None);
+            }
             GfxResourceAction::Add => {}
             GfxResourceAction::Replace => {
                 if entry.resources.is_empty() {
