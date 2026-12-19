@@ -42,6 +42,7 @@ pub enum Msg {
     Preview(PreviewMsg),
     Formula(FormulaMsg),
     Gfx(GfxMsg),
+    Paint(PaintMsg),
     Schema(SchemaMsg),
     Strings(StringsMsg),
     HelpDoc(HelpDocMsg),
@@ -467,6 +468,7 @@ pub enum GfxResourceAction {
     Replace,
     Remove,
     Export,
+    Paint,
 }
 
 /// Actions in the frame grid sheet document (fb5-sheets).
@@ -485,6 +487,114 @@ pub enum GfxSheetAction {
     ZoomFit,
     ZoomActual,
     ToggleAnimate,
+    Paint,
+}
+
+/// Painting tools of the graphics paint canvas (Wave 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaintTool {
+    Pencil,
+    Brush,
+    Eraser,
+    Fill,
+    EyeDropper,
+}
+
+impl PaintTool {
+    pub const ALL: [PaintTool; 5] = [
+        PaintTool::Pencil,
+        PaintTool::Brush,
+        PaintTool::Eraser,
+        PaintTool::Fill,
+        PaintTool::EyeDropper,
+    ];
+
+    pub const fn caption(self) -> &'static str {
+        match self {
+            Self::Pencil => "Pencil",
+            Self::Brush => "Brush",
+            Self::Eraser => "Eraser",
+            Self::Fill => "Fill",
+            Self::EyeDropper => "Eye Dropper",
+        }
+    }
+
+    pub const fn shortcut(self) -> char {
+        match self {
+            Self::Pencil => 'P',
+            Self::Brush => 'B',
+            Self::Eraser => 'E',
+            Self::Fill => 'F',
+            Self::EyeDropper => 'I',
+        }
+    }
+}
+
+/// Toolbar actions in a paint document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaintAction {
+    ZoomIn,
+    ZoomOut,
+    ZoomFit,
+    ZoomActual,
+    ClearLayer,
+}
+
+/// Events from the graphics paint canvas document (Wave 3).
+#[derive(Debug, Clone)]
+pub enum PaintMsg {
+    Tool {
+        doc: DocKey,
+        tool: PaintTool,
+    },
+    BrushSize {
+        doc: DocKey,
+        size: i32,
+    },
+    Action {
+        doc: DocKey,
+        action: PaintAction,
+    },
+    HexChanged {
+        doc: DocKey,
+        text: String,
+    },
+    MoreColours {
+        doc: DocKey,
+    },
+    ColorPicked {
+        doc: DocKey,
+        color: [u8; 3],
+    },
+    Mouse {
+        doc: DocKey,
+        event: MouseEvent,
+    },
+    PaletteMouse {
+        doc: DocKey,
+        event: MouseEvent,
+    },
+    PaletteKey {
+        doc: DocKey,
+        event: KeyEvent,
+    },
+    LayerClick {
+        doc: DocKey,
+        point: Point,
+    },
+    LayerKey {
+        doc: DocKey,
+        event: KeyEvent,
+    },
+    Key {
+        doc: DocKey,
+        event: KeyEvent,
+    },
+    Resize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
 }
 
 /// Events from graphics documents and the smart graphic picker (M4.5 F4).

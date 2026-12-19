@@ -29,6 +29,11 @@ pub enum DocKey {
         file: String,
         id: u32,
     },
+    /// One graphics entry opened on the paint canvas.
+    GfxPaint {
+        file: String,
+        id: u32,
+    },
     /// A client data document: an EDF string table (`strings/*.toml`) or an
     /// EHF help page (`help/*.txt`).
     Text(String),
@@ -59,6 +64,7 @@ impl DocKey {
             Self::Quest(key) => format!("quest:{key}"),
             Self::Gfx(file) => format!("gfx:{file}"),
             Self::GfxSheet { file, id } => format!("gfxs:{file}:{id}"),
+            Self::GfxPaint { file, id } => format!("gfxp:{file}:{id}"),
             Self::Text(file) => format!("text:{file}"),
             Self::Formulas => "formulas".to_owned(),
             Self::Schema(table) => format!("schema:{table}"),
@@ -106,6 +112,8 @@ pub struct Document {
     pub gfx: Option<GfxDocument>,
     /// The state of a frame grid sheet document.
     pub sheet: Option<GfxSheetDocument>,
+    /// The state of a graphics paint canvas document.
+    pub paint: Option<crate::gfx_paint_doc::GfxPaintDocument>,
     /// The source memo of an EHF help page document.
     pub text: Option<Handle<Memo<Msg>>>,
     /// The state of an EDF string table document.
@@ -147,6 +155,7 @@ impl Document {
             formula,
             gfx: None,
             sheet: None,
+            paint: None,
             text: None,
             strings: None,
             help: None,
@@ -174,6 +183,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
             .map(|project| project.gfx_display_name(file))
             .unwrap_or_else(|| file.clone()),
         DocKey::GfxSheet { file, id } => crate::display::gfx_sheet_title(project, file, *id),
+        DocKey::GfxPaint { file, id } => crate::display::gfx_paint_title(project, file, *id),
         DocKey::Text(file) => client_document_title_in(project, file),
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Schema(table) => format!("Schema: {}", crate::display::table_title(table)),
@@ -238,6 +248,7 @@ pub fn encode_document_key(key: &DocKey) -> String {
         DocKey::Quest(key) => format!("quest\t{key}"),
         DocKey::Gfx(file) => format!("gfx\t{file}"),
         DocKey::GfxSheet { file, id } => format!("gfxs\t{file}\t{id}"),
+        DocKey::GfxPaint { file, id } => format!("gfxp\t{file}\t{id}"),
         DocKey::Text(file) => format!("text\t{file}"),
         DocKey::Formulas => "formulas".to_owned(),
         DocKey::Schema(table) => format!("schema\t{table}"),
@@ -264,6 +275,10 @@ pub fn decode_document_key(text: &str) -> Option<DocKey> {
         "quest" if parts.len() == 2 => Some(DocKey::Quest(Key::new(parts[1]).ok()?)),
         "gfx" if parts.len() == 2 => Some(DocKey::Gfx(parts[1].to_owned())),
         "gfxs" if parts.len() == 3 => Some(DocKey::GfxSheet {
+            file: parts[1].to_owned(),
+            id: parts[2].parse().ok()?,
+        }),
+        "gfxp" if parts.len() == 3 => Some(DocKey::GfxPaint {
             file: parts[1].to_owned(),
             id: parts[2].parse().ok()?,
         }),
@@ -302,6 +317,7 @@ pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
             }
         }
         DocKey::GfxSheet { file, .. } => project.graphics.files.contains_key(file),
+        DocKey::GfxPaint { file, .. } => project.graphics.files.contains_key(file),
         DocKey::Formulas => true,
         DocKey::Schema(table) => project.schemas.contains_key(table),
         DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => false,
@@ -349,6 +365,10 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
         DocKey::GfxSheet { file, id } => format!(
             "gfx/{file}\n{}",
             crate::display::gfx_sheet_title(project, file, *id)
+        ),
+        DocKey::GfxPaint { file, id } => format!(
+            "gfx/{file}\n{}",
+            crate::display::gfx_paint_title(project, file, *id)
         ),
         DocKey::Text(file) => format!("{file}\n\nClient text."),
         DocKey::Formulas => "Formulas\n\nProject formulas.".to_owned(),

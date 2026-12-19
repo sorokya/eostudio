@@ -9,6 +9,7 @@ mod documents;
 mod editor;
 mod formula_doc;
 mod gfx_doc;
+mod gfx_paint_doc;
 mod gfx_preview;
 mod gfx_sheet_doc;
 mod git_diff_doc;

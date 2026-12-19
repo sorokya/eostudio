@@ -9,6 +9,7 @@ pub mod formula;
 pub mod formulas;
 pub mod gfx_ids;
 pub mod gfx_lib;
+pub mod gfx_paint;
 pub mod gfx_sheet;
 pub mod gfx_usage;
 pub mod idlock;

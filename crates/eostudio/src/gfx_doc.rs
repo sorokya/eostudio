@@ -287,6 +287,12 @@ pub fn build_gfx_document(
             276,
             84,
         ),
+        (
+            "Paint\u{2026}",
+            crate::msg::GfxResourceAction::Paint,
+            366,
+            84,
+        ),
     ] {
         ui.add(
             toolbar,
@@ -302,7 +308,7 @@ pub fn build_gfx_document(
         toolbar,
         Button::new("Open Sheet")
             .hint("Open the selected graphic as a frame grid")
-            .bounds(366, 38, 96, 21)
+            .bounds(462, 38, 90, 21)
             .on_click(Msg::Gfx(GfxMsg::OpenSheet {
                 doc: doc_key.clone(),
                 row: None,
