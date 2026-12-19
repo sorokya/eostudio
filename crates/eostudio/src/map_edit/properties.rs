@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use bevel::{
-    Anchors, Bevel, BorderStyle, Button, CheckBox, ColorRole, ComboBox, ComboStyle, DockHost,
-    DockPanel, DockSide, Edit, FormId, Handle, Label, ModalResult, Panel, ScrollBox, SpinEdit, Ui,
+    Anchors, Bevel, BorderStyle, Button, CheckBox, ColorRole, Column, ComboBox, ComboStyle,
+    DockHost, DockPanel, DockSide, Edit, FormId, Handle, Label, ListItem, ListView, ModalResult,
+    Panel, ScrollBox, SpinEdit, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::fit_image_height;
@@ -954,38 +955,47 @@ pub fn clipped_entities(map: &MapDocument, schema: &Schema, width: i32, height: 
     count
 }
 
-/// Plain-language removal lines for the Resize Map confirmation, one per kind
-/// with its count.
-pub fn resize_removal_lines(schema: &Schema, summary: &MapResizeSummary) -> Vec<String> {
-    let mut lines = Vec::new();
+/// Plain two-column rows for the Resize Map confirmation: the kind of content
+/// and its count.
+pub fn resize_removal_rows(schema: &Schema, summary: &MapResizeSummary) -> Vec<(String, usize)> {
+    let mut rows = Vec::new();
     for (key, count) in &summary.tiles {
         let label = schema
             .graphic_layer(key)
             .map(|layer| layer.label.clone())
             .unwrap_or_else(|| key.clone());
-        lines.push(format!(
-            "{label}: {count} tile{}",
-            if *count == 1 { "" } else { "s" }
-        ));
+        rows.push((format!("{label} tiles"), *count));
     }
     for (key, count) in &summary.grid_tiles {
-        let label = schema
-            .grid_layer(key)
-            .map(|layer| layer.label.clone())
-            .unwrap_or_else(|| key.clone());
-        lines.push(format!(
-            "{label}: {count} tile{}",
-            if *count == 1 { "" } else { "s" }
-        ));
+        let def = schema.grid_layer(key);
+        let label = match def {
+            Some(layer)
+                if layer.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC) =>
+            {
+                "Spec tiles".to_owned()
+            }
+            Some(layer) => format!("{} tiles", layer.label),
+            None => format!("{} tiles", key),
+        };
+        rows.push((label, *count));
     }
     for (key, count) in &summary.entities {
         let label = schema
             .entity_layer(key)
             .map(crate::display::entity_layer_label)
             .unwrap_or_else(|| key.clone());
-        lines.push(format!("{label}: {count}"));
+        rows.push((label, *count));
     }
-    lines
+    rows
+}
+
+/// Plain-language removal lines for status reports and tests, one per kind
+/// with its thousands-separated count.
+pub fn resize_removal_lines(schema: &Schema, summary: &MapResizeSummary) -> Vec<String> {
+    resize_removal_rows(schema, summary)
+        .into_iter()
+        .map(|(kind, count)| format!("{kind} {}", crate::display::grouped_number(count)))
+        .collect()
 }
 
 /// Shows the confirmation for a shrinking resize that removes out-of-bounds
@@ -1001,10 +1011,14 @@ pub fn show_resize_confirm_dialog(
     schema: &Schema,
     summary: &MapResizeSummary,
 ) -> FormId {
-    let width_px = 440;
-    let lines = resize_removal_lines(schema, summary);
-    let detail_height = (lines.len() as i32 * 16).clamp(32, 176);
-    let height_px = 104 + detail_height + 54;
+    let width_px = 460;
+    let rows = resize_removal_rows(schema, summary);
+    let visible_rows = rows.len().clamp(1, 7) as i32;
+    let list_top = 52;
+    let list_height = visible_rows * 20 + 24;
+    let undo_y = list_top + list_height + 12;
+    let buttons_y = undo_y + 16 + 16;
+    let height_px = buttons_y + 23 + 32;
     let doc_key = doc.clone();
     let mut form = ui
         .form()
@@ -1029,24 +1043,32 @@ pub fn show_resize_confirm_dialog(
         .word_wrap(true)
         .bounds(14, 12, width_px - 28, 34),
     );
-    let details = lines
+    let list_width = width_px - 24;
+    let kind_width = 260;
+    let count_width = list_width - kind_width;
+    let items: Vec<ListItem> = rows
         .iter()
-        .map(|line| format!("- {line}"))
-        .collect::<Vec<_>>()
-        .join("\n");
+        .map(|(kind, count)| {
+            ListItem::new(kind.clone()).subitem(crate::display::grouped_number(*count))
+        })
+        .collect();
     form.add(
-        Label::new(details)
-            .show_accel_char(false)
-            .word_wrap(true)
-            .bounds(20, 50, width_px - 40, detail_height),
+        ListView::new()
+            .accessible_name("Removed content")
+            .style(bevel::ListViewStyle::Report)
+            .show_header(true)
+            .row_select(false)
+            .column(Column::new("Kind").width(kind_width))
+            .column(Column::new("Count").width(count_width))
+            .items(items)
+            .bounds(12, list_top, list_width, list_height),
     );
     form.add(
         Label::new("Undo restores everything in one step.")
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .bounds(14, 58 + detail_height, width_px - 28, 16),
+            .bounds(14, undo_y, width_px - 28, 16),
     );
-    let buttons_y = height_px - 38;
     form.add(Button::new("&Resize").modal_result(ModalResult::Ok).bounds(
         width_px - 14 - 75 - 8 - 78,
         buttons_y,

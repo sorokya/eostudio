@@ -954,6 +954,31 @@ fn ux_layout_map_problems_message_column_and_tooltip() {
     let _doc = m47_v1_open_map(&mut h, &key);
     w2_settle_thumbs(&mut h);
     settle(&mut h);
+    // The map workspace auto-hides the bottom dock; reopen Problems as a user
+    // would by activating its docked pane via the auto-hide tab's flyout.
+    let dock = h.app().dock;
+    let problems_id = crate::shell::dock::PROBLEMS_ID;
+    assert_eq!(
+        h.ui()[dock].panel_state(problems_id),
+        Some(bevel::DockPanelState::AutoHidden)
+    );
+    let tab = h.ui()[dock]
+        .auto_hide_rect(problems_id)
+        .expect("Problems auto-hide tab");
+    let host_rect = h.widget_rect(dock).expect("dock host");
+    h.click(Point::new(
+        host_rect.x + tab.x + tab.width / 2,
+        host_rect.y + tab.y + tab.height / 2,
+    ));
+    settle(&mut h);
+    assert!(
+        h.ui()[dock].is_flyout_open(problems_id),
+        "clicking the auto-hide tab opens the Problems flyout"
+    );
+    let problems_panel = h.app().problems_panel;
+    h.ui().set_panel_auto_hidden(problems_panel, false);
+    h.ui().activate_panel(problems_panel);
+    settle(&mut h);
     let list = h.app().problems_list;
     let rect = h.widget_rect(list).expect("problems list in map layout");
     let widths: Vec<i32> = h.ui()[list]

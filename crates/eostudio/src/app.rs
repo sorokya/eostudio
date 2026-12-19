@@ -246,6 +246,11 @@ pub struct App {
     map_workspace_sizes: Option<(bevel::DockSizes, bevel::DockSizes)>,
     /// Whether the map workspace sizes are currently applied.
     map_sizes_active: bool,
+    /// Whether the map workspace layout and bottom auto-hide are active.
+    map_workspace_active: bool,
+    /// Bottom dock panels auto-hidden for the map workspace, restored when a
+    /// non-map document becomes active again.
+    map_auto_hidden_panels: Vec<String>,
 }
 
 impl Application for App {
@@ -384,6 +389,8 @@ impl Application for App {
             map_dock_active: None,
             map_workspace_sizes: None,
             map_sizes_active: false,
+            map_workspace_active: false,
+            map_auto_hidden_panels: Vec::new(),
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -638,7 +645,8 @@ impl App {
                 self.persist_layout(ui);
             }
             DockMsg::StateChanged(id, state) => {
-                let _ = (id, state);
+                let _ = state;
+                self.map_auto_hidden_panels.retain(|panel| panel != &id);
             }
             DockMsg::LayoutChanged => self.persist_layout(ui),
             DockMsg::DocumentOrderChanged(order) => {
@@ -1480,8 +1488,10 @@ impl App {
         self.last_map_key = None;
         self.nav_history.clear();
         self.gfx_usage_cache = MapUsageCache::new();
+        self.restore_map_bottom_docks(ui);
         self.map_workspace_sizes = None;
         self.map_sizes_active = false;
+        self.map_workspace_active = false;
         self.save_panel_columns(ui);
         self.open = Some(open);
         self.sync_shell_tab_stops(ui);
@@ -1663,8 +1673,10 @@ impl App {
         self.ref_project_closed(ui);
         self.gfx_usage_cache = MapUsageCache::new();
         self.open = None;
+        self.restore_map_bottom_docks(ui);
         self.map_workspace_sizes = None;
         self.map_sizes_active = false;
+        self.map_workspace_active = false;
         self.sync_shell_tab_stops(ui);
         self.current_project_key = None;
         self.activate_palette_tab = false;
@@ -2637,11 +2649,11 @@ impl App {
                 });
             }
             // Map documents give the canvas more room than record editors:
-            // a narrower Project dock and a short bottom dock, while the
-            // Palette / Properties column keeps its full palette width.
+            // a narrower Project dock while the Palette / Properties column
+            // keeps its full palette width; the bottom dock is auto-hidden
+            // separately for the map workspace.
             layout.sizes.left = 144;
             layout.sizes.right = crate::map_edit::palette::PALETTE_WIDTH;
-            layout.sizes.bottom = layout.sizes.bottom.min(84);
         }
         layout
     }
@@ -2769,6 +2781,63 @@ impl App {
         }
     }
 
+    /// Auto-hides the bottom dock panels while a map workspace is active so
+    /// the canvas gets the height without showing an empty Problems table.
+    fn hide_map_bottom_docks(&mut self, ui: &mut Ui<Msg>) {
+        let host = self.dock;
+        let mut hidden = Vec::new();
+        for (id, panel) in [
+            (crate::shell::dock::PROBLEMS_ID, self.problems_panel),
+            (crate::shell::dock::OUTPUT_ID, self.output_panel),
+            (crate::shell::dock::FIND_ID, self.find_panel),
+            (crate::shell::dock::GIT_ID, self.git_panel),
+        ] {
+            if ui[host].is_panel_closed(id) != Some(false)
+                || ui[host].is_panel_hidden(id) == Some(true)
+                || ui[host].panel_side(id) != Some(bevel::DockSide::Bottom)
+                || ui[host].is_panel_pinned(id) != Some(true)
+            {
+                continue;
+            }
+            if ui.set_panel_auto_hidden(panel, true) {
+                hidden.push(id.to_owned());
+            }
+        }
+        self.map_auto_hidden_panels = hidden;
+    }
+
+    /// Docks the bottom panels auto-hidden by the map workspace back to their
+    /// previous bottom tab group.
+    fn restore_map_bottom_docks(&mut self, ui: &mut Ui<Msg>) {
+        let hidden = std::mem::take(&mut self.map_auto_hidden_panels);
+        for id in hidden.into_iter().rev() {
+            let panel = match id.as_str() {
+                crate::shell::dock::PROBLEMS_ID => self.problems_panel,
+                crate::shell::dock::OUTPUT_ID => self.output_panel,
+                crate::shell::dock::FIND_ID => self.find_panel,
+                crate::shell::dock::GIT_ID => self.git_panel,
+                _ => continue,
+            };
+            ui.set_panel_auto_hidden(panel, false);
+        }
+    }
+
+    /// Re-docks Problems if it was auto-hidden for the map workspace, for
+    /// example when a problem row is selected from the status bar or flyout.
+    pub(crate) fn reopen_problems_for_map(&mut self, ui: &mut Ui<Msg>) {
+        let Some(index) = self
+            .map_auto_hidden_panels
+            .iter()
+            .position(|id| id == crate::shell::dock::PROBLEMS_ID)
+        else {
+            return;
+        };
+        self.map_auto_hidden_panels.remove(index);
+        if ui.set_panel_auto_hidden(self.problems_panel, false) {
+            ui.activate_panel(self.problems_panel);
+        }
+    }
+
     /// Hides the map-only docks (Palette / Properties, Entity List and Map
     /// Properties) while no map document is active. They stay alive and
     /// reappear when a map is active.
@@ -2833,6 +2902,10 @@ impl App {
             _ => None,
         };
         let Some(map_key) = active_map_key else {
+            if self.map_workspace_active {
+                self.map_workspace_active = false;
+                self.restore_map_bottom_docks(ui);
+            }
             if self.map_sizes_active {
                 if let Some((before, applied)) = self.map_workspace_sizes
                     && let Some(mut layout) = ui.dock_layout(self.dock)
@@ -2853,7 +2926,18 @@ impl App {
             self.hide_map_docks(ui);
             return;
         };
+        let entering_map = !self.map_workspace_active;
+        if entering_map {
+            self.map_workspace_active = true;
+        } else {
+            self.map_auto_hidden_panels.retain(|id| {
+                ui[self.dock].panel_state(id) == Some(bevel::DockPanelState::AutoHidden)
+            });
+        }
         self.ensure_map_docks(ui);
+        if entering_map {
+            self.hide_map_bottom_docks(ui);
+        }
         if !self.map_sizes_active
             && let Some((before, applied)) = self.map_workspace_sizes
             && let Some(mut layout) = ui.dock_layout(self.dock)
@@ -6006,7 +6090,11 @@ impl App {
     /// becomes the saved Problems height.
     fn saved_layout_normalized(&mut self, ui: &Ui<Msg>) -> Option<DockLayout> {
         let mut layout = self.current_layout_with_deferred(ui)?;
-        let problems_active = ui[self.dock].is_panel_active(dock::PROBLEMS_ID) == Some(true);
+        let problems_active = ui[self.dock].is_panel_active(dock::PROBLEMS_ID) == Some(true)
+            || self
+                .map_auto_hidden_panels
+                .iter()
+                .any(|id| id == dock::PROBLEMS_ID);
         let problems_closed = ui[self.dock].is_panel_closed(dock::PROBLEMS_ID) == Some(true);
         if problems_active {
             self.settings.problems_dock_height = Some(layout.sizes.bottom);
@@ -6015,6 +6103,15 @@ impl App {
                 .settings
                 .problems_dock_height
                 .unwrap_or(crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT);
+        }
+        // The temporary map-workspace auto-hide is not a user layout choice.
+        for panel in &mut layout.panels {
+            if panel.auto_hidden && self.map_auto_hidden_panels.contains(&panel.id) {
+                panel.auto_hidden = false;
+                if panel.id == crate::shell::dock::PROBLEMS_ID {
+                    panel.active = true;
+                }
+            }
         }
         Some(layout)
     }

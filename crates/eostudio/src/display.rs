@@ -61,6 +61,21 @@ pub fn map_disambiguator(project: &Project, key: &Key) -> String {
     raw.to_owned()
 }
 
+/// Formats a non-negative count with comma thousands separators (`5091` ->
+/// `5,091`), used in report lists and confirmation dialogs.
+pub fn grouped_number(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    let lead = digits.len() % 3;
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (index + 3 - lead).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// Display name of a quest: metadata title, then source `questname`, then a
 /// plain fallback name.
 pub fn quest_name(project: &Project, key: &Key) -> String {

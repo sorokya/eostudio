@@ -3938,14 +3938,16 @@ fn w2_c2_resize_confirm_counts_removes_outside_content_and_one_undo_restores() {
         plan.has_removals(),
         "shrinking the town map removes content"
     );
-    let expected_lines = crate::map_edit::properties::resize_removal_lines(&schema, &plan.summary);
+    let expected_rows = crate::map_edit::properties::resize_removal_rows(&schema, &plan.summary);
     assert!(
-        expected_lines.iter().any(|line| line.contains("tiles")),
-        "resize summary counts tiles: {expected_lines:?}"
+        expected_rows.iter().any(|(kind, _)| kind.contains("tiles")),
+        "resize summary counts tiles: {expected_rows:?}"
     );
     assert!(
-        expected_lines.iter().any(|line| !line.contains("tiles")),
-        "resize summary counts entity kinds: {expected_lines:?}"
+        expected_rows
+            .iter()
+            .any(|(kind, _)| !kind.contains("tiles")),
+        "resize summary counts entity kinds: {expected_rows:?}"
     );
 
     h.send(Msg::Map(MapMsg::ResizeRequest { doc: doc.clone() }));
@@ -3963,12 +3965,31 @@ fn w2_c2_resize_confirm_counts_removes_outside_content_and_one_undo_restores() {
             .any(|label| label.contains("Resizing to 2 × 2")),
         "confirmation explains the new size: {labels:?}"
     );
-    for line in &expected_lines {
-        assert!(
-            labels.iter().any(|label| label.contains(line)),
-            "confirmation lists {line:?}: {labels:?}"
+    let list = h
+        .widgets::<bevel::ListView<Msg>>()
+        .into_iter()
+        .find(|list| h.ui()[*list].len() == expected_rows.len())
+        .expect("resize confirmation removal list");
+    assert_eq!(
+        h.ui()[list].columns().len(),
+        2,
+        "plain two-column removal list"
+    );
+    for (row, (kind, count)) in expected_rows.iter().enumerate() {
+        let item = h.ui()[list].item(row);
+        assert_eq!(item.text(0), kind, "removal list kind");
+        assert_eq!(
+            item.text(1),
+            crate::display::grouped_number(*count),
+            "removal list count has thousands separators"
         );
     }
+    assert!(
+        expected_rows.iter().any(
+            |(_, count)| *count >= 1000 && crate::display::grouped_number(*count).contains(',')
+        ),
+        "the town map shrink includes a thousands-separated count"
+    );
     // Cancel leaves the map untouched.
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();

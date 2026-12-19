@@ -522,15 +522,19 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
             assert_eq!(map_width(map, &schema), old_width);
             assert_eq!(map_height(map, &schema), old_height);
         }
-        let labels: Vec<String> = h
-            .widgets::<Label>()
+        let rows = properties::resize_removal_rows(&schema, &plan.summary);
+        let list = h
+            .widgets::<bevel::ListView<Msg>>()
             .into_iter()
-            .map(|label| h.ui()[label].caption().to_owned())
-            .collect();
-        for line in properties::resize_removal_lines(&schema, &plan.summary) {
-            assert!(
-                labels.iter().any(|label| label.contains(&line)),
-                "confirmation lists {line:?}: {labels:?}"
+            .find(|list| h.ui()[*list].len() == rows.len())
+            .expect("resize confirmation removal list");
+        for (row, (kind, count)) in rows.iter().enumerate() {
+            let item = h.ui()[list].item(row);
+            assert_eq!(item.text(0), kind, "confirmation lists the kind");
+            assert_eq!(
+                item.text(1),
+                crate::display::grouped_number(*count),
+                "confirmation lists the formatted count"
             );
         }
         let form_rect = h.form_rect(dialog_form).expect("dialog rect");

@@ -635,6 +635,8 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
 
     // A help page result opens a read-only text document selected at the matched line.
     h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+    let _ = h.render();
+    h.run_timers();
     h.type_text("admins");
     drive_find(&mut h);
     let (help_row, help_result) = find_row_for(&h, |m| {

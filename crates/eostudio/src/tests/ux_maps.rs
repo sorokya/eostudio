@@ -1203,20 +1203,42 @@ fn w2_map_canvas_has_more_room_at_1024_and_1920() {
         );
         if width == 1024 {
             assert!(
-                rect.width >= 450 && rect.height >= 520,
+                rect.width >= 450 && rect.height >= 600,
                 "map canvas gets more room at 1024x768: {}x{} (was 426x488)",
                 rect.width,
                 rect.height
             );
         } else {
             assert!(
-                rect.width >= 1340 && rect.height >= 840,
+                rect.width >= 1340 && rect.height >= 910,
                 "map canvas gets more room at 1920x1080: {}x{} (was 1322x800)",
                 rect.width,
                 rect.height
             );
         }
+        let dock = app.h.app().dock;
+        let problems_id = crate::shell::dock::PROBLEMS_ID;
+        assert_eq!(
+            app.h.ui()[dock].panel_state(problems_id),
+            Some(bevel::DockPanelState::AutoHidden),
+            "map workspace collapses the bottom dock to its auto-hide strip"
+        );
+        assert!(
+            app.h.ui()[dock].auto_hide_rect(problems_id).is_some(),
+            "the collapsed Problems dock keeps an edge tab"
+        );
         save_app_screenshot(&mut app.h, &format!("w2-maps-canvas-{suffix}.png"));
+        if !app.h.app().problem_state.view.is_empty() {
+            app.h
+                .send(Msg::Problems(crate::msg::ProblemsMsg::Preview(0)));
+            let _ = app.h.render();
+            let _ = app.h.render();
+            assert_eq!(
+                app.h.ui()[dock].panel_state(problems_id),
+                Some(bevel::DockPanelState::Docked),
+                "selecting a problem re-docks the hidden Problems dock"
+            );
+        }
     }
 }
 
@@ -1328,10 +1350,39 @@ fn w2_map_resize_confirmation_and_tab_screenshots_at_both_sizes() {
             .send(Msg::Map(MapMsg::ResizeRequest { doc: doc.clone() }));
         let _ = app.h.render();
         let _ = app.h.render();
-        assert!(
-            app.h.app().map_resize_dialog.is_some(),
-            "resize confirmation dialog opens"
-        );
+        let dialog_form = app
+            .h
+            .app()
+            .map_resize_dialog
+            .expect("resize confirmation dialog opens");
+        let client = app
+            .h
+            .form_client_rect(dialog_form)
+            .expect("dialog client rect");
+        for caption in ["Resize", "Cancel"] {
+            let button = app
+                .h
+                .widgets::<Button<Msg>>()
+                .into_iter()
+                .find(|button| {
+                    app.h.ui()[*button].caption().replace('&', "") == caption
+                        && app.h.widget_rect(*button).is_some_and(|rect| {
+                            rect.x >= client.x
+                                && rect.y >= client.y
+                                && rect.right() <= client.right()
+                                && rect.bottom() <= client.bottom()
+                        })
+                })
+                .unwrap_or_else(|| panic!("{caption} button fully inside the dialog client area"));
+            let rect = app.h.widget_rect(button).expect("button rect");
+            assert!(
+                rect.x >= client.x
+                    && rect.y >= client.y
+                    && rect.right() <= client.right()
+                    && rect.bottom() <= client.bottom(),
+                "{caption} button inside dialog client at {width}x{height}: {rect:?} in {client:?}"
+            );
+        }
         save_app_screenshot(&mut app.h, &format!("w2-maps-resize-{suffix}.png"));
         app.h.press_key(InputKey::Escape, Modifiers::NONE);
         let _ = app.h.render();
