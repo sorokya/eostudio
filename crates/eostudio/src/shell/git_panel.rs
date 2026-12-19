@@ -857,11 +857,12 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
             }
             // Give the Git panel room for the grouped list when the user has no
             // saved layout yet.
+            let git_height = crate::shell::dock::bottom_panel_height(ui, app.dock, 23, 150, 220);
             if layout.is_none()
                 && let Some(mut layout) = ui.dock_layout(app.dock)
-                && layout.sizes.bottom < 220
+                && layout.sizes.bottom < git_height
             {
-                layout.sizes.bottom = 220;
+                layout.sizes.bottom = git_height;
                 ui.apply_dock_layout(app.dock, &layout);
             }
             refresh_git_ui(app, ui);

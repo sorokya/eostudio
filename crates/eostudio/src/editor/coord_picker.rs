@@ -228,6 +228,41 @@ pub(crate) fn coord_axis_bounds(
     (low <= high).then_some((low, high))
 }
 
+/// Which axis role a scalar field plays for a coordinate triple, used by the
+/// flow layout so an X/Y pair stays together on one row and a map gets its own
+/// row with the picker beneath.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CoordAxis {
+    pub group: Option<String>,
+    pub kind: CoordAxisKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CoordAxisKind {
+    Map,
+    X,
+    Y,
+}
+
+/// Resolves the active coordinate role for `field` on `record`.
+pub(crate) fn axis_for_field(field: &Field, record: &Record) -> Option<CoordAxis> {
+    field.roles_for(record).iter().find_map(|role| match role {
+        Role::CoordMap(group) => Some(CoordAxis {
+            group: group.clone(),
+            kind: CoordAxisKind::Map,
+        }),
+        Role::CoordX(group) => Some(CoordAxis {
+            group: group.clone(),
+            kind: CoordAxisKind::X,
+        }),
+        Role::CoordY(group) => Some(CoordAxis {
+            group: group.clone(),
+            kind: CoordAxisKind::Y,
+        }),
+        _ => None,
+    })
+}
+
 /// Binding stored on a scalar cell whose field is the map of a potential
 /// coordinate triple.
 #[derive(Debug, Clone)]
@@ -709,17 +744,25 @@ fn open_purpose(
             .bounds(10, 10, 36, 14),
     );
     let _ = label;
+    form.add_to(
+        top,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .field(true)
+            .bounds(46, 6, 350, 21),
+    );
     let selector_link = form.add_to(
         top,
         LinkLabel::new(map_name)
             .image(table_icon("maps"))
             .hint("Choose a map")
-            .bounds(48, 8, 320, 18)
+            .bounds(51, 7, 320, 18)
             .on_click(Msg::CoordPicker(CoordPickerMsg::OpenMapList)),
     );
     let selector_drop = form.add_to(
         top,
         Button::new("")
+            .frameless(true)
             .image(crate::art::drop_arrow())
             .hint("Choose a map")
             .bounds(374, 6, 22, 21)

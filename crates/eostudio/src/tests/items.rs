@@ -558,3 +558,33 @@ fn item_equipment_preview_and_spell_preview_snapshots() {
         .save_png(&scratch.join("a9-spell.png"))
         .expect("save a9-spell.png");
 }
+
+#[test]
+fn w1_item_editor_layout_fits_and_fills_both_sizes_and_screenshots() {
+    for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("w1-item-{size}"), width, height)
+        else {
+            eprintln!("skipping w1_item_editor_layout: test data is missing");
+            return;
+        };
+        let item_key = m46_item_for_screenshot(&project);
+        let doc = m47_v1_open_record(&mut h, "items", &item_key);
+        w2_settle_thumbs(&mut h);
+        select_doc_tab(&mut h, &doc, "General");
+        w2_scroll_top(&mut h, &doc);
+        let _ = h.render();
+        assert_editor_layout_fits(&mut h, &doc, &format!("item {size}"));
+        let editor = w2_editor(&h, &doc);
+        let preview_rect = h
+            .widget_rect(editor.preview.as_ref().expect("item preview").group())
+            .expect("item preview group visible");
+        assert!(
+            preview_rect.height <= 122,
+            "item preview stays compact at {size}: {preview_rect:?}"
+        );
+        let class_ref = ref_field_binding(h.app(), &doc, &FieldPath::new("class_requirement"));
+        assert_ref_picker_framed(&h, &class_ref, &format!("item {size} class requirement"));
+        save_app_screenshot(&mut h, &format!("w1-layout-{size}-item.png"));
+    }
+}

@@ -1,12 +1,15 @@
 //! Reference fields and the reusable record picker (M3 A5).
 //!
-//! A `RefField` composes a `LinkLabel` with the target's 16×16 icon (no raw
-//! numeric id in the caption; the id lives in the link tooltip only) and a
-//! drop button. A transparent focusable `Canvas` behind the
-//! controls receives Tab focus and turns Alt+Down or a typed character into a
-//! picker request because `LinkLabel` has no key hook; the name remains a real
-//! `LinkLabel` for click and Enter. Broken references use a red `Label`
-//! (`ColorRole::ErrorText`) with "pick a record" and "clear" quick-fix links.
+//! A `RefField` is one framed, combo-box-like field: a bevel `Panel::field`
+//! draws the sunken border and window face, a `LinkLabel` carries the target's
+//! 16×16 icon and name (no raw numeric id in the caption; the id lives in the
+//! link tooltip only), and a frameless drop button sits at the field's right
+//! edge with the arrow attached to the value. A transparent focusable `Canvas`
+//! receives Tab focus and turns Alt+Down or a typed character into a picker
+//! request because `LinkLabel` has no key hook; the name remains a real
+//! `LinkLabel` for click and Enter. "(none)" is plain field text with no icon
+//! or link colour. Broken references use a red `Label` (`ColorRole::ErrorText`)
+//! with "pick a record" and "clear" quick-fix links inside the same frame.
 //!
 //! `RecordPicker` owns the form's single `PickList` and builds rows for any
 //! table from arbitrary form-client rectangles, so Grid ref cells can reuse it
@@ -17,8 +20,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bevel::{
-    Button, Canvas, ColorRole, Handle, Image, Key as BevelKey, Label, LinkLabel, PickList, PickRow,
-    Point, Rect, Ui,
+    Bevel, Button, Canvas, ColorRole, Handle, Image, Key as BevelKey, Label, LinkLabel, Panel,
+    PickList, PickRow, Point, Rect, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, ThumbSize, record_icon};
@@ -86,6 +89,8 @@ pub(crate) struct RefPresentation {
 /// The widgets bound to one generated form's reference field.
 #[derive(Debug, Clone)]
 pub struct RefField {
+    /// The sunken field frame shared by the value and the drop arrow.
+    pub frame: Handle<Panel>,
     /// The field's Tab stop: a transparent Canvas that receives Alt+Down and typing.
     pub focus: Handle<Canvas<Msg>>,
     /// The target's name as a clickable link carrying the target's icon (or a
@@ -166,8 +171,17 @@ impl RefField {
     /// Moves and resizes the composed field when its tab reflows.
     pub fn move_to(&mut self, ui: &mut Ui<Msg>, x: i32, y: i32, width: i32) {
         let width = width.max(60);
-        let input_right = x + (width - DROP_WIDTH - 4).max(1);
-        let input_width = (input_right - x).max(1);
+        // The sunken frame encloses both the value and the attached drop arrow,
+        // like a combo box: 2 px border, then the value area, then the arrow
+        // strip flush at the right edge.
+        let input_x = x + 2;
+        let input_right = (x + width - DROP_WIDTH).max(input_x + 1);
+        let input_width = (input_right - input_x).max(1);
+        let link_x = input_x + 2;
+        let none_x = input_x + 3;
+        ui[self.frame].set_bounds(x, y, width, ROW_HEIGHT);
+        ui[self.focus].set_bounds(input_x, y, input_width, ROW_HEIGHT);
+        ui[self.none].set_bounds(none_x, y + 3, (input_right - none_x - 2).max(1), 14);
         // Place the broken-reference quick fixes from the right edge of the
         // input area so a narrow field (encoding range labels take trailing
         // space) never puts "clear" under the drop button.
@@ -175,19 +189,22 @@ impl RefField {
         let clear_caption = ui[self.clear_fix].caption().to_owned();
         let pick_width = ui.text_size(&pick_caption, false).width + 2;
         let clear_width = ui.text_size(&clear_caption, false).width + 2;
-        let clear_x = (input_right - clear_width).max(x);
-        let pick_x = (clear_x - 4 - pick_width).max(x);
-        let broken_width = (pick_x - x - 4).clamp(20, BROKEN_TEXT_WIDTH);
-        ui[self.none].set_bounds(x, y + 2, input_width, 14);
-        ui[self.broken].set_bounds(x, y + 2, broken_width.min(input_width), 16);
-        ui[self.focus].set_bounds(x, y, input_width, ROW_HEIGHT);
-        // The link spans the whole input area; `LinkLabel` draws its 16x16
-        // icon then its caption after the widget's 4-px image gap, so the text
-        // never overlaps the icon. Height 18 keeps the 16-px icon plus its
-        // 1-px padding unclipped inside the 21-px row.
-        ui[self.link].set_bounds(x, y + 1, input_width, 18);
-        ui[self.pick_fix].set_bounds(pick_x, y + 2, 10, 15);
-        ui[self.clear_fix].set_bounds(clear_x, y + 2, 10, 15);
+        let clear_x = (input_right - clear_width - 2).max(link_x);
+        let pick_x = (clear_x - 4 - pick_width).max(link_x);
+        let broken_width = (pick_x - link_x - 4).clamp(20, BROKEN_TEXT_WIDTH);
+        ui[self.broken].set_bounds(
+            link_x,
+            y + 2,
+            broken_width.min((input_right - link_x).max(1)),
+            16,
+        );
+        // The link spans the input area inside the frame; `LinkLabel` draws
+        // its 16x16 icon then its caption after the widget's 4-px image gap,
+        // so the text never overlaps the icon. Height 18 keeps the icon plus
+        // its 1-px padding unclipped inside the 21-px row.
+        ui[self.link].set_bounds(link_x, y + 1, (input_right - link_x - 1).max(1), 18);
+        ui[self.pick_fix].set_bounds(pick_x, y + 3, 10, 15);
+        ui[self.clear_fix].set_bounds(clear_x, y + 3, 10, 15);
         ui[self.drop].set_bounds(x + width - DROP_WIDTH, y, DROP_WIDTH, ROW_HEIGHT);
     }
 }
@@ -228,6 +245,13 @@ pub(crate) fn build_ref_field_with_path(
     width: i32,
     help: String,
 ) -> RefField {
+    let frame = ui.add(
+        group,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .field(true)
+            .bounds(x, y, width, ROW_HEIGHT),
+    );
     let id = ui.add(
         group,
         Label::new("")
@@ -242,8 +266,8 @@ pub(crate) fn build_ref_field_with_path(
         Label::new("(none)")
             .auto_size(false)
             .show_accel_char(false)
-            .image(table_icon(""))
-            .bounds(x, y + 2, 10, 14)
+            .text_color(ColorRole::WindowText)
+            .bounds(x, y + 3, 10, 14)
             .hint(help.clone())
             .visible(false),
     );
@@ -254,14 +278,19 @@ pub(crate) fn build_ref_field_with_path(
             .show_accel_char(false)
             .text_color(ColorRole::ErrorText)
             .image(table_icon(""))
-            .bounds(x, y + 2, BROKEN_TEXT_WIDTH, 16)
+            .bounds(x + 4, y + 2, BROKEN_TEXT_WIDTH, 16)
             .visible(false),
     );
 
     let focus = ui.add(
         group,
         Canvas::new()
-            .bounds(x, y, (width - DROP_WIDTH - 4).max(1), ROW_HEIGHT)
+            .bounds(
+                x + 2,
+                y + 1,
+                (width - DROP_WIDTH - 2).max(1),
+                ROW_HEIGHT - 2,
+            )
             .focusable(true)
             .hint(help.clone())
             .on_key({
@@ -321,7 +350,7 @@ pub(crate) fn build_ref_field_with_path(
             .auto_size(false)
             .tab_stop(false)
             .image(table_icon(""))
-            .bounds(x, y + 1, 10, 15)
+            .bounds(x + 4, y + 1, 10, 18)
             .hint(help.clone())
             .on_click(Msg::Editor(EditorMsg::OpenRef {
                 doc: doc_key.clone(),
@@ -332,7 +361,7 @@ pub(crate) fn build_ref_field_with_path(
         group,
         LinkLabel::new("pick a record")
             .auto_size(false)
-            .bounds(x + PICK_FIX_X, y + 2, 10, 15)
+            .bounds(x + PICK_FIX_X, y + 3, 10, 15)
             .visible(false)
             .on_click(Msg::Ref(RefMsg::OpenPicker {
                 doc: doc_key.clone(),
@@ -344,7 +373,7 @@ pub(crate) fn build_ref_field_with_path(
         group,
         LinkLabel::new("clear")
             .auto_size(false)
-            .bounds(x + CLEAR_FIX_X, y + 2, 10, 15)
+            .bounds(x + CLEAR_FIX_X, y + 3, 10, 15)
             .visible(false)
             .on_click(Msg::Ref(RefMsg::Clear {
                 doc: doc_key.clone(),
@@ -354,6 +383,7 @@ pub(crate) fn build_ref_field_with_path(
     let drop = ui.add(
         group,
         Button::new("")
+            .frameless(true)
             .image(crate::art::drop_arrow())
             .bounds(x + width - DROP_WIDTH, y, DROP_WIDTH, ROW_HEIGHT)
             .hint("Choose a record (Alt+Down)")
@@ -365,6 +395,7 @@ pub(crate) fn build_ref_field_with_path(
     );
 
     RefField {
+        frame,
         focus,
         link,
         none,
@@ -418,6 +449,8 @@ pub fn refresh_ref_field(
     };
 
     ui[field.id].set_visible(false);
+    ui[field.frame].set_visible(true);
+    ui[field.frame].set_enabled(field.enabled.get());
     match display {
         Display::Normal {
             table,
@@ -443,6 +476,7 @@ pub fn refresh_ref_field(
         Display::None { table } => {
             update_icon(ui, field, table.as_deref(), None, service);
             let enabled = table.is_some() && field.enabled.get();
+            ui[field.frame].set_enabled(enabled);
             ui[field.focus].set_visible(true);
             ui[field.focus].set_enabled(enabled);
             ui[field.link].set_visible(false);
@@ -458,6 +492,7 @@ pub fn refresh_ref_field(
         }
         Display::Disabled { reason } => {
             update_icon(ui, field, None, None, service);
+            ui[field.frame].set_enabled(false);
             ui[field.focus].set_visible(false);
             ui[field.focus].set_enabled(false);
             ui[field.link].set_visible(false);
@@ -474,6 +509,7 @@ pub fn refresh_ref_field(
         Display::Broken { table, text } => {
             update_icon(ui, field, Some(&table), None, service);
             let enabled = field.enabled.get();
+            ui[field.frame].set_enabled(enabled);
             ui[field.focus].set_visible(true);
             ui[field.focus].set_enabled(enabled);
             ui[field.link].set_visible(false);
@@ -707,8 +743,9 @@ fn update_icon(
 }
 
 fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
+    // "(none)" stays plain field text: no icon and no link colour.
     ui[field.link].set_image(Some(image.clone()));
-    ui[field.none].set_image(Some(image.clone()));
+    ui[field.none].set_image(None);
     ui[field.broken].set_image(Some(image));
 }
 

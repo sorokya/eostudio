@@ -694,11 +694,12 @@ impl App {
         }
         ui.show_panel(self.find_panel);
         ui.activate_panel(self.find_panel);
+        let find_height = dock::bottom_panel_height(ui, self.dock, 25, 150, 230);
         if ui
             .dock_layout(self.dock)
-            .is_some_and(|layout| layout.sizes.bottom < 230)
+            .is_some_and(|layout| layout.sizes.bottom < find_height)
         {
-            dock::set_bottom_height(ui, self.dock, 230);
+            dock::set_bottom_height(ui, self.dock, find_height);
         }
         let query = self.find.widgets.query;
         if let Some(timer) = self.find.focus_timer.take() {

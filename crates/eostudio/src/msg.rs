@@ -1056,6 +1056,8 @@ pub enum ViewMsg {
         width: i32,
         height: i32,
     },
+    /// The main window resized; adjust the responsive default bottom-dock height.
+    AppResize,
 }
 
 /// Help menu message boxes.

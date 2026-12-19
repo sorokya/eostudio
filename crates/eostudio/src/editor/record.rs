@@ -43,7 +43,7 @@ use eostudio_render::{BitmapSource, effect_timing};
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
 use crate::editor::associations;
-use crate::editor::coord_picker::{self, CoordBinding};
+use crate::editor::coord_picker::{self, CoordAxis, CoordAxisKind, CoordBinding};
 use crate::editor::preview::{self, RecordPreview};
 use crate::editor::ref_field::{self, RefField, RefPath};
 use crate::editor::stat_curve::{self, StatCurve};
@@ -63,7 +63,7 @@ pub(crate) const TAB_BOTTOM: i32 = 4;
 pub(crate) const COLUMN_GAP: i32 = 12;
 const HEADER_COLUMN_GAP: i32 = 8;
 const FIELD_GAP: i32 = 6;
-const ROW_HEIGHT: i32 = 28;
+const ROW_HEIGHT: i32 = 26;
 const LABEL_WIDTH: i32 = 140;
 const INPUT_MAX_WIDTH: i32 = 300;
 /// Text fields keep growing with the available column width (M4.7 finding 9);
@@ -85,14 +85,14 @@ const SPIN_MAX_WIDTH: i32 = 110;
 const CHECKBOX_INPUT_WIDTH: i32 = 17;
 /// Floor for the compact preview header stack rule so it still stacks at a
 /// 900 px window width and sits beside the Record group at 1100 px (R1 rule).
-const PREVIEW_STACK_MIN_WIDTH: i32 = 800;
+const PREVIEW_STACK_MIN_WIDTH: i32 = 730;
 const GRAPHIC_BUTTON_MIN_WIDTH: i32 = 32;
 const GRAPHIC_BUTTON_MAX_WIDTH: i32 = 180;
 const GRAPHIC_BUTTON_PADDING: i32 = 12;
-const GRAPHIC_BUTTON_HEIGHT: i32 = 40;
+const GRAPHIC_BUTTON_HEIGHT: i32 = 34;
 const GRAPHIC_BROWSE_WIDTH: i32 = 22;
-const GRAPHIC_ROW_HEIGHT: i32 = 44;
-const GRAPHIC_THUMBNAIL_MAX_HEIGHT: u32 = 36;
+const GRAPHIC_ROW_HEIGHT: i32 = 38;
+const GRAPHIC_THUMBNAIL_MAX_HEIGHT: u32 = 30;
 const NESTED_GRID_HEIGHT: i32 = 140;
 const SECTION_TOP: i32 = 22;
 const SECTION_BOTTOM: i32 = 8;
@@ -109,13 +109,13 @@ const REFERENCES_MAX_LIST_HEIGHT: i32 = 104;
 const REFERENCES_MIN_HEIGHT: i32 = REFERENCES_LIST_TOP + REFERENCES_MIN_LIST_HEIGHT;
 const REFERENCES_MAX_HEIGHT: i32 = REFERENCES_LIST_TOP + REFERENCES_MAX_LIST_HEIGHT;
 const REFERENCES_GAP: i32 = 12;
-const REFERENCES_HEADER_Y: i32 = 19;
+const REFERENCES_HEADER_Y: i32 = 17;
 const REFERENCES_HEADER_PAD_BOTTOM: i32 = 8;
 const LINK_WIDTH: i32 = 86;
-const HEADER_FIELDS_Y: i32 = 22;
-const HEADER_FIELDS_Y_STACKED: i32 = 22;
-const HEADER_PAD_BOTTOM: i32 = 12;
-const HEADER_PAD_BOTTOM_STACKED: i32 = 8;
+const HEADER_FIELDS_Y: i32 = 18;
+const HEADER_FIELDS_Y_STACKED: i32 = 18;
+const HEADER_PAD_BOTTOM: i32 = 8;
+const HEADER_PAD_BOTTOM_STACKED: i32 = 6;
 const FIELD_X: i32 = 8;
 const FOCUS_MARGIN: i32 = 8;
 
@@ -346,6 +346,8 @@ pub(crate) struct ScalarCell {
     pub(crate) coord_pick: Option<Handle<Button<Msg>>>,
     /// Coordinate triple binding when this field can be a coordinate map.
     pub(crate) coord: Option<CoordBinding>,
+    /// Active coordinate role when this field is a map/X/Y of a triple.
+    pub(crate) coord_axis: Option<CoordAxis>,
     /// Every widget variant this field can present for its cases.
     pub(crate) variants: ScalarVariants,
 }
@@ -2184,6 +2186,7 @@ fn build_scalar_cell_with_path(
     compact_label: bool,
 ) -> ScalarCell {
     let path = path_source.current();
+    let coord_axis = coord_picker::axis_for_field(field, condition_record);
     let initial_presentation = field.presentation_for(condition_record);
     let full_label = presentation_label(field, &initial_presentation);
     let label_caption = if compact_label {
@@ -2619,6 +2622,7 @@ fn build_scalar_cell_with_path(
         action_link,
         coord_pick,
         coord: coord_binding,
+        coord_axis,
         variants,
     };
     if let Some(binding) = binding_for_presentation(
@@ -4214,35 +4218,6 @@ fn cell_row_height(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i3
     }
 }
 
-/// Row heights and the bottom offset of each row's tallest control.
-fn cell_row_metrics(
-    ui: &Ui<Msg>,
-    editor: &RecordEditor,
-    cells: &[ScalarCell],
-    cols: usize,
-) -> Vec<(i32, i32)> {
-    let cols = cols.max(1);
-    let rows = cells.len().div_ceil(cols);
-    let mut metrics: Vec<(i32, i32)> = (0..rows).map(|_| (ROW_HEIGHT, 21)).collect();
-    for (index, cell) in cells.iter().enumerate() {
-        let row = index / cols;
-        let height = cell_row_height(ui, editor, cell);
-        if editor
-            .gfx_fields
-            .get(&cell.path)
-            .is_some_and(|gfx| gfx.visible.get())
-        {
-            let bottom = GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
-            metrics[row] = (height.max(GRAPHIC_ROW_HEIGHT), bottom.max(metrics[row].1));
-        } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
-            metrics[row] = (height.max(metrics[row].0), height.max(metrics[row].1));
-        } else {
-            metrics[row].0 = metrics[row].0.max(height);
-        }
-    }
-    metrics
-}
-
 fn scalar_range_width(ui: &Ui<Msg>, cell: &ScalarCell) -> i32 {
     cell.range
         .map(|handle| ui.text_size(ui[handle].caption(), false).width + 2)
@@ -4631,32 +4606,18 @@ pub fn layout_editor_in(
         .filter(|rect| rect.height > 80)
         .map(|rect| rect.height)
         .unwrap_or(header_height + help_height + max_tab_height + tab_strip + 4);
-    let available_height = (root_height - header_height - help_height).max(60);
-    let active_content = editor
-        .tab_layouts
-        .get(editor.active_tab)
-        .map(|tab| tab.content_height.get())
-        .unwrap_or(0);
-    let (page_height, help_y) = if editor.pages.is_some() {
-        let needed = tab_strip + active_content + 4;
-        let page_height = needed.min(available_height).max(60);
-        let help_y = (header_height + page_height).min(root_height - help_height);
-        if let Some(pages) = editor.pages {
-            ui[pages].set_bounds(0, header_height, width, page_height);
-        }
-        (page_height, help_y)
+    let body_height = (root_height - header_height - help_height).max(60);
+    if let Some(pages) = editor.pages {
+        ui[pages].set_bounds(0, header_height, width, body_height);
     } else {
         let scroll = editor.scroll;
-        // A little room for the scroll box frame so short forms do not show a
-        // stray one-notch scroll range.
-        let needed = active_content + 12;
-        let scroll_height = needed.min(available_height).max(60);
-        let help_y = (header_height + scroll_height).min(root_height - help_height);
-        ui[scroll].set_bounds(0, header_height, width, scroll_height);
-        (scroll_height, help_y)
-    };
-    let _ = page_height;
-    ui[editor.help_pane].set_bounds(0, help_y.max(header_height), width, help_height);
+        ui[scroll].set_bounds(0, header_height, width, body_height);
+    }
+    // The field-help strip is a docked property-page description pane: it
+    // stays anchored to the bottom edge of the editor while the tab body
+    // (grids stretching, forms top-aligned) fills everything above it.
+    let help_y = (root_height - help_height).max(header_height);
+    ui[editor.help_pane].set_bounds(0, help_y, width, help_height);
     update_help(ui, editor);
 }
 
@@ -5003,8 +4964,9 @@ fn layout_list_sections_page(
     let share = ((visible_height - gap * (count - 1) - TAB_BOTTOM) / count).max(120);
     let mut heights = Vec::with_capacity(tab.sections.len());
     if tab.sections.len() == 2 {
-        // Measure the second section first, then give the first the remaining
-        // visible height so two stacked lists fit without a page scrollbar.
+        // Give both stacked lists an equal share (the second keeps a little
+        // extra for its nested ingredients), so neither collapses to a single
+        // row just because the other measured taller.
         let second = layout_section_with(
             ui,
             editor,
@@ -5017,7 +4979,9 @@ fn layout_list_sections_page(
         );
         heights.push(0);
         heights.push(second);
-        let remaining = (visible_height - gap - TAB_BOTTOM - second).max(120);
+        let remaining = (visible_height - gap - TAB_BOTTOM - second)
+            .max(120)
+            .max(share);
         heights[0] = layout_section_with(
             ui,
             editor,
@@ -5134,9 +5098,14 @@ fn layout_tab(
         return;
     }
 
+    let section_min = tab
+        .sections
+        .iter()
+        .map(|section| section_min_width(ui, editor, section))
+        .fold(SECTION_COLUMN_MIN_WIDTH / 2, i32::max);
     let page_cols: usize = if tab.sections.len() <= 1 {
         1
-    } else if available >= SECTION_COLUMN_MIN_WIDTH {
+    } else if available >= 2 * section_min + COLUMN_GAP {
         2
     } else {
         1
@@ -5243,6 +5212,86 @@ pub(crate) fn layout_section(
     )
 }
 
+/// Minimum section width for the page-column decision. Sections containing a
+/// coordinate pair need both axis fields side by side on one row (with the
+/// shared label column), so narrow windows keep them in one full-width column.
+fn section_min_width(ui: &Ui<Msg>, editor: &RecordEditor, section: &SectionLayout) -> i32 {
+    let scalars: Vec<ScalarCell> = section
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            TabItem::Scalar(cell) => Some(cell.clone()),
+            TabItem::List(_) => None,
+        })
+        .collect();
+    let has_pair = scalars.iter().any(|cell| {
+        matches!(
+            cell.coord_axis.as_ref().map(|axis| axis.kind),
+            Some(CoordAxisKind::X | CoordAxisKind::Y)
+        )
+    });
+    if !has_pair {
+        return SECTION_COLUMN_MIN_WIDTH / 2;
+    }
+    let label_width = scalar_label_width(ui, &scalars, 0);
+    let input_width = scalars
+        .iter()
+        .filter(|cell| cell.coord_axis.is_some())
+        .map(|cell| cell_natural_input_width(editor, cell))
+        .max()
+        .unwrap_or(SPIN_MIN_WIDTH)
+        .max(SPIN_MIN_WIDTH);
+    let pair_width = 2 * (label_width + FIELD_GAP + input_width) + COLUMN_GAP + 2 * FIELD_X;
+    pair_width.max(SECTION_COLUMN_MIN_WIDTH / 2)
+}
+
+fn is_coord_map_row(ui: &Ui<Msg>, cell: &ScalarCell) -> bool {
+    cell.coord_axis
+        .as_ref()
+        .is_some_and(|axis| axis.kind == CoordAxisKind::Map)
+        && cell.coord_pick.is_some_and(|pick| ui[pick].is_visible())
+}
+
+fn coord_pair_matches(left: &ScalarCell, right: &ScalarCell) -> bool {
+    match (&left.coord_axis, &right.coord_axis) {
+        (Some(x), Some(y)) => {
+            x.kind == CoordAxisKind::X && y.kind == CoordAxisKind::Y && x.group == y.group
+        }
+        _ => false,
+    }
+}
+
+fn scalar_row_metrics(ui: &Ui<Msg>, editor: &RecordEditor, cells: &[ScalarCell]) -> (i32, i32) {
+    let mut height = ROW_HEIGHT;
+    let mut bottom = 21;
+    for cell in cells {
+        let cell_height = cell_row_height(ui, editor, cell);
+        if editor
+            .gfx_fields
+            .get(&cell.path)
+            .is_some_and(|gfx| gfx.visible.get())
+        {
+            let gfx_bottom =
+                GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
+            height = height.max(cell_height.max(GRAPHIC_ROW_HEIGHT));
+            bottom = bottom.max(gfx_bottom);
+        } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
+            height = height.max(cell_height);
+            bottom = bottom.max(cell_height);
+        } else {
+            height = height.max(cell_height);
+        }
+    }
+    (height, bottom)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScalarRowKind {
+    Grid,
+    Pair,
+    Map,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn layout_section_with(
     ui: &mut Ui<Msg>,
@@ -5310,27 +5359,74 @@ fn layout_section_with(
             }
             cols -= 1;
         }
-        let cell_w = ((inner_width - COLUMN_GAP * (cols - 1)) / cols).max(1);
-        let metrics = cell_row_metrics(ui, editor, &scalars, cols as usize);
+        // Pack rows by hand instead of a blind uniform grid: a coordinate map
+        // gets its own full-width row (the picker and map link need room), and
+        // an X/Y pair always shares one row even when the section is narrow.
+        let grid_cell_w = ((inner_width - COLUMN_GAP * (cols - 1)) / cols).max(1);
+        let pair_cell_w = ((inner_width - COLUMN_GAP) / 2).max(1);
+        let mut plans: Vec<(ScalarRowKind, Vec<ScalarCell>)> = Vec::new();
+        let mut pending: Vec<ScalarCell> = Vec::new();
+        let mut index = 0;
+        while index < scalars.len() {
+            let cell = &scalars[index];
+            if is_coord_map_row(ui, cell) {
+                if !pending.is_empty() {
+                    plans.push((ScalarRowKind::Grid, std::mem::take(&mut pending)));
+                }
+                plans.push((ScalarRowKind::Map, vec![cell.clone()]));
+                index += 1;
+            } else if index + 1 < scalars.len() && coord_pair_matches(cell, &scalars[index + 1]) {
+                if !pending.is_empty() {
+                    plans.push((ScalarRowKind::Grid, std::mem::take(&mut pending)));
+                }
+                plans.push((
+                    ScalarRowKind::Pair,
+                    vec![cell.clone(), scalars[index + 1].clone()],
+                ));
+                index += 2;
+            } else {
+                pending.push(cell.clone());
+                index += 1;
+                if pending.len() as i32 >= cols {
+                    plans.push((ScalarRowKind::Grid, std::mem::take(&mut pending)));
+                }
+            }
+        }
+        if !pending.is_empty() {
+            plans.push((ScalarRowKind::Grid, pending));
+        }
+        let metrics: Vec<(ScalarRowKind, Vec<ScalarCell>, i32, i32)> = plans
+            .into_iter()
+            .map(|(kind, cells)| {
+                let (height, bottom) = scalar_row_metrics(ui, editor, &cells);
+                (kind, cells, height, bottom)
+            })
+            .collect();
         let mut row_tops = Vec::with_capacity(metrics.len());
         let mut row_cursor = y;
-        for &(height, _) in &metrics {
+        for (_, _, height, _) in &metrics {
             row_tops.push(row_cursor);
             row_cursor += height;
         }
-        for (index, cell) in scalars.iter().enumerate() {
-            let col = (index as i32) % cols;
-            let row = (index as i32 / cols) as usize;
-            let x = FIELD_X + col * (cell_w + COLUMN_GAP);
+        for (row, (kind, cells, height, _)) in metrics.iter().enumerate() {
             let cell_y = row_tops.get(row).copied().unwrap_or(y);
-            let row_height = metrics
-                .get(row)
-                .map(|(height, _)| *height)
-                .unwrap_or(ROW_HEIGHT);
-            layout_scalar_at(ui, editor, cell, x, cell_y, cell_w, label_width, row_height);
+            for (col, cell) in cells.iter().enumerate() {
+                let (x, cell_w) = match kind {
+                    ScalarRowKind::Map => (FIELD_X, inner_width),
+                    ScalarRowKind::Pair => (
+                        FIELD_X + col as i32 * (pair_cell_w + COLUMN_GAP),
+                        pair_cell_w,
+                    ),
+                    ScalarRowKind::Grid => (
+                        FIELD_X + col as i32 * (grid_cell_w + COLUMN_GAP),
+                        grid_cell_w,
+                    ),
+                };
+                layout_scalar_at(ui, editor, cell, x, cell_y, cell_w, label_width, *height);
+            }
         }
         y = match (row_tops.last(), metrics.last()) {
-            (Some(top), Some((_, bottom))) => top + bottom,
+            (Some(top), Some((_, _, _, bottom))) => top + bottom,
             _ => y + 21,
         };
         if !lists.is_empty() {
@@ -5385,7 +5481,7 @@ fn layout_scalar_at(
         cell_width,
         label_width,
         row_height,
-        false,
+        true,
         true,
     );
 }
@@ -5627,20 +5723,29 @@ fn layout_list_cell_filtered(
     let side_by_side = !cell.nested.is_empty() && max_height.is_some() && width >= 620;
     let summary_height = if cell.summary.is_some() { 15 } else { 0 };
     let simulate_height = if cell.simulate.is_some() { 23 } else { 0 };
+    // Simulate drops sits with Add/Remove/Up/Down in the right-hand button
+    // column, so the summary and the whole grid stay visible at 1024x768.
+    let right_button_width = if cell.simulate.is_some() {
+        BUTTON_WIDTH.max(SIMULATE_BUTTON_WIDTH)
+    } else {
+        BUTTON_WIDTH
+    };
+    let right_column_width = right_button_width + BUTTON_GAP;
     let horizontal_buttons = has_buttons
         && !side_by_side
         && max_height.is_some_and(|height| {
-            cursor + buttons_height(cell.buttons.len()) + summary_height + 8 > height
+            cursor + buttons_height(cell.buttons.len()) + summary_height + simulate_height + 8
+                > height
         });
     let left_total = ((width - COLUMN_GAP) * 55 / 100).max(300);
     let grid_width = if side_by_side {
         if has_buttons {
-            (left_total - BUTTON_COLUMN).max(1)
+            (left_total - right_column_width).max(1)
         } else {
             left_total
         }
     } else if has_buttons && !horizontal_buttons {
-        (width - BUTTON_COLUMN).max(1)
+        (width - right_column_width).max(1)
     } else {
         width
     };
@@ -5665,12 +5770,15 @@ fn layout_list_cell_filtered(
             (max_height - cursor - TAB_BOTTOM - 2).max(80)
         } else {
             let reserve = summary_height
-                + simulate_height
                 + nested_total
                 + 1
                 + 4
                 + TAB_BOTTOM
-                + if horizontal_buttons { 21 + 2 } else { 0 };
+                + if horizontal_buttons {
+                    21 + 2 + simulate_height
+                } else {
+                    0
+                };
             // A filled single-list tab keeps room for its rows instead of
             // collapsing to the grid header when the tab is short.
             let natural_floor = grid_height_for_rows(rows);
@@ -5683,27 +5791,44 @@ fn layout_list_cell_filtered(
     let grid_y = cursor;
     ui[cell.grid].set_bounds(x, grid_y, grid_width, grid_height);
     fit_record_grid_columns(ui, cell.grid, grid_width, grid_height, &cell.columns);
+    let right_x = x + grid_width + BUTTON_GAP;
     if has_buttons && !horizontal_buttons {
-        layout_buttons(ui, &cell.buttons, x + grid_width + BUTTON_GAP, grid_y);
+        layout_buttons(ui, &cell.buttons, right_x, grid_y);
     }
     let mut left_cursor = grid_y + grid_height + 1;
     if let Some(summary) = cell.summary {
         ui[summary].set_bounds(x, left_cursor, grid_width, 14);
         left_cursor += 15;
     }
-    if let Some(simulate) = cell.simulate {
-        ui[simulate].set_bounds(x, left_cursor, SIMULATE_BUTTON_WIDTH, 21);
-        left_cursor += 23;
-    }
-    let right_bottom = if has_buttons && !horizontal_buttons {
+    let mut right_bottom = if has_buttons && !horizontal_buttons {
         grid_y + buttons_height(cell.buttons.len())
     } else {
         grid_y
     };
+    if let Some(simulate) = cell.simulate {
+        if has_buttons && !horizontal_buttons {
+            let simulate_y = grid_y + cell.buttons.len() as i32 * 24;
+            ui[simulate].set_bounds(
+                right_x,
+                simulate_y,
+                right_button_width.max(SIMULATE_BUTTON_WIDTH),
+                21,
+            );
+            right_bottom = right_bottom.max(simulate_y + 21);
+        } else if !has_buttons {
+            ui[simulate].set_bounds(x, left_cursor, SIMULATE_BUTTON_WIDTH, 21);
+            left_cursor += 23;
+        }
+    }
     cursor = left_cursor.max(right_bottom);
     if horizontal_buttons {
         cursor += 2;
+        let buttons_y = cursor;
         layout_buttons_horizontal(ui, &cell.buttons, x, cursor);
+        if let Some(simulate) = cell.simulate {
+            let simulate_x = x + cell.buttons.len() as i32 * (BUTTON_WIDTH + BUTTON_GAP);
+            ui[simulate].set_bounds(simulate_x, buttons_y, SIMULATE_BUTTON_WIDTH, 21);
+        }
         cursor += 21;
     }
     if side_by_side {
@@ -6564,6 +6689,7 @@ fn tokenize_path(path: &str) -> Vec<PathToken> {
 }
 
 fn set_ref_field_hidden(ui: &mut Ui<Msg>, field: &RefField) {
+    ui[field.frame].set_visible(false);
     ui[field.focus].set_visible(false);
     ui[field.link].set_visible(false);
     ui[field.none].set_visible(false);
@@ -6718,6 +6844,21 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         .and_then(|records| records.get(&editor.target.key))
         .cloned()
         .unwrap_or_default();
+    // Case switches can add or remove coordinate roles (for example an item
+    // changing between Teleport and Armor), so keep the flow-layout pair hint
+    // in step with the active roles.
+    for cell in &mut editor.header_layout.cells {
+        cell.coord_axis = coord_picker::axis_for_field(&cell.field, &record);
+    }
+    for tab in &mut editor.tab_layouts {
+        for section in &mut tab.sections {
+            for item in &mut section.items {
+                if let TabItem::Scalar(cell) = item {
+                    cell.coord_axis = coord_picker::axis_for_field(&cell.field, &record);
+                }
+            }
+        }
+    }
 
     let schema_fields = project
         .schema(&editor.target.table)
@@ -7290,6 +7431,17 @@ pub fn refresh_grid_field(
         }
     }
     refresh_master_detail_ui(ui, editor);
+    // Fitting the grid columns to the new cell text (for example the Simulated
+    // column after Simulate drops) must also re-run the stretch-name-column
+    // layout so no empty filler column is left beside the last column.
+    for grid in editor.grids.values() {
+        if let Some(rect) = ui.widget_rect(grid.grid)
+            && rect.width > 0
+            && rect.height > 0
+        {
+            fit_record_grid_columns(ui, grid.grid, rect.width, rect.height, &grid.columns);
+        }
+    }
     refresh_help(ui, editor, project);
 }
 

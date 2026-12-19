@@ -154,6 +154,30 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
     }
 }
 
+/// Responsive default height for the bottom dock at the current host height:
+/// about 23% of the available dock height, clamped so a short 1024x768 window
+/// keeps roughly 160 px and a 1920x1080 window gets room for several rows.
+pub(crate) fn default_bottom_height(ui: &Ui<Msg>, host: Handle<DockHost<Msg>>) -> i32 {
+    bottom_panel_height(ui, host, 23, 130, 220)
+}
+
+/// Height for a bottom panel that wants a share of the dock host, clamped to a
+/// panel-specific minimum and maximum (for example Find results or Git).
+pub(crate) fn bottom_panel_height(
+    ui: &Ui<Msg>,
+    host: Handle<DockHost<Msg>>,
+    percent: i32,
+    minimum: i32,
+    maximum: i32,
+) -> i32 {
+    let height = ui
+        .widget_rect(host)
+        .map(|rect| rect.height)
+        .filter(|height| *height > 160)
+        .unwrap_or(768);
+    ((height * percent) / 100).clamp(minimum.min(maximum), maximum.max(minimum))
+}
+
 /// Shows `lines` in the read-only Output pane.
 pub fn set_output_lines(ui: &mut Ui<Msg>, output: Handle<Memo<Msg>>, lines: &[String]) {
     let text = lines.join("\n");

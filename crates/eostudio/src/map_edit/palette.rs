@@ -28,7 +28,7 @@ use eostudio_render::{BitmapRef, BitmapSource};
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
-use crate::editor::coord_picker;
+use crate::editor::coord_picker::{self, CoordAxisKind};
 use crate::editor::ref_field::PickerValueKind;
 use crate::map_edit::layers::LayerId;
 use crate::map_edit::properties::{
@@ -1292,11 +1292,23 @@ fn add_lookup_control(
             edit: pick_msg.clone(),
         }),
     };
+    ui.add(
+        parent,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .field(true)
+            .bounds(x, y, width, 21),
+    );
+    let plain = caption == "(none)";
     let mut link = LinkLabel::new(caption)
-        .image(image)
         .hint(help.to_owned())
-        .bounds(x, y + 1, (width - 24).max(40), 18)
+        .bounds(x + 5, y + 1, (width - 28).max(40), 18)
         .on_click(click_msg);
+    if plain {
+        link = link.text_color(ColorRole::WindowText);
+    } else {
+        link = link.image(image);
+    }
     if broken {
         link = link.text_color(ColorRole::ErrorText);
     }
@@ -1304,6 +1316,7 @@ fn add_lookup_control(
     let drop = ui.add(
         parent,
         Button::new("")
+            .frameless(true)
             .image(crate::art::drop_arrow())
             .hint("Choose a key item")
             .bounds(x + width - 22, y, 22, 21)
@@ -1421,9 +1434,73 @@ fn build_entity_palette(
             .bevel_outer(Bevel::None)
             .bounds(0, 0, FORM_WIDTH, 48),
     );
+    let coord_axis = |field: &StampField| -> Option<(CoordAxisKind, Option<String>)> {
+        field
+            .field
+            .presentation_for(record)
+            .roles
+            .iter()
+            .find_map(|role| match role {
+                Role::CoordX(group) => Some((CoordAxisKind::X, group.clone())),
+                Role::CoordY(group) => Some((CoordAxisKind::Y, group.clone())),
+                _ => None,
+            })
+    };
     let mut y = 4;
-    for stamp_field in fields {
+    let mut index = 0;
+    while index < fields.len() {
+        let stamp_field = &fields[index];
         let presentation = stamp_field.field.presentation_for(record);
+        let pair_next = index + 1 < fields.len()
+            && match (coord_axis(stamp_field), coord_axis(&fields[index + 1])) {
+                (Some((CoordAxisKind::X, x_group)), Some((CoordAxisKind::Y, y_group))) => {
+                    x_group == y_group
+                }
+                _ => false,
+            };
+        if pair_next {
+            // Coordinate X/Y pairs stay side by side even in the narrow palette:
+            // full labels share the top line and both spin boxes sit on the
+            // next line in equal halves.
+            let gap = 6;
+            let usable = FORM_WIDTH - 2 * FORM_LABEL_X;
+            let cell_w = ((usable - gap) / 2).max(1);
+            for offset in 0..2 {
+                let field = &fields[index + offset];
+                let presentation = field.field.presentation_for(record);
+                let cell_x = FORM_LABEL_X + offset as i32 * (cell_w + gap);
+                let help = presentation_help(&presentation);
+                let label = ui.add(
+                    form,
+                    Label::new(format!("{}:", field.label))
+                        .show_accel_char(false)
+                        .hint(help.clone())
+                        .bounds(cell_x, y + 2, cell_w, 14),
+                );
+                let value = record_value_path(record, &field.path).cloned();
+                build_stamp_field(
+                    ui,
+                    palette,
+                    form,
+                    doc_key,
+                    def,
+                    field,
+                    &presentation,
+                    value.as_ref(),
+                    y + 17,
+                    schema,
+                    project,
+                    thumbs,
+                    label,
+                    &help,
+                    cell_x,
+                    cell_w,
+                );
+            }
+            y += 42;
+            index += 2;
+            continue;
+        }
         let label_text = format!("{}:", stamp_field.label);
         let help = presentation_help(&presentation);
         let label = ui.add(
@@ -1440,7 +1517,7 @@ fn build_entity_palette(
             form,
             doc_key,
             def,
-            &stamp_field,
+            stamp_field,
             &presentation,
             value.as_ref(),
             y,
@@ -1449,8 +1526,11 @@ fn build_entity_palette(
             thumbs,
             label,
             &help,
+            FORM_CONTROL_X,
+            FORM_CONTROL_WIDTH,
         );
         y += 24 * (1 + extra);
+        index += 1;
     }
     ui[form].set_bounds(0, 0, FORM_WIDTH, (y + 4).max(48));
 }
@@ -1767,14 +1847,29 @@ fn build_chest_form(
             let link_x = card_x + item_label_width + 2;
             let remove_x = card_x + card_w - 18;
             let drop_width = 22;
-            let gap = 3;
-            let link_width = (remove_x - gap - drop_width - gap - link_x).max(40);
-            let drop_x = link_x + link_width + gap;
+            let frame_x = (link_x - 4).max(card_x);
+            let frame_right = (remove_x - 3).max(link_x + 40);
+            let drop_x = (frame_right - 2 - drop_width).max(link_x + 20);
+            let link_width = (drop_x - 2 - link_x).max(20);
+            ui.add(
+                form,
+                Panel::new().bevel_outer(Bevel::None).field(true).bounds(
+                    frame_x,
+                    y,
+                    frame_right - frame_x,
+                    21,
+                ),
+            );
+            let plain = caption == "(none)";
             let mut link = LinkLabel::new(caption)
-                .image(image)
                 .hint(item_help.clone())
-                .bounds(link_x, y + 2, link_width, 16)
+                .bounds(link_x, y + 1, link_width, 18)
                 .on_click(click_msg);
+            if plain {
+                link = link.text_color(ColorRole::WindowText);
+            } else {
+                link = link.image(image);
+            }
             if broken {
                 link = link.text_color(ColorRole::ErrorText);
             }
@@ -1782,6 +1877,7 @@ fn build_chest_form(
             let drop = ui.add(
                 form,
                 Button::new("")
+                    .frameless(true)
                     .image(crate::art::drop_arrow())
                     .accessible_name(format!("Choose {}", item_title))
                     .hint("Choose an item")
@@ -2283,9 +2379,9 @@ fn build_stamp_field(
     thumbs: Option<&ThumbService>,
     label: Handle<Label>,
     help: &str,
+    x: i32,
+    width: i32,
 ) -> i32 {
-    let x = FORM_CONTROL_X;
-    let width = FORM_CONTROL_WIDTH;
     let path = stamp_field.path.clone();
     let field = &stamp_field.field;
     let title = stamp_field.label.clone();
@@ -2315,11 +2411,23 @@ fn build_stamp_field(
                 edit: pick_msg.clone(),
             }),
         };
+        ui.add(
+            form,
+            Panel::new()
+                .bevel_outer(Bevel::None)
+                .field(true)
+                .bounds(x, y, width, 21),
+        );
+        let plain = caption == "(none)";
         let mut link = LinkLabel::new(caption)
-            .image(image)
             .hint(help.to_owned())
-            .bounds(x, y + 2, width - 24, 16)
+            .bounds(x + 5, y + 1, (width - 28).max(40), 18)
             .on_click(click_msg);
+        if plain {
+            link = link.text_color(ColorRole::WindowText);
+        } else {
+            link = link.image(image);
+        }
         if broken {
             link = link.text_color(ColorRole::ErrorText);
         }
@@ -2327,6 +2435,7 @@ fn build_stamp_field(
         let drop = ui.add(
             form,
             Button::new("")
+                .frameless(true)
                 .image(crate::art::drop_arrow())
                 .hint("Choose a record")
                 .bounds(x + width - 22, y, 22, 21)
