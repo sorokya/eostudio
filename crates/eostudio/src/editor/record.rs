@@ -18,14 +18,14 @@
 //! reference cell is "Go to definition": it opens the referenced record.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use bevel::{
-    Align, Alignment, Anchors, Bevel, BorderStyle, Button, Canvas, CheckBox, ColorRole, ComboBox,
-    ComboStyle, Edit, FormId, Grid, GridColumn, GridEdit, GroupBox, Handle, Image, Label,
-    LinkLabel, ModalResult, PageControl, Panel, Parent, PickList, PickRow, Point, Rect, ScrollBox,
-    SpinEdit, TabSheet, TextColor, Ui, Widget, WidgetId,
+    Align, Alignment, Anchors, Bevel, BorderStyle, Button, Canvas, CheckBox, ColorRole, Column,
+    ComboBox, ComboStyle, Edit, FormId, Grid, GridColumn, GridEdit, GroupBox, Handle, Image,
+    ImageList, Label, LinkLabel, ListItem, ListView, ListViewStyle, ModalResult, PageControl,
+    Panel, Parent, Point, Rect, ScrollBox, SpinEdit, TabSheet, TextColor, Ui, Widget, WidgetId,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, fit_image_height, record_icon};
@@ -392,24 +392,35 @@ pub(crate) struct RefListFieldUi {
 #[derive(Debug, Clone)]
 pub(crate) struct RefListOption {
     pub(crate) id: i64,
+    #[allow(dead_code)]
     pub(crate) key: Option<Key>,
     pub(crate) name: String,
     pub(crate) icon_key: Option<ThumbKey>,
 }
 
-/// State of the generic fixed-reference-list modal (required spells etc.).
+/// State of the generic fixed-reference-list modal (required spells etc.):
+/// a searchable checklist of the target table's records, capped at the
+/// field's fixed slot count.
 #[derive(Clone)]
 pub(crate) struct RefListModal {
     pub(crate) form: FormId,
-    pub(crate) pick_list: Handle<PickList<Msg>>,
-    pub(crate) slot_buttons: Vec<Handle<Button<Msg>>>,
+    #[allow(dead_code)]
+    pub(crate) filter: Handle<Edit<Msg>>,
+    pub(crate) list: Handle<ListView<Msg>>,
+    pub(crate) chosen_label: Handle<Label>,
+    pub(crate) clear_button: Handle<Button<Msg>>,
     pub(crate) draft: Vec<i64>,
-    pub(crate) active_slot: usize,
     pub(crate) entries: Vec<RefListOption>,
-    pub(crate) slot_icon_keys: Vec<Option<ThumbKey>>,
+    pub(crate) list_images: ImageList,
+    pub(crate) image_indices: HashMap<ThumbKey, usize>,
+    /// Entries shown in the list after filtering, in display order.
+    pub(crate) rows: Vec<usize>,
+    pub(crate) filter_text: String,
+    pub(crate) slots: usize,
     pub(crate) list_path: FieldPath,
     pub(crate) field_name: String,
     pub(crate) row: usize,
+    #[allow(dead_code)]
     pub(crate) table: String,
 }
 
@@ -418,7 +429,7 @@ impl std::fmt::Debug for RefListModal {
         f.debug_struct("RefListModal")
             .field("form", &self.form)
             .field("draft", &self.draft)
-            .field("active_slot", &self.active_slot)
+            .field("slots", &self.slots)
             .finish()
     }
 }
@@ -8735,9 +8746,26 @@ pub(crate) fn open_ref_list_modal(
     }
     let entries = ref_list_options(project, &table);
     let fallback = table_icon(&table);
+    let mut list_images = ImageList::new(16, 16);
+    let _ = list_images.add(&fallback);
+    let mut image_indices: HashMap<ThumbKey, usize> = HashMap::new();
+    for option in &entries {
+        if let Some(key) = &option.icon_key
+            && !image_indices.contains_key(key)
+        {
+            let image = ref_list_image(Some(key), thumbs, &fallback);
+            let index = list_images.add(&image);
+            image_indices.insert(key.clone(), index);
+        }
+    }
+
     let (chrome_w, chrome_h) = dialog_chrome(ui);
     let dialog_width = 560;
-    let dialog_height = (42 + slots as i32 * 34 + 100).max(336);
+    let record_count = entries.iter().filter(|entry| entry.id != 0).count();
+    let visible_rows = record_count.clamp(4, 12) as i32;
+    let list_height = 24 + visible_rows * 18;
+    let fixed_height = 14 + 16 + 8 + 21 + 6 + list_height + 6 + 34 + 6 + 23 + 12;
+    let dialog_height = fixed_height + chrome_h;
     let client_width = dialog_width - chrome_w;
     let client_height = dialog_height - chrome_h;
     let mut form = ui
@@ -8757,60 +8785,72 @@ pub(crate) fn open_ref_list_modal(
             }
         });
     let form_id = form.id();
+    let slot_word = if slots == 4 {
+        "four".to_owned()
+    } else {
+        slots.to_string()
+    };
     form.add(
         Label::new(format!(
-            "Choose up to {slots} entries; each empty slot is ignored."
+            "Pick up to {slot_word} spells a character must already know."
         ))
         .show_accel_char(false)
-        .bounds(16, 14, client_width - 32, 14),
+        .bounds(16, 14, client_width - 32, 16),
     );
-    let pick_list = form.add(
-        PickList::new()
-            .placeholder("Filter\u{2026}")
-            .visible_rows(10)
-            .width(380)
-            .on_pick({
+    form.add(
+        Label::new("Find:")
+            .show_accel_char(false)
+            .bounds(16, 40, 36, 14),
+    );
+    let filter = form.add(
+        Edit::new("")
+            .accessible_name("Filter spells")
+            .placeholder("Filter spells\u{2026}")
+            .bounds(54, 36, client_width - 70, 21)
+            .on_change({
                 let doc = doc.clone();
-                move |index| {
-                    Msg::Editor(EditorMsg::RefListSlotPicked {
+                move |text| {
+                    Msg::Editor(EditorMsg::RefListFilter {
                         doc: doc.clone(),
-                        index,
+                        text,
                     })
                 }
-            })
-            .on_cancel({
-                let doc = doc.clone();
-                Msg::Editor(EditorMsg::RefListSlotPickCancelled { doc })
             }),
     );
-    let mut slot_buttons = Vec::with_capacity(slots);
-    let mut slot_icon_keys = vec![None; slots];
-    for slot in 0..slots {
-        let y = 42 + slot as i32 * 34;
-        form.add(
-            Label::new(format!("Slot {}:", slot + 1))
-                .show_accel_char(false)
-                .bounds(16, y + 6, 52, 14),
-        );
-        let option = entries.iter().find(|option| option.id == draft[slot]);
-        let icon_key = option.and_then(|option| option.icon_key.clone());
-        slot_icon_keys[slot] = icon_key.clone();
-        let image = ref_list_image(icon_key.as_ref(), thumbs, &fallback);
-        let caption = option
-            .map(|option| option.name.clone())
-            .unwrap_or_else(|| "Missing entry".to_owned());
-        let button = form.add(
-            Button::new(caption)
-                .image(image)
-                .bounds(72, y, client_width - 88, 25)
-                .on_click(Msg::Editor(EditorMsg::RefListSlotPick {
-                    doc: doc.clone(),
-                    slot,
-                })),
-        );
-        slot_buttons.push(button);
-    }
+    let list_width = client_width - 32;
+    let list = form.add(
+        ListView::new()
+            .accessible_name("Spells")
+            .style(ListViewStyle::Report)
+            .row_select(true)
+            .show_header(true)
+            .images(list_images.clone())
+            .column(Column::new("Spell").width(list_width - 24))
+            .bounds(16, 64, list_width, list_height)
+            .on_toggle({
+                let doc = doc.clone();
+                move |row, checked| {
+                    Msg::Editor(EditorMsg::RefListToggle {
+                        doc: doc.clone(),
+                        row,
+                        checked,
+                    })
+                }
+            }),
+    );
+    let chosen_label = form.add(
+        Label::new("Chosen (0 of 4): none")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(16, 70 + list_height, client_width - 32, 34),
+    );
     let buttons_y = client_height - 12 - 23;
+    let clear_button = form.add(
+        Button::new("Clear Chosen")
+            .enabled(false)
+            .bounds(16, buttons_y, 100, 23)
+            .on_click(Msg::Editor(EditorMsg::RefListClear { doc: doc.clone() })),
+    );
     let cancel_x = client_width - 16 - 80;
     let ok_x = cancel_x - 8 - 80;
     form.add(
@@ -8825,20 +8865,82 @@ pub(crate) fn open_ref_list_modal(
             .modal_result(ModalResult::Cancel)
             .bounds(cancel_x, buttons_y, 80, 23),
     );
-    editor.ref_list_modal = Some(RefListModal {
+    let mut modal = RefListModal {
         form: form_id,
-        pick_list,
-        slot_buttons,
+        filter,
+        list,
+        chosen_label,
+        clear_button,
         draft,
-        active_slot: 0,
         entries,
-        slot_icon_keys,
+        list_images,
+        image_indices,
+        rows: Vec::new(),
+        filter_text: String::new(),
+        slots,
         list_path: list_path.clone(),
         field_name: field_name.to_owned(),
         row,
         table,
-    });
+    };
+    rebuild_ref_list_rows(ui, &mut modal);
+    editor.ref_list_modal = Some(modal);
     true
+}
+
+fn rebuild_ref_list_rows(ui: &mut Ui<Msg>, modal: &mut RefListModal) {
+    let filter = modal.filter_text.trim().to_lowercase();
+    modal.rows = modal
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, option)| option.id != 0)
+        .filter(|(_, option)| filter.is_empty() || option.name.to_lowercase().contains(&filter))
+        .map(|(index, _)| index)
+        .collect();
+    let items: Vec<ListItem> = modal
+        .rows
+        .iter()
+        .map(|&entry_index| {
+            let option = &modal.entries[entry_index];
+            let checked = modal.draft.contains(&option.id);
+            let image = option
+                .icon_key
+                .as_ref()
+                .and_then(|key| modal.image_indices.get(key))
+                .copied()
+                .unwrap_or(0);
+            ListItem::new(option.name.clone())
+                .checked(checked)
+                .image(image)
+        })
+        .collect();
+    let list = modal.list;
+    ui[list].set_images(modal.list_images.clone());
+    ui[list].set_items(items);
+    let chosen: Vec<String> = modal
+        .draft
+        .iter()
+        .filter(|id| **id != 0)
+        .map(|id| {
+            modal
+                .entries
+                .iter()
+                .find(|option| option.id == *id)
+                .map(|option| option.name.clone())
+                .unwrap_or_else(|| "Missing entry".to_owned())
+        })
+        .collect();
+    let count = chosen.len();
+    let names = if chosen.is_empty() {
+        "none".to_owned()
+    } else {
+        chosen.join(", ")
+    };
+    let chosen_label = modal.chosen_label;
+    ui[chosen_label].set_caption(format!("Chosen ({count} of {}): {names}", modal.slots));
+    let clear = modal.clear_button;
+    ui[clear].set_enabled(count > 0);
 }
 
 fn row_count(project: &Project, target: &RecordRef, list_path: &FieldPath) -> usize {
@@ -8859,72 +8961,59 @@ fn dialog_chrome(ui: &Ui<Msg>) -> (i32, i32) {
     (2 * border, 2 * border + caption + 1)
 }
 
-pub(crate) fn open_ref_list_pick(
-    ui: &mut Ui<Msg>,
-    editor: &mut RecordEditor,
-    thumbs: Option<&ThumbService>,
-    slot: usize,
-) {
+pub(crate) fn filter_ref_list(ui: &mut Ui<Msg>, editor: &mut RecordEditor, text: String) {
     let Some(modal) = editor.ref_list_modal.as_mut() else {
         return;
     };
-    if slot >= modal.slot_buttons.len() {
+    if modal.filter_text == text {
         return;
     }
-    modal.active_slot = slot;
-    let table = modal.table.clone();
-    let fallback = table_icon(&table);
-    let rows: Vec<PickRow> = modal
-        .entries
-        .iter()
-        .map(|option| {
-            let mut row = PickRow::new(option.name.clone());
-            if let Some(key) = &option.key {
-                row = row.detail(key.as_str());
+    modal.filter_text = text;
+    rebuild_ref_list_rows(ui, modal);
+}
+
+pub(crate) fn toggle_ref_list(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    row: usize,
+    checked: bool,
+) -> Result<(), String> {
+    let Some(modal) = editor.ref_list_modal.as_mut() else {
+        return Ok(());
+    };
+    let Some(&entry_index) = modal.rows.get(row) else {
+        return Ok(());
+    };
+    let option = modal.entries[entry_index].clone();
+    if checked {
+        if !modal.draft.contains(&option.id) {
+            if let Some(slot) = modal.draft.iter().position(|id| *id == 0) {
+                modal.draft[slot] = option.id;
+            } else {
+                rebuild_ref_list_rows(ui, modal);
+                return Err(format!(
+                    "Choose up to {} spells. Clear one first.",
+                    modal.slots
+                ));
             }
-            let image = ref_list_image(option.icon_key.as_ref(), thumbs, &fallback);
-            row.image(image)
-        })
-        .collect();
-    let pick = modal.pick_list;
-    let button = modal.slot_buttons.get(slot).copied();
-    ui[pick].set_rows(rows);
-    if let Some(button) = button {
-        ui.open_pick_list_below(pick, button);
+        }
+    } else {
+        for id in &mut modal.draft {
+            if *id == option.id {
+                *id = 0;
+            }
+        }
     }
+    rebuild_ref_list_rows(ui, modal);
+    Ok(())
 }
 
-pub(crate) fn pick_ref_list_slot(
-    ui: &mut Ui<Msg>,
-    editor: &mut RecordEditor,
-    thumbs: Option<&ThumbService>,
-    index: usize,
-) {
+pub(crate) fn clear_ref_list(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
     let Some(modal) = editor.ref_list_modal.as_mut() else {
         return;
     };
-    let Some(option) = modal.entries.get(index).cloned() else {
-        return;
-    };
-    let slot = modal.active_slot.min(modal.draft.len().saturating_sub(1));
-    if slot >= modal.draft.len() {
-        return;
-    }
-    modal.draft[slot] = option.id;
-    modal.slot_icon_keys[slot] = option.icon_key.clone();
-    if let Some(button) = modal.slot_buttons.get(slot).copied() {
-        let fallback = table_icon(&modal.table);
-        let image = ref_list_image(option.icon_key.as_ref(), thumbs, &fallback);
-        ui[button].set_caption(option.name.clone());
-        ui[button].set_image(Some(image));
-    }
-    ui.close_pick_list(modal.pick_list);
-}
-
-pub(crate) fn cancel_ref_list_pick(ui: &mut Ui<Msg>, editor: &RecordEditor) {
-    if let Some(modal) = editor.ref_list_modal.as_ref() {
-        ui.close_pick_list(modal.pick_list);
-    }
+    modal.draft.fill(0);
+    rebuild_ref_list_rows(ui, modal);
 }
 
 pub(crate) fn finish_ref_list_modal(
@@ -8973,21 +9062,28 @@ pub(crate) fn finish_ref_list_modal(
     Some((command, list_path))
 }
 
-/// Updates modal slot button icons when a thumbnail arrives.
+/// Updates the open reference-list modal's icon when a thumbnail arrives.
 pub(crate) fn apply_master_detail_thumb_ready(
     ui: &mut Ui<Msg>,
-    editor: &RecordEditor,
+    editor: &mut RecordEditor,
     key: &ThumbKey,
     image: &Image,
 ) {
-    let Some(modal) = editor.ref_list_modal.as_ref() else {
+    let Some(modal) = editor.ref_list_modal.as_mut() else {
         return;
     };
-    for (slot, button) in modal.slot_buttons.iter().enumerate() {
-        if modal.slot_icon_keys.get(slot).and_then(|key| key.as_ref()) == Some(key) {
-            ui[*button].set_image(Some(image.clone()));
-        }
+    if !modal
+        .entries
+        .iter()
+        .any(|option| option.icon_key.as_ref() == Some(key))
+    {
+        return;
     }
+    if !modal.image_indices.contains_key(key) {
+        let index = modal.list_images.push(image.clone());
+        modal.image_indices.insert(key.clone(), index);
+    }
+    rebuild_ref_list_rows(ui, modal);
 }
 
 #[cfg(test)]

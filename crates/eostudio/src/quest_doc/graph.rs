@@ -2004,8 +2004,8 @@ fn arrow_head(drawing: &mut Drawing, from: Point, to: Point, color: Color) {
     let len = ((dx * dx + dy * dy) as f32).sqrt().max(1.0);
     let ux = dx as f32 / len;
     let uy = dy as f32 / len;
-    let side = 4.5_f32;
-    let back = 8.0_f32;
+    let side = 6.5_f32;
+    let back = 12.5_f32;
     let bx = to.x as f32 - ux * back;
     let by = to.y as f32 - uy * back;
     let left = Point::new(

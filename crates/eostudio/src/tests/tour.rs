@@ -1079,23 +1079,19 @@ fn m47_v1_screenshot_tour() {
                 &mut h,
                 "records",
                 "skill-master-required-spells-modal",
-                &format!("{desc} — Required spells modal open with four spell slots and a searchable spell list."),
+                &format!("{desc} — Required spells dialog open with a filter box and a checklist of spells with icons (up to four)."),
             );
-            h.send(Msg::Editor(EditorMsg::RefListSlotPick {
+            h.send(Msg::Editor(EditorMsg::RefListFilter {
                 doc: doc.clone(),
-                slot: 0,
+                text: "Heal".into(),
             }));
             let _ = h.render();
             tour.shot(
                 &mut h,
                 "pickers",
-                "spell-picker",
-                "Spell picker opened from the first slot of the Required spells modal in the skill master editor.",
+                "spell-list",
+                "Required spells dialog filtered to Heal with the spell icon checklist.",
             );
-            h.send(Msg::Editor(EditorMsg::RefListSlotPickCancelled {
-                doc: doc.clone(),
-            }));
-            let _ = h.render();
             h.send(Msg::Editor(EditorMsg::RefListResult {
                 doc: doc.clone(),
                 result: bevel::ModalResult::Cancel,
@@ -4282,7 +4278,7 @@ fn ux_audit_tour() {
                     &mut h,
                     "skill-master-required-spells-dialog",
                     &format!(
-                        "Required spells modal for skill master {name} with four spell slots and a searchable spell list"
+                        "Required spells dialog for skill master {name} with a filter box and a spell checklist (up to four)"
                     ),
                     "clicked Required spells on the selected skill row in the skill master editor",
                 );

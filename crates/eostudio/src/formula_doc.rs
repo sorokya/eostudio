@@ -18,10 +18,9 @@ use crate::shell::status;
 
 const CONTENT_X: i32 = 6;
 const LIST_W: i32 = 190;
-const RIGHT_X: i32 = 204;
-const RIGHT_W: i32 = 575;
-const FORMULA_H: i32 = 372;
-const LIST_H: i32 = 480;
+const GAP: i32 = 8;
+const BODY_TOP: i32 = 8;
+const GROUP_INSET: i32 = 16;
 
 /// Widgets and sample-input state for one open Formulas document.
 #[derive(Debug)]
@@ -32,10 +31,12 @@ pub struct FormulaDoc {
     pub list: Handle<ListBox<Msg>>,
     pub items: Vec<(FormulaField, String)>,
     pub selected: usize,
-    pub list_label: Handle<Label>,
+    pub list_group: Handle<GroupBox>,
+    /// The expression group (kept under the old name for tests and callers).
     pub formula_group: Handle<GroupBox>,
-    pub variables_label: Handle<Label>,
-    /// Multi-line, word-wrapping expression editor.
+    pub sample_group: Handle<GroupBox>,
+    /// Multi-line expression editor; long expressions scroll horizontally rather
+    /// than breaking inside a token.
     pub expression_edit: Handle<Memo<Msg>>,
     pub error_label: Handle<Label>,
     pub doc_label: Handle<Label>,
@@ -43,8 +44,8 @@ pub struct FormulaDoc {
     pub variable_names: Vec<String>,
     pub sample_inputs: BTreeMap<String, String>,
     pub result_label: Handle<Label>,
-    #[allow(dead_code)]
     pub reset_button: Handle<Button<Msg>>,
+    pub reset_samples_button: Handle<Button<Msg>>,
     pub width: i32,
     pub height: i32,
 }
@@ -76,24 +77,22 @@ pub fn build_formula_document(
                 })
             }),
     );
-    let list_label = ui.add(
+
+    let list_group = ui.add(
         scroll,
-        Label::new("Formulas and stat groups")
-            .auto_size(false)
-            .show_accel_char(false)
-            .bounds(CONTENT_X, 8, LIST_W, 16),
+        GroupBox::new("Formulas").bounds(CONTENT_X, BODY_TOP, LIST_W, 400),
     );
     let captions: Vec<String> = items
         .iter()
         .map(|(field, _)| crate::display::formula_label(field))
         .collect();
     let list = ui.add(
-        scroll,
+        list_group,
         ListBox::new()
-            .accessible_name("Formulas and stat groups")
+            .accessible_name("Formulas")
             .items(captions)
             .selected(selected)
-            .bounds(CONTENT_X, 24, LIST_W, LIST_H)
+            .bounds(6, GROUP_INSET, LIST_W - 12, 360)
             .on_change({
                 let doc = doc.clone();
                 move |row| {
@@ -105,17 +104,19 @@ pub fn build_formula_document(
             }),
     );
 
+    // Expression group: the expression, its reset-to-default action, any
+    // plain-language error and the formula's description.
     let formula_group = ui.add(
         scroll,
-        GroupBox::new("Formula").bounds(RIGHT_X, 8, RIGHT_W, FORMULA_H),
+        GroupBox::new("Expression").bounds(0, BODY_TOP, 340, 400),
     );
     let expression_edit = ui.add(
         formula_group,
         Memo::new("")
             .accessible_name("Expression")
-            .word_wrap(true)
-            .scroll_bars(ScrollBars::Vertical)
-            .bounds(8, 14, 320, 166)
+            .word_wrap(false)
+            .scroll_bars(ScrollBars::Both)
+            .bounds(8, GROUP_INSET, 320, 220)
             .on_change({
                 let doc = doc.clone();
                 move |text| {
@@ -126,6 +127,12 @@ pub fn build_formula_document(
                 }
             }),
     );
+    let reset_button = ui.add(
+        formula_group,
+        Button::new("Reset Formula to Default")
+            .bounds(8, 340, 170, 23)
+            .on_click(Msg::Formula(FormulaMsg::ResetDefault { doc: doc.clone() })),
+    );
     let error_label = ui.add(
         formula_group,
         Label::new("")
@@ -133,7 +140,7 @@ pub fn build_formula_document(
             .show_accel_char(false)
             .word_wrap(true)
             .text_color(ColorRole::ErrorText)
-            .bounds(8, 184, 320, 24)
+            .bounds(8, 296, 320, 32)
             .visible(false),
     );
     let doc_label = ui.add(
@@ -142,32 +149,25 @@ pub fn build_formula_document(
             .auto_size(false)
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(8, 210, 320, 76),
+            .bounds(8, 220, 320, 68),
     );
-    let result_label = ui.add(
-        formula_group,
-        Label::new("Result:")
-            .auto_size(false)
-            .show_accel_char(false)
-            .bounds(8, 290, 320, 16),
-    );
-    let variables_label = ui.add(
-        formula_group,
-        Label::new("Variables (edit sample values):")
-            .auto_size(false)
-            .show_accel_char(false)
-            .bounds(338, 2, 225, 13),
+
+    // Sample values group: variables, their live result directly underneath,
+    // and a separate reset for the sample inputs.
+    let sample_group = ui.add(
+        scroll,
+        GroupBox::new("Sample Values").bounds(0, BODY_TOP, 220, 400),
     );
     let variables_grid = ui.add(
-        formula_group,
+        sample_group,
         Grid::new()
-            .accessible_name("Variables")
+            .accessible_name("Sample values")
             .column(GridColumn::new("Variable").width(100).read_only())
             .column(GridColumn::new("Value").width(110))
             .row_select(false)
             .indicator(false)
             .row_height(18)
-            .bounds(338, 17, 225, 284)
+            .bounds(8, GROUP_INSET, 204, 330)
             .on_edit({
                 let doc = doc.clone();
                 move |row, _col, text| {
@@ -179,11 +179,21 @@ pub fn build_formula_document(
                 }
             }),
     );
-    let reset_button = ui.add(
-        formula_group,
-        Button::new("Reset to default")
-            .bounds(338, 308, 130, 21)
-            .on_click(Msg::Formula(FormulaMsg::ResetDefault { doc: doc.clone() })),
+    let result_label = ui.add(
+        sample_group,
+        Label::new("Result:")
+            .auto_size(false)
+            .show_accel_char(false)
+            .bold(true)
+            .bounds(8, 360, 204, 18),
+    );
+    let reset_samples_button = ui.add(
+        sample_group,
+        Button::new("Reset Sample Values")
+            .bounds(8, 388, 150, 23)
+            .on_click(Msg::Formula(FormulaMsg::ResetSampleValues {
+                doc: doc.clone(),
+            })),
     );
 
     let mut document = FormulaDoc {
@@ -191,9 +201,9 @@ pub fn build_formula_document(
         list,
         items,
         selected,
-        list_label,
+        list_group,
         formula_group,
-        variables_label,
+        sample_group,
         expression_edit,
         error_label,
         doc_label,
@@ -202,6 +212,7 @@ pub fn build_formula_document(
         sample_inputs: BTreeMap::new(),
         result_label,
         reset_button,
+        reset_samples_button,
         width: 780,
         height: 540,
     };
@@ -210,43 +221,67 @@ pub fn build_formula_document(
     document
 }
 
-/// Reflows the Formulas document to the pane's width and height: the formula
-/// list keeps a fixed width and the editor group fills the remaining space.
+/// Reflows the Formulas document to the pane's width and height: three matched
+/// groups ("Formulas", "Expression", "Sample Values") share the height and fill
+/// the pane horizontally.
 pub fn layout_formula_doc(ui: &mut Ui<Msg>, doc: &FormulaDoc, width: i32, height: i32) {
     let width = width.max(420);
     let height = height.max(280);
-    let list_w = 180;
-    let gap = 8;
-    let right_x = CONTENT_X + list_w + gap;
-    let right_w = (width - right_x - CONTENT_X).max(260);
-    let body_top = 8;
+    let list_w = LIST_W;
+    let body_top = BODY_TOP;
     let body_h = (height - body_top - 12).max(220);
-    let list_h = (body_h - 24).max(140);
-    ui[doc.list_label].set_bounds(CONTENT_X, body_top, list_w, 16);
-    ui[doc.list].set_bounds(CONTENT_X, body_top + 16, list_w, list_h);
-    let formula_h = body_h.max(280);
-    ui[doc.formula_group].set_bounds(right_x, body_top, right_w, formula_h);
-    let inner_w = (right_w - 16).max(200);
-    let vars_w = ((inner_w - 12) * 38 / 100).clamp(230, 520);
-    let expr_w = (inner_w - vars_w - 12).max(140);
-    let vars_x = 8 + expr_w + 12;
-    let result_y = formula_h - 8 - 16;
-    let doc_y = result_y - 8 - 64;
-    let error_y = doc_y - 8 - 24;
-    let expr_h = (error_y - 8 - 14).max(80);
-    ui[doc.expression_edit].set_bounds(8, 14, expr_w, expr_h);
-    ui[doc.error_label].set_bounds(8, error_y, expr_w, 24);
-    ui[doc.doc_label].set_bounds(8, doc_y, expr_w, 64);
-    ui[doc.result_label].set_bounds(8, result_y, expr_w, 16);
-    ui[doc.variables_label].set_bounds(vars_x, 2, vars_w, 13);
-    let reset_y = formula_h - 8 - 21;
-    let grid_h = (reset_y - 17 - 4).max(80);
-    ui[doc.variables_grid].set_bounds(vars_x, 17, vars_w, grid_h);
-    let grid_inner = (vars_w - 22).max(120);
-    let name_w = (grid_inner * 45 / 100).clamp(70, grid_inner - 60);
+    ui[doc.list_group].set_bounds(CONTENT_X, body_top, list_w, body_h);
+    ui[doc.list].set_bounds(
+        6,
+        GROUP_INSET,
+        (list_w - 12).max(40),
+        (body_h - GROUP_INSET - 6).max(40),
+    );
+
+    let right_x = CONTENT_X + list_w + GAP;
+    let right_w = (width - right_x - CONTENT_X).max(260);
+    let samples_w = ((right_w - GAP) * 38 / 100)
+        .clamp(220, 440)
+        .min((right_w - 150).max(140));
+    let expr_w = (right_w - GAP - samples_w).max(140);
+    let samples_x = right_x + expr_w + GAP;
+    ui[doc.formula_group].set_bounds(right_x, body_top, expr_w, body_h);
+    ui[doc.sample_group].set_bounds(samples_x, body_top, samples_w, body_h);
+
+    // Expression group: memo on top; reset action directly below it; error
+    // line and description at the bottom.
+    let expr_inner = (expr_w - GROUP_INSET).max(100);
+    let reset_h = 23;
+    let reset_y = (body_h - 8 - reset_h).max(GROUP_INSET);
+    ui[doc.reset_button].set_bounds(8, reset_y, 170.min(expr_inner), reset_h);
+    let error_h = 32;
+    let error_y = (reset_y - 6 - error_h).max(GROUP_INSET);
+    let doc_y_floor = GROUP_INSET;
+    let doc_h = 72.min((error_y - 6 - doc_y_floor).max(16));
+    let doc_y = (error_y - 6 - doc_h).max(doc_y_floor);
+    let expr_y = GROUP_INSET;
+    let expr_h = (doc_y - 6 - expr_y).max(48);
+    ui[doc.expression_edit].set_bounds(8, expr_y, expr_inner, expr_h);
+    ui[doc.error_label].set_bounds(8, error_y, expr_inner, error_h);
+    ui[doc.doc_label].set_bounds(8, doc_y, expr_inner, doc_h);
+
+    // Sample Values group: the grid stretches; result and reset sit directly
+    // under it so inputs and output read together.
+    let sample_inner = (samples_w - GROUP_INSET).max(100);
+    let sample_btn_h = 23;
+    let sample_btn_y = (body_h - 8 - sample_btn_h).max(GROUP_INSET);
+    let result_h = 18;
+    let result_y = (sample_btn_y - 6 - result_h).max(GROUP_INSET);
+    let grid_y = GROUP_INSET;
+    let grid_h = (result_y - 8 - grid_y).max(48);
+    ui[doc.variables_grid].set_bounds(8, grid_y, sample_inner, grid_h);
+    ui[doc.result_label].set_bounds(8, result_y, sample_inner, result_h);
+    ui[doc.reset_samples_button].set_bounds(8, sample_btn_y, 150.min(sample_inner), sample_btn_h);
+    let grid_inner = (sample_inner - 22).max(100);
+    let name_w = (grid_inner * 45 / 100).clamp(70, (grid_inner - 50).max(70));
+    let value_w = (grid_inner - name_w).max(40);
     ui[doc.variables_grid].set_column_width(0, name_w);
-    ui[doc.variables_grid].set_column_width(1, (grid_inner - name_w).max(50));
-    ui[doc.reset_button].set_bounds(vars_x, reset_y, 130, 21);
+    ui[doc.variables_grid].set_column_width(1, value_w);
 }
 
 fn default_sample_text(name: &str) -> String {
@@ -267,7 +302,19 @@ fn parse_sample_value(text: &str) -> Result<FormulaValue, String> {
     trimmed
         .parse::<f64>()
         .map(FormulaValue::Number)
-        .map_err(|_| format!("`{trimmed}` is not a number or true/false"))
+        .map_err(|_| "must be a number, true or false".to_owned())
+}
+
+fn sentence(text: &str) -> String {
+    let trimmed = text.trim().trim_end_matches('.');
+    let mut chars = trimmed.chars();
+    let mut out = String::new();
+    if let Some(first) = chars.next() {
+        out.extend(first.to_uppercase());
+        out.push_str(chars.as_str());
+    }
+    out.push('.');
+    out
 }
 
 /// Refreshes the formula preview and labels from the model.
@@ -276,6 +323,8 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
         doc.items = project.formulas.items();
     }
     if let Some((field, _)) = doc.items.get(doc.selected).cloned() {
+        let name = crate::display::formula_label(&field);
+        ui[doc.reset_button].set_hint(format!("Restore the default expression for {name}"));
         let expr = project.formulas.get(&field).unwrap_or("").to_owned();
         if ui[doc.expression_edit].text() != expr {
             ui[doc.expression_edit].set_text(expr.clone());
@@ -287,7 +336,10 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
             Err(error) => {
                 doc.variable_names.clear();
                 ui[doc.variables_grid].set_cells(Vec::<Vec<String>>::new());
-                ui[doc.error_label].set_caption(format!("Parse error: {error}"));
+                ui[doc.error_label].set_caption(format!(
+                    "This formula can't be read: {}",
+                    sentence(&error.message)
+                ));
                 ui[doc.error_label].set_visible(true);
                 ui[doc.result_label].set_caption("Result: \u{2014}");
             }
@@ -318,7 +370,9 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
                             vars.insert(name.clone(), value);
                         }
                         Err(message) => {
-                            sample_error = Some(format!("Sample `{name}`: {message}"));
+                            sample_error = Some(format!(
+                                "{name} {message}. Enter a value to preview the result."
+                            ));
                             break;
                         }
                     }
@@ -336,7 +390,10 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
                             ui[doc.result_label].set_caption(format!("Result: {value}"));
                         }
                         Err(error) => {
-                            ui[doc.error_label].set_caption(format!("Evaluation error: {error}"));
+                            ui[doc.error_label].set_caption(format!(
+                                "This formula can't be calculated: {}",
+                                sentence(&error.message)
+                            ));
                             ui[doc.error_label].set_visible(true);
                             ui[doc.result_label].set_caption("Result: \u{2014}");
                         }
@@ -439,6 +496,19 @@ impl App {
                     }
                 } else {
                     self.refresh_formula_document(ui, &doc);
+                }
+            }
+            FormulaMsg::ResetSampleValues { doc } => {
+                if let Some(formula_doc) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.formula.as_mut())
+                {
+                    formula_doc.sample_inputs.clear();
+                    if let Some(open) = self.open.as_ref() {
+                        refresh_formula_doc(ui, formula_doc, &open.project);
+                    }
                 }
             }
             FormulaMsg::VariableEdited { doc, row, text } => {

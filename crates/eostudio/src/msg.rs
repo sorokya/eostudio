@@ -307,6 +307,10 @@ pub enum SchemaMsg {
         doc: DocKey,
         row: usize,
     },
+    SelectFlag {
+        doc: DocKey,
+        row: usize,
+    },
     EnumValueCell {
         doc: DocKey,
         row: usize,
@@ -439,6 +443,9 @@ pub enum FormulaMsg {
         text: String,
     },
     ResetDefault {
+        doc: DocKey,
+    },
+    ResetSampleValues {
         doc: DocKey,
     },
     VariableEdited {
@@ -1136,6 +1143,18 @@ pub enum QuestMsg {
     TabSelected { doc: DocKey, index: usize },
     /// Mouse input on the state graph canvas.
     GraphMouse { doc: DocKey, event: MouseEvent },
+    /// Pan the state graph by pixels (keyboard scrolling).
+    GraphPan { doc: DocKey, dx: i32, dy: i32 },
+    /// Zoom the state graph around its centre.
+    GraphZoom { doc: DocKey, factor: f32 },
+    /// Fit the whole state graph in the window when it is legible.
+    GraphFit { doc: DocKey },
+    /// One of the state graph scroll bars moved.
+    GraphScroll {
+        doc: DocKey,
+        horizontal: bool,
+        pos: i32,
+    },
     /// The state graph canvas was laid out at a new size.
     GraphResize {
         doc: DocKey,
@@ -1310,12 +1329,16 @@ pub enum EditorMsg {
         field_name: String,
         row: usize,
     },
-    /// Open the modal's reference picker for one slot.
-    RefListSlotPick { doc: DocKey, slot: usize },
-    /// A reference row was picked in the modal picker.
-    RefListSlotPicked { doc: DocKey, index: usize },
-    /// The modal picker was dismissed.
-    RefListSlotPickCancelled { doc: DocKey },
+    /// The fixed-reference-list dialog's spell filter changed.
+    RefListFilter { doc: DocKey, text: String },
+    /// A row's check box was toggled in the fixed-reference-list dialog.
+    RefListToggle {
+        doc: DocKey,
+        row: usize,
+        checked: bool,
+    },
+    /// Clear every chosen entry in the fixed-reference-list dialog.
+    RefListClear { doc: DocKey },
     /// The fixed-reference-list modal closed with OK or Cancel.
     RefListResult { doc: DocKey, result: ModalResult },
 }

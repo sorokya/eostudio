@@ -4538,36 +4538,39 @@ impl App {
                     status::set_message(ui, self.status, "The slot dialog is already open");
                 }
             }
-            EditorMsg::RefListSlotPick { doc, slot } => {
-                let service = self.ref_ui.service();
+            EditorMsg::RefListFilter { doc, text } => {
                 if let Some(editor) = self
                     .documents
                     .iter_mut()
                     .find(|document| document.key == doc)
                     .and_then(|document| document.editor.as_mut())
                 {
-                    record_editor::open_ref_list_pick(ui, editor, service, slot);
+                    record_editor::filter_ref_list(ui, editor, text);
                 }
             }
-            EditorMsg::RefListSlotPicked { doc, index } => {
-                let service = self.ref_ui.service();
+            EditorMsg::RefListToggle { doc, row, checked } => {
+                let outcome = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                    .map(|editor| record_editor::toggle_ref_list(ui, editor, row, checked));
+                match outcome {
+                    Some(Err(message)) => status::set_message(ui, self.status, message),
+                    Some(Ok(())) => {
+                        status::set_message(ui, self.status, String::new());
+                    }
+                    None => {}
+                }
+            }
+            EditorMsg::RefListClear { doc } => {
                 if let Some(editor) = self
                     .documents
                     .iter_mut()
                     .find(|document| document.key == doc)
                     .and_then(|document| document.editor.as_mut())
                 {
-                    record_editor::pick_ref_list_slot(ui, editor, service, index);
-                }
-            }
-            EditorMsg::RefListSlotPickCancelled { doc } => {
-                if let Some(editor) = self
-                    .documents
-                    .iter()
-                    .find(|document| document.key == doc)
-                    .and_then(|document| document.editor.as_ref())
-                {
-                    record_editor::cancel_ref_list_pick(ui, editor);
+                    record_editor::clear_ref_list(ui, editor);
                 }
             }
             EditorMsg::RefListResult { doc, result } => {

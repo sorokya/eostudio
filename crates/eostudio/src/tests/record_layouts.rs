@@ -1003,10 +1003,10 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             .clone()
             .expect("required-spells modal open")
     };
-    assert_eq!(modal.slot_buttons.len(), 4, "four spell slots");
+    assert_eq!(modal.slots, 4, "four spell slots");
     assert!(
         modal.entries.len() > 2,
-        "modal picker lists spells: {} entries",
+        "modal list shows spells: {} entries",
         modal.entries.len()
     );
     assert!(
@@ -1017,29 +1017,25 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             .all(|entry| !entry.name.is_empty()),
         "spell entries have names"
     );
-    let pick_index = if modal.entries.len() > 3 {
-        modal.entries.len() - 1
-    } else {
-        1
-    };
-    // Pick two different slots through the modal's own pick list.
-    for (slot, index) in [(0usize, pick_index), (1usize, 1usize)] {
-        h.send(Msg::Editor(EditorMsg::RefListSlotPick {
+    assert_eq!(
+        h.ui()[modal.filter].placeholder_text(),
+        "Filter spells\u{2026}",
+        "the modal has a spell filter box"
+    );
+    assert!(h.ui()[modal.list].len() >= 2, "the spell list shows rows");
+    // Check two different rows through the modal's own checklist.
+    for (row, checked) in [(0usize, true), (1usize, true)] {
+        h.send(Msg::Editor(EditorMsg::RefListToggle {
             doc: master_doc.clone(),
-            slot,
+            row,
+            checked,
         }));
         let _ = h.render();
-        let pick = modal.pick_list;
-        assert!(
-            h.ui()[pick].is_open(),
-            "modal slot {slot} opens its spell picker"
+        assert_eq!(
+            h.ui()[modal.list].item(row).is_checked(),
+            Some(true),
+            "modal row {row} can be checked"
         );
-        h.send(Msg::Editor(EditorMsg::RefListSlotPicked {
-            doc: master_doc.clone(),
-            index,
-        }));
-        let _ = h.render();
-        assert!(!h.ui()[pick].is_open(), "picking closes modal picker");
     }
     let _ = h.render();
     save_app_screenshot(&mut h, "m47-u1-required-spells-modal.png");

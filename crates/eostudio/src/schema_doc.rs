@@ -14,7 +14,7 @@ use std::ops::Range;
 
 use bevel::{
     BorderStyle, Button, ComboBox, Edit, FormId, Grid, Handle, ImageList, Label, LinkLabel,
-    ListView, ModalResult, PageControl, Panel, ScrollBox, TabSheet, Ui,
+    ListBox, ListView, ModalResult, PageControl, Panel, ScrollBox, TabSheet, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService};
@@ -126,7 +126,10 @@ pub(crate) struct LayoutRowMeta {
     pub depth: usize,
     pub field: Option<String>,
     pub length: Option<String>,
+    /// Plain description shown in the Encoding cell.
     pub encoding: String,
+    /// Raw layout syntax shown in the Encoding cell's tooltip.
+    pub encoding_syntax: String,
     pub length_count: String,
     pub reserved: bool,
     /// Unbound non-element item: a raw/reserved byte sequence.
@@ -169,6 +172,7 @@ pub struct SchemaDoc {
     pub fields_grid: Handle<Grid<Msg>>,
     pub field_rows: Vec<FieldRowMeta>,
     pub selected_field: Option<SchemaFieldPath>,
+    pub detail_scroll: Handle<ScrollBox>,
     pub detail_title: Handle<Label>,
     pub detail_labels: [Handle<Label>; 9],
     pub detail_help: Handle<bevel::Memo<Msg>>,
@@ -216,6 +220,9 @@ pub struct SchemaDoc {
     pub new_value_id: String,
     pub add_value_btn: Handle<Button<Msg>>,
     pub remove_value_btn: Handle<Button<Msg>>,
+    pub flags_label: Handle<Label>,
+    pub flags_list: Handle<ListBox<Msg>>,
+    pub selected_flag: Option<String>,
     pub flag_label: Handle<Label>,
     pub flag_edit: Handle<Edit<Msg>>,
     pub new_flag: String,
@@ -245,6 +252,7 @@ pub struct SchemaDoc {
     pub layout_down_btn: Handle<Button<Msg>>,
     pub layout_insert_btn: Handle<Button<Msg>>,
     pub layout_remove_btn: Handle<Button<Msg>>,
+    pub layout_header_label: Handle<Label>,
     pub layout_magic_label: Handle<Label>,
     pub layout_header_magic_edit: Handle<Edit<Msg>>,
     pub layout_header_add_btn: Handle<Button<Msg>>,
@@ -384,6 +392,110 @@ pub(crate) fn locate_field<'a>(fields: &'a [Field], path: &[String]) -> Option<&
     }
 }
 
+fn scalar_plain_name(encoding: ScalarEncoding) -> &'static str {
+    match encoding {
+        ScalarEncoding::Char => "number (1 byte)",
+        ScalarEncoding::Short => "number (2 bytes)",
+        ScalarEncoding::Three => "number (3 bytes)",
+        ScalarEncoding::Int => "number (4 bytes)",
+        ScalarEncoding::Byte => "raw byte",
+    }
+}
+
+pub(crate) fn scalar_encoding_plain(encoding: ScalarEncoding) -> String {
+    let mut name = scalar_plain_name(encoding).to_owned();
+    if let Some(first) = name.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    name
+}
+
+pub(crate) fn parse_scalar_encoding_text(text: &str) -> Option<ScalarEncoding> {
+    let trimmed = text.trim();
+    if let Some(raw) = ScalarEncoding::parse(trimmed) {
+        return Some(raw);
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "number (1 byte)" | "number, 1 byte" => Some(ScalarEncoding::Char),
+        "number (2 bytes)" | "number, 2 bytes" => Some(ScalarEncoding::Short),
+        "number (3 bytes)" | "number, 3 bytes" => Some(ScalarEncoding::Three),
+        "number (4 bytes)" | "number, 4 bytes" => Some(ScalarEncoding::Int),
+        "raw byte" | "byte" => Some(ScalarEncoding::Byte),
+        _ => None,
+    }
+}
+
+pub(crate) fn layout_encoding_plain(encoding: &Encoding) -> String {
+    match encoding {
+        Encoding::Char => "Number (1 byte)".to_owned(),
+        Encoding::Short => "Number (2 bytes)".to_owned(),
+        Encoding::Three => "Number (3 bytes)".to_owned(),
+        Encoding::Int => "Number (4 bytes)".to_owned(),
+        Encoding::Byte => "Raw byte".to_owned(),
+        Encoding::Scaled {
+            encoding,
+            numerator,
+            denominator,
+        } => format!(
+            "Scaled {} ({numerator}/{denominator})",
+            scalar_plain_name(*encoding)
+        ),
+        Encoding::Length { name, encoding } => {
+            format!("Length for {name} ({})", scalar_plain_name(*encoding))
+        }
+        Encoding::String { length } => match length {
+            eostudio_core::schema::StringLength::Prefix(
+                eostudio_core::schema::LengthPrefix::Char,
+            ) => "Text, 1-byte length".to_owned(),
+            eostudio_core::schema::StringLength::Prefix(
+                eostudio_core::schema::LengthPrefix::Short,
+            ) => "Text, 2-byte length".to_owned(),
+            eostudio_core::schema::StringLength::Length(name) => {
+                format!("Text, length from {name}")
+            }
+        },
+        Encoding::FixedString { length, pad } => {
+            if *pad == 0 {
+                format!("Fixed text, {length} bytes")
+            } else {
+                format!("Fixed text, {length} bytes, pad {pad}")
+            }
+        }
+        Encoding::Array { count, .. } => match count {
+            eostudio_core::schema::ArrayCount::Fixed(_) => "List, fixed count".to_owned(),
+            eostudio_core::schema::ArrayCount::FixedPadded(_) => "List, padded count".to_owned(),
+            eostudio_core::schema::ArrayCount::Length(_) => "List, count from field".to_owned(),
+        },
+        Encoding::Struct { .. } => "Group of fields".to_owned(),
+        Encoding::Text { length, .. } => match length {
+            eostudio_core::schema::TextLength::Fixed { length, .. } => {
+                format!("Map text, {length} bytes")
+            }
+            eostudio_core::schema::TextLength::Prefix { .. } => {
+                "Map text, length prefix".to_owned()
+            }
+        },
+        Encoding::Named { name, .. } => format!("{name} encoding"),
+    }
+}
+
+fn layout_length_count_plain(encoding: &Encoding) -> String {
+    match encoding {
+        Encoding::Length { encoding, .. } => {
+            format!("Stored as {}", scalar_plain_name(*encoding))
+        }
+        Encoding::FixedString { pad, .. } if *pad != 0 => format!("Pad {pad}"),
+        Encoding::Array { count, .. } => match count {
+            eostudio_core::schema::ArrayCount::Fixed(count) => format!("{count} items"),
+            eostudio_core::schema::ArrayCount::FixedPadded(count) => {
+                format!("{count} items, padded")
+            }
+            eostudio_core::schema::ArrayCount::Length(name) => format!("Count from {name}"),
+        },
+        _ => String::new(),
+    }
+}
+
 pub(crate) fn flatten_layout(
     items: &[LayoutItem],
     fields: &[Field],
@@ -424,29 +536,7 @@ fn flatten_layout_items(
         } else {
             None
         };
-        let length_count = match &item.encoding {
-            Encoding::Length { name, .. } => format!("length {name}"),
-            Encoding::String { length } => match length {
-                eostudio_core::schema::StringLength::Prefix(prefix) => {
-                    format!("prefix {}", prefix.name())
-                }
-                eostudio_core::schema::StringLength::Length(name) => format!("length {name}"),
-            },
-            Encoding::FixedString { length, pad } => format!("{length} pad {pad}"),
-            Encoding::Array { count, .. } => match count {
-                eostudio_core::schema::ArrayCount::Fixed(count) => count.to_string(),
-                eostudio_core::schema::ArrayCount::FixedPadded(count) => {
-                    format!("{count} (pad)")
-                }
-                eostudio_core::schema::ArrayCount::Length(name) => format!("count {name}"),
-            },
-            Encoding::Scaled {
-                numerator,
-                denominator,
-                ..
-            } => format!("{numerator}/{denominator}"),
-            _ => String::new(),
-        };
+        let length_count = layout_length_count_plain(&item.encoding);
         out.push(LayoutRowMeta {
             path: path.clone(),
             parent: prefix.to_vec(),
@@ -457,7 +547,8 @@ fn flatten_layout_items(
                 Encoding::Length { name, .. } => Some(name.clone()),
                 _ => None,
             },
-            encoding: item.encoding.name(),
+            encoding: layout_encoding_plain(&item.encoding),
+            encoding_syntax: item.encoding.name(),
             length_count,
             reserved,
             raw,
@@ -875,8 +966,53 @@ pub(crate) fn parse_attr_value(text: &str) -> EnumAttrValue {
     EnumAttrValue::String(trimmed.trim_matches('"').to_owned())
 }
 
+fn parse_plain_encoding(text: &str) -> Option<Encoding> {
+    let lower = text.trim().to_ascii_lowercase();
+    let scalar = match lower.as_str() {
+        "number (1 byte)" => Some(ScalarEncoding::Char),
+        "number (2 bytes)" => Some(ScalarEncoding::Short),
+        "number (3 bytes)" => Some(ScalarEncoding::Three),
+        "number (4 bytes)" => Some(ScalarEncoding::Int),
+        "raw byte" => Some(ScalarEncoding::Byte),
+        _ => None,
+    };
+    if let Some(scalar) = scalar {
+        return Some(match scalar {
+            ScalarEncoding::Char => Encoding::Char,
+            ScalarEncoding::Short => Encoding::Short,
+            ScalarEncoding::Three => Encoding::Three,
+            ScalarEncoding::Int => Encoding::Int,
+            ScalarEncoding::Byte => Encoding::Byte,
+        });
+    }
+    if let Some(name) = text.trim().strip_prefix("Text, length from ") {
+        let name = name.trim();
+        if !name.is_empty() {
+            return Some(Encoding::String {
+                length: eostudio_core::schema::StringLength::Length(name.to_owned()),
+            });
+        }
+    }
+    match lower.as_str() {
+        "text, 1-byte length" => Some(Encoding::String {
+            length: eostudio_core::schema::StringLength::Prefix(
+                eostudio_core::schema::LengthPrefix::Char,
+            ),
+        }),
+        "text, 2-byte length" => Some(Encoding::String {
+            length: eostudio_core::schema::StringLength::Prefix(
+                eostudio_core::schema::LengthPrefix::Short,
+            ),
+        }),
+        _ => None,
+    }
+}
+
 pub(crate) fn parse_encoding(current: &Encoding, text: &str) -> Result<Encoding, String> {
     let trimmed = text.trim();
+    if let Some(plain) = parse_plain_encoding(trimmed) {
+        return Ok(plain);
+    }
     if let Encoding::Length { name, .. } = current
         && let Some(scalar) = eostudio_core::schema::ScalarEncoding::parse(trimmed)
     {
@@ -1206,6 +1342,13 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
             if let Some(state) = schema_doc_mut(app, &doc) {
                 state.selected_enum_value =
                     state.enum_values.get(row).map(|(label, _)| label.clone());
+            }
+            refresh_schema_doc(app, ui, &doc);
+        }
+        SchemaMsg::SelectFlag { doc, row } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                let flag = state.flag_names.get(row).cloned();
+                state.selected_flag = flag;
             }
             refresh_schema_doc(app, ui, &doc);
         }
@@ -3060,8 +3203,10 @@ fn add_enum_flag(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
             run_command(app, ui, doc_key, &table, command, "add enum flag", |_| {});
             if let Some(state) = schema_doc_mut(app, doc_key) {
                 state.new_flag.clear();
+                state.selected_flag = Some(flag);
                 ui[state.flag_edit].set_text("");
             }
+            refresh_schema_doc(app, ui, doc_key);
         }
         Err(error) => status::set_message(ui, app.status, error),
     }
@@ -3074,15 +3219,12 @@ fn remove_enum_flag(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
     let Some((enum_name, flag)) = schema_doc_mut(app, doc_key).and_then(|state| {
         Some((
             state.enum_names.get(state.selected_enum)?.clone(),
-            state.new_flag.trim().to_owned(),
+            state.selected_flag.clone()?,
         ))
     }) else {
+        status::set_message(ui, app.status, "Select a flag to remove");
         return;
     };
-    if flag.is_empty() {
-        status::set_message(ui, app.status, "Type a flag name to remove");
-        return;
-    }
     let command = with_project_command(app, &table, |project, table| {
         SchemaCommand::set_enum_flag(project, table, &enum_name, &flag, None)
     });
@@ -3098,8 +3240,7 @@ fn remove_enum_flag(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
                 |_| {},
             );
             if let Some(state) = schema_doc_mut(app, doc_key) {
-                state.new_flag.clear();
-                ui[state.flag_edit].set_text("");
+                state.selected_flag = None;
             }
         }
         Err(error) => status::set_message(ui, app.status, error),
@@ -3258,13 +3399,21 @@ fn remove_enum_attr(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
 // ---------------------------------------------------------------------------
 
 fn parse_header_role(text: &str) -> Result<HeaderRole, String> {
-    match text.trim() {
+    match text.trim().to_ascii_lowercase().replace(' ', "_").as_str() {
         "checksum" => Ok(HeaderRole::Checksum),
-        "record_count" => Ok(HeaderRole::RecordCount),
+        "record_count" | "count" => Ok(HeaderRole::RecordCount),
         "version" => Ok(HeaderRole::Version),
         other => Err(format!(
-            "Header role must be checksum, record_count or version (got `{other}`)"
+            "Header role must be checksum, record count or version (got `{other}`)"
         )),
+    }
+}
+
+pub(crate) fn header_role_plain(role: HeaderRole) -> &'static str {
+    match role {
+        HeaderRole::Checksum => "Checksum",
+        HeaderRole::RecordCount => "Record count",
+        HeaderRole::Version => "Version",
     }
 }
 
@@ -3433,13 +3582,13 @@ fn layout_header_cell_edit(
                 return;
             }
         },
-        1 => match ScalarEncoding::parse(text.trim()) {
+        1 => match parse_scalar_encoding_text(text) {
             Some(encoding) => item.encoding = encoding,
             None => {
                 status::set_message(
                     ui,
                     app.status,
-                    "Encoding must be char, short, three, int or byte",
+                    "Choose one of the listed number widths or raw byte",
                 );
                 refresh_schema_doc(app, ui, doc_key);
                 return;
