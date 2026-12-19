@@ -1474,6 +1474,17 @@ fn enum_attr_text(project: &Project, table: &str, attr: &str, text: &str) -> Str
     }
 }
 
+/// Plain display name for a schema layout key in the schema editor's
+/// selector (`vanilla` never appears as a raw key).
+pub fn layout_display_label(format: &str) -> String {
+    match format {
+        "vanilla" => "Vanilla (EO 0.0.28)".to_owned(),
+        "deep" => "Deep (EoPub serv_*.epf)".to_owned(),
+        "emf" => "Map (EMF)".to_owned(),
+        other => format!("{} layout", title_case_label(&other.replace('_', " "))),
+    }
+}
+
 fn layout_plain(format: &str) -> String {
     match format {
         "vanilla" => "Vanilla layout".to_owned(),

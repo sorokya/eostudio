@@ -1904,3 +1904,593 @@ fn w3_schema_update_plain_wording_warnings_and_values() {
     );
     let _ = (preset_combo, summary, checks, headings);
 }
+
+// ---------------------------------------------------------------------------
+// W8: schema editor tabs fit 1024x768 and 1920x1080, stretch their grids,
+// keep Add/Remove with their grids, list enum flags, and show plain encoding
+// descriptions with raw syntax in tooltips.
+// ---------------------------------------------------------------------------
+
+fn schema_grid_visible_rows(
+    h: &mut Harness<App>,
+    grid: bevel::Handle<bevel::Grid<crate::msg::Msg>>,
+    rect: bevel::Rect,
+) -> i32 {
+    let metrics = h.ui().theme_metrics();
+    let border = metrics.field_border.max(0) * 2;
+    let row_h = h.ui()[grid].get_row_height(0).max(1);
+    let inner = (rect.height - border).max(0);
+    ((inner - row_h).max(0) / row_h).max(0)
+}
+
+fn assert_schema_grid_fits(
+    h: &mut Harness<App>,
+    label: &str,
+    grid: bevel::Handle<bevel::Grid<crate::msg::Msg>>,
+    rect: bevel::Rect,
+) {
+    let metrics = h.ui().theme_metrics();
+    let border = metrics.field_border.max(0) * 2;
+    let rows = h.ui()[grid].rows() as i32;
+    let row_h = h.ui()[grid].get_row_height(0).max(1);
+    let inner_h = (rect.height - border).max(0);
+    let vbar = rows * row_h > (inner_h - row_h).max(0);
+    let usable = rect.width
+        - border
+        - if vbar {
+            metrics.scrollbar_size.max(0)
+        } else {
+            0
+        };
+    let columns: Vec<(String, i32)> = h.ui()[grid]
+        .columns()
+        .iter()
+        .map(|column| (column.caption().to_owned(), column.get_width()))
+        .collect();
+    let mut total = 0;
+    for (index, (caption, width)) in columns.iter().enumerate() {
+        let needed = h.ui().text_size(caption, false).width + 13;
+        assert!(
+            *width >= needed,
+            "{label}: column {index} {caption:?} header is clipped: {width} < {needed}"
+        );
+        total += *width;
+    }
+    let widths: Vec<i32> = columns.iter().map(|(_, width)| *width).collect();
+    assert!(
+        total <= usable + 1,
+        "{label}: grid has a horizontal scrollbar: {total} > {usable} ({widths:?})"
+    );
+    assert!(
+        total + 1 >= usable,
+        "{label}: grid columns do not stretch to the pane: {total} < {usable} ({widths:?})"
+    );
+}
+
+fn assert_widget_in_scroll(label: &str, handle_rect: bevel::Rect, scroll_rect: bevel::Rect) {
+    assert!(
+        handle_rect.x >= scroll_rect.x
+            && handle_rect.y >= scroll_rect.y
+            && handle_rect.right() <= scroll_rect.right()
+            && handle_rect.bottom() <= scroll_rect.bottom(),
+        "{label}: {handle_rect:?} is outside the tab scroll box {scroll_rect:?}"
+    );
+}
+
+fn assert_grid_buttons_with_grid(
+    label: &str,
+    grid_rect: bevel::Rect,
+    button_rects: &[bevel::Rect],
+) {
+    for (index, button_rect) in button_rects.iter().enumerate() {
+        let gap = grid_rect.y - button_rect.bottom();
+        assert!(
+            (0..=44).contains(&gap),
+            "{label}: button {index} {button_rect:?} is not next to its grid {grid_rect:?}"
+        );
+        assert!(
+            button_rect.x >= grid_rect.x - 8 && button_rect.right() <= grid_rect.right() + 8,
+            "{label}: button {index} {button_rect:?} is not horizontally with its grid {grid_rect:?}"
+        );
+    }
+}
+
+#[test]
+fn w8_schema_tabs_fit_with_rows_and_plain_labels_at_both_sizes() {
+    for (width, height) in [(1024i32, 768i32), (1920, 1080)] {
+        let label = format!("{width}x{height}");
+        let temp = TempDir::new(&format!("w8-schema-{width}"));
+        let project_dir = temp.path.join("project");
+        build_schema_project(&project_dir);
+        let (_guard, mut h) = launch(project_dir, width, height);
+        let doc = open_schema(&mut h);
+
+        // ---- Fields tab ----
+        tab(&mut h, &doc, 0);
+        let spec2_row = field_row(&h, &doc, "spec2");
+        send_schema(
+            &mut h,
+            crate::msg::SchemaMsg::SelectField {
+                doc: doc.clone(),
+                row: spec2_row,
+            },
+        );
+        let (
+            scroll,
+            scroll_rect,
+            fields_grid,
+            grid_rect,
+            add_btn,
+            remove_btn,
+            desc_edit,
+            detail_scroll,
+            cases_label,
+            cases_grid,
+        ) = {
+            let state = schema_state(&h, &doc);
+            (
+                state.scrolls[crate::schema_doc::TAB_FIELDS],
+                h.widget_rect(state.scrolls[crate::schema_doc::TAB_FIELDS])
+                    .expect("fields scroll visible"),
+                state.fields_grid,
+                h.widget_rect(state.fields_grid)
+                    .expect("fields grid visible"),
+                state.add_field_btn,
+                state.remove_field_btn,
+                state.description_edit,
+                state.detail_scroll,
+                state.cases_label,
+                state.cases_grid,
+            )
+        };
+        let _ = scroll;
+        let visible = schema_grid_visible_rows(&mut h, fields_grid, grid_rect);
+        if width == 1024 {
+            assert!(
+                visible >= 8,
+                "{label}: Fields grid shows {visible} rows, expected at least 8 ({grid_rect:?})"
+            );
+        } else {
+            assert!(
+                visible > 8,
+                "{label}: Fields grid stretches at 1920: only {visible} rows ({grid_rect:?})"
+            );
+        }
+        assert_schema_grid_fits(&mut h, &format!("{label} fields"), fields_grid, grid_rect);
+        if width == 1024 {
+            assert!(
+                grid_rect.width >= scroll_rect.width - 32,
+                "{label}: Fields grid does not stretch: {grid_rect:?} in {scroll_rect:?}"
+            );
+        } else {
+            let detail_rect = h.widget_rect(detail_scroll).expect("detail scroll");
+            assert!(
+                grid_rect.width >= scroll_rect.width / 2 && detail_rect.x > grid_rect.right(),
+                "{label}: Fields grid stretches beside the details: {grid_rect:?} / {detail_rect:?}"
+            );
+        }
+        let add_rect = h.widget_rect(add_btn).expect("Add Field");
+        let remove_rect = h.widget_rect(remove_btn).expect("Remove Field");
+        let desc_rect = h.widget_rect(desc_edit).expect("Description");
+        assert_grid_buttons_with_grid(label.as_str(), grid_rect, &[add_rect, remove_rect]);
+        for (name, rect) in [
+            ("Add Field", add_rect),
+            ("Remove Field", remove_rect),
+            ("Description", desc_rect),
+            ("Fields grid", grid_rect),
+            (
+                "Field details",
+                h.widget_rect(detail_scroll).expect("detail scroll"),
+            ),
+        ] {
+            assert_widget_in_scroll(&format!("{label} {name}"), rect, scroll_rect);
+        }
+        assert_eq!(
+            h.ui()[cases_label].caption(),
+            "Cases of spec2 (2)",
+            "{label}: cases caption names the selected field"
+        );
+        save_app_screenshot(
+            &mut h,
+            &format!("w8-editors-schema-fields-{width}x{height}.png"),
+        );
+        // Cases are reachable inside the field-details scroller at 1024 too.
+        h.ui()[detail_scroll].scroll_to(bevel::Point::new(0, 100_000));
+        let _ = h.render();
+        let detail_rect = h.widget_rect(detail_scroll).expect("detail scroll");
+        let cases_label_rect = h.widget_rect(cases_label).expect("cases label");
+        let cases_grid_rect = h.widget_rect(cases_grid).expect("cases grid");
+        assert!(
+            cases_label_rect.y >= detail_rect.y
+                && cases_label_rect.bottom() <= detail_rect.bottom(),
+            "{label}: cases caption is reachable in the details scroller: {cases_label_rect:?} in {detail_rect:?}"
+        );
+        assert!(
+            cases_grid_rect.bottom() <= detail_rect.bottom() + 2
+                && cases_grid_rect.y >= detail_rect.y,
+            "{label}: cases grid is reachable in the details scroller: {cases_grid_rect:?} in {detail_rect:?}"
+        );
+        h.ui()[detail_scroll].scroll_to(bevel::Point::new(0, 0));
+        let _ = h.render();
+
+        // ---- Enums tab ----
+        tab(&mut h, &doc, 2);
+        let item_type_row = schema_state(&h, &doc)
+            .enum_names
+            .iter()
+            .position(|name| name == "ItemType")
+            .expect("ItemType choice list");
+        send_schema(
+            &mut h,
+            crate::msg::SchemaMsg::SelectEnum {
+                doc: doc.clone(),
+                row: item_type_row,
+            },
+        );
+        let armor_row = schema_state(&h, &doc)
+            .enum_values
+            .iter()
+            .position(|(name, _)| name == "Armor")
+            .expect("Armor value");
+        send_schema(
+            &mut h,
+            crate::msg::SchemaMsg::SelectEnumValue {
+                doc: doc.clone(),
+                row: armor_row,
+            },
+        );
+        let (
+            scroll,
+            scroll_rect,
+            values_grid,
+            grid_rect,
+            flags_list,
+            flags_label,
+            add_value,
+            remove_value,
+            add_flag,
+            remove_flag,
+            add_attr,
+            remove_attr,
+            attrs_grid,
+        ) = {
+            let state = schema_state(&h, &doc);
+            (
+                state.scrolls[crate::schema_doc::TAB_ENUMS],
+                h.widget_rect(state.scrolls[crate::schema_doc::TAB_ENUMS])
+                    .expect("enums scroll visible"),
+                state.values_grid,
+                h.widget_rect(state.values_grid)
+                    .expect("values grid visible"),
+                state.flags_list,
+                state.flags_label,
+                state.add_value_btn,
+                state.remove_value_btn,
+                state.add_flag_btn,
+                state.remove_flag_btn,
+                state.add_attr_btn,
+                state.remove_attr_btn,
+                state.attrs_grid,
+            )
+        };
+        let _ = scroll;
+        let visible = schema_grid_visible_rows(&mut h, values_grid, grid_rect);
+        if width == 1024 {
+            assert!(
+                visible >= 8,
+                "{label}: Enums values grid shows {visible} rows, expected at least 8 ({grid_rect:?})"
+            );
+        } else {
+            assert!(
+                visible > 8,
+                "{label}: Enums values grid stretches at 1920: only {visible} rows"
+            );
+        }
+        assert_schema_grid_fits(
+            &mut h,
+            &format!("{label} enum values"),
+            values_grid,
+            grid_rect,
+        );
+        assert!(
+            grid_rect.width >= scroll_rect.width - 32,
+            "{label}: Enums values grid does not stretch: {grid_rect:?} in {scroll_rect:?}"
+        );
+        let flags_rect = h.widget_rect(flags_list).expect("flags list");
+        let flags_label_rect = h.widget_rect(flags_label).expect("flags label");
+        let attrs_rect = h.widget_rect(attrs_grid).expect("attributes grid");
+        let add_value_rect = h.widget_rect(add_value).expect("Add Value");
+        let remove_value_rect = h.widget_rect(remove_value).expect("Remove Value");
+        let add_flag_rect = h.widget_rect(add_flag).expect("Add Flag");
+        let remove_flag_rect = h.widget_rect(remove_flag).expect("Remove Flag");
+        let add_attr_rect = h.widget_rect(add_attr).expect("Add Attribute");
+        let remove_attr_rect = h.widget_rect(remove_attr).expect("Remove Attribute");
+        assert_grid_buttons_with_grid(
+            &format!("{label} enum values"),
+            grid_rect,
+            &[add_value_rect, remove_value_rect],
+        );
+        // Flag controls sit under the list of existing flags.
+        for (name, rect) in [
+            ("flags list", flags_rect),
+            ("Add Flag", add_flag_rect),
+            ("Remove Flag", remove_flag_rect),
+        ] {
+            assert!(
+                rect.y >= flags_label_rect.y && rect.bottom() <= scroll_rect.bottom(),
+                "{label}: {name} {rect:?} is below/above the flags section in {scroll_rect:?}"
+            );
+        }
+        assert!(
+            add_flag_rect.y >= flags_rect.bottom() && add_flag_rect.y - flags_rect.bottom() <= 24,
+            "{label}: Add Flag is not next to the flag list: {add_flag_rect:?} / {flags_rect:?}"
+        );
+        assert!(
+            add_attr_rect.y >= attrs_rect.bottom() - 1
+                && remove_attr_rect.y >= attrs_rect.bottom() - 1,
+            "{label}: attribute buttons are not with the attributes grid: {add_attr_rect:?} {attrs_rect:?}"
+        );
+        for (name, rect) in [
+            ("Values grid", grid_rect),
+            ("Flags list", flags_rect),
+            ("Attributes grid", attrs_rect),
+            ("Add Value", add_value_rect),
+            ("Remove Value", remove_value_rect),
+            ("Add Flag", add_flag_rect),
+            ("Remove Flag", remove_flag_rect),
+            ("Add Attribute", add_attr_rect),
+            ("Remove Attribute", remove_attr_rect),
+        ] {
+            assert_widget_in_scroll(&format!("{label} {name}"), rect, scroll_rect);
+        }
+        let flag_items = h.ui()[flags_list].len();
+        assert_eq!(flag_items, 2, "{label}: ItemType lists its existing flags");
+        let flag_texts: Vec<String> = (0..flag_items)
+            .map(|row| h.ui()[flags_list].text(row))
+            .collect();
+        assert!(
+            flag_texts.iter().any(|text| text == "equippable")
+                && flag_texts.iter().any(|text| text == "key"),
+            "{label}: flag list names existing flags: {flag_texts:?}"
+        );
+        assert_eq!(
+            h.ui()[flags_label].caption(),
+            "Flags (2)",
+            "{label}: flags caption counts existing flags"
+        );
+        let armor_value_row = schema_state(&h, &doc)
+            .enum_values
+            .iter()
+            .position(|(name, _)| name == "Armor")
+            .expect("Armor value row");
+        assert_eq!(
+            h.ui()[values_grid].cell(armor_value_row, 2),
+            "true",
+            "{label}: flag checkbox columns stay usable next to the flag list"
+        );
+        save_app_screenshot(
+            &mut h,
+            &format!("w8-editors-schema-enums-{width}x{height}.png"),
+        );
+        // Add a flag through the controls, list it, select it, and remove it.
+        send_schema(
+            &mut h,
+            crate::msg::SchemaMsg::NewFlag {
+                doc: doc.clone(),
+                text: "w8_test_flag".into(),
+            },
+        );
+        send_schema(
+            &mut h,
+            crate::msg::SchemaMsg::AddEnumFlag { doc: doc.clone() },
+        );
+        assert_eq!(
+            h.ui()[flags_list].len(),
+            3,
+            "{label}: adding a flag updates the visible flag list"
+        );
+        assert_eq!(
+            schema_state(&h, &doc).selected_flag.as_deref(),
+            Some("w8_test_flag"),
+            "{label}: the added flag is selected in the list"
+        );
+        send_schema(
+            &mut h,
+            crate::msg::SchemaMsg::RemoveEnumFlag { doc: doc.clone() },
+        );
+        assert_eq!(
+            h.ui()[flags_list].len(),
+            2,
+            "{label}: removing the selected flag updates the list"
+        );
+
+        // ---- File Layouts tab ----
+        tab(&mut h, &doc, 3);
+        let spec2_layout_row = schema_state(&h, &doc)
+            .layout_rows
+            .iter()
+            .position(|meta| meta.field.as_deref() == Some("spec2") && meta.depth == 0)
+            .expect("spec2 layout row");
+        send_schema(
+            &mut h,
+            crate::msg::SchemaMsg::SelectLayoutItem {
+                doc: doc.clone(),
+                row: spec2_layout_row,
+            },
+        );
+        let (
+            scroll,
+            scroll_rect,
+            layout_grid,
+            grid_rect,
+            header_grid,
+            header_rect,
+            combo,
+            summary,
+            up_btn,
+            down_btn,
+            insert_btn,
+            remove_layout_btn,
+            add_header_btn,
+            remove_header_btn,
+            magic_edit,
+            header_label,
+        ) = {
+            let state = schema_state(&h, &doc);
+            (
+                state.scrolls[crate::schema_doc::TAB_LAYOUTS],
+                h.widget_rect(state.scrolls[crate::schema_doc::TAB_LAYOUTS])
+                    .expect("layouts scroll visible"),
+                state.layout_grid,
+                h.widget_rect(state.layout_grid)
+                    .expect("layout grid visible"),
+                state.layout_header_grid,
+                h.widget_rect(state.layout_header_grid)
+                    .expect("header grid visible"),
+                state.layout_combo,
+                state.layout_summary,
+                state.layout_up_btn,
+                state.layout_down_btn,
+                state.layout_insert_btn,
+                state.layout_remove_btn,
+                state.layout_header_add_btn,
+                state.layout_header_remove_btn,
+                state.layout_header_magic_edit,
+                state.layout_header_label,
+            )
+        };
+        let _ = scroll;
+        let visible = schema_grid_visible_rows(&mut h, layout_grid, grid_rect);
+        if width == 1024 {
+            assert!(
+                visible >= 8,
+                "{label}: File Layouts grid shows {visible} rows, expected at least 8 ({grid_rect:?})"
+            );
+        } else {
+            assert!(
+                visible > 8,
+                "{label}: File Layouts grid stretches at 1920: only {visible} rows"
+            );
+        }
+        let header_visible = schema_grid_visible_rows(&mut h, header_grid, header_rect);
+        assert!(
+            header_visible >= 4,
+            "{label}: File Header grid shows {header_visible} rows, expected at least 4 ({header_rect:?})"
+        );
+        assert_schema_grid_fits(
+            &mut h,
+            &format!("{label} file layouts"),
+            layout_grid,
+            grid_rect,
+        );
+        assert_schema_grid_fits(
+            &mut h,
+            &format!("{label} file header"),
+            header_grid,
+            header_rect,
+        );
+        assert!(
+            grid_rect.width >= scroll_rect.width - 32,
+            "{label}: File Layouts grid does not stretch: {grid_rect:?} in {scroll_rect:?}"
+        );
+        assert_eq!(
+            h.ui()[combo].text(),
+            "Vanilla (EO 0.0.28)",
+            "{label}: layout picker shows a plain display name"
+        );
+        let summary_text = h.ui()[summary].caption().to_owned();
+        assert!(
+            !summary_text.contains("(s)")
+                && !summary_text.contains("magic")
+                && summary_text.contains("layout entries")
+                && summary_text.contains("header entries"),
+            "{label}: layout summary is plain and plural: {summary_text:?}"
+        );
+        assert_eq!(h.ui()[header_label].caption(), "File Header");
+        let up_rect = h.widget_rect(up_btn).expect("Up");
+        let down_rect = h.widget_rect(down_btn).expect("Down");
+        let insert_rect = h.widget_rect(insert_btn).expect("Insert");
+        let remove_rect = h.widget_rect(remove_layout_btn).expect("Remove layout");
+        let add_header_rect = h.widget_rect(add_header_btn).expect("Add Header");
+        let remove_header_rect = h.widget_rect(remove_header_btn).expect("Remove Header");
+        let magic_rect = h.widget_rect(magic_edit).expect("Magic edit");
+        assert_grid_buttons_with_grid(
+            &format!("{label} layouts"),
+            grid_rect,
+            &[up_rect, down_rect, insert_rect, remove_rect],
+        );
+        assert!(
+            add_header_rect.bottom() <= header_rect.y
+                && header_rect.y - add_header_rect.bottom() <= 32
+                && remove_header_rect.bottom() <= header_rect.y
+                && magic_rect.right() <= scroll_rect.right() - 2,
+            "{label}: header controls sit with the File Header grid: {header_rect:?} / {add_header_rect:?} / {magic_rect:?}"
+        );
+        for (name, rect) in [
+            ("File Layouts grid", grid_rect),
+            ("File Header grid", header_rect),
+            ("Up", up_rect),
+            ("Down", down_rect),
+            ("Insert", insert_rect),
+            ("Remove layout", remove_rect),
+            ("Add Header", add_header_rect),
+            ("Remove Header", remove_header_rect),
+            ("Magic", magic_rect),
+        ] {
+            assert_widget_in_scroll(&format!("{label} {name}"), rect, scroll_rect);
+        }
+        // Visible encoding cells are plain; raw syntax lives in the tooltip.
+        let layout_cells: Vec<(usize, String, String, Option<String>)> = (0..h.ui()[layout_grid]
+            .rows())
+            .map(|row| {
+                let text = h.ui()[layout_grid].cell(row, crate::schema_doc::LAYOUT_COL_ENCODING);
+                let hint = h.ui()[layout_grid]
+                    .cell_hint(row, crate::schema_doc::LAYOUT_COL_ENCODING)
+                    .map(str::to_owned);
+                (row, text, hint.clone().unwrap_or_default(), hint)
+            })
+            .collect();
+        for (row, text, _hint, hint) in &layout_cells {
+            assert!(
+                !text.contains("string(")
+                    && !text.contains("length `")
+                    && !text.contains("fixed_string")
+                    && !text.contains('`'),
+                "{label}: layout encoding cell {row} shows code syntax: {text:?}"
+            );
+            let shows_syntax = hint
+                .as_deref()
+                .is_some_and(|hint| !hint.is_empty() && hint != text);
+            assert!(
+                shows_syntax,
+                "{label}: layout encoding cell {row} has no syntax tooltip: {hint:?}"
+            );
+        }
+        let name_layout_row = schema_state(&h, &doc)
+            .layout_rows
+            .iter()
+            .position(|meta| meta.field.as_deref() == Some("name") && meta.depth == 0)
+            .expect("name layout item");
+        assert_eq!(
+            h.ui()[layout_grid].cell(name_layout_row, crate::schema_doc::LAYOUT_COL_ENCODING),
+            "Text, length from name_length",
+            "{label}: a string encoding reads as a plain description"
+        );
+        assert_eq!(
+            h.ui()[layout_grid].cell_hint(name_layout_row, crate::schema_doc::LAYOUT_COL_ENCODING),
+            Some("string(length `name_length`)"),
+            "{label}: the encoding tooltip carries the raw syntax"
+        );
+        let name_header_row = 0;
+        let header_role = h.ui()[header_grid].cell(name_header_row, 0);
+        let header_encoding = h.ui()[header_grid].cell(name_header_row, 1);
+        assert!(
+            !header_role.contains('_') && header_encoding.to_lowercase().contains("number"),
+            "{label}: header cells are plain: {header_role:?}, {header_encoding:?}"
+        );
+        save_app_screenshot(
+            &mut h,
+            &format!("w8-editors-schema-layouts-{width}x{height}.png"),
+        );
+    }
+}

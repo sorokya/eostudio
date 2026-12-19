@@ -1150,7 +1150,7 @@ pub fn apply_thumb_ready(
     picker: &mut RecordPicker,
 ) {
     for document in documents {
-        let Some(editor) = document.editor.as_ref() else {
+        let Some(editor) = document.editor.as_mut() else {
             continue;
         };
         for binding in editor.fields.values() {

@@ -1355,18 +1355,51 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         .and_then(|editor| editor.ref_list_modal.as_ref())
         .expect("generic reference-list modal open")
         .clone();
-    assert_eq!(modal.slot_buttons.len(), 4);
-    assert!(modal.entries.iter().any(|entry| entry.name == "Heal"));
-    h.send(Msg::Editor(EditorMsg::RefListSlotPick {
+    assert_eq!(modal.slots, 4);
+    let heal_entry = modal
+        .entries
+        .iter()
+        .position(|entry| entry.name == "Heal")
+        .expect("Heal spell entry");
+    let heal_row = modal
+        .rows
+        .iter()
+        .position(|entry| *entry == heal_entry)
+        .expect("Heal row in the spell list");
+    assert_eq!(
+        h.ui()[modal.filter].placeholder_text(),
+        "Filter spells\u{2026}"
+    );
+    h.send(Msg::Editor(EditorMsg::RefListFilter {
         doc: master_doc.clone(),
-        slot: 0,
+        text: "Heal".into(),
     }));
     let _ = h.render();
-    assert!(h.ui()[modal.pick_list].is_open());
-    assert_eq!(h.ui()[modal.pick_list].placeholder_text(), "Filter\u{2026}");
-    h.send(Msg::Editor(EditorMsg::RefListSlotPicked {
+    let filtered = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == master_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.ref_list_modal.as_ref())
+        .expect("modal still open")
+        .clone();
+    assert!(
+        filtered
+            .rows
+            .iter()
+            .any(|row| filtered.entries[*row].name == "Heal"),
+        "filter keeps matching spells"
+    );
+    assert!(
+        h.ui()[filtered.list].len() == filtered.rows.len(),
+        "the list rows follow the filter"
+    );
+    let _ = heal_row;
+    h.send(Msg::Editor(EditorMsg::RefListToggle {
         doc: master_doc.clone(),
-        index: 1,
+        row: 0,
+        checked: true,
     }));
     let _ = h.render();
     h.send(Msg::Editor(EditorMsg::RefListResult {

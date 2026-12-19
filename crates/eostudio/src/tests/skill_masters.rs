@@ -191,47 +191,32 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
     h.click_widget(requires_button);
     let _ = h.render();
     let _ = h.render();
-    h.send(Msg::Editor(EditorMsg::RefListSlotPick {
+    let modal = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == master_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.ref_list_modal.as_ref())
+        .expect("required-spells modal open")
+        .clone();
+    assert!(
+        h.ui()[modal.list].len() > 2,
+        "the modal shows a searchable spell list"
+    );
+    assert_eq!(
+        h.ui()[modal.filter].placeholder_text(),
+        "Filter spells\u{2026}",
+        "the spell list has a filter box"
+    );
+    let before_checked = h.ui()[modal.list].item(0).is_checked().unwrap_or(false);
+    h.send(Msg::Editor(EditorMsg::RefListToggle {
         doc: master_doc.clone(),
-        slot: 0,
+        row: 0,
+        checked: !before_checked,
     }));
     let _ = h.render();
-    let pick_list = {
-        let modal = h
-            .app()
-            .documents
-            .iter()
-            .find(|document| document.key == master_doc)
-            .and_then(|document| document.editor.as_ref())
-            .and_then(|editor| editor.ref_list_modal.as_ref())
-            .expect("required-spells modal open")
-            .clone();
-        assert!(
-            h.ui()[modal.pick_list].is_open(),
-            "modal spell picker opened"
-        );
-        modal.pick_list
-    };
-    let anchor = h.ui().popup_anchor(0).expect("modal spell picker anchor");
-    let popup = h.ui().popup_rect(0).expect("modal spell picker popup rect");
-    assert!(
-        anchor.x > 40 && anchor.y > 30,
-        "modal picker anchor is at its slot field, not the window top-left: {anchor:?}"
-    );
-    assert!(
-        popup.x > 30 && popup.y >= anchor.bottom() - 1,
-        "modal picker opens below its slot field: popup {popup:?}, anchor {anchor:?}"
-    );
-    assert!(
-        popup.x <= anchor.x && popup.right() >= anchor.x + 100,
-        "modal picker is horizontally attached to its slot field: popup {popup:?}, anchor {anchor:?}"
-    );
-    let _ = h.render();
-    save_app_screenshot(&mut h, "m47-w3-required-spells-picker.png");
-    h.send(Msg::Editor(EditorMsg::RefListSlotPickCancelled {
-        doc: master_doc.clone(),
-    }));
-    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-w3-required-spells-list.png");
     h.send(Msg::Editor(EditorMsg::RefListResult {
         doc: master_doc.clone(),
         result: bevel::ModalResult::Cancel,
@@ -246,7 +231,6 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
             .is_some_and(|editor| editor.ref_list_modal.is_none()),
         "modal closed after cancel"
     );
-    let _ = pick_list;
 
     // 22. Map Items (gfx023) preview drawn on the isometric stage.
     h.send(Msg::Document(DocumentMsg::CloseAll));
@@ -1155,71 +1139,91 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         Some(i64::from(required_id)),
         "existing required spell slot is loaded into the modal"
     );
-    let caption = h.ui()[modal.slot_buttons[0]].caption().to_owned();
-    assert_eq!(
-        caption, required_name,
-        "existing required spell shows its name in slot 1"
-    );
-    let option = modal
+    let option_index = modal
         .entries
         .iter()
-        .find(|entry| entry.id == i64::from(required_id))
-        .expect("required spell is in the picker entries");
+        .position(|entry| entry.id == i64::from(required_id))
+        .expect("required spell is in the list entries");
+    let option = modal.entries[option_index].clone();
+    let required_row = modal
+        .rows
+        .iter()
+        .position(|entry| *entry == option_index)
+        .expect("required spell is shown in the list");
     assert_eq!(
-        modal.slot_icon_keys[0], option.icon_key,
-        "existing required spell shows its icon key"
+        h.ui()[modal.list].item(required_row).caption(),
+        required_name,
+        "existing required spell shows its name in the list"
+    );
+    assert_eq!(
+        h.ui()[modal.list].item(required_row).is_checked(),
+        Some(true),
+        "existing required spell is checked"
     );
     assert!(
         option.icon_key.is_some(),
         "the real spell data has an icon for the required spell"
     );
-    assert_eq!(
-        modal.slot_buttons.len(),
-        4,
-        "the modal offers four required-spell slots"
+    assert!(
+        modal
+            .image_indices
+            .contains_key(option.icon_key.as_ref().unwrap()),
+        "the spell row has an icon in the image list"
     );
+    assert_eq!(modal.slots, 4, "the modal offers four required-spell slots");
     save_app_screenshot(&mut h, "fb4-shell-required-spells-1024.png");
 
-    // Remove slot 1 and fill slot 2 through the modal's picker, then OK writes
+    // Uncheck the existing required spell and check another, then OK writes
     // one undoable command and updates the button count.
-    h.send(Msg::Editor(EditorMsg::RefListSlotPick {
+    h.send(Msg::Editor(EditorMsg::RefListToggle {
         doc: doc.clone(),
-        slot: 0,
+        row: required_row,
+        checked: false,
     }));
     let _ = h.render();
-    assert!(h.ui()[modal.pick_list].is_open(), "slot 1 picker opens");
-    h.send(Msg::Editor(EditorMsg::RefListSlotPicked {
-        doc: doc.clone(),
-        index: 0,
-    }));
-    let _ = h.render();
-    assert_eq!(
-        h.ui()[modal.slot_buttons[0]].caption(),
-        "(none)",
-        "picking the first entry clears the required spell slot"
+    assert!(
+        h.ui()[modal.list]
+            .item(required_row)
+            .is_checked()
+            .is_some_and(|checked| !checked),
+        "unchecking clears the required spell"
     );
-    h.send(Msg::Editor(EditorMsg::RefListSlotPick {
+    assert!(
+        h.ui()[modal.chosen_label]
+            .caption()
+            .starts_with("Chosen (0 of 4)"),
+        "the chosen summary follows the selection"
+    );
+    let picked_row = (modal.entries.len() > 2).then_some(0).expect("another row");
+    let picked_option = modal.entries[modal.rows[picked_row]].clone();
+    assert_ne!(picked_option.id, 0);
+    h.send(Msg::Editor(EditorMsg::RefListToggle {
         doc: doc.clone(),
-        slot: 1,
+        row: picked_row,
+        checked: true,
     }));
     let _ = h.render();
-    h.send(Msg::Editor(EditorMsg::RefListSlotPicked {
-        doc: doc.clone(),
-        index: 2,
-    }));
-    let _ = h.render();
-    let picked = modal.entries.get(2).expect("second spell option").clone();
-    assert_ne!(picked.id, 0);
-    let picked_caption = h.ui()[modal.slot_buttons[1]].caption().to_owned();
-    assert_eq!(picked_caption, picked.name, "slot 2 shows the picked spell");
+    assert!(
+        h.ui()[modal.list]
+            .item(picked_row)
+            .is_checked()
+            .is_some_and(|checked| checked),
+        "checking selects the spell"
+    );
+    assert!(
+        h.ui()[modal.chosen_label]
+            .caption()
+            .contains(&picked_option.name),
+        "the chosen summary names the chosen spell"
+    );
     h.send(Msg::Editor(EditorMsg::RefListResult {
         doc: doc.clone(),
         result: bevel::ModalResult::Ok,
     }));
     let _ = h.render();
     let expected = Value::List(vec![
+        Value::Int(picked_option.id),
         Value::Int(0),
-        Value::Int(picked.id),
         Value::Int(0),
         Value::Int(0),
     ]);
@@ -1319,8 +1323,18 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         .ref_list_modal
         .clone()
         .expect("required spells modal");
+    let wide_option = wide_modal
+        .entries
+        .iter()
+        .position(|entry| entry.id == i64::from(required_id))
+        .expect("required spell entry");
+    let wide_row = wide_modal
+        .rows
+        .iter()
+        .position(|entry| *entry == wide_option)
+        .expect("required spell row");
     assert_eq!(
-        wide.ui()[wide_modal.slot_buttons[0]].caption(),
+        wide.ui()[wide_modal.list].item(wide_row).caption(),
         required_name,
         "existing required spell shows its name at 1920x1080"
     );
@@ -1533,5 +1547,243 @@ fn ux_polish_skill_master_grid_labels_distribution_and_dashes() {
                 .any(|caption| caption.starts_with("Min level") || caption.starts_with("Max level")),
             "{width}x{height}: abbreviated Min/Max level labels are gone"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// W8: Required spells opens a searchable checklist of spells with icons,
+// capped at four, sized to content and fitting 1024x768 and 1920x1080.
+// ---------------------------------------------------------------------------
+
+fn w8_ref_list_modal(h: &Harness<App>, doc: &DocKey) -> crate::editor::record::RefListModal {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.ref_list_modal.as_ref())
+        .expect("required spells dialog open")
+        .clone()
+}
+
+#[test]
+fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping w8 required spells dialog: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping w8 required spells dialog: client test data is missing");
+        return;
+    };
+    for (width, height) in [(1024i32, 768i32), (1920, 1080)] {
+        let label = format!("{width}x{height}");
+        let temp = TempDir::new(&format!("w8-required-spells-{width}"));
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        fs::create_dir_all(&config).expect("create test config");
+        let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+        let (master_key, master_row) = u1_find_skill_master(&project)
+            .or_else(|| {
+                m47_v1_sorted_keys(&project, "skill_masters")
+                    .into_iter()
+                    .next()
+                    .map(|key| (key, 0))
+            })
+            .expect("a skill master");
+        let _hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        while h.app().open.is_none() {
+            assert!(
+                h.wait_for_message(Duration::from_secs(30)),
+                "{label}: project load"
+            );
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width, height);
+        let _ = h.render();
+        let doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
+        let grid = w2_editor(&h, &doc)
+            .grids
+            .get(&FieldPath::new("skills"))
+            .expect("skills grid")
+            .grid;
+        h.ui()[grid].select(Some((master_row, 0)));
+        h.send(Msg::Editor(EditorMsg::GridSelected {
+            doc: doc.clone(),
+            path: FieldPath::new("skills"),
+            row: master_row,
+        }));
+        let _ = h.render();
+        let button = w2_editor(&h, &doc)
+            .master_details
+            .get(&FieldPath::new("skills"))
+            .expect("skills master detail")
+            .detail_lists
+            .iter()
+            .find(|list| list.field.name == "skill_requirements")
+            .map(|list| list.button)
+            .expect("Required spells button");
+        h.click_widget(button);
+        let _ = h.render();
+        let _ = h.render();
+        let modal = w8_ref_list_modal(&h, &doc);
+        let filter_rect = h.widget_rect(modal.filter).expect("filter box");
+        let list_rect = h.widget_rect(modal.list).expect("spell list");
+        let chosen_rect = h.widget_rect(modal.chosen_label).expect("chosen summary");
+        assert_eq!(
+            h.ui()[modal.filter].placeholder_text(),
+            "Filter spells\u{2026}",
+            "{label}: searchable spell filter"
+        );
+        assert!(
+            list_rect.width > 400 && list_rect.height > 150,
+            "{label}: spell list fills the dialog: {list_rect:?}"
+        );
+        assert!(
+            filter_rect.x >= 0
+                && list_rect.x >= 0
+                && list_rect.right() <= width - 8
+                && list_rect.bottom() <= height - 8
+                && chosen_rect.bottom() <= height - 8,
+            "{label}: dialog content fits the window: filter={filter_rect:?} list={list_rect:?} chosen={chosen_rect:?}"
+        );
+        let all_rows = modal.rows.len();
+        assert!(
+            all_rows > 4 && h.ui()[modal.list].len() == all_rows,
+            "{label}: every spell appears in the checklist ({all_rows})"
+        );
+        assert!(
+            h.ui()[modal.list].item(0).is_checked().is_some(),
+            "{label}: spell rows have check boxes for multi-select"
+        );
+        assert!(
+            !modal.image_indices.is_empty() && modal.list_images.len() >= 2,
+            "{label}: spell rows carry their icons"
+        );
+        assert_eq!(modal.slots, 4, "{label}: capped at four spells");
+        assert!(
+            h.app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.editor.as_ref())
+                .is_some_and(|editor| editor.ref_list_modal.is_some()),
+            "{label}: the modal is open"
+        );
+
+        // Filter box narrows the checklist.
+        h.focus_widget(modal.filter);
+        h.type_text("Heal");
+        let _ = h.render();
+        let filtered = w8_ref_list_modal(&h, &doc);
+        assert!(
+            !filtered.rows.is_empty() && filtered.rows.len() < all_rows,
+            "{label}: filtering narrows the spell list ({} of {all_rows})",
+            filtered.rows.len()
+        );
+        assert!(
+            filtered
+                .rows
+                .iter()
+                .all(|row| filtered.entries[*row].name.to_lowercase().contains("heal")),
+            "{label}: filtered rows match the search"
+        );
+        assert_eq!(
+            h.ui()[filtered.list].len(),
+            filtered.rows.len(),
+            "{label}: the visible list follows the filter"
+        );
+        h.send(Msg::Editor(EditorMsg::RefListFilter {
+            doc: doc.clone(),
+            text: String::new(),
+        }));
+        let _ = h.render();
+        let restored = w8_ref_list_modal(&h, &doc);
+        h.ui()[restored.filter].set_text("");
+        let _ = h.render();
+        assert_eq!(
+            restored.rows.len(),
+            all_rows,
+            "{label}: clearing the filter restores every spell"
+        );
+
+        // Choose four, then a fifth is refused.
+        h.send(Msg::Editor(EditorMsg::RefListClear { doc: doc.clone() }));
+        let _ = h.render();
+        for row in 0..4 {
+            h.send(Msg::Editor(EditorMsg::RefListToggle {
+                doc: doc.clone(),
+                row,
+                checked: true,
+            }));
+            let _ = h.render();
+        }
+        let four = w8_ref_list_modal(&h, &doc);
+        assert_eq!(
+            four.draft.iter().filter(|id| **id != 0).count(),
+            4,
+            "{label}: four spells can be chosen"
+        );
+        assert!(
+            h.ui()[four.chosen_label]
+                .caption()
+                .starts_with("Chosen (4 of 4):"),
+            "{label}: chosen summary shows four of four: {}",
+            h.ui()[four.chosen_label].caption()
+        );
+        h.send(Msg::Editor(EditorMsg::RefListToggle {
+            doc: doc.clone(),
+            row: 4,
+            checked: true,
+        }));
+        let _ = h.render();
+        let still_four = w8_ref_list_modal(&h, &doc);
+        assert_eq!(
+            still_four.draft.iter().filter(|id| **id != 0).count(),
+            4,
+            "{label}: a fifth choice is refused"
+        );
+        assert_eq!(
+            h.ui()[still_four.list].item(4).is_checked(),
+            Some(false),
+            "{label}: the refused row stays unchecked"
+        );
+        let status = h.app().status;
+        let message = h.ui()[status]
+            .text(crate::shell::status::MESSAGE)
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            message.contains("up to 4 spells"),
+            "{label}: the refusal explains the limit: {message:?}"
+        );
+        save_app_screenshot(
+            &mut h,
+            &format!("w8-editors-required-spells-{width}x{height}.png"),
+        );
+        // Clear Chosen empties the selection; the dialog closes cleanly.
+        h.click_widget(still_four.clear_button);
+        let _ = h.render();
+        let cleared = w8_ref_list_modal(&h, &doc);
+        assert!(
+            cleared.draft.iter().all(|id| *id == 0),
+            "{label}: Clear Chosen empties the selection"
+        );
+        h.send(Msg::Editor(EditorMsg::RefListResult {
+            doc: doc.clone(),
+            result: bevel::ModalResult::Cancel,
+        }));
+        let _ = h.render();
+        assert!(
+            h.app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.editor.as_ref())
+                .is_some_and(|editor| editor.ref_list_modal.is_none()),
+            "{label}: the dialog closes on Cancel"
+        );
+        drop(h);
     }
 }

@@ -2278,3 +2278,229 @@ fn quest_edges_screenshots_four_real_quests_at_both_sizes() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// W8: the state graph scrolls and zooms (buttons, keys, scroll bars), fits to
+// the window, and every node can be brought into view at 1024x768.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
+    for (width, height) in [(1024i32, 768i32), (1920, 1080)] {
+        let label = format!("{width}x{height}");
+        let Some((mut h, _temp, _hooks, _project, key)) = load_fixture_sized(
+            &format!("w8-graph-{width}"),
+            width as u32,
+            height as u32,
+            |project| {
+                project
+                    .quests
+                    .iter()
+                    .find(|(_, source)| source.text.contains("Ayla's Quest"))
+                    .or_else(|| {
+                        project.quests.iter().find(|(_, source)| {
+                            eostudio_quest::parse(&source.text, Dialect::Original)
+                                .ast
+                                .states
+                                .len()
+                                >= 6
+                        })
+                    })
+                    .map(|(key, _)| key.clone())
+            },
+        ) else {
+            eprintln!(
+                "skipping w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes: test data is missing"
+            );
+            return;
+        };
+        let Some(key) = key else {
+            eprintln!("skipping graph test: no multi-state quest found");
+            return;
+        };
+        let doc = open_quest(&mut h, &key);
+        h.send(Msg::Quest(QuestMsg::TabSelected {
+            doc: doc.clone(),
+            index: 1,
+        }));
+        wait_graph_ready(&mut h, &doc);
+        let (canvas, hbar, vbar, zoom_label, graph_size) = {
+            let quest = quest_doc_state(&h, &doc);
+            (
+                quest.graph_canvas,
+                quest.graph_hbar,
+                quest.graph_vbar,
+                quest.graph_zoom_label,
+                quest.graph_size,
+            )
+        };
+        let canvas_rect = h.widget_rect(canvas).expect("graph canvas visible");
+        let hbar_rect = h.widget_rect(hbar).expect("horizontal graph scrollbar");
+        let vbar_rect = h.widget_rect(vbar).expect("vertical graph scrollbar");
+        assert!(
+            canvas_rect.width >= 500 && canvas_rect.height >= 250,
+            "{label}: graph canvas keeps a usable size below the toolbar: {canvas_rect:?}"
+        );
+        assert!(
+            hbar_rect.height > 8
+                && hbar_rect.width >= canvas_rect.width
+                && hbar_rect.y >= canvas_rect.bottom() - 1,
+            "{label}: horizontal scrollbar sits under the canvas: {hbar_rect:?} / {canvas_rect:?}"
+        );
+        assert!(
+            vbar_rect.width > 8
+                && vbar_rect.height >= canvas_rect.height
+                && vbar_rect.x >= canvas_rect.right() - 1,
+            "{label}: vertical scrollbar sits beside the canvas: {vbar_rect:?} / {canvas_rect:?}"
+        );
+        assert!(
+            graph_size.0 > 400 && graph_size.1 > 200,
+            "{label}: graph canvas laid out: {graph_size:?}"
+        );
+        let initial_zoom = quest_doc_state(&h, &doc).graph_zoom;
+        assert!(
+            h.ui()[zoom_label].caption().ends_with('%'),
+            "{label}: zoom percentage shown: {}",
+            h.ui()[zoom_label].caption()
+        );
+        assert!(
+            !h.ui()[hbar].is_visible() || h.ui()[hbar].is_enabled() || h.ui()[vbar].is_enabled(),
+            "{label}: scrollbars are laid out"
+        );
+        save_app_screenshot(
+            &mut h,
+            &format!("w8-editors-quest-graph-{width}x{height}.png"),
+        );
+
+        // Keyboard zoom in/out and pan, then fit to the window.
+        h.focus_widget(canvas);
+        h.press_key(InputKey::Char('+'), Modifiers::NONE);
+        let _ = h.render();
+        let zoomed_in = quest_doc_state(&h, &doc).graph_zoom;
+        assert!(
+            zoomed_in > initial_zoom + 0.01,
+            "{label}: + key zooms in: {initial_zoom} -> {zoomed_in}"
+        );
+        assert_eq!(
+            h.ui()[zoom_label].caption(),
+            format!("{:.0}%", zoomed_in * 100.0),
+            "{label}: the zoom label follows the scale"
+        );
+        h.press_key(InputKey::Char('-'), Modifiers::NONE);
+        let _ = h.render();
+        let zoomed_out = quest_doc_state(&h, &doc).graph_zoom;
+        assert!(
+            zoomed_out < zoomed_in - 0.01,
+            "{label}: - key zooms out: {zoomed_in} -> {zoomed_out}"
+        );
+        // Pan with arrows.
+        let before_pan = quest_doc_state(&h, &doc).graph_pan;
+        h.press_key(InputKey::Right, Modifiers::NONE);
+        let _ = h.render();
+        let after_pan = quest_doc_state(&h, &doc).graph_pan;
+        assert!(
+            (after_pan.0 - before_pan.0).abs() > 1.0,
+            "{label}: arrow keys pan the graph: {before_pan:?} -> {after_pan:?}"
+        );
+        // Fit to Window shows the whole graph.
+        h.press_key(InputKey::Home, Modifiers::NONE);
+        let _ = h.render();
+        let (fit_pan, fit_zoom) = {
+            let quest = quest_doc_state(&h, &doc);
+            (quest.graph_pan, quest.graph_zoom)
+        };
+        for node in &quest_doc_state(&h, &doc).graph.nodes {
+            let left = fit_pan.0 + node.x * fit_zoom;
+            let top = fit_pan.1 + node.y * fit_zoom;
+            let right = left + node.width * fit_zoom;
+            let bottom = top + node.height * fit_zoom;
+            assert!(
+                left >= -1.0
+                    && top >= -1.0
+                    && right <= graph_size.0 as f32 + 1.0
+                    && bottom <= graph_size.1 as f32 + 1.0,
+                "{label}: Fit to Window shows {}: ({left},{top})..({right},{bottom}) in {graph_size:?}",
+                node.state
+            );
+        }
+
+        // Zoom in until the graph scrolls, then move a scroll bar.
+        let mut scroll_axis = None;
+        for _ in 0..8 {
+            h.press_key(InputKey::Char('+'), Modifiers::NONE);
+            let _ = h.render();
+            let (hbar_enabled, vbar_enabled) =
+                (h.ui()[hbar].is_enabled(), h.ui()[vbar].is_enabled());
+            if hbar_enabled || vbar_enabled {
+                scroll_axis = Some((hbar_enabled, vbar_enabled));
+                break;
+            }
+        }
+        let (hbar_enabled, vbar_enabled) =
+            scroll_axis.expect("zooming in makes at least one scroll bar active");
+        if hbar_enabled {
+            let pos = h.ui()[hbar].get_position();
+            let before = quest_doc_state(&h, &doc).graph_pan.0;
+            h.send(Msg::Quest(QuestMsg::GraphScroll {
+                doc: doc.clone(),
+                horizontal: true,
+                pos: pos + 24,
+            }));
+            let _ = h.render();
+            let after = quest_doc_state(&h, &doc).graph_pan.0;
+            assert!(
+                (after - before).abs() > 1.0,
+                "{label}: horizontal scroll bar pans the graph: {before} -> {after}"
+            );
+        }
+        if vbar_enabled {
+            let pos = h.ui()[vbar].get_position();
+            let before = quest_doc_state(&h, &doc).graph_pan.1;
+            h.send(Msg::Quest(QuestMsg::GraphScroll {
+                doc: doc.clone(),
+                horizontal: false,
+                pos: pos + 24,
+            }));
+            let _ = h.render();
+            let after = quest_doc_state(&h, &doc).graph_pan.1;
+            assert!(
+                (after - before).abs() > 1.0,
+                "{label}: vertical scroll bar pans the graph: {before} -> {after}"
+            );
+        }
+
+        // Every node can be centred and seen fully at 1024x768 by panning.
+        for node_index in 0..quest_doc_state(&h, &doc).graph.nodes.len() {
+            let (node, zoom, pan) = {
+                let quest = quest_doc_state(&h, &doc);
+                (
+                    quest.graph.nodes[node_index].clone(),
+                    quest.graph_zoom,
+                    quest.graph_pan,
+                )
+            };
+            let target_x = graph_size.0 as f32 / 2.0 - (node.x + node.width / 2.0) * zoom;
+            let target_y = graph_size.1 as f32 / 2.0 - (node.y + node.height / 2.0) * zoom;
+            h.send(Msg::Quest(QuestMsg::GraphPan {
+                doc: doc.clone(),
+                dx: (target_x - pan.0).round() as i32,
+                dy: (target_y - pan.1).round() as i32,
+            }));
+            let _ = h.render();
+            let quest = quest_doc_state(&h, &doc);
+            let left = quest.graph_pan.0 + node.x * quest.graph_zoom;
+            let top = quest.graph_pan.1 + node.y * quest.graph_zoom;
+            let right = left + node.width * quest.graph_zoom;
+            let bottom = top + node.height * quest.graph_zoom;
+            assert!(
+                left >= -1.0
+                    && top >= -1.0
+                    && right <= graph_size.0 as f32 + 1.0
+                    && bottom <= graph_size.1 as f32 + 1.0,
+                "{label}: node {} at line {} is reachable: ({left},{top})..({right},{bottom}) in {graph_size:?}",
+                node.state,
+                node.line
+            );
+        }
+    }
+}

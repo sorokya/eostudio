@@ -14,10 +14,11 @@ pub(crate) mod translate;
 use std::sync::{Arc, Mutex};
 
 use bevel::{
-    Align, Bevel, Button, Canvas, Column, CompletionContext, CompletionItem as BevelCompletionItem,
-    CompletionKind, CompletionStyle, DockPanel, Edit, FormId, Handle, Key as BevelKey, KeyEvent,
-    Label, ListItem, ListView, ListViewStyle, Memo, ModalResult, MouseButton, MouseKind,
-    PageControl, Panel, Point, ScrollBars, Signature, SignatureContext, TabSheet, Ui,
+    Align, Bevel, Button, Canvas, ColorRole, Column, CompletionContext,
+    CompletionItem as BevelCompletionItem, CompletionKind, CompletionStyle, DockPanel, Edit,
+    FormId, Handle, Key as BevelKey, KeyEvent, Label, ListItem, ListView, ListViewStyle, Memo,
+    ModalResult, MouseButton, MouseKind, PageControl, Panel, Point, ScrollBar, ScrollBars,
+    Signature, SignatureContext, TabSheet, Ui,
 };
 use eostudio_core::edit::{Command as EditCommand, RecordRef};
 use eostudio_core::keys::Key;
@@ -83,6 +84,9 @@ pub struct QuestDoc {
     /// Read-only state-flow graph tab state (M8 D).
     pub active_tab: usize,
     pub graph_canvas: Handle<Canvas<Msg>>,
+    pub graph_hbar: Handle<ScrollBar<Msg>>,
+    pub graph_vbar: Handle<ScrollBar<Msg>>,
+    pub graph_zoom_label: Handle<Label>,
     pub graph: QuestGraph,
     pub graph_pan: (f32, f32),
     pub graph_zoom: f32,
@@ -296,6 +300,64 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &QuestDoc) {
     ui[canvas].draw(move |drawing| {
         graph::draw_prepared(drawing, &paint);
     });
+    sync_graph_scrollbars(ui, doc);
+}
+
+const GRAPH_SCROLL_MARGIN: f32 = 24.0;
+
+fn sync_graph_scrollbars(ui: &mut Ui<Msg>, doc: &QuestDoc) {
+    let (width, height) = doc.graph_size;
+    if width <= 1 || height <= 1 {
+        return;
+    }
+    let page_x = width.max(1);
+    let page_y = height.max(1);
+    let content_w = doc.graph.width * doc.graph_zoom + 2.0 * GRAPH_SCROLL_MARGIN;
+    let content_h = doc.graph.height * doc.graph_zoom + 2.0 * GRAPH_SCROLL_MARGIN;
+    let total_x = (content_w.max(page_x as f32)).ceil() as i32;
+    let total_y = (content_h.max(page_y as f32)).ceil() as i32;
+    let pos_x = (-doc.graph_pan.0 + GRAPH_SCROLL_MARGIN)
+        .round()
+        .clamp(0.0, (total_x - page_x).max(0) as f32) as i32;
+    let pos_y = (-doc.graph_pan.1 + GRAPH_SCROLL_MARGIN)
+        .round()
+        .clamp(0.0, (total_y - page_y).max(0) as f32) as i32;
+    let chart_scrollable_x = content_w > page_x as f32 + 1.0;
+    let chart_scrollable_y = content_h > page_y as f32 + 1.0;
+    let hbar = doc.graph_hbar;
+    let vbar = doc.graph_vbar;
+    ui[hbar].set_range(total_x, page_x);
+    ui[hbar].set_position(pos_x);
+    ui[hbar].set_enabled(chart_scrollable_x);
+    ui[vbar].set_range(total_y, page_y);
+    ui[vbar].set_position(pos_y);
+    ui[vbar].set_enabled(chart_scrollable_y);
+    let zoom_label = doc.graph_zoom_label;
+    ui[zoom_label].set_caption(format!("{:.0}%", doc.graph_zoom * 100.0));
+}
+
+fn clamp_graph_pan(doc: &mut QuestDoc) {
+    let (vw, vh) = doc.graph_size;
+    if vw <= 0 || vh <= 0 {
+        return;
+    }
+    let graph_w = doc.graph.width * doc.graph_zoom;
+    let graph_h = doc.graph.height * doc.graph_zoom;
+    let margin = GRAPH_SCROLL_MARGIN;
+    let min_x = margin - graph_w;
+    let max_x = vw as f32 - margin;
+    if min_x <= max_x {
+        doc.graph_pan.0 = doc.graph_pan.0.clamp(min_x, max_x);
+    } else {
+        doc.graph_pan.0 = (vw as f32 - graph_w) / 2.0;
+    }
+    let min_y = margin - graph_h;
+    let max_y = vh as f32 - margin;
+    if min_y <= max_y {
+        doc.graph_pan.1 = doc.graph_pan.1.clamp(min_y, max_y);
+    } else {
+        doc.graph_pan.1 = (vh as f32 - graph_h) / 2.0;
+    }
 }
 
 /// The `questname "..."` string from the parsed source, used as the title when
@@ -629,8 +691,57 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         source_sheet,
         body.align(Align::Client).bounds(0, 0, 640, 200),
     );
-    let graph_canvas = ui.add(
+    let graph_toolbar = ui.add(
         graph_sheet,
+        Panel::new().align(Align::Top).bounds(0, 0, 640, 28),
+    );
+    ui.add(
+        graph_toolbar,
+        Button::new("Zoom Out")
+            .bounds(6, 3, 76, 22)
+            .on_click(Msg::Quest(QuestMsg::GraphZoom {
+                doc: doc_key.clone(),
+                factor: 1.0 / 1.25,
+            })),
+    );
+    ui.add(
+        graph_toolbar,
+        Button::new("Zoom In")
+            .bounds(86, 3, 70, 22)
+            .on_click(Msg::Quest(QuestMsg::GraphZoom {
+                doc: doc_key.clone(),
+                factor: 1.25,
+            })),
+    );
+    ui.add(
+        graph_toolbar,
+        Button::new("Fit to Window")
+            .bounds(160, 3, 100, 22)
+            .on_click(Msg::Quest(QuestMsg::GraphFit {
+                doc: doc_key.clone(),
+            })),
+    );
+    let graph_zoom_label = ui.add(
+        graph_toolbar,
+        Label::new("100%")
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(268, 7, 64, 14),
+    );
+    ui.add(
+        graph_toolbar,
+        Label::new("Read-only overview · Drag to move, + and \u{2212} to zoom")
+            .auto_size(false)
+            .show_accel_char(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(340, 7, 380, 14),
+    );
+    let graph_host = ui.add(
+        graph_sheet,
+        Panel::new().align(Align::Client).bounds(0, 0, 640, 200),
+    );
+    let graph_canvas = ui.add(
+        graph_host,
         Canvas::new()
             .accessible_name("Quest state graph")
             .focusable(true)
@@ -646,6 +757,64 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
                     }))
                 }
             })
+            .on_key({
+                let doc = doc_key.clone();
+                move |event: &KeyEvent| {
+                    if !event.pressed
+                        || event.modifiers.ctrl
+                        || event.modifiers.alt
+                        || event.modifiers.logo
+                    {
+                        return None;
+                    }
+                    let step = if event.modifiers.shift { 160 } else { 48 };
+                    let message = match event.key {
+                        BevelKey::Left => QuestMsg::GraphPan {
+                            doc: doc.clone(),
+                            dx: step,
+                            dy: 0,
+                        },
+                        BevelKey::Right => QuestMsg::GraphPan {
+                            doc: doc.clone(),
+                            dx: -step,
+                            dy: 0,
+                        },
+                        BevelKey::Up => QuestMsg::GraphPan {
+                            doc: doc.clone(),
+                            dx: 0,
+                            dy: step,
+                        },
+                        BevelKey::Down => QuestMsg::GraphPan {
+                            doc: doc.clone(),
+                            dx: 0,
+                            dy: -step,
+                        },
+                        BevelKey::PageUp => QuestMsg::GraphPan {
+                            doc: doc.clone(),
+                            dx: 0,
+                            dy: 220,
+                        },
+                        BevelKey::PageDown => QuestMsg::GraphPan {
+                            doc: doc.clone(),
+                            dx: 0,
+                            dy: -220,
+                        },
+                        BevelKey::Home | BevelKey::Char('0' | 'f' | 'F') => {
+                            QuestMsg::GraphFit { doc: doc.clone() }
+                        }
+                        BevelKey::Char('+' | '=') => QuestMsg::GraphZoom {
+                            doc: doc.clone(),
+                            factor: 1.25,
+                        },
+                        BevelKey::Char('-') => QuestMsg::GraphZoom {
+                            doc: doc.clone(),
+                            factor: 1.0 / 1.25,
+                        },
+                        _ => return None,
+                    };
+                    Some(Msg::Quest(message))
+                }
+            })
             .on_resize({
                 let doc = doc_key.clone();
                 move |size| {
@@ -653,6 +822,42 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
                         doc: doc.clone(),
                         width: size.width,
                         height: size.height,
+                    })
+                }
+            }),
+    );
+    let graph_hbar = ui.add(
+        graph_host,
+        ScrollBar::horizontal()
+            .accessible_name("Scroll graph horizontally")
+            .align(Align::Bottom)
+            .small_change(24)
+            .bounds(0, 0, 400, 16)
+            .on_change({
+                let doc = doc_key.clone();
+                move |pos| {
+                    Msg::Quest(QuestMsg::GraphScroll {
+                        doc: doc.clone(),
+                        horizontal: true,
+                        pos,
+                    })
+                }
+            }),
+    );
+    let graph_vbar = ui.add(
+        graph_host,
+        ScrollBar::vertical()
+            .accessible_name("Scroll graph vertically")
+            .align(Align::Right)
+            .small_change(24)
+            .bounds(0, 0, 16, 300)
+            .on_change({
+                let doc = doc_key.clone();
+                move |pos| {
+                    Msg::Quest(QuestMsg::GraphScroll {
+                        doc: doc.clone(),
+                        horizontal: false,
+                        pos,
                     })
                 }
             }),
@@ -694,6 +899,9 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         translate_button,
         active_tab: 0,
         graph_canvas,
+        graph_hbar,
+        graph_vbar,
+        graph_zoom_label,
         graph,
         graph_pan: (24.0, 24.0),
         graph_zoom: 1.0,
@@ -1804,6 +2012,8 @@ fn handle_graph_resize(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, width: i32
             quest.graph_pan = pan;
             quest.graph_zoom = zoom;
             quest.graph_fitted = true;
+        } else {
+            clamp_graph_pan(quest);
         }
     }
     redraw_graph(ui, quest);
@@ -1842,6 +2052,7 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                     }
                     if drag.moved {
                         quest.graph_pan = (drag.pan.0 + dx as f32, drag.pan.1 + dy as f32);
+                        clamp_graph_pan(quest);
                         quest.graph_user_interacted = true;
                         redraw = true;
                     }
@@ -1941,6 +2152,7 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                 graph::zoom_around(quest.graph_pan, quest.graph_zoom, event.position, factor);
             quest.graph_pan = pan;
             quest.graph_zoom = zoom;
+            clamp_graph_pan(quest);
             quest.graph_user_interacted = true;
             redraw_graph(ui, quest);
         }
@@ -1953,6 +2165,7 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                 graph::zoom_around(quest.graph_pan, quest.graph_zoom, event.position, factor);
             quest.graph_pan = pan;
             quest.graph_zoom = zoom;
+            clamp_graph_pan(quest);
             quest.graph_user_interacted = true;
             redraw_graph(ui, quest);
         }
@@ -1965,6 +2178,7 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                 graph::zoom_around(quest.graph_pan, quest.graph_zoom, event.position, factor);
             quest.graph_pan = pan;
             quest.graph_zoom = zoom;
+            clamp_graph_pan(quest);
             quest.graph_user_interacted = true;
             redraw_graph(ui, quest);
         }
@@ -2138,12 +2352,81 @@ impl App {
                     let pages = quest.pages;
                     ui[pages].set_active_page(quest.active_tab);
                     if quest.active_tab == 1 {
+                        let canvas = quest.graph_canvas;
+                        ui.focus(canvas);
                         redraw_graph(ui, quest);
                     }
                 }
             }
             QuestMsg::GraphMouse { doc, event } => {
                 handle_graph_mouse(self, ui, &doc, event);
+            }
+            QuestMsg::GraphPan { doc, dx, dy } => {
+                if let Some(quest) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.quest.as_mut())
+                {
+                    quest.graph_pan.0 += dx as f32;
+                    quest.graph_pan.1 += dy as f32;
+                    clamp_graph_pan(quest);
+                    quest.graph_user_interacted = true;
+                    redraw_graph(ui, quest);
+                }
+            }
+            QuestMsg::GraphZoom { doc, factor } => {
+                if let Some(quest) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.quest.as_mut())
+                {
+                    let anchor = Point::new(quest.graph_size.0 / 2, quest.graph_size.1 / 2);
+                    let (pan, zoom) =
+                        graph::zoom_around(quest.graph_pan, quest.graph_zoom, anchor, factor);
+                    quest.graph_pan = pan;
+                    quest.graph_zoom = zoom;
+                    clamp_graph_pan(quest);
+                    quest.graph_user_interacted = true;
+                    redraw_graph(ui, quest);
+                }
+            }
+            QuestMsg::GraphFit { doc } => {
+                if let Some(quest) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.quest.as_mut())
+                {
+                    let (pan, zoom) =
+                        graph::fit_view(&quest.graph, quest.graph_size.0, quest.graph_size.1);
+                    quest.graph_pan = pan;
+                    quest.graph_zoom = zoom;
+                    quest.graph_fitted = true;
+                    quest.graph_user_interacted = false;
+                    redraw_graph(ui, quest);
+                }
+            }
+            QuestMsg::GraphScroll {
+                doc,
+                horizontal,
+                pos,
+            } => {
+                if let Some(quest) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.quest.as_mut())
+                {
+                    if horizontal {
+                        quest.graph_pan.0 = GRAPH_SCROLL_MARGIN - pos as f32;
+                    } else {
+                        quest.graph_pan.1 = GRAPH_SCROLL_MARGIN - pos as f32;
+                    }
+                    quest.graph_user_interacted = true;
+                    redraw_graph(ui, quest);
+                }
             }
             QuestMsg::GraphResize { doc, width, height } => {
                 handle_graph_resize(self, ui, &doc, width, height);
