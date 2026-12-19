@@ -3417,6 +3417,7 @@ fn preset_string_schemas_define_tables_layouts_and_groups() {
         assert_eq!(strings.groups.len(), 2);
         let dialog = strings.group("dialog").expect("dialog group");
         assert_eq!(dialog.title, "Dialog Texts");
+        assert_eq!(dialog.layout, super::StringGroupLayout::Pairs);
         assert_eq!(
             dialog
                 .columns
@@ -3432,6 +3433,7 @@ fn preset_string_schemas_define_tables_layouts_and_groups() {
         );
         let ui = strings.group("ui").expect("ui group");
         assert_eq!(ui.title, "UI Texts");
+        assert_eq!(ui.layout, super::StringGroupLayout::Lines);
         assert_eq!(ui.columns.len(), 4);
         assert_eq!(strings.derived_tables().count(), 1);
         // Canonical writing preserves the schema.
@@ -3474,4 +3476,24 @@ file = "dat999"
     let errors = Schema::parse("schema/strings.toml", bad, &[]).expect_err("unknown group file");
     let text = errors.to_string();
     assert!(text.contains("string_groups[0].columns[0].file"), "{text}");
+
+    let bad = r#"
+table = "strings"
+[[string_tables]]
+file = "dat005"
+title = "English"
+encoding = "plain"
+layout = "lines"
+[[string_groups]]
+id = "dialog"
+title = "Dialog Texts"
+layout = "triples"
+[[string_groups.columns]]
+language = "English"
+file = "dat005"
+"#;
+    let errors = Schema::parse("schema/strings.toml", bad, &[]).expect_err("bad group layout");
+    let text = errors.to_string();
+    assert!(text.contains("string_groups[0].layout"), "{text}");
+    assert!(text.contains("lines or pairs"), "{text}");
 }

@@ -19,7 +19,7 @@ use super::model::{
     GridLayerDef, GroupHints, Header, HeaderItem, HeaderRole, Layout, LayoutItem, LayoutKind,
     LengthPrefix, MapSchema, NamedEncoding, PAPERDOLL_ATTR_VALUES, PREVIEW_ATTR_VALUES, Role,
     ScalarEncoding, Schema, StringDerived, StringEncoding, StringGroupColumn, StringGroupDef,
-    StringLayout, StringLength, StringTableDef, TextLength, TextTransform,
+    StringGroupLayout, StringLayout, StringLength, StringTableDef, TextLength, TextTransform,
 };
 
 type RawEnumFlags = IndexMap<String, Spanned<IndexMap<String, Spanned<Vec<Spanned<String>>>>>>;
@@ -76,6 +76,8 @@ struct RawStringTable {
 struct RawStringGroup {
     id: Spanned<String>,
     title: Spanned<String>,
+    #[serde(default)]
+    layout: Option<Spanned<String>>,
     #[serde(default)]
     columns: Vec<Spanned<RawStringGroupColumn>>,
 }
@@ -1321,6 +1323,25 @@ impl<'a> Validator<'a> {
                     },
                 );
             }
+            let layout = match &raw.layout {
+                None => StringGroupLayout::Lines,
+                Some(value) => match StringGroupLayout::parse(value.get_ref()) {
+                    Some(layout) => layout,
+                    None => {
+                        self.error(
+                            value.span(),
+                            format!("{base}.layout"),
+                            SchemaErrorKind::InvalidStringsSchema {
+                                message: format!(
+                                    "unknown string group layout `{}` (expected lines or pairs)",
+                                    value.get_ref()
+                                ),
+                            },
+                        );
+                        StringGroupLayout::Lines
+                    }
+                },
+            };
             if raw.columns.is_empty() {
                 self.error(
                     spanned.span(),
@@ -1393,7 +1414,12 @@ impl<'a> Validator<'a> {
                     }
                 }
             }
-            groups.push(StringGroupDef { id, title, columns });
+            groups.push(StringGroupDef {
+                id,
+                title,
+                layout,
+                columns,
+            });
         }
         ClientStringSchema { tables, groups }
     }

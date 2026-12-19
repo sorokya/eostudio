@@ -599,7 +599,8 @@ The EoPub client data uses the vanilla `dat001.eif`, `dtn001.enf`, `dsl001.esf` 
   then `:`-terminated words edited as a list), dat004 song names and
   dat005..dat012 English/Dutch/Swedish/Portuguese dialog and UI texts
   grouped into two schema-defined multilingual documents (per-line scramble
-  divisor 7)
+  divisor 7; dialog texts are title/message pairs, line `2*id-2` and
+  `2*id-1`, `../eo-verity/client/game-0.3.29k/Stringunit.cpp:68-83`)
   (`../eo-verity/client/game/Datafile.h:4-19`;
   `../eo-verity/client/game/Ctrl_credits.cpp:59-110`, `141-180`;
   `../eo-verity/client/game-0.3.29k/Packetcontrols.cpp:52-79`;

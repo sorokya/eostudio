@@ -36,6 +36,8 @@ schema roles and references, never by hard-coded field names.
 | `help-unknown-tag` | warning | An EHF help page line carries a tag or tag argument the 0.3.29K client does not understand (for example `<Bold>` or `<normal noicom>`). | Use one of `title`, `bold`, `newline`, `normal`, `link` and the `noicon` argument (`eo-verity client/game-0.3.29k/Ctrl_help.cpp:112-173`). |
 | `help-broken-link` | warning | An EHF `<link target>` names a help page that does not exist in `client/help/`. | Create the target help page or change the link target; nothing cascades when a page is deleted. |
 | `help-encoding` | error | A help page line contains a character that cannot be exported as Windows-1252. | Replace the character with one in the client's code page. |
+| `string-encoding` | error | An EDF string table line contains a character that cannot be exported as Windows-1252, or an embedded line break. The client reads EDF files as ANSI text (`eo-verity client/game-0.3.29k/Ctrl_credits.cpp:70-100`, `Stringunit.cpp:46-120`), and the scramblers only reorder bytes. | Replace the character with one in the client's code page and keep each entry on one line. |
+| `word-filter-delimiter` | error | A Word Filter data line has an empty entry (a stray `:` separator) or is missing its trailing `:` terminator (`eo-verity client/game-0.3.29k/Packetcontrols.cpp:52-83`). | Edit the Word Filter as one word per row; each entry must be one word without `:`. |
 
 Map bounds follow the EMF header: the project map stores the EO char values
 (`width`, `height`), and the original server adds one when loading

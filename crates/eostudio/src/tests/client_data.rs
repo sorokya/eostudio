@@ -206,11 +206,11 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
     let initial_text = text_column(&mut h);
     let initial_grid = grid_width(&h);
     assert!(
-        initial_text >= initial_grid - 58 - 32,
+        initial_text >= initial_grid - 58 - 24,
         "Text column ({initial_text}) fills grid ({initial_grid})"
     );
     assert!(
-        initial_text <= initial_grid - 58 - 16,
+        initial_text <= initial_grid - 58,
         "Text column ({initial_text}) leaves room for the grid frame ({initial_grid})"
     );
     save_app_screenshot(&mut h, "m6-a2-edf-grid.png");
@@ -230,7 +230,7 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         "Text column widens with the document: {initial_text} -> {wide_text}"
     );
     assert!(
-        wide_text >= wide_grid - 58 - 32,
+        wide_text >= wide_grid - 58 - 24,
         "Text column ({wide_text}) fills the wider grid ({wide_grid})"
     );
     h.ui().set_form_size(main_form, 1100, 720);
@@ -303,10 +303,10 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         text: String::new(),
     }));
     let _ = h.render();
-    assert_eq!(
-        text_column(&mut h),
-        initial_text - 16,
-        "the vertical scrollbar shrinks the fill column instead of adding a horizontal bar"
+    let cleared_text = text_column(&mut h);
+    assert!(
+        cleared_text <= initial_text && cleared_text >= initial_text - 16,
+        "clearing the filter keeps the fill column within the scrollbar allowance: {cleared_text} vs {initial_text}"
     );
     let lines_of = |h: &Harness<App>| -> Vec<String> {
         let bytes = h
@@ -1428,39 +1428,51 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
         (strings.grid, strings.info)
     };
     let columns = h.ui()[grid].columns().to_vec();
-    assert_eq!(columns.len(), 5, "ID plus four language columns");
+    assert_eq!(columns.len(), 9, "No. plus Title/Message per language");
     assert_eq!(
         columns
             .iter()
             .map(|column| column.caption())
             .collect::<Vec<_>>(),
-        vec!["ID", "English", "Dutch", "Swedish", "Portuguese"]
+        vec![
+            "No.",
+            "English Title",
+            "English Message",
+            "Dutch Title",
+            "Dutch Message",
+            "Swedish Title",
+            "Swedish Message",
+            "Portuguese Title",
+            "Portuguese Message"
+        ]
     );
-    assert_eq!(h.ui()[grid].rows(), 276);
+    assert_eq!(h.ui()[grid].rows(), 138, "one row per dialog pair");
     let english = project_edf(&project, "strings/dat005.toml");
     let dutch = project_edf(&project, "strings/dat007.toml");
     let swedish = project_edf(&project, "strings/dat009.toml");
     let portuguese = project_edf(&project, "strings/dat011.toml");
     assert_eq!(h.ui()[grid].cell(0, 0), "1");
     assert_eq!(h.ui()[grid].cell(0, 1), english.lines[0]);
-    assert_eq!(h.ui()[grid].cell(0, 2), dutch.lines[0]);
-    assert_eq!(h.ui()[grid].cell(0, 3), swedish.lines[0]);
-    assert_eq!(h.ui()[grid].cell(0, 4), portuguese.lines[0]);
+    assert_eq!(h.ui()[grid].cell(0, 2), english.lines[1]);
+    assert_eq!(h.ui()[grid].cell(0, 3), dutch.lines[0]);
+    assert_eq!(h.ui()[grid].cell(0, 4), dutch.lines[1]);
+    assert_eq!(h.ui()[grid].cell(0, 5), swedish.lines[0]);
+    assert_eq!(h.ui()[grid].cell(0, 6), swedish.lines[1]);
+    assert_eq!(h.ui()[grid].cell(0, 7), portuguese.lines[0]);
+    assert_eq!(h.ui()[grid].cell(0, 8), portuguese.lines[1]);
     assert_eq!(h.ui()[grid].cell(0, 1), "Server busy");
-    assert_eq!(h.ui()[grid].cell(0, 2), "Server bezet");
-    assert_eq!(h.ui()[grid].cell(0, 3), "Servern upptagen");
-    assert_eq!(h.ui()[grid].cell(0, 4), "Servidor ocupado");
+    assert_eq!(h.ui()[grid].cell(0, 3), "Server bezet");
     let detail = h.ui()[info].caption().to_owned();
     assert_eq!(
         detail,
-        "Dialog texts \u{00b7} 4 languages \u{00b7} 276 texts"
+        "Dialog texts \u{00b7} 4 languages \u{00b7} 138 dialogs"
     );
     let widths: Vec<i32> = h.ui()[grid]
         .columns()
         .iter()
         .map(|column| column.get_width())
         .collect();
-    assert_eq!(widths[0], 58, "ID column is narrow");
+    assert_eq!(widths[0], 58, "No. column is narrow");
     let min = *widths[1..].iter().min().expect("language widths");
     let max = *widths[1..].iter().max().expect("language widths");
     assert!(
@@ -1470,27 +1482,43 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
     // Long cells ellipsize but the grid tooltip carries the full text of the
     // selected cell. The shipped EDF tables have no embedded line breaks, so
     // each entry is one grid row and the single-line cell editor is exact.
-    let (long_row, long_text) = english
+    let (long_line, long_text) = english
         .lines
         .iter()
         .enumerate()
         .max_by_key(|(_, line)| line.chars().count())
-        .map(|(row, line)| (row, line.clone()))
+        .map(|(line, text)| (line, text.clone()))
         .expect("longest dialog line");
     assert!(long_text.chars().count() > 30);
+    let long_row = long_line / 2;
+    let long_col = 1 + long_line % 2;
+    h.ui()[grid].select(Some((long_row, long_col)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: long_row,
     }));
     let _ = h.render();
     assert_eq!(h.ui()[grid].hint_text(), long_text);
+    let detail_editor = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == dialog)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.detail_editor)
+        .expect("detail editor");
+    assert_eq!(
+        h.ui()[detail_editor].text(),
+        long_text,
+        "detail pane shows the full selected cell"
+    );
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: 0,
     }));
     let _ = h.render();
 
-    // Editing the Dutch cell writes only the Dutch file.
+    // Editing the Dutch title cell writes only the Dutch file.
     let english_before = current_project(&h)
         .client_files
         .get("strings/dat005.toml")
@@ -1499,7 +1527,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
     h.send(Msg::Strings(StringsMsg::EditCell {
         doc: dialog.clone(),
         row: 0,
-        col: 2,
+        col: 3,
         text: "Server bezet!".to_owned(),
     }));
     let _ = h.render();
@@ -1512,13 +1540,27 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
         Some(&english_before),
         "editing Dutch leaves English untouched"
     );
-    assert_eq!(h.ui()[grid].cell(0, 2), "Server bezet!");
+    assert_eq!(h.ui()[grid].cell(0, 3), "Server bezet!");
     h.send(Msg::Menu(MenuMsg::Undo));
     let _ = h.render();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat007.toml").lines[0],
         dutch.lines[0]
     );
+    // Editing the Dutch message cell changes the next line of the same file.
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: dialog.clone(),
+        row: 0,
+        col: 4,
+        text: "Probeer het later opnieuw.".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat007.toml").lines[1],
+        "Probeer het later opnieuw."
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
 
     // UI texts is its own group with the same schema-defined language columns.
     let ui = DocKey::Text("strings/dat006.toml".to_owned());
@@ -1540,7 +1582,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
             .iter()
             .map(|column| column.caption())
             .collect::<Vec<_>>(),
-        vec!["ID", "English", "Dutch", "Swedish", "Portuguese"]
+        vec!["No.", "English", "Dutch", "Swedish", "Portuguese"]
     );
     assert_eq!(h.ui()[ui_grid].cell(0, 1), "Exit game and go back to menu");
     assert_eq!(
@@ -1594,20 +1636,24 @@ fn fb5_client_multilingual_missing_entries_show_empty_and_edit_creates_line() {
         .and_then(|document| document.strings.as_ref())
         .map(|strings| strings.grid)
         .expect("Dialog grid");
-    assert_eq!(h.ui()[grid].rows(), 276);
+    assert_eq!(h.ui()[grid].rows(), 138);
     assert!(
-        !h.ui()[grid].cell(275, 1).is_empty(),
-        "English entry exists"
+        !h.ui()[grid].cell(137, 1).is_empty() && !h.ui()[grid].cell(137, 2).is_empty(),
+        "English dialog title and message exist"
+    );
+    assert!(
+        !h.ui()[grid].cell(137, 3).is_empty(),
+        "Dutch dialog title exists"
     );
     assert_eq!(
-        h.ui()[grid].cell(275, 2),
+        h.ui()[grid].cell(137, 4),
         "",
-        "missing Dutch entry shows empty"
+        "missing Dutch message shows empty"
     );
     h.send(Msg::Strings(StringsMsg::EditCell {
         doc: dialog,
-        row: 275,
-        col: 2,
+        row: 137,
+        col: 4,
         text: "Aangevuld".to_owned(),
     }));
     let _ = h.render();
@@ -1662,8 +1708,18 @@ fn fb5_client_string_schema_drives_group_title_and_languages() {
             .iter()
             .map(|column| column.caption())
             .collect::<Vec<_>>(),
-        vec!["ID", "English", "Nederlands", "Swedish", "Portuguese"],
-        "group title and language names come from schema/strings.toml"
+        vec![
+            "No.",
+            "English Title",
+            "English Message",
+            "Nederlands Title",
+            "Nederlands Message",
+            "Swedish Title",
+            "Swedish Message",
+            "Portuguese Title",
+            "Portuguese Message"
+        ],
+        "group title, layout and language names come from schema/strings.toml"
     );
 }
 
@@ -1744,7 +1800,7 @@ fn fb5_words_headers_and_tree_captions_have_no_jargon_and_keep_it_in_tooltip() {
         match doc {
             "strings/dat001.toml" => Some("Text lines \u{00b7} 28 lines"),
             "strings/dat003.toml" => Some("Word list \u{00b7} 164 words"),
-            "strings/dat005.toml" => Some("Dialog texts \u{00b7} 4 languages \u{00b7} 276 texts"),
+            "strings/dat005.toml" => Some("Dialog texts \u{00b7} 4 languages \u{00b7} 138 dialogs"),
             "strings/dat006.toml" => Some("UI texts \u{00b7} 4 languages \u{00b7} 434 texts"),
             _ => None,
         }
@@ -1867,22 +1923,27 @@ fn fb5_client_string_screenshots() {
             h.send(Msg::Tree(TreeMsg::Expand(credits_node)));
         }
         let _ = h.render();
-        save_app_screenshot(&mut h, &format!("fb5-words-tree-{suffix}.png"));
+        save_app_screenshot(&mut h, &format!("w9-strings-tree-{suffix}.png"));
 
         let credits = DocKey::Text("strings/dat001.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(credits)));
         let _ = h.render();
-        save_app_screenshot(&mut h, &format!("fb5-words-credits-{suffix}.png"));
+        save_app_screenshot(&mut h, &format!("w9-strings-credits-{suffix}.png"));
 
         let credits_check = DocKey::Text("strings/dat002.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(credits_check)));
         let _ = h.render();
-        save_app_screenshot(&mut h, &format!("fb5-words-credits-check-{suffix}.png"));
+        save_app_screenshot(&mut h, &format!("w9-strings-credits-check-{suffix}.png"));
 
         let word_filter = DocKey::Text("strings/dat003.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(word_filter)));
         let _ = h.render();
-        save_app_screenshot(&mut h, &format!("fb5-words-word-filter-{suffix}.png"));
+        save_app_screenshot(&mut h, &format!("w9-strings-word-filter-{suffix}.png"));
+
+        let song_names = DocKey::Text("strings/dat004.toml".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(song_names)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("w9-strings-song-names-{suffix}.png"));
 
         let dialog = DocKey::Text("strings/dat005.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(dialog)));
@@ -1900,8 +1961,8 @@ fn fb5_client_string_screenshots() {
             .iter()
             .map(|column| column.get_width())
             .collect();
-        assert_eq!(column_widths.len(), 5, "ID + four language columns");
-        assert_eq!(column_widths[0], 58, "ID column is compact");
+        assert_eq!(column_widths.len(), 9, "No. + Title/Message per language");
+        assert_eq!(column_widths[0], 58, "No. column is compact");
         assert!(
             column_widths[1..].iter().all(|width_col| *width_col >= 80),
             "language columns fit at {width}x{height}: {column_widths:?}"
@@ -1912,11 +1973,624 @@ fn fb5_client_string_screenshots() {
             max_width - min_width <= 1,
             "language columns share width evenly at {width}x{height}: {column_widths:?}"
         );
-        save_app_screenshot(&mut h, &format!("fb5-words-dialog-texts-{suffix}.png"));
+        save_app_screenshot(&mut h, &format!("w9-strings-dialog-texts-{suffix}.png"));
 
         let ui = DocKey::Text("strings/dat006.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(ui)));
         let _ = h.render();
-        save_app_screenshot(&mut h, &format!("fb5-words-ui-texts-{suffix}.png"));
+        save_app_screenshot(&mut h, &format!("w9-strings-ui-texts-{suffix}.png"));
     }
+}
+
+#[test]
+fn w9_strings_toolbars_and_grid_look_are_consistent() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("w9-strings-toolbar") else {
+        eprintln!(
+            "skipping w9_strings_toolbars_and_grid_look_are_consistent: test data is missing"
+        );
+        return;
+    };
+    let cases = [
+        ("strings/dat001.toml", "No.", 2, false),
+        ("strings/dat003.toml", "No.", 2, true),
+        ("strings/dat004.toml", "No.", 2, false),
+        ("strings/dat005.toml", "No.", 9, false),
+        ("strings/dat006.toml", "No.", 5, false),
+    ];
+    for (file, first_caption, column_count, has_sort) in cases {
+        let doc = DocKey::Text(file.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let grid = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.strings.as_ref())
+            .map(|strings| strings.grid)
+            .expect("strings grid");
+        let columns = h.ui()[grid].columns().to_vec();
+        assert_eq!(columns.len(), column_count, "{file}: columns");
+        assert_eq!(columns[0].caption(), first_caption, "{file}: number column");
+        for caption in ["Add", "Insert Above", "Remove", "Move Up", "Move Down"] {
+            assert!(
+                button_with_caption(&mut h, caption).is_some(),
+                "{file}: visible {caption} button"
+            );
+        }
+        assert_eq!(
+            button_with_caption(&mut h, "Sort").is_some(),
+            has_sort,
+            "{file}: Sort only on the word filter"
+        );
+        // No indicator/row-header column: single-text grids give the text column
+        // the full remaining width instead of reserving a 22 px marker strip.
+        if column_count == 2 && file != "strings/dat003.toml" {
+            let rect = h.widget_rect(grid).expect("grid visible");
+            let text_width = columns[1].get_width();
+            assert!(
+                text_width >= rect.width - 58 - 32,
+                "{file}: text column fills the grid without an indicator strip: {text_width} in {}",
+                rect.width
+            );
+        }
+    }
+    // The detail pane is present below each editable grid and hidden on generated pages.
+    let derived = DocKey::Text("strings/dat002.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(derived.clone())));
+    let _ = h.render();
+    let detail_group = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == derived)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.detail_group)
+        .expect("derived doc");
+    assert!(!h.ui()[detail_group].is_visible());
+}
+
+#[test]
+fn w9_grouped_rows_add_insert_move_remove_are_single_undo_steps() {
+    let Some((mut h, _temp, _hooks, project)) = load_fixture("w9-strings-group-rows") else {
+        eprintln!(
+            "skipping w9_grouped_rows_add_insert_move_remove_are_single_undo_steps: test data is missing"
+        );
+        return;
+    };
+    let files = [
+        "strings/dat005.toml",
+        "strings/dat007.toml",
+        "strings/dat009.toml",
+        "strings/dat011.toml",
+    ];
+    let baseline: BTreeMap<&str, Vec<u8>> = files
+        .iter()
+        .map(|file| {
+            (
+                *file,
+                project
+                    .client_files
+                    .get(*file)
+                    .cloned()
+                    .expect("baseline dialog file"),
+            )
+        })
+        .collect();
+    let baseline_lines: Vec<Vec<String>> = files
+        .iter()
+        .map(|file| project_edf(&project, file).lines)
+        .collect();
+    let doc = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.grid)
+        .expect("dialog grid");
+    let undo_len = |h: &Harness<App>| -> usize {
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .map(|document| document.undo.len())
+            .unwrap_or(0)
+    };
+    let undo_cursor = |h: &Harness<App>| -> usize {
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .map(|document| document.undo.cursor())
+            .unwrap_or(0)
+    };
+    let files_match = |h: &Harness<App>, expected: &BTreeMap<&str, Vec<u8>>| -> bool {
+        let project = current_project(h);
+        expected
+            .iter()
+            .all(|(file, bytes)| project.client_files.get(*file) == Some(bytes))
+    };
+
+    // Add appends a blank title/message pair to every language file as one step.
+    h.send(Msg::Strings(StringsMsg::AddLine { doc: doc.clone() }));
+    let _ = h.render();
+    let after_add = current_project(&h);
+    for (file, lines) in files.iter().zip(&baseline_lines) {
+        let updated = project_edf(&after_add, file).lines;
+        assert_eq!(updated.len(), lines.len() + 2, "{file}: added dialog pair");
+        assert_eq!(&updated[lines.len()..], &["".to_owned(), "".to_owned()]);
+    }
+    assert_eq!(h.ui()[grid].rows(), 139);
+    assert_eq!(undo_len(&h), 1, "Add is one undo step");
+    assert_eq!(undo_cursor(&h), 1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(files_match(&h, &baseline), "undo Add restores every file");
+    assert_eq!(undo_cursor(&h), 0);
+
+    // Insert Above inserts a pair before the selected dialog in every language.
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    h.send(Msg::Strings(StringsMsg::InsertLine { doc: doc.clone() }));
+    let _ = h.render();
+    let after_insert = current_project(&h);
+    for (file, lines) in files.iter().zip(&baseline_lines) {
+        let updated = project_edf(&after_insert, file).lines;
+        assert_eq!(updated.len(), lines.len() + 2, "{file}: inserted pair");
+        assert_eq!(&updated[2..4], &["".to_owned(), "".to_owned()]);
+        assert_eq!(&updated[4..], &lines[2..]);
+    }
+    assert_eq!(undo_len(&h), 1);
+    assert_eq!(undo_cursor(&h), 1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        files_match(&h, &baseline),
+        "undo Insert restores every file"
+    );
+
+    // Move Down swaps whole title/message pairs across every language.
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    h.send(Msg::Strings(StringsMsg::MoveLine {
+        doc: doc.clone(),
+        delta: 1,
+    }));
+    let _ = h.render();
+    let after_move = current_project(&h);
+    for (file, lines) in files.iter().zip(&baseline_lines) {
+        let updated = project_edf(&after_move, file).lines;
+        assert_eq!(&updated[0..2], &lines[2..4], "{file}: moved pair down");
+        assert_eq!(
+            &updated[2..4],
+            &lines[0..2],
+            "{file}: previous pair moved up"
+        );
+    }
+    assert_eq!(undo_len(&h), 1);
+    assert_eq!(undo_cursor(&h), 1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(files_match(&h, &baseline), "undo Move restores every file");
+
+    // Remove drops the selected pair from every language in one step.
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    h.send(Msg::Strings(StringsMsg::RemoveLine { doc: doc.clone() }));
+    let _ = h.render();
+    let after_remove = current_project(&h);
+    for (file, lines) in files.iter().zip(&baseline_lines) {
+        let updated = project_edf(&after_remove, file).lines;
+        assert_eq!(updated, lines[2..], "{file}: removed first dialog pair");
+    }
+    assert_eq!(h.ui()[grid].rows(), 137);
+    assert_eq!(undo_len(&h), 1);
+    assert_eq!(undo_cursor(&h), 1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        files_match(&h, &baseline),
+        "undo Remove restores every file"
+    );
+
+    // UI Texts keeps one line per row: Add/Remove still touch all four files in one step.
+    let ui_files = [
+        "strings/dat006.toml",
+        "strings/dat008.toml",
+        "strings/dat010.toml",
+        "strings/dat012.toml",
+    ];
+    let ui_baseline: BTreeMap<&str, Vec<u8>> = ui_files
+        .iter()
+        .map(|file| {
+            (
+                *file,
+                project
+                    .client_files
+                    .get(*file)
+                    .cloned()
+                    .expect("baseline UI file"),
+            )
+        })
+        .collect();
+    let ui_lines: Vec<Vec<String>> = ui_files
+        .iter()
+        .map(|file| project_edf(&project, file).lines)
+        .collect();
+    let ui = DocKey::Text("strings/dat006.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(ui.clone())));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::AddLine { doc: ui.clone() }));
+    let _ = h.render();
+    let after_add = current_project(&h);
+    for (file, lines) in ui_files.iter().zip(&ui_lines) {
+        let updated = project_edf(&after_add, file).lines;
+        assert_eq!(updated.len(), lines.len() + 1, "{file}: added UI text");
+        assert_eq!(updated.last().map(String::as_str), Some(""));
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        ui_baseline
+            .iter()
+            .all(|(file, bytes)| current_project(&h).client_files.get(*file) == Some(bytes)),
+        "undo UI Add restores every language file"
+    );
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: ui.clone(),
+        row: 0,
+    }));
+    h.send(Msg::Strings(StringsMsg::RemoveLine { doc: ui.clone() }));
+    let _ = h.render();
+    let after_remove = current_project(&h);
+    for (file, lines) in ui_files.iter().zip(&ui_lines) {
+        let updated = project_edf(&after_remove, file).lines;
+        assert_eq!(updated, lines[1..], "{file}: removed first UI text");
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        ui_baseline
+            .iter()
+            .all(|(file, bytes)| current_project(&h).client_files.get(*file) == Some(bytes)),
+        "undo UI Remove restores every language file"
+    );
+}
+
+#[test]
+fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
+    let Some((mut h, _temp, _hooks, project)) = load_fixture("w9-strings-detail") else {
+        eprintln!(
+            "skipping w9_detail_pane_edits_full_text_and_refuses_invalid_input: test data is missing"
+        );
+        return;
+    };
+    let doc = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let (grid, detail_editor, detail_label, detail_error) = {
+        let strings = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.strings.as_ref())
+            .expect("strings doc");
+        (
+            strings.grid,
+            strings.detail_editor,
+            strings.detail_label,
+            strings.detail_error,
+        )
+    };
+    let credits = project_edf(&project, "strings/dat001.toml");
+    let (long_index, long_text) = credits
+        .lines
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, line)| line.chars().count())
+        .map(|(index, line)| (index, line.clone()))
+        .expect("longest credit line");
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: long_index,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[detail_label].caption(),
+        format!("Line {}", long_index + 1)
+    );
+    assert_eq!(h.ui()[detail_editor].text(), long_text);
+    assert_eq!(h.ui()[detail_error].caption(), "");
+
+    // Typing in the detail editor coalesces into one undo step for that cell.
+    h.send(Msg::Strings(StringsMsg::DetailChanged {
+        doc: doc.clone(),
+        text: "Edited ".to_owned(),
+    }));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::DetailChanged {
+        doc: doc.clone(),
+        text: "Edited full credit text".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
+        "Edited full credit text"
+    );
+    let (len, cursor) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .map(|document| (document.undo.len(), document.undo.cursor()))
+        .expect("doc");
+    assert_eq!((len, cursor), (1, 1), "typing burst is one undo step");
+    assert_eq!(h.ui()[detail_editor].text(), "Edited full credit text");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
+        long_text
+    );
+
+    // Unencodable text and line breaks are refused with a plain inline message.
+    let baseline_line =
+        project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index].clone();
+    h.send(Msg::Strings(StringsMsg::DetailChanged {
+        doc: doc.clone(),
+        text: "Not allowed: 世界".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
+        baseline_line,
+        "unencodable text is refused"
+    );
+    let message = h.ui()[detail_error].caption().to_owned();
+    assert!(
+        message.contains("can't display") && message.contains('世'),
+        "plain inline encoding message: {message}"
+    );
+    assert!(h.ui()[detail_error].is_visible() || !message.is_empty());
+    assert_eq!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .map(|document| document.undo.cursor()),
+        Some(0),
+        "refused edit records no undo step"
+    );
+    h.send(Msg::Strings(StringsMsg::DetailChanged {
+        doc: doc.clone(),
+        text: "line\nbreak".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(
+        h.ui()[detail_error].caption().contains("line breaks"),
+        "line break message: {}",
+        h.ui()[detail_error].caption()
+    );
+    h.send(Msg::Strings(StringsMsg::DetailChanged {
+        doc: doc.clone(),
+        text: "Fixed credit text".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[detail_error].caption(),
+        "",
+        "valid edit clears the message"
+    );
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
+        "Fixed credit text"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Grid cell edits use the same refusal and keep the old cell visible.
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: doc.clone(),
+        row: 0,
+        col: 1,
+        text: "Bad 世界".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[grid].cell(0, 1), credits.lines[0]);
+    assert!(h.ui()[detail_error].caption().contains("can't display"));
+
+    // Word Filter refuses ':' inside a word, from both the grid and detail editor.
+    let filter = DocKey::Text("strings/dat003.toml".to_owned());
+    let filter_baseline = current_project(&h)
+        .client_files
+        .get("strings/dat003.toml")
+        .cloned()
+        .expect("dat003");
+    h.send(Msg::Document(DocumentMsg::Open(filter.clone())));
+    let _ = h.render();
+    let (filter_grid, filter_detail, filter_error) = {
+        let strings = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == filter)
+            .and_then(|document| document.strings.as_ref())
+            .expect("word filter doc");
+        (strings.grid, strings.detail_editor, strings.detail_error)
+    };
+    let first_word = h.ui()[filter_grid].cell(0, 1);
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: filter.clone(),
+        row: 0,
+        col: 1,
+        text: "bad:word".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        current_project(&h).client_files.get("strings/dat003.toml"),
+        Some(&filter_baseline),
+        "colon edit is refused"
+    );
+    assert_eq!(h.ui()[filter_grid].cell(0, 1), first_word);
+    let message = h.ui()[filter_error].caption().to_owned();
+    assert!(
+        message.contains("can't contain ':'") && message.contains("one word"),
+        "plain inline delimiter message: {message}"
+    );
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: filter.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    let original_detail = h.ui()[filter_detail].text().to_owned();
+    h.send(Msg::Strings(StringsMsg::DetailChanged {
+        doc: filter.clone(),
+        text: "another:bad".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(h.ui()[filter_error].caption().contains("can't contain ':'"));
+    assert_eq!(
+        current_project(&h).client_files.get("strings/dat003.toml"),
+        Some(&filter_baseline)
+    );
+    h.send(Msg::Strings(StringsMsg::DetailChanged {
+        doc: filter.clone(),
+        text: "cleanword".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[filter_error].caption(), "");
+    assert_eq!(
+        h.ui()[filter_grid].cell(0, 1),
+        "cleanword",
+        "original word {original_detail} edited"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        current_project(&h).client_files.get("strings/dat003.toml"),
+        Some(&filter_baseline)
+    );
+
+    // Dialog Texts: selecting a message cell shows and edits the second EDF line.
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    let (dialog_grid, dialog_detail, dialog_error, dialog_editor) = {
+        let strings = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == dialog)
+            .and_then(|document| document.strings.as_ref())
+            .expect("dialog doc");
+        (
+            strings.grid,
+            strings.detail_editor,
+            strings.detail_error,
+            strings.detail_editor,
+        )
+    };
+    let english = project_edf(&current_project(&h), "strings/dat005.toml");
+    h.ui()[dialog_grid].select(Some((0, 2)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[dialog_detail].text(), english.lines[1]);
+    assert_eq!(h.ui()[dialog_error].caption(), "");
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: dialog.clone(),
+        row: 0,
+        col: 2,
+        text: "Bad 世界".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(h.ui()[dialog_error].caption().contains("can't display"));
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat005.toml").lines[1],
+        english.lines[1]
+    );
+    h.send(Msg::Strings(StringsMsg::DetailChanged {
+        doc: dialog.clone(),
+        text: "Updated dialog message".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat005.toml").lines[1],
+        "Updated dialog message"
+    );
+    assert_eq!(h.ui()[dialog_editor].text(), "Updated dialog message");
+}
+
+#[test]
+fn w9_strings_problems_report_existing_unencodable_text_and_bad_words() {
+    let Some((h, _temp, _hooks, _project)) = load_fixture_with("w9-strings-problems", |project| {
+        let file = "strings/dat001.toml";
+        let bytes = project.client_files.get(file).cloned().expect("dat001");
+        let mut edf = edf_project_from_toml(file, &bytes).expect("parse dat001");
+        edf.lines[0] = "Bad 世界".to_owned();
+        let bytes = edf_project_to_toml(&edf).expect("serialise dat001");
+        project.insert_client_file(file.to_owned(), bytes);
+        let file = "strings/dat003.toml";
+        let bytes = project.client_files.get(file).cloned().expect("dat003");
+        let mut edf = edf_project_from_toml(file, &bytes).expect("parse dat003");
+        edf.lines = vec!["good::bad:".to_owned()];
+        let bytes = edf_project_to_toml(&edf).expect("serialise dat003");
+        project.insert_client_file(file.to_owned(), bytes);
+    }) else {
+        eprintln!(
+            "skipping w9_strings_problems_report_existing_unencodable_text_and_bad_words: test data is missing"
+        );
+        return;
+    };
+    let open = h.app().open.as_ref().expect("open project");
+    let problems = eostudio_core::validate::validate(&open.project, &open.refs);
+    assert!(
+        problems.iter().any(|problem| {
+            problem.code == eostudio_core::validate::STRING_ENCODING
+                && matches!(
+                    &problem.location,
+                    eostudio_core::validate::Location::File { path }
+                        if path.starts_with("client/strings/dat001.toml:1")
+                )
+                && problem.message.contains('世')
+        }),
+        "existing unencodable string text is a Problem: {problems:?}"
+    );
+    assert!(
+        problems.iter().any(|problem| {
+            problem.code == eostudio_core::validate::WORD_FILTER_DELIMITER
+                && matches!(
+                    &problem.location,
+                    eostudio_core::validate::Location::File { path }
+                        if path.starts_with("client/strings/dat003.toml:1")
+                )
+        }),
+        "existing empty Word Filter entry is a Problem: {problems:?}"
+    );
+    // The Problems panel labels both findings in plain language.
+    let encoding = problems
+        .iter()
+        .find(|problem| problem.code == eostudio_core::validate::STRING_ENCODING)
+        .expect("encoding problem");
+    assert_eq!(
+        crate::display::problem_category(encoding.code),
+        "Text not supported"
+    );
+    assert_eq!(
+        crate::display::problem_location(Some(&open.project), encoding),
+        "Credits \u{00b7} Line 1"
+    );
 }

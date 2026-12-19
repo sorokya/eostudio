@@ -13,22 +13,28 @@
 //! - derived tables (`dat002` credits check): generated read-only from the
 //!   credits table (`client/game/Ctrl_credits.cpp:141-214`);
 //! - grouped language tables (dialog and UI texts): one row per string id
-//!   with one column per language defined in the schema, editing the target
-//!   language's file.
+//!   (or per dialog pair where the schema says `layout = "pairs"`) with one
+//!   column per language defined in the schema, editing the target
+//!   language's file; row add/insert/move/remove update every language file
+//!   in one undo step and the detail pane edits the selected cell's full text.
 //!
 //! Every edit is a [`Command::SetClientFile`] on the document's undo stack,
 //! so the EDF encoding name and trailing-newline flag are preserved by the
 //! canonical serializer. EDF entries are CRLF-delimited lines and the shipped
-//! tables contain no embedded line breaks, so each cell uses the grid's
-//! single-line editor.
+//! tables contain no embedded line breaks; the detail editor below the grid
+//! shows and edits the full selected cell in a wrapping multi-line box.
+//! Text that the client cannot load in Windows-1252, and the Word Filter
+//! delimiter inside an entry, are refused at edit time with a plain inline
+//! message and reported in Problems for existing project files.
 
 use bevel::{
-    Align, Alignment, Anchors, Bevel, Button, Canvas, DockPanel, Edit, Grid, GridColumn, Handle,
-    Label, LinkLabel, Panel, Ui,
+    Align, Alignment, Anchors, Bevel, Button, Canvas, ColorRole, DockPanel, Edit, Grid, GridColumn,
+    GroupBox, Handle, Label, LinkLabel, Memo, Panel, ScrollBars, Ui,
 };
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;
-use eostudio_core::schema::StringLayout;
+use eostudio_core::schema::{StringGroupLayout, StringLayout};
+use eostudio_core::text::cp1252_unencodable;
 use eostudio_formats::client::{edf_project_from_toml, edf_project_to_toml};
 use eostudio_formats::edf::{self, EdfEncoding, EdfFile};
 
@@ -37,16 +43,16 @@ use crate::documents::{DocKey, Document};
 use crate::msg::{DocumentMsg, Msg, StringsMsg};
 use crate::shell::status;
 
-/// Width of the fixed Line/No./ID column.
+/// Width of the fixed No. column.
 const LINE_COL_WIDTH: i32 = 58;
-/// bevel Grid's default indicator column width (`grid.rs` `INDICATOR_WIDTH`).
-const GRID_INDICATOR_WIDTH: i32 = 22;
 /// bevel Grid's default row height, also the header row height (`grid.rs`).
 const GRID_ROW_HEIGHT: i32 = 24;
 /// Minimum width of one language column in a grouped table.
 const MIN_LANGUAGE_COL_WIDTH: i32 = 80;
 /// Initial width of a language column before the grid fills its body.
 const LANGUAGE_COL_WIDTH: i32 = 180;
+/// Height of the selected-cell detail pane below the grid.
+const DETAIL_HEIGHT: i32 = 170;
 
 /// How a string table's rows are presented, resolved from `schema/strings.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,10 +66,12 @@ pub enum StringsMode {
         kind: StringDerivedKind,
         source: String,
     },
-    /// One row per string id with one column per language from the schema.
+    /// One row per string id (or dialog when paired) with one column per
+    /// language from the schema.
     Group {
         id: String,
         title: String,
+        layout: StringGroupLayout,
         columns: Vec<(String, String)>,
     },
 }
@@ -127,6 +135,13 @@ pub struct StringsDoc {
     pub up_button: Handle<Button<Msg>>,
     pub down_button: Handle<Button<Msg>>,
     pub sort_button: Handle<Button<Msg>>,
+    /// Detail pane below the grid for the selected cell's full text.
+    pub detail_group: Handle<GroupBox>,
+    pub detail_label: Handle<Label>,
+    pub detail_editor: Handle<Memo<Msg>>,
+    pub detail_error: Handle<Label>,
+    /// Grid column of the selected cell (0 is the No. column).
+    pub selected_col: usize,
     /// Derived pages replace the grid with a read-only explanation page.
     pub derived_page: Option<Handle<Panel>>,
     pub derived_explanation: Option<Handle<Label>>,
@@ -192,6 +207,7 @@ fn resolve_mode(project: &Project, file: &str) -> StringsMode {
         return StringsMode::Group {
             id: group.id.clone(),
             title: group.title.clone(),
+            layout: group.layout,
             columns: group
                 .columns
                 .iter()
@@ -238,6 +254,153 @@ pub fn format_list_words(words: &[String], delimiter: char) -> Vec<String> {
         line.push(delimiter);
     }
     vec![line]
+}
+
+/// Whether a grouped document pairs every two lines into one row (a dialog's
+/// title and message; eo-verity client/game-0.3.29k/Stringunit.cpp:68-83).
+fn is_paired(mode: &StringsMode) -> bool {
+    matches!(
+        mode,
+        StringsMode::Group {
+            layout: StringGroupLayout::Pairs,
+            ..
+        }
+    )
+}
+
+/// Computes a grouped document's row count for the given layout.
+fn group_row_count(loaded: &GroupedStrings, layout: StringGroupLayout) -> usize {
+    let parts = layout.lines_per_row();
+    loaded
+        .columns
+        .iter()
+        .map(|column| column.lines.len().div_ceil(parts))
+        .max()
+        .unwrap_or(0)
+}
+
+/// One logical cell's text. `col` is the grid column (0 is No.; 1+ is a
+/// text/language cell).
+fn cell_text(doc: &StringsDoc, row: usize, col: usize) -> Option<String> {
+    if col == 0 {
+        return None;
+    }
+    match &doc.mode {
+        StringsMode::Lines | StringsMode::List { .. } => {
+            (col == 1).then(|| doc.edf.lines.get(row).cloned().unwrap_or_default())
+        }
+        StringsMode::Group {
+            layout, columns, ..
+        } => {
+            let content = col - 1;
+            let parts = layout.lines_per_row();
+            let language = content / parts;
+            let part = content % parts;
+            if language >= columns.len() {
+                return None;
+            }
+            let line_index = row * parts + part;
+            Some(
+                doc.group
+                    .as_ref()
+                    .and_then(|group| group.columns.get(language))
+                    .and_then(|column| column.lines.get(line_index))
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        }
+        StringsMode::Derived { .. } => None,
+    }
+}
+
+/// Heading for the detail pane, naming the selected line/word/dialog cell.
+fn detail_caption(doc: &StringsDoc, row: usize, col: usize) -> String {
+    match &doc.mode {
+        StringsMode::Lines => format!("Line {}", row + 1),
+        StringsMode::List { .. } => format!("Word {}", row + 1),
+        StringsMode::Group {
+            layout: StringGroupLayout::Pairs,
+            columns,
+            ..
+        } => {
+            let content = col.saturating_sub(1);
+            let language = content / 2;
+            let part = content % 2;
+            let language = columns
+                .get(language)
+                .map(|(language, _)| language.as_str())
+                .unwrap_or("");
+            let part_label = if part == 0 { "Title" } else { "Message" };
+            format!(
+                "Dialog {} \u{00b7} {language} \u{00b7} {part_label}",
+                row + 1
+            )
+        }
+        StringsMode::Group { columns, .. } => {
+            let language = columns
+                .get(col.saturating_sub(1))
+                .map(|(language, _)| language.as_str())
+                .unwrap_or("");
+            format!("Text {} \u{00b7} {language}", row + 1)
+        }
+        StringsMode::Derived { .. } => String::new(),
+    }
+}
+
+/// Refuses text the 0.3.29K client cannot load, plus line breaks (EDF entries
+/// are CRLF-delimited lines) and the Word Filter delimiter inside one entry.
+fn validate_strings_text(mode: &StringsMode, text: &str) -> Result<(), String> {
+    if let Some(ch) = cp1252_unencodable(text) {
+        let shown = if ch.is_control() {
+            "a control character".to_owned()
+        } else {
+            format!("'{ch}'")
+        };
+        return Err(format!(
+            "The game can't display {shown}. Use characters from the game's character set."
+        ));
+    }
+    if text.contains(['\r', '\n']) {
+        return Err("Text can't contain line breaks. Each entry must be one line.".to_owned());
+    }
+    if let StringsMode::List { delimiter } = mode
+        && text.contains(*delimiter)
+    {
+        return Err(format!(
+            "Word Filter entries can't contain '{delimiter}'. Enter one word per row."
+        ));
+    }
+    Ok(())
+}
+
+/// Updates the detail pane's heading and full-text editor for the selected
+/// cell without disturbing the inline error message.
+fn refresh_detail(ui: &mut Ui<Msg>, doc: &StringsDoc) {
+    let derived = matches!(doc.mode, StringsMode::Derived { .. });
+    ui[doc.detail_group].set_visible(!derived);
+    if derived {
+        return;
+    }
+    if let Some(row) = doc.selected {
+        let column_count = ui[doc.grid].columns().len();
+        let col = doc
+            .selected_col
+            .clamp(1, column_count.saturating_sub(1).max(1));
+        let text = cell_text(doc, row, col).unwrap_or_default();
+        if ui[doc.detail_editor].text() != text {
+            ui[doc.detail_editor].set_text(text);
+        }
+        let caption = detail_caption(doc, row, col);
+        if ui[doc.detail_label].caption() != caption {
+            ui[doc.detail_label].set_caption(caption);
+        }
+        ui[doc.detail_editor].set_read_only(false);
+    } else {
+        if ui[doc.detail_editor].text() != "" {
+            ui[doc.detail_editor].set_text("");
+        }
+        ui[doc.detail_label].set_caption("Select a row to see and edit its full text");
+    }
 }
 
 fn list_encoding_default(project: &Project, file: &str) -> EdfEncoding {
@@ -330,7 +493,9 @@ pub fn build_strings_document(
     );
     let is_list = matches!(mode, StringsMode::List { .. });
     let is_lines = matches!(mode, StringsMode::Lines);
-    let can_edit_rows = is_lines || is_list;
+    let is_group = matches!(mode, StringsMode::Group { .. });
+    let paired = is_paired(&mode);
+    let can_edit_rows = is_lines || is_list || is_group;
     let doc_key = DocKey::Text(file.clone());
     let search = ui.add(
         toolbar,
@@ -362,7 +527,15 @@ pub fn build_strings_document(
             .bounds(x, 6, width, 23)
             .on_click(Msg::Strings(msg))
     };
-    let row_word = if is_list { "word" } else { "line" };
+    let row_word = if is_list {
+        "word"
+    } else if paired {
+        "dialog"
+    } else if is_group {
+        "text row"
+    } else {
+        "line"
+    };
     let add_button = ui.add(
         toolbar,
         button(
@@ -371,76 +544,76 @@ pub fn build_strings_document(
                 "Add a blank word at the end of the list"
             } else if is_lines {
                 "Add a blank line at the end of the table"
+            } else if paired {
+                "Add a blank dialog at the end of the table"
+            } else if is_group {
+                "Add a blank text row at the end of the table"
             } else {
                 "Add"
             },
             204,
-            58,
+            52,
             StringsMsg::AddLine {
                 doc: doc_key.clone(),
             },
         ),
     );
+    let insert_hint = if can_edit_rows {
+        format!("Insert a blank {row_word} above the selected {row_word}")
+    } else {
+        "Insert Above".to_owned()
+    };
     let insert_button = ui.add(
         toolbar,
         button(
-            "&Insert",
-            if can_edit_rows {
-                if is_list {
-                    "Insert a blank word above the selected word"
-                } else {
-                    "Insert a blank line above the selected line"
-                }
-            } else {
-                "Insert"
-            },
-            266,
-            62,
+            "Insert &Above",
+            &insert_hint,
+            262,
+            86,
             StringsMsg::InsertLine {
                 doc: doc_key.clone(),
             },
         ),
     );
+    let remove_hint = if can_edit_rows {
+        format!("Remove the selected {row_word}")
+    } else {
+        "Remove".to_owned()
+    };
     let remove_button = ui.add(
         toolbar,
         button(
             "&Remove",
-            if can_edit_rows {
-                if is_list {
-                    "Remove the selected word"
-                } else {
-                    "Remove the selected line"
-                }
-            } else {
-                "Remove"
-            },
-            332,
-            66,
+            &remove_hint,
+            354,
+            64,
             StringsMsg::RemoveLine {
                 doc: doc_key.clone(),
             },
         ),
     );
+    let up_hint = format!("Move the selected {row_word} up one place");
     let up_button = ui.add(
         toolbar,
         button(
-            "&Up",
-            &format!("Move the selected {row_word} up one place"),
-            402,
-            44,
+            "Move &Up",
+            &up_hint,
+            424,
+            76,
             StringsMsg::MoveLine {
                 doc: doc_key.clone(),
                 delta: -1,
             },
         ),
     );
+    let down_hint = format!("Move the selected {row_word} down one place");
     let down_button = ui.add(
         toolbar,
         button(
-            "&Down",
-            &format!("Move the selected {row_word} down one place"),
-            450,
-            52,
+            "Move &Down",
+            &down_hint,
+            506,
+            88,
             StringsMsg::MoveLine {
                 doc: doc_key.clone(),
                 delta: 1,
@@ -452,7 +625,7 @@ pub fn build_strings_document(
         button(
             "&Sort",
             "Sort the words alphabetically",
-            506,
+            600,
             50,
             StringsMsg::SortWords {
                 doc: doc_key.clone(),
@@ -538,23 +711,83 @@ pub fn build_strings_document(
         derived_value = Some(value);
         derived_link = Some(link);
     }
+    let detail_group = ui.add(
+        body,
+        GroupBox::new("Selected Text")
+            .align(Align::Bottom)
+            .bounds(0, 0, 0, DETAIL_HEIGHT)
+            .visible(!is_derived),
+    );
+    let detail_label = ui.add(
+        detail_group,
+        Label::new("Select a row to see and edit its full text")
+            .show_accel_char(false)
+            .auto_size(false)
+            .align(Align::Top)
+            .bounds(0, 0, 0, 18),
+    );
+    let detail_error = ui.add(
+        detail_group,
+        Label::new("")
+            .show_accel_char(false)
+            .auto_size(false)
+            .word_wrap(true)
+            .text_color(ColorRole::ErrorText)
+            .align(Align::Bottom)
+            .bounds(0, 0, 0, 30),
+    );
+    let detail_editor = ui.add(
+        detail_group,
+        Memo::new("")
+            .accessible_name("Selected text")
+            .align(Align::Client)
+            .word_wrap(true)
+            .want_return(false)
+            .scroll_bars(ScrollBars::Vertical)
+            .bounds(0, 0, 0, 0)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Strings(StringsMsg::DetailChanged {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
+    );
     let mut grid_builder = Grid::new()
         .accessible_name("Client strings")
         .align(Align::Client)
+        .header(true)
+        .indicator(false)
         .row_select(true)
+        .row_resize(false)
         .visible(!is_derived)
         .bounds(0, 0, 0, 0);
     match &mode {
-        StringsMode::Group { columns, .. } => {
+        StringsMode::Group {
+            layout, columns, ..
+        } => {
             grid_builder = grid_builder.column(
-                GridColumn::new("ID")
+                GridColumn::new("No.")
                     .width(LINE_COL_WIDTH)
                     .alignment(Alignment::Right)
                     .read_only(),
             );
             for (language, _) in columns {
-                grid_builder = grid_builder
-                    .column(GridColumn::new(language.clone()).width(LANGUAGE_COL_WIDTH));
+                if *layout == StringGroupLayout::Pairs {
+                    grid_builder = grid_builder
+                        .column(
+                            GridColumn::new(format!("{language} Title")).width(LANGUAGE_COL_WIDTH),
+                        )
+                        .column(
+                            GridColumn::new(format!("{language} Message"))
+                                .width(LANGUAGE_COL_WIDTH),
+                        );
+                } else {
+                    grid_builder = grid_builder
+                        .column(GridColumn::new(language.clone()).width(LANGUAGE_COL_WIDTH));
+                }
             }
         }
         StringsMode::List { .. } => {
@@ -570,7 +803,7 @@ pub fn build_strings_document(
         StringsMode::Derived { .. } => {
             grid_builder = grid_builder
                 .column(
-                    GridColumn::new("Line")
+                    GridColumn::new("No.")
                         .width(LINE_COL_WIDTH)
                         .alignment(Alignment::Right)
                         .read_only(),
@@ -580,7 +813,7 @@ pub fn build_strings_document(
         StringsMode::Lines => {
             grid_builder = grid_builder
                 .column(
-                    GridColumn::new("Line")
+                    GridColumn::new("No.")
                         .width(LINE_COL_WIDTH)
                         .alignment(Alignment::Right)
                         .read_only(),
@@ -631,6 +864,11 @@ pub fn build_strings_document(
         up_button,
         down_button,
         sort_button,
+        detail_group,
+        detail_label,
+        detail_editor,
+        detail_error,
+        selected_col: 1,
         derived_page,
         derived_explanation,
         derived_value,
@@ -653,7 +891,8 @@ impl StringsDoc {
 
     fn recompute_visible(&mut self) {
         let needle = self.filter.to_lowercase();
-        if let StringsMode::Group { .. } = self.mode {
+        if let StringsMode::Group { layout, .. } = &self.mode {
+            let parts = layout.lines_per_row();
             let Some(group) = self.group.as_ref() else {
                 self.visible.clear();
                 return;
@@ -665,8 +904,10 @@ impl StringsDoc {
                         || group.columns.iter().any(|column| {
                             column
                                 .lines
-                                .get(row)
-                                .is_some_and(|line| line.to_lowercase().contains(&needle))
+                                .iter()
+                                .skip(row * parts)
+                                .take(parts)
+                                .any(|line| line.to_lowercase().contains(&needle))
                         })
                 })
                 .collect();
@@ -698,10 +939,10 @@ fn scroll_metrics(ui: &Ui<Msg>, doc: &StringsDoc) -> (i32, i32, bool) {
 }
 
 /// Width of the Text column that fills the grid's remaining client width,
-/// accounting for its borders, indicator column and vertical scrollbar.
+/// accounting for its borders, No. column and vertical scrollbar.
 fn text_column_width(ui: &Ui<Msg>, doc: &StringsDoc) -> i32 {
     let (border, bar, vbar) = scroll_metrics(ui, doc);
-    let reserved = border * 2 + GRID_INDICATOR_WIDTH + LINE_COL_WIDTH + if vbar { bar } else { 0 };
+    let reserved = border * 2 + LINE_COL_WIDTH + if vbar { bar } else { 0 };
     (doc.width - reserved).max(120)
 }
 
@@ -711,11 +952,13 @@ fn resize_columns(ui: &mut Ui<Msg>, doc: &StringsDoc) {
         return;
     }
     match &doc.mode {
-        StringsMode::Group { columns, .. } => {
+        StringsMode::Group {
+            layout, columns, ..
+        } => {
             let (border, bar, vbar) = scroll_metrics(ui, doc);
-            let reserved = border * 2 + GRID_INDICATOR_WIDTH + if vbar { bar } else { 0 };
+            let reserved = border * 2 + if vbar { bar } else { 0 };
             let available = (doc.width - reserved).max(0);
-            let count = columns.len() as i32;
+            let count = (columns.len() * layout.lines_per_row()) as i32;
             if count == 0 {
                 return;
             }
@@ -724,7 +967,7 @@ fn resize_columns(ui: &mut Ui<Msg>, doc: &StringsDoc) {
             let rest = (available - id_width).max(count * MIN_LANGUAGE_COL_WIDTH);
             let base = rest / count;
             let extra = rest - base * count;
-            for index in 0..columns.len() {
+            for index in 0..count as usize {
                 let width = base + i32::from((index as i32) < extra);
                 ui[doc.grid].set_column_width(index + 1, width.max(MIN_LANGUAGE_COL_WIDTH));
             }
@@ -742,23 +985,15 @@ fn update_strings_hint(ui: &mut Ui<Msg>, doc: &StringsDoc) {
         ui[doc.grid].set_hint("");
         return;
     };
-    let col = ui[doc.grid].caret().map(|(_, col)| col).unwrap_or(1);
+    let col = if doc.selected_col > 0 {
+        doc.selected_col
+    } else {
+        ui[doc.grid].caret().map(|(_, col)| col).unwrap_or(1)
+    };
     let text = if col == 0 {
         String::new()
     } else {
-        match &doc.mode {
-            StringsMode::Lines | StringsMode::List { .. } => {
-                doc.edf.lines.get(actual).cloned().unwrap_or_default()
-            }
-            StringsMode::Group { .. } => doc
-                .group
-                .as_ref()
-                .and_then(|group| group.columns.get(col - 1))
-                .and_then(|column| column.lines.get(actual))
-                .cloned()
-                .unwrap_or_default(),
-            StringsMode::Derived { .. } => String::new(),
-        }
+        cell_text(doc, actual, col).unwrap_or_default()
     };
     ui[doc.grid].set_hint(text);
 }
@@ -766,7 +1001,11 @@ fn update_strings_hint(ui: &mut Ui<Msg>, doc: &StringsDoc) {
 /// Re-reads the EDF table from the project and updates the grid and labels.
 pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Project) {
     let old_selected = doc.selected;
-    let old_col = ui[doc.grid].caret().map(|(_, col)| col).unwrap_or(1);
+    let old_col = if doc.selected_col > 0 {
+        doc.selected_col
+    } else {
+        ui[doc.grid].caret().map(|(_, col)| col).unwrap_or(1)
+    };
     let mode = resolve_mode(project, &doc.file);
     doc.mode = mode.clone();
     doc.read_only = matches!(mode, StringsMode::Derived { .. });
@@ -775,6 +1014,8 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
     ui[doc.title_label].set_hint(hint.clone());
     ui[doc.info].set_hint(hint);
     ui[doc.grid].set_visible(!is_derived);
+    ui[doc.detail_group].set_visible(!is_derived);
+    clear_strings_error(ui, doc);
     if let Some(page) = doc.derived_page {
         ui[page].set_visible(is_derived);
     }
@@ -841,22 +1082,20 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
                 trailing_newline: false,
             };
         }
-        StringsMode::Group { id, columns, .. } => {
+        StringsMode::Group {
+            layout, columns, ..
+        } => {
             let mut loaded = GroupedStrings::default();
-            for (language, file_stem) in columns {
+            for (_language, file_stem) in columns {
                 let project_file = format!("strings/{file_stem}.toml");
-                let encoding = list_encoding_default(project, &project_file);
                 match load_edf(project, &project_file) {
                     Ok(Some(edf)) => {
-                        loaded.row_count = loaded.row_count.max(edf.lines.len());
-                        let _ = language;
                         loaded.columns.push(GroupedColumn {
                             file: file_stem.clone(),
                             lines: edf.lines,
                         });
                     }
                     Ok(None) => {
-                        let _ = (id, language, encoding);
                         loaded.columns.push(GroupedColumn {
                             file: file_stem.clone(),
                             lines: Vec::new(),
@@ -864,7 +1103,6 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
                     }
                     Err(message) => {
                         error = Some(message);
-                        let _ = (language, encoding);
                         loaded.columns.push(GroupedColumn {
                             file: file_stem.clone(),
                             lines: Vec::new(),
@@ -872,6 +1110,7 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
                     }
                 }
             }
+            loaded.row_count = group_row_count(&loaded, *layout);
             doc.group = Some(loaded);
         }
     }
@@ -880,6 +1119,7 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         ui[doc.grid].set_cells(Vec::new());
         doc.visible.clear();
         doc.selected = None;
+        refresh_detail(ui, doc);
         sync_strings_buttons(ui, doc);
         return;
     }
@@ -889,23 +1129,36 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         ui[doc.grid].set_cells(Vec::new());
         doc.visible.clear();
         doc.selected = None;
+        refresh_detail(ui, doc);
         sync_strings_buttons(ui, doc);
         return;
     }
     doc.recompute_visible();
     let cells: Vec<Vec<String>> = match &mode {
-        StringsMode::Group { .. } => {
+        StringsMode::Group {
+            layout, columns, ..
+        } => {
             let group = doc.group.as_ref();
             let row_count = group.map_or(0, |group| group.row_count);
+            let parts = layout.lines_per_row();
+            let width = 1 + columns.len() * parts;
             doc.visible
                 .iter()
                 .filter(|row| **row < row_count)
                 .map(|&row| {
-                    let mut cells = Vec::with_capacity(1 + group.map_or(0, |g| g.columns.len()));
+                    let mut cells = Vec::with_capacity(width);
                     cells.push((row + 1).to_string());
                     if let Some(group) = group {
                         for column in &group.columns {
-                            cells.push(column.lines.get(row).cloned().unwrap_or_default());
+                            for part in 0..parts {
+                                cells.push(
+                                    column
+                                        .lines
+                                        .get(row * parts + part)
+                                        .cloned()
+                                        .unwrap_or_default(),
+                                );
+                            }
                         }
                     }
                     cells
@@ -944,11 +1197,21 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
             ui[doc.info].set_caption(crate::display::strings_list_detail(&filtered));
         }
         StringsMode::Derived { .. } => {}
-        StringsMode::Group { title, columns, .. } => {
-            let filtered = if doc.visible.len() == total {
-                format!("{total} texts")
+        StringsMode::Group {
+            title,
+            layout,
+            columns,
+            ..
+        } => {
+            let noun = if *layout == StringGroupLayout::Pairs {
+                "dialogs"
             } else {
-                format!("{} of {total} texts", doc.visible.len())
+                "texts"
+            };
+            let filtered = if doc.visible.len() == total {
+                format!("{total} {noun}")
+            } else {
+                format!("{} of {total} {noun}", doc.visible.len())
             };
             ui[doc.info].set_caption(crate::display::strings_group_detail(
                 title,
@@ -968,6 +1231,7 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
     } else {
         0
     };
+    doc.selected_col = col;
     if let Some(selected) = doc.selected
         && let Some(row) = doc.visible.iter().position(|index| *index == selected)
     {
@@ -976,12 +1240,13 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         ui[doc.grid].select(None);
     }
     update_strings_hint(ui, doc);
+    refresh_detail(ui, doc);
     sync_strings_buttons(ui, doc);
 }
 
 fn sync_strings_buttons(ui: &mut Ui<Msg>, doc: &StringsDoc) {
     let is_list = matches!(doc.mode, StringsMode::List { .. });
-    let editable = matches!(doc.mode, StringsMode::Lines | StringsMode::List { .. });
+    let editable = !matches!(doc.mode, StringsMode::Derived { .. });
     ui[doc.search].set_visible(!matches!(doc.mode, StringsMode::Derived { .. }));
     for handle in [
         doc.add_button,
@@ -1053,13 +1318,15 @@ pub fn open_strings_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     status::set_message(ui, app.status, message);
 }
 
-/// Selects a 1-based EDF line/word/row for Find/Problems navigation.
+/// Selects a 1-based EDF line/word for Find/Problems navigation. A paired
+/// dialog table maps the physical EDF line (title or message) to its dialog
+/// row and part.
 pub fn focus_strings_line(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, line: u32) {
     focus_strings_cell(app, ui, key, line, 1);
 }
 
-/// Selects a 1-based row and 1-based grid column (1 = text/language) for
-/// Find/Problems navigation.
+/// Selects a 1-based EDF line and 1-based language column for Find/Problems
+/// navigation.
 pub fn focus_strings_cell(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, line: u32, column: usize) {
     let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
         return;
@@ -1080,7 +1347,16 @@ pub fn focus_strings_cell(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, line: u
     let Some(doc) = document.strings.as_mut() else {
         return;
     };
-    let actual = (line.max(1) as usize) - 1;
+    let (actual, part) = match &doc.mode {
+        StringsMode::Group {
+            layout: StringGroupLayout::Pairs,
+            ..
+        } => {
+            let zero = (line.max(1) as usize) - 1;
+            (zero / 2, zero % 2)
+        }
+        _ => ((line.max(1) as usize) - 1, 0),
+    };
     if actual >= doc.row_count() {
         return;
     }
@@ -1089,12 +1365,47 @@ pub fn focus_strings_cell(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, line: u
         ui[doc.search].set_text("");
         refresh_strings_doc(ui, doc, &project);
     }
+    let paired = is_paired(&doc.mode);
+    let language_col = column.max(1);
+    let col = if paired {
+        1 + (language_col - 1) * 2 + part
+    } else {
+        language_col
+    };
+    let col = col.min(ui[doc.grid].columns().len().saturating_sub(1));
     doc.selected = Some(actual);
+    doc.selected_col = col;
     if let Some(row) = doc.visible.iter().position(|index| *index == actual) {
-        let col = column.min(ui[doc.grid].columns().len().saturating_sub(1));
         ui[doc.grid].select(Some((row, col)));
         ui[doc.grid].ensure_visible((row, col));
         ui.focus(doc.grid);
+    }
+    update_strings_hint(ui, doc);
+    refresh_detail(ui, doc);
+    sync_strings_buttons(ui, doc);
+}
+
+fn strings_row_word(mode: &StringsMode) -> &'static str {
+    match mode {
+        StringsMode::List { .. } => "word",
+        StringsMode::Lines => "line",
+        StringsMode::Group {
+            layout: StringGroupLayout::Pairs,
+            ..
+        } => "dialog",
+        StringsMode::Group { .. } => "text row",
+        StringsMode::Derived { .. } => "row",
+    }
+}
+
+fn show_strings_error(ui: &mut Ui<Msg>, doc: &StringsDoc, message: &str) {
+    ui[doc.detail_error].set_caption(message.to_owned());
+    ui[doc.detail_error].set_visible(true);
+}
+
+fn clear_strings_error(ui: &mut Ui<Msg>, doc: &StringsDoc) {
+    if ui[doc.detail_error].caption() != "" {
+        ui[doc.detail_error].set_caption("");
     }
 }
 
@@ -1130,12 +1441,29 @@ impl App {
                 let Some(document) = self.documents.iter_mut().find(|d| d.key == doc) else {
                     return;
                 };
+                document.undo.seal();
                 let Some(strings) = document.strings.as_mut() else {
                     return;
                 };
                 strings.selected = strings.visible.get(row).copied();
+                if let Some((_, col)) = ui[strings.grid].caret() {
+                    let column_count = ui[strings.grid].columns().len();
+                    strings.selected_col = col.max(1).min(column_count.saturating_sub(1).max(1));
+                }
+                clear_strings_error(ui, strings);
                 update_strings_hint(ui, strings);
+                refresh_detail(ui, strings);
                 sync_strings_buttons(ui, strings);
+            }
+            StringsMsg::DetailChanged { doc, text } => {
+                let Some((actual, col)) = self.strings_doc_state(&doc).and_then(|strings| {
+                    strings
+                        .selected
+                        .map(|row| (row, strings.selected_col.max(1)))
+                }) else {
+                    return;
+                };
+                self.apply_strings_cell(ui, doc, actual, col, text, true);
             }
             StringsMsg::Resize { doc, width, height } => {
                 let Some(document) = self.documents.iter_mut().find(|d| d.key == doc) else {
@@ -1157,101 +1485,220 @@ impl App {
                 col,
                 text,
             } => {
-                self.edit_strings_cell(ui, doc, row, col, text);
+                let Some(actual) = self
+                    .strings_doc_state(&doc)
+                    .and_then(|strings| strings.visible.get(row).copied())
+                else {
+                    return;
+                };
+                self.apply_strings_cell(ui, doc, actual, col, text, false);
             }
             StringsMsg::AddLine { doc } => {
-                let is_list = self
+                let Some(mode) = self
                     .strings_doc_state(&doc)
-                    .is_some_and(|strings| matches!(strings.mode, StringsMode::List { .. }));
-                let label = if is_list { "word" } else { "line" };
-                self.edit_strings_entries(
-                    ui,
-                    doc,
-                    move |entries, _mode| {
-                        entries.push(String::new());
-                        let index = entries.len() - 1;
-                        Ok((Some(index), format!("Added {label} {}", index + 1)))
-                    },
-                    "Add is not available for this document",
-                );
+                    .map(|strings| strings.mode.clone())
+                else {
+                    return;
+                };
+                let label = strings_row_word(&mode);
+                if matches!(mode, StringsMode::Group { .. }) {
+                    self.edit_strings_group_rows(
+                        ui,
+                        doc,
+                        move |columns, layout| {
+                            let parts = layout.lines_per_row();
+                            let row_count = columns
+                                .iter()
+                                .map(|lines| lines.len().div_ceil(parts))
+                                .max()
+                                .unwrap_or(0);
+                            let target = (row_count + 1) * parts;
+                            for lines in columns.iter_mut() {
+                                if lines.len() < target {
+                                    lines.resize(target, String::new());
+                                }
+                            }
+                            Ok((Some(row_count), format!("Added {label} {}", row_count + 1)))
+                        },
+                        "Add is not available for this document",
+                    );
+                } else {
+                    self.edit_strings_entries(
+                        ui,
+                        doc,
+                        move |entries, _mode| {
+                            entries.push(String::new());
+                            let index = entries.len() - 1;
+                            Ok((Some(index), format!("Added {label} {}", index + 1)))
+                        },
+                        "Add is not available for this document",
+                    );
+                }
             }
             StringsMsg::InsertLine { doc } => {
                 let selected = self.strings_selected(&doc);
-                let is_list = self
+                let Some(mode) = self
                     .strings_doc_state(&doc)
-                    .is_some_and(|strings| matches!(strings.mode, StringsMode::List { .. }));
-                let label = if is_list { "word" } else { "line" };
-                self.edit_strings_entries(
-                    ui,
-                    doc,
-                    move |entries, _mode| {
-                        let at = selected.unwrap_or(entries.len()).min(entries.len());
-                        entries.insert(at, String::new());
-                        Ok((Some(at), format!("Inserted {label} {}", at + 1)))
-                    },
-                    "Insert is not available for this document",
-                );
+                    .map(|strings| strings.mode.clone())
+                else {
+                    return;
+                };
+                let label = strings_row_word(&mode);
+                if matches!(mode, StringsMode::Group { .. }) {
+                    self.edit_strings_group_rows(
+                        ui,
+                        doc,
+                        move |columns, layout| {
+                            let parts = layout.lines_per_row();
+                            let row_count = columns
+                                .iter()
+                                .map(|lines| lines.len().div_ceil(parts))
+                                .max()
+                                .unwrap_or(0);
+                            let at = selected.unwrap_or(row_count).min(row_count);
+                            let line_at = at * parts;
+                            for lines in columns.iter_mut() {
+                                if lines.len() < line_at {
+                                    lines.resize(line_at, String::new());
+                                }
+                                for _ in 0..parts {
+                                    lines.insert(line_at, String::new());
+                                }
+                            }
+                            Ok((Some(at), format!("Inserted {label} {}", at + 1)))
+                        },
+                        "Insert is not available for this document",
+                    );
+                } else {
+                    self.edit_strings_entries(
+                        ui,
+                        doc,
+                        move |entries, _mode| {
+                            let at = selected.unwrap_or(entries.len()).min(entries.len());
+                            entries.insert(at, String::new());
+                            Ok((Some(at), format!("Inserted {label} {}", at + 1)))
+                        },
+                        "Insert is not available for this document",
+                    );
+                }
             }
             StringsMsg::RemoveLine { doc } => {
-                let Some(index) = self.strings_selected(&doc) else {
-                    let is_list = self
-                        .strings_doc_state(&doc)
-                        .is_some_and(|strings| matches!(strings.mode, StringsMode::List { .. }));
-                    status::set_message(
-                        ui,
-                        self.status,
-                        if is_list {
-                            "Select a word to remove"
-                        } else {
-                            "Select a line to remove"
-                        },
-                    );
+                let Some(mode) = self
+                    .strings_doc_state(&doc)
+                    .map(|strings| strings.mode.clone())
+                else {
                     return;
                 };
-                let is_list = self
-                    .strings_doc_state(&doc)
-                    .is_some_and(|strings| matches!(strings.mode, StringsMode::List { .. }));
-                let label = if is_list { "word" } else { "line" };
-                self.edit_strings_entries(
-                    ui,
-                    doc,
-                    move |entries, _mode| {
-                        if index >= entries.len() {
-                            return Err(format!("Select a {label} to remove"));
-                        }
-                        entries.remove(index);
-                        let remaining = entries.len();
-                        let next = (remaining > 0).then(|| index.min(remaining - 1));
-                        Ok((next, format!("Removed {label} {}", index + 1)))
-                    },
-                    "Remove is not available for this document",
-                );
+                let label = strings_row_word(&mode);
+                let Some(index) = self.strings_selected(&doc) else {
+                    status::set_message(ui, self.status, format!("Select a {label} to remove"));
+                    return;
+                };
+                if matches!(mode, StringsMode::Group { .. }) {
+                    self.edit_strings_group_rows(
+                        ui,
+                        doc,
+                        move |columns, layout| {
+                            let parts = layout.lines_per_row();
+                            let row_count = columns
+                                .iter()
+                                .map(|lines| lines.len().div_ceil(parts))
+                                .max()
+                                .unwrap_or(0);
+                            if index >= row_count {
+                                return Err(format!("Select a {label} to remove"));
+                            }
+                            let start = index * parts;
+                            for lines in columns.iter_mut() {
+                                if start < lines.len() {
+                                    let end = (start + parts).min(lines.len());
+                                    lines.drain(start..end);
+                                }
+                            }
+                            let remaining = row_count.saturating_sub(1);
+                            let next = (remaining > 0).then(|| index.min(remaining - 1));
+                            Ok((next, format!("Removed {label} {}", index + 1)))
+                        },
+                        "Remove is not available for this document",
+                    );
+                } else {
+                    self.edit_strings_entries(
+                        ui,
+                        doc,
+                        move |entries, _mode| {
+                            if index >= entries.len() {
+                                return Err(format!("Select a {label} to remove"));
+                            }
+                            entries.remove(index);
+                            let remaining = entries.len();
+                            let next = (remaining > 0).then(|| index.min(remaining - 1));
+                            Ok((next, format!("Removed {label} {}", index + 1)))
+                        },
+                        "Remove is not available for this document",
+                    );
+                }
             }
             StringsMsg::MoveLine { doc, delta } => {
-                let Some(index) = self.strings_selected(&doc) else {
-                    status::set_message(ui, self.status, "Select a line to move");
+                let Some(mode) = self
+                    .strings_doc_state(&doc)
+                    .map(|strings| strings.mode.clone())
+                else {
                     return;
                 };
-                let is_list = self
-                    .strings_doc_state(&doc)
-                    .is_some_and(|strings| matches!(strings.mode, StringsMode::List { .. }));
-                let label = if is_list { "word" } else { "line" };
-                self.edit_strings_entries(
-                    ui,
-                    doc,
-                    move |entries, _mode| {
-                        let target = index as i64 + i64::from(delta);
-                        if target < 0 || target >= entries.len() as i64 {
-                            return Err(format!("Cannot move the {label} further"));
-                        }
-                        let target = target as usize;
-                        let last = entries.len() - 1;
-                        let from = index.min(last);
-                        entries.swap(from, target);
-                        Ok((Some(target), format!("Moved {label} to {}", target + 1)))
-                    },
-                    "Move is not available for this document",
-                );
+                let label = strings_row_word(&mode);
+                let Some(index) = self.strings_selected(&doc) else {
+                    status::set_message(ui, self.status, format!("Select a {label} to move"));
+                    return;
+                };
+                if matches!(mode, StringsMode::Group { .. }) {
+                    self.edit_strings_group_rows(
+                        ui,
+                        doc,
+                        move |columns, layout| {
+                            let parts = layout.lines_per_row();
+                            let row_count = columns
+                                .iter()
+                                .map(|lines| lines.len().div_ceil(parts))
+                                .max()
+                                .unwrap_or(0);
+                            let target = index as i64 + i64::from(delta);
+                            if target < 0 || target >= row_count as i64 {
+                                return Err(format!("Cannot move the {label} further"));
+                            }
+                            let target = target as usize;
+                            let needed = (index.max(target) + 1) * parts;
+                            for lines in columns.iter_mut() {
+                                if lines.len() < needed {
+                                    lines.resize(needed, String::new());
+                                }
+                                let from = index * parts;
+                                let to = target * parts;
+                                for part in 0..parts {
+                                    lines.swap(from + part, to + part);
+                                }
+                            }
+                            Ok((Some(target), format!("Moved {label} to {}", target + 1)))
+                        },
+                        "Move is not available for this document",
+                    );
+                } else {
+                    self.edit_strings_entries(
+                        ui,
+                        doc,
+                        move |entries, _mode| {
+                            let target = index as i64 + i64::from(delta);
+                            if target < 0 || target >= entries.len() as i64 {
+                                return Err(format!("Cannot move the {label} further"));
+                            }
+                            let target = target as usize;
+                            let last = entries.len() - 1;
+                            let from = index.min(last);
+                            entries.swap(from, target);
+                            Ok((Some(target), format!("Moved {label} to {}", target + 1)))
+                        },
+                        "Move is not available for this document",
+                    );
+                }
             }
             StringsMsg::SortWords { doc } => {
                 self.edit_strings_entries(
@@ -1283,13 +1730,22 @@ impl App {
             .and_then(|strings| strings.selected)
     }
 
-    fn edit_strings_cell(
+    fn refresh_open_string_docs(&mut self, ui: &mut Ui<Msg>, project: &Project) {
+        for document in &mut self.documents {
+            if matches!(document.key, DocKey::Text(_)) {
+                crate::help_doc::refresh_document(ui, document, project);
+            }
+        }
+    }
+
+    fn apply_strings_cell(
         &mut self,
         ui: &mut Ui<Msg>,
         doc: DocKey,
-        row: usize,
+        actual: usize,
         col: usize,
         text: String,
+        from_detail: bool,
     ) {
         let prepared = {
             let Some(open) = self.open.as_ref() else {
@@ -1308,10 +1764,10 @@ impl App {
                 status::set_message(ui, self.status, "This generated file is read-only");
                 return;
             }
-            let Some(&actual) = strings.visible.get(row) else {
+            if col == 0 {
                 return;
-            };
-            let Some(command) = build_strings_cell_command(
+            }
+            let result = build_strings_cell_command(
                 &open.project,
                 &strings.mode,
                 file,
@@ -1319,19 +1775,184 @@ impl App {
                 actual,
                 col,
                 &text,
-            ) else {
+            );
+            (result, actual)
+        };
+        let (result, actual) = prepared;
+        let Some(result) = result else {
+            if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+                && let Some(strings) = document.strings.as_mut()
+            {
+                clear_strings_error(ui, strings);
+            }
+            return;
+        };
+        let command = match result {
+            Ok(command) => command,
+            Err(error) => {
+                if !from_detail
+                    && let Some(project) = self.open.as_ref().map(|open| open.project.clone())
+                    && let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+                    && let Some(strings) = document.strings.as_mut()
+                {
+                    refresh_strings_doc(ui, strings, &project);
+                }
+                if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+                    && let Some(strings) = document.strings.as_mut()
+                {
+                    strings.selected = Some(actual);
+                    strings.selected_col = col;
+                    show_strings_error(ui, strings, &error);
+                }
+                status::set_message(ui, self.status, error);
+                return;
+            }
+        };
+        if let Err(error) = self.execute_command(ui, &doc, command, from_detail) {
+            if !from_detail
+                && let Some(project) = self.open.as_ref().map(|open| open.project.clone())
+                && let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+                && let Some(strings) = document.strings.as_mut()
+            {
+                refresh_strings_doc(ui, strings, &project);
+            }
+            if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+                && let Some(strings) = document.strings.as_mut()
+            {
+                show_strings_error(ui, strings, &error);
+            }
+            status::set_message(ui, self.status, error);
+            return;
+        }
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+            && let Some(strings) = document.strings.as_mut()
+        {
+            clear_strings_error(ui, strings);
+            strings.selected = Some(actual);
+            strings.selected_col = col;
+        }
+        // Editing one table can change a generated read-only table (the
+        // credits check follows the credits table), so refresh every open
+        // client string document.
+        self.refresh_open_string_docs(ui, &project);
+        if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+            && let Some(strings) = document.strings.as_mut()
+        {
+            strings.selected = Some(actual);
+            strings.selected_col = col;
+            refresh_strings_doc(ui, strings, &project);
+        }
+        self.schedule_validation(ui, None, false);
+    }
+
+    fn edit_strings_group_rows(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: DocKey,
+        mutate: impl FnOnce(
+            &mut Vec<Vec<String>>,
+            StringGroupLayout,
+        ) -> Result<(Option<usize>, String), String>,
+        unavailable: &str,
+    ) {
+        let prepared = {
+            let Some(open) = self.open.as_ref() else {
                 return;
             };
-            let command = match command {
-                Ok(command) => command,
+            let DocKey::Text(_) = &doc else {
+                return;
+            };
+            let Some(document) = self.documents.iter().find(|d| d.key == doc) else {
+                return;
+            };
+            let Some(strings) = document.strings.as_ref() else {
+                return;
+            };
+            if strings.read_only {
+                status::set_message(ui, self.status, unavailable);
+                return;
+            }
+            let StringsMode::Group {
+                layout, columns, ..
+            } = &strings.mode
+            else {
+                status::set_message(ui, self.status, unavailable);
+                return;
+            };
+            let layout = *layout;
+            let mut metas = Vec::with_capacity(columns.len());
+            let mut entries = Vec::with_capacity(columns.len());
+            for (_language, stem) in columns {
+                let project_file = format!("strings/{stem}.toml");
+                let old_bytes = open.project.client_files.get(&project_file).cloned();
+                let encoding = open
+                    .project
+                    .string_schema
+                    .table(stem)
+                    .map_or(EdfEncoding::Plain, |table| table.encoding);
+                let (lines, trailing) = match old_bytes.as_deref() {
+                    Some(bytes) => match edf_project_from_toml(&project_file, bytes) {
+                        Ok(edf) => (edf.lines, edf.trailing_newline),
+                        Err(error) => {
+                            status::set_message(ui, self.status, error.to_string());
+                            return;
+                        }
+                    },
+                    None => (Vec::new(), true),
+                };
+                metas.push((project_file, old_bytes, encoding, trailing));
+                entries.push(lines);
+            }
+            let (selected, message) = match mutate(&mut entries, layout) {
+                Ok(result) => result,
                 Err(error) => {
                     status::set_message(ui, self.status, error);
                     return;
                 }
             };
-            (command, actual)
+            let mut commands = Vec::new();
+            for ((project_file, old_bytes, encoding, trailing), lines) in
+                metas.into_iter().zip(entries)
+            {
+                if old_bytes.is_none() && lines.is_empty() {
+                    continue;
+                }
+                let edf = EdfFile {
+                    encoding,
+                    lines,
+                    trailing_newline: trailing,
+                };
+                let new_bytes = match edf_project_to_toml(&edf) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        status::set_message(ui, self.status, error.to_string());
+                        return;
+                    }
+                };
+                if old_bytes.as_deref() == Some(new_bytes.as_slice()) {
+                    continue;
+                }
+                commands.push(Command::SetClientFile {
+                    path: format!("client/{project_file}"),
+                    before: old_bytes,
+                    after: Some(new_bytes),
+                });
+            }
+            if commands.is_empty() {
+                status::set_message(ui, self.status, message);
+                return;
+            }
+            let command = if commands.len() == 1 {
+                commands.pop().unwrap_or(Command::Composite(Vec::new()))
+            } else {
+                Command::Composite(commands)
+            };
+            (command, selected, message)
         };
-        let (command, actual) = prepared;
+        let (command, selected, message) = prepared;
         if let Err(error) = self.execute_command(ui, &doc, command, false) {
             status::set_message(ui, self.status, error);
             return;
@@ -1342,16 +1963,22 @@ impl App {
         if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
             && let Some(strings) = document.strings.as_mut()
         {
-            strings.selected = Some(actual);
+            strings.selected = selected;
         }
-        // Editing one table can change a generated read-only table (the
-        // credits check follows the credits table), so refresh every open
-        // client string document.
-        for document in &mut self.documents {
-            if matches!(document.key, DocKey::Text(_)) {
-                crate::help_doc::refresh_document(ui, document, &project);
+        self.refresh_open_string_docs(ui, &project);
+        if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+            && let Some(strings) = document.strings.as_mut()
+        {
+            strings.selected = selected;
+            if strings.selected.is_none_or(|index| {
+                index >= strings.row_count() || !strings.visible.contains(&index)
+            }) {
+                strings.selected = strings.visible.first().copied();
             }
+            refresh_strings_doc(ui, strings, &project);
         }
+        self.schedule_validation(ui, None, false);
+        status::set_message(ui, self.status, message);
     }
 
     fn edit_strings_entries(
@@ -1440,19 +2067,19 @@ impl App {
         {
             strings.selected = selected;
         }
-        for document in &mut self.documents {
-            if matches!(document.key, DocKey::Text(_)) {
-                crate::help_doc::refresh_document(ui, document, &project);
-            }
-        }
+        self.refresh_open_string_docs(ui, &project);
         if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
             && let Some(strings) = document.strings.as_mut()
-            && let Some(index) = strings.selected
-            && (index >= strings.row_count() || !strings.visible.contains(&index))
         {
-            strings.selected = strings.visible.first().copied();
+            strings.selected = selected;
+            if strings.selected.is_none_or(|index| {
+                index >= strings.row_count() || !strings.visible.contains(&index)
+            }) {
+                strings.selected = strings.visible.first().copied();
+            }
             refresh_strings_doc(ui, strings, &project);
         }
+        self.schedule_validation(ui, None, false);
         status::set_message(ui, self.status, message);
     }
 }
@@ -1468,6 +2095,12 @@ fn build_strings_cell_command(
     col: usize,
     text: &str,
 ) -> Option<Result<Command, String>> {
+    if col == 0 || matches!(mode, StringsMode::Derived { .. }) {
+        return None;
+    }
+    if let Err(error) = validate_strings_text(mode, text) {
+        return Some(Err(error));
+    }
     match mode {
         StringsMode::Lines => {
             if col != 1 {
@@ -1520,12 +2153,13 @@ fn build_strings_cell_command(
                 after: Some(new_bytes),
             }))
         }
-        StringsMode::Group { .. } => {
-            if col == 0 {
-                return None;
-            }
+        StringsMode::Group { layout, .. } => {
             let loaded = group?;
-            let column = loaded.columns.get(col - 1)?;
+            let parts = layout.lines_per_row();
+            let content = col - 1;
+            let language = content / parts;
+            let part = content % parts;
+            let column = loaded.columns.get(language)?;
             let target_file = format!("strings/{}.toml", column.file);
             let old_bytes = project.client_files.get(&target_file).cloned();
             let encoding = project
@@ -1543,13 +2177,14 @@ fn build_strings_cell_command(
                     trailing_newline: true,
                 },
             };
-            if edf.lines.len() <= actual {
-                edf.lines.resize(actual + 1, String::new());
+            let line_index = actual * parts + part;
+            if edf.lines.len() <= line_index {
+                edf.lines.resize(line_index + 1, String::new());
             }
-            if edf.lines[actual] == text {
+            if edf.lines[line_index] == text {
                 return None;
             }
-            edf.lines[actual] = text.to_owned();
+            edf.lines[line_index] = text.to_owned();
             let new_bytes = match edf_project_to_toml(&edf) {
                 Ok(bytes) => bytes,
                 Err(error) => return Some(Err(error.to_string())),

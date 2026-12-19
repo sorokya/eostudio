@@ -59,6 +59,20 @@ pub fn encode_cp1252(text: &str) -> Result<Vec<u8>, TextError> {
     Ok(out)
 }
 
+/// Returns the first character in `text` that Windows-1252 cannot encode.
+///
+/// The EDF and EHF files are read by Borland `TStringList::LoadFromFile`,
+/// which uses the system ANSI code page (Windows-1252 on the English client;
+/// eo-verity client/game-0.3.29k/Ctrl_credits.cpp:70-100,
+/// Ctrl_help.cpp:112-120, Stringunit.cpp:46-120). The EDF scramblers are a
+/// byte transform on top of that text, not a different character set.
+pub fn cp1252_unencodable(text: &str) -> Option<char> {
+    text.chars().find(|&ch| {
+        let code = u32::from(ch);
+        code > 0xFF && !CP1252_HIGH.contains(&ch)
+    })
+}
+
 /// Splits bytes on CRLF. Lone CR or LF bytes are rejected so that re-encoding
 /// cannot silently normalise a file. `trailing` records whether the input ended
 /// with CRLF; a final empty line is not pushed for that terminator.
@@ -130,5 +144,7 @@ mod tests {
             encode_cp1252("€\u{0100}"),
             Err(TextError::Unencodable { .. })
         ));
+        assert_eq!(cp1252_unencodable("café €"), None);
+        assert_eq!(cp1252_unencodable("café 世界"), Some('世'));
     }
 }

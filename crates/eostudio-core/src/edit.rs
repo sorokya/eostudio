@@ -4004,6 +4004,16 @@ impl UndoStack {
         Self::default()
     }
 
+    /// Ends the current coalescing run, so the next continuous edit starts a
+    /// new undo step (for example after moving to another cell or field).
+    pub fn seal(&mut self) {
+        if self.cursor == self.entries.len()
+            && let Some(last) = self.entries.last_mut()
+        {
+            last.coalesce = false;
+        }
+    }
+
     /// Pushes an applied command onto the history.
     ///
     /// With `coalesce` set, consecutive scalar [`Command::SetValue`] edits to

@@ -308,6 +308,29 @@ mod tests {
     }
 
     #[test]
+    fn edf_text_is_windows_1252_like_the_client_string_list() {
+        // The client reads EDF lines with Borland TStringList::LoadFromFile,
+        // which decodes bytes in the system ANSI code page (Windows-1252 on the
+        // English release; eo-verity client/game-0.3.29k/Stringunit.cpp:47-120).
+        // The scramblers only reorder bytes, so every table uses CP1252.
+        let valid = EdfFile {
+            encoding: EdfEncoding::LineScramble(7),
+            lines: vec!["Café € 5".to_owned()],
+            trailing_newline: true,
+        };
+        assert!(valid.encode().is_ok());
+        let invalid = EdfFile {
+            encoding: EdfEncoding::LineScramble(7),
+            lines: vec!["Hello 世界".to_owned()],
+            trailing_newline: true,
+        };
+        assert!(matches!(
+            invalid.encode(),
+            Err(EdfError::Text(TextError::Unencodable { .. }))
+        ));
+    }
+
+    #[test]
     fn scramble_and_unscramble_are_inverses() {
         let data: Vec<u8> = (0..=255).collect();
         for divisor in [7u8, 26] {

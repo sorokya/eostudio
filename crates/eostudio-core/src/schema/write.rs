@@ -174,6 +174,9 @@ pub(super) fn schema_to_toml(schema: &Schema) -> String {
             out.push_str("[[string_groups]]\n");
             key_value(&mut out, "id", &string(&group.id));
             key_value(&mut out, "title", &string(&group.title));
+            if group.layout != crate::schema::StringGroupLayout::Lines {
+                key_value(&mut out, "layout", &string(group.layout.name()));
+            }
             for column in &group.columns {
                 out.push('\n');
                 out.push_str("[[string_groups.columns]]\n");
