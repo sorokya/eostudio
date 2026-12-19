@@ -138,11 +138,26 @@ fn build_entries(project: &Project) -> Vec<GotoEntry> {
     });
     let fallback = table_icon("maps");
     let map_schema = project.map_schema();
+    let mut map_name_counts: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    for key in &map_keys {
+        *map_name_counts
+            .entry(crate::display::map_name(project, key))
+            .or_default() += 1;
+    }
     for key in map_keys {
         let map = &project.map_documents[key];
         let id = lock.and_then(|lock| lock.id_of(key));
         let _ = (map_schema, map);
-        let text = crate::display::map_name(project, key);
+        let base = crate::display::map_name(project, key);
+        let text = if map_name_counts.get(&base).copied().unwrap_or(0) > 1 {
+            format!(
+                "{base} ({})",
+                crate::display::map_disambiguator(project, key)
+            )
+        } else {
+            base
+        };
         entries.push(GotoEntry {
             doc: DocKey::Map(key.clone()),
             detail: detail_text("Maps"),

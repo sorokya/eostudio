@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use bevel::{
-    Anchors, Bevel, Button, CheckBox, ColorRole, ComboBox, ComboStyle, DockHost, DockPanel,
-    DockSide, Edit, Handle, Label, Panel, ScrollBox, SpinEdit, Ui,
+    Anchors, Bevel, BorderStyle, Button, CheckBox, ColorRole, ComboBox, ComboStyle, DockHost,
+    DockPanel, DockSide, Edit, FormId, Handle, Label, ModalResult, Panel, ScrollBox, SpinEdit, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::fit_image_height;
-use eostudio_core::edit::FieldPath;
+use eostudio_core::edit::{FieldPath, MapResizeSummary};
 use eostudio_core::gfx_lib;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
@@ -954,6 +954,116 @@ pub fn clipped_entities(map: &MapDocument, schema: &Schema, width: i32, height: 
     count
 }
 
+/// Plain-language removal lines for the Resize Map confirmation, one per kind
+/// with its count.
+pub fn resize_removal_lines(schema: &Schema, summary: &MapResizeSummary) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (key, count) in &summary.tiles {
+        let label = schema
+            .graphic_layer(key)
+            .map(|layer| layer.label.clone())
+            .unwrap_or_else(|| key.clone());
+        lines.push(format!(
+            "{label}: {count} tile{}",
+            if *count == 1 { "" } else { "s" }
+        ));
+    }
+    for (key, count) in &summary.grid_tiles {
+        let label = schema
+            .grid_layer(key)
+            .map(|layer| layer.label.clone())
+            .unwrap_or_else(|| key.clone());
+        lines.push(format!(
+            "{label}: {count} tile{}",
+            if *count == 1 { "" } else { "s" }
+        ));
+    }
+    for (key, count) in &summary.entities {
+        let label = schema
+            .entity_layer(key)
+            .map(crate::display::entity_layer_label)
+            .unwrap_or_else(|| key.clone());
+        lines.push(format!("{label}: {count}"));
+    }
+    lines
+}
+
+/// Shows the confirmation for a shrinking resize that removes out-of-bounds
+/// content. Returns the modal form id; the result arrives as
+/// `MapMsg::ResizeResult`.
+#[allow(clippy::too_many_arguments)]
+pub fn show_resize_confirm_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    doc: &DocKey,
+    width: i32,
+    height: i32,
+    schema: &Schema,
+    summary: &MapResizeSummary,
+) -> FormId {
+    let width_px = 440;
+    let lines = resize_removal_lines(schema, summary);
+    let detail_height = (lines.len() as i32 * 16).clamp(32, 176);
+    let height_px = 104 + detail_height + 54;
+    let doc_key = doc.clone();
+    let mut form = ui
+        .form()
+        .caption("Resize Map")
+        .size(width_px, height_px)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(move |result| {
+            Msg::Map(MapMsg::ResizeResult {
+                doc: doc_key.clone(),
+                width,
+                height,
+                result,
+            })
+        });
+    form.add(
+        Label::new(format!(
+            "Resizing to {width} \u{00d7} {height} removes content outside the new map bounds:"
+        ))
+        .show_accel_char(false)
+        .word_wrap(true)
+        .bounds(14, 12, width_px - 28, 34),
+    );
+    let details = lines
+        .iter()
+        .map(|line| format!("- {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    form.add(
+        Label::new(details)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(20, 50, width_px - 40, detail_height),
+    );
+    form.add(
+        Label::new("Undo restores everything in one step.")
+            .show_accel_char(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(14, 58 + detail_height, width_px - 28, 16),
+    );
+    let buttons_y = height_px - 38;
+    form.add(Button::new("&Resize").modal_result(ModalResult::Ok).bounds(
+        width_px - 14 - 75 - 8 - 78,
+        buttons_y,
+        75,
+        23,
+    ));
+    let cancel = form.add(
+        Button::new("Cancel")
+            .default(true)
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width_px - 14 - 78, buttons_y, 78, 23),
+    );
+    form.ui().focus(cancel);
+    form.id()
+}
+
 fn add_label(
     ui: &mut Ui<Msg>,
     parent: Handle<Panel>,
@@ -1120,6 +1230,7 @@ fn size_fields(schema: &Schema) -> Option<(&Field, &Field)> {
 }
 
 /// Reads the map's stored width/height through the schema roles.
+#[allow(dead_code)]
 pub fn map_size_fields(schema: &Schema) -> Option<(String, String)> {
     let (width, height) = size_fields(schema)?;
     Some((width.name.clone(), height.name.clone()))

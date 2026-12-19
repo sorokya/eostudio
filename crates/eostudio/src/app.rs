@@ -178,6 +178,8 @@ pub struct App {
     map_pick_from: Option<Key>,
     /// App-owned map clipboard shared across maps and documents (M7 D32).
     pub(crate) clipboard: Option<crate::map_edit::clipboard::MapClipboard>,
+    /// Which map layers copy, cut, paste and delete act on.
+    pub(crate) clipboard_scope: crate::map_edit::clipboard::ClipboardScope,
     /// Warp navigation Back/Forward history.
     pub(crate) nav_history: crate::map_edit::history::NavigationHistory,
     /// Project-level undo history (record/map commands and manifest edits).
@@ -223,6 +225,8 @@ pub struct App {
     pub(crate) entity_list_dock: Option<entity_list::EntityListDock>,
     /// Map editor Map Properties dock.
     pub(crate) properties_dock: Option<properties::PropertiesDock>,
+    /// Open Resize Map confirmation dialog, if any.
+    pub(crate) map_resize_dialog: Option<bevel::FormId>,
     /// Display names loaded from the project's optional `music.toml`.
     pub(crate) music_names: properties::MusicNames,
     /// Last map document shown, used to keep the map docks bound to a map when
@@ -236,6 +240,12 @@ pub struct App {
     /// Which map dock tab was active before the map docks were hidden while a
     /// non-map document was shown. Restored when a map becomes active again.
     map_dock_active: Option<String>,
+    /// `(before, map)` dock sizes saved when the default map workspace layout
+    /// is first applied, so leaving maps can restore the non-map layout and
+    /// returning can reapply the map sizes without losing custom resizes.
+    map_workspace_sizes: Option<(bevel::DockSizes, bevel::DockSizes)>,
+    /// Whether the map workspace sizes are currently applied.
+    map_sizes_active: bool,
 }
 
 impl Application for App {
@@ -337,6 +347,7 @@ impl Application for App {
             map_pick_targets: Vec::new(),
             map_pick_from: None,
             clipboard: None,
+            clipboard_scope: crate::map_edit::clipboard::ClipboardScope::default(),
             nav_history: crate::map_edit::history::NavigationHistory::new(),
             project_undo: UndoStack::new(),
             tree_focused,
@@ -365,11 +376,14 @@ impl Application for App {
             palette_dock: None,
             entity_list_dock: None,
             properties_dock: None,
+            map_resize_dialog: None,
             music_names: properties::MusicNames::default(),
             last_map_key: None,
             current_project_key: None,
             activate_palette_tab: false,
             map_dock_active: None,
+            map_workspace_sizes: None,
+            map_sizes_active: false,
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -1466,6 +1480,8 @@ impl App {
         self.last_map_key = None;
         self.nav_history.clear();
         self.gfx_usage_cache = MapUsageCache::new();
+        self.map_workspace_sizes = None;
+        self.map_sizes_active = false;
         self.save_panel_columns(ui);
         self.open = Some(open);
         self.sync_shell_tab_stops(ui);
@@ -1647,6 +1663,8 @@ impl App {
         self.ref_project_closed(ui);
         self.gfx_usage_cache = MapUsageCache::new();
         self.open = None;
+        self.map_workspace_sizes = None;
+        self.map_sizes_active = false;
         self.sync_shell_tab_stops(ui);
         self.current_project_key = None;
         self.activate_palette_tab = false;
@@ -2618,8 +2636,12 @@ impl App {
                     auto_hidden: false,
                 });
             }
-            layout.sizes.left = 180;
+            // Map documents give the canvas more room than record editors:
+            // a narrower Project dock and a short bottom dock, while the
+            // Palette / Properties column keeps its full palette width.
+            layout.sizes.left = 144;
             layout.sizes.right = crate::map_edit::palette::PALETTE_WIDTH;
+            layout.sizes.bottom = layout.sizes.bottom.min(84);
         }
         layout
     }
@@ -2731,12 +2753,18 @@ impl App {
                 });
             if let Some(layout) = saved {
                 self.apply_layout_keep_documents(ui, layout);
+                self.map_workspace_sizes = None;
+                self.map_sizes_active = false;
             } else if let Some(current) = ui
                 .dock_layout(self.dock)
                 .or_else(|| self.default_layout.clone())
             {
+                let before = current.sizes;
                 let layout = self.map_docks_layout(current);
+                let applied = layout.sizes;
                 self.apply_layout_keep_documents(ui, layout);
+                self.map_workspace_sizes = Some((before, applied));
+                self.map_sizes_active = true;
             }
         }
     }
@@ -2805,10 +2833,43 @@ impl App {
             _ => None,
         };
         let Some(map_key) = active_map_key else {
+            if self.map_sizes_active {
+                if let Some((before, applied)) = self.map_workspace_sizes
+                    && let Some(mut layout) = ui.dock_layout(self.dock)
+                {
+                    if layout.sizes.left == applied.left {
+                        layout.sizes.left = before.left;
+                    }
+                    if layout.sizes.right == applied.right {
+                        layout.sizes.right = before.right;
+                    }
+                    if layout.sizes.bottom == applied.bottom {
+                        layout.sizes.bottom = before.bottom;
+                    }
+                    ui.apply_dock_layout(self.dock, &layout);
+                }
+                self.map_sizes_active = false;
+            }
             self.hide_map_docks(ui);
             return;
         };
         self.ensure_map_docks(ui);
+        if !self.map_sizes_active
+            && let Some((before, applied)) = self.map_workspace_sizes
+            && let Some(mut layout) = ui.dock_layout(self.dock)
+        {
+            if layout.sizes.left == before.left {
+                layout.sizes.left = applied.left;
+            }
+            if layout.sizes.right == before.right || layout.sizes.right < applied.right {
+                layout.sizes.right = applied.right;
+            }
+            if layout.sizes.bottom == before.bottom {
+                layout.sizes.bottom = applied.bottom;
+            }
+            ui.apply_dock_layout(self.dock, &layout);
+            self.map_sizes_active = true;
+        }
         let host = self.dock;
         // The Palette / Properties tab is titled after the active layer.
         let layer_title = self
@@ -3359,16 +3420,49 @@ impl App {
                 ui.remove_panel(old.panel);
                 continue;
             }
+            let panel_matches =
+                ui[self.documents[index].panel].panel_id() == self.documents[index].key.panel_id();
+            if panel_matches {
+                // Refresh the open map document in place: its camera, zoom,
+                // active layer, tool, brush, selection, undo history and dirty
+                // marker all stay untouched while its scene and layer list
+                // follow the new project data.
+                let Some(open) = self.open.as_ref() else {
+                    continue;
+                };
+                let Some(map) = open.project.map_documents.get(&map_key) else {
+                    continue;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    continue;
+                };
+                let Some(state) = self.documents[index].map.as_mut() else {
+                    continue;
+                };
+                let view = map_doc::view_state(state);
+                if let Some(schema) = open.project.map_schema() {
+                    crate::map_edit::layers::ensure_state(state, schema, &view, Some(map));
+                    crate::map_edit::layers::refresh_rows(ui, state);
+                }
+                map_doc::refresh(ui, state, map, &open.project, source);
+                continue;
+            }
+            // A map key rename changed the document's stable panel id, so the
+            // tab has to be rebuilt; carry every bit of map and undo state over.
             let mut old = self.documents.remove(index);
             let preview = old.preview;
-            let view = old
-                .map
+            let save_point = old.save_point;
+            let save_cursor = old.save_cursor;
+            let dirty = old.dirty;
+            let mut undo = std::mem::take(&mut old.undo);
+            let mut old_map = old.map.take();
+            if let Some(map) = old_map.as_mut() {
+                map_doc::cancel_timers(ui, map);
+            }
+            let view = old_map
                 .as_ref()
                 .map(map_doc::view_state)
                 .unwrap_or_else(|| self.settings.map_view.clone());
-            if let Some(map) = old.map.as_mut() {
-                map_doc::cancel_timers(ui, map);
-            }
             ui.remove_panel(old.panel);
             let built = {
                 let Some(open) = self.open.as_ref() else {
@@ -3378,7 +3472,7 @@ impl App {
                     continue;
                 };
                 let thumbs = self.ref_ui.service();
-                let (panel, map_doc) = map_doc::build_map_document_with_thumbs(
+                let (panel, mut map_doc) = map_doc::build_map_document_with_thumbs(
                     ui,
                     self.dock,
                     &map_key,
@@ -3389,14 +3483,39 @@ impl App {
                     &view,
                     thumbs,
                 );
-                let mut document =
-                    Document::new(DocKey::Map(map_key), panel, None, Some(map_doc), None);
+                if let Some(old_map) = old_map.as_ref() {
+                    map_doc.adopt_state_from(old_map);
+                }
+                let mut document = Document::new(
+                    DocKey::Map(map_key.clone()),
+                    panel,
+                    None,
+                    Some(map_doc),
+                    None,
+                );
+                document.undo = std::mem::take(&mut undo);
+                document.save_point = save_point;
+                document.save_cursor = save_cursor;
+                document.dirty = dirty;
                 document.preview = preview;
-                ui.set_panel_preview(panel, preview);
+                ui.set_panel_dirty(panel, document.dirty);
+                ui.set_panel_preview(panel, document.preview);
                 document
             };
             let index = index.min(self.documents.len());
             self.documents.insert(index, built);
+            if let Some(open) = self.open.as_ref()
+                && let Some(source) = self.bitmaps.as_ref()
+                && let Some(map) = open.project.map_documents.get(&map_key)
+                && let Some(state) = self.documents[index].map.as_mut()
+            {
+                let view = map_doc::view_state(state);
+                if let Some(schema) = open.project.map_schema() {
+                    crate::map_edit::layers::ensure_state(state, schema, &view, Some(map));
+                }
+                crate::map_edit::layers::refresh_rows(ui, state);
+                map_doc::refresh(ui, state, map, &open.project, source);
+            }
         }
     }
 
@@ -5078,6 +5197,21 @@ impl App {
                 self.map_resize_request(ui, &doc);
                 return;
             }
+            MapMsg::ResizeResult {
+                doc,
+                width,
+                height,
+                result,
+            } => {
+                self.map_resize_dialog = None;
+                if result == bevel::ModalResult::Ok {
+                    self.apply_map_resize(ui, &doc, width, height);
+                } else {
+                    status::set_message(ui, self.status, "Resize cancelled");
+                    self.refresh_properties_dock(ui);
+                }
+                return;
+            }
             _ => {}
         }
         let view_changed = matches!(
@@ -5114,6 +5248,7 @@ impl App {
             | MapMsg::EntityCollapse { .. }
             | MapMsg::HeaderEdit { .. }
             | MapMsg::ResizeRequest { .. }
+            | MapMsg::ResizeResult { .. }
             | MapMsg::DoorKeySelect { .. }
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
@@ -5142,6 +5277,7 @@ impl App {
             | MapMsg::EntityCollapse { .. }
             | MapMsg::HeaderEdit { .. }
             | MapMsg::ResizeRequest { .. }
+            | MapMsg::ResizeResult { .. }
             | MapMsg::DoorKeySelect { .. }
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
@@ -5192,6 +5328,14 @@ impl App {
                 map_doc::handle_key(ui, state, map, &open.project, source, &event)
             }
             MapMsg::Resize { size, .. } => {
+                // A hidden map tab must keep its camera/size for when it is
+                // activated again; layout changes while another document is
+                // active must not recentre it.
+                let active = ui[self.dock].active_document_id().map(str::to_owned);
+                let panel_id = self.documents[index].key.panel_id();
+                if active.as_deref() != Some(panel_id.as_str()) {
+                    return;
+                }
                 let Some(open) = self.open.as_ref() else {
                     return;
                 };
@@ -5656,77 +5800,102 @@ impl App {
         }) else {
             return;
         };
-        let commands = {
+        let plan = {
             let Some(open) = self.open.as_ref() else {
                 return;
             };
-            let Some(schema) = open.project.map_schema() else {
-                return;
-            };
-            let Some(map) = open.project.map_documents.get(map_key) else {
-                return;
-            };
-            let Some((width_field, height_field)) = properties::map_size_fields(schema) else {
-                return;
-            };
-            let width_path = FieldPath::new(&width_field);
-            let height_path = FieldPath::new(&height_field);
-            let old_width = edit::map_header_value_at(&open.project, map_key, &width_path);
-            let old_height = edit::map_header_value_at(&open.project, map_key, &height_path);
-            let (Ok(old_width), Ok(old_height)) = (old_width, old_height) else {
-                return;
-            };
-            let _ = map;
-            let new_width = Value::Int(i64::from(width));
-            let new_height = Value::Int(i64::from(height));
-            let mut commands = Vec::new();
-            if old_width != new_width {
-                commands.push(Command::SetMapHeader {
-                    map: map_key.clone(),
-                    path: width_path,
-                    old: old_width,
-                    new: new_width,
-                });
+            match edit::plan_map_resize(&open.project, map_key, width, height) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    status::set_message(ui, self.status, format!("Resize failed: {error}"));
+                    self.refresh_properties_dock(ui);
+                    return;
+                }
             }
-            if old_height != new_height {
-                commands.push(Command::SetMapHeader {
-                    map: map_key.clone(),
-                    path: height_path,
-                    old: old_height,
-                    new: new_height,
-                });
-            }
-            commands
         };
-        let command = match commands.len() {
-            0 => {
-                status::set_message(ui, self.status, "Map size unchanged");
-                self.refresh_properties_dock(ui);
-                return;
-            }
-            1 => commands.into_iter().next().expect("one command is present"),
-            _ => Command::Composite(commands),
+        let has_removals = plan.has_removals();
+        let Some(command) = plan.command else {
+            status::set_message(ui, self.status, "Map size unchanged");
+            self.refresh_properties_dock(ui);
+            return;
         };
+        if has_removals {
+            let Some(schema) = self
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema())
+                .cloned()
+            else {
+                return;
+            };
+            self.map_resize_dialog = Some(properties::show_resize_confirm_dialog(
+                ui,
+                self.form,
+                doc,
+                width,
+                height,
+                &schema,
+                &plan.summary,
+            ));
+            return;
+        }
+        self.commit_map_resize(ui, doc, width, height, command, plan.summary);
+    }
+
+    fn apply_map_resize(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, width: i32, height: i32) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let plan = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            match edit::plan_map_resize(&open.project, map_key, width, height) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    status::set_message(ui, self.status, format!("Resize failed: {error}"));
+                    self.refresh_properties_dock(ui);
+                    return;
+                }
+            }
+        };
+        let Some(command) = plan.command else {
+            status::set_message(ui, self.status, "Map size unchanged");
+            self.refresh_properties_dock(ui);
+            return;
+        };
+        self.commit_map_resize(ui, doc, width, height, command, plan.summary);
+    }
+
+    fn commit_map_resize(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        width: i32,
+        height: i32,
+        command: Command,
+        summary: edit::MapResizeSummary,
+    ) {
         if let Err(message) = self.execute_command(ui, doc, command, false) {
             status::set_message(ui, self.status, message);
             self.refresh_properties_dock(ui);
             return;
         }
-        let clipped = self
+        let removed = self
             .open
             .as_ref()
             .and_then(|open| {
                 let schema = open.project.map_schema()?;
-                let map = open.project.map_documents.get(map_key)?;
-                Some(properties::clipped_entities(map, schema, width, height))
+                Some(properties::resize_removal_lines(schema, &summary))
             })
-            .unwrap_or(0);
-        let message = if clipped == 0 {
-            format!("Resized map to {width}×{height}")
-        } else if clipped == 1 {
-            format!("Resized map to {width}×{height}; 1 clipped entity outside bounds")
+            .unwrap_or_default();
+        let message = if removed.is_empty() {
+            format!("Resized map to {width}\u{00d7}{height}")
         } else {
-            format!("Resized map to {width}×{height}; {clipped} clipped entities outside bounds")
+            format!(
+                "Resized map to {width}\u{00d7}{height}; removed {}",
+                removed.join(", ")
+            )
         };
         status::set_message(ui, self.status, message);
     }
@@ -6052,12 +6221,23 @@ impl App {
 
     pub(crate) fn refresh_window_menu(&mut self, ui: &mut Ui<Msg>) {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
-        let documents: Vec<(DocKey, String)> = self
+        let open_keys: Vec<DocKey> = self
             .documents
             .iter()
             .filter(|document| document.open)
-            .map(|document| (document.key.clone(), document_title(project, &document.key)))
+            .map(|document| document.key.clone())
             .collect();
+        let titles = crate::documents::document_titles(project, &open_keys);
+        let documents: Vec<(DocKey, String)> = open_keys.into_iter().zip(titles).collect();
+        for (key, title) in &documents {
+            if let Some(document) = self
+                .documents
+                .iter()
+                .find(|document| document.open && &document.key == key)
+            {
+                ui.set_panel_title(document.panel, title.clone());
+            }
+        }
         menus::update_window_menu(ui, self.form, &documents);
         let count = documents.len();
         menus::set_document_commands(ui, self.form, count);

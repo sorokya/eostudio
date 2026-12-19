@@ -3669,3 +3669,595 @@ fn fb4_fill_bucket_250x250_map_is_fast() {
         "the fill is one undo step"
     );
 }
+
+// ---------------------------------------------------------------------------
+// W2: project-wide commands preserve open map state; resize; clipboard scope
+// ---------------------------------------------------------------------------
+
+fn w2_drag_select(h: &mut Harness<App>, doc: &DocKey, from: (i32, i32), to: (i32, i32)) {
+    let mid = ((from.0 + to.0) / 2, (from.1 + to.1) / 2);
+    let _ = center_tile(h, doc, mid);
+    let (p1, _) = m47_v1_map_tile_point(h, doc, from).expect("selection start visible");
+    let (p2, _) = m47_v1_map_tile_point(h, doc, to).expect("selection end visible");
+    h.pointer_move(p1);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(p2);
+    h.mouse_button(MouseButton::Left, false);
+    h.render();
+}
+
+#[test]
+fn w2_c1_project_commands_preserve_map_view_tool_selection_undo_and_dirty() {
+    let Some((_temp, _hooks, mut h, map_key)) = open_fixture("w2-c1-preserve") else {
+        eprintln!("skipping w2_c1: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key.clone());
+    let project = h.app().open.as_ref().expect("project open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let ground_key = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.fill_field.is_some())
+        .or_else(|| map_schema.graphic_layers.first())
+        .map(|layer| layer.key.clone())
+        .expect("a graphic layer");
+    let other_layer = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key != ground_key)
+        .map(|layer| layer.key.clone())
+        .expect("a second graphic layer");
+    let map = project.map_documents.get(&map_key).expect("map");
+    let tile = map.graphic_layers[&ground_key]
+        .rows
+        .iter()
+        .find_map(|row| {
+            row.tiles
+                .iter()
+                .find(|tile| tile.graphic != 0)
+                .map(|tile| (tile.x, row.y))
+        })
+        .expect("map has ground content");
+
+    // Set zoom, selection, layer, tool and brush shape before one stroke.
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: doc.clone(),
+        zoom: 125,
+    }));
+    h.render();
+    send_tool(&mut h, &doc, Tool::Select);
+    w2_drag_select(&mut h, &doc, tile, (tile.0 + 1, tile.1 + 1));
+    assert!(
+        map_doc_at(&h, &doc).edit.selection.is_some(),
+        "selection exists before the project command"
+    );
+    send_layer(&mut h, &doc, LayerId::Graphic(ground_key.clone()));
+    send_tool(&mut h, &doc, Tool::Eraser);
+    h.send(Msg::View(ViewMsg::SetBrushShapePreset(3)));
+    h.render();
+    {
+        let _ = center_tile(&mut h, &doc, tile);
+    }
+    let before_stroke = project_map(&h, &map_key);
+    click_tile(&mut h, &doc, tile);
+    // Use a non-default active layer after the stroke so preservation is visible.
+    send_layer(&mut h, &doc, LayerId::Graphic(other_layer));
+    let snapshot = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("map document");
+        let map_doc = document.map.as_ref().expect("map view");
+        (
+            map_doc.camera,
+            map_doc.center,
+            map_doc.zoom,
+            map_doc.edit.active_layer.clone(),
+            map_doc.edit.tool,
+            map_doc.edit.shape.clone(),
+            map_doc.edit.selection,
+            document.undo.len(),
+            document.undo.cursor(),
+            document.save_cursor,
+            document.dirty,
+            document.panel,
+        )
+    };
+    assert_eq!(snapshot.7, 1, "one stroke is one undo step");
+    assert!(snapshot.10, "the map tab is dirty after the stroke");
+
+    // Project-wide command: create an item (rebuilds open documents/tree).
+    let items_before = h
+        .app()
+        .open
+        .as_ref()
+        .expect("project")
+        .project
+        .tables
+        .get("items")
+        .map_or(0, |items| items.len());
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:items".to_owned(),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let items_after = h
+        .app()
+        .open
+        .as_ref()
+        .expect("project")
+        .project
+        .tables
+        .get("items")
+        .map_or(0, |items| items.len());
+    assert_eq!(items_after, items_before + 1, "creating an item succeeded");
+
+    {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("map document stays open");
+        let map_doc = document.map.as_ref().expect("map view");
+        assert_eq!(map_doc.camera, snapshot.0, "camera preserved");
+        assert_eq!(map_doc.center, snapshot.1, "centre preserved");
+        assert_eq!(map_doc.zoom, snapshot.2, "zoom preserved");
+        assert_eq!(
+            map_doc.edit.active_layer, snapshot.3,
+            "active layer preserved"
+        );
+        assert_eq!(map_doc.edit.tool, snapshot.4, "tool preserved");
+        assert_eq!(map_doc.edit.shape, snapshot.5, "brush shape preserved");
+        assert_eq!(map_doc.edit.selection, snapshot.6, "selection preserved");
+        assert_eq!(document.undo.len(), snapshot.7, "undo stack preserved");
+        assert_eq!(document.undo.cursor(), snapshot.8, "undo cursor preserved");
+        assert_eq!(document.save_cursor, snapshot.9, "save cursor preserved");
+        assert!(document.dirty, "dirty marker preserved");
+    }
+    assert!(
+        h.ui()[snapshot.11].is_dirty(),
+        "tab still shows the dirty marker"
+    );
+
+    // Undo on the map document still undoes the stroke.
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_map(&h, &map_key),
+        before_stroke,
+        "one undo restores the map before the stroke"
+    );
+
+    // A map key rename rebuilds the tab under a new panel id but carries the
+    // complete view, tool, selection and undo history over.
+    let new_key = Key::new(format!("w2_{}", map_key.as_str())).expect("valid map key");
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameKey,
+        node_key: format!("map:{}", map_key.as_str()),
+    }));
+    let _ = h.render();
+    assert!(h.app().rename_key_dialog.is_some(), "rename dialog opens");
+    h.send(Msg::Tree(TreeMsg::RenameKeyText(new_key.to_string())));
+    h.send(Msg::Tree(TreeMsg::RenameKeyResult(bevel::ModalResult::Ok)));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("project")
+            .project
+            .map_documents
+            .contains_key(&new_key),
+        "map renamed"
+    );
+    let renamed_doc = DocKey::Map(new_key.clone());
+    let (panel, undo_len, undo_cursor) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == renamed_doc)
+            .expect("renamed map document open");
+        let map_doc = document.map.as_ref().expect("map view");
+        assert_eq!(map_doc.camera, snapshot.0, "camera preserved across rename");
+        assert_eq!(map_doc.center, snapshot.1, "centre preserved across rename");
+        assert_eq!(map_doc.zoom, snapshot.2, "zoom preserved across rename");
+        assert_eq!(
+            map_doc.edit.active_layer, snapshot.3,
+            "active layer preserved across rename"
+        );
+        assert_eq!(
+            map_doc.edit.tool, snapshot.4,
+            "tool preserved across rename"
+        );
+        assert_eq!(
+            map_doc.edit.shape, snapshot.5,
+            "shape preserved across rename"
+        );
+        assert_eq!(
+            map_doc.edit.selection, snapshot.6,
+            "selection preserved across rename"
+        );
+        (document.panel, document.undo.len(), document.undo.cursor())
+    };
+    assert_eq!(undo_len, snapshot.7, "undo entries preserved");
+    assert_eq!(undo_cursor, 0, "undo cursor preserved");
+    assert_eq!(
+        h.ui()[panel].panel_id(),
+        renamed_doc.panel_id(),
+        "tab panel id follows the renamed map key"
+    );
+}
+
+#[test]
+fn w2_c2_resize_confirm_counts_removes_outside_content_and_one_undo_restores() {
+    let Some((_temp, _hooks, mut h, map_key)) = open_fixture("w2-c2-resize") else {
+        eprintln!("skipping w2_c2: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key.clone());
+    let old_map = project_map(&h, &map_key);
+    let schema = h
+        .app()
+        .open
+        .as_ref()
+        .expect("project")
+        .project
+        .map_schema()
+        .expect("maps schema")
+        .clone();
+    let (width_spin, height_spin) = {
+        let props = h
+            .app()
+            .properties_dock
+            .as_ref()
+            .expect("Map Properties dock");
+        let size = props.size.as_ref().expect("size widgets");
+        (size.width, size.height)
+    };
+    let (new_width, new_height) = (2, 2);
+    h.ui()[width_spin].set_value(new_width);
+    h.ui()[height_spin].set_value(new_height);
+    let plan = edit::plan_map_resize(
+        &h.app().open.as_ref().expect("project").project,
+        &map_key,
+        new_width,
+        new_height,
+    )
+    .expect("resize plan");
+    assert!(
+        plan.has_removals(),
+        "shrinking the town map removes content"
+    );
+    let expected_lines = crate::map_edit::properties::resize_removal_lines(&schema, &plan.summary);
+    assert!(
+        expected_lines.iter().any(|line| line.contains("tiles")),
+        "resize summary counts tiles: {expected_lines:?}"
+    );
+    assert!(
+        expected_lines.iter().any(|line| !line.contains("tiles")),
+        "resize summary counts entity kinds: {expected_lines:?}"
+    );
+
+    h.send(Msg::Map(MapMsg::ResizeRequest { doc: doc.clone() }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.app().map_resize_dialog.is_some());
+    let labels: Vec<String> = h
+        .widgets::<Label>()
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("Resizing to 2 × 2")),
+        "confirmation explains the new size: {labels:?}"
+    );
+    for line in &expected_lines {
+        assert!(
+            labels.iter().any(|label| label.contains(line)),
+            "confirmation lists {line:?}: {labels:?}"
+        );
+    }
+    // Cancel leaves the map untouched.
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.app().map_resize_dialog.is_none());
+    assert_eq!(project_map(&h, &map_key), old_map, "cancel keeps the map");
+
+    // Confirm the resize through the modal button.
+    h.ui()[width_spin].set_value(new_width);
+    h.ui()[height_spin].set_value(new_height);
+    h.send(Msg::Map(MapMsg::ResizeRequest { doc: doc.clone() }));
+    let _ = h.render();
+    let dialog_form = h
+        .app()
+        .map_resize_dialog
+        .expect("Resize Map confirmation opens again");
+    let form_rect = h.form_rect(dialog_form).expect("dialog rect");
+    let button = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.ui()[*button].caption().replace('&', "") == "Resize"
+                && h.widget_rect(*button).is_some_and(|rect| {
+                    rect.x >= form_rect.x
+                        && rect.y >= form_rect.y
+                        && rect.x < form_rect.right()
+                        && rect.y < form_rect.bottom()
+                })
+        })
+        .expect("Resize button in confirmation");
+    h.click_widget(button);
+    let _ = h.render();
+    let _ = h.render();
+    let resized = project_map(&h, &map_key);
+    assert_eq!(map_model::map_width(&resized, &schema), new_width);
+    assert_eq!(map_model::map_height(&resized, &schema), new_height);
+    for layer in resized.graphic_layers.values() {
+        for row in &layer.rows {
+            for tile in &row.tiles {
+                assert!(
+                    tile.x >= 0 && row.y >= 0 && tile.x <= new_width && row.y <= new_height,
+                    "no graphic tile remains outside the new bounds: ({}, {})",
+                    tile.x,
+                    row.y
+                );
+            }
+        }
+    }
+    for layer in resized.grid_layers.values() {
+        for row in &layer.rows {
+            for tile in &row.tiles {
+                assert!(
+                    tile.x >= 0 && row.y >= 0 && tile.x <= new_width && row.y <= new_height,
+                    "no grid tile remains outside the new bounds: ({}, {})",
+                    tile.x,
+                    row.y
+                );
+            }
+        }
+    }
+    for layer in &schema.map.as_ref().expect("map schema").entity_layers {
+        for record in resized.entity_layers.get(&layer.key).into_iter().flatten() {
+            if let Some((x, y)) = entity_coord(&layer.fields, record) {
+                assert!(
+                    x >= 0 && y >= 0 && x <= new_width && y <= new_height,
+                    "no entity remains outside the new bounds: ({x}, {y})"
+                );
+            }
+        }
+    }
+    let status = h.app().status;
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("Resized map to 2×2") && message.contains("removed"),
+        "status reports what resize removed: {message}"
+    );
+
+    // One undo restores every removed tile, spec and entity.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_map(&h, &map_key),
+        old_map,
+        "one undo restores the whole map after resize"
+    );
+}
+
+#[test]
+fn w2_c6_clipboard_scope_reports_and_respects_hidden_layers() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("w2-c6-clipboard") else {
+        eprintln!("skipping w2_c6: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let map_key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(map_key.clone());
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let ground_key = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.fill_field.is_some())
+        .or_else(|| map_schema.graphic_layers.first())
+        .map(|layer| layer.key.clone())
+        .expect("ground layer");
+    let ground_label = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key == ground_key)
+        .map(|layer| layer.label.clone())
+        .unwrap_or_else(|| ground_key.clone());
+    // Paint one ground tile, then hide the ground layer.
+    send_layer(&mut h, &doc, LayerId::Graphic(ground_key.clone()));
+    send_tool(&mut h, &doc, Tool::Brush);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: ground_key.clone(),
+            graphic: 7,
+        },
+    );
+    click_tile(&mut h, &doc, (2, 2));
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &map_key), &ground_key, 2, 2),
+        Some(7)
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Graphic(ground_key.clone()),
+            visible: false,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Select);
+    w2_drag_select(&mut h, &doc, (1, 1), (3, 3));
+
+    // Default (visible layers): hidden Ground is skipped and named.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SetClipboardScope {
+            scope: crate::map_edit::clipboard::ClipboardScope::VisibleLayers,
+        },
+    );
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    let clipboard = h.app().clipboard.clone().expect("clipboard");
+    assert!(
+        clipboard
+            .layers
+            .iter()
+            .all(|layer| layer.layer_id() != LayerId::Graphic(ground_key.clone())),
+        "default copy skips the hidden ground layer"
+    );
+    let status = h.app().status;
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("Copied 3×3 tiles")
+            && message.contains("skipped hidden")
+            && message.contains(&ground_label),
+        "copy status names skipped hidden layer: {message}"
+    );
+
+    // Explicit All Layers includes hidden Ground and says so.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SetClipboardScope {
+            scope: crate::map_edit::clipboard::ClipboardScope::AllLayers,
+        },
+    );
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    let clipboard = h.app().clipboard.clone().expect("clipboard");
+    assert!(
+        clipboard
+            .layers
+            .iter()
+            .any(|layer| layer.layer_id() == LayerId::Graphic(ground_key.clone())),
+        "All Layers includes the hidden ground layer"
+    );
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("all layers")
+            && message.contains("hidden included")
+            && message.contains(&ground_label),
+        "all-layers copy status names the hidden layer included: {message}"
+    );
+
+    // Active Layer copies only the active hidden layer and reports it.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SetClipboardScope {
+            scope: crate::map_edit::clipboard::ClipboardScope::ActiveLayer,
+        },
+    );
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    let clipboard = h.app().clipboard.clone().expect("clipboard");
+    assert_eq!(clipboard.layers.len(), 1);
+    assert_eq!(
+        clipboard.layers[0].layer_id(),
+        LayerId::Graphic(ground_key.clone())
+    );
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("active layer")
+            && message.contains("hidden included")
+            && message.contains("skipped"),
+        "active-layer copy status names the layer and skipped layers: {message}"
+    );
+
+    // Copy all layers again for the destination paste checks.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SetClipboardScope {
+            scope: crate::map_edit::clipboard::ClipboardScope::AllLayers,
+        },
+    );
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+
+    let dest_key = create_small_map(&mut h, &base_doc, 8, 8);
+    let dest_doc = DocKey::Map(dest_key.clone());
+    send_edit(
+        &mut h,
+        &dest_doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Graphic(ground_key.clone()),
+            visible: false,
+        },
+    );
+    // Default visible-layer paste skips hidden destination Ground and names it.
+    send_edit(
+        &mut h,
+        &dest_doc,
+        MapEditMsg::SetClipboardScope {
+            scope: crate::map_edit::clipboard::ClipboardScope::VisibleLayers,
+        },
+    );
+    let (point, _) = center_tile(&mut h, &dest_doc, (4, 4));
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    h.pointer_move(point);
+    let _ = h.render();
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &dest_key), &ground_key, 5, 5),
+        None,
+        "default paste does not include the hidden ground layer"
+    );
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("Pasted 3×3 tiles")
+            && message.contains("skipped hidden")
+            && message.contains(&ground_label),
+        "paste status names skipped hidden layer: {message}"
+    );
+
+    // All-layers paste includes hidden destination Ground, with a status note.
+    send_edit(
+        &mut h,
+        &dest_doc,
+        MapEditMsg::SetClipboardScope {
+            scope: crate::map_edit::clipboard::ClipboardScope::AllLayers,
+        },
+    );
+    let (point, _) = center_tile(&mut h, &dest_doc, (4, 4));
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    h.pointer_move(point);
+    let _ = h.render();
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &dest_key), &ground_key, 5, 5),
+        Some(7),
+        "All Layers paste includes hidden destination Ground"
+    );
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("Pasted 3×3 tiles")
+            && message.contains("hidden included")
+            && message.contains(&ground_label),
+        "paste status names the hidden layer included: {message}"
+    );
+}

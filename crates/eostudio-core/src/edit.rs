@@ -16,13 +16,13 @@ pub use crate::index::FieldPath;
 use crate::index::{MapSite, RefIndex, RefSite, Source};
 use crate::keys::{Key, KeyAllocator, KeyError, table_singular};
 use crate::map_model::{
-    MapDocument, map_height, map_name, map_width, set_entity_cell_records, set_graphic_cell,
-    set_graphic_cells, set_grid_cell, set_grid_cells, set_map_name, set_map_size,
+    MapDocument, entity_coord, map_height, map_name, map_width, set_entity_cell_records,
+    set_graphic_cell, set_graphic_cells, set_grid_cell, set_grid_cells, set_map_name, set_map_size,
 };
 use crate::project::{Project, QuestDialect, QuestMeta, QuestSource};
 use crate::record::refs::target_table;
 use crate::record::{Record, RefValue, Value, default_record, owner_field_name};
-use crate::schema::{EO_CHAR_MAX, Field, FieldRef, FieldType, Schema};
+use crate::schema::{EO_CHAR_MAX, Field, FieldRef, FieldType, Role, Schema};
 use crate::schema_edit::SchemaCommand;
 
 /// A record addressed by its table and stable key.
@@ -1585,6 +1585,199 @@ pub fn create_map_command(
         key,
         map: new_project_map(project, name, width, height),
     })
+}
+
+/// Counts of map content that a resize would remove because it falls outside
+/// the new stored bounds (0..=width, 0..=height inclusive).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MapResizeSummary {
+    /// Removed graphic-layer tile counts by schema layer key.
+    pub tiles: Vec<(String, usize)>,
+    /// Removed grid-layer tile counts by schema layer key.
+    pub grid_tiles: Vec<(String, usize)>,
+    /// Removed entity record counts by schema layer key.
+    pub entities: Vec<(String, usize)>,
+}
+
+impl MapResizeSummary {
+    pub fn is_empty(&self) -> bool {
+        self.tiles.is_empty() && self.grid_tiles.is_empty() && self.entities.is_empty()
+    }
+
+    pub fn tiles_total(&self) -> usize {
+        self.tiles.iter().map(|(_, count)| *count).sum()
+    }
+
+    pub fn grid_total(&self) -> usize {
+        self.grid_tiles.iter().map(|(_, count)| *count).sum()
+    }
+
+    pub fn entities_total(&self) -> usize {
+        self.entities.iter().map(|(_, count)| *count).sum()
+    }
+
+    pub fn total_removed(&self) -> usize {
+        self.tiles_total() + self.grid_total() + self.entities_total()
+    }
+}
+
+/// A planned map resize: the single undoable command (header size plus removal
+/// of out-of-bounds tiles and entities) and what it removes.
+#[derive(Debug, Clone)]
+pub struct MapResizePlan {
+    pub command: Option<Command>,
+    pub summary: MapResizeSummary,
+}
+
+impl MapResizePlan {
+    pub fn has_removals(&self) -> bool {
+        !self.summary.is_empty()
+    }
+}
+
+/// Builds the one-step map resize command. Shrinking removes any graphic tiles,
+/// grid tiles (including specs) and entity records whose coordinates fall
+/// outside the new inclusive bounds `0..=width, 0..=height`; one undo restores
+/// every part. Returns `None` for `command` when the size is unchanged.
+pub fn plan_map_resize(
+    project: &Project,
+    map_key: &Key,
+    width: i32,
+    height: i32,
+) -> Result<MapResizePlan, EditError> {
+    let schema = project
+        .map_schema()
+        .ok_or_else(|| EditError::UnknownTable("maps".to_owned()))?;
+    let map = project
+        .map_documents
+        .get(map_key)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: map_key.clone(),
+        })?;
+    let map_schema = schema
+        .map
+        .as_ref()
+        .ok_or_else(|| EditError::UnknownTable("maps".to_owned()))?;
+    validate_map_size(width, height)?;
+    let width_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::MapWidth))
+        .or_else(|| schema.field("width"))
+        .ok_or_else(|| EditError::InvalidValue {
+            path: "maps".to_owned(),
+            reason: "the maps schema has no width field".to_owned(),
+        })?;
+    let height_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::MapHeight))
+        .or_else(|| schema.field("height"))
+        .ok_or_else(|| EditError::InvalidValue {
+            path: "maps".to_owned(),
+            reason: "the maps schema has no height field".to_owned(),
+        })?;
+    let width_path = FieldPath::new(&width_field.name);
+    let height_path = FieldPath::new(&height_field.name);
+    let old_width = map_header_value_at(project, map_key, &width_path)?;
+    let old_height = map_header_value_at(project, map_key, &height_path)?;
+    let new_width = Value::Int(i64::from(width));
+    let new_height = Value::Int(i64::from(height));
+    let mut commands = Vec::new();
+    if old_width != new_width {
+        commands.push(Command::SetMapHeader {
+            map: map_key.clone(),
+            path: width_path,
+            old: old_width,
+            new: new_width,
+        });
+    }
+    if old_height != new_height {
+        commands.push(Command::SetMapHeader {
+            map: map_key.clone(),
+            path: height_path,
+            old: old_height,
+            new: new_height,
+        });
+    }
+    let in_bounds = |x: i32, y: i32| x >= 0 && y >= 0 && x <= width && y <= height;
+    let mut summary = MapResizeSummary::default();
+    for layer_def in &map_schema.graphic_layers {
+        let Some(layer) = map.graphic_layers.get(&layer_def.key) else {
+            continue;
+        };
+        let mut changes = Vec::new();
+        for row in &layer.rows {
+            for tile in &row.tiles {
+                if !in_bounds(tile.x, row.y) {
+                    changes.push((tile.x, row.y, Some(tile.graphic), None));
+                }
+            }
+        }
+        if !changes.is_empty() {
+            summary.tiles.push((layer_def.key.clone(), changes.len()));
+            commands.push(Command::SetMapGraphicTiles {
+                key: map_key.clone(),
+                layer: layer_def.key.clone(),
+                changes,
+            });
+        }
+    }
+    for layer_def in &map_schema.grid_layers {
+        let Some(layer) = map.grid_layers.get(&layer_def.key) else {
+            continue;
+        };
+        let mut changes = Vec::new();
+        for row in &layer.rows {
+            for tile in &row.tiles {
+                if !in_bounds(tile.x, row.y) {
+                    changes.push((tile.x, row.y, Some(tile.value.clone()), None));
+                }
+            }
+        }
+        if !changes.is_empty() {
+            summary
+                .grid_tiles
+                .push((layer_def.key.clone(), changes.len()));
+            commands.push(Command::SetMapGridTiles {
+                key: map_key.clone(),
+                layer: layer_def.key.clone(),
+                changes,
+            });
+        }
+    }
+    for layer_def in &map_schema.entity_layers {
+        let Some(records) = map.entity_layers.get(&layer_def.key) else {
+            continue;
+        };
+        let kept: Vec<Record> = records
+            .iter()
+            .filter(|record| {
+                entity_coord(&layer_def.fields, record).is_none_or(|(x, y)| in_bounds(x, y))
+            })
+            .cloned()
+            .collect();
+        let removed = records.len().saturating_sub(kept.len());
+        if removed > 0 {
+            summary.entities.push((layer_def.key.clone(), removed));
+            commands.push(Command::SetMapEntityTiles {
+                key: map_key.clone(),
+                layer: layer_def.key.clone(),
+                old: records.clone(),
+                new: kept,
+            });
+        }
+    }
+    let command = match commands.len() {
+        0 => None,
+        1 => commands.pop(),
+        _ => Some(Command::Composite(commands)),
+    };
+    if let Some(command) = &command {
+        command.validate(project)?;
+    }
+    Ok(MapResizePlan { command, summary })
 }
 
 /// Builds a command that duplicates an existing map named `"<name> copy"`.

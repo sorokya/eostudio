@@ -7,7 +7,7 @@ use std::time::Instant;
 use bevel::{Point, Ui};
 
 use crate::app::App;
-use crate::documents::document_title;
+use crate::documents::document_titles;
 use crate::msg::{Msg, PaletteMsg};
 use crate::shell::commands;
 
@@ -19,12 +19,15 @@ impl App {
     pub(crate) fn open_palette(&mut self, ui: &mut Ui<Msg>) {
         let start = Instant::now();
         let project = self.open.as_ref().map(|open| open.project.as_ref());
-        let documents: Vec<(crate::documents::DocKey, String)> = self
+        let keys: Vec<crate::documents::DocKey> = self
             .documents
             .iter()
             .filter(|document| document.open)
-            .map(|document| (document.key.clone(), document_title(project, &document.key)))
+            .map(|document| document.key.clone())
             .collect();
+        let titles = document_titles(project, &keys);
+        let documents: Vec<(crate::documents::DocKey, String)> =
+            keys.into_iter().zip(titles).collect();
         self.palette_state.specs =
             commands::palette_specs(project, &documents, &self.settings.recent_projects);
         self.palette_state.filter.clear();
