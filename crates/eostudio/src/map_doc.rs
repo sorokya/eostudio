@@ -240,6 +240,7 @@ pub struct MapDocument {
     last_hint: String,
     last_tile_status: String,
     last_layer_status: String,
+    last_tool_status: String,
     last_specials_status: String,
     last_zoom_status: String,
     last_cursor: Cursor,
@@ -266,8 +267,9 @@ pub struct MapDocument {
 
 pub const PANEL_TILE: usize = 0;
 pub const PANEL_LAYER: usize = 1;
-pub const PANEL_SPECIALS: usize = 2;
-pub const PANEL_ZOOM: usize = 3;
+pub const PANEL_TOOL: usize = 2;
+pub const PANEL_SPECIALS: usize = 3;
+pub const PANEL_ZOOM: usize = 4;
 
 /// View-space top-left camera that puts `tile`'s diamond centre at the
 /// logical viewport centre at `zoom_percent`.
@@ -1635,6 +1637,7 @@ fn update_status(
         None => format!("Centre ({}, {})", doc.center.0, doc.center.1),
     };
     let layer_text = active_layer_status(project, map, doc);
+    let tool_text = tool_status_text(doc);
     let context = context_status(project, map, doc);
     let zoom_text = format!("Zoom {}%", doc.zoom);
     if doc.last_tile_status != tile_text {
@@ -1645,6 +1648,10 @@ fn update_status(
         ui[doc.status].set_text(PANEL_LAYER, layer_text.clone());
         doc.last_layer_status = layer_text;
     }
+    if doc.last_tool_status != tool_text {
+        ui[doc.status].set_text(PANEL_TOOL, tool_text.clone());
+        doc.last_tool_status = tool_text;
+    }
     if doc.last_specials_status != context {
         ui[doc.status].set_text(PANEL_SPECIALS, context.clone());
         doc.last_specials_status = context;
@@ -1654,6 +1661,10 @@ fn update_status(
         doc.last_zoom_status = zoom_text;
     }
     sync_cursor(ui, doc);
+}
+
+fn tool_status_text(doc: &MapDocument) -> String {
+    format!("{} {}", doc.edit.tool.label(), doc.edit.shape.summary())
 }
 
 fn ellipsize_status(text: &str, max_chars: usize) -> String {
@@ -2069,6 +2080,34 @@ const SHAPE_EDITOR_H: i32 = 232;
 const SHAPE_EDITOR_CELL: i32 = 24;
 const SHAPE_EDITOR_STEP: i32 = 28;
 
+#[derive(Debug)]
+pub struct BrushShapeDialog {
+    pub form: bevel::FormId,
+    pub doc: DocKey,
+    pub cells: Vec<Handle<Button<Msg>>>,
+    #[allow(dead_code)] // kept for tests and future sync
+    pub reset: Handle<Button<Msg>>,
+    pub summary: Handle<Label>,
+}
+
+fn brush_cell_direction(dx: i32, dy: i32) -> String {
+    if dx == 0 && dy == 0 {
+        return "centre, the cursor tile".to_owned();
+    }
+    let mut parts = Vec::new();
+    if dy < 0 {
+        parts.push(format!("{} up", -dy));
+    } else if dy > 0 {
+        parts.push(format!("{dy} down"));
+    }
+    if dx < 0 {
+        parts.push(format!("{} left", -dx));
+    } else if dx > 0 {
+        parts.push(format!("{dx} right"));
+    }
+    parts.join(" and ")
+}
+
 /// Opens the 5×5 Brush Shape editor for the active map document. Each cell
 /// toggle applies immediately to the document's brush shape (D33).
 pub fn open_brush_shape_editor(
@@ -2076,7 +2115,7 @@ pub fn open_brush_shape_editor(
     owner: bevel::FormId,
     doc_key: &DocKey,
     shape: &tools::BrushShape,
-) {
+) -> BrushShapeDialog {
     let mut form = ui
         .form()
         .caption("Brush Shape")
@@ -2084,6 +2123,8 @@ pub fn open_brush_shape_editor(
         .border(bevel::BorderStyle::Dialog)
         .modal(owner)
         .centered();
+    let form_id = form.id();
+    form = form.on_result(move |_| Msg::Map(MapMsg::BrushShapeResult { form: form_id }));
     form.add(
         Label::new("Toggle the 5×5 brush shape; the centre is the cursor tile.")
             .show_accel_char(false)
@@ -2093,16 +2134,25 @@ pub fn open_brush_shape_editor(
     let grid_x = (SHAPE_EDITOR_W
         - (SHAPE_EDITOR_CELL * 5 + (SHAPE_EDITOR_STEP - SHAPE_EDITOR_CELL) * 4))
         / 2;
+    let mut cells = Vec::with_capacity(25);
     for dy in -2..=2 {
         for dx in -2..=2 {
             let x = grid_x + (dx + 2) * SHAPE_EDITOR_STEP;
             let y = 40 + (dy + 2) * SHAPE_EDITOR_STEP;
             let doc = doc_key.clone();
-            form.add(
+            let row = dy + 3;
+            let column = dx + 3;
+            let name = format!("Brush cell row {row}, column {column}");
+            let hint = format!(
+                "Row {row}, column {column}: {}",
+                brush_cell_direction(dx, dy)
+            );
+            let cell = form.add(
                 Button::new("")
+                    .accessible_name(name)
                     .toggle(true)
                     .checked(shape.get(dx, dy))
-                    .hint(format!("Brush cell ({dx}, {dy})"))
+                    .hint(hint)
                     .bounds(x, y, SHAPE_EDITOR_CELL, SHAPE_EDITOR_CELL)
                     .on_toggle(move |_| {
                         Msg::Map(MapMsg::Edit {
@@ -2111,14 +2161,65 @@ pub fn open_brush_shape_editor(
                         })
                     }),
             );
+            cells.push(cell);
         }
     }
+    let summary = form.add(
+        Label::new(format!("Shape: {}", shape.summary()))
+            .show_accel_char(false)
+            .hint("The current brush shape")
+            .bounds(12, 179, SHAPE_EDITOR_W - 24, 14),
+    );
+    let reset_doc = doc_key.clone();
+    let reset = form.add(
+        Button::new("Reset")
+            .hint("Reset the brush shape to the default 1×1 centre cell")
+            .bounds(12, SHAPE_EDITOR_H - 38, 75, 23)
+            .on_click(Msg::Map(MapMsg::Edit {
+                doc: reset_doc,
+                edit: map_edit::MapEditMsg::ResetShape,
+            })),
+    );
     form.add(
         Button::new("Close")
             .default(true)
+            .cancel(true)
             .modal_result(bevel::ModalResult::Ok)
             .bounds(SHAPE_EDITOR_W - 12 - 75, SHAPE_EDITOR_H - 38, 75, 23),
     );
+    if let Some(center) = cells.get(12) {
+        ui.focus(*center);
+    }
+    BrushShapeDialog {
+        form: form_id,
+        doc: doc_key.clone(),
+        cells,
+        reset,
+        summary,
+    }
+}
+
+/// Keeps the open Brush Shape dialog's cells and summary in sync with `shape`.
+pub fn sync_brush_shape_dialog(
+    ui: &mut Ui<Msg>,
+    dialog: &BrushShapeDialog,
+    shape: &tools::BrushShape,
+) {
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            let index = ((dy + 2) * 5 + (dx + 2)) as usize;
+            if let Some(cell) = dialog.cells.get(index) {
+                let checked = shape.get(dx, dy);
+                if ui[*cell].is_checked() != checked {
+                    ui[*cell].set_checked(checked);
+                }
+            }
+        }
+    }
+    let text = format!("Shape: {}", shape.summary());
+    if ui[dialog.summary].caption() != text {
+        ui[dialog.summary].set_caption(text);
+    }
 }
 
 /// Sets the active map's tool from the main toolbar.
@@ -2354,10 +2455,11 @@ pub(crate) fn build_map_view_inner(
             .size_grip(false)
             .align(Align::Bottom)
             .bounds(0, 0, 0, 20)
-            .panel(StatusPanel::new("Tile").width(112))
-            .panel(StatusPanel::new("Layer").width(170))
+            .panel(StatusPanel::new("Tile").width(96))
+            .panel(StatusPanel::new("Layer").width(136))
+            .panel(StatusPanel::new("Tool").width(102))
             .panel(StatusPanel::new("").spring())
-            .panel(StatusPanel::new("100%").width(78)),
+            .panel(StatusPanel::new("100%").width(64)),
     );
 
     let layer_entries = schema
@@ -2475,6 +2577,7 @@ pub(crate) fn build_map_view_inner(
         last_hint: String::new(),
         last_tile_status: String::new(),
         last_layer_status: String::new(),
+        last_tool_status: String::new(),
         last_specials_status: String::new(),
         last_zoom_status: String::new(),
         last_cursor: Cursor::Arrow,

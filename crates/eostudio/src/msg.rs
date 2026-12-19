@@ -723,6 +723,10 @@ pub enum MapMsg {
     PaletteHint {
         hint: String,
     },
+    /// The Brush Shape dialog closed (clears its stored cell handles).
+    BrushShapeResult {
+        form: bevel::FormId,
+    },
     /// Follow the warp at `tile` (tile context menu, D27).
     FollowWarp {
         doc: DocKey,

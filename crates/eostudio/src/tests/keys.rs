@@ -500,12 +500,24 @@ fn focus_cues_show_on_ref_fields_viewports_and_graphics_grid() {
     let map_doc_key = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
     settle(&mut h);
-    h.send(Msg::Document(DocumentMsg::Open(map_doc_key)));
+    h.send(Msg::Document(DocumentMsg::Open(map_doc_key.clone())));
     settle(&mut h);
-    h.press_key(InputKey::Tab, Modifiers::NONE);
+    assert_eq!(focused_name(&mut h), "Map view");
+    let viewport = m47_v1_map_doc(&h, &map_doc_key)
+        .expect("map document")
+        .viewport;
+    h.ui().focus(viewport);
     let _ = h.render();
     assert_eq!(focused_name(&mut h), "Map view");
     save_app_screenshot(&mut h, "ux-keys-map-view-focus.png");
+    // Tab from the map view reaches the layer list, with its own focus cue.
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(focused_name(&mut h), "Layers");
+    save_app_screenshot(&mut h, "ux-keys-map-layer-focus.png");
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(focused_name(&mut h), "Map view");
     m47_v1_close_all_docs(&mut h);
 
     // Graphics library grid focus cue.
@@ -648,4 +660,524 @@ fn ctrl_tab_switches_documents_from_inside_a_page_control() {
         "Name",
         "the newly active document gets focus"
     );
+}
+
+#[test]
+fn map_layer_list_keyboard_moves_active_layer_and_toggles_visibility() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("ux-keys-map-layers") else {
+        eprintln!("skipping map_layer_list_keyboard: test data is missing");
+        return;
+    };
+    let map_key = find_map_with_ground(&project)
+        .or_else(|| find_town_map(&project))
+        .unwrap_or_else(|| project.map_documents.keys().next().cloned().expect("map"));
+    let doc_key = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
+    settle(&mut h);
+    assert_eq!(focused_name(&mut h), "Map view");
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(focused_name(&mut h), "Layers", "Tab reaches the layer list");
+    let (canvas, entries) = {
+        let map = m47_v1_map_doc(&h, &doc_key).expect("map document");
+        let layers = map.layers_ui.as_ref().expect("layer list");
+        (layers.canvas, map.layer_entries.clone())
+    };
+    let accessible = h.accessible(canvas).expect("layer canvas accessible");
+    assert_eq!(accessible.name, "Layers");
+    assert!(
+        accessible
+            .description
+            .as_deref()
+            .is_some_and(|hint| hint.contains("Up and Down") && hint.contains("Space")),
+        "layer list description explains the keys: {:?}",
+        accessible.description
+    );
+
+    // Down and End move through schema order like a click; Home returns to the first row.
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc_key).unwrap().edit.active_layer,
+        entries[1].id,
+        "Down selects the next schema layer"
+    );
+    h.press_key(InputKey::End, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc_key).unwrap().edit.active_layer,
+        entries.last().unwrap().id,
+        "End selects the last schema layer"
+    );
+    h.press_key(InputKey::Home, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc_key).unwrap().edit.active_layer,
+        entries[0].id,
+        "Home selects the first schema layer"
+    );
+
+    // Space toggles the active row's visibility eye, and the list highlight stays put.
+    let active = entries[0].id.clone();
+    h.press_key(InputKey::Space, Modifiers::NONE);
+    settle(&mut h);
+    {
+        let map = m47_v1_map_doc(&h, &doc_key).unwrap();
+        assert!(
+            !crate::map_edit::layers::is_visible(map, &active),
+            "Space hides the active layer"
+        );
+        assert!(
+            !map.layers_ui.as_ref().unwrap().row_visible(0),
+            "the eye state updates in the list"
+        );
+        assert_eq!(map.edit.active_layer, active);
+    }
+    h.press_key(InputKey::Space, Modifiers::NONE);
+    settle(&mut h);
+    assert!(
+        crate::map_edit::layers::is_visible(m47_v1_map_doc(&h, &doc_key).unwrap(), &active),
+        "Space shows the active layer again"
+    );
+
+    // Tab leaves the canvas instead of trapping focus.
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(focused_name(&mut h), "Map view");
+    assert_ne!(h.ui().focused(), Some(canvas.id()));
+
+    // Tool shortcuts work while the layer list has focus.
+    h.ui().focus(canvas);
+    settle(&mut h);
+    h.press_key(InputKey::Char('e'), Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc_key).unwrap().edit.tool,
+        crate::map_edit::tools::Tool::Eraser,
+        "E switches to Eraser from the layer list"
+    );
+    h.press_key(InputKey::Char('s'), Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc_key).unwrap().edit.tool,
+        crate::map_edit::tools::Tool::Select,
+        "S switches to Select from the layer list"
+    );
+    h.press_key(InputKey::Char('b'), Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc_key).unwrap().edit.tool,
+        crate::map_edit::tools::Tool::Brush
+    );
+}
+
+#[test]
+fn map_palette_tile_and_spec_grids_use_arrow_keys_and_scroll_selection_into_view() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("ux-keys-map-palette") else {
+        eprintln!("skipping map_palette_tile_and_spec_grids: test data is missing");
+        return;
+    };
+    let map_key = find_map_with_ground(&project)
+        .or_else(|| find_town_map(&project))
+        .unwrap_or_else(|| project.map_documents.keys().next().cloned().expect("map"));
+    let doc_key = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema").clone();
+    let ground_def = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key == "ground")
+        .or_else(|| map_schema.graphic_layers.first())
+        .cloned()
+        .expect("graphic layer");
+    send_key_map_edit(
+        &mut h,
+        &doc_key,
+        crate::map_edit::MapEditMsg::SetActiveLayer(crate::map_edit::layers::LayerId::Graphic(
+            ground_def.key.clone(),
+        )),
+    );
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+    let graphics = crate::map_edit::palette::graphic_palette_graphics(&project, &ground_def);
+    let mut entries = Vec::new();
+    if crate::map_edit::layer_accepts_blank(&ground_def) {
+        entries.push(0i32);
+    }
+    entries.extend(graphics.iter().copied());
+    assert!(entries.len() > 4, "ground palette has several tiles");
+    let (canvas, scroll) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        (
+            palette.canvas.expect("graphic palette canvas"),
+            palette.scroll.expect("palette scroll box"),
+        )
+    };
+    h.ui().focus(canvas);
+    settle(&mut h);
+    let selected = |h: &Harness<App>| {
+        m47_v1_map_doc(h, &doc_key)
+            .expect("map")
+            .edit
+            .graphic_selected(&ground_def.key)
+    };
+    h.press_key(InputKey::Home, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        selected(&h),
+        entries[0],
+        "Home selects the first palette tile"
+    );
+    let accessible = h.accessible(canvas).expect("palette accessible");
+    assert!(
+        accessible.name.contains(&ground_def.label),
+        "palette accessible name names the layer: {:?}",
+        accessible.name
+    );
+    if entries[0] == 0 {
+        assert!(
+            h.ui()[canvas].hint_text().contains("Blank"),
+            "blank tile description updates the hint: {:?}",
+            h.ui()[canvas].hint_text()
+        );
+    }
+    h.press_key(InputKey::Right, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(selected(&h), entries[1], "Right selects the next tile");
+    let after_right = h.accessible(canvas).expect("palette accessible");
+    assert!(
+        after_right.name.contains(&ground_def.label),
+        "accessible name keeps the layer: {:?}",
+        after_right.name
+    );
+    // Enter and Space re-select the current tile like clicking it.
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(selected(&h), entries[1], "Enter selects the current tile");
+    h.press_key(InputKey::End, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        selected(&h),
+        *entries.last().unwrap(),
+        "End selects the last palette tile"
+    );
+    assert!(
+        h.ui()[scroll].position().y > 0,
+        "moving to the last tile scrolls the palette into view"
+    );
+    h.press_key(InputKey::Left, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(selected(&h), entries[entries.len() - 2]);
+    // Tab leaves the palette grid.
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    settle(&mut h);
+    assert_ne!(
+        h.ui().focused(),
+        Some(canvas.id()),
+        "Tab leaves the palette grid"
+    );
+    let name = focused_name(&mut h);
+    assert!(
+        !name.contains("unnamed") && !name.starts_with("unmapped"),
+        "the control after the palette has an accessible name: {name:?}"
+    );
+
+    // Spec grid: same navigation, with the spec name in the hint and accessible name.
+    let spec = map_schema
+        .grid_layers
+        .iter()
+        .find(|layer| layer.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC))
+        .or_else(|| map_schema.grid_layers.first())
+        .cloned()
+        .expect("spec grid layer");
+    send_key_map_edit(
+        &mut h,
+        &doc_key,
+        crate::map_edit::MapEditMsg::SetActiveLayer(crate::map_edit::layers::LayerId::Grid(
+            spec.key.clone(),
+        )),
+    );
+    settle(&mut h);
+    let mut specs: Vec<(i32, String)> = schema
+        .enum_def(&spec.enum_name)
+        .map(|definition| {
+            definition
+                .values
+                .iter()
+                .map(|(variant, number)| {
+                    (
+                        *number,
+                        crate::display::enum_label(&schema, &spec.enum_name, variant),
+                    )
+                })
+                .filter_map(|(number, label)| {
+                    i32::try_from(number).ok().map(|value| (value, label))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    specs.sort_by_key(|(value, _)| *value);
+    assert!(specs.len() > 2, "spec palette has several entries");
+    let spec_canvas = h
+        .app()
+        .palette_dock
+        .as_ref()
+        .and_then(|palette| palette.canvas)
+        .expect("spec palette canvas");
+    h.ui().focus(spec_canvas);
+    settle(&mut h);
+    let spec_selected = |h: &Harness<App>| {
+        m47_v1_map_doc(h, &doc_key)
+            .expect("map")
+            .edit
+            .grid_selected(&spec.key)
+    };
+    h.press_key(InputKey::Home, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(spec_selected(&h), specs[0].0, "Home selects the first spec");
+    h.press_key(InputKey::Right, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(spec_selected(&h), specs[1].0, "Right selects the next spec");
+    assert_eq!(
+        h.ui()[spec_canvas].hint_text(),
+        specs[1].1,
+        "spec hint names the current spec"
+    );
+    let spec_access = h.accessible(spec_canvas).expect("spec palette accessible");
+    assert!(
+        spec_access.name.contains(&spec.label) && spec_access.name.contains(&specs[1].1),
+        "spec accessible name names the layer and spec: {:?}",
+        spec_access.name
+    );
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    settle(&mut h);
+    let columns = ((crate::map_edit::palette::PALETTE_WIDTH - 22 - 2) / 36).max(1) as usize;
+    let expected_index = (1 + columns).min(specs.len() - 1);
+    assert_eq!(
+        spec_selected(&h),
+        specs[expected_index].0,
+        "Down moves one row in the spec grid"
+    );
+
+    // Tool shortcuts work from the palette grid too.
+    h.press_key(InputKey::Char('g'), Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc_key).unwrap().edit.tool,
+        crate::map_edit::tools::Tool::Fill
+    );
+    h.press_key(InputKey::Char('i'), Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc_key).unwrap().edit.tool,
+        crate::map_edit::tools::Tool::EyeDropper
+    );
+
+    // Palette text fields keep typing: a tool letter does not switch tools.
+    let sign_layer = map_schema
+        .entity_layers
+        .iter()
+        .find(|layer| layer.role.as_deref() == Some("sign"))
+        .or_else(|| {
+            map_schema
+                .entity_layers
+                .iter()
+                .find(|layer| layer.key == "sign")
+        })
+        .cloned();
+    if let Some(sign) = sign_layer {
+        send_key_map_edit(
+            &mut h,
+            &doc_key,
+            crate::map_edit::MapEditMsg::SetActiveLayer(crate::map_edit::layers::LayerId::Entity(
+                sign.key.clone(),
+            )),
+        );
+        settle(&mut h);
+        if let Some(text) = h
+            .app()
+            .palette_dock
+            .as_ref()
+            .and_then(|palette| palette.stamp_texts.values().next().copied())
+        {
+            let before = m47_v1_map_doc(&h, &doc_key).unwrap().edit.tool;
+            h.ui().focus(text);
+            settle(&mut h);
+            h.press_key(InputKey::Char('b'), Modifiers::NONE);
+            settle(&mut h);
+            assert_eq!(
+                m47_v1_map_doc(&h, &doc_key).unwrap().edit.tool,
+                before,
+                "typing b in a palette text field keeps the current tool"
+            );
+            assert!(
+                h.ui()[text].text().contains('b'),
+                "the palette text field received the typed letter: {:?}",
+                h.ui()[text].text()
+            );
+        }
+    }
+}
+
+fn send_key_map_edit(h: &mut Harness<App>, doc: &DocKey, edit: crate::map_edit::MapEditMsg) {
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit,
+    }));
+    let _ = h.render();
+}
+
+#[test]
+fn map_brush_shape_dialog_has_named_cells_reset_close_and_updates_summary() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("ux-keys-map-shape") else {
+        eprintln!("skipping map_brush_shape_dialog: test data is missing");
+        return;
+    };
+    let map_key = find_map_with_ground(&project)
+        .or_else(|| find_town_map(&project))
+        .unwrap_or_else(|| project.map_documents.keys().next().cloned().expect("map"));
+    let doc_key = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+    let status = m47_v1_map_doc(&h, &doc_key).unwrap().status;
+    assert_eq!(
+        h.ui()[status].text(crate::map_doc::PANEL_TOOL),
+        Some("Brush 1×1"),
+        "the status bar shows the current tool and brush shape"
+    );
+    let toolbar = h.app().toolbar;
+    assert!(
+        h.ui()[toolbar]
+            .button_hint(crate::shell::toolbar::SHAPE)
+            .is_some_and(|hint| hint.contains("Brush shape: 1×1")),
+        "the toolbar brush button names the current shape"
+    );
+    assert!(
+        h.accessible(status)
+            .map(|accessible| accessible.name.contains("Brush 1×1"))
+            .unwrap_or(false),
+        "the status bar names the tool and brush shape"
+    );
+
+    h.send(Msg::View(crate::msg::ViewMsg::OpenBrushShapeEditor));
+    settle(&mut h);
+    let (cells, reset, summary) = {
+        let dialog = h
+            .app()
+            .brush_shape_dialog
+            .as_ref()
+            .expect("brush shape dialog open");
+        assert_eq!(dialog.cells.len(), 25);
+        (dialog.cells.clone(), dialog.reset, dialog.summary)
+    };
+    let mut names = std::collections::BTreeSet::new();
+    for (index, cell) in cells.iter().enumerate() {
+        let accessible = h.accessible(*cell).expect("cell accessible");
+        assert!(
+            accessible.name.starts_with("Brush cell row ") && accessible.name.contains(", column "),
+            "cell {index} has a plain unique name: {:?}",
+            accessible.name
+        );
+        assert!(
+            names.insert(accessible.name.clone()),
+            "cell names are unique: {:?}",
+            accessible.name
+        );
+        assert!(
+            accessible
+                .description
+                .as_deref()
+                .is_some_and(|hint| hint.contains("Row ")),
+            "cell {index} has a helpful tooltip: {:?}",
+            accessible.description
+        );
+    }
+    let unnamed = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .filter(|button| {
+            h.accessible(*button)
+                .is_none_or(|accessible| accessible.name.trim().is_empty())
+        })
+        .count();
+    assert_eq!(unnamed, 0, "no button in the brush shape dialog is unnamed");
+
+    // Toggle a non-centre cell with Space; the document shape and status update at once.
+    let cell = cells[2 * 5 + (1 + 2)];
+    h.ui().focus(cell);
+    settle(&mut h);
+    h.press_key(InputKey::Space, Modifiers::NONE);
+    settle(&mut h);
+    {
+        let map = m47_v1_map_doc(&h, &doc_key).unwrap();
+        assert!(
+            map.edit.shape.get(1, 0),
+            "Space toggles the focused brush cell"
+        );
+        assert_eq!(map.edit.shape.summary(), "Custom");
+    }
+    assert_eq!(
+        h.ui()[status].text(crate::map_doc::PANEL_TOOL),
+        Some("Brush Custom"),
+        "status summary follows the custom shape"
+    );
+    assert!(
+        h.ui()[toolbar]
+            .button_hint(crate::shell::toolbar::SHAPE)
+            .is_some_and(|hint| hint.contains("Brush shape: Custom")),
+        "the toolbar brush button follows the custom shape"
+    );
+    assert_eq!(h.ui()[summary].caption(), "Shape: Custom");
+    assert!(h.ui()[cell].is_checked());
+
+    // Reset returns to the default centred 1×1 shape and updates the dialog.
+    h.click_widget(reset);
+    settle(&mut h);
+    {
+        let map = m47_v1_map_doc(&h, &doc_key).unwrap();
+        assert_eq!(
+            map.edit.shape,
+            crate::map_edit::tools::BrushShape::default(),
+            "Reset restores the default 1×1 centre shape"
+        );
+    }
+    assert_eq!(h.ui()[summary].caption(), "Shape: 1×1");
+    assert_eq!(
+        h.ui()[status].text(crate::map_doc::PANEL_TOOL),
+        Some("Brush 1×1")
+    );
+    assert!(
+        h.ui()[toolbar]
+            .button_hint(crate::shell::toolbar::SHAPE)
+            .is_some_and(|hint| hint.contains("Brush shape: 1×1")),
+        "the toolbar brush button returns to 1×1 after Reset"
+    );
+    assert!(!h.ui()[cell].is_checked(), "Reset clears the extra cell");
+    assert!(
+        h.ui()[cells[12]].is_checked(),
+        "Reset checks the centre cell"
+    );
+
+    // Escape closes the modal; the immediate-toggle shape stays.
+    h.ui().focus(cell);
+    settle(&mut h);
+    h.press_key(InputKey::Space, Modifiers::NONE);
+    settle(&mut h);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(
+        h.app().brush_shape_dialog.is_none(),
+        "Escape closes the dialog"
+    );
+    assert!(
+        m47_v1_map_doc(&h, &doc_key).unwrap().edit.shape.get(1, 0),
+        "immediate toggle semantics keep the shape after closing"
+    );
+    // Reset it for a clean status and screenshot.
+    send_key_map_edit(&mut h, &doc_key, crate::map_edit::MapEditMsg::ResetShape);
+    settle(&mut h);
 }

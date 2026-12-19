@@ -271,6 +271,8 @@ pub struct App {
     pub(crate) properties_dock: Option<properties::PropertiesDock>,
     /// Open Resize Map confirmation dialog, if any.
     pub(crate) map_resize_dialog: Option<bevel::FormId>,
+    /// The open Brush Shape dialog and its cell toggles.
+    pub(crate) brush_shape_dialog: Option<map_doc::BrushShapeDialog>,
     /// Display names loaded from the project's optional `music.toml`.
     pub(crate) music_names: properties::MusicNames,
     /// Last map document shown, used to keep the map docks bound to a map when
@@ -444,6 +446,7 @@ impl Application for App {
             entity_list_dock: None,
             properties_dock: None,
             map_resize_dialog: None,
+            brush_shape_dialog: None,
             music_names: properties::MusicNames::default(),
             last_map_key: None,
             current_project_key: None,
@@ -1142,7 +1145,9 @@ impl App {
             };
             let shape = state.edit.shape.clone();
             let doc_key = self.documents[index].key.clone();
-            map_doc::open_brush_shape_editor(ui, self.form, &doc_key, &shape);
+            self.brush_shape_dialog = Some(map_doc::open_brush_shape_editor(
+                ui, self.form, &doc_key, &shape,
+            ));
             return;
         }
         {
@@ -1192,6 +1197,7 @@ impl App {
                 }
                 ViewMsg::SetBrushShapePreset(size) => {
                     map_doc::set_brush_shape_preset(state, size);
+                    map_doc::refresh_edit_state(ui, state, map, &open.project, source, None, false);
                 }
                 ViewMsg::OpenBrushShapeEditor => {}
                 _ => {}
@@ -6095,6 +6101,16 @@ impl App {
 
     fn handle_map_message(&mut self, ui: &mut Ui<Msg>, message: MapMsg) {
         let message = match message {
+            MapMsg::BrushShapeResult { form } => {
+                if self
+                    .brush_shape_dialog
+                    .as_ref()
+                    .is_some_and(|dialog| dialog.form == form)
+                {
+                    self.brush_shape_dialog = None;
+                }
+                return;
+            }
             MapMsg::PaletteHint { hint } => {
                 if let Some(palette) = self.palette_dock.as_ref()
                     && let Some(canvas) = palette.canvas
@@ -6251,6 +6267,7 @@ impl App {
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
             | MapMsg::DoorKeyRemove { .. }
+            | MapMsg::BrushShapeResult { .. }
             | MapMsg::PaletteHint { .. } => return,
         };
         let Some(index) = self
@@ -6280,6 +6297,7 @@ impl App {
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
             | MapMsg::DoorKeyRemove { .. }
+            | MapMsg::BrushShapeResult { .. }
             | MapMsg::FollowWarp { .. }
             | MapMsg::PaletteHint { .. } => return,
             MapMsg::Mouse { event, .. } => {
@@ -6308,6 +6326,15 @@ impl App {
                 if crate::map_edit::handle_key(self, ui, &doc_key, &event) {
                     return;
                 }
+                let tool_shortcut = event.pressed
+                    && !event.modifiers.ctrl
+                    && !event.modifiers.alt
+                    && !event.modifiers.logo
+                    && matches!(
+                        event.key,
+                        bevel::Key::Char(ch)
+                            if crate::map_edit::tools::Tool::from_shortcut(ch).is_some()
+                    );
                 let Some(open) = self.open.as_ref() else {
                     return;
                 };
@@ -6323,7 +6350,11 @@ impl App {
                 let Some(state) = document.map.as_mut() else {
                     return;
                 };
-                map_doc::handle_key(ui, state, map, &open.project, source, &event)
+                let activation = map_doc::handle_key(ui, state, map, &open.project, source, &event);
+                if tool_shortcut {
+                    self.refresh_commands(ui);
+                }
+                activation
             }
             MapMsg::Resize { size, .. } => {
                 // A hidden map tab must keep its camera/size for when it is

@@ -317,28 +317,53 @@ pub fn set_edit_actions(
 /// Shows the map controls only for a map document and mirrors its per-document
 /// tool, view toggle and zoom state.
 pub fn set_map_state(ui: &mut Ui<Msg>, toolbar: Handle<ToolBar<Msg>>, map: Option<&MapDocument>) {
-    let bar = &mut ui[toolbar];
-    let visible = map.is_some();
-    for &index in MAP_BUTTONS {
-        if bar.is_button_visible(index) != visible {
-            bar.set_button_visible(index, visible);
+    {
+        let bar = &mut ui[toolbar];
+        let visible = map.is_some();
+        for &index in MAP_BUTTONS {
+            if bar.is_button_visible(index) != visible {
+                bar.set_button_visible(index, visible);
+            }
         }
+        let Some(map) = map else {
+            return;
+        };
+        for tool in Tool::ALL {
+            set_down(bar, tool_button(tool), map.edit.tool == tool);
+        }
+        set_down(bar, GRID, map.show_iso_grid);
+        set_down(bar, SPECS, map.show_specs);
+        set_down(bar, ANIMATE, map.animate);
+        set_down(bar, OVERLAYS, map.show_editor_overlays);
+        set_enabled_at(bar, ZOOM_OUT, map.zoom > ZOOM_LEVELS[0]);
+        set_enabled_at(
+            bar,
+            ZOOM_IN,
+            map.zoom < *ZOOM_LEVELS.last().unwrap_or(&ZOOM_DEFAULT),
+        );
+        set_enabled_at(bar, ZOOM_ACTUAL, map.zoom != ZOOM_DEFAULT);
     }
-    let Some(map) = map else {
-        return;
-    };
-    for tool in Tool::ALL {
-        set_down(bar, tool_button(tool), map.edit.tool == tool);
+    if let Some(map) = map {
+        set_brush_shape_summary(ui, toolbar, &map.edit.shape.summary());
     }
-    set_down(bar, GRID, map.show_iso_grid);
-    set_down(bar, SPECS, map.show_specs);
-    set_down(bar, ANIMATE, map.animate);
-    set_down(bar, OVERLAYS, map.show_editor_overlays);
-    set_enabled_at(bar, ZOOM_OUT, map.zoom > ZOOM_LEVELS[0]);
-    set_enabled_at(
-        bar,
-        ZOOM_IN,
-        map.zoom < *ZOOM_LEVELS.last().unwrap_or(&ZOOM_DEFAULT),
+}
+
+/// Mirrors the current brush shape in the Brush Shape toolbar button's tooltip
+/// and accessible caption.
+fn set_brush_shape_summary(ui: &mut Ui<Msg>, toolbar: Handle<ToolBar<Msg>>, summary: &str) {
+    let hint = format!(
+        "Brush shape: {summary}. Choose a 1×1, 2×2, 3×3 or 5×5 preset; click the button for a custom shape"
     );
-    set_enabled_at(bar, ZOOM_ACTUAL, map.zoom != ZOOM_DEFAULT);
+    if ui[toolbar].button_hint(SHAPE) == Some(hint.as_str()) {
+        return;
+    }
+    let caption = format!("Brush shape ({summary})");
+    let _ = ui[toolbar].remove_button(SHAPE);
+    ui[toolbar].insert_button(
+        SHAPE,
+        ToolButton::drop_down(caption, shape_menu())
+            .image(icon::BRUSH_SHAPE)
+            .hint(hint)
+            .on_click(|| Msg::View(ViewMsg::OpenBrushShapeEditor)),
+    );
 }
