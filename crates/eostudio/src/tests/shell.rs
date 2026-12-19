@@ -3660,6 +3660,10 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     h.ui()[list].select(Some(grouped));
     h.send(Msg::Problems(ProblemsMsg::SelectionChanged));
     let places = h.app().problem_state.places_button;
+    // Enter above opened a map, which collapses the bottom dock; bring
+    // Problems back the way a user would before using its buttons.
+    h.ui().activate_panel(problems_panel);
+    let _ = h.render();
     h.ui().focus(places);
     let _ = h.render();
     assert!(
