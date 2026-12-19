@@ -90,6 +90,8 @@ pub struct MapViewState {
     pub show_npcs: bool,
     pub show_items: bool,
     pub animate: bool,
+    /// Minimap overview dock toggle.
+    pub show_minimap: bool,
 }
 
 impl Default for MapViewState {
@@ -104,6 +106,7 @@ impl Default for MapViewState {
             show_npcs: true,
             show_items: true,
             animate: true,
+            show_minimap: true,
         }
     }
 }
@@ -225,6 +228,8 @@ pub struct MapDocument {
     pub show_npcs: bool,
     pub show_items: bool,
     pub animate: bool,
+    /// Whether the minimap overview dock is shown.
+    pub show_minimap: bool,
     /// Accumulated smooth-scroll pixels towards the next zoom ladder step.
     wheel_accum: f64,
     pub clock: Clock,
@@ -2463,6 +2468,7 @@ pub(crate) fn build_map_view_inner(
         show_npcs: view.show_npcs,
         show_items: view.show_items,
         animate: view.animate,
+        show_minimap: view.show_minimap,
         wheel_accum: 0.0,
         clock: Clock::default(),
         highlight,
@@ -2547,6 +2553,7 @@ pub fn view_state(doc: &MapDocument) -> MapViewState {
         show_npcs: doc.show_npcs,
         show_items: doc.show_items,
         animate: doc.animate,
+        show_minimap: doc.show_minimap,
     }
 }
 
@@ -2570,6 +2577,7 @@ pub fn apply_view_state(
     doc.show_npcs = view.show_npcs;
     doc.show_items = view.show_items;
     doc.animate = view.animate;
+    doc.show_minimap = view.show_minimap;
     if let Some(schema) = project.map_schema() {
         if let Some(map_schema) = &schema.map {
             for (index, def) in map_schema.grid_layers.iter().enumerate() {
@@ -2662,6 +2670,23 @@ pub(crate) fn refresh_overlay(
     doc.last_build = None;
     rebuild_scene(ui, doc, map, project, source);
     update_status(ui, doc, project, map);
+}
+
+/// Centres the view on `tile` without changing zoom or edit state (minimap
+/// navigation).
+pub fn center_view(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    tile: (i32, i32),
+) {
+    doc.camera = camera_for_center(doc.viewport_size, tile, doc.zoom);
+    doc.center = tile;
+    doc.last_build = None;
+    rebuild_scene(ui, doc, map, project, source);
+    update_hover(ui, doc, map, project, source);
 }
 
 /// Refreshes the map editor after an editing-state or palette change.

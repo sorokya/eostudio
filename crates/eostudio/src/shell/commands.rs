@@ -122,6 +122,7 @@ pub enum CommandId {
     ZoomActual,
     IsoGrid,
     SpecsLayer,
+    Minimap,
     CommandPalette,
     Validate,
     ImportProject,
@@ -180,6 +181,7 @@ impl CommandId {
         Self::ZoomActual,
         Self::IsoGrid,
         Self::SpecsLayer,
+        Self::Minimap,
         Self::CommandPalette,
         Self::Validate,
         Self::ImportProject,
@@ -523,6 +525,17 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
                 Some(icon::SPECS),
                 Some(false),
                 View(ViewMsg::ToggleMapSpecs),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::Minimap => {
+            let mut s = spec(
+                "&Minimap",
+                None,
+                Some(icon::MAPS),
+                Some(false),
+                View(ViewMsg::ToggleMapMinimap),
             );
             s.enabled = false;
             s
@@ -875,7 +888,8 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ZoomOut
         | CommandId::ZoomActual
         | CommandId::IsoGrid
-        | CommandId::SpecsLayer => a.active_map,
+        | CommandId::SpecsLayer
+        | CommandId::Minimap => a.active_map,
         CommandId::BuildProject | CommandId::BuildAll => a.has_project && a.has_build_targets,
         CommandId::GitCommit
         | CommandId::GitPull

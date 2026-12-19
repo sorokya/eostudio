@@ -269,6 +269,8 @@ pub struct App {
     pub(crate) entity_list_dock: Option<entity_list::EntityListDock>,
     /// Map editor Map Properties dock.
     pub(crate) properties_dock: Option<properties::PropertiesDock>,
+    /// Minimap overview dock (built when the first map opens).
+    pub(crate) minimap_dock: Option<crate::map_edit::minimap::MinimapDock>,
     /// Open Resize Map confirmation dialog, if any.
     pub(crate) map_resize_dialog: Option<bevel::FormId>,
     /// Display names loaded from the project's optional `music.toml`.
@@ -443,6 +445,7 @@ impl Application for App {
             palette_dock: None,
             entity_list_dock: None,
             properties_dock: None,
+            minimap_dock: None,
             map_resize_dialog: None,
             music_names: properties::MusicNames::default(),
             last_map_key: None,
@@ -1101,6 +1104,7 @@ impl App {
             | ViewMsg::MapZoomActual
             | ViewMsg::ToggleMapGrid
             | ViewMsg::ToggleMapSpecs
+            | ViewMsg::ToggleMapMinimap
             | ViewMsg::ToggleMapAnimate
             | ViewMsg::ToggleMapOverlays
             | ViewMsg::MapTool(_)
@@ -1179,6 +1183,9 @@ impl App {
                     let visible = !state.show_specs;
                     map_doc::set_specs(ui, state, map, &open.project, source, visible);
                 }
+                ViewMsg::ToggleMapMinimap => {
+                    state.show_minimap = !state.show_minimap;
+                }
                 ViewMsg::ToggleMapAnimate => {
                     let animate = !state.animate;
                     map_doc::set_animate(ui, state, map, &open.project, source, animate);
@@ -1201,6 +1208,7 @@ impl App {
             action,
             ViewMsg::ToggleMapGrid
                 | ViewMsg::ToggleMapSpecs
+                | ViewMsg::ToggleMapMinimap
                 | ViewMsg::ToggleMapAnimate
                 | ViewMsg::ToggleMapOverlays
         ) && let Some(view) = self
@@ -1332,6 +1340,9 @@ impl App {
             }
             crate::map_edit::properties::PROPERTIES_PANEL_ID => {
                 self.properties_dock.as_ref().map(|dock| dock.panel)
+            }
+            crate::map_edit::minimap::MINIMAP_PANEL_ID => {
+                self.minimap_dock.as_ref().map(|dock| dock.panel)
             }
             _ => None,
         };
@@ -2704,15 +2715,22 @@ impl App {
         if let Some(dock) = self.properties_dock.take() {
             ui.remove_panel(dock.panel);
         }
+        if let Some(mut dock) = self.minimap_dock.take() {
+            if let Some(timer) = dock.timer.take() {
+                ui.kill_timer(timer);
+            }
+            ui.remove_panel(dock.panel);
+        }
     }
 
     /// The map editor's default arrangement: one right-hand tab group with the
     /// dynamic layer palette/properties, Entity List and Map Properties tabs.
     fn map_docks_layout(&self, mut layout: DockLayout) -> DockLayout {
-        const MAP_PANELS: [&str; 3] = [
+        const MAP_PANELS: [&str; 4] = [
             crate::map_edit::palette::PALETTE_PANEL_ID,
             crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
             crate::map_edit::properties::PROPERTIES_PANEL_ID,
+            crate::map_edit::minimap::MINIMAP_PANEL_ID,
         ];
         layout
             .panels
@@ -2733,6 +2751,7 @@ impl App {
         if self.palette_dock.is_some()
             || self.entity_list_dock.is_some()
             || self.properties_dock.is_some()
+            || self.minimap_dock.is_some()
         {
             let group = layout
                 .groups
@@ -2744,7 +2763,7 @@ impl App {
             layout.groups.push(DockGroupLayout {
                 side: DockSide::Right,
                 group,
-                weight: 1,
+                weight: 3,
                 active: true,
             });
             let entries: [(&str, u32, bool); 3] = [
@@ -2761,6 +2780,26 @@ impl App {
                     active,
                     order,
                     group,
+                    floating: None,
+                    auto_hidden: false,
+                });
+            }
+            if self.minimap_dock.is_some() {
+                let minimap_group = group.saturating_add(1);
+                layout.groups.push(DockGroupLayout {
+                    side: DockSide::Right,
+                    group: minimap_group,
+                    weight: 1,
+                    active: false,
+                });
+                layout.panels.push(DockPanelLayout {
+                    id: crate::map_edit::minimap::MINIMAP_PANEL_ID.to_owned(),
+                    side: DockSide::Right,
+                    document: false,
+                    closed: false,
+                    active: true,
+                    order: 0,
+                    group: minimap_group,
                     floating: None,
                     auto_hidden: false,
                 });
@@ -2802,6 +2841,7 @@ impl App {
         if self.palette_dock.is_some()
             && self.entity_list_dock.is_some()
             && self.properties_dock.is_some()
+            && self.minimap_dock.is_some()
         {
             return;
         }
@@ -2864,11 +2904,17 @@ impl App {
             self.properties_dock = Some(built);
             built_any = true;
         }
+        if self.minimap_dock.is_none() {
+            let built = crate::map_edit::minimap::build_dock(ui, dock_host, &map_key);
+            self.minimap_dock = Some(built);
+            built_any = true;
+        }
         if built_any {
-            const MAP_PANELS: [&str; 3] = [
+            const MAP_PANELS: [&str; 4] = [
                 crate::map_edit::palette::PALETTE_PANEL_ID,
                 crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
                 crate::map_edit::properties::PROPERTIES_PANEL_ID,
+                crate::map_edit::minimap::MINIMAP_PANEL_ID,
             ];
             let saved = self
                 .settings
@@ -2973,6 +3019,9 @@ impl App {
             self.properties_dock
                 .as_ref()
                 .map(|dock| (dock.panel, crate::map_edit::properties::PROPERTIES_PANEL_ID)),
+            self.minimap_dock
+                .as_ref()
+                .map(|dock| (dock.panel, crate::map_edit::minimap::MINIMAP_PANEL_ID)),
         ];
         let shown = |ui: &Ui<Msg>, id: &str| {
             ui[host].is_panel_closed(id) == Some(false)
@@ -3112,6 +3161,35 @@ impl App {
                 }
             }
         }
+        let show_minimap = self
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::Map(map_key.clone()))
+            .and_then(|document| document.map.as_ref())
+            .is_some_and(|map| map.show_minimap);
+        if let Some(dock) = self.minimap_dock.as_ref() {
+            let minimap_id = crate::map_edit::minimap::MINIMAP_PANEL_ID;
+            let closed = ui[host].is_panel_closed(minimap_id).unwrap_or(false);
+            let hidden = ui[host].is_panel_hidden(minimap_id).unwrap_or(false);
+            let reset = show_minimap && (closed || hidden);
+            if show_minimap {
+                if closed {
+                    ui.show_panel(dock.panel);
+                } else if hidden {
+                    ui.unhide_panel(dock.panel);
+                }
+            } else if !closed && !hidden {
+                ui.hide_panel(dock.panel);
+            }
+            if reset {
+                revealed = true;
+                if let Some(dock) = self.minimap_dock.as_mut() {
+                    dock.last_draw = None;
+                    dock.last_signature = None;
+                    dock.pending_signature = None;
+                }
+            }
+        }
         let revision = self
             .open
             .as_ref()
@@ -3201,6 +3279,7 @@ impl App {
                 }
             }
         }
+        self.refresh_minimap_dock(ui, &map_key, revision);
         if self.activate_palette_tab {
             self.activate_palette_tab = false;
             if let Some(palette) = self.palette_dock.as_ref() {
@@ -3219,6 +3298,9 @@ impl App {
                 crate::map_edit::properties::PROPERTIES_PANEL_ID => {
                     self.properties_dock.as_ref().map(|dock| dock.panel)
                 }
+                crate::map_edit::minimap::MINIMAP_PANEL_ID => {
+                    self.minimap_dock.as_ref().map(|dock| dock.panel)
+                }
                 _ => None,
             };
             if let Some(panel) = panel
@@ -3227,6 +3309,63 @@ impl App {
                 ui.activate_panel(panel);
             }
         }
+    }
+
+    /// Shows or hides the minimap dock for the active map and requests a
+    /// throttled redraw when its map/view signature changed.
+    fn refresh_minimap_dock(&mut self, ui: &mut Ui<Msg>, map_key: &Key, revision: u64) {
+        let show = self
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::Map(map_key.clone()))
+            .and_then(|document| document.map.as_ref())
+            .is_some_and(|map| map.show_minimap);
+        if !show {
+            return;
+        }
+        let minimap_id = crate::map_edit::minimap::MINIMAP_PANEL_ID;
+        if ui[self.dock].is_panel_closed(minimap_id) == Some(true)
+            || ui[self.dock].is_panel_hidden(minimap_id) == Some(true)
+        {
+            return;
+        }
+        if self.minimap_dock.is_none() {
+            return;
+        }
+        if let Some(dock) = self.minimap_dock.as_mut()
+            && dock.map_key.as_ref() != Some(map_key)
+        {
+            dock.map_key = Some(map_key.clone());
+            dock.last_signature = None;
+            dock.last_draw = None;
+            dock.pending_signature = None;
+        }
+        let App {
+            open,
+            documents,
+            minimap_dock,
+            ..
+        } = self;
+        let Some(open) = open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(map_key) else {
+            return;
+        };
+        let Some(view) = documents
+            .iter()
+            .find(|document| document.key == DocKey::Map(map_key.clone()))
+            .and_then(|document| document.map.as_ref())
+        else {
+            return;
+        };
+        let Some(dock) = minimap_dock.as_mut() else {
+            return;
+        };
+        crate::map_edit::minimap::request_refresh(ui, dock, map_key, map, schema, view, revision);
     }
 
     /// The user selected a layer (or eye-dropped content): bring the
@@ -6121,6 +6260,35 @@ impl App {
                 self.refresh_commands(ui);
                 return;
             }
+            MapMsg::MinimapMouse { event } => {
+                crate::map_edit::minimap::handle_mouse(self, ui, event);
+                self.refresh_commands(ui);
+                return;
+            }
+            MapMsg::MinimapKey { event } => {
+                crate::map_edit::minimap::handle_key(self, ui, &event);
+                self.refresh_commands(ui);
+                return;
+            }
+            MapMsg::MinimapResize { size } => {
+                if let Some(dock) = self.minimap_dock.as_mut() {
+                    let size = (size.width.max(1), size.height.max(1));
+                    if dock.size != size {
+                        dock.size = size;
+                        dock.last_signature = None;
+                        dock.last_draw = None;
+                        dock.pending_signature = None;
+                    }
+                }
+                return;
+            }
+            MapMsg::MinimapTick => {
+                if let Some(dock) = self.minimap_dock.as_mut() {
+                    dock.timer = None;
+                    dock.last_draw = None;
+                }
+                return;
+            }
             other => other,
         };
         if let MapMsg::Mouse { doc, event } = &message
@@ -6251,6 +6419,10 @@ impl App {
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
             | MapMsg::DoorKeyRemove { .. }
+            | MapMsg::MinimapMouse { .. }
+            | MapMsg::MinimapKey { .. }
+            | MapMsg::MinimapResize { .. }
+            | MapMsg::MinimapTick
             | MapMsg::PaletteHint { .. } => return,
         };
         let Some(index) = self
@@ -6281,6 +6453,10 @@ impl App {
             | MapMsg::DoorKeyAdd { .. }
             | MapMsg::DoorKeyRemove { .. }
             | MapMsg::FollowWarp { .. }
+            | MapMsg::MinimapMouse { .. }
+            | MapMsg::MinimapKey { .. }
+            | MapMsg::MinimapResize { .. }
+            | MapMsg::MinimapTick
             | MapMsg::PaletteHint { .. } => return,
             MapMsg::Mouse { event, .. } => {
                 let Some(open) = self.open.as_ref() else {
@@ -7150,10 +7326,11 @@ impl App {
         layout
             .panels
             .retain(|panel| panel.id != welcome::EMPTY_WORKSPACE_ID);
-        const DEFERRED: [&str; 3] = [
+        const DEFERRED: [&str; 4] = [
             crate::map_edit::palette::PALETTE_PANEL_ID,
             crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
             crate::map_edit::properties::PROPERTIES_PANEL_ID,
+            crate::map_edit::minimap::MINIMAP_PANEL_ID,
         ];
         let Some(key) = self.current_project_key.as_deref() else {
             return Some(layout);
@@ -7465,10 +7642,10 @@ impl App {
         ui[self.toolbar].set_button_enabled(toolbar::REDO, redo_label.is_some());
         let map_state = active_document
             .and_then(|document| document.map.as_ref())
-            .map(|map| (map.show_iso_grid, map.show_specs));
+            .map(|map| (map.show_iso_grid, map.show_specs, map.show_minimap));
         menus::set_map_commands(ui, self.form, map_state.is_some());
-        let (grid, specs) = map_state.unwrap_or((false, false));
-        menus::set_map_view_checks(ui, self.form, grid, specs);
+        let (grid, specs, minimap) = map_state.unwrap_or((false, false, false));
+        menus::set_map_view_checks(ui, self.form, grid, specs, minimap);
         let availability = self.command_availability(ui);
         menus::set_edit_selection_commands(
             ui,
