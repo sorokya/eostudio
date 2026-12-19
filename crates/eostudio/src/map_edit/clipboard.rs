@@ -71,6 +71,7 @@ pub struct MapClipboard {
 
 impl MapClipboard {
     /// Number of layer cells in the copied rectangle (for status messages).
+    #[allow(dead_code)]
     pub fn total_cells(&self) -> usize {
         self.width.max(0) as usize * self.height.max(0) as usize * self.layers.len()
     }
@@ -85,6 +86,187 @@ pub struct PastePreview {
     pub tile: Option<(i32, i32)>,
 }
 
+/// Which layers copy, cut, paste and delete act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClipboardScope {
+    /// Visible layers only (the default). Hidden layers are skipped and named
+    /// in the status message.
+    #[default]
+    VisibleLayers,
+    /// Every schema layer, including hidden ones; hidden layers are named in
+    /// the status message.
+    AllLayers,
+    /// Only the active layer, whether or not it is visible; other layers are
+    /// named as skipped.
+    ActiveLayer,
+}
+
+impl ClipboardScope {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::VisibleLayers => "Visible Layers",
+            Self::AllLayers => "All Layers",
+            Self::ActiveLayer => "Active Layer",
+        }
+    }
+}
+
+/// The layers a clipboard operation selected, split for status reporting.
+#[derive(Debug, Clone, Default)]
+pub struct ScopeLayers {
+    pub included: Vec<LayerId>,
+    pub skipped: Vec<LayerId>,
+    pub hidden_included: Vec<LayerId>,
+}
+
+/// Plain label of one schema layer for status messages.
+pub fn layer_label(schema: &Schema, layer: &LayerId) -> String {
+    match layer {
+        LayerId::Graphic(key) => schema
+            .graphic_layer(key)
+            .map(|def| def.label.clone())
+            .unwrap_or_else(|| key.clone()),
+        LayerId::Grid(key) => schema
+            .grid_layer(key)
+            .map(|def| def.label.clone())
+            .unwrap_or_else(|| key.clone()),
+        LayerId::Entity(key) => schema
+            .entity_layer(key)
+            .map(crate::display::entity_layer_label)
+            .unwrap_or_else(|| key.clone()),
+    }
+}
+
+fn layer_labels(schema: &Schema, layers: &[LayerId]) -> String {
+    layers
+        .iter()
+        .map(|layer| layer_label(schema, layer))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn all_layers(schema: &Schema) -> Vec<LayerId> {
+    let Some(map) = &schema.map else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for layer in &map.graphic_layers {
+        out.push(LayerId::Graphic(layer.key.clone()));
+    }
+    for layer in &map.grid_layers {
+        out.push(LayerId::Grid(layer.key.clone()));
+    }
+    for layer in &map.entity_layers {
+        out.push(LayerId::Entity(layer.key.clone()));
+    }
+    out
+}
+
+/// Splits all schema layers into the ones `scope` includes and the ones it
+/// skips, recording hidden layers explicitly.
+fn scoped_layers(view: &ViewDocument, schema: &Schema, scope: ClipboardScope) -> ScopeLayers {
+    let mut out = ScopeLayers::default();
+    for id in all_layers(schema) {
+        let visible = layers::is_visible(view, &id);
+        let include = match scope {
+            ClipboardScope::VisibleLayers => visible,
+            ClipboardScope::AllLayers => true,
+            ClipboardScope::ActiveLayer => view.edit.active_layer == id,
+        };
+        if include {
+            if !visible {
+                out.hidden_included.push(id.clone());
+            }
+            out.included.push(id);
+        } else {
+            out.skipped.push(id);
+        }
+    }
+    out
+}
+
+/// Splits the layers already in a clipboard for pasting into `view` under
+/// `scope`.
+fn scoped_clipboard_layers(
+    view: &ViewDocument,
+    _schema: &Schema,
+    clipboard: &MapClipboard,
+    scope: ClipboardScope,
+) -> ScopeLayers {
+    let mut out = ScopeLayers::default();
+    for layer in &clipboard.layers {
+        let id = layer.layer_id();
+        let visible = layers::is_visible(view, &id);
+        let include = match scope {
+            ClipboardScope::VisibleLayers => visible,
+            ClipboardScope::AllLayers => true,
+            ClipboardScope::ActiveLayer => view.edit.active_layer == id,
+        };
+        if include {
+            if !visible {
+                out.hidden_included.push(id.clone());
+            }
+            out.included.push(id);
+        } else {
+            out.skipped.push(id);
+        }
+    }
+    out
+}
+
+fn scope_note(schema: &Schema, scope: ClipboardScope, picked: &ScopeLayers) -> String {
+    let mut parts = Vec::new();
+    if !picked.hidden_included.is_empty() {
+        parts.push(format!(
+            "hidden included: {}",
+            layer_labels(schema, &picked.hidden_included)
+        ));
+    }
+    if !picked.skipped.is_empty() {
+        let skipped = layer_labels(schema, &picked.skipped);
+        let note = if scope == ClipboardScope::VisibleLayers {
+            format!("skipped hidden: {skipped}")
+        } else {
+            format!("skipped: {skipped}")
+        };
+        parts.push(note);
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join("; "))
+    }
+}
+
+fn copy_status(
+    verb: &str,
+    schema: &Schema,
+    width: i32,
+    height: i32,
+    scope: ClipboardScope,
+    picked: &ScopeLayers,
+) -> String {
+    let count = picked.included.len();
+    let included = layer_labels(schema, &picked.included);
+    let scope_label = match scope {
+        ClipboardScope::VisibleLayers => String::new(),
+        ClipboardScope::AllLayers => " (all layers)".to_owned(),
+        ClipboardScope::ActiveLayer => " (active layer)".to_owned(),
+    };
+    let mut message = format!(
+        "{verb} {width}\u{00d7}{height} tiles on {} layer{}",
+        count,
+        if count == 1 { "" } else { "s" }
+    );
+    if !included.is_empty() {
+        message.push_str(": ");
+        message.push_str(&included);
+    }
+    message.push_str(&scope_label);
+    message.push_str(&scope_note(schema, scope, picked));
+    message
+}
+
 /// Result of building a paste command.
 #[derive(Debug, Default)]
 pub struct PasteOutcome {
@@ -92,78 +274,59 @@ pub struct PasteOutcome {
     /// Layer cells skipped because their destination tile is outside the map.
     pub clipped: usize,
     /// Layer cells that landed inside the map.
+    #[allow(dead_code)]
     pub placed: usize,
 }
 
-/// Every visible layer in schema order: copy, cut, delete and paste always
-/// act on the visible layers.
-fn selected_layers(view: &ViewDocument, schema: &Schema) -> Vec<LayerId> {
-    let Some(map) = &schema.map else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for layer in &map.graphic_layers {
-        let id = LayerId::Graphic(layer.key.clone());
-        if layers::is_visible(view, &id) {
-            out.push(id);
-        }
-    }
-    for layer in &map.grid_layers {
-        let id = LayerId::Grid(layer.key.clone());
-        if layers::is_visible(view, &id) {
-            out.push(id);
-        }
-    }
-    for layer in &map.entity_layers {
-        let id = LayerId::Entity(layer.key.clone());
-        if layers::is_visible(view, &id) {
-            out.push(id);
-        }
-    }
-    out
-}
-
-/// Copies `selection` out of `map` for every visible layer.
-pub fn extract_clipboard(
+/// Extracts `selection` from the layers chosen by `scope`.
+pub fn extract_clipboard_scoped(
     view: &ViewDocument,
     schema: &Schema,
     map: &CoreMapDocument,
     selection: Selection,
-) -> Option<MapClipboard> {
+    scope: ClipboardScope,
+) -> Option<(MapClipboard, ScopeLayers)> {
     let width = map_width(map, schema);
     let height = map_height(map, schema);
     let selection = selection.clamp_to(width, height)?;
     let w = selection.width();
     let h = selection.height();
+    let picked = scoped_layers(view, schema, scope);
     let mut layers_out = Vec::new();
-    for id in selected_layers(view, schema) {
+    for id in &picked.included {
         match id {
             LayerId::Graphic(key) => {
-                if schema.graphic_layer(&key).is_none() {
+                if schema.graphic_layer(key).is_none() {
                     continue;
                 }
                 let mut cells = Vec::with_capacity((w * h).max(0) as usize);
                 for y in selection.y0..=selection.y1 {
                     for x in selection.x0..=selection.x1 {
-                        cells.push(graphic_cell(map, &key, x, y));
+                        cells.push(graphic_cell(map, key, x, y));
                     }
                 }
-                layers_out.push(ClipboardLayer::Graphic { key, cells });
+                layers_out.push(ClipboardLayer::Graphic {
+                    key: key.clone(),
+                    cells,
+                });
             }
             LayerId::Grid(key) => {
-                if schema.grid_layer(&key).is_none() {
+                if schema.grid_layer(key).is_none() {
                     continue;
                 }
                 let mut cells = Vec::with_capacity((w * h).max(0) as usize);
                 for y in selection.y0..=selection.y1 {
                     for x in selection.x0..=selection.x1 {
-                        cells.push(grid_cell(map, &key, x, y));
+                        cells.push(grid_cell(map, key, x, y));
                     }
                 }
-                layers_out.push(ClipboardLayer::Grid { key, cells });
+                layers_out.push(ClipboardLayer::Grid {
+                    key: key.clone(),
+                    cells,
+                });
             }
             LayerId::Entity(key) => {
-                let Some(def) = schema.entity_layer(&key) else {
+                let Some(def) = schema.entity_layer(key) else {
                     continue;
                 };
                 let mut cells = Vec::with_capacity((w * h).max(0) as usize);
@@ -172,15 +335,21 @@ pub fn extract_clipboard(
                         cells.push(entity_cell_records(map, def, x, y));
                     }
                 }
-                layers_out.push(ClipboardLayer::Entity { key, cells });
+                layers_out.push(ClipboardLayer::Entity {
+                    key: key.clone(),
+                    cells,
+                });
             }
         }
     }
-    Some(MapClipboard {
-        width: w,
-        height: h,
-        layers: layers_out,
-    })
+    Some((
+        MapClipboard {
+            width: w,
+            height: h,
+            layers: layers_out,
+        },
+        picked,
+    ))
 }
 
 /// Builds the one-step clear command for `clear_selection` on the selected
@@ -190,6 +359,7 @@ fn build_clear_command(
     map_key: &Key,
     view: &ViewDocument,
     selection: Selection,
+    scope: ClipboardScope,
 ) -> Option<Command> {
     let schema = project.map_schema()?;
     let map = project.map_documents.get(map_key)?;
@@ -197,7 +367,7 @@ fn build_clear_command(
     let height = map_height(map, schema);
     let selection = selection.clamp_to(width, height)?;
     let mut commands: Vec<Command> = Vec::new();
-    for id in selected_layers(view, schema) {
+    for id in scoped_layers(view, schema, scope).included {
         match id {
             LayerId::Graphic(key) => {
                 for y in selection.y0..=selection.y1 {
@@ -433,6 +603,7 @@ pub fn copy_or_cut_selection(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, 
     else {
         return false;
     };
+    let scope = app.clipboard_scope;
     let data = {
         let DocKey::Map(map_key) = &app.documents[index].key else {
             return false;
@@ -454,19 +625,22 @@ pub fn copy_or_cut_selection(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, 
         let Some(map) = open.project.map_documents.get(&map_key) else {
             return false;
         };
-        let Some(clipboard) = extract_clipboard(view, schema, map, selection) else {
+        let Some((clipboard, picked)) =
+            extract_clipboard_scoped(view, schema, map, selection, scope)
+        else {
             crate::shell::status::set_message(ui, app.status, "Nothing selected");
             return false;
         };
         let clear = if cut {
-            build_clear_command(&open.project, &map_key, view, selection)
+            build_clear_command(&open.project, &map_key, view, selection, scope)
         } else {
             None
         };
-        (clipboard, clear)
+        (clipboard, clear, schema.clone(), picked)
     };
-    let (clipboard, clear) = data;
-    let cells = clipboard.total_cells();
+    let (clipboard, clear, schema, picked) = data;
+    let width = clipboard.width;
+    let height = clipboard.height;
     app.clipboard = Some(clipboard);
     if cut {
         if let Some(command) = clear
@@ -475,14 +649,22 @@ pub fn copy_or_cut_selection(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, 
             crate::shell::status::set_message(ui, app.status, format!("Cut failed: {error}"));
             return false;
         }
-        crate::shell::status::set_message(ui, app.status, format!("Cut {cells} cells"));
+        crate::shell::status::set_message(
+            ui,
+            app.status,
+            copy_status("Cut", &schema, width, height, scope, &picked),
+        );
     } else {
-        crate::shell::status::set_message(ui, app.status, format!("Copied {cells} cells"));
+        crate::shell::status::set_message(
+            ui,
+            app.status,
+            copy_status("Copied", &schema, width, height, scope, &picked),
+        );
     }
     true
 }
 
-/// Clears the selected cells on the copied layers as one undo step.
+/// Clears the selected cells on the scoped layers as one undo step.
 pub fn delete_selection(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bool {
     let Some(index) = app
         .documents
@@ -491,6 +673,7 @@ pub fn delete_selection(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bo
     else {
         return false;
     };
+    let scope = app.clipboard_scope;
     let data = {
         let DocKey::Map(map_key) = &app.documents[index].key else {
             return false;
@@ -505,10 +688,14 @@ pub fn delete_selection(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bo
         let Some(open) = app.open.as_ref() else {
             return false;
         };
-        let command = build_clear_command(&open.project, &map_key, view, selection);
-        (command, selection)
+        let Some(schema) = open.project.map_schema() else {
+            return false;
+        };
+        let picked = scoped_layers(view, schema, scope);
+        let command = build_clear_command(&open.project, &map_key, view, selection, scope);
+        (command, selection, schema.clone(), picked)
     };
-    let (command, selection) = data;
+    let (command, selection, schema, picked) = data;
     let Some(command) = command else {
         crate::shell::status::set_message(ui, app.status, "Nothing to clear");
         return false;
@@ -517,11 +704,21 @@ pub fn delete_selection(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bo
         crate::shell::status::set_message(ui, app.status, format!("Delete failed: {error}"));
         return false;
     }
-    crate::shell::status::set_message(
-        ui,
-        app.status,
-        format!("Cleared {} cells", selection.width() * selection.height()),
+    let count = picked.included.len();
+    let included = layer_labels(&schema, &picked.included);
+    let mut message = format!(
+        "Cleared {}\u{00d7}{} tiles on {} layer{}",
+        selection.width(),
+        selection.height(),
+        count,
+        if count == 1 { "" } else { "s" }
     );
+    if !included.is_empty() {
+        message.push_str(": ");
+        message.push_str(&included);
+    }
+    message.push_str(&scope_note(&schema, scope, &picked));
+    crate::shell::status::set_message(ui, app.status, message);
     true
 }
 
@@ -548,6 +745,7 @@ pub fn start_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bool {
         tile,
     });
     doc.edit.paste_clipboard = Some(clipboard);
+    doc.edit.paste_scope = app.clipboard_scope;
     crate::map_edit::refresh_overlay_at(app, ui, index);
     true
 }
@@ -588,12 +786,13 @@ fn commit_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, tile: (i32, i
     else {
         return false;
     };
-    let clipboard = {
+    let (clipboard, scope) = {
         let Some(doc) = app.documents[index].map.as_mut() else {
             return false;
         };
         doc.edit.paste_preview = None;
-        doc.edit.paste_clipboard.take()
+        let scope = doc.edit.paste_scope;
+        (doc.edit.paste_clipboard.take(), scope)
     };
     let Some(clipboard) = clipboard.or_else(|| app.clipboard.clone()) else {
         return false;
@@ -606,20 +805,36 @@ fn commit_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, tile: (i32, i
         let Some(open) = app.open.as_ref() else {
             return false;
         };
+        let Some(schema) = open.project.map_schema() else {
+            return false;
+        };
         let Some(view) = app.documents[index].map.as_ref() else {
             return false;
         };
-        let mut visible = clipboard.clone();
-        visible
-            .layers
-            .retain(|layer| layers::is_visible(view, &layer.layer_id()));
-        if visible.layers.is_empty() {
-            crate::shell::status::set_message(ui, app.status, "No visible layers to paste");
+        let picked = scoped_clipboard_layers(view, schema, &clipboard, scope);
+        if picked.included.is_empty() {
+            let message = if picked.skipped.is_empty() {
+                "No layers to paste".to_owned()
+            } else {
+                format!(
+                    "No layers to paste (skipped: {})",
+                    layer_labels(schema, &picked.skipped)
+                )
+            };
+            crate::shell::status::set_message(ui, app.status, message);
             crate::map_edit::refresh_overlay_at(app, ui, index);
             return false;
         }
-        build_paste_command(&open.project, &map_key, &visible, tile)
+        let included: std::collections::HashSet<LayerId> =
+            picked.included.iter().cloned().collect();
+        let mut scoped = clipboard.clone();
+        scoped
+            .layers
+            .retain(|layer| included.contains(&layer.layer_id()));
+        let outcome = build_paste_command(&open.project, &map_key, &scoped, tile);
+        (outcome, schema.clone(), picked, scoped.width, scoped.height)
     };
+    let (outcome, schema, picked, width, height) = outcome;
     if let Some(command) = outcome.command
         && let Err(error) = app.execute_command(ui, doc_key, command, false)
     {
@@ -627,14 +842,24 @@ fn commit_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, tile: (i32, i
         crate::map_edit::refresh_overlay_at(app, ui, index);
         return false;
     }
-    let message = if outcome.clipped > 0 {
-        format!(
-            "Pasted {} cells ({} clipped at map bounds)",
-            outcome.placed, outcome.clipped
-        )
-    } else {
-        format!("Pasted {} cells", outcome.placed)
-    };
+    let count = picked.included.len();
+    let included = layer_labels(&schema, &picked.included);
+    let mut message = format!(
+        "Pasted {width}\u{00d7}{height} tiles on {} layer{}",
+        count,
+        if count == 1 { "" } else { "s" }
+    );
+    if !included.is_empty() {
+        message.push_str(": ");
+        message.push_str(&included);
+    }
+    if outcome.clipped > 0 {
+        message.push_str(&format!(
+            " ({} cells clipped at map bounds)",
+            outcome.clipped
+        ));
+    }
+    message.push_str(&scope_note(&schema, scope, &picked));
     crate::shell::status::set_message(ui, app.status, message);
     crate::map_edit::refresh_overlay_at(app, ui, index);
     true
@@ -752,6 +977,7 @@ pub fn build_paste_preview(
     view: &ViewDocument,
     clipboard: &MapClipboard,
     destination: (i32, i32),
+    scope: ClipboardScope,
 ) -> Option<MapPreview> {
     let width = map_width(map, schema);
     let height = map_height(map, schema);
@@ -763,7 +989,14 @@ pub fn build_paste_preview(
     };
     let in_bounds = |x: i32, y: i32| x >= 0 && y >= 0 && x <= width && y <= height;
     for layer in &clipboard.layers {
-        if !layers::is_visible(view, &layer.layer_id()) {
+        let id = layer.layer_id();
+        let visible = layers::is_visible(view, &id);
+        let include = match scope {
+            ClipboardScope::VisibleLayers => visible,
+            ClipboardScope::AllLayers => true,
+            ClipboardScope::ActiveLayer => view.edit.active_layer == id,
+        };
+        if !include {
             continue;
         }
         match layer {

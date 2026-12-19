@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::art::icon;
 use crate::documents::DocKey;
 use crate::map_doc;
+use crate::map_edit::clipboard::ClipboardScope;
 use crate::map_edit::layers::LayerId;
 use crate::map_edit::tools::Tool;
 use crate::map_edit::{MapEditMsg, StampState};
@@ -161,6 +162,7 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
         return false;
     };
     let has_clipboard = app.clipboard.is_some();
+    let clipboard_scope = app.clipboard_scope;
     let Some(open) = app.open.as_ref() else {
         return false;
     };
@@ -207,6 +209,40 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
                     .image(icon::DELETE)
                     .shortcut(Shortcut::new(BevelKey::Delete, Modifiers::NONE))
                     .on_click(edit(MapEditMsg::DeleteSelection)),
+            )
+            .item(MenuItem::new("Clipboard Layers").enabled(false))
+            .item(
+                MenuItem::new("Visible Layers")
+                    .radio(true)
+                    .checked(clipboard_scope == ClipboardScope::VisibleLayers)
+                    .on_click(Msg::Map(MapMsg::Edit {
+                        doc: doc_key.clone(),
+                        edit: MapEditMsg::SetClipboardScope {
+                            scope: ClipboardScope::VisibleLayers,
+                        },
+                    })),
+            )
+            .item(
+                MenuItem::new("All Layers")
+                    .radio(true)
+                    .checked(clipboard_scope == ClipboardScope::AllLayers)
+                    .on_click(Msg::Map(MapMsg::Edit {
+                        doc: doc_key.clone(),
+                        edit: MapEditMsg::SetClipboardScope {
+                            scope: ClipboardScope::AllLayers,
+                        },
+                    })),
+            )
+            .item(
+                MenuItem::new("Active Layer")
+                    .radio(true)
+                    .checked(clipboard_scope == ClipboardScope::ActiveLayer)
+                    .on_click(Msg::Map(MapMsg::Edit {
+                        doc: doc_key.clone(),
+                        edit: MapEditMsg::SetClipboardScope {
+                            scope: ClipboardScope::ActiveLayer,
+                        },
+                    })),
             )
             .separator();
     }

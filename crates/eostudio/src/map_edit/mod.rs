@@ -77,7 +77,7 @@ impl StampState {
 }
 
 /// Live drag state for one brush/eraser/fill stroke.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ActiveStroke {
     pub tool: Tool,
     pub last_tile: Option<(i32, i32)>,
@@ -85,7 +85,7 @@ pub struct ActiveStroke {
 }
 
 /// Editing state owned by one open map document.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct EditState {
     pub active_layer: LayerId,
     pub tool: Tool,
@@ -112,6 +112,8 @@ pub struct EditState {
     /// The copied layers being previewed/pasted (snapshotted when Ctrl+V
     /// starts the pending paste so the preview matches what will land).
     pub paste_clipboard: Option<clipboard::MapClipboard>,
+    /// Clipboard layer scope captured when the paste preview started.
+    pub paste_scope: clipboard::ClipboardScope,
 }
 
 /// Whether a graphic layer's palette carries the blank (graphic 0) cell.
@@ -138,6 +140,7 @@ impl EditState {
             selection_drag: None,
             paste_preview: None,
             paste_clipboard: None,
+            paste_scope: clipboard::ClipboardScope::default(),
         };
         if let Some(schema) = schema {
             state.init_from_schema(schema);
@@ -482,6 +485,10 @@ pub enum MapEditMsg {
     /// Delete the selected cells on the copied layers.
     #[allow(dead_code)]
     DeleteSelection,
+    /// Choose which layers copy/cut/paste act on.
+    SetClipboardScope {
+        scope: clipboard::ClipboardScope,
+    },
     /// Warp history navigation (toolbar buttons).
     NavigateBack,
     NavigateForward,
@@ -622,6 +629,15 @@ pub fn handle_edit(
         }
         MapEditMsg::CancelPaste => {
             clipboard::cancel_paste(app, ui, doc_key);
+            return;
+        }
+        MapEditMsg::SetClipboardScope { scope } => {
+            app.clipboard_scope = *scope;
+            crate::shell::status::set_message(
+                ui,
+                app.status,
+                format!("Clipboard layers: {}", scope.label()),
+            );
             return;
         }
         MapEditMsg::ClearSelection => {
@@ -1021,6 +1037,7 @@ pub fn handle_edit(
         | MapEditMsg::CutSelection
         | MapEditMsg::PasteClipboard
         | MapEditMsg::CancelPaste
+        | MapEditMsg::SetClipboardScope { .. }
         | MapEditMsg::ClearSelection
         | MapEditMsg::DeleteSelection
         | MapEditMsg::NavigateBack

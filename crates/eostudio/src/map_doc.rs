@@ -552,6 +552,45 @@ impl MapDocument {
     pub fn layer_visible(&self, index: usize) -> bool {
         self.layers.get(index).copied().unwrap_or(true)
     }
+
+    /// Copies every view, tool, brush, selection and editing-state field from
+    /// `old` into a freshly built view for the same map (used only when the
+    /// document panel must be recreated, for example after a map key rename).
+    /// Widget handles and timers stay with `self`.
+    pub(crate) fn adopt_state_from(&mut self, old: &MapDocument) {
+        self.key = old.key.clone();
+        self.camera = old.camera;
+        self.center = old.center;
+        self.zoom = old.zoom;
+        self.viewport_size = old.viewport_size;
+        self.layers = old.layers.clone();
+        self.show_editor_overlays = old.show_editor_overlays;
+        self.show_specs = old.show_specs;
+        self.show_iso_grid = old.show_iso_grid;
+        self.show_npcs = old.show_npcs;
+        self.show_items = old.show_items;
+        self.animate = old.animate;
+        self.wheel_accum = old.wheel_accum;
+        self.clock = old.clock;
+        self.highlight = old.highlight;
+        self.highlight_token = old.highlight_token;
+        self.hover_tile = old.hover_tile;
+        self.selected_tile = old.selected_tile;
+        self.activation_entry = old.activation_entry;
+        self.last_pointer = old.last_pointer;
+        self.last_hint = old.last_hint.clone();
+        self.last_tile_status = old.last_tile_status.clone();
+        self.last_layer_status = old.last_layer_status.clone();
+        self.last_specials_status = old.last_specials_status.clone();
+        self.last_zoom_status = old.last_zoom_status.clone();
+        self.last_cursor = old.last_cursor;
+        self.layer_entries = old.layer_entries.clone();
+        self.edit = old.edit.clone();
+        self.build_count = old.build_count;
+        self.last_build = None;
+        self.scene_cache.invalidate();
+        self.hover_detail = None;
+    }
 }
 
 fn graphic_field<'a>(project: &'a Project, table: &str, gfx_file: &str) -> Option<&'a str> {
@@ -1448,7 +1487,13 @@ fn rebuild_scene(
                 let tile = paste.tile?;
                 let clipboard = doc.edit.paste_clipboard.as_ref()?;
                 return crate::map_edit::clipboard::build_paste_preview(
-                    project, map, schema, doc, clipboard, tile,
+                    project,
+                    map,
+                    schema,
+                    doc,
+                    clipboard,
+                    tile,
+                    doc.edit.paste_scope,
                 );
             }
             crate::map_edit::preview::build_preview(

@@ -577,6 +577,12 @@ impl App {
     }
 
     pub(crate) fn handle_problems(&mut self, ui: &mut Ui<Msg>, message: ProblemsMsg) {
+        if matches!(
+            message,
+            ProblemsMsg::Preview(_) | ProblemsMsg::Activate(_) | ProblemsMsg::ContextMenu { .. }
+        ) {
+            self.reopen_problems_for_map(ui);
+        }
         match message {
             ProblemsMsg::Validate => self.run_pending_validation(ui),
             ProblemsMsg::FullReady {

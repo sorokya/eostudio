@@ -1172,3 +1172,239 @@ fn ux_fix2_all_real_quest_graphs_fit_at_1024_and_zoom_pan() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// W2: map editor state and safety (canvas room, tabs, resize, clipboard)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn w2_map_canvas_has_more_room_at_1024_and_1920() {
+    for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
+        let Some(mut app) = ux_open_width(width, height, &format!("w2-layout-{suffix}")) else {
+            eprintln!("skipping w2_map_canvas_has_more_room: test data is missing");
+            return;
+        };
+        let project = app.project.clone();
+        let key = find_town_map(&project)
+            .or_else(|| find_map_with_ground(&project))
+            .or_else(|| project.map_documents.keys().next().cloned())
+            .expect("a map");
+        let doc = m47_v1_open_map(&mut app.h, &key);
+        w2_settle_thumbs(&mut app.h);
+        let _ = app.h.render();
+        let _ = app.h.render();
+        let viewport = ux_map_doc(&app.h, &doc).viewport;
+        let rect = app.h.widget_rect(viewport).expect("map viewport visible");
+        eprintln!(
+            "W2MAP canvas {width}x{height}: {}x{} area={}",
+            rect.width,
+            rect.height,
+            rect.width * rect.height
+        );
+        if width == 1024 {
+            assert!(
+                rect.width >= 450 && rect.height >= 600,
+                "map canvas gets more room at 1024x768: {}x{} (was 426x488)",
+                rect.width,
+                rect.height
+            );
+        } else {
+            assert!(
+                rect.width >= 1340 && rect.height >= 910,
+                "map canvas gets more room at 1920x1080: {}x{} (was 1322x800)",
+                rect.width,
+                rect.height
+            );
+        }
+        let dock = app.h.app().dock;
+        let problems_id = crate::shell::dock::PROBLEMS_ID;
+        assert_eq!(
+            app.h.ui()[dock].panel_state(problems_id),
+            Some(bevel::DockPanelState::AutoHidden),
+            "map workspace collapses the bottom dock to its auto-hide strip"
+        );
+        assert!(
+            app.h.ui()[dock].auto_hide_rect(problems_id).is_some(),
+            "the collapsed Problems dock keeps an edge tab"
+        );
+        save_app_screenshot(&mut app.h, &format!("w2-maps-canvas-{suffix}.png"));
+        if !app.h.app().problem_state.view.is_empty() {
+            app.h
+                .send(Msg::Problems(crate::msg::ProblemsMsg::Preview(0)));
+            let _ = app.h.render();
+            let _ = app.h.render();
+            assert_eq!(
+                app.h.ui()[dock].panel_state(problems_id),
+                Some(bevel::DockPanelState::Docked),
+                "selecting a problem re-docks the hidden Problems dock"
+            );
+        }
+    }
+}
+
+fn w2_duplicate_map_name_group(project: &Project) -> Vec<Key> {
+    let mut by_name: BTreeMap<String, Vec<Key>> = BTreeMap::new();
+    for key in project.map_documents.keys() {
+        by_name
+            .entry(crate::display::map_name(project, key))
+            .or_default()
+            .push(key.clone());
+    }
+    by_name
+        .into_values()
+        .find(|keys| keys.len() >= 2)
+        .unwrap_or_default()
+}
+
+#[test]
+fn w2_map_tabs_with_same_display_name_are_distinguishable_in_tabs_and_go_to() {
+    let Some(mut app) = ux_open_width(1100, 720, "w2-tabs") else {
+        eprintln!("skipping w2_map_tabs_with_same_display_name: test data is missing");
+        return;
+    };
+    let project = app.project.clone();
+    let group = w2_duplicate_map_name_group(&project);
+    assert!(
+        group.len() >= 2,
+        "test project has maps with the same display name"
+    );
+    let keys = &group[..2];
+    for key in keys {
+        m47_v1_open_map(&mut app.h, key);
+    }
+    w2_settle_thumbs(&mut app.h);
+    let _ = app.h.render();
+    let _ = app.h.render();
+    let panels: Vec<_> = keys
+        .iter()
+        .map(|key| {
+            let doc = DocKey::Map(key.clone());
+            app.h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .expect("map document open")
+                .panel
+        })
+        .collect();
+    let titles: Vec<String> = panels
+        .iter()
+        .map(|panel| app.h.ui()[*panel].title().to_owned())
+        .collect();
+    let base = crate::display::map_name(&project, &keys[0]);
+    assert_ne!(
+        titles[0], titles[1],
+        "same-name map tabs differ: {titles:?}"
+    );
+    for (key, title) in keys.iter().zip(titles.iter()) {
+        let disambiguator = crate::display::map_disambiguator(&project, key);
+        assert_eq!(
+            title,
+            &format!("{base} ({disambiguator})"),
+            "map tab shows its name plus disambiguator"
+        );
+    }
+    let expected = crate::documents::document_titles(
+        Some(&project),
+        &[DocKey::Map(keys[0].clone()), DocKey::Map(keys[1].clone())],
+    );
+    assert_eq!(expected, titles);
+    // The unified search keeps same-name maps apart through its detail column.
+    let _ = &titles;
+    app.h.send(Msg::Menu(MenuMsg::GoTo));
+    let _ = app.h.render();
+    let entries: Vec<(String, String)> = keys
+        .iter()
+        .map(|key| {
+            let doc = DocKey::Map(key.clone());
+            let entry = app
+                .h
+                .app()
+                .search_state
+                .entries
+                .iter()
+                .find(|entry| entry.doc.as_ref() == Some(&doc))
+                .expect("map entry in search");
+            (entry.text.clone(), entry.detail.clone())
+        })
+        .collect();
+    assert_ne!(
+        entries[0], entries[1],
+        "same-name maps differ in search: {entries:?}"
+    );
+}
+
+#[test]
+fn w2_map_resize_confirmation_and_tab_screenshots_at_both_sizes() {
+    for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
+        let Some(mut app) = ux_open_width(width, height, &format!("w2-resize-{suffix}")) else {
+            eprintln!("skipping w2_map_resize_confirmation: test data is missing");
+            return;
+        };
+        let project = app.project.clone();
+        let key = find_town_map(&project)
+            .or_else(|| find_map_with_ground(&project))
+            .or_else(|| project.map_documents.keys().next().cloned())
+            .expect("a map");
+        let doc = m47_v1_open_map(&mut app.h, &key);
+        w2_settle_thumbs(&mut app.h);
+        let (width_spin, height_spin) = {
+            let props = app.h.app().properties_dock.as_ref().expect("properties");
+            let size = props.size.as_ref().expect("size widgets");
+            (size.width, size.height)
+        };
+        app.h.ui()[width_spin].set_value(2);
+        app.h.ui()[height_spin].set_value(2);
+        app.h
+            .send(Msg::Map(MapMsg::ResizeRequest { doc: doc.clone() }));
+        let _ = app.h.render();
+        let _ = app.h.render();
+        let dialog_form = app
+            .h
+            .app()
+            .map_resize_dialog
+            .expect("resize confirmation dialog opens");
+        let client = app
+            .h
+            .form_client_rect(dialog_form)
+            .expect("dialog client rect");
+        for caption in ["Resize", "Cancel"] {
+            let button = app
+                .h
+                .widgets::<Button<Msg>>()
+                .into_iter()
+                .find(|button| {
+                    app.h.ui()[*button].caption().replace('&', "") == caption
+                        && app.h.widget_rect(*button).is_some_and(|rect| {
+                            rect.x >= client.x
+                                && rect.y >= client.y
+                                && rect.right() <= client.right()
+                                && rect.bottom() <= client.bottom()
+                        })
+                })
+                .unwrap_or_else(|| panic!("{caption} button fully inside the dialog client area"));
+            let rect = app.h.widget_rect(button).expect("button rect");
+            assert!(
+                rect.x >= client.x
+                    && rect.y >= client.y
+                    && rect.right() <= client.right()
+                    && rect.bottom() <= client.bottom(),
+                "{caption} button inside dialog client at {width}x{height}: {rect:?} in {client:?}"
+            );
+        }
+        save_app_screenshot(&mut app.h, &format!("w2-maps-resize-{suffix}.png"));
+        app.h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = app.h.render();
+        let group = w2_duplicate_map_name_group(&project);
+        if group.len() >= 2 {
+            for key in &group[..2] {
+                m47_v1_open_map(&mut app.h, key);
+            }
+            w2_settle_thumbs(&mut app.h);
+            let _ = app.h.render();
+            let _ = app.h.render();
+            save_app_screenshot(&mut app.h, &format!("w2-maps-tabs-{suffix}.png"));
+        }
+    }
+}

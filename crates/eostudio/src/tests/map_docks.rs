@@ -453,10 +453,26 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         );
     }
 
-    // Resize keeps content and reports clipped entities; it is undoable.
+    // Shrinking confirms what will be removed, removes it, and is one undo step.
     let new_width = 1;
     let new_height = 1;
+    let before_resize = {
+        let open = h.app().open.as_ref().expect("open project");
+        open.project.map_documents[&map_key].clone()
+    };
     let expected_clipped = properties::clipped_entities(&old_map, &schema, new_width, new_height);
+    let plan = edit::plan_map_resize(
+        &h.app().open.as_ref().expect("open project").project,
+        &map_key,
+        new_width,
+        new_height,
+    )
+    .expect("resize plan");
+    assert_eq!(
+        plan.summary.entities_total(),
+        expected_clipped,
+        "plan counts the clipped entities"
+    );
     {
         let props = h.app().properties_dock.as_ref().expect("properties");
         let size = props.size.as_ref().expect("size widget");
@@ -465,7 +481,7 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         h.ui()[width].set_value(new_width);
         h.ui()[height].set_value(new_height);
     }
-    let entities_before: Vec<usize> = old_map.entity_layers.values().map(Vec::len).collect();
+    let entities_before: usize = old_map.entity_layers.values().map(Vec::len).sum::<usize>();
     {
         let panel_rect = h
             .widget_rect(props_panel)
@@ -493,14 +509,69 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
     let _ = h.render();
     h.click_widget(size_handles.3);
     let _ = h.render();
+    let _ = h.render();
+    if plan.has_removals() {
+        let dialog_form = h
+            .app()
+            .map_resize_dialog
+            .expect("shrinking opens the Resize Map confirmation");
+        // Confirmation is shown before applying anything.
+        {
+            let open = h.app().open.as_ref().expect("open project");
+            let map = &open.project.map_documents[&map_key];
+            assert_eq!(map_width(map, &schema), old_width);
+            assert_eq!(map_height(map, &schema), old_height);
+        }
+        let rows = properties::resize_removal_rows(&schema, &plan.summary);
+        let list = h
+            .widgets::<bevel::ListView<Msg>>()
+            .into_iter()
+            .find(|list| h.ui()[*list].len() == rows.len())
+            .expect("resize confirmation removal list");
+        for (row, (kind, count)) in rows.iter().enumerate() {
+            let item = h.ui()[list].item(row);
+            assert_eq!(item.text(0), kind, "confirmation lists the kind");
+            assert_eq!(
+                item.text(1),
+                crate::display::grouped_number(*count),
+                "confirmation lists the formatted count"
+            );
+        }
+        let form_rect = h.form_rect(dialog_form).expect("dialog rect");
+        let confirm = h
+            .widgets::<Button<Msg>>()
+            .into_iter()
+            .find(|button| {
+                h.ui()[*button].caption().replace('&', "") == "Resize"
+                    && h.widget_rect(*button).is_some_and(|rect| {
+                        rect.x >= form_rect.x
+                            && rect.y >= form_rect.y
+                            && rect.x < form_rect.right()
+                            && rect.y < form_rect.bottom()
+                    })
+            })
+            .expect("Resize button in confirmation");
+        h.click_widget(confirm);
+        let _ = h.render();
+        let _ = h.render();
+    }
     {
         let open = h.app().open.as_ref().expect("open project");
         let schema = open.project.map_schema().expect("maps schema");
         let map = &open.project.map_documents[&map_key];
         assert_eq!(map_width(map, schema), new_width);
         assert_eq!(map_height(map, schema), new_height);
-        let entities_after: Vec<usize> = map.entity_layers.values().map(Vec::len).collect();
-        assert_eq!(entities_after, entities_before, "resize keeps all content");
+        let entities_after: usize = map.entity_layers.values().map(Vec::len).sum();
+        assert_eq!(
+            entities_after,
+            entities_before - expected_clipped,
+            "resize removes exactly the out-of-bounds entities"
+        );
+        assert_eq!(
+            properties::clipped_entities(map, schema, new_width, new_height),
+            0,
+            "no clipped entities remain after resize"
+        );
     }
     {
         let clipped_handle = {
@@ -508,18 +579,10 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
             props.size.as_ref().expect("size widget").clipped
         };
         let caption = h.ui()[clipped_handle].caption().to_owned();
-        if expected_clipped == 0 {
-            assert!(
-                caption.is_empty() || !h.ui()[clipped_handle].is_visible(),
-                "no warning when every entity is inside the map: {caption:?}"
-            );
-        } else {
-            assert!(
-                caption.contains(&expected_clipped.to_string())
-                    && caption.contains("outside the map"),
-                "outside-map warning shows {expected_clipped}: {caption}"
-            );
-        }
+        assert!(
+            caption.is_empty() || !h.ui()[clipped_handle].is_visible(),
+            "no warning remains after the resize: {caption:?}"
+        );
     }
     let status_text = {
         let status = h.app().status;
@@ -549,6 +612,7 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         let map = &open.project.map_documents[&map_key];
         assert_eq!(map_width(map, schema), old_width);
         assert_eq!(map_height(map, schema), old_height);
+        assert_eq!(map, &before_resize, "one undo restores everything removed");
     }
 }
 

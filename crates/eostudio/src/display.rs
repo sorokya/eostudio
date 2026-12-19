@@ -40,6 +40,43 @@ pub fn map_name(project: &Project, key: &Key) -> String {
         .unwrap_or_else(|| eostudio_core::keys::plain_map_name(key))
 }
 
+/// Short plain disambiguator for a map whose display name is shared by another
+/// map: the key's numeric suffix (`aeven_11` -> `11`), else its locked map
+/// number, else the key itself.
+pub fn map_disambiguator(project: &Project, key: &Key) -> String {
+    let raw = key.as_str();
+    if let Some((_, digits)) = raw.rsplit_once('_')
+        && !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        let trimmed = digits.trim_start_matches('0');
+        return if trimmed.is_empty() {
+            "0".to_owned()
+        } else {
+            trimmed.to_owned()
+        };
+    }
+    if let Some(id) = project.lock.table("maps").and_then(|lock| lock.id_of(key)) {
+        return id.to_string();
+    }
+    raw.to_owned()
+}
+
+/// Formats a non-negative count with comma thousands separators (`5091` ->
+/// `5,091`), used in report lists and confirmation dialogs.
+pub fn grouped_number(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    let lead = digits.len() % 3;
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (index + 3 - lead).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// Display name of a quest: metadata title, then source `questname`, then a
 /// plain fallback name.
 pub fn quest_name(project: &Project, key: &Key) -> String {

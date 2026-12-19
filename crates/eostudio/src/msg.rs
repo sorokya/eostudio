@@ -748,6 +748,13 @@ pub enum MapMsg {
     ResizeRequest {
         doc: DocKey,
     },
+    /// The Resize Map confirmation dialog closed with `result`.
+    ResizeResult {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+        result: ModalResult,
+    },
     /// A Map Properties door-key grid cell was selected.
     DoorKeySelect {
         doc: DocKey,

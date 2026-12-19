@@ -186,6 +186,45 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
     }
 }
 
+/// Titles for a set of open documents. Map tabs whose display name is shared by
+/// another map tab get a plain disambiguator in parentheses (for example
+/// `Aeven (11)`), so every tab is distinguishable.
+pub fn document_titles(project: Option<&Project>, keys: &[DocKey]) -> Vec<String> {
+    let mut titles: Vec<String> = keys
+        .iter()
+        .map(|key| document_title(project, key))
+        .collect();
+    let Some(project) = project else {
+        return titles;
+    };
+    let mut map_counts: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    for (key, title) in keys.iter().zip(titles.iter()) {
+        if matches!(key, DocKey::Map(_)) {
+            *map_counts.entry(title.clone()).or_default() += 1;
+        }
+    }
+    let mut used: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for (key, title) in keys.iter().zip(titles.iter_mut()) {
+        let DocKey::Map(map_key) = key else {
+            continue;
+        };
+        if map_counts.get(title).copied().unwrap_or(0) < 2 {
+            continue;
+        }
+        let base = title.clone();
+        let mut suffix = crate::display::map_disambiguator(project, map_key);
+        let seen = used.entry(base.clone()).or_default();
+        if !seen.insert(suffix.clone()) {
+            suffix = map_key.as_str().to_owned();
+            seen.insert(suffix.clone());
+        }
+        *title = format!("{base} ({suffix})");
+    }
+    titles
+}
+
 /// Encodes a document key as a compact tab-separated string for the per-project
 /// workspace state in the user's settings file.
 pub fn encode_document_key(key: &DocKey) -> String {

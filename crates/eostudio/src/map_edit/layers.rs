@@ -294,6 +294,33 @@ fn entry_visible_from_view(entry: &LayerEntry, view: &crate::map_doc::MapViewSta
     }
 }
 
+/// Rebuilds the layer list rows and visibility/active highlights from `doc`
+/// after a schema or project change, preserving the active layer and all
+/// visibility eyes.
+pub fn refresh_rows(ui: &mut Ui<Msg>, doc: &MapDocument) {
+    let rows: Vec<(LayerId, String)> = doc
+        .layer_entries
+        .iter()
+        .map(|entry| (entry.id.clone(), entry.label.clone()))
+        .collect();
+    let visible: Vec<bool> = doc
+        .layer_entries
+        .iter()
+        .map(|entry| is_visible(doc, &entry.id))
+        .collect();
+    let active = doc.edit.active_layer.clone();
+    let Some(list) = doc.layers_ui.as_ref() else {
+        return;
+    };
+    {
+        let mut state = list.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.rows = rows;
+        state.visible = visible;
+        state.active = Some(active);
+    }
+    draw_canvas(ui, list);
+}
+
 /// Whether a layer's visibility eye is on for `doc`.
 pub fn is_visible(doc: &MapDocument, layer: &LayerId) -> bool {
     match layer {
