@@ -489,25 +489,31 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
             .iter()
             .map(|column| column.caption().to_owned())
             .collect();
-        for expected in ["What", "Record", "Field", "Change"] {
+        for expected in ["Record", "Field", "Change"] {
             assert!(
                 columns.iter().any(|column| column == expected),
                 "loss report has a {expected} column: {columns:?}"
             );
         }
         assert!(
+            !columns.iter().any(|column| column == "What"),
+            "the category is the group heading, not a repeated What column: {columns:?}"
+        );
+        assert!(
             !columns.iter().any(|column| column == "Code"),
             "internal codes are not a table column: {columns:?}"
         );
-        let what_index = columns
+        let rect = h.widget_rect(list).expect("loss report list");
+        let total: i32 = h.ui()[list]
+            .columns()
             .iter()
-            .position(|column| column == "What")
-            .expect("What column");
-        let what_width = h.ui()[list].columns()[what_index].get_width();
-        let needed = h.ui().text_size("Drop chance rounded", false).width + 8;
+            .map(|column| column.get_width())
+            .sum();
+        let border = h.ui().theme_metrics().field_border.max(0) * 2;
         assert!(
-            what_width >= needed,
-            "What column fits plain categories: {what_width} < {needed}"
+            total <= rect.width - border && total + 16 >= rect.width - border,
+            "loss report columns fill the list: {total} in {}",
+            rect.width
         );
         let mut checked_drop = false;
         for (index, issue) in report.issues.iter().enumerate() {
@@ -520,6 +526,20 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
                     && !category.contains('_')
                     && !category.contains('`'),
                 "category is plain language: {category:?}"
+            );
+            let item = h.ui()[list].item(index);
+            let cells: Vec<String> = (0..columns.len())
+                .map(|column| {
+                    if column == 0 {
+                        item.caption().to_owned()
+                    } else {
+                        item.text(column).to_owned()
+                    }
+                })
+                .collect();
+            assert!(
+                !cells.iter().any(|cell| cell == category),
+                "loss row {index} does not repeat its group heading {category:?}: {cells:?}"
             );
             if issue.file == "drops.ini" && issue.code == "drop-rate-normalised" {
                 checked_drop = true;
@@ -570,6 +590,16 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
                 .all(|group| !group.title().contains(".ini") && !group.title().contains('-')),
             "group headings name plain categories, not files or codes: {groups:?}"
         );
+        let titles: Vec<String> = groups
+            .iter()
+            .map(|group| group.title().to_owned())
+            .collect();
+        for category in &open_loss_doc(&h).categories {
+            assert!(
+                titles.iter().any(|title| title.contains(category)),
+                "every category heads its group: {category:?} in {titles:?}"
+            );
+        }
     }
     {
         h.send(Msg::Work(WorkMsg::LossSelect(0)));

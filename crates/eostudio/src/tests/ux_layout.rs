@@ -996,9 +996,14 @@ fn ux_layout_map_problems_message_column_and_tooltip() {
         "Location stays compact and ellipsizes: {widths:?}"
     );
     let available = (rect.width - 24).max(260);
+    let total: i32 = widths.iter().sum();
     assert!(
-        widths.iter().sum::<i32>() <= available + 8,
+        total <= available + 8,
         "Problems columns fit the narrow map dock without horizontal scrolling: {widths:?} in {rect:?}"
+    );
+    assert!(
+        total + 16 >= rect.width - 8,
+        "Problems columns stretch to the right edge without a header stub: {widths:?} in {rect:?}"
     );
     // Hovering the first row shows the full location and message in its tooltip.
     if h.app().problem_state.view.is_empty() {

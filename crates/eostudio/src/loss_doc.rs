@@ -37,7 +37,6 @@ pub enum LossRowData {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LossColumn {
     Severity,
-    What,
     Record,
     Field,
     Change,
@@ -47,7 +46,6 @@ impl LossColumn {
     fn caption(self) -> &'static str {
         match self {
             Self::Severity => "Severity",
-            Self::What => "What",
             Self::Record => "Record",
             Self::Field => "Field",
             Self::Change => "Change",
@@ -57,25 +55,18 @@ impl LossColumn {
     fn width(self, with_severity: bool) -> i32 {
         match self {
             Self::Severity => 72,
-            Self::What => {
-                if with_severity {
-                    164
-                } else {
-                    176
-                }
-            }
             Self::Record => {
                 if with_severity {
-                    190
-                } else {
                     210
+                } else {
+                    230
                 }
             }
             Self::Field => {
                 if with_severity {
-                    112
+                    140
                 } else {
-                    126
+                    160
                 }
             }
             Self::Change => {
@@ -169,12 +160,7 @@ fn columns_for(report: &LossReport) -> Vec<LossColumn> {
     if mixed {
         columns.push(LossColumn::Severity);
     }
-    columns.extend([
-        LossColumn::What,
-        LossColumn::Record,
-        LossColumn::Field,
-        LossColumn::Change,
-    ]);
+    columns.extend([LossColumn::Record, LossColumn::Field, LossColumn::Change]);
     columns
 }
 
@@ -183,7 +169,7 @@ fn sort_groups(doc: &LossDoc, groups: &mut [(String, Vec<usize>)], ascending: bo
         .columns
         .get(doc.sort_column)
         .copied()
-        .unwrap_or(LossColumn::What);
+        .unwrap_or(LossColumn::Record);
     let report = &doc.content.report;
     for (_, indices) in groups.iter_mut() {
         indices.sort_by(|left, right| {
@@ -193,12 +179,6 @@ fn sort_groups(doc: &LossDoc, groups: &mut [(String, Vec<usize>)], ascending: bo
                 LossColumn::Severity => {
                     severity_rank(left_entry.severity).cmp(&severity_rank(right_entry.severity))
                 }
-                LossColumn::What => doc
-                    .categories
-                    .get(*left)
-                    .map(String::as_str)
-                    .unwrap_or("")
-                    .cmp(doc.categories.get(*right).map(String::as_str).unwrap_or("")),
                 LossColumn::Record => doc
                     .record_labels
                     .get(*left)
@@ -293,11 +273,6 @@ impl LossDoc {
     fn cell_text(&self, entry: usize, issue: &LossEntry, column: LossColumn) -> String {
         match column {
             LossColumn::Severity => severity_label(issue.severity).to_owned(),
-            LossColumn::What => self
-                .categories
-                .get(entry)
-                .cloned()
-                .unwrap_or_else(|| crate::display::loss_category(issue)),
             LossColumn::Record => self.record_cell(entry, issue),
             LossColumn::Field => self.field_labels.get(entry).cloned().unwrap_or_default(),
             LossColumn::Change => self.changes.get(entry).cloned().unwrap_or_default(),
@@ -416,16 +391,11 @@ impl LossDoc {
             ui[*link].set_bounds(width - 14 - 120, *y, 120, 16);
         }
         ui[self.detail_label].set_bounds(10, 6, (width - 20).max(100), 94);
+        let with_severity = self.columns.contains(&LossColumn::Severity);
         let mut fixed = 0;
         for (index, column) in self.columns.iter().enumerate() {
-            let w = match column {
-                LossColumn::Severity => 72,
-                LossColumn::What => 176,
-                LossColumn::Record => 200,
-                LossColumn::Field => 120,
-                LossColumn::Change => 0,
-            };
             if *column != LossColumn::Change {
+                let w = column.width(with_severity);
                 fixed += w;
                 ui[self.list].set_column_width(index, w);
             }
@@ -435,9 +405,9 @@ impl LossDoc {
             .iter()
             .position(|column| *column == LossColumn::Change)
         {
-            // Reserve border and vertical scrollbar room so a long report does
-            // not show a horizontal scrollbar.
-            let change_w = (width - 22 - fixed).max(160);
+            let rows = self.rows.len() + self.groups.len();
+            let usable = crate::list_style::report_usable_width(ui, self.list, width, rows, 0);
+            let change_w = (usable - fixed).max(160);
             ui[self.list].set_column_width(index, change_w);
         }
     }
@@ -553,7 +523,7 @@ pub fn build_loss_document(
     if !migrations.is_empty() {
         let heading = ui.add(
             header,
-            Label::new("Migration scripts:")
+            Label::new("Migration Scripts:")
                 .show_accel_char(false)
                 .bold(true)
                 .bounds(10, y, 300, 14),
@@ -588,7 +558,7 @@ pub fn build_loss_document(
             });
             let link = ui.add(
                 header,
-                LinkLabel::new("Open folder")
+                LinkLabel::new("Open Folder")
                     .bounds(720, y, 120, 16)
                     .hint(format!("Open {}", migration.output_dir))
                     .anchors(Anchors::RIGHT | Anchors::TOP)

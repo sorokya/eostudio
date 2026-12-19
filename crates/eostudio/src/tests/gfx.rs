@@ -132,6 +132,25 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
     let npc_doc = DocKey::Gfx("gfx021".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
     h.render();
+    let buttons = h.widgets::<bevel::Button<crate::msg::Msg>>();
+    let mut library_buttons = Vec::new();
+    for button in buttons {
+        if h.widget_rect(button).is_some() {
+            library_buttons.push(h.ui()[button].caption().to_owned());
+        }
+    }
+    for caption in [
+        "Add Entry\u{2026}",
+        "Replace\u{2026}",
+        "Remove",
+        "Export\u{2026}",
+        "Open Sheet",
+    ] {
+        assert!(
+            library_buttons.iter().any(|shown| shown == caption),
+            "graphics library has {caption:?}: {library_buttons:?}"
+        );
+    }
     let (npc_entries, npc_preview, npc_kind) = {
         let index = doc_index(&h, &npc_doc);
         let gfx = h.app().documents[index].gfx.as_ref().expect("gfx doc");

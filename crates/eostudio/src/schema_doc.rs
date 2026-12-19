@@ -911,7 +911,7 @@ fn default_from_toml(ty: &FieldType, value: &toml::Value) -> Result<DefaultValue
                 }
                 Ok(DefaultValue::Struct(out))
             }
-            _ => Err("Expected a table like { field = value, ... }".to_owned()),
+            _ => Err("Expected a table like { field = value, \u{2026} }".to_owned()),
         },
     }
 }

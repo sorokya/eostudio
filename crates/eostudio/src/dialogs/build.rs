@@ -66,7 +66,13 @@ pub fn show_build_dialog(
     let width = 700;
     let list_width = width - 24;
     let usable = list_width - 4;
-    let list_height = (28 + targets.len() as i32 * 22).clamp(52, 196);
+    let metrics = ui.theme_metrics();
+    let row_h = ui.text_size("Ag", false).height.max(1) + 1;
+    let list_height = (metrics.field_border.max(0) * 2
+        + metrics.header_height
+        + targets.len() as i32 * row_h
+        + 2)
+    .clamp(44, 196);
     let summary_y = 48 + list_height + 8;
     let summary_height = 48;
     let buttons_y = summary_y + summary_height + 10;

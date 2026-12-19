@@ -1991,13 +1991,13 @@ fn w9_strings_toolbars_and_grid_look_are_consistent() {
         return;
     };
     let cases = [
-        ("strings/dat001.toml", "No.", 2, false),
-        ("strings/dat003.toml", "No.", 2, true),
-        ("strings/dat004.toml", "No.", 2, false),
-        ("strings/dat005.toml", "No.", 9, false),
-        ("strings/dat006.toml", "No.", 5, false),
+        ("strings/dat001.toml", "No.", "Add Line", 2, false),
+        ("strings/dat003.toml", "No.", "Add Word", 2, true),
+        ("strings/dat004.toml", "No.", "Add Line", 2, false),
+        ("strings/dat005.toml", "No.", "Add Dialog", 9, false),
+        ("strings/dat006.toml", "No.", "Add Text", 5, false),
     ];
-    for (file, first_caption, column_count, has_sort) in cases {
+    for (file, first_caption, add_caption, column_count, has_sort) in cases {
         let doc = DocKey::Text(file.to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
         let _ = h.render();
@@ -2012,7 +2012,18 @@ fn w9_strings_toolbars_and_grid_look_are_consistent() {
         let columns = h.ui()[grid].columns().to_vec();
         assert_eq!(columns.len(), column_count, "{file}: columns");
         assert_eq!(columns[0].caption(), first_caption, "{file}: number column");
-        for caption in ["Add", "Insert Above", "Remove", "Move Up", "Move Down"] {
+        assert_eq!(
+            h.ui()[grid].get_row_height(0),
+            crate::list_style::TEXT_ROW_HEIGHT,
+            "{file}: one single-line row height across list documents"
+        );
+        for caption in [
+            add_caption,
+            "Insert Above",
+            "Remove",
+            "Move Up",
+            "Move Down",
+        ] {
             assert!(
                 button_with_caption(&mut h, caption).is_some(),
                 "{file}: visible {caption} button"

@@ -267,20 +267,31 @@ pub fn build_gfx_document(
     );
 
     // Resource actions apply to the selected entry's primary resource.
-    for (index, (caption, action)) in [
-        ("Add\u{2026}", crate::msg::GfxResourceAction::Add),
-        ("Replace\u{2026}", crate::msg::GfxResourceAction::Replace),
-        ("Remove", crate::msg::GfxResourceAction::Remove),
-        ("Export\u{2026}", crate::msg::GfxResourceAction::Export),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let x = 6 + index as i32 * 78;
+    for (caption, action, x, width) in [
+        (
+            "Add Entry\u{2026}",
+            crate::msg::GfxResourceAction::Add,
+            6,
+            96,
+        ),
+        (
+            "Replace\u{2026}",
+            crate::msg::GfxResourceAction::Replace,
+            108,
+            84,
+        ),
+        ("Remove", crate::msg::GfxResourceAction::Remove, 198, 72),
+        (
+            "Export\u{2026}",
+            crate::msg::GfxResourceAction::Export,
+            276,
+            84,
+        ),
+    ] {
         ui.add(
             toolbar,
             Button::new(caption)
-                .bounds(x, 38, 74, 21)
+                .bounds(x, 38, width, 21)
                 .on_click(Msg::Gfx(GfxMsg::DocResourceAction {
                     doc: doc_key.clone(),
                     action,
@@ -291,7 +302,7 @@ pub fn build_gfx_document(
         toolbar,
         Button::new("Open Sheet")
             .hint("Open the selected graphic as a frame grid")
-            .bounds(6 + 4 * 78, 38, 96, 21)
+            .bounds(366, 38, 96, 21)
             .on_click(Msg::Gfx(GfxMsg::OpenSheet {
                 doc: doc_key.clone(),
                 row: None,

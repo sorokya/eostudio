@@ -74,7 +74,13 @@ pub fn show_targets_dialog(
 ) -> TargetsDialog {
     let width = 900;
     let list_width = width - 24 - 24;
-    let list_height = (26 + targets.len() as i32 * 22).clamp(44, 140);
+    let metrics = ui.theme_metrics();
+    let row_h = ui.text_size("Ag", false).height.max(1) + 1;
+    let list_height = (metrics.field_border.max(0) * 2
+        + metrics.header_height
+        + targets.len() as i32 * row_h
+        + 2)
+    .clamp(44, 140);
     let targets_group_height = 60 + list_height;
     let settings_y = 44 + targets_group_height + 10;
     let settings_height = 196;
@@ -133,7 +139,7 @@ pub fn show_targets_dialog(
     );
 
     let settings = form.add(
-        GroupBox::new("Target settings")
+        GroupBox::new("Target Settings")
             .bounds(12, settings_y, width - 24, settings_height)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::BOTTOM),
     );

@@ -640,7 +640,7 @@ pub fn build_help_document(
     );
     let source_group = ui.add(
         body,
-        GroupBox::new("Help page source")
+        GroupBox::new("Help Page Source")
             .align(Align::Left)
             .bounds(0, 0, 360, 0),
     );
@@ -667,7 +667,7 @@ pub fn build_help_document(
     ui.add(body, Splitter::new().align(Align::Left).min_size(160));
     let preview_group = ui.add(
         body,
-        GroupBox::new("Preview (game help window)")
+        GroupBox::new("Preview (Game Help Window)")
             .align(Align::Client)
             .bounds(0, 0, 0, 0),
     );

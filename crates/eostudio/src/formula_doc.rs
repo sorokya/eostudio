@@ -166,7 +166,7 @@ pub fn build_formula_document(
             .column(GridColumn::new("Value").width(110))
             .row_select(false)
             .indicator(false)
-            .row_height(18)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(8, GROUP_INSET, 204, 330)
             .on_edit({
                 let doc = doc.clone();

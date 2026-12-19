@@ -146,7 +146,7 @@ fn run_import_job(
     sender: bevel::Sender<Msg>,
     token: u64,
 ) -> Result<ImportJobOk, String> {
-    send_progress(&sender, token, "Preparing import...", 5);
+    send_progress(&sender, token, "Preparing import\u{2026}", 5);
     let target = absolute_path(&request.target);
     let mut notes = Vec::new();
     let mut created = false;
@@ -329,7 +329,7 @@ fn run_build_job(
             &sender,
             token,
             &format!(
-                "Building {} ...",
+                "Building {} \u{2026}",
                 crate::display::target_name(target.format)
             ),
             base + 5,
@@ -440,7 +440,10 @@ impl App {
         self.build_state.active_request = Some((request.clone(), is_export));
         let names = request.names();
         let sender = ui.sender();
-        self.log_output(ui, format!("Building {} target(s)...", names.len().max(1)));
+        self.log_output(
+            ui,
+            format!("Building {} target(s)\u{2026}", names.len().max(1)),
+        );
         ui.spawn(async move {
             let result = run_build_job(project, root, request, allow_errors, sender, token);
             Msg::Work(WorkMsg::BuildFinished {
@@ -509,7 +512,7 @@ impl App {
                         ui[dialog.ok].set_enabled(false);
                         ui[dialog.progress].set_position(5);
                         ui[dialog.status_label].set_caption(
-                            "Retrying export with validation errors allowed...".to_owned(),
+                            "Retrying export with validation errors allowed\u{2026}".to_owned(),
                         );
                     }
                 } else {
@@ -774,7 +777,7 @@ impl App {
             dialog.last_error.clear();
             ui[dialog.ok].set_enabled(false);
             ui[dialog.progress].set_position(5);
-            ui[dialog.status_label].set_caption("Starting export...".to_owned());
+            ui[dialog.status_label].set_caption("Starting export\u{2026}".to_owned());
         }
         let request = JobRequest::Export {
             label: "export".to_owned(),
@@ -808,7 +811,10 @@ fn validation_prompt_text(names: &[String], summary: &ValidationSummary) -> Stri
         text.push_str(&format!("- {}: {}\n", problem.location, problem.message));
     }
     if errors.len() > 6 {
-        text.push_str(&format!("... and {} more error(s).\n", errors.len() - 6));
+        text.push_str(&format!(
+            "\u{2026} and {} more error(s).\n",
+            errors.len() - 6
+        ));
     }
     text.trim_end().to_owned()
 }
