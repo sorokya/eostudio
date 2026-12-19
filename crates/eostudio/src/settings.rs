@@ -25,12 +25,26 @@ const APP_DIR: &str = "eostudio";
 /// expanded Project tree sections.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectWorkspace {
-    /// Document keys encoded with `documents::encode_document_key`, in tab order.
+    /// Document keys encoded with `documents::encode_document_key`, in left-to-right tab
+    /// order across both groups (left group first, then right).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub documents: Vec<String>,
-    /// The active document key (encoded), if any.
+    /// The globally active document key (encoded), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active: Option<String>,
+    /// Document keys in the right-hand (second) side-by-side group, in tab order. Empty
+    /// when the document area is not split.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub right_documents: Vec<String>,
+    /// The active document of the left group, encoded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_active: Option<String>,
+    /// The active document of the right group, encoded (when split).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right_active: Option<String>,
+    /// Pinned document keys, encoded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned: Vec<String>,
     /// Expanded Project tree section ids (`items`, `maps`, ...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tree_expanded: Vec<String>,

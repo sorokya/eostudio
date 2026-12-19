@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -668,6 +668,11 @@ impl App {
             }
             MenuMsg::OpenDocument(key) => self.open_document(key, ui),
             MenuMsg::ActivateDocument(key) => self.activate_document(ui, &key),
+            MenuMsg::SplitEditor => self.split_editor(ui),
+            MenuMsg::CloseSplit => self.unsplit_editor(ui),
+            MenuMsg::MoveTabToOtherGroup => self.move_active_tab_to_other_group(ui),
+            MenuMsg::PinTab => self.set_active_tab_pinned(ui, true),
+            MenuMsg::UnpinTab => self.set_active_tab_pinned(ui, false),
         }
     }
 
@@ -678,16 +683,24 @@ impl App {
                 if matches!(id.as_str(), dock::PROBLEMS_ID | dock::OUTPUT_ID) {
                     self.restore_problems_height(ui);
                 }
-                if let Some(key) = self
+                if let Some(index) = self
                     .documents
                     .iter()
-                    .find(|document| document.open && document.key.panel_id() == id)
-                    .map(|document| document.key.clone())
+                    .position(|document| document.open && document.key.panel_id() == id)
                 {
+                    let key = self.documents[index].key.clone();
+                    let panel = self.documents[index].panel;
                     if let DocKey::Map(map_key) = &key {
                         self.last_map_key = Some(map_key.clone());
                     }
-                    self.focus_document(ui, &key);
+                    self.quest_focused
+                        .store(self.documents[index].quest.is_some(), Ordering::Relaxed);
+                    // A click inside a document that already received focus should keep
+                    // that control focused; tab clicks and Ctrl+Tab focus the document's
+                    // first field.
+                    if !ui.contains_focus(panel) {
+                        self.focus_document(ui, &key);
+                    }
                 } else {
                     self.focus_panel_by_id(ui, &id);
                 }
@@ -1435,6 +1448,136 @@ impl App {
         }
     }
 
+    fn active_document_index(&self, ui: &Ui<Msg>) -> Option<usize> {
+        let id = ui[self.dock].active_document_id()?.to_owned();
+        self.documents
+            .iter()
+            .position(|document| document.open && document.key.panel_id() == id)
+    }
+
+    /// Window > Split Editor: opens a second side-by-side document group with the active
+    /// document in the right-hand group.
+    fn split_editor(&mut self, ui: &mut Ui<Msg>) {
+        let count = self
+            .documents
+            .iter()
+            .filter(|document| document.open)
+            .count();
+        if ui[self.dock].is_document_area_split() {
+            status::set_message(ui, self.status, "The editor is already split");
+            return;
+        }
+        if count < 2 {
+            status::set_message(ui, self.status, "Open another document to split the editor");
+            return;
+        }
+        if !ui.split_document_area(self.dock) {
+            status::set_message(ui, self.status, "Could not split the editor");
+            return;
+        }
+        if let Some(key) = self.active_document_key(ui) {
+            self.focus_document(ui, &key);
+        }
+        self.persist_layout(ui);
+        self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
+        status::set_message(ui, self.status, "Split editor");
+    }
+
+    /// Window > Close Split: merges the right-hand document group back into the left.
+    fn unsplit_editor(&mut self, ui: &mut Ui<Msg>) {
+        if !ui.unsplit_document_area(self.dock) {
+            status::set_message(ui, self.status, "The editor is not split");
+            return;
+        }
+        if let Some(key) = self.active_document_key(ui) {
+            self.focus_document(ui, &key);
+        }
+        self.persist_layout(ui);
+        self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
+        status::set_message(ui, self.status, "Closed split");
+    }
+
+    /// Window > Move Tab to Other Group: moves the active document tab into the other
+    /// side-by-side group (creating a split when there is none yet).
+    fn move_active_tab_to_other_group(&mut self, ui: &mut Ui<Msg>) {
+        let Some(index) = self.active_document_index(ui) else {
+            status::set_message(ui, self.status, "No active document to move");
+            return;
+        };
+        let key = self.documents[index].key.clone();
+        let panel = self.documents[index].panel;
+        let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
+        if !ui.move_document_to_other_group(panel) {
+            status::set_message(
+                ui,
+                self.status,
+                "Open at least two documents to move a tab to the other group",
+            );
+            return;
+        }
+        self.last_map_key = match &key {
+            DocKey::Map(map_key) => Some(map_key.clone()),
+            _ => self.last_map_key.take(),
+        };
+        self.focus_document(ui, &key);
+        self.persist_layout(ui);
+        self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
+        status::set_message(ui, self.status, format!("Moved {title} to the other group"));
+    }
+
+    /// Window > Pin Tab / Unpin Tab: pins or unpins the active document tab. Pinning a
+    /// preview tab promotes it to a persistent, pinned tab.
+    fn set_active_tab_pinned(&mut self, ui: &mut Ui<Msg>, pinned: bool) {
+        let Some(index) = self.active_document_index(ui) else {
+            status::set_message(
+                ui,
+                self.status,
+                if pinned {
+                    "No active document to pin"
+                } else {
+                    "No active document to unpin"
+                },
+            );
+            return;
+        };
+        if self.documents[index].pinned == pinned {
+            status::set_message(
+                ui,
+                self.status,
+                if pinned {
+                    "The active document is already pinned"
+                } else {
+                    "The active document is not pinned"
+                },
+            );
+            return;
+        }
+        let key = self.documents[index].key.clone();
+        let panel = self.documents[index].panel;
+        let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
+        self.documents[index].pinned = pinned;
+        if pinned && self.documents[index].preview {
+            self.documents[index].preview = false;
+            ui.set_panel_preview(panel, false);
+        }
+        ui.set_panel_tab_pinned(panel, pinned);
+        self.persist_layout(ui);
+        self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
+        status::set_message(
+            ui,
+            self.status,
+            if pinned {
+                format!("Pinned {title}")
+            } else {
+                format!("Unpinned {title}")
+            },
+        );
+    }
+
     /// Opens or creates another project, asking Save / Don't Save / Cancel first when the
     /// current project has unsaved edits (matching Close Project and Exit).
     pub(crate) fn request_project_switch(&mut self, ui: &mut Ui<Msg>, target: PendingSwitch) {
@@ -1831,10 +1974,24 @@ impl App {
         }
     }
 
-    /// Makes room for a new preview tab by discarding the existing clean preview tab
-    /// (or promoting it first if it holds edits, so edits are never discarded).
+    /// Makes room for a new preview tab by discarding the existing clean preview tab in
+    /// the active document group (or promoting it first if it holds edits, so edits are
+    /// never discarded). Pinned tabs are never replaced, and the other group's preview
+    /// stays intact while comparing documents side by side.
     fn reserve_preview_tab(&mut self, ui: &mut Ui<Msg>) {
-        let Some(index) = self.documents.iter().position(|document| document.preview) else {
+        let active_group = ui[self.dock].active_document_group();
+        let candidate = self
+            .documents
+            .iter()
+            .enumerate()
+            .find(|(_, document)| {
+                document.preview
+                    && !document.pinned
+                    && ui[self.dock].document_group_of(&document.key.panel_id())
+                        == Some(active_group)
+            })
+            .map(|(index, _)| index);
+        let Some(index) = candidate else {
             return;
         };
         if self.documents[index].dirty {
@@ -1858,6 +2015,9 @@ impl App {
             .iter_mut()
             .find(|document| &document.key == key)
         {
+            if document.pinned {
+                return;
+            }
             document.preview = true;
             let panel = document.panel;
             ui.set_panel_preview(panel, true);
@@ -2763,6 +2923,7 @@ impl App {
                     group,
                     floating: None,
                     auto_hidden: false,
+                    pinned: false,
                 });
             }
             // Map documents give the canvas more room than record editors:
@@ -2780,13 +2941,21 @@ impl App {
         Some(self.map_docks_layout(layout))
     }
 
-    /// Applies a layout while keeping the currently open document tabs.
+    /// Applies a layout while keeping the currently open document tabs and their
+    /// side-by-side groups.
     fn apply_layout_keep_documents(&self, ui: &mut Ui<Msg>, mut layout: DockLayout) {
         if let Some(current) = ui.dock_layout(self.dock) {
             let documents: Vec<_> = current
                 .panels
-                .into_iter()
+                .iter()
                 .filter(|panel| panel.document)
+                .cloned()
+                .collect();
+            let centre_groups: Vec<_> = current
+                .groups
+                .iter()
+                .filter(|group| group.side == DockSide::Centre)
+                .cloned()
                 .collect();
             let ids: std::collections::BTreeSet<String> =
                 documents.iter().map(|panel| panel.id.clone()).collect();
@@ -2794,6 +2963,8 @@ impl App {
                 .panels
                 .retain(|panel| !panel.document || !ids.contains(&panel.id));
             layout.panels.extend(documents);
+            layout.groups.retain(|group| group.side != DockSide::Centre);
+            layout.groups.extend(centre_groups);
         }
         ui.apply_dock_layout(self.dock, &layout);
     }
@@ -4271,6 +4442,7 @@ impl App {
                 continue;
             };
             let mut old = self.documents.remove(index);
+            let pinned = old.pinned;
             let caption = old
                 .editor
                 .as_ref()
@@ -4291,8 +4463,10 @@ impl App {
             new_document.save_cursor = old.save_cursor;
             new_document.dirty = old.dirty;
             new_document.preview = old.preview;
+            new_document.pinned = pinned;
             ui.set_panel_dirty(new_document.panel, new_document.dirty);
             ui.set_panel_preview(new_document.panel, new_document.preview);
+            ui.set_panel_tab_pinned(new_document.panel, new_document.pinned);
             let index = index.min(self.documents.len());
             self.documents.insert(index, new_document);
         }
@@ -4353,6 +4527,7 @@ impl App {
             // tab has to be rebuilt; carry every bit of map and undo state over.
             let mut old = self.documents.remove(index);
             let preview = old.preview;
+            let pinned = old.pinned;
             let save_point = old.save_point;
             let save_cursor = old.save_cursor;
             let dirty = old.dirty;
@@ -4400,8 +4575,10 @@ impl App {
                 document.save_cursor = save_cursor;
                 document.dirty = dirty;
                 document.preview = preview;
+                document.pinned = pinned;
                 ui.set_panel_dirty(panel, document.dirty);
                 ui.set_panel_preview(panel, document.preview);
+                ui.set_panel_tab_pinned(panel, document.pinned);
                 document
             };
             let index = index.min(self.documents.len());
@@ -7090,31 +7267,65 @@ impl App {
         }
     }
 
-    /// Saves the current project's open documents, active tab and expanded tree
-    /// sections in the in-memory settings (written by the normal settings saves).
+    /// Saves the current project's open documents, side-by-side groups, active tabs,
+    /// pinned tabs and expanded tree sections in the in-memory settings (written by the
+    /// normal settings saves).
     pub(crate) fn capture_workspace(&mut self, ui: &mut Ui<Msg>) {
         let Some(key) = self.current_project_key.clone() else {
             return;
         };
-        // Only persistent tabs are restored: a preview tab is transient by design and is
-        // not remembered in the saved workspace.
-        let documents: Vec<String> = self
-            .documents
-            .iter()
-            .filter(|document| document.open && !document.preview)
-            .map(|document| encode_document_key(&document.key))
+        let order0: Vec<String> = ui[self.dock]
+            .document_group_order(0)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let order1: Vec<String> = ui[self.dock]
+            .document_group_order(1)
+            .into_iter()
+            .map(str::to_owned)
             .collect();
         let active_id = ui[self.dock].active_document_id().map(str::to_owned);
-        let active = active_id
-            .and_then(|id| {
-                self.documents.iter().find(|document| {
+        let left_active_id = ui[self.dock]
+            .active_document_id_in_group(0)
+            .map(str::to_owned);
+        let right_active_id = ui[self.dock]
+            .active_document_id_in_group(1)
+            .map(str::to_owned);
+        // Only persistent tabs are restored: a preview tab is transient by design and is
+        // not remembered in the saved workspace.
+        let encode_id = |id: &str| -> Option<String> {
+            self.documents
+                .iter()
+                .find(|document| {
                     document.open && !document.preview && document.key.panel_id() == id
                 })
+                .map(|document| encode_document_key(&document.key))
+        };
+        let left: Vec<String> = order0.iter().filter_map(|id| encode_id(id)).collect();
+        let right: Vec<String> = order1.iter().filter_map(|id| encode_id(id)).collect();
+        let mut documents = left;
+        documents.extend(right.iter().cloned());
+        let pinned: Vec<String> = documents
+            .iter()
+            .filter(|encoded| {
+                decode_document_key(encoded).is_some_and(|key| {
+                    self.documents.iter().any(|document| {
+                        document.open && !document.preview && document.pinned && document.key == key
+                    })
+                })
             })
-            .map(|document| encode_document_key(&document.key));
+            .cloned()
+            .collect();
+        let active = active_id.as_deref().and_then(encode_id);
+        let left_active = left_active_id.as_deref().and_then(encode_id);
+        let right_active = right_active_id.as_deref().and_then(encode_id);
         let workspace = ProjectWorkspace {
             documents,
             active,
+            right_documents: right,
+            left_active,
+            right_active,
+            pinned,
             tree_expanded: self.tree.expanded_sections(),
         };
         self.settings.set_workspace(&key, workspace);
@@ -7122,8 +7333,16 @@ impl App {
 
     fn restore_workspace_documents(&mut self, ui: &mut Ui<Msg>, workspace: &ProjectWorkspace) {
         let project = self.open.as_ref().map(|open| open.project.clone());
-        let mut activate = None;
-        for encoded in &workspace.documents {
+        let mut opened = Vec::new();
+        for encoded in workspace
+            .documents
+            .iter()
+            .chain(workspace.right_documents.iter())
+        {
+            if opened.iter().any(|seen| seen == encoded) {
+                continue;
+            }
+            opened.push(encoded.clone());
             let Some(key) = decode_document_key(encoded) else {
                 continue;
             };
@@ -7133,14 +7352,206 @@ impl App {
             if !available {
                 continue;
             }
-            self.open_document(key.clone(), ui);
-            if workspace.active.as_deref() == Some(encoded.as_str()) {
-                activate = Some(key.clone());
+            self.open_document(key, ui);
+        }
+
+        // Restore pinned tabs (pinning a tab moves it left in its group).
+        for encoded in &workspace.pinned {
+            let Some(index) = self.documents.iter().position(|document| {
+                document.open && encode_document_key(&document.key) == *encoded
+            }) else {
+                continue;
+            };
+            self.documents[index].pinned = true;
+            self.documents[index].preview = false;
+            let panel = self.documents[index].panel;
+            ui.set_panel_preview(panel, false);
+            ui.set_panel_tab_pinned(panel, true);
+        }
+
+        let panel_id_for = |encoded: &str| -> Option<String> {
+            self.documents
+                .iter()
+                .find(|document| {
+                    document.open
+                        && !document.preview
+                        && encode_document_key(&document.key) == *encoded
+                })
+                .map(|document| document.key.panel_id())
+        };
+        let right_set: BTreeSet<String> = workspace.right_documents.iter().cloned().collect();
+        let mut left_ids: Vec<String> = workspace
+            .documents
+            .iter()
+            .filter(|encoded| !right_set.contains(*encoded))
+            .filter_map(|encoded| panel_id_for(encoded))
+            .collect();
+        let mut right_ids: Vec<String> = workspace
+            .right_documents
+            .iter()
+            .filter_map(|encoded| panel_id_for(encoded))
+            .collect();
+        // Canonical pinned-first order within each group.
+        let pinned_ids: BTreeSet<String> = self
+            .documents
+            .iter()
+            .filter(|document| document.open && document.pinned)
+            .map(|document| document.key.panel_id())
+            .collect();
+        left_ids.sort_by_key(|id| !pinned_ids.contains(id));
+        right_ids.sort_by_key(|id| !pinned_ids.contains(id));
+
+        let active_key = workspace
+            .active
+            .as_deref()
+            .or(workspace.left_active.as_deref())
+            .or(workspace.right_active.as_deref())
+            .and_then(|encoded| {
+                self.documents
+                    .iter()
+                    .find(|document| {
+                        document.open
+                            && !document.preview
+                            && encode_document_key(&document.key) == encoded
+                    })
+                    .map(|document| document.key.clone())
+            });
+        let active_encoded = active_key.as_ref().map(encode_document_key);
+
+        if !left_ids.is_empty() && !right_ids.is_empty() {
+            self.restore_workspace_split(
+                ui,
+                workspace,
+                &left_ids,
+                &right_ids,
+                active_encoded.as_deref(),
+            );
+            // Sync every open document's widget flags with the restored state.
+            let flags: Vec<(bevel::Handle<bevel::DockPanel>, bool, bool)> = self
+                .documents
+                .iter()
+                .filter(|document| document.open)
+                .map(|document| (document.panel, document.pinned, document.preview))
+                .collect();
+            for (panel, pinned, preview) in flags {
+                ui.set_panel_preview(panel, preview);
+                ui.set_panel_tab_pinned(panel, pinned);
             }
         }
-        if let Some(key) = activate {
+        if let Some(key) = active_key {
             self.activate_document(ui, &key);
         }
+    }
+
+    /// Restores a saved side-by-side document split (tab order, active tab per group and
+    /// splitter weight) while preserving the rest of the current dock arrangement.
+    fn restore_workspace_split(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        workspace: &ProjectWorkspace,
+        left_ids: &[String],
+        right_ids: &[String],
+        active_encoded: Option<&str>,
+    ) {
+        let Some(mut layout) = ui.dock_layout(self.dock) else {
+            return;
+        };
+        let mut weights = [1, 1];
+        for group in &layout.groups {
+            if group.side == DockSide::Centre {
+                let index = group.group as usize;
+                if index < 2 {
+                    weights[index] = group.weight.max(1);
+                }
+            }
+        }
+        let encoded_for_panel = |id: &str| -> Option<String> {
+            self.documents
+                .iter()
+                .find(|document| document.open && document.key.panel_id() == id)
+                .map(|document| encode_document_key(&document.key))
+        };
+        let active_group = if right_ids
+            .iter()
+            .filter_map(|id| encoded_for_panel(id))
+            .any(|encoded| Some(encoded.as_str()) == active_encoded)
+        {
+            1
+        } else {
+            0
+        };
+        let left_active = workspace
+            .left_active
+            .as_deref()
+            .and_then(|encoded| {
+                left_ids
+                    .iter()
+                    .find(|id| encoded_for_panel(id).as_deref() == Some(encoded))
+            })
+            .cloned()
+            .or_else(|| {
+                (active_group == 0)
+                    .then(|| active_encoded.map(str::to_owned))
+                    .flatten()
+            })
+            .or_else(|| left_ids.first().cloned());
+        let right_active = workspace
+            .right_active
+            .as_deref()
+            .and_then(|encoded| {
+                right_ids
+                    .iter()
+                    .find(|id| encoded_for_panel(id).as_deref() == Some(encoded))
+            })
+            .cloned()
+            .or_else(|| {
+                (active_group == 1)
+                    .then(|| active_encoded.map(str::to_owned))
+                    .flatten()
+            })
+            .or_else(|| right_ids.first().cloned());
+        let mut placements: BTreeMap<String, (u32, u32, bool)> = BTreeMap::new();
+        for (order, id) in left_ids.iter().enumerate() {
+            placements.insert(
+                id.clone(),
+                (0, order as u32, Some(id.as_str()) == left_active.as_deref()),
+            );
+        }
+        for (order, id) in right_ids.iter().enumerate() {
+            placements.insert(
+                id.clone(),
+                (
+                    1,
+                    order as u32,
+                    Some(id.as_str()) == right_active.as_deref(),
+                ),
+            );
+        }
+        for panel in &mut layout.panels {
+            if let Some((group, order, active)) = placements.get(&panel.id).copied() {
+                panel.document = true;
+                panel.side = DockSide::Centre;
+                panel.closed = false;
+                panel.active = active;
+                panel.group = group;
+                panel.order = order;
+                panel.floating = None;
+                panel.auto_hidden = false;
+                panel.pinned = self.documents.iter().any(|document| {
+                    document.open && document.key.panel_id() == panel.id && document.pinned
+                });
+            }
+        }
+        layout.groups.retain(|group| group.side != DockSide::Centre);
+        for (group, weight) in weights.iter().enumerate() {
+            layout.groups.push(DockGroupLayout {
+                side: DockSide::Centre,
+                group: group as u32,
+                weight: *weight,
+                active: group == active_group,
+            });
+        }
+        ui.apply_dock_layout(self.dock, &layout);
     }
 
     /// The live dock layout plus saved entries for lazily created panels (the
@@ -7283,6 +7694,16 @@ impl App {
         menus::update_window_menu(ui, self.form, &documents);
         let count = documents.len();
         menus::set_document_commands(ui, self.form, count);
+        let availability = self.command_availability(ui);
+        menus::set_document_group_commands(
+            ui,
+            self.form,
+            availability.document_split,
+            availability.can_split_document,
+            availability.can_move_document,
+            availability.can_pin_tab,
+            availability.can_unpin_tab,
+        );
         self.sync_empty_workspace(ui);
     }
 
@@ -7425,13 +7846,15 @@ impl App {
         if has_map && self.clipboard.is_some() {
             can_paste = true;
         }
+        let document_count = self
+            .documents
+            .iter()
+            .filter(|document| document.open)
+            .count();
+        let split = ui[self.dock].is_document_area_split();
         crate::shell::commands::CommandAvailability {
             has_project,
-            document_count: self
-                .documents
-                .iter()
-                .filter(|document| document.open)
-                .count(),
+            document_count,
             can_undo: undo.is_some(),
             can_redo: redo.is_some(),
             active_map: has_map,
@@ -7446,6 +7869,11 @@ impl App {
             can_forward: self.nav_history.can_forward(),
             git_repo: has_project && self.git.repo_root.is_some(),
             has_build_targets: has_project && !targets.is_empty(),
+            document_split: split,
+            can_split_document: document_count > 1 && !split,
+            can_move_document: document_count > 1 && active_document.is_some(),
+            can_pin_tab: active_document.is_some_and(|document| !document.pinned),
+            can_unpin_tab: active_document.is_some_and(|document| document.pinned),
         }
     }
 
@@ -7484,6 +7912,15 @@ impl App {
             self.form,
             availability.can_back,
             availability.can_forward,
+        );
+        menus::set_document_group_commands(
+            ui,
+            self.form,
+            availability.document_split,
+            availability.can_split_document,
+            availability.can_move_document,
+            availability.can_pin_tab,
+            availability.can_unpin_tab,
         );
         let active_map = active_document.and_then(|document| document.map.as_ref());
         toolbar::set_map_state(ui, self.toolbar, active_map);

@@ -1481,3 +1481,116 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         assert_eq!(state.zoom, 125);
     }
 }
+
+#[test]
+fn w3_docs_split_keeps_map_docks_with_a_side_by_side_map_and_record() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping w3_docs_split_keeps_map_docks: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping w3_docs_split_keeps_map_docks: client data missing");
+        return;
+    };
+    let temp = TempDir::new("w3-docs-split-map-docks");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let item_key = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .next()
+        .expect("an item");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1280, 800).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let map_doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    w2_settle_thumbs(&mut h);
+    let dock = h.app().dock;
+    let palette_id = crate::map_edit::palette::PALETTE_PANEL_ID;
+    let palette_panel = h.app().palette_dock.as_ref().expect("palette dock").panel;
+    assert_eq!(
+        h.ui()[dock].is_panel_hidden(palette_id),
+        Some(true),
+        "map docks hide while the record is active"
+    );
+
+    // Split with the record active: the record moves right and the map stays left.
+    h.send(Msg::Menu(MenuMsg::SplitEditor));
+    let _ = h.render();
+    assert!(h.ui()[dock].is_document_area_split());
+    assert_eq!(h.ui()[dock].document_group_of(&map_doc.panel_id()), Some(0));
+    assert_eq!(
+        h.ui()[dock].document_group_of(&item_doc.panel_id()),
+        Some(1)
+    );
+
+    // Activating the map shows its docks again without losing the split.
+    h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.ui()[dock].is_document_area_split());
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(map_doc.panel_id().as_str())
+    );
+    assert_ne!(
+        h.ui()[dock].is_panel_hidden(palette_id),
+        Some(true),
+        "the Palette / Properties dock is visible with the active map"
+    );
+    let viewport = m47_v1_map_doc(&h, &map_doc).expect("map doc").viewport;
+    let viewport_rect = h.widget_rect(viewport).expect("map viewport visible");
+    let host_origin = h.widget_rect(dock).expect("dock host").origin();
+    let left_group = h.ui()[dock].document_group_rect(0).expect("left group");
+    let left_group = bevel::Rect::new(
+        left_group.x + host_origin.x,
+        left_group.y + host_origin.y,
+        left_group.width,
+        left_group.height,
+    );
+    let item_panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == item_doc)
+        .expect("item doc")
+        .panel;
+    let item_rect = h.widget_rect(item_panel).expect("right record visible");
+    let palette_rect = h.widget_rect(palette_panel).expect("palette dock visible");
+    assert!(
+        viewport_rect.x >= left_group.x && viewport_rect.right() <= left_group.right(),
+        "the map viewport fills its left group: {viewport_rect:?} in {left_group:?}"
+    );
+    assert!(viewport_rect.width >= 120 && viewport_rect.height >= 120);
+    assert!(
+        viewport_rect.right() < item_rect.x,
+        "the map and record groups stay side by side"
+    );
+    assert!(
+        item_rect.right() <= palette_rect.x + 2,
+        "the right-hand map docks do not overlap the split document area: {item_rect:?} vs {palette_rect:?}"
+    );
+
+    // Selecting the record again hides the map docks and keeps the split.
+    h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.ui()[dock].is_document_area_split());
+    assert_eq!(h.ui()[dock].is_panel_hidden(palette_id), Some(true));
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(item_doc.panel_id().as_str())
+    );
+    assert_eq!(h.ui()[dock].document_group_of(&map_doc.panel_id()), Some(0));
+    assert_eq!(
+        h.ui()[dock].document_group_of(&item_doc.panel_id()),
+        Some(1)
+    );
+}

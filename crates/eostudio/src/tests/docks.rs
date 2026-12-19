@@ -767,3 +767,518 @@ fn fb5_pinned_dock_panels_have_classic_raised_borders_on_all_four_sides() {
         save_app_screenshot(&mut h, &format!("fb5-borders-flyout-{suffix}.png"));
     }
 }
+
+fn tree_record_point(h: &mut Harness<App>, node_key: &str) -> Point {
+    let tree = h.app().project_tree;
+    let rect = h.widget_rect(tree).expect("project tree visible");
+    let node = h.ui()[tree]
+        .find(node_key)
+        .unwrap_or_else(|| panic!("tree node {node_key} is built"));
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    for y in (0..rect.height).step_by(2) {
+        for x in (45..rect.width.saturating_sub(4)).step_by(4) {
+            if h.ui()[tree].hit_test(Point::new(x, y), font.as_ref(), &metrics) == Some(node) {
+                return Point::new(rect.x + x, rect.y + y);
+            }
+        }
+    }
+    panic!("tree node {node_key} is visible");
+}
+
+fn item_keys(project: &Project, count: usize) -> Vec<Key> {
+    m47_v1_sorted_keys(project, "items")
+        .into_iter()
+        .filter(|key| {
+            project
+                .tables
+                .get("items")
+                .and_then(|items| items.get(key))
+                .and_then(|record| record.get("name"))
+                .is_some_and(|name| matches!(name, Value::Str(name) if !name.trim().is_empty()))
+        })
+        .take(count)
+        .collect()
+}
+
+fn expanded_item_keys(h: &mut Harness<App>, count: usize) -> Vec<Key> {
+    let tree = h.app().project_tree;
+    let root = h.ui()[tree].find("table:items").expect("Items section");
+    h.send(Msg::Tree(TreeMsg::Expand(root)));
+    let _ = h.render();
+    let tree = h.app().project_tree;
+    h.ui()[tree].select(Some(root));
+    let _ = h.render();
+    let tree = h.app().project_tree;
+    let children = h.ui()[tree]
+        .children(root)
+        .expect("expanded Items rows")
+        .to_vec();
+    let mut keys = Vec::new();
+    for node in children {
+        let Some(node_key) = h.ui()[tree].key(node).map(str::to_owned) else {
+            continue;
+        };
+        if let Some(raw) = node_key.strip_prefix("record:items:")
+            && let Ok(key) = Key::new(raw)
+        {
+            keys.push(key);
+        }
+        if keys.len() >= count {
+            break;
+        }
+    }
+    assert_eq!(keys.len(), count, "enough item rows in the tree");
+    keys
+}
+
+fn click_tree_item(h: &mut Harness<App>, key: &Key) {
+    let point = tree_record_point(h, &format!("record:items:{}", key.as_str()));
+    h.click(point);
+    let _ = h.render();
+    let _ = h.render();
+}
+
+#[test]
+fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping w3_docs_split_pinned test: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping w3_docs_split_pinned test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("w3-docs-split-pin");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _ = &project;
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1280, 800).expect("a GPU adapter");
+    wait_project(&mut h, &project_dir);
+    let keys = expanded_item_keys(&mut h, 6);
+
+    let doc1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+    let doc2 = m47_v1_open_record(&mut h, "items", &keys[1]);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let dock = h.app().dock;
+    let id1 = doc1.panel_id();
+    let id2 = doc2.panel_id();
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
+
+    // Window > Split Editor via its Ctrl+\ shortcut.
+    h.ui().focus(dock);
+    h.press_key(InputKey::Char('\\'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(
+        h.ui()[dock].is_document_area_split(),
+        "Ctrl+\\ splits the editor"
+    );
+    assert_eq!(h.ui()[dock].document_group_of(&id1), Some(0));
+    assert_eq!(h.ui()[dock].document_group_of(&id2), Some(1));
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
+    assert_eq!(h.ui()[dock].active_document_group(), 1);
+    assert_eq!(
+        h.ui()[dock].active_document_id_in_group(0),
+        Some(id1.as_str())
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id_in_group(1),
+        Some(id2.as_str())
+    );
+
+    // Each group keeps its own active document: clicking the left tab activates doc1
+    // without changing the right group's active tab.
+    let host_rect = h.widget_rect(dock).expect("dock host");
+    let tab1 = h.ui()[dock].tab_rect(&id1).expect("left tab");
+    h.click(Point::new(
+        host_rect.x + tab1.x + tab1.width / 2,
+        host_rect.y + tab1.y + tab1.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id1.as_str()));
+    assert_eq!(h.ui()[dock].active_document_group(), 0);
+    assert_eq!(h.ui()[dock].is_panel_active(&id2), Some(true));
+    assert!(h.app().documents.iter().all(|document| !document.preview));
+
+    // Select doc2 in the right group and pin it.
+    let tab2 = h.ui()[dock].tab_rect(&id2).expect("right tab");
+    h.click(Point::new(
+        host_rect.x + tab2.x + tab2.width / 2,
+        host_rect.y + tab2.y + tab2.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
+    h.send(Msg::Menu(MenuMsg::PinTab));
+    let _ = h.render();
+    let doc2_state = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc2)
+        .expect("doc2");
+    assert!(doc2_state.pinned);
+    assert_eq!(h.ui()[dock].is_panel_tab_pinned(&id2), Some(true));
+    assert_eq!(h.ui()[dock].document_group_of(&id2), Some(1));
+    assert_eq!(h.ui()[dock].document_group_order(1)[0], id2.as_str());
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
+
+    // Palette offers the enabled split/pin commands and hides the inapplicable ones.
+    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    let _ = h.render();
+    let labels: BTreeSet<String> = h
+        .app()
+        .search_state
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.group, crate::shell::search::SearchGroup::Commands))
+        .map(|entry| entry.text.clone())
+        .collect();
+    assert!(
+        !labels.contains("Split Editor"),
+        "already split: {labels:?}"
+    );
+    assert!(labels.contains("Close Split"));
+    assert!(labels.contains("Move Tab to Other Group"));
+    assert!(!labels.contains("Pin Tab"), "already pinned: {labels:?}");
+    assert!(labels.contains("Unpin Tab"));
+    h.send(Msg::Search(crate::msg::SearchMsg::Cancel));
+    let _ = h.render();
+
+    // Unpin and pin again through the commands.
+    h.send(Msg::Menu(MenuMsg::UnpinTab));
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc2)
+            .expect("doc2")
+            .pinned
+    );
+    assert_eq!(h.ui()[dock].is_panel_tab_pinned(&id2), Some(false));
+    h.send(Msg::Menu(MenuMsg::PinTab));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc2)
+            .expect("doc2")
+            .pinned
+    );
+    assert_eq!(h.ui()[dock].is_panel_tab_pinned(&id2), Some(true));
+
+    // Pinning a preview promotes it; previews in that group never replace it.
+    let doc1_tab = h.ui()[dock].tab_rect(&id1).expect("left tab");
+    h.click(Point::new(
+        host_rect.x + doc1_tab.x + doc1_tab.width / 2,
+        host_rect.y + doc1_tab.y + doc1_tab.height / 2,
+    ));
+    let _ = h.render();
+    click_tree_item(&mut h, &keys[2]);
+    let doc3 = DocKey::Record {
+        table: "items".to_owned(),
+        key: keys[2].clone(),
+    };
+    let doc3_state = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc3)
+        .expect("preview doc3");
+    assert!(
+        doc3_state.preview,
+        "single click opens a preview in the left group"
+    );
+    let id3 = doc3.panel_id();
+    assert_eq!(h.ui()[dock].document_group_of(&id3), Some(0));
+    assert_eq!(h.ui()[dock].is_panel_preview(&id3), Some(true));
+    h.send(Msg::Menu(MenuMsg::PinTab));
+    let _ = h.render();
+    let doc3_state = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc3)
+        .expect("promoted doc3");
+    assert!(
+        doc3_state.pinned && !doc3_state.preview,
+        "pinning promotes a preview"
+    );
+    assert_eq!(h.ui()[dock].is_panel_preview(&id3), Some(false));
+    assert_eq!(h.ui()[dock].is_panel_tab_pinned(&id3), Some(true));
+    assert_eq!(
+        h.ui()[dock].document_group_order(0)[0],
+        id3.as_str(),
+        "the pinned preview moves left in its group"
+    );
+
+    click_tree_item(&mut h, &keys[3]);
+    let doc4 = DocKey::Record {
+        table: "items".to_owned(),
+        key: keys[3].clone(),
+    };
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == doc3 && document.pinned),
+        "a preview does not replace a pinned tab"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == doc4 && document.preview)
+    );
+    click_tree_item(&mut h, &keys[4]);
+    let doc5 = DocKey::Record {
+        table: "items".to_owned(),
+        key: keys[4].clone(),
+    };
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == doc3 && document.pinned),
+        "the pinned tab survives another preview"
+    );
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == doc4),
+        "the clean preview in the same group is replaced"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == doc5 && document.preview)
+    );
+
+    // Closing the active pinned tab closes just that tab and keeps both groups.
+    let id3 = doc3.panel_id();
+    h.send(Msg::Dock(DockMsg::CloseRequested(id3.clone())));
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == doc3),
+        "the pinned tab closed"
+    );
+    assert!(h.ui()[dock].is_document_area_split());
+    assert_eq!(h.ui()[dock].document_group_of(&id2), Some(1));
+
+    // Open a persistent third tab in the left group, then move the active tab with the
+    // command and the Ctrl+Alt+Right shortcut.
+    let doc6 = m47_v1_open_record(&mut h, "items", &keys[5]);
+    let id6 = doc6.panel_id();
+    let tab1 = h.ui()[dock].tab_rect(&id1).expect("left tab 1");
+    h.click(Point::new(
+        host_rect.x + tab1.x + tab1.width / 2,
+        host_rect.y + tab1.y + tab1.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id1.as_str()));
+    h.send(Msg::Menu(MenuMsg::MoveTabToOtherGroup));
+    let _ = h.render();
+    assert_eq!(h.ui()[dock].document_group_of(&id1), Some(1));
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id1.as_str()));
+    assert!(h.ui()[dock].is_document_area_split());
+
+    h.ui().focus(dock);
+    h.press_key(
+        InputKey::Right,
+        Modifiers {
+            ctrl: true,
+            alt: true,
+            ..Modifiers::NONE
+        },
+    );
+    let _ = h.render();
+    assert_eq!(h.ui()[dock].document_group_of(&id1), Some(0));
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id1.as_str()));
+    assert!(h.ui()[dock].is_document_area_split());
+    assert_eq!(h.ui()[dock].document_group_of(&id6), Some(0));
+    assert_eq!(h.ui()[dock].document_group_of(&id2), Some(1));
+
+    // Leave doc1 active in the left group and pinned doc2 active in the right group.
+    let _ = id6;
+    let tab2 = h.ui()[dock].tab_rect(&id2).expect("right pinned tab");
+    h.click(Point::new(
+        host_rect.x + tab2.x + tab2.width / 2,
+        host_rect.y + tab2.y + tab2.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
+    assert_eq!(
+        h.ui()[dock].active_document_id_in_group(0),
+        Some(id1.as_str())
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id_in_group(1),
+        Some(id2.as_str())
+    );
+
+    // Closing the project saves the workspace's groups, pinned tabs and active tabs.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    let saved = Settings::load();
+    let workspace = saved.workspace_for(&Settings::project_key(&project_dir));
+    let enc1 = crate::documents::encode_document_key(&doc1);
+    let enc2 = crate::documents::encode_document_key(&doc2);
+    let enc6 = crate::documents::encode_document_key(&doc6);
+    assert_eq!(workspace.active.as_deref(), Some(enc2.as_str()));
+    assert_eq!(workspace.left_active.as_deref(), Some(enc1.as_str()));
+    assert_eq!(workspace.right_active.as_deref(), Some(enc2.as_str()));
+    assert_eq!(workspace.right_documents, vec![enc2.clone()]);
+    assert_eq!(workspace.pinned, vec![enc2.clone()]);
+    assert!(workspace.documents.contains(&enc1));
+    assert!(workspace.documents.contains(&enc6));
+    assert!(
+        !workspace
+            .documents
+            .contains(&crate::documents::encode_document_key(&doc5))
+    );
+
+    // Reopening restores the split, group membership, active tabs and pinned tab.
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+    wait_project(&mut h, &project_dir);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let dock = h.app().dock;
+    assert!(h.ui()[dock].is_document_area_split(), "split restored");
+    assert_eq!(h.ui()[dock].document_group_of(&id2), Some(1));
+    assert_eq!(h.ui()[dock].document_group_of(&id1), Some(0));
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
+    assert_eq!(
+        h.ui()[dock].active_document_id_in_group(0),
+        Some(id1.as_str())
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id_in_group(1),
+        Some(id2.as_str())
+    );
+    assert_eq!(h.ui()[dock].is_panel_tab_pinned(&id2), Some(true));
+    let doc2_panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc2)
+        .map(|document| (document.pinned, document.panel))
+        .expect("doc2 restored");
+    assert!(doc2_panel.0);
+    assert!(h.ui()[doc2_panel.1].is_tab_pinned());
+
+    // Ctrl+Shift+\ closes the split and merges the groups.
+    h.ui().focus(dock);
+    h.press_key(
+        InputKey::Char('\\'),
+        Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Modifiers::NONE
+        },
+    );
+    let _ = h.render();
+    assert!(
+        !h.ui()[dock].is_document_area_split(),
+        "Ctrl+Shift+\\ closes the split"
+    );
+    assert_eq!(h.ui()[dock].document_group_of(&id2), Some(0));
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
+}
+
+#[test]
+fn w3_docs_split_pinned_screenshots_and_layout_at_1024_and_1920() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping w3_docs_split_pinned screenshots: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping w3_docs_split_pinned screenshots: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("w3-docs-split-shots");
+    let project_dir = temp.path.join("project");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let keys = item_keys(&project, 2);
+    assert!(keys.len() >= 2);
+    for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
+        let config = temp.path.join(format!("config-{suffix}"));
+        fs::create_dir_all(&config).expect("create config directory");
+        let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        wait_project(&mut h, &project_dir);
+        let form = h.app().form;
+        h.ui()
+            .set_form_size(form, width as i32 - 4, height as i32 - 4);
+        let _ = h.render();
+        let doc1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+        let doc2 = m47_v1_open_record(&mut h, "items", &keys[1]);
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let dock = h.app().dock;
+        h.send(Msg::Menu(MenuMsg::SplitEditor));
+        let _ = h.render();
+        assert!(h.ui()[dock].is_document_area_split());
+        // Pin the left document and keep the right document active.
+        let host_rect = h.widget_rect(dock).expect("host");
+        let id1 = doc1.panel_id();
+        let tab1 = h.ui()[dock].tab_rect(&id1).expect("left tab");
+        h.click(Point::new(
+            host_rect.x + tab1.x + tab1.width / 2,
+            host_rect.y + tab1.y + tab1.height / 2,
+        ));
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::PinTab));
+        let _ = h.render();
+        let id2 = doc2.panel_id();
+        let tab2 = h.ui()[dock].tab_rect(&id2).expect("right tab");
+        h.click(Point::new(
+            host_rect.x + tab2.x + tab2.width / 2,
+            host_rect.y + tab2.y + tab2.height / 2,
+        ));
+        let _ = h.render();
+        assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
+        assert_eq!(h.ui()[dock].is_panel_tab_pinned(&id1), Some(true));
+        assert!(h.ui()[dock].is_document_area_split());
+
+        // Both groups fit inside the host, are side by side, and keep a usable width.
+        let host_rect = h.widget_rect(dock).expect("host");
+        let doc1_index = h
+            .app()
+            .documents
+            .iter()
+            .position(|document| document.key == doc1)
+            .expect("doc1");
+        let doc2_index = h
+            .app()
+            .documents
+            .iter()
+            .position(|document| document.key == doc2)
+            .expect("doc2");
+        let left_panel = h.app().documents[doc1_index].panel;
+        let right_panel = h.app().documents[doc2_index].panel;
+        let left = h.widget_rect(left_panel).expect("left document laid out");
+        let right = h.widget_rect(right_panel).expect("right document laid out");
+        assert!(left.x >= host_rect.x && right.right() <= host_rect.right());
+        assert!(left.right() < right.x, "side by side: {left:?} {right:?}");
+        assert!(left.width >= 180, "left group width {}", left.width);
+        assert!(right.width >= 180, "right group width {}", right.width);
+        assert!(left.height >= 200 && right.height >= 200);
+        let pinned_tab = h.ui()[dock].tab_rect(&id1).expect("pinned tab");
+        let group_rect = h.ui()[dock].document_group_rect(0).expect("left group");
+        assert!(
+            pinned_tab.x >= group_rect.x && pinned_tab.x + pinned_tab.width <= group_rect.right(),
+            "pinned tab fits its group strip: {pinned_tab:?} in {group_rect:?}"
+        );
+        save_app_screenshot(&mut h, &format!("w3-docs-split-pinned-{suffix}.png"));
+    }
+}
