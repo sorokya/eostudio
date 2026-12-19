@@ -6409,6 +6409,10 @@ impl App {
         let titles = crate::documents::document_titles(project, &open_keys);
         let documents: Vec<(DocKey, String)> = open_keys.into_iter().zip(titles).collect();
         for (key, title) in &documents {
+            // The loss report's title names the action that produced it.
+            if *key == DocKey::LossReport {
+                continue;
+            }
             if let Some(document) = self
                 .documents
                 .iter()
