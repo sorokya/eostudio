@@ -2,6 +2,7 @@
 //! and the bevel file dialog it opens.
 
 pub mod build;
+pub mod bulk_edit;
 pub mod export;
 pub mod folder;
 pub mod handler;

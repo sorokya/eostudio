@@ -45,6 +45,7 @@ pub enum Msg {
     Schema(SchemaMsg),
     Strings(StringsMsg),
     HelpDoc(HelpDocMsg),
+    Bulk(BulkMsg),
     Quest(QuestMsg),
     Watch(WatchMsg),
     Git(GitMsg),
@@ -1014,6 +1015,8 @@ pub enum MenuMsg {
     CloseAllDocuments,
     /// Create a new record in `table` (registry-driven "Add <record>" commands).
     AddRecord(String),
+    /// Open the multi-record bulk editor for `table`.
+    BulkEdit(String),
     /// Open one of the built-in documents (`Formulas`, schemas, graphics, ...).
     OpenDocument(DocKey),
     /// Activate an already open document tab.
@@ -1110,6 +1113,43 @@ pub enum HelpMsg {
     About,
     Help,
     MessageBoxClosed,
+}
+
+/// Events from the multi-record bulk editor dialog.
+#[derive(Debug, Clone)]
+pub enum BulkMsg {
+    /// The record filter edit changed.
+    Filter(String),
+    /// A record row's include check box was toggled with Space or the pointer.
+    ToggleRow { row: usize, checked: bool },
+    /// Check every record currently shown by the filter.
+    SelectAll,
+    /// Uncheck every record.
+    ClearSelection,
+    /// A whole-number field's text changed.
+    IntText { path: FieldPath, text: String },
+    /// A text field changed.
+    StrText { path: FieldPath, text: String },
+    /// A true/false field was toggled.
+    Bool { path: FieldPath, value: bool },
+    /// An integer field shown as a checkbox was toggled.
+    IntCheckbox { path: FieldPath, value: bool },
+    /// An integer choice field picked a row (None means the mixed placeholder).
+    Choice { path: FieldPath, row: Option<usize> },
+    /// An enum field picked a row (None means the mixed placeholder).
+    Enum { path: FieldPath, row: Option<usize> },
+    /// A reference field's Choose button was pressed.
+    OpenRef { path: FieldPath },
+    /// A row in the reference picker was picked.
+    RefPicked(usize),
+    /// The reference picker was dismissed.
+    RefCancelled,
+    /// Clear every pending field edit.
+    ClearEdits,
+    /// Apply the pending edits to the chosen records as one undo step.
+    Apply,
+    /// The dialog closed with OK or Cancel (Esc is Cancel).
+    Result(ModalResult),
 }
 
 /// Events from an EDF string table document.
@@ -1544,6 +1584,7 @@ pub enum FindMsg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeAction {
     Open,
+    BulkEdit,
     ExpandAll,
     CollapseAll,
     New,
