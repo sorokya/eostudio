@@ -959,6 +959,15 @@ pub fn palette_specs(
         );
         spec.enabled = eostudio_core::edit::create_record_command(project, table).is_ok();
         specs.push(spec);
+        let mut bulk = plain_command(
+            format!(
+                "Edit Multiple {}\u{2026}",
+                crate::display::table_title(table)
+            ),
+            MenuMsg::BulkEdit(table.clone()),
+        );
+        bulk.enabled = !table.is_empty();
+        specs.push(bulk);
     }
     for table in ["maps", "quests", "help"] {
         specs.push(plain_command(

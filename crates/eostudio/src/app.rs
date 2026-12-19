@@ -196,6 +196,8 @@ pub struct App {
     pub(crate) targets_dialog: Option<dialogs::targets::TargetsDialog>,
     pub(crate) settings_dialog: Option<dialogs::settings::SettingsDialog>,
     pub(crate) schema_update_dialog: Option<dialogs::schema_update::SchemaUpdateDialog>,
+    /// Open multi-record bulk editor for one record table.
+    pub(crate) bulk_edit_dialog: Option<dialogs::bulk_edit::BulkEditDialog>,
     pub(crate) folder_pick: Option<dialogs::folder::FolderPick>,
     pub(crate) loss_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) build_state: crate::shell::build::BuildState,
@@ -402,6 +404,7 @@ impl Application for App {
             targets_dialog: None,
             settings_dialog: None,
             schema_update_dialog: None,
+            bulk_edit_dialog: None,
             folder_pick: None,
             loss_file_dialog: None,
             build_state: crate::shell::build::BuildState::new(),
@@ -594,6 +597,7 @@ impl App {
             Msg::Schema(message) => crate::schema_doc::handle_message(self, ui, message),
             Msg::Strings(message) => self.handle_strings_message(ui, message),
             Msg::HelpDoc(message) => self.handle_help_doc_message(ui, message),
+            Msg::Bulk(message) => self.handle_bulk_message(ui, message),
             Msg::Quest(message) => self.handle_quest_message(ui, message),
             Msg::Watch(message) => crate::watch::handle_watch_message(self, ui, message),
             Msg::Git(message) => git_panel::handle_message(self, ui, message),
@@ -672,6 +676,7 @@ impl App {
                     },
                 );
             }
+            MenuMsg::BulkEdit(table) => self.open_bulk_edit_dialog(ui, &table),
             MenuMsg::OpenDocument(key) => self.open_document(key, ui),
             MenuMsg::ActivateDocument(key) => self.activate_document(ui, &key),
         }
@@ -1567,6 +1572,7 @@ impl App {
         let workspace = self.settings.workspace_for(&project_key);
         let music_result = properties::MusicNames::load(&open.path);
         self.retire_map_docks(ui);
+        self.close_bulk_edit_dialog(ui);
         self.music_names = match music_result {
             Ok(names) => names,
             Err(error) => {
@@ -1755,6 +1761,7 @@ impl App {
         if let Some(dialog) = self.quest_translate_dialog.take() {
             ui.close(dialog.form);
         }
+        self.close_bulk_edit_dialog(ui);
         if let Some(task) = self.load_task.take() {
             task.abort();
         }
@@ -2302,7 +2309,10 @@ impl App {
         } else {
             self.project_undo.redo_command()
         };
-        command.is_some_and(|command| project_command_creates_doc(command, &document.key))
+        command.is_some_and(|command| {
+            project_command_creates_doc(command, &document.key)
+                || project_command_touches_doc(command, &document.key)
+        })
     }
 
     fn undo_redo(&mut self, ui: &mut Ui<Msg>, undo: bool) {
@@ -7905,6 +7915,37 @@ pub(crate) fn schema_affected_tables(project: &Project, table: &str) -> Vec<Stri
     affected.sort();
     affected.dedup();
     affected
+}
+
+/// Whether `command` changes the record/map behind `document`. Used so Undo
+/// in an open record document falls back to a project-wide edit (such as a
+/// bulk edit) when the document's own history has nothing to undo.
+fn project_command_touches_doc(command: &Command, document: &DocKey) -> bool {
+    match command {
+        Command::SetValue { target, .. }
+        | Command::InsertListItem { target, .. }
+        | Command::RemoveListItem { target, .. }
+        | Command::MoveListItem { target, .. } => matches!(
+            document,
+            DocKey::Record { table, key } if table == &target.table && key == &target.key
+        ),
+        Command::SetMapHeader { map, .. }
+        | Command::SetMapEntity { map, .. }
+        | Command::InsertMapEntity { map, .. }
+        | Command::RemoveMapEntity { map, .. }
+        | Command::SetMapGraphicTile { key: map, .. }
+        | Command::SetMapGridTile { key: map, .. }
+        | Command::SetMapEntities { key: map, .. }
+        | Command::SetMapGraphicTiles { key: map, .. }
+        | Command::SetMapGridTiles { key: map, .. }
+        | Command::SetMapEntityTiles { key: map, .. } => {
+            matches!(document, DocKey::Map(key) if key == map)
+        }
+        Command::Composite(commands) => commands
+            .iter()
+            .any(|command| project_command_touches_doc(command, document)),
+        _ => false,
+    }
 }
 
 /// Whether `command` created the given document (so Undo in an otherwise

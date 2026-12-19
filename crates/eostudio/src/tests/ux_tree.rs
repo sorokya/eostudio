@@ -733,7 +733,12 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
     let captions = menu_captions(&h);
     assert_eq!(
         captions,
-        ["New Item", "Expand All", "Collapse All"],
+        [
+            "New Item",
+            "Edit Multiple Items\u{2026}",
+            "Expand All",
+            "Collapse All"
+        ],
         "table menu"
     );
     close_menus(&mut h);

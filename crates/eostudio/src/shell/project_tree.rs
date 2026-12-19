@@ -1929,6 +1929,20 @@ impl App {
                     ))
                     .separator();
             }
+            let can_bulk = self
+                .open
+                .as_ref()
+                .is_some_and(|open| open.project.tables.contains_key(section));
+            let menu = if can_bulk {
+                let caption = format!(
+                    "&Edit Multiple {}\u{2026}",
+                    crate::display::table_title(section)
+                );
+                menu.item(action_item(&caption, TreeAction::BulkEdit, true, None))
+                    .separator()
+            } else {
+                menu
+            };
             let menu = menu
                 .item(action_item(
                     "&Expand All",
@@ -2094,6 +2108,11 @@ impl App {
             TreeAction::Open => {
                 if let Some(doc) = doc_key_for_node(node_key) {
                     self.open_document(doc, ui);
+                }
+            }
+            TreeAction::BulkEdit => {
+                if let Some(table) = node_key.strip_prefix("table:") {
+                    self.open_bulk_edit_dialog(ui, table);
                 }
             }
             TreeAction::ExpandAll | TreeAction::CollapseAll => {
