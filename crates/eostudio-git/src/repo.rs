@@ -464,10 +464,10 @@ impl GitRepo {
                 let Ok(blob) = self.repo.find_blob(*id) else {
                     continue;
                 };
-                if cleaned.as_slice() == blob.data.as_slice() {
-                    if let Some(entry) = entries.get_mut(&path) {
-                        entry.unstaged = None;
-                    }
+                if cleaned.as_slice() == blob.data.as_slice()
+                    && let Some(entry) = entries.get_mut(&path)
+                {
+                    entry.unstaged = None;
                 }
             }
             entries.retain(|_, status| {
