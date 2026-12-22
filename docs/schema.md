@@ -87,10 +87,18 @@ encoding = "whole_file_scramble_26"
 layout = "list"
 delimiter = ":"
 
+[[string_tables]]
+file = "dat004"
+title = "Song Names"
+encoding = "line_scramble_7"
+layout = "lines"
+indexed = true            # optional: client looks entries up by line number
+
 [[string_groups]]
 id = "dialog"
 title = "Dialog Texts"
 layout = "pairs"          # lines (default) | pairs
+indexed = true
 
 [[string_groups.columns]]
 language = "English"
@@ -105,19 +113,30 @@ file = "dat005"
   `derived` is a read-only generated file: `credits_check` builds
   `DAT001.ID{size*3013-11:145:aeo_count:size*21}` from the encoded credits
   table (`../eo-verity/client/game/Ctrl_credits.cpp:141-214`) and is what
-  client export writes for `dat002.edf`.
+  client export writes for `dat002.edf`. `indexed = true` on a `lines` table
+  marks rows the client looks up by line number: song names use
+  `Strings[song_id - 1]` (`../eo-verity/client/game-0.3.29k/Stringunit.cpp:119`),
+  so the studio keeps every row at its position and offers only "Add at End"
+  and "Clear" (a cleared row stays as an empty line). The Credits table is
+  scrolled in order (`Animationprotector.cpp:293-306`) and the word filter is
+  a token list, so they keep insert, move and remove.
 - A **group** declares a multilingual document: its title, optional `layout`
-  (`lines` by default, or `pairs`) and ordered columns, each naming a language
-  and an EDF file. The studio shows one row per string id and one column per
-  language; a cell edit writes the target language's
+  (`lines` by default, or `pairs`), `indexed` and ordered columns, each naming
+  a language and an EDF file. The studio shows one row per string id and one
+  column per language; a cell edit writes the target language's
   `client/strings/<file>.toml`, and a missing entry shows empty. A `pairs`
   group reads two lines per row and language, shown as Title and Message
   columns: the 0.3.29K client reads dialog `id` as title line `2*id-2` and
-  message line `2*id-1` (`../eo-verity/client/game-0.3.29k/Stringunit.cpp:68-83`).
-  Rows can be added, inserted, moved and removed across every language file in
-  one undo step; the detail pane below the grid shows and edits the full
-  selected cell. Grouped files have no individual tree rows; the group
-  document is keyed by its first column's file.
+  message line `2*id-1` (`../eo-verity/client/game-0.3.29k/Stringunit.cpp:80-83`),
+  and UI text `id` as line `id - 1` (`Stringunit.cpp:101`). Both preset groups
+  set `indexed = true` (`indexed` defaults to false for both layouts), so rows
+  keep their line positions: "Add at End" appends a blank row to every language file and
+  "Clear" empties every language cell of the selected row in one undo step,
+  leaving an empty line that exports and round-trips. Non-indexed groups would
+  allow insert, move and remove across every language file in one undo step.
+  The detail pane below the grid shows and edits the full selected cell.
+  Grouped files have no individual tree rows; the group document is keyed by
+  its first column's file.
 - Table and group titles, languages, files, encodings and layouts all come
   from this schema; the app has no built-in language or EDF-file table.
 

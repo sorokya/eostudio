@@ -97,11 +97,7 @@ pub fn show_open_project_dialog(
         .iter()
         .map(|path| {
             let caption = crate::display::recent_project_caption_short(path);
-            let hint = if crate::display::project_folder_exists(path) {
-                path.clone()
-            } else {
-                format!("{path} \u{2014} not found")
-            };
+            let hint = crate::display::recent_project_tooltip(path);
             ListItem::new(caption).hint(hint)
         })
         .collect();

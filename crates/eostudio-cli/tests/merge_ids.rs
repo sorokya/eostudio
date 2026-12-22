@@ -6,8 +6,9 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use eostudio_core::idlock::{GITATTRIBUTES_LINE, IdLock};
+use eostudio_core::idlock::IdLock;
 use eostudio_core::keys::Key;
+use eostudio_core::project::project_gitattributes;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -73,6 +74,9 @@ fn init_repo(dir: &Path, binary: &str) {
     git_ok(dir, &["config", "user.name", "EO Studio Test"]);
     git_ok(dir, &["config", "user.email", "test@example.com"]);
     git_ok(dir, &["config", "commit.gpgsign", "false"]);
+    // Git for Windows defaults to core.autocrlf=true; the test runs with it on
+    // every platform so line-ending conversion is exercised on Linux too.
+    git_ok(dir, &["config", "core.autocrlf", "true"]);
     git_ok(
         dir,
         &[
@@ -83,11 +87,7 @@ fn init_repo(dir: &Path, binary: &str) {
     );
     let driver = format!("{} merge-ids %O %A %B %L %P", shell_quote(binary));
     git_ok(dir, &["config", "merge.eostudio-ids.driver", &driver]);
-    fs::write(
-        dir.join(".gitattributes"),
-        format!("{GITATTRIBUTES_LINE}\n"),
-    )
-    .expect("write .gitattributes");
+    fs::write(dir.join(".gitattributes"), project_gitattributes()).expect("write .gitattributes");
 }
 
 fn write_lock(dir: &Path, text: &str) {

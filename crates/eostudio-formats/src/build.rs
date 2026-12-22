@@ -134,9 +134,24 @@ pub enum BuildError {
     Project(#[from] Box<ProjectError>),
 }
 
+fn trim_trailing_separators(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    let mut end = path.len();
+    while end > 0 && matches!(bytes[end - 1], b'/' | b'\\') {
+        if end == 1 {
+            break;
+        }
+        if end == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            break;
+        }
+        end -= 1;
+    }
+    &path[..end]
+}
+
 fn join_path(base: &str, relative: &str) -> String {
-    let base = base.trim_end_matches('/');
-    let relative = relative.trim_start_matches('/');
+    let base = trim_trailing_separators(base);
+    let relative = relative.trim_start_matches(['/', '\\']);
     if base.is_empty() {
         relative.to_owned()
     } else if relative.is_empty() {
@@ -148,6 +163,7 @@ fn join_path(base: &str, relative: &str) -> String {
 
 fn is_absolute(path: &str) -> bool {
     path.starts_with('/')
+        || path.starts_with(r"\\")
         || (path.len() >= 2
             && path.as_bytes()[0].is_ascii_alphabetic()
             && path.as_bytes()[1] == b':'
@@ -155,9 +171,9 @@ fn is_absolute(path: &str) -> bool {
 }
 
 fn resolve_output_dir(project_root: &str, output: &str) -> String {
-    let output = output.trim();
+    let output = trim_trailing_separators(output.trim());
     if is_absolute(output) {
-        output.trim_end_matches('/').to_owned()
+        output.to_owned()
     } else {
         join_path(project_root, output)
     }
@@ -376,4 +392,24 @@ pub fn run_export(
         id_mapping,
         notes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_output_paths_keep_unc_absolute_and_trim_trailing_separators() {
+        assert_eq!(resolve_output_dir("proj", "build/out/"), "proj/build/out");
+        assert_eq!(resolve_output_dir("proj", r"D:\out\"), r"D:\out");
+        assert_eq!(
+            resolve_output_dir("proj", r"\\server\share\out\"),
+            r"\\server\share\out"
+        );
+        assert_eq!(
+            join_path(r"D:\out\", "pub/dat001.eif"),
+            r"D:\out/pub/dat001.eif"
+        );
+        assert_eq!(resolve_output_dir("proj", r"C:\"), r"C:\");
+    }
 }

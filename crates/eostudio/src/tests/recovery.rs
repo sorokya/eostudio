@@ -1222,6 +1222,21 @@ fn recovery_save_before_snapshot_finishes_removes_restored_folder() {
         session.exists(),
         "old folder kept while snapshot is unfinished"
     );
+    // An edited tab must not make the complete save look like a partial one.
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: key("good"),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc,
+        path: FieldPath::new("name"),
+        value: "Edited Good".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    assert!(h.app().documents.iter().any(|document| document.dirty));
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();
     wait_until(&mut h, "complete save removes restored folder", |_| {

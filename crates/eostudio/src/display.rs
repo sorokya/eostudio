@@ -2080,12 +2080,89 @@ pub fn project_folder_exists(path: &str) -> bool {
     path.join(eostudio_core::project::MANIFEST_FILE).is_file()
 }
 
-pub fn recent_project_name(path: &str) -> String {
-    let path = std::path::Path::new(path);
-    let manifest_path = if path.is_file() {
-        path.to_path_buf()
+/// Plain display form of a folder path: strips a Windows verbatim (`\\?\`)
+/// prefix and uses backslashes for Windows-style paths (drive or UNC). Only for
+/// visible text; filesystem calls keep the original path.
+pub fn display_path(path: &str) -> String {
+    let trimmed = path.trim();
+    let stripped = if let Some(rest) = trimmed.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix("//?/UNC/") {
+        format!("\\\\{}", rest.replace('/', "\\"))
+    } else if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else if let Some(rest) = trimmed.strip_prefix("//?/") {
+        rest.to_owned()
     } else {
-        path.join(eostudio_core::project::MANIFEST_FILE)
+        trimmed.to_owned()
+    };
+    let windows = looks_windows_path(&stripped) || (cfg!(windows) && stripped.contains('\\'));
+    let normalized = if windows {
+        stripped.replace('/', "\\")
+    } else {
+        stripped
+    };
+    trim_trailing_path_separators(&normalized).to_owned()
+}
+
+/// Whether `path` is written in Windows form (a drive letter or a UNC/verbatim
+/// prefix), checked independently of the host OS so recent-list text is the
+/// same in tests and cross-platform settings.
+pub(crate) fn looks_windows_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with(r"\\")
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\'))
+}
+
+/// Removes trailing path separators while keeping a root (`/`, `C:\`, `C:/`).
+pub(crate) fn trim_trailing_path_separators(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    let mut end = path.len();
+    while end > 0 && matches!(bytes[end - 1], b'/' | b'\\') {
+        if end == 1 {
+            break;
+        }
+        if end == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            break;
+        }
+        end -= 1;
+    }
+    &path[..end]
+}
+
+/// The leaf name of `path` using either separator, for display when the
+/// manifest cannot be read.
+fn path_leaf(path: &str) -> String {
+    let display = display_path(path);
+    if display.is_empty() {
+        return String::new();
+    }
+    let trimmed = trim_trailing_path_separators(&display);
+    let leaf = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    if leaf == eostudio_core::project::MANIFEST_FILE {
+        let parent = trimmed.strip_suffix(leaf).unwrap_or(trimmed);
+        let parent = trim_trailing_path_separators(parent);
+        let folder = parent.rsplit(['/', '\\']).next().unwrap_or(parent);
+        if !folder.is_empty() {
+            return folder.to_owned();
+        }
+    }
+    if leaf.is_empty() || leaf == "." || leaf == ".." {
+        trimmed.to_owned()
+    } else {
+        leaf.to_owned()
+    }
+}
+
+pub fn recent_project_name(path: &str) -> String {
+    let path_ref = std::path::Path::new(path);
+    let manifest_path = if path_ref.is_file() {
+        path_ref.to_path_buf()
+    } else {
+        path_ref.join(eostudio_core::project::MANIFEST_FILE)
     };
     if let Ok(text) = std::fs::read_to_string(manifest_path)
         && let Ok(value) = toml::from_str::<toml::Value>(&text)
@@ -2097,20 +2174,76 @@ pub fn recent_project_name(path: &str) -> String {
     {
         return name.to_owned();
     }
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+    let leaf = path_leaf(path);
+    if leaf.is_empty() {
+        display_path(path)
+    } else {
+        leaf
+    }
+}
+
+fn path_root_prefix_len(chars: &[char]) -> usize {
+    if chars.first() == Some(&'/') {
+        return 1;
+    }
+    let text: String = chars.iter().collect();
+    let text = text.as_str();
+    if looks_windows_path(text) && !text.starts_with(r"\\") {
+        // Drive root, e.g. `C:\` (or `C:/`, already normalized by display_path).
+        return 3.min(chars.len());
+    }
+    if let Some(rest) = text.strip_prefix(r"\\") {
+        // UNC root `\\server\share\`: keep the server and share in the head.
+        let mut parts = rest.split('\\');
+        let server = parts.next().unwrap_or("");
+        let share = parts.next().unwrap_or("");
+        if !server.is_empty() && !share.is_empty() {
+            let len = 2 + server.chars().count() + 1 + share.chars().count() + 1;
+            return len.min(chars.len());
+        }
+    }
+    0
 }
 
 pub fn shortened_path(path: &str, max_chars: usize) -> String {
-    let count = path.chars().count();
-    if count <= max_chars {
-        return path.to_owned();
+    let path = display_path(path);
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= max_chars {
+        return path;
     }
-    let keep = max_chars.saturating_sub(1);
-    let tail: String = path.chars().skip(count - keep).collect();
+    if max_chars <= 1 {
+        return "\u{2026}".to_owned();
+    }
+    let prefix_len = path_root_prefix_len(&chars);
+    if prefix_len > 0 && prefix_len + 1 < max_chars {
+        let tail_keep = max_chars - prefix_len - 1;
+        if chars.len() > tail_keep {
+            let mut tail_start = chars.len() - tail_keep;
+            // If the whole last folder fits, start at its separator instead of
+            // cutting its name in half; otherwise keep more of the leaf path.
+            if tail_start > 0 && !matches!(chars[tail_start - 1], '/' | '\\') {
+                let component_start = chars[..tail_start]
+                    .iter()
+                    .rposition(|ch| matches!(ch, '/' | '\\'))
+                    .map(|index| index + 1)
+                    .unwrap_or(0);
+                if component_start > prefix_len
+                    && let Some(separator) = chars[..component_start]
+                        .iter()
+                        .rposition(|ch| matches!(ch, '/' | '\\'))
+                    && separator >= prefix_len
+                    && chars.len() - separator <= tail_keep
+                {
+                    tail_start = separator;
+                }
+            }
+            let head: String = chars[..prefix_len].iter().collect();
+            let tail: String = chars[tail_start..].iter().collect();
+            return format!("{head}\u{2026}{tail}");
+        }
+    }
+    let keep = max_chars - 1;
+    let tail: String = chars[chars.len() - keep..].iter().collect();
     format!("\u{2026}{tail}")
 }
 
@@ -2131,6 +2264,16 @@ fn recent_project_caption_with_limit(path: &str, max_chars: usize) -> String {
         format!("{name}  \u{2014}  {shown_path}")
     } else {
         format!("{name}  \u{2014}  {shown_path}  (missing)")
+    }
+}
+
+/// Full path shown as a recent-project tooltip, with a missing marker.
+pub fn recent_project_tooltip(path: &str) -> String {
+    let shown = display_path(path);
+    if project_folder_exists(path) {
+        shown
+    } else {
+        format!("{shown} \u{2014} not found")
     }
 }
 

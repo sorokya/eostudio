@@ -1991,13 +1991,13 @@ fn w9_strings_toolbars_and_grid_look_are_consistent() {
         return;
     };
     let cases = [
-        ("strings/dat001.toml", "No.", "Add Line", 2, false),
-        ("strings/dat003.toml", "No.", "Add Word", 2, true),
-        ("strings/dat004.toml", "No.", "Add Line", 2, false),
-        ("strings/dat005.toml", "No.", "Add Dialog", 9, false),
-        ("strings/dat006.toml", "No.", "Add Text", 5, false),
+        ("strings/dat001.toml", "No.", "Add Line", 2, false, false),
+        ("strings/dat003.toml", "No.", "Add Word", 2, true, false),
+        ("strings/dat004.toml", "No.", "Add at End", 2, false, true),
+        ("strings/dat005.toml", "No.", "Add at End", 9, false, true),
+        ("strings/dat006.toml", "No.", "Add at End", 5, false, true),
     ];
-    for (file, first_caption, add_caption, column_count, has_sort) in cases {
+    for (file, first_caption, add_caption, column_count, has_sort, indexed) in cases {
         let doc = DocKey::Text(file.to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
         let _ = h.render();
@@ -2017,17 +2017,30 @@ fn w9_strings_toolbars_and_grid_look_are_consistent() {
             crate::list_style::TEXT_ROW_HEIGHT,
             "{file}: one single-line row height across list documents"
         );
-        for caption in [
-            add_caption,
-            "Insert Above",
-            "Remove",
-            "Move Up",
-            "Move Down",
-        ] {
+        let expected: &[&str] = if indexed {
+            &[add_caption, "Clear"]
+        } else {
+            &[
+                add_caption,
+                "Insert Above",
+                "Remove",
+                "Move Up",
+                "Move Down",
+            ]
+        };
+        for caption in expected {
             assert!(
                 button_with_caption(&mut h, caption).is_some(),
                 "{file}: visible {caption} button"
             );
+        }
+        for caption in ["Insert Above", "Remove", "Move Up", "Move Down", "Clear"] {
+            if !expected.contains(&caption) {
+                assert!(
+                    button_with_caption(&mut h, caption).is_none(),
+                    "{file}: {caption} button is not shown"
+                );
+            }
         }
         assert_eq!(
             button_with_caption(&mut h, "Sort").is_some(),
@@ -2062,10 +2075,10 @@ fn w9_strings_toolbars_and_grid_look_are_consistent() {
 }
 
 #[test]
-fn w9_grouped_rows_add_insert_move_remove_are_single_undo_steps() {
+fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
     let Some((mut h, _temp, _hooks, project)) = load_fixture("w9-strings-group-rows") else {
         eprintln!(
-            "skipping w9_grouped_rows_add_insert_move_remove_are_single_undo_steps: test data is missing"
+            "skipping w9_grouped_rows_add_and_clear_are_single_undo_steps: test data is missing"
         );
         return;
     };
@@ -2126,7 +2139,7 @@ fn w9_grouped_rows_add_insert_move_remove_are_single_undo_steps() {
             .all(|(file, bytes)| project.client_files.get(*file) == Some(bytes))
     };
 
-    // Add appends a blank title/message pair to every language file as one step.
+    // Add at End appends a blank title/message pair to every language file as one step.
     h.send(Msg::Strings(StringsMsg::AddLine { doc: doc.clone() }));
     let _ = h.render();
     let after_add = current_project(&h);
@@ -2136,85 +2149,53 @@ fn w9_grouped_rows_add_insert_move_remove_are_single_undo_steps() {
         assert_eq!(&updated[lines.len()..], &["".to_owned(), "".to_owned()]);
     }
     assert_eq!(h.ui()[grid].rows(), 139);
-    assert_eq!(undo_len(&h), 1, "Add is one undo step");
+    assert_eq!(undo_len(&h), 1, "Add at End is one undo step");
     assert_eq!(undo_cursor(&h), 1);
     h.send(Msg::Menu(MenuMsg::Undo));
     let _ = h.render();
     assert!(files_match(&h, &baseline), "undo Add restores every file");
     assert_eq!(undo_cursor(&h), 0);
 
-    // Insert Above inserts a pair before the selected dialog in every language.
+    // Indexed rows refuse insert, move and remove: nothing changes and no undo step appears.
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 1,
     }));
     h.send(Msg::Strings(StringsMsg::InsertLine { doc: doc.clone() }));
-    let _ = h.render();
-    let after_insert = current_project(&h);
-    for (file, lines) in files.iter().zip(&baseline_lines) {
-        let updated = project_edf(&after_insert, file).lines;
-        assert_eq!(updated.len(), lines.len() + 2, "{file}: inserted pair");
-        assert_eq!(&updated[2..4], &["".to_owned(), "".to_owned()]);
-        assert_eq!(&updated[4..], &lines[2..]);
-    }
-    assert_eq!(undo_len(&h), 1);
-    assert_eq!(undo_cursor(&h), 1);
-    h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    assert!(
-        files_match(&h, &baseline),
-        "undo Insert restores every file"
-    );
-
-    // Move Down swaps whole title/message pairs across every language.
-    h.send(Msg::Strings(StringsMsg::SelectLine {
-        doc: doc.clone(),
-        row: 0,
-    }));
     h.send(Msg::Strings(StringsMsg::MoveLine {
         doc: doc.clone(),
         delta: 1,
     }));
+    h.send(Msg::Strings(StringsMsg::RemoveLine { doc: doc.clone() }));
     let _ = h.render();
-    let after_move = current_project(&h);
-    for (file, lines) in files.iter().zip(&baseline_lines) {
-        let updated = project_edf(&after_move, file).lines;
-        assert_eq!(&updated[0..2], &lines[2..4], "{file}: moved pair down");
-        assert_eq!(
-            &updated[2..4],
-            &lines[0..2],
-            "{file}: previous pair moved up"
-        );
-    }
-    assert_eq!(undo_len(&h), 1);
-    assert_eq!(undo_cursor(&h), 1);
-    h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    assert!(files_match(&h, &baseline), "undo Move restores every file");
+    assert!(
+        files_match(&h, &baseline),
+        "refused row edits change nothing"
+    );
+    assert_eq!(undo_cursor(&h), 0, "refused row edits add no undo step");
 
-    // Remove drops the selected pair from every language in one step.
+    // Clear empties every language cell of the selected dialog without removing lines.
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 0,
     }));
-    h.send(Msg::Strings(StringsMsg::RemoveLine { doc: doc.clone() }));
+    h.send(Msg::Strings(StringsMsg::Clear { doc: doc.clone() }));
     let _ = h.render();
-    let after_remove = current_project(&h);
+    let after_clear = current_project(&h);
     for (file, lines) in files.iter().zip(&baseline_lines) {
-        let updated = project_edf(&after_remove, file).lines;
-        assert_eq!(updated, lines[2..], "{file}: removed first dialog pair");
+        let updated = project_edf(&after_clear, file).lines;
+        assert_eq!(updated.len(), lines.len(), "{file}: cleared dialog stays");
+        assert_eq!(&updated[..2], &["".to_owned(), "".to_owned()]);
+        assert_eq!(&updated[2..], &lines[2..]);
     }
-    assert_eq!(h.ui()[grid].rows(), 137);
-    assert_eq!(undo_len(&h), 1);
+    assert_eq!(h.ui()[grid].rows(), 138);
+    assert_eq!(undo_len(&h), 1, "Clear is one undo step");
     assert_eq!(undo_cursor(&h), 1);
     h.send(Msg::Menu(MenuMsg::Undo));
     let _ = h.render();
-    assert!(
-        files_match(&h, &baseline),
-        "undo Remove restores every file"
-    );
+    assert!(files_match(&h, &baseline), "undo Clear restores every file");
 
-    // UI Texts keeps one line per row: Add/Remove still touch all four files in one step.
+    // UI Texts keeps one line per row: Add at End and Clear still touch all four files in one step.
     let ui_files = [
         "strings/dat006.toml",
         "strings/dat008.toml",
@@ -2261,12 +2242,14 @@ fn w9_grouped_rows_add_insert_move_remove_are_single_undo_steps() {
         doc: ui.clone(),
         row: 0,
     }));
-    h.send(Msg::Strings(StringsMsg::RemoveLine { doc: ui.clone() }));
+    h.send(Msg::Strings(StringsMsg::Clear { doc: ui.clone() }));
     let _ = h.render();
-    let after_remove = current_project(&h);
+    let after_clear = current_project(&h);
     for (file, lines) in ui_files.iter().zip(&ui_lines) {
-        let updated = project_edf(&after_remove, file).lines;
-        assert_eq!(updated, lines[1..], "{file}: removed first UI text");
+        let updated = project_edf(&after_clear, file).lines;
+        assert_eq!(updated.len(), lines.len(), "{file}: cleared UI text stays");
+        assert_eq!(updated[0], "");
+        assert_eq!(&updated[1..], &lines[1..]);
     }
     h.send(Msg::Menu(MenuMsg::Undo));
     let _ = h.render();
@@ -2274,7 +2257,7 @@ fn w9_grouped_rows_add_insert_move_remove_are_single_undo_steps() {
         ui_baseline
             .iter()
             .all(|(file, bytes)| current_project(&h).client_files.get(*file) == Some(bytes)),
-        "undo UI Remove restores every language file"
+        "undo UI Clear restores every language file"
     );
 }
 
@@ -2689,4 +2672,1383 @@ fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
     let _ = h.render();
     assert_eq!(h.ui()[grid].rows(), total);
     assert_eq!(h.ui()[grid].cell(clip_row, 1), line_one);
+}
+
+#[test]
+fn r2_content_indexed_tables_offer_only_add_at_end_and_clear() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-content-indexed-toolbar") else {
+        eprintln!(
+            "skipping r2_content_indexed_tables_offer_only_add_at_end_and_clear: test data is missing"
+        );
+        return;
+    };
+    for file in [
+        "strings/dat004.toml",
+        "strings/dat005.toml",
+        "strings/dat006.toml",
+    ] {
+        m47_v1_close_all_docs(&mut h);
+        let doc = DocKey::Text(file.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        assert!(
+            button_with_caption(&mut h, "Add at End").is_some(),
+            "{file}: Add at End button"
+        );
+        assert!(
+            button_with_caption(&mut h, "Clear").is_some(),
+            "{file}: Clear button"
+        );
+        for caption in ["Insert Above", "Remove", "Move Up", "Move Down"] {
+            assert!(
+                button_with_caption(&mut h, caption).is_none(),
+                "{file}: {caption} must not be offered"
+            );
+        }
+        let before = h
+            .app()
+            .open
+            .as_ref()
+            .expect("open project")
+            .project
+            .client_files
+            .clone();
+        h.send(Msg::Strings(StringsMsg::SelectLine {
+            doc: doc.clone(),
+            row: 1,
+        }));
+        h.send(Msg::Strings(StringsMsg::InsertLine { doc: doc.clone() }));
+        h.send(Msg::Strings(StringsMsg::MoveLine {
+            doc: doc.clone(),
+            delta: 1,
+        }));
+        h.send(Msg::Strings(StringsMsg::RemoveLine { doc: doc.clone() }));
+        let _ = h.render();
+        let after = &h
+            .app()
+            .open
+            .as_ref()
+            .expect("open project")
+            .project
+            .client_files;
+        assert_eq!(
+            after, &before,
+            "{file}: insert, move and remove must leave the files unchanged"
+        );
+    }
+    for file in ["strings/dat001.toml", "strings/dat003.toml"] {
+        m47_v1_close_all_docs(&mut h);
+        let doc = DocKey::Text(file.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc)));
+        let _ = h.render();
+        for caption in ["Insert Above", "Remove", "Move Up", "Move Down"] {
+            assert!(
+                button_with_caption(&mut h, caption).is_some(),
+                "{file}: keeps {caption}"
+            );
+        }
+        assert!(
+            button_with_caption(&mut h, "Add at End").is_none(),
+            "{file}: keeps its normal Add caption"
+        );
+        assert!(
+            button_with_caption(&mut h, "Clear").is_none(),
+            "{file}: no Clear button on an unindexed table"
+        );
+    }
+}
+
+#[test]
+fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-content-fixed-clipboard") else {
+        eprintln!(
+            "skipping r2_content_fixed_lines_paste_and_delete_do_not_shift: test data is missing"
+        );
+        return;
+    };
+    let doc = DocKey::Text("strings/dat004.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.grid)
+        .expect("song names grid");
+    let original = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    let total = original.len();
+    assert!(total > 4);
+
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((2, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Delete));
+    let _ = h.render();
+    let after_delete = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    assert_eq!(
+        after_delete.len(),
+        total,
+        "Delete clears the row without removing it"
+    );
+    assert_eq!(after_delete[2], "", "the selected line is cleared");
+    assert_eq!(&after_delete[..2], &original[..2]);
+    assert_eq!(&after_delete[3..], &original[3..]);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat004.toml").lines,
+        original
+    );
+
+    h.ui()[grid].select(Some((3, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 3,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("one\ntwo");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let after_paste = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    assert_eq!(after_paste.len(), total, "Paste does not shift lines");
+    assert_eq!(after_paste[3], "one");
+    assert_eq!(after_paste[4], "two");
+    assert_eq!(&after_paste[..3], &original[..3]);
+    assert_eq!(&after_paste[5..], &original[5..]);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat004.toml").lines,
+        original
+    );
+
+    // The Delete and Ctrl+V keys follow the same in-place rules.
+    h.ui()[grid].select(Some((1, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    let _ = h.render();
+    h.press_key(InputKey::Delete, Modifiers::NONE);
+    let _ = h.render();
+    let after_key_delete = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    assert_eq!(
+        after_key_delete.len(),
+        total,
+        "Delete key keeps the line count"
+    );
+    assert_eq!(after_key_delete[1], "");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    h.ui()[grid].select(Some((1, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("key paste");
+    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    let _ = h.render();
+    let after_key_paste = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    assert_eq!(
+        after_key_paste.len(),
+        total,
+        "Paste key keeps the line count"
+    );
+    assert_eq!(after_key_paste[1], "key paste");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    h.ui()[grid].select(Some((total - 1, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: total - 1,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("overflow one\noverflow two");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat004.toml").lines,
+        original,
+        "a paste that would add lines is refused"
+    );
+    let status_handle = h.app().status;
+    let status = h.ui()[status_handle].text(0).unwrap_or("").to_owned();
+    assert!(
+        status.to_lowercase().contains("add at end") || status.to_lowercase().contains("shift"),
+        "the status explains the refusal: {status:?}"
+    );
+}
+
+#[test]
+fn r2_content_add_while_filtered_selects_and_edits_new_row() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-content-add-filtered") else {
+        eprintln!(
+            "skipping r2_content_add_while_filtered_selects_and_edits_new_row: test data is missing"
+        );
+        return;
+    };
+    let doc = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let old_count = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.row_count())
+        .expect("dialog doc");
+    h.send(Msg::Strings(StringsMsg::Filter {
+        doc: doc.clone(),
+        text: "Server".to_owned(),
+    }));
+    let _ = h.render();
+    let (grid, search) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| (strings.grid, strings.search))
+        .expect("dialog controls");
+    assert_eq!(h.ui()[search].text(), "Server");
+    h.send(Msg::Strings(StringsMsg::AddLine { doc: doc.clone() }));
+    let _ = h.render();
+    let (row_count, selected, filter, visible, focus) = {
+        let strings = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.strings.as_ref())
+            .expect("dialog state");
+        (
+            strings.row_count(),
+            strings.selected,
+            strings.filter.clone(),
+            strings.visible.clone(),
+            h.has_focus(grid),
+        )
+    };
+    assert_eq!(row_count, old_count + 1);
+    assert_eq!(
+        selected,
+        Some(old_count),
+        "the new row is selected, not the first filtered row"
+    );
+    assert_eq!(
+        filter, "",
+        "the filter is cleared because it hid the new row"
+    );
+    assert_eq!(h.ui()[search].text(), "");
+    assert!(visible.contains(&old_count), "the new row is visible");
+    assert!(focus, "the grid receives focus for editing the new row");
+    let status_handle = h.app().status;
+    let status = h.ui()[status_handle].text(0).unwrap_or("").to_owned();
+    let lower = status.to_lowercase();
+    assert!(
+        lower.contains("filter") && lower.contains("clear"),
+        "status says the filter was cleared: {status:?}"
+    );
+    h.type_text("New dialog title");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    let lines = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert_eq!(
+        lines[old_count * 2],
+        "New dialog title",
+        "typing edits the new row rather than another row"
+    );
+}
+
+#[test]
+fn r2_content_cleared_rows_export_and_round_trip() {
+    let Some((mut h, temp, _hooks, _project)) = load_fixture("r2-content-clear-export") else {
+        eprintln!("skipping r2_content_cleared_rows_export_and_round_trip: test data is missing");
+        return;
+    };
+    let edit = |h: &mut Harness<App>, file: &str, row: usize| {
+        let doc = DocKey::Text(file.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        h.send(Msg::Strings(StringsMsg::SelectLine {
+            doc: doc.clone(),
+            row,
+        }));
+        h.send(Msg::Strings(StringsMsg::Clear { doc }));
+        let _ = h.render();
+    };
+    edit(&mut h, "strings/dat004.toml", 2);
+    edit(&mut h, "strings/dat005.toml", 0);
+    edit(&mut h, "strings/dat006.toml", 0);
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let exported = export_client_map(&temp);
+
+    let mut checked = Vec::new();
+    for (stem, cleared) in [
+        ("dat004", vec![2usize]),
+        ("dat005", vec![0, 1]),
+        ("dat007", vec![0, 1]),
+        ("dat009", vec![0, 1]),
+        ("dat011", vec![0, 1]),
+        ("dat006", vec![0]),
+        ("dat008", vec![0]),
+        ("dat010", vec![0]),
+        ("dat012", vec![0]),
+    ] {
+        let name = format!("{stem}.edf");
+        let source = eostudio_formats::edf::decode_file(&name, &client_source(&name))
+            .expect("decode source EDF");
+        let exported_bytes = exported
+            .get(&format!("data/{name}"))
+            .unwrap_or_else(|| panic!("exported {name}"));
+        let decoded =
+            eostudio_formats::edf::decode_file(&name, exported_bytes).expect("decode exported EDF");
+        assert_eq!(
+            decoded.lines.len(),
+            source.lines.len(),
+            "{name}: the cleared rows stay in the file"
+        );
+        for &line in &cleared {
+            assert_eq!(
+                decoded.lines[line],
+                "",
+                "{name}: line {} is empty",
+                line + 1
+            );
+        }
+        for index in 0..source.lines.len() {
+            if !cleared.contains(&index) {
+                assert_eq!(
+                    decoded.lines[index],
+                    source.lines[index],
+                    "{name}: line {}",
+                    index + 1
+                );
+            }
+        }
+        let reencoded = eostudio_formats::edf::encode_file(&decoded).expect("re-encode EDF");
+        assert_eq!(
+            &reencoded, exported_bytes,
+            "{name}: exported empty lines round-trip byte for byte"
+        );
+        checked.push((stem, decoded));
+    }
+
+    // Importing the exported client folder back into a fresh project keeps the empty lines.
+    let mut fresh = Project::from_preset("0.0.28", "R2 Clear Reimport").expect("preset");
+    let files: Vec<ClientFile> = exported
+        .iter()
+        .map(|(path, bytes)| ClientFile {
+            path: path.clone(),
+            bytes: bytes.clone(),
+        })
+        .collect();
+    client::import(&files, &mut fresh).expect("reimport exported client");
+    for (stem, decoded) in checked {
+        let project_file = format!("strings/{stem}.toml");
+        let bytes = fresh
+            .client_files
+            .get(&project_file)
+            .unwrap_or_else(|| panic!("reimported {project_file}"));
+        let reimported = edf_project_from_toml(&project_file, bytes).expect("parse reimported");
+        assert_eq!(
+            reimported.lines, decoded.lines,
+            "{stem}: reimport keeps empty lines and line count"
+        );
+    }
+}
+
+#[test]
+fn r2_content_strings_row_menu_matches_indexed_rules() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-content-row-menu") else {
+        eprintln!(
+            "skipping r2_content_strings_row_menu_matches_indexed_rules: test data is missing"
+        );
+        return;
+    };
+    let captions = |h: &mut Harness<App>| -> Vec<String> {
+        h.menu_items()
+            .into_iter()
+            .map(|(caption, _)| caption.replace('&', ""))
+            .collect()
+    };
+    let choose = |h: &mut Harness<App>, needle: &str| {
+        let items = h.menu_items();
+        let index = items
+            .iter()
+            .position(|(caption, enabled)| *enabled && caption.replace('&', "").contains(needle))
+            .unwrap_or_else(|| panic!("menu item {needle} in {items:?}"));
+        for _ in 0..=index {
+            h.press_key(InputKey::Down, Modifiers::NONE);
+        }
+        h.press_key(InputKey::Enter, Modifiers::NONE);
+        let _ = h.render();
+    };
+
+    let fixed = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(fixed.clone())));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::RowContext {
+        doc: fixed.clone(),
+        row: 0,
+        col: 1,
+        point: Point::new(40, 40),
+    }));
+    let _ = h.render();
+    let items = captions(&mut h);
+    assert_eq!(items, vec!["Add at End", "Clear"], "fixed row menu");
+    choose(&mut h, "Clear");
+    let cleared = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert_eq!(&cleared[..2], &["".to_owned(), "".to_owned()]);
+    assert_eq!(cleared.len(), 276);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    let plain = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(plain.clone())));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::RowContext {
+        doc: plain.clone(),
+        row: 0,
+        col: 1,
+        point: Point::new(40, 40),
+    }));
+    let _ = h.render();
+    let items = captions(&mut h);
+    for expected in ["Insert Above", "Remove", "Move Up", "Move Down"] {
+        assert!(
+            items.iter().any(|caption| caption == expected),
+            "unindexed row menu keeps {expected}: {items:?}"
+        );
+    }
+    assert!(
+        !items
+            .iter()
+            .any(|caption| caption == "Clear" || caption == "Add at End"),
+        "unindexed row menu has no fixed-row actions: {items:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+}
+
+#[test]
+fn r2_content_text_and_sheet_editor_screenshots() {
+    for (width, height, suffix) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let label = format!("r2-content-shots-{suffix}");
+        let Some((mut h, _temp, _hooks, _project)) = load_fixture_at(&label, width, height, |_| {})
+        else {
+            eprintln!(
+                "skipping r2_content_text_and_sheet_editor_screenshots: test data is missing"
+            );
+            return;
+        };
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+        for (doc, name) in [
+            (
+                DocKey::Text("strings/dat005.toml".to_owned()),
+                "dialog-texts",
+            ),
+            (DocKey::Text("strings/dat006.toml".to_owned()), "ui-texts"),
+            (
+                DocKey::GfxSheet {
+                    file: "gfx021".to_owned(),
+                    id: 1,
+                },
+                "sheet-editor",
+            ),
+        ] {
+            h.send(Msg::Document(DocumentMsg::Open(doc)));
+            let _ = h.render();
+            let _ = h.render();
+            save_app_screenshot(&mut h, &format!("r2-content-{name}-{suffix}.png"));
+        }
+    }
+}
+
+fn r2_strings_doc<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::strings_doc::StringsDoc {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.strings.as_ref())
+        .expect("strings document")
+}
+
+fn r2_undo_cursor(h: &Harness<App>, doc: &DocKey) -> usize {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .map(|document| document.undo.cursor())
+        .unwrap_or(0)
+}
+
+fn r2_choose_menu(h: &mut Harness<App>, needle: &str) {
+    let items = h.menu_items();
+    let index = items
+        .iter()
+        .position(|(caption, enabled)| *enabled && caption.replace('&', "").contains(needle))
+        .unwrap_or_else(|| panic!("menu item {needle} in {items:?}"));
+    for _ in 0..=index {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+    }
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+}
+
+#[test]
+fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-fix-group-paste") else {
+        eprintln!(
+            "skipping r2_group_paste_is_a_block_in_place_and_refuses_overflow: test data is missing"
+        );
+        return;
+    };
+    let files = [
+        "strings/dat005.toml",
+        "strings/dat007.toml",
+        "strings/dat009.toml",
+        "strings/dat011.toml",
+    ];
+    let baseline: Vec<Vec<String>> = files
+        .iter()
+        .map(|file| project_edf(&current_project(&h), file).lines)
+        .collect();
+    let doc = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let grid = r2_strings_doc(&h, &doc).grid;
+
+    // Copy dialog 1 (a full grid row) and paste it on dialog 5: every language
+    // column is overwritten in place, one undo step, no row count change.
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    assert!(h.clipboard().contains('\t'), "a copied row is tabbed");
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((4, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 4,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    for (file, before) in files.iter().zip(&baseline) {
+        let after = project_edf(&current_project(&h), file).lines;
+        assert_eq!(after.len(), before.len(), "{file}: paste adds no rows");
+        assert_eq!(
+            &after[8..10],
+            &before[..2],
+            "{file}: dialog 5 gets dialog 1"
+        );
+        for index in (0..before.len()).filter(|index| *index < 8 || *index > 9) {
+            assert_eq!(after[index], before[index], "{file}: line {}", index + 1);
+        }
+        assert!(
+            after.iter().all(|line| !line.contains(['\t', '\n', '\r'])),
+            "{file}: no tab or line break enters a line"
+        );
+    }
+    assert_eq!(
+        r2_undo_cursor(&h, &doc),
+        1,
+        "one undo step for a block paste"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    for (file, before) in files.iter().zip(&baseline) {
+        assert_eq!(&project_edf(&current_project(&h), file).lines, before);
+    }
+
+    // Plain text from another program splits on tabs and line breaks from the
+    // selected cell, and still changes the files in one undo step.
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((2, 3)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("Alpha\tBeta\nGamma\tDelta");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let dutch = project_edf(&current_project(&h), "strings/dat007.toml").lines;
+    assert_eq!(&dutch[4..8], &["Alpha", "Beta", "Gamma", "Delta"]);
+    assert_eq!(dutch.len(), baseline[1].len());
+    assert!(dutch.iter().all(|line| !line.contains(['\t', '\n', '\r'])));
+    assert_eq!(r2_undo_cursor(&h, &doc), 1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat007.toml").lines,
+        baseline[1]
+    );
+
+    // A block that runs past the last row or last column changes nothing.
+    let before = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open")
+        .project
+        .client_files
+        .clone();
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((137, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 137,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("X\nY");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    assert_eq!(
+        &h.app().open.as_ref().expect("open").project.client_files,
+        &before,
+        "vertical overflow changes nothing"
+    );
+    let status_handle = h.app().status;
+    let status = h.ui()[status_handle]
+        .text(0)
+        .unwrap_or("")
+        .to_owned()
+        .to_lowercase();
+    assert!(
+        status.contains("fit") && status.contains("changed"),
+        "status explains the refused block: {status:?}"
+    );
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((2, 2)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("A\tB\tC\tD\tE\tF\tG\tH\tI");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    assert_eq!(
+        &h.app().open.as_ref().expect("open").project.client_files,
+        &before,
+        "horizontal overflow changes nothing"
+    );
+
+    // A line break in the detail pane is refused and never shifts later rows.
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((0, 2)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::DetailChanged {
+        doc: doc.clone(),
+        text: "Line one\nLine two".to_owned(),
+    }));
+    let _ = h.render();
+    let detail_error = r2_strings_doc(&h, &doc).detail_error;
+    let error = h.ui()[detail_error].caption().to_owned();
+    assert!(
+        error.contains("line breaks"),
+        "detail pane refuses line breaks: {error:?}"
+    );
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat005.toml").lines,
+        baseline[0],
+        "the rejected detail edit leaves every dialog line in place"
+    );
+    assert_eq!(r2_undo_cursor(&h, &doc), 0);
+}
+
+#[test]
+fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-fix-keep-filter") else {
+        eprintln!(
+            "skipping r2_keep_filter_when_clearing_removing_or_moving_filtered_rows: test data is missing"
+        );
+        return;
+    };
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::Filter {
+        doc: dialog.clone(),
+        text: "Server".to_owned(),
+    }));
+    let _ = h.render();
+    let (grid, search, first_visible, before_visible) = {
+        let strings = r2_strings_doc(&h, &dialog);
+        (
+            strings.grid,
+            strings.search,
+            strings.visible[0],
+            strings.visible.len(),
+        )
+    };
+    assert!(before_visible >= 1);
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::Clear {
+        doc: dialog.clone(),
+    }));
+    let _ = h.render();
+    let (filter, visible, selected) = {
+        let strings = r2_strings_doc(&h, &dialog);
+        (
+            strings.filter.clone(),
+            strings.visible.clone(),
+            strings.selected,
+        )
+    };
+    assert_eq!(filter, "Server", "Clear keeps the active filter");
+    assert_eq!(h.ui()[search].text(), "Server");
+    assert!(
+        !visible.contains(&first_visible),
+        "the cleared row leaves the filter"
+    );
+    let expected_next = visible
+        .iter()
+        .copied()
+        .find(|index| *index >= first_visible)
+        .or_else(|| visible.last().copied());
+    assert_eq!(
+        selected, expected_next,
+        "selection moves to the nearest visible row"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Add at End while filtered still clears the filter to reveal the new row.
+    h.send(Msg::Strings(StringsMsg::AddLine {
+        doc: dialog.clone(),
+    }));
+    let _ = h.render();
+    assert_eq!(r2_strings_doc(&h, &dialog).filter, "");
+    let status_handle = h.app().status;
+    let status = h.ui()[status_handle]
+        .text(0)
+        .unwrap_or("")
+        .to_owned()
+        .to_lowercase();
+    assert!(
+        status.contains("filter") && status.contains("clear"),
+        "{status:?}"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Remove keeps the filter on a non-indexed list document.
+    let credits = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
+    let _ = h.render();
+    let credit_lines = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    let unique = credit_lines
+        .iter()
+        .enumerate()
+        .find_map(|(index, line)| {
+            let lower = line.to_lowercase();
+            (!lower.is_empty()
+                && credit_lines
+                    .iter()
+                    .enumerate()
+                    .all(|(other, text)| other == index || !text.to_lowercase().contains(&lower)))
+            .then_some((index, line.clone()))
+        })
+        .expect("a unique credit line");
+    let filter_text = unique.1.clone();
+    h.send(Msg::Strings(StringsMsg::Filter {
+        doc: credits.clone(),
+        text: filter_text.clone(),
+    }));
+    let _ = h.render();
+    let credit_grid = r2_strings_doc(&h, &credits).grid;
+    h.focus_widget(credit_grid);
+    h.ui()[credit_grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: credits.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::RemoveLine {
+        doc: credits.clone(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        r2_strings_doc(&h, &credits).filter,
+        filter_text,
+        "Remove keeps the filter"
+    );
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat001.toml")
+            .lines
+            .len(),
+        credit_lines.len() - 1
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Move keeps the filter when the moved row's new position is filtered out.
+    h.send(Msg::Strings(StringsMsg::Filter {
+        doc: credits.clone(),
+        text: "28".to_owned(),
+    }));
+    let _ = h.render();
+    let visible = r2_strings_doc(&h, &credits).visible.clone();
+    let moved_row = visible
+        .iter()
+        .position(|index| *index == 27)
+        .expect("the 28th line matches the line-number filter");
+    h.focus_widget(credit_grid);
+    h.ui()[credit_grid].select(Some((moved_row, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: credits.clone(),
+        row: moved_row,
+    }));
+    h.send(Msg::Strings(StringsMsg::MoveLine {
+        doc: credits.clone(),
+        delta: -1,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        r2_strings_doc(&h, &credits).filter,
+        "28",
+        "Move keeps the filter"
+    );
+    let moved = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    assert_eq!(moved[26], credit_lines[27]);
+    assert_eq!(moved[27], credit_lines[26]);
+    assert!(r2_strings_doc(&h, &credits).selected.is_some());
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+}
+
+#[test]
+fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-fix-multi-select") else {
+        eprintln!(
+            "skipping r2_clear_remove_and_row_menu_follow_multi_row_selection: test data is missing"
+        );
+        return;
+    };
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    let grid = r2_strings_doc(&h, &dialog).grid;
+    let select_rows = |h: &mut Harness<App>, from: usize, to: usize| {
+        let grid = r2_strings_doc(h, &dialog).grid;
+        h.focus_widget(grid);
+        h.ui()[grid].select(Some((from, 1)));
+        for _ in from..to {
+            h.press_key(InputKey::Down, Modifiers::SHIFT);
+        }
+        let _ = h.render();
+    };
+    select_rows(&mut h, 0, 2);
+    assert_eq!(
+        h.ui()[grid].selection(),
+        Some(((0, 1), (2, 1))),
+        "three rows selected"
+    );
+    let clear = button_with_caption(&mut h, "Clear").expect("Clear button");
+    h.click_widget(clear);
+    let _ = h.render();
+    for file in [
+        "strings/dat005.toml",
+        "strings/dat007.toml",
+        "strings/dat009.toml",
+        "strings/dat011.toml",
+    ] {
+        let lines = project_edf(&current_project(&h), file).lines;
+        assert_eq!(lines.len(), 276, "{file}: rows stay");
+        assert!(
+            lines[..6].iter().all(String::is_empty),
+            "{file}: rows 1-3 cleared"
+        );
+        assert!(
+            !lines[6].is_empty() && !lines[7].is_empty(),
+            "{file}: row 4 kept"
+        );
+    }
+    assert_eq!(
+        r2_undo_cursor(&h, &dialog),
+        1,
+        "clearing a selection is one undo"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Right-clicking inside the selection keeps it; the row menu clears all selected rows.
+    select_rows(&mut h, 0, 1);
+    h.send(Msg::Strings(StringsMsg::RowContext {
+        doc: dialog.clone(),
+        row: 1,
+        col: 1,
+        point: Point::new(40, 40),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[grid].selection(),
+        Some(((0, 1), (1, 1))),
+        "right-click inside a selection keeps it"
+    );
+    r2_choose_menu(&mut h, "Clear");
+    let lines = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert!(
+        lines[..4].iter().all(String::is_empty),
+        "row menu clears both selected dialogs"
+    );
+    assert!(!lines[4].is_empty(), "row 3 kept");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Right-clicking outside selects that row instead.
+    select_rows(&mut h, 0, 1);
+    h.send(Msg::Strings(StringsMsg::RowContext {
+        doc: dialog.clone(),
+        row: 4,
+        col: 1,
+        point: Point::new(40, 40),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[grid].selection(),
+        Some(((4, 1), (4, 1))),
+        "right-click outside collapses selection to the clicked row"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Remove does the same in a document that keeps Remove.
+    let credits = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
+    let _ = h.render();
+    let credit_grid = r2_strings_doc(&h, &credits).grid;
+    let credit_lines = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    h.focus_widget(credit_grid);
+    h.ui()[credit_grid].select(Some((1, 1)));
+    h.press_key(InputKey::Down, Modifiers::SHIFT);
+    h.press_key(InputKey::Down, Modifiers::SHIFT);
+    let _ = h.render();
+    assert_eq!(h.ui()[credit_grid].selection(), Some(((1, 1), (3, 1))));
+    let remove = button_with_caption(&mut h, "Remove").expect("Remove button");
+    h.click_widget(remove);
+    let _ = h.render();
+    let after = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    assert_eq!(
+        after.len(),
+        credit_lines.len() - 3,
+        "Remove button removes all selected rows"
+    );
+    assert_eq!(&after[..1], &credit_lines[..1]);
+    assert_eq!(&after[1..], &credit_lines[4..]);
+    assert_eq!(r2_undo_cursor(&h, &credits), 1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Row menu Remove keeps a multi-row selection inside it and removes the whole selection.
+    h.focus_widget(credit_grid);
+    h.ui()[credit_grid].select(Some((1, 1)));
+    h.press_key(InputKey::Down, Modifiers::SHIFT);
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::RowContext {
+        doc: credits.clone(),
+        row: 2,
+        col: 1,
+        point: Point::new(40, 40),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[credit_grid].selection(),
+        Some(((1, 1), (2, 1))),
+        "right-click inside the Remove selection keeps it"
+    );
+    r2_choose_menu(&mut h, "Remove");
+    let after = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    assert_eq!(after.len(), credit_lines.len() - 2);
+    assert_eq!(&after[..1], &credit_lines[..1]);
+    assert_eq!(&after[1..], &credit_lines[3..]);
+}
+
+#[test]
+fn r2_group_and_song_paste_under_filter_use_visible_rows() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-fix2-filter-paste") else {
+        eprintln!(
+            "skipping r2_group_and_song_paste_under_filter_use_visible_rows: test data is missing"
+        );
+        return;
+    };
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    let dialog_files = [
+        "strings/dat005.toml",
+        "strings/dat007.toml",
+        "strings/dat009.toml",
+        "strings/dat011.toml",
+    ];
+    let dialog_baseline: Vec<Vec<String>> = dialog_files
+        .iter()
+        .map(|file| project_edf(&current_project(&h), file).lines)
+        .collect();
+    let mut found = None;
+    for needle in [
+        "Server",
+        "Wrong",
+        "Password",
+        "Account",
+        "Connection",
+        "Login",
+        "a",
+        "e",
+    ] {
+        h.send(Msg::Strings(StringsMsg::Filter {
+            doc: dialog.clone(),
+            text: needle.to_owned(),
+        }));
+        let _ = h.render();
+        let visible = r2_strings_doc(&h, &dialog).visible.clone();
+        if visible.len() >= 2 && visible[1] > visible[0] + 1 {
+            found = Some((needle.to_owned(), visible));
+            break;
+        }
+    }
+    let (needle, visible) = found.expect("a filter matching non-adjacent dialogs");
+    let (first, second) = (visible[0], visible[1]);
+    let hidden = first + 1;
+    assert!(
+        hidden < second,
+        "there is a hidden row between the visible targets"
+    );
+    let grid = r2_strings_doc(&h, &dialog).grid;
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("FOne\tFTwo\nGOne\tGTwo");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert_eq!(
+        (&english[first * 2], &english[first * 2 + 1]),
+        (&"FOne".to_owned(), &"FTwo".to_owned()),
+        "first visible row receives the first pasted row"
+    );
+    assert_eq!(
+        (&english[second * 2], &english[second * 2 + 1]),
+        (&"GOne".to_owned(), &"GTwo".to_owned()),
+        "second visible row receives the second pasted row"
+    );
+    assert_eq!(
+        &english[hidden * 2..hidden * 2 + 2],
+        &dialog_baseline[0][hidden * 2..hidden * 2 + 2],
+        "the hidden row between them is not overwritten"
+    );
+    for (file, baseline) in dialog_files.iter().zip(&dialog_baseline).skip(1) {
+        assert_eq!(
+            &project_edf(&current_project(&h), file).lines,
+            baseline,
+            "{file}: other languages are untouched"
+        );
+    }
+    assert_eq!(
+        r2_strings_doc(&h, &dialog).filter,
+        needle,
+        "filter stays on"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat005.toml").lines,
+        dialog_baseline[0]
+    );
+
+    // More pasted rows than visible rows below refuses the whole block.
+    let before = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open")
+        .project
+        .client_files
+        .clone();
+    let last_visual = visible.len() - 1;
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((last_visual, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: last_visual,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("OverOne\nOverTwo");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    assert_eq!(
+        &h.app().open.as_ref().expect("open").project.client_files,
+        &before,
+        "overflow against visible rows changes nothing"
+    );
+    let status_handle = h.app().status;
+    let status = h.ui()[status_handle]
+        .text(0)
+        .unwrap_or("")
+        .to_owned()
+        .to_lowercase();
+    assert!(
+        status.contains("fit") && status.contains("changed"),
+        "{status:?}"
+    );
+
+    // Song Names (fixed line table) does the same under a filter.
+    let songs = DocKey::Text("strings/dat004.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(songs.clone())));
+    let _ = h.render();
+    let song_baseline = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    let mut song_match = None;
+    for needle in ["e", "a", "i", "o", "n", "s", "t", "r"] {
+        h.send(Msg::Strings(StringsMsg::Filter {
+            doc: songs.clone(),
+            text: needle.to_owned(),
+        }));
+        let _ = h.render();
+        let visible = r2_strings_doc(&h, &songs).visible.clone();
+        if visible.len() >= 2 && visible[1] > visible[0] + 1 {
+            song_match = Some((needle.to_owned(), visible));
+            break;
+        }
+    }
+    let (song_needle, song_visible) =
+        song_match.expect("a filter matching non-adjacent song names");
+    let (sfirst, ssecond) = (song_visible[0], song_visible[1]);
+    let song_grid = r2_strings_doc(&h, &songs).grid;
+    h.focus_widget(song_grid);
+    h.ui()[song_grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: songs.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("SongOne\nSongTwo");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let after = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    assert_eq!(after.len(), song_baseline.len());
+    assert_eq!(after[sfirst], "SongOne");
+    assert_eq!(after[ssecond], "SongTwo");
+    assert_eq!(
+        after[sfirst + 1],
+        song_baseline[sfirst + 1],
+        "the hidden song name between them is untouched"
+    );
+    assert_eq!(r2_strings_doc(&h, &songs).filter, song_needle);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat004.toml").lines,
+        song_baseline
+    );
+}
+
+#[test]
+fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-fix2-trailing-break") else {
+        eprintln!(
+            "skipping r2_paste_ignores_one_trailing_line_break_from_other_programs: test data is missing"
+        );
+        return;
+    };
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    let english_baseline = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    let grid = r2_strings_doc(&h, &dialog).grid;
+    let paste_at = |h: &mut Harness<App>, row: usize, col: usize, text: &str| {
+        let grid = r2_strings_doc(h, &dialog).grid;
+        h.focus_widget(grid);
+        h.ui()[grid].select(Some((row, col)));
+        h.send(Msg::Strings(StringsMsg::SelectLine {
+            doc: dialog.clone(),
+            row,
+        }));
+        let _ = h.render();
+        h.ui().set_clipboard_text(text);
+        h.send(Msg::Menu(MenuMsg::Paste));
+        let _ = h.render();
+    };
+    paste_at(&mut h, 2, 1, "TitleOne\tMsgOne\n");
+    let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert_eq!(&english[4..6], &["TitleOne", "MsgOne"]);
+    assert_eq!(
+        &english[6..8],
+        &english_baseline[6..8],
+        "one trailing LF does not blank the next dialog row"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    paste_at(&mut h, 2, 1, "CrlfTitle\tCrlfMsg\r\n");
+    let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert_eq!(&english[4..6], &["CrlfTitle", "CrlfMsg"]);
+    assert_eq!(
+        &english[6..8],
+        &english_baseline[6..8],
+        "one trailing CRLF does not blank the next dialog row"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat005.toml").lines,
+        english_baseline
+    );
+
+    // Empty lines in the middle still paste as empty rows.
+    paste_at(&mut h, 2, 1, "KeepOne\tKeepA\n\nKeepThree\tKeepC\n");
+    let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert_eq!(&english[4..6], &["KeepOne", "KeepA"]);
+    assert_eq!(&english[6..8], &["", ""]);
+    assert_eq!(&english[8..10], &["KeepThree", "KeepC"]);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Song Names overwrite paste ignores one trailing line break too.
+    let songs = DocKey::Text("strings/dat004.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(songs.clone())));
+    let _ = h.render();
+    let song_baseline = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    let song_grid = r2_strings_doc(&h, &songs).grid;
+    h.focus_widget(song_grid);
+    h.ui()[song_grid].select(Some((2, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: songs.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("TrailingSong\n");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let songs_after = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    assert_eq!(songs_after[2], "TrailingSong");
+    assert_eq!(
+        songs_after[3], song_baseline[3],
+        "one trailing LF does not blank the next song name"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Insert-type paste on Credits adds exactly one line.
+    let credits = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
+    let _ = h.render();
+    let credit_baseline = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    let credit_grid = r2_strings_doc(&h, &credits).grid;
+    h.focus_widget(credit_grid);
+    h.ui()[credit_grid].select(Some((1, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: credits.clone(),
+        row: 1,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("OneCredit\n");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let credits_after = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    let mut expected_credits = credit_baseline.clone();
+    expected_credits.insert(2, "OneCredit".to_owned());
+    assert_eq!(credits_after, expected_credits);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Insert-type paste on the Word Filter adds exactly one word.
+    let filter = DocKey::Text("strings/dat003.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(filter.clone())));
+    let _ = h.render();
+    let word_list = |h: &Harness<App>| -> Vec<String> {
+        let edf = project_edf(&current_project(h), "strings/dat003.toml");
+        let line = edf.lines.first().cloned().unwrap_or_default();
+        let mut words: Vec<String> = line.split(':').map(str::to_owned).collect();
+        if line.ends_with(':') {
+            words.pop();
+        }
+        words
+    };
+    let words_before = word_list(&h);
+    let filter_grid = r2_strings_doc(&h, &filter).grid;
+    h.focus_widget(filter_grid);
+    h.ui()[filter_grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: filter.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("onewordonly\n");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let mut expected_words = words_before;
+    expected_words.insert(1, "onewordonly".to_owned());
+    assert_eq!(word_list(&h), expected_words);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Rows copied inside EO Studio keep an empty last row exactly as copied.
+    let dialog_grid = r2_strings_doc(&h, &dialog).grid;
+    h.send(Msg::Document(DocumentMsg::Activate(dialog.clone())));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: dialog.clone(),
+        row: 2,
+        col: 8,
+        text: String::new(),
+    }));
+    let _ = h.render();
+    h.focus_widget(dialog_grid);
+    h.ui()[dialog_grid].select(Some((2, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    h.ui()[dialog_grid].select(Some((5, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: 5,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let portuguese = project_edf(&current_project(&h), "strings/dat011.toml").lines;
+    assert_eq!(
+        portuguese[5 * 2 + 1],
+        "",
+        "an empty last cell copied inside EO Studio stays empty"
+    );
+    let _ = grid;
 }

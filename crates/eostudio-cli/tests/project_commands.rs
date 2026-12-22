@@ -7,8 +7,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use eostudio_core::idlock::{GIT_CONFIG_DRIVER_KEY, GIT_CONFIG_DRIVER_VALUE, GITATTRIBUTES_LINE};
-use eostudio_core::project::{NativeFs, Project};
+use eostudio_core::idlock::{GIT_CONFIG_DRIVER_KEY, GIT_CONFIG_DRIVER_VALUE};
+use eostudio_core::project::{NativeFs, Project, project_gitattributes};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -94,10 +94,10 @@ fn new_creates_project_files_and_configures_git_when_available() {
     }
     assert!(project.join(".gitignore").is_file());
     let attributes = fs::read_to_string(project.join(".gitattributes")).expect("gitattributes");
-    assert_eq!(
-        attributes,
-        format!("{GITATTRIBUTES_LINE}\ngfx/**/*.png filter=lfs diff=lfs merge=lfs -text\n")
-    );
+    assert_eq!(attributes, project_gitattributes());
+    assert!(attributes.contains("ids.lock.toml merge=eostudio-ids"));
+    assert!(attributes.contains("gfx/**/*.png filter=lfs diff=lfs merge=lfs -text"));
+    assert!(attributes.contains("* text=auto eol=lf"));
 
     if git_available() {
         assert!(project.join(".git").is_dir(), "git init was not run");
@@ -260,6 +260,90 @@ fn import_save_load_save_on_disk_rewrites_nothing() {
             .expect("modified");
         assert_eq!(before, after, "load -> save rewrote {relative}");
     }
+
+    let baseline_export_dir = temp.path.join("export-lf");
+    let output = Command::new(binary())
+        .args(["export", "vanilla"])
+        .arg(&project_dir)
+        .arg(&baseline_export_dir)
+        .output()
+        .expect("run eostudio-cli export vanilla");
+    assert!(
+        output.status.success(),
+        "baseline export failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let baseline_export = read_tree(&baseline_export_dir);
+
+    // Simulate a CRLF checkout on Windows: every TOML file in the project gets
+    // CRLF line endings. Opening, saving and exporting must leave it unchanged
+    // and produce the same exported bytes.
+    for (relative, bytes) in &before_bytes {
+        if !relative.ends_with(".toml") {
+            continue;
+        }
+        let text = String::from_utf8(bytes.clone()).expect("UTF-8 project TOML");
+        if text.contains("\r\n") {
+            continue;
+        }
+        fs::write(project_dir.join(relative), text.replace('\n', "\r\n"))
+            .expect("write CRLF project file");
+    }
+    let crlf_bytes = read_tree(&project_dir);
+    let crlf_times: BTreeMap<String, SystemTime> = crlf_bytes
+        .keys()
+        .map(|relative| {
+            (
+                relative.clone(),
+                fs::metadata(project_dir.join(relative))
+                    .expect("metadata")
+                    .modified()
+                    .expect("modified"),
+            )
+        })
+        .collect();
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut crlf_project = Project::load(&NativeFs, &root).expect("load CRLF project");
+    assert!(!crlf_project.is_dirty(), "a CRLF checkout opens clean");
+    crlf_project
+        .save(&NativeFs, &root)
+        .expect("save CRLF project");
+    assert_eq!(
+        read_tree(&project_dir),
+        crlf_bytes,
+        "load -> save changed a CRLF checkout"
+    );
+    for (relative, before) in crlf_times {
+        let after = fs::metadata(project_dir.join(&relative))
+            .expect("metadata")
+            .modified()
+            .expect("modified");
+        assert_eq!(before, after, "load -> save rewrote CRLF {relative}");
+    }
+    let export_dir = temp.path.join("export");
+    let output = Command::new(binary())
+        .args(["export", "vanilla"])
+        .arg(&project_dir)
+        .arg(&export_dir)
+        .output()
+        .expect("run eostudio-cli export vanilla");
+    assert!(
+        output.status.success(),
+        "export failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let crlf_export = read_tree(&export_dir);
+    let differing: Vec<&String> = baseline_export
+        .keys()
+        .chain(crlf_export.keys())
+        .filter(|path| baseline_export.get(*path) != crlf_export.get(*path))
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "exporting a CRLF checkout changed the exported bytes: {differing:?}"
+    );
 }
 
 #[test]
@@ -279,10 +363,10 @@ fn new_always_sets_up_git_lfs_and_rejects_the_removed_flag() {
         String::from_utf8_lossy(&output.stderr)
     );
     let attributes = fs::read_to_string(project.join(".gitattributes")).expect("gitattributes");
-    assert_eq!(
-        attributes,
-        format!("{GITATTRIBUTES_LINE}\ngfx/**/*.png filter=lfs diff=lfs merge=lfs -text\n")
-    );
+    assert_eq!(attributes, project_gitattributes());
+    assert!(attributes.contains("ids.lock.toml merge=eostudio-ids"));
+    assert!(attributes.contains("gfx/**/*.png filter=lfs diff=lfs merge=lfs -text"));
+    assert!(attributes.contains("* text=auto eol=lf"));
     let rejected = Command::new(binary())
         .arg("new")
         .arg(temp.path.join("other"))

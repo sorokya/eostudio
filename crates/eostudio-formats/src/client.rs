@@ -291,11 +291,17 @@ fn text_from_lines(lines: &[String], trailing_newline: bool) -> String {
 }
 
 fn lines_from_text(text: &str) -> (Vec<String>, bool) {
-    if let Some(stripped) = text.strip_suffix('\n') {
-        (stripped.split('\n').map(str::to_owned).collect(), true)
-    } else {
-        (text.split('\n').map(str::to_owned).collect(), false)
-    }
+    // Project help pages are stored with LF line endings, but a Windows Git
+    // checkout (core.autocrlf=true) may present CRLF; treat both the same.
+    let (body, trailing) = match text.strip_suffix('\n') {
+        Some(body) => (body, true),
+        None => (text, false),
+    };
+    let lines = body
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+        .collect();
+    (lines, trailing)
 }
 
 fn line_ending_separator(name: &str) -> Option<&'static str> {
@@ -1062,5 +1068,61 @@ where
             .into_iter()
             .map(|slot| slot.into_inner().unwrap_or_else(|error| error.into_inner()))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eostudio_core::project::MemoryFs;
+
+    #[test]
+    fn crlf_project_help_page_exports_the_same_ehf_bytes() {
+        let mut project = Project::from_preset("0.0.28", "CRLF Client").expect("preset");
+        project.insert_client_file(
+            "help/index.txt".to_owned(),
+            b"Hello\r\n<bold>World</bold>\r\n".to_vec(),
+        );
+        let meta = FileMeta {
+            files: BTreeMap::from([(
+                "index.ehf".to_owned(),
+                TextMeta {
+                    encoding: "cp1252".to_owned(),
+                    line_ending: "crlf".to_owned(),
+                    trailing_newline: true,
+                    odd_lines: Vec::new(),
+                },
+            )]),
+        };
+        project.insert_client_file(
+            "help/_meta.toml".to_owned(),
+            text_meta_to_bytes("help/_meta.toml", &meta).expect("meta bytes"),
+        );
+        let fs = MemoryFs::new();
+        let files = export(&mut project, &fs, "").expect("export client files");
+        let help = files
+            .iter()
+            .find(|file| file.path == "help/index.ehf")
+            .expect("exported help page");
+        assert_eq!(
+            help.bytes, b"Hello\r\n<bold>World</bold>\r\n",
+            "CRLF project text must not double the carriage returns on export"
+        );
+    }
+
+    #[test]
+    fn crlf_edf_project_toml_parses_same_as_lf() {
+        let file = EdfFile {
+            encoding: EdfEncoding::Plain,
+            lines: vec!["one".to_owned(), "two".to_owned()],
+            trailing_newline: true,
+        };
+        let canonical = edf_project_to_toml(&file).expect("canonical toml");
+        let crlf_text = String::from_utf8(canonical)
+            .expect("utf8")
+            .replace('\n', "\r\n");
+        let parsed =
+            edf_project_from_toml("strings/dat001.toml", crlf_text.as_bytes()).expect("parse crlf");
+        assert_eq!(parsed, file);
     }
 }

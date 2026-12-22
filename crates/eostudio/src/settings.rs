@@ -3,7 +3,7 @@
 
 #[cfg(test)]
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -101,7 +101,9 @@ impl Settings {
         let Ok(text) = fs::read_to_string(path) else {
             return Self::default();
         };
-        toml::from_str(&text).unwrap_or_default()
+        let mut settings: Self = toml::from_str(&text).unwrap_or_default();
+        settings.dedupe_recent();
+        settings
     }
 
     /// Writes the settings as canonical TOML.
@@ -116,13 +118,60 @@ impl Settings {
         fs::write(&path, text).map_err(|error| error.to_string())
     }
 
-    /// Records `path` as the most recent project, deduplicated and capped at 10 entries.
+    /// Records `path` as the most recent project, deduplicated by
+    /// [`Self::recent_key`] (so Windows paths differing only in letter case or
+    /// slashes are one entry) and capped at 10 entries.
     pub fn add_recent(&mut self, path: &str) {
-        if path.is_empty() {
+        if path.trim().is_empty() {
             return;
         }
-        self.recent_projects.retain(|entry| entry != path);
-        self.recent_projects.insert(0, path.to_owned());
+        let stored = std::fs::canonicalize(path)
+            .map(|resolved| crate::display::display_path(&resolved.to_string_lossy()))
+            .unwrap_or_else(|_| crate::display::display_path(path));
+        if stored.is_empty() {
+            return;
+        }
+        let key = Self::recent_key(&stored);
+        self.recent_projects
+            .retain(|entry| Self::recent_key(entry) != key);
+        self.recent_projects.insert(0, stored);
+        self.recent_projects.truncate(RECENT_LIMIT);
+    }
+
+    /// Removes every recent entry matching `path` under [`Self::recent_key`].
+    /// Returns whether any entry was removed.
+    pub fn remove_recent(&mut self, path: &str) -> bool {
+        let key = Self::recent_key(path);
+        let before = self.recent_projects.len();
+        self.recent_projects
+            .retain(|entry| Self::recent_key(entry) != key);
+        self.recent_projects.len() != before
+    }
+
+    /// Stable comparison key for a recent-project path. Existing paths are
+    /// resolved through the filesystem first; Windows-style paths (drive or
+    /// UNC) compare slashes and letter case the way Windows does.
+    pub fn recent_key(path: &str) -> String {
+        let cleaned = crate::display::display_path(path);
+        let resolved = std::fs::canonicalize(&cleaned)
+            .map(|resolved| crate::display::display_path(&resolved.to_string_lossy()))
+            .unwrap_or(cleaned);
+        let windows = cfg!(windows) || crate::display::looks_windows_path(&resolved);
+        let mut key = if windows {
+            resolved.replace('/', "\\").to_lowercase()
+        } else {
+            resolved
+        };
+        key = crate::display::trim_trailing_path_separators(&key).to_owned();
+        key
+    }
+
+    fn dedupe_recent(&mut self) {
+        let mut seen = BTreeSet::new();
+        self.recent_projects.retain(|entry| {
+            let key = Self::recent_key(entry);
+            !key.is_empty() && seen.insert(key)
+        });
         self.recent_projects.truncate(RECENT_LIMIT);
     }
 
