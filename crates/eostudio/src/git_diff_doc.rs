@@ -791,6 +791,71 @@ fn build_record_diff_rows(
         .collect()
 }
 
+fn read_record_bytes(
+    bytes: Option<&[u8]>,
+    schema: &Schema,
+    owner_key: &Key,
+    attached: &[&Schema],
+) -> Option<Record> {
+    let text = std::str::from_utf8(bytes?).ok()?;
+    let (record, _attached) =
+        record_from_toml_with_owner(schema, owner_key, text, attached).ok()?;
+    Some(record)
+}
+
+/// Builds the same display rows as the Git record diff view for two explicit
+/// byte snapshots (`mine` is the left/before side, `disk` the right/after side).
+pub(crate) fn record_diff_rows_for_bytes(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+    diff: &RecordDiff,
+    mine: Option<&[u8]>,
+    disk: Option<&[u8]>,
+) -> Vec<RecordDiffRow> {
+    let schema = project.schema(&diff.table);
+    let attached = project.attached_schemas(&diff.table);
+    let owner_key = Key::new(diff.key.clone()).ok();
+    let before_record = schema
+        .zip(owner_key.as_ref())
+        .and_then(|(schema, key)| read_record_bytes(mine, schema, key, &attached));
+    let after_record = schema
+        .zip(owner_key.as_ref())
+        .and_then(|(schema, key)| read_record_bytes(disk, schema, key, &attached));
+    diff.fields
+        .iter()
+        .map(|change| {
+            let field = schema.and_then(|schema| {
+                schema
+                    .fields
+                    .iter()
+                    .find(|field| field.name == change.field)
+            });
+            RecordDiffRow {
+                field: change.field.clone(),
+                label: change.label.clone(),
+                before: diff_side(
+                    project,
+                    source,
+                    schema,
+                    field,
+                    before_record.as_ref(),
+                    change.before.as_deref(),
+                    &change.label,
+                ),
+                after: diff_side(
+                    project,
+                    source,
+                    schema,
+                    field,
+                    after_record.as_ref(),
+                    change.after.as_deref(),
+                    &change.label,
+                ),
+            }
+        })
+        .collect()
+}
+
 fn diff_side(
     project: &Project,
     source: &crate::bitmap_source::AppBitmapSource,

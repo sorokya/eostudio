@@ -1573,7 +1573,7 @@ fn unsaved_paths_in_app(app: &App) -> std::collections::BTreeSet<String> {
     let mut paths: std::collections::BTreeSet<String> = app
         .open
         .as_ref()
-        .map(|open| open.project.dirty_paths())
+        .map(|open| open.project.pending_save_paths())
         .unwrap_or_default()
         .into_iter()
         .collect();
@@ -1762,7 +1762,7 @@ fn commit_on_confirmed(app: &mut App, ui: &mut Ui<Msg>, save_first: bool, protec
         let mut paths: Vec<String> = app
             .open
             .as_ref()
-            .map(|open| open.project.dirty_paths())
+            .map(|open| open.project.pending_save_paths())
             .unwrap_or_default()
             .into_iter()
             .filter(|path| !excluded.contains(path))

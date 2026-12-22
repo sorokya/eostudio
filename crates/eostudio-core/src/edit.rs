@@ -752,8 +752,16 @@ impl Command {
                 Ok(())
             }
             Self::SetGfxBitmap {
-                file, id, after, ..
+                file,
+                id,
+                before,
+                after,
             } => {
+                project.note_gfx_png_baseline(
+                    file,
+                    *id,
+                    before.as_ref().map(|snapshot| snapshot.png.as_slice()),
+                );
                 set_gfx_snapshot(project, file, *id, after.as_ref());
                 Ok(())
             }
@@ -4527,6 +4535,49 @@ impl UndoStack {
         removed
     }
 
+    /// Drops history entries changing one quest's metadata after a reload.
+    pub fn drop_quest_meta(
+        &mut self,
+        key: &Key,
+        save_point: &mut SavePoint,
+        save_cursor: &mut usize,
+    ) -> usize {
+        let old_cursor = self.cursor;
+        let old_save = *save_cursor;
+        let mut kept = Vec::with_capacity(self.entries.len());
+        let mut removed = 0usize;
+        let mut before_cursor = 0usize;
+        let mut before_save = 0usize;
+        for (index, entry) in self.entries.drain(..).enumerate() {
+            if command_targets_quest_meta(&entry.command, key) {
+                removed += 1;
+                if index < old_cursor {
+                    before_cursor += 1;
+                }
+                if index < old_save {
+                    before_save += 1;
+                }
+            } else {
+                kept.push(entry);
+            }
+        }
+        self.entries = kept;
+        if removed == 0 {
+            return 0;
+        }
+        self.cursor = old_cursor
+            .saturating_sub(before_cursor)
+            .min(self.entries.len());
+        if before_save > 0 {
+            *save_cursor = old_save.saturating_sub(before_save);
+            *save_point = SavePoint {
+                cursor: usize::MAX,
+                fingerprint: 0,
+            };
+        }
+        removed
+    }
+
     /// Drops history entries targeting fields whose dotted schema path starts
     /// with one of `prefixes` in `table`. Used when a schema edit changes the
     /// affected fields and open record editors are rebuilt.
@@ -4603,6 +4654,16 @@ fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key
             }
         }
         _ => {}
+    }
+}
+
+fn command_targets_quest_meta(command: &Command, key: &Key) -> bool {
+    match command {
+        Command::SetQuestMeta { key: target, .. } => target == key,
+        Command::Composite(commands) => commands
+            .iter()
+            .any(|command| command_targets_quest_meta(command, key)),
+        _ => false,
     }
 }
 

@@ -788,6 +788,21 @@ impl AppBitmapSource {
         shared.result_ready.notify_all();
     }
 
+    /// Drops any unsaved PNG override for one bitmap and invalidates its
+    /// cached decode so an external file reload reads the disk version again.
+    pub fn clear_png_bytes(&self, gfx_file: &str, resource_id: u32) {
+        let Some(number) = eostudio_core::gfx_lib::library_number(gfx_file) else {
+            return;
+        };
+        let Ok(gfx) = u16::try_from(number) else {
+            return;
+        };
+        let r = BitmapRef::new(gfx, resource_id);
+        lock(&self.inner.shared.overrides).remove(&r);
+        lock(&self.inner.shared.drafts).remove(&r);
+        self.invalidate_bitmap_in_cache(r);
+    }
+
     /// Shows draft pixels for one bitmap while a paint stroke is still being
     /// dragged, so previews update live before the stroke is committed.
     pub fn set_draft_image(&self, gfx_file: &str, resource_id: u32, image: Rgba8) {

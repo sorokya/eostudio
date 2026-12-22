@@ -3,6 +3,7 @@
 
 pub mod build;
 pub mod bulk_edit;
+pub mod changed_on_disk;
 pub mod export;
 pub mod folder;
 pub mod handler;
