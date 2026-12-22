@@ -1724,3 +1724,62 @@ fn r2_fix_close_bulk_prompt_lists_only_closed_tabs() {
         "Cancel leaves the project open with its unsaved records"
     );
 }
+
+#[test]
+fn saved_layout_sizes_are_limited_when_opening_in_a_smaller_window() {
+    let temp = TempDir::new("saved-layout-smaller-window");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config directory");
+    fs::create_dir_all(&project_dir).expect("create project directory");
+    let mut project = Project::from_preset("0.3.x", "Saved Layout").expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+    let mut record = eostudio_core::project::blank_record(&schema);
+    record.insert("name".into(), Value::Str("Sword".into()));
+    project.insert_record("items", Key::new("sword").expect("key"), record);
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save small project");
+
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let mut large = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    let large_form = large.app().form;
+    large.ui().set_form_size(large_form, 1600, 900);
+    wait_project(&mut large, &project_dir);
+    let host = large.app().dock;
+    let mut layout = large.ui()[host].layout();
+    layout.sizes.left = 400;
+    layout.sizes.bottom = 260;
+    large.ui().apply_dock_layout(host, &layout);
+    large.send(Msg::Dock(DockMsg::LayoutChanged));
+    let _ = large.render();
+    assert_eq!(Settings::load().problems_dock_height, Some(260));
+    drop(large);
+    drop(hooks);
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut small = Harness::<App>::new(900, 700).expect("a GPU adapter");
+    let small_form = small.app().form;
+    small.ui().set_form_size(small_form, 900, 700);
+    wait_project(&mut small, &project_dir);
+    let _ = small.render();
+    let _ = small.render();
+    let host = small.app().dock;
+    let restored = small.ui()[host].layout();
+    assert!(
+        restored.sizes.left < 400,
+        "saved left dock width is limited to the smaller window: {:?}",
+        restored.sizes
+    );
+    assert!(
+        restored.sizes.bottom < 260,
+        "saved Problems height is limited to the smaller window: {:?}",
+        restored.sizes
+    );
+    let host_rect = small.widget_rect(host).expect("dock host rect");
+    assert!(
+        host_rect.height - restored.sizes.bottom >= 420,
+        "the document area keeps usable height: host={host_rect:?} sizes={:?}",
+        restored.sizes
+    );
+}

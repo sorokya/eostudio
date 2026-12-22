@@ -617,11 +617,14 @@ impl Application for App {
 
         // Restore the saved dock layout after the default arrangement has been captured.
         if let Some(text) = app.settings.dock_layout.as_deref()
-            && let Ok(layout) = DockLayout::load(text)
+            && let Ok(mut layout) = DockLayout::load(text)
         {
+            if let Some(height) = app.settings.problems_dock_height {
+                layout.sizes.bottom = height;
+            }
+            dock::limit_layout_to_host(ui, app.dock, &mut layout, app.settings.dock_layout_size);
             ui.apply_dock_layout(app.dock, &layout);
-        }
-        if let Some(height) = app.settings.problems_dock_height {
+        } else if let Some(height) = app.settings.problems_dock_height {
             dock::set_bottom_height(ui, app.dock, height);
         }
         git_panel::project_closed(&mut app, ui);
@@ -3769,15 +3772,27 @@ impl App {
     /// Makes sure `project` has its own layout: its saved layout when present,
     /// otherwise the user's default layout (or the shell's initial layout).
     fn restore_project_layout(&mut self, ui: &mut Ui<Msg>, project_key: &str) {
-        if let Some(text) = self.settings.project_layouts.get(project_key)
-            && let Ok(layout) = DockLayout::load(text)
+        let project_saved = self.settings.project_layouts.get(project_key).map(|text| {
+            (
+                text.clone(),
+                self.settings
+                    .project_layout_sizes
+                    .get(project_key)
+                    .copied()
+                    .or(self.settings.dock_layout_size),
+            )
+        });
+        if let Some((text, size)) = project_saved
+            && let Ok(mut layout) = DockLayout::load(&text)
         {
+            dock::limit_layout_to_host(ui, self.dock, &mut layout, size);
             ui.apply_dock_layout(self.dock, &layout);
             return;
         }
-        if let Some(text) = self.settings.dock_layout.as_deref()
-            && let Ok(layout) = DockLayout::load(text)
+        if let Some(text) = self.settings.dock_layout.clone()
+            && let Ok(mut layout) = DockLayout::load(&text)
         {
+            dock::limit_layout_to_host(ui, self.dock, &mut layout, self.settings.dock_layout_size);
             ui.apply_dock_layout(self.dock, &layout);
         } else if let Some(layout) = self.default_layout.clone() {
             ui.apply_dock_layout(self.dock, &layout);
@@ -8561,7 +8576,7 @@ impl App {
                 ui.close_panel(self.git_panel);
             }
             let key = self.current_project_key.clone();
-            self.settings.set_layout(key.as_deref(), None);
+            self.settings.set_layout(key.as_deref(), None, None);
             self.settings.problems_dock_height = None;
             self.save_settings(ui);
             self.refresh_view_checks(ui);
@@ -8573,7 +8588,7 @@ impl App {
             ui.close_panel(self.git_panel);
         }
         let key = self.current_project_key.clone();
-        self.settings.set_layout(key.as_deref(), None);
+        self.settings.set_layout(key.as_deref(), None, None);
         self.settings.problems_dock_height = None;
         self.save_settings(ui);
         self.refresh_view_checks(ui);
@@ -8593,10 +8608,24 @@ impl App {
         dock::set_bottom_height(ui, self.dock, height);
     }
 
-    /// Keeps the default bottom dock proportional to the window height (a
-    /// smaller share at 1024x768, roomier at 1920x1080) unless the user saved
-    /// or dragged a custom height.
+    /// Keeps saved dock zone sizes within a smaller window, then keeps the
+    /// default bottom dock proportional to the window height (a smaller share
+    /// at 1024x768, roomier at 1920x1080).
     fn handle_app_resize(&mut self, ui: &mut Ui<Msg>) {
+        let saved_size = self
+            .settings
+            .layout_with_size(self.current_project_key.as_deref())
+            .and_then(|(_, size)| size);
+        if let Some(mut layout) = ui.dock_layout(self.dock) {
+            let before = layout.sizes;
+            dock::limit_layout_to_host(ui, self.dock, &mut layout, saved_size);
+            if layout.sizes != before {
+                ui.apply_dock_layout(self.dock, &layout);
+                if self.settings.problems_dock_height == Some(before.bottom) {
+                    self.settings.problems_dock_height = Some(layout.sizes.bottom);
+                }
+            }
+        }
         let next = dock::default_bottom_height(ui, self.dock);
         let old = self.last_default_bottom;
         if next == old {
@@ -8624,8 +8653,11 @@ impl App {
             && let Some(layout) = self.saved_layout_normalized(ui)
         {
             let key = self.current_project_key.clone();
+            let size = ui
+                .widget_rect(self.dock)
+                .map(|rect| (rect.width, rect.height));
             self.settings
-                .set_layout(key.as_deref(), Some(layout.save()));
+                .set_layout(key.as_deref(), Some(layout.save()), size);
         }
         self.save_panel_columns(ui);
         self.save_settings(ui);
@@ -9118,8 +9150,11 @@ impl App {
             && let Some(layout) = self.saved_layout_normalized(ui)
         {
             let key = self.current_project_key.clone();
+            let size = ui
+                .widget_rect(self.dock)
+                .map(|rect| (rect.width, rect.height));
             self.settings
-                .set_layout(key.as_deref(), Some(layout.save()));
+                .set_layout(key.as_deref(), Some(layout.save()), size);
         }
         if let Some(key) = self.current_project_key.clone() {
             let tabs = self.remembered_tabs.clone();

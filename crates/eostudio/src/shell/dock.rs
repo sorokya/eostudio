@@ -207,6 +207,97 @@ pub(crate) fn set_bottom_height(
     true
 }
 
+/// Smallest central document area a saved layout must leave when it is restored
+/// in a smaller window. 470 px leaves room for the document frame/tab strip plus
+/// a stacked item preview header (176 px preview + 260 px stack rule) at 900x700.
+const MIN_DOCUMENT_WIDTH: i32 = 600;
+const MIN_DOCUMENT_HEIGHT: i32 = 470;
+/// Room for the two surrounding splitters (3 px each, worst case).
+const ZONE_SPLITTERS: i32 = 6;
+
+/// Limits a saved layout's zone sizes to the current dock host size when the
+/// window is smaller than the one that captured `saved_size`, leaving room for
+/// the central document area. Sizes from a larger window are capped or scaled
+/// down proportionally rather than squeezing the editor off a smaller window.
+pub(crate) fn limit_layout_to_host(
+    ui: &Ui<Msg>,
+    host: Handle<DockHost<Msg>>,
+    layout: &mut DockLayout,
+    saved_size: Option<(i32, i32)>,
+) {
+    let Some((saved_width, saved_height)) = saved_size else {
+        return;
+    };
+    let Some(rect) = ui.widget_rect(host) else {
+        return;
+    };
+    if rect.width <= 40 || rect.height <= 40 {
+        return;
+    }
+    let zone_used = |side: DockSide| {
+        layout.panels.iter().any(|panel| {
+            !panel.closed && !panel.auto_hidden && panel.floating.is_none() && panel.side == side
+        })
+    };
+    let (left, right, top, bottom) = (
+        zone_used(DockSide::Left),
+        zone_used(DockSide::Right),
+        zone_used(DockSide::Top),
+        zone_used(DockSide::Bottom),
+    );
+    if rect.width < saved_width {
+        limit_axis_pair(
+            &mut layout.sizes.left,
+            left,
+            &mut layout.sizes.right,
+            right,
+            rect.width,
+            MIN_DOCUMENT_WIDTH,
+        );
+    }
+    if rect.height < saved_height {
+        limit_axis_pair(
+            &mut layout.sizes.top,
+            top,
+            &mut layout.sizes.bottom,
+            bottom,
+            rect.height,
+            MIN_DOCUMENT_HEIGHT,
+        );
+    }
+}
+
+fn limit_axis_pair(
+    first: &mut i32,
+    first_used: bool,
+    second: &mut i32,
+    second_used: bool,
+    available: i32,
+    minimum_document: i32,
+) {
+    let max_zones = (available - minimum_document - ZONE_SPLITTERS).max(0);
+    if !first_used && !second_used {
+        return;
+    }
+    let first_size = if first_used { (*first).max(0) } else { 0 };
+    let second_size = if second_used { (*second).max(0) } else { 0 };
+    let total = first_size.saturating_add(second_size);
+    if total <= max_zones {
+        return;
+    }
+    let usable = max_zones.max(80);
+    if first_used && second_used && total > 0 {
+        let scaled = (i64::from(first_size) * i64::from(usable) / i64::from(total)) as i32;
+        let first_new = scaled.clamp(40, (usable - 40).max(40));
+        *first = first_new;
+        *second = (usable - first_new).max(40);
+    } else if first_used {
+        *first = first_size.min(usable).max(40);
+    } else {
+        *second = second_size.min(usable).max(40);
+    }
+}
+
 /// Opens the document tab context menu when `point` (form client coordinates)
 /// lands on a document tab.
 pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {

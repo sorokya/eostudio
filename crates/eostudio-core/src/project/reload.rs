@@ -334,9 +334,12 @@ impl Project {
         }
     }
 
-    /// Records what the real disk holds after a handled reload: content hash
-    /// when readable, or absent when the file is gone. Parse errors still see
-    /// the bytes that were read, so a later restore is compared against them.
+    /// Records what the real disk holds before a handled reload reads it:
+    /// content hash when readable, or absent when the file is gone. If the
+    /// file changes between this read and the reload, the newer bytes are not
+    /// marked as seen, so a later event still reports the change. Parse errors
+    /// likewise leave the bytes that failed to parse recorded as seen, so a
+    /// later restore is compared against them.
     fn remember_seen_disk(&self, fs: &dyn super::Fs, root: &str, relative: &str) {
         let full = join(root, relative);
         match fs.read(&full) {
@@ -482,10 +485,10 @@ impl Project {
             let changes_before = report.changes.len();
             let errors_before = report.errors.len();
             let repaired_before = report.lock_repaired;
-            self.reload_one(fs, root, &relative, &mut report, &mut gfx_meta_cache);
             if track_seen {
                 self.remember_seen_disk(fs, root, &relative);
             }
+            self.reload_one(fs, root, &relative, &mut report, &mut gfx_meta_cache);
             if report.errors.len() == errors_before
                 && (report.changes.len() > changes_before
                     || (report.lock_repaired && !repaired_before))
@@ -1559,8 +1562,9 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::{Fs, MemoryFs, Project, blank_record};
+    use crate::project::{DirEntry, Fs, FsError, MemoryFs, Project, blank_record};
     use crate::record::Value;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn key(name: &str) -> Key {
         Key::new(name).expect("valid key")
@@ -1568,6 +1572,88 @@ mod tests {
 
     fn path(name: &str) -> String {
         format!("proj/{name}")
+    }
+
+    struct ChangingFs<'a> {
+        inner: &'a MemoryFs,
+        target: String,
+        first: Vec<u8>,
+        second: Vec<u8>,
+        reads: AtomicUsize,
+    }
+
+    impl Fs for ChangingFs<'_> {
+        fn read(&self, path: &str) -> Result<Vec<u8>, FsError> {
+            if path == self.target {
+                let index = self.reads.fetch_add(1, Ordering::Relaxed);
+                return Ok(if index < 2 {
+                    self.first.clone()
+                } else {
+                    self.second.clone()
+                });
+            }
+            self.inner.read(path)
+        }
+
+        fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FsError> {
+            self.inner.write(path, bytes)
+        }
+
+        fn create_dir_all(&self, path: &str) -> Result<(), FsError> {
+            self.inner.create_dir_all(path)
+        }
+
+        fn list_dir(&self, path: &str) -> Result<Vec<DirEntry>, FsError> {
+            self.inner.list_dir(path)
+        }
+
+        fn exists(&self, path: &str) -> Result<bool, FsError> {
+            self.inner.exists(path)
+        }
+
+        fn remove_file(&self, path: &str) -> Result<(), FsError> {
+            self.inner.remove_file(path)
+        }
+    }
+
+    #[test]
+    fn reload_records_seen_content_before_reading_the_new_content() {
+        let fs = MemoryFs::new();
+        let mut project = Project::from_preset("0.3.x", "Reload Race").unwrap();
+        let schema = project.schema("items").unwrap().clone();
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str("Sword".to_owned()));
+        project.insert_record("items", key("sword"), record);
+        project.save(&fs, "proj").unwrap();
+        let mut project = Project::load(&fs, "proj").unwrap();
+
+        let relative = "items/sword.toml";
+        let target = path(relative);
+        let original = String::from_utf8(fs.read(&target).unwrap()).unwrap();
+        let first = original.replace("Sword", "First");
+        let second = original.replace("Sword", "Second");
+        assert_ne!(original, first);
+        // The own-save filter and the seen-content snapshot read the first
+        // bytes; the actual reload then reads bytes changed in between.
+        let changing = ChangingFs {
+            inner: &fs,
+            target,
+            first: first.into_bytes(),
+            second: second.into_bytes(),
+            reads: AtomicUsize::new(0),
+        };
+
+        let report = project.reload_changed(&changing, "proj", &[relative.to_owned()]);
+        assert_eq!(report.errors, Vec::new());
+        assert_eq!(
+            project.tables["items"][&key("sword")].get("name"),
+            Some(&Value::Str("Second".to_owned())),
+            "reload reads the bytes that changed after the seen-content read"
+        );
+        assert!(
+            !project.matches_seen_content(&changing, "proj", relative),
+            "content changing between the seen read and reload stays reportable"
+        );
     }
 
     #[test]

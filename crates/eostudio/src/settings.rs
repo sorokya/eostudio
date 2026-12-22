@@ -68,10 +68,17 @@ pub struct Settings {
     /// sync with the last saved project layout for compatibility with older settings.
     #[serde(default)]
     pub dock_layout: Option<String>,
+    /// Dock host client size when `dock_layout` was captured, so restoring it in
+    /// a smaller window can limit panel sizes to what fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dock_layout_size: Option<(i32, i32)>,
     /// Saved dock host layouts by canonical project path (RON text). Layouts are
     /// per project but stored with the user's settings, never inside the project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_layouts: BTreeMap<String, String>,
+    /// Dock host client size when each project layout was captured.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_layout_sizes: BTreeMap<String, (i32, i32)>,
     /// Remembered record-editor tab captions per canonical project path and table.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_tabs: BTreeMap<String, BTreeMap<String, String>>,
@@ -116,7 +123,9 @@ impl Default for Settings {
         Self {
             recent_projects: Vec::new(),
             dock_layout: None,
+            dock_layout_size: None,
             project_layouts: BTreeMap::new(),
+            project_layout_sizes: BTreeMap::new(),
             project_tabs: BTreeMap::new(),
             project_columns: BTreeMap::new(),
             project_workspace: BTreeMap::new(),
@@ -224,25 +233,56 @@ impl Settings {
 
     /// The saved layout for `project`, falling back to the default layout.
     pub fn layout_for(&self, project: Option<&str>) -> Option<&str> {
-        project
-            .and_then(|key| self.project_layouts.get(key).map(String::as_str))
-            .or(self.dock_layout.as_deref())
+        self.layout_with_size(project).map(|(layout, _)| layout)
+    }
+
+    /// The saved layout for `project` and the dock host size where it was captured.
+    pub fn layout_with_size(&self, project: Option<&str>) -> Option<(&str, Option<(i32, i32)>)> {
+        if let Some(key) = project
+            && let Some(text) = self.project_layouts.get(key)
+        {
+            return Some((
+                text,
+                self.project_layout_sizes
+                    .get(key)
+                    .copied()
+                    .or(self.dock_layout_size),
+            ));
+        }
+        self.dock_layout
+            .as_deref()
+            .map(|text| (text, self.dock_layout_size))
     }
 
     /// Saves (or clears) a layout for `project`. The default layout follows the most
     /// recent project layout so new projects inherit the user's arrangement; clearing
     /// a project layout also clears the default fallback.
-    pub fn set_layout(&mut self, project: Option<&str>, layout: Option<String>) {
+    pub fn set_layout(
+        &mut self,
+        project: Option<&str>,
+        layout: Option<String>,
+        size: Option<(i32, i32)>,
+    ) {
         if let Some(key) = project {
             match &layout {
                 Some(text) => {
                     self.project_layouts.insert(key.to_owned(), text.clone());
+                    match size {
+                        Some(size) => {
+                            self.project_layout_sizes.insert(key.to_owned(), size);
+                        }
+                        None => {
+                            self.project_layout_sizes.remove(key);
+                        }
+                    }
                 }
                 None => {
                     self.project_layouts.remove(key);
+                    self.project_layout_sizes.remove(key);
                 }
             }
         }
+        self.dock_layout_size = if layout.is_some() { size } else { None };
         self.dock_layout = layout;
     }
 
