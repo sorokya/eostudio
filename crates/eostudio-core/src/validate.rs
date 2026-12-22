@@ -9,7 +9,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::drops::effective_drop_rates;
+use crate::drops::{effective_drop_rates, format_percent};
 use crate::edit::RecordRef;
 use crate::index::{FieldPath, RefIndex, Source};
 use crate::keys::Key;
@@ -2098,7 +2098,10 @@ fn validate_unreachable_drops_for_owner(
                     .map(|&rate| u64::from(rate))
                     .sum();
                 format!(
-                    "drop {number}{item} drops at {effective_rate}/64000, not {stored_rate}/64000: earlier drops cover {covered}/64000"
+                    "drop {number}{item} drops at {} instead of {}: the rows above already use {}",
+                    format_percent(i64::from(effective_rate)),
+                    format_percent(i64::from(stored_rate)),
+                    format_percent(covered as i64)
                 )
             }
         } else if stored_rate == 0 {
@@ -2945,7 +2948,7 @@ mod tests {
         assert!(unreachable.iter().all(|p| p.severity == Severity::Info));
         assert_eq!(
             unreachable[0].message,
-            "drop 2 (item `coin`) drops at 9600/64000, not 20000/64000: earlier drops cover 54400/64000"
+            "drop 2 (item `coin`) drops at 15.00% instead of 31.25%: the rows above already use 85.00%"
         );
         assert_eq!(
             unreachable[0].location,
