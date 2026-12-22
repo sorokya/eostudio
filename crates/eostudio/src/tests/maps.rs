@@ -75,13 +75,32 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         )
     };
     h.click(toggle(0));
+    let after_active_hidden = {
+        let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
+        h.ui()[vp].renderer().scene().sprites.len()
+    };
+    assert_eq!(
+        after_active_hidden, initial_sprites,
+        "the active layer stays drawn while its eye is off"
+    );
+    let other_layer = project
+        .map_schema()
+        .and_then(|schema| schema.map.as_ref())
+        .and_then(|map| map.graphic_layers.get(1))
+        .map(|layer| layer.key.clone())
+        .expect("another graphic layer");
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc_key.clone(),
+        edit: crate::map_edit::MapEditMsg::SetActiveLayer(LayerId::Graphic(other_layer)),
+    }));
+    let _ = h.render();
     let after_toggle = {
         let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
         h.ui()[vp].renderer().scene().sprites.len()
     };
     assert!(
         after_toggle < initial_sprites,
-        "hiding ground reduces sprites: {initial_sprites} -> {after_toggle}"
+        "hiding ground reduces sprites once another layer is active: {initial_sprites} -> {after_toggle}"
     );
     h.click(toggle(0));
 
@@ -1260,7 +1279,12 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
             && warp_click.y < rect.bottom(),
         "warp tile is visible in the viewport: {screen_point:?} in {rect:?}"
     );
-    h.double_click(warp_click);
+    // Activate the hovered warp tile from the keyboard so the test does not
+    // depend on double-click timing under a loaded Windows test host.
+    h.pointer_move(warp_click);
+    h.focus_widget(viewport);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    h.render();
     let dest_doc = DocKey::Map(dest_key.clone());
     let dest_index = doc_index(&h, &dest_doc);
     {

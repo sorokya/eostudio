@@ -1125,14 +1125,28 @@ pub fn map_name<'a>(document: &'a MapDocument, schema: &'a Schema) -> &'a str {
         .unwrap_or("")
 }
 
-/// The map header's width field.
+/// The map header's width field: the highest valid X coordinate, not the
+/// number of tiles (`validate.rs` `map_in_bounds` accepts `x <= width`; the
+/// client `Mapprotection.cpp:534` does the same).
 pub fn map_width(document: &MapDocument, _schema: &Schema) -> i32 {
     record_int_or(&document.header, "width", 0)
 }
 
-/// The map header's height field.
+/// The map header's height field: the highest valid Y coordinate, not the
+/// number of tiles.
 pub fn map_height(document: &MapDocument, _schema: &Schema) -> i32 {
     record_int_or(&document.header, "height", 0)
+}
+
+/// The map's size in tiles (columns, rows). The stored header values are the
+/// highest coordinates, so the tile counts are one more than `map_width` and
+/// `map_height`. Use this helper wherever a map size is shown or iterated as
+/// tiles.
+pub fn map_tile_size(document: &MapDocument, schema: &Schema) -> (i32, i32) {
+    (
+        map_width(document, schema).max(-1).saturating_add(1),
+        map_height(document, schema).max(-1).saturating_add(1),
+    )
 }
 
 /// Map name for UI display, falling back to plain text such as `Unnamed map 2`
@@ -2087,6 +2101,18 @@ fn y_name_of(_fields: &[Field], y_name: &str) -> String {
 mod tests {
     use super::*;
     use crate::schema::presets;
+
+    #[test]
+    fn tile_size_is_one_more_than_the_stored_highest_coordinate() {
+        let schema = presets::load_table(presets::DEFAULT_PRESET, "maps").expect("maps schema");
+        let mut map = MapDocument::empty(&schema);
+        set_map_size(&mut map, &schema, 49, 49);
+        assert_eq!(map_width(&map, &schema), 49);
+        assert_eq!(map_height(&map, &schema), 49);
+        assert_eq!(map_tile_size(&map, &schema), (50, 50));
+        set_map_size(&mut map, &schema, 0, 0);
+        assert_eq!(map_tile_size(&map, &schema), (1, 1));
+    }
 
     #[test]
     fn explicit_zero_tiles_stay_distinct_from_absent_in_toml_and_edits() {

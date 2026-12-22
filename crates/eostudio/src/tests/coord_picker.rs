@@ -478,3 +478,106 @@ fn m5_f_coordinate_picker_bounds_use_case_bounds() {
         "Armor spec2 keeps the base field bounds"
     );
 }
+
+#[test]
+fn r2_maps_coordinate_picker_accepts_last_tile_and_reports_outside() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-coord-last") else {
+        eprintln!("skipping r2 coordinate last tile test: test data missing");
+        return;
+    };
+    let Some((some_map_key, some_map)) = project.map_documents.iter().next() else {
+        return;
+    };
+    let schema = project.map_schema().expect("maps schema");
+    let width = map_width(some_map, schema);
+    let height = map_height(some_map, schema);
+    let map_value = Value::Ref(RefValue::Key(some_map_key.clone()));
+    assert_eq!(
+        crate::editor::coord_picker::map_bounds_for_value(&project, Some(&map_value), true),
+        Some((0, i64::from(width))),
+        "X bounds include the last column"
+    );
+    assert_eq!(
+        crate::editor::coord_picker::map_bounds_for_value(&project, Some(&map_value), false),
+        Some((0, i64::from(height))),
+        "Y bounds include the last row"
+    );
+
+    let _ = h.render();
+    let teleport_key = find_teleport_with_map(&project);
+    let doc = m47_v1_open_record(&mut h, "items", &teleport_key);
+    if w2_editor(&h, &doc)
+        .tab_captions()
+        .iter()
+        .any(|caption| caption == "General")
+    {
+        select_doc_tab(&mut h, &doc, "General");
+    }
+    open_teleport_picker(&mut h, &doc, "spec1");
+    let (picker_map_key, last_tile) = {
+        let picker = h.app().coord_picker.as_ref().expect("picker open");
+        let key = picker.map_key.clone();
+        let map = project.map_documents.get(&key).expect("picker map");
+        let last = (map_width(map, schema), map_height(map, schema));
+        assert!(
+            picker.tile_allowed(map, schema, last),
+            "the last row and column are allowed: {last:?}"
+        );
+        assert!(
+            !picker.tile_allowed(map, schema, (last.0 + 1, last.1)),
+            "past the last column is outside"
+        );
+        (key, last)
+    };
+    let _ = picker_map_key;
+    h.send(Msg::CoordPicker(CoordPickerMsg::CenterOn {
+        tile: Some(last_tile),
+    }));
+    let _ = h.render();
+    let (point, _) = picker_tile_point(&h, last_tile);
+    h.click(point);
+    let _ = h.render();
+    assert!(
+        h.app().coord_picker.is_none(),
+        "clicking the last tile closes the picker"
+    );
+    assert_eq!(
+        record_value(&h, "items", &teleport_key, "spec2"),
+        Value::Int(i64::from(last_tile.0))
+    );
+    assert_eq!(
+        record_value(&h, "items", &teleport_key, "spec3"),
+        Value::Int(i64::from(last_tile.1))
+    );
+
+    // A rejected click tells the user why.
+    open_teleport_picker(&mut h, &doc, "spec1");
+    let outside_tile = {
+        let picker = h.app().coord_picker.as_ref().expect("picker open");
+        let map = project.map_documents.get(&picker.map_key).expect("map");
+        let w = map_width(map, schema);
+        let hgt = map_height(map, schema);
+        if w < 252 { (w + 1, 0) } else { (0, hgt + 1) }
+    };
+    h.send(Msg::CoordPicker(CoordPickerMsg::CenterOn {
+        tile: Some(outside_tile),
+    }));
+    let _ = h.render();
+    let rect = h
+        .widget_rect(h.app().coord_picker.as_ref().unwrap().map_view.viewport)
+        .expect("picker viewport visible");
+    h.click(Point::new(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+    ));
+    let _ = h.render();
+    assert!(h.app().coord_picker.is_some());
+    let status = h.app().status;
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("Outside the map"),
+        "rejected click explains itself: {message:?}"
+    );
+    h.press_key(BevelKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+}

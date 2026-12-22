@@ -340,8 +340,8 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
             "music picker shows the music.toml name"
         );
         assert_eq!(h.ui()[music_picker].selection(), Some(track_id as usize));
-        assert_eq!(h.ui()[size_handles.0].get_value(), old_width);
-        assert_eq!(h.ui()[size_handles.1].get_value(), old_height);
+        assert_eq!(h.ui()[size_handles.0].get_value(), old_width + 1);
+        assert_eq!(h.ui()[size_handles.1].get_value(), old_height + 1);
         assert!(
             h.ui()[size_handles.2].caption().is_empty() || !h.ui()[size_handles.2].is_visible(),
             "no warning when every entity is inside the map"
@@ -454,8 +454,8 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
     }
 
     // Shrinking confirms what will be removed, removes it, and is one undo step.
-    let new_width = 1;
-    let new_height = 1;
+    let (new_width_tiles, new_height_tiles) = (2, 2);
+    let (new_width, new_height) = (new_width_tiles - 1, new_height_tiles - 1);
     let before_resize = {
         let open = h.app().open.as_ref().expect("open project");
         open.project.map_documents[&map_key].clone()
@@ -478,8 +478,8 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         let size = props.size.as_ref().expect("size widget");
         let width = size.width;
         let height = size.height;
-        h.ui()[width].set_value(new_width);
-        h.ui()[height].set_value(new_height);
+        h.ui()[width].set_value(new_width_tiles);
+        h.ui()[height].set_value(new_height_tiles);
     }
     let entities_before: usize = old_map.entity_layers.values().map(Vec::len).sum::<usize>();
     {
