@@ -267,6 +267,109 @@ impl Dirty {
     }
 }
 
+impl Dirty {
+    fn take_excluding(
+        &mut self,
+        quest_dialects: &BTreeMap<Key, String>,
+        excluded: &BTreeSet<String>,
+        held: &mut Dirty,
+    ) {
+        macro_rules! move_set {
+            ($field:ident, |$item:ident| $path:expr) => {{
+                let mut moved = Vec::new();
+                self.$field.retain(|$item| {
+                    let path = $path;
+                    if excluded.contains(&path) {
+                        moved.push($item.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                held.$field.extend(moved);
+            }};
+        }
+        move_set!(schemas, |table| format!("{SCHEMA_DIR}/{table}.toml"));
+        move_set!(backups, |relative| format!("{BACKUP_DIR}/{relative}"));
+        move_set!(records, |item| format!("{}/{}.toml", item.0, item.1));
+        move_set!(deleted_records, |item| format!(
+            "{}/{}.toml",
+            item.0, item.1
+        ));
+        move_set!(maps, |key| format!("{MAPS_DIR}/{key}.toml"));
+        move_set!(deleted_maps, |key| format!("{MAPS_DIR}/{key}.toml"));
+        move_set!(quests, |key| {
+            let extension = quest_dialects.get(key).map(String::as_str).unwrap_or("oqf");
+            format!("{QUESTS_DIR}/{key}.{extension}")
+        });
+        move_set!(deleted_quests, |relative| relative.clone());
+        move_set!(quest_meta, |key| format!("{QUESTS_DIR}/{key}.toml"));
+        move_set!(deleted_quest_meta, |relative| relative.clone());
+        move_set!(passthrough, |relative| {
+            format!("{PASSTHROUGH_DIR}/{relative}")
+        });
+        move_set!(deleted_passthrough, |relative| {
+            format!("{PASSTHROUGH_DIR}/{relative}")
+        });
+        move_set!(client_files, |relative| {
+            format!("{CLIENT_DIR}/{relative}")
+        });
+        move_set!(deleted_client_files, |relative| {
+            format!("{CLIENT_DIR}/{relative}")
+        });
+        move_set!(gfx_meta, |file| format!("{GFX_DIR}/{file}/_meta.toml"));
+        move_set!(deleted_gfx_meta, |file| {
+            format!("{GFX_DIR}/{file}/_meta.toml")
+        });
+        move_set!(gfx_pngs, |item| format!(
+            "{GFX_DIR}/{}/{}.png",
+            item.0, item.1
+        ));
+        move_set!(deleted_gfx_pngs, |item| {
+            format!("{GFX_DIR}/{}/{}.png", item.0, item.1)
+        });
+        for (flag, path) in [
+            (&mut self.lock, LOCK_FILE),
+            (&mut self.manifest, MANIFEST_FILE),
+            (&mut self.formulas, FORMULAS_FILE),
+        ] {
+            if *flag && excluded.contains(path) {
+                *flag = false;
+                match path {
+                    LOCK_FILE => held.lock = true,
+                    MANIFEST_FILE => held.manifest = true,
+                    FORMULAS_FILE => held.formulas = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn merge(&mut self, other: Dirty) {
+        self.schemas.extend(other.schemas);
+        self.backups.extend(other.backups);
+        self.records.extend(other.records);
+        self.deleted_records.extend(other.deleted_records);
+        self.maps.extend(other.maps);
+        self.deleted_maps.extend(other.deleted_maps);
+        self.quests.extend(other.quests);
+        self.deleted_quests.extend(other.deleted_quests);
+        self.quest_meta.extend(other.quest_meta);
+        self.deleted_quest_meta.extend(other.deleted_quest_meta);
+        self.passthrough.extend(other.passthrough);
+        self.deleted_passthrough.extend(other.deleted_passthrough);
+        self.client_files.extend(other.client_files);
+        self.deleted_client_files.extend(other.deleted_client_files);
+        self.gfx_meta.extend(other.gfx_meta);
+        self.deleted_gfx_meta.extend(other.deleted_gfx_meta);
+        self.gfx_pngs.extend(other.gfx_pngs);
+        self.deleted_gfx_pngs.extend(other.deleted_gfx_pngs);
+        self.lock |= other.lock;
+        self.manifest |= other.manifest;
+        self.formulas |= other.formulas;
+    }
+}
+
 /// The in-memory project model.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -1726,6 +1829,30 @@ impl Project {
             project.clean_content.remove(LOCK_FILE);
         }
         Ok(project)
+    }
+
+    /// Saves the project while leaving dirty paths in `excluded` untouched and
+    /// still marked dirty (used to keep conflicted files out of a Git save).
+    pub fn save_excluding(
+        &mut self,
+        fs: &dyn Fs,
+        root: &str,
+        excluded: &BTreeSet<String>,
+    ) -> Result<(), ProjectError> {
+        if excluded.is_empty() {
+            return self.save(fs, root);
+        }
+        let quest_dialects: BTreeMap<Key, String> = self
+            .quests
+            .iter()
+            .map(|(key, source)| (key.clone(), source.dialect.extension().to_owned()))
+            .collect();
+        let mut held = Dirty::default();
+        self.dirty
+            .take_excluding(&quest_dialects, excluded, &mut held);
+        let result = self.save(fs, root);
+        self.dirty.merge(held);
+        result
     }
 
     /// Saves only dirty items to `root` through `fs`, comparing bytes before

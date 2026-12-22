@@ -595,7 +595,8 @@ impl App {
                     {
                         self.handle_problems(ui, crate::msg::ProblemsMsg::PlacesMenu { row });
                     }
-                } else if !crate::map_edit::context_menu::map_context_menu(self, ui, point)
+                } else if !git_panel::list_keyboard_context_menu(self, ui, point)
+                    && !crate::map_edit::context_menu::map_context_menu(self, ui, point)
                     && !git_panel::editor_context_menu(self, ui, point)
                 {
                     self.handle_tree_message(ui, TreeMsg::ContextMenu(point));
@@ -852,7 +853,7 @@ impl App {
     }
 
     /// Whether closing the project or exiting would lose unsaved edits.
-    fn has_unsaved_changes(&self) -> bool {
+    pub(crate) fn has_unsaved_changes(&self) -> bool {
         self.open
             .as_ref()
             .is_some_and(|open| open.project.is_dirty())
@@ -1930,9 +1931,32 @@ impl App {
         }
     }
 
+    /// Saves the project, keeping dirty files in `excluded` off disk and still
+    /// dirty in memory (used before Git actions that replace conflicted files).
+    /// Other files that are newer on disk still open the Changed on Disk dialog.
+    pub(crate) fn save_project_excluding(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        excluded_paths: &[String],
+    ) -> bool {
+        let (Some(_root), mut conflicts) = self.open_save_conflicts() else {
+            return false;
+        };
+        conflicts.retain(|path| !excluded_paths.contains(path));
+        if !conflicts.is_empty() {
+            crate::watch::show_save_conflicts(self, ui, &conflicts);
+            return false;
+        }
+        self.save_now_excluding(ui, excluded_paths)
+    }
+
     /// Performs the save after any Changed on Disk conflicts were resolved
     /// (or when Save was chosen as Keep Mine).
     pub(crate) fn save_project_now(&mut self, ui: &mut Ui<Msg>) -> bool {
+        self.save_now_excluding(ui, &[])
+    }
+
+    fn save_now_excluding(&mut self, ui: &mut Ui<Msg>, excluded_paths: &[String]) -> bool {
         let Some(root) = self
             .open
             .as_ref()
@@ -1943,21 +1967,32 @@ impl App {
         if self.block_save_if_invalid(ui) {
             return false;
         }
-        let Some(result) = self.edit_project(|project, _| project.save(&NativeFs, &root)) else {
+        let excluded: BTreeSet<String> = excluded_paths.iter().cloned().collect();
+        let Some(result) =
+            self.edit_project(|project, _| project.save_excluding(&NativeFs, &root, &excluded))
+        else {
             return false;
         };
         let result = result.map_err(|error| error.to_string());
         match result {
             Ok(()) => {
                 self.watch.on_project_saved(ui);
+                let project = self.open.as_ref().map(|open| open.project.clone());
                 for document in &mut self.documents {
+                    if crate::shell::git_reload::document_is_excluded(
+                        project.as_deref(),
+                        &document.key,
+                        &excluded,
+                    ) {
+                        continue;
+                    }
                     document.save_point = document.undo.save_point();
                     document.save_cursor = document.undo.cursor();
                     document.dirty = false;
                     let panel = document.panel;
                     ui.set_panel_dirty(panel, false);
                 }
-                crate::quest_doc::mark_saved(self);
+                crate::quest_doc::mark_saved_except(self, &excluded);
                 status::set_message(ui, self.status, "Project saved");
                 self.log_output(ui, "Saved project".to_owned());
                 git_panel::refresh_after_save(self, ui);

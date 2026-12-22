@@ -107,6 +107,34 @@ pub enum GitMsg {
     CreateBranch {
         name: String,
     },
+    /// Resolve one conflicted file by keeping our (HEAD) version.
+    UseMine {
+        path: String,
+    },
+    /// Resolve one conflicted file by keeping their (merged branch) version.
+    UseTheirs {
+        path: String,
+    },
+    /// Stage the working file for a conflicted path after markers are resolved.
+    MarkResolved {
+        path: String,
+    },
+    /// Open a conflicted/changed project file in its normal editor tab.
+    OpenFile {
+        path: String,
+    },
+    /// Discard working tree changes and put a file back to its last commit.
+    DiscardChanges {
+        path: String,
+    },
+    UseMineAll,
+    UseTheirsAll,
+    AbortMerge,
+    /// The answer to one of the Git confirmation / save prompts.
+    ConfirmResult {
+        kind: GitConfirmKind,
+        result: ModalResult,
+    },
     /// Open a working-tree semantic diff for `path`.
     OpenDiff {
         path: String,
@@ -211,6 +239,34 @@ pub enum GitRowAction {
     Stage,
     Unstage,
     History,
+    UseMine,
+    UseTheirs,
+    MarkResolved,
+    OpenFile,
+    DiscardChanges,
+}
+
+/// Pending confirmation / save prompt opened by a Git action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitConfirmKind {
+    Commit,
+    SwitchBranch(String),
+    Pull,
+    UseMine {
+        path: String,
+    },
+    UseTheirs {
+        path: String,
+    },
+    UseMineAll,
+    UseTheirsAll,
+    MarkResolved {
+        path: String,
+    },
+    DiscardRow(String),
+    AbortMerge,
+    /// A pull finished while the open project still has unsaved edits.
+    PullFinished,
 }
 
 /// Which branch modal dialog is open.
