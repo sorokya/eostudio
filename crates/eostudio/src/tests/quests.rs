@@ -27,16 +27,13 @@ fn load_fixture_sized<T>(
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config dir");
-    let files = read_tree(&server);
-    let mut project = Project::from_preset("0.0.28", "M8 C Test Project").expect("create preset");
-    vanilla::import(&files, &mut project).expect("import vanilla server test data");
-    let clients = read_client_tree(&client_dir);
-    client::import(&clients, &mut project).expect("import vanilla client test data");
-    let prepared = prepare(&mut project);
-    let root = project_dir.to_string_lossy().into_owned();
-    project
-        .save(&NativeFs, &root)
-        .expect("save fixture project");
+    let prepared = super::fixture::prepare_client_project(
+        &server,
+        &client_dir,
+        &project_dir,
+        "M8 C Test Project",
+        prepare,
+    );
     let hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let deadline = Instant::now() + Duration::from_secs(60);

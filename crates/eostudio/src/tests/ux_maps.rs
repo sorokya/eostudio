@@ -533,7 +533,7 @@ fn ux_map_diff_shot(width: u32, height: u32, suffix: &str) {
     ux_git(&repo, &["init", "-b", "main"]);
     ux_git(&repo, &["config", "user.name", "UX Maps"]);
     ux_git(&repo, &["config", "user.email", "ux-maps@example.test"]);
-    import_tree_test_project(&server, &client_dir, &repo);
+    import_tree_test_project_full(&server, &client_dir, &repo);
     ux_git(&repo, &["add", "-A"]);
     ux_git(&repo, &["commit", "-m", "base project"]);
 

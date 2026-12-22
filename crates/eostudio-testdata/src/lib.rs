@@ -1,5 +1,7 @@
 //! Locates the unpacked Endless Online server and client test data (DESIGN.md §9).
 
+pub mod fixture;
+
 use std::path::PathBuf;
 
 /// Returns the test data root: `$EOSTUDIO_TESTDATA` if set and existing, otherwise

@@ -50,7 +50,7 @@ fn open_app_with_target(
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config");
-    import_test_project_with_client(&server, &client_dir, &project_dir);
+    import_test_project_with_client_full(&server, &client_dir, &project_dir);
     for args in [
         vec!["init", "-q"],
         vec!["add", "."],

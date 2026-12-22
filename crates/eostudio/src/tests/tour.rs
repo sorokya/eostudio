@@ -2383,7 +2383,7 @@ fn m11_final_tour() {
 
     // Import the real server+client test project, seed a temporary Git repo
     // with base commit and working-tree changes for the Git panel/diffs.
-    let _ = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _ = import_test_project_with_client_full(&server, &client_dir, &project_dir);
     m11_git(&project_dir, &["init", "-q"]);
     m11_git(&project_dir, &["add", "."]);
     m11_git(&project_dir, &["commit", "-q", "-m", "base project"]);
@@ -3697,7 +3697,7 @@ fn ux_audit_tour() {
     };
     let temp = TempDir::new("ux-tour-refresh");
     let project_dir = temp.path.join("project");
-    let _initial = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _initial = import_test_project_with_client_full(&server, &client_dir, &project_dir);
     m11_git(&project_dir, &["init", "-q"]);
     m11_git(&project_dir, &["add", "."]);
     m11_git(&project_dir, &["commit", "-q", "-m", "base project"]);

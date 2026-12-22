@@ -1676,6 +1676,7 @@ tab = "General"
 help = "NPC reference for icon checks."
 order = 999
 "#;
+    unshare_file(&schema_path);
     fs::write(
         &schema_path,
         format!(

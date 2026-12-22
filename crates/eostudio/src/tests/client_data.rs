@@ -38,20 +38,23 @@ fn type_into(h: &mut Harness<App>, edit: Handle<Edit<Msg>>, text: &str) {
 }
 
 fn load_fixture(label: &str) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
-    load_fixture_with(label, |_| {})
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    super::fixture::materialize_client_named(
+        &server,
+        &client_dir,
+        &project_dir,
+        "M6 A Test Project",
+    );
+    Some(open_fixture(temp, config, project_dir, 1100, 720))
 }
 
 fn load_fixture_with(
     label: &str,
-    modify: impl FnOnce(&mut Project),
-) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
-    load_fixture_at(label, 1100, 720, modify)
-}
-
-fn load_fixture_at(
-    label: &str,
-    width: u32,
-    height: u32,
     modify: impl FnOnce(&mut Project),
 ) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
     let server = eostudio_testdata::server()?;
@@ -60,19 +63,62 @@ fn load_fixture_at(
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config");
-    let server_files = read_tree(&server);
-    let mut project = Project::from_preset("0.0.28", "M6 A Test Project").expect("preset");
-    vanilla::import(&server_files, &mut project).expect("import vanilla");
-    let client_files = read_client_tree(&client_dir);
-    client::import(&client_files, &mut project).expect("import client");
-    modify(&mut project);
-    let root = project_dir.to_string_lossy().into_owned();
-    project.save(&NativeFs, &root).expect("save project");
+    super::fixture::prepare_client_project(
+        &server,
+        &client_dir,
+        &project_dir,
+        "M6 A Test Project",
+        modify,
+    );
+    Some(open_fixture(temp, config, project_dir, 1100, 720))
+}
+
+/// Real server+client import for client-data tests whose subject is the import itself.
+fn load_real_import_fixture(
+    label: &str,
+) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    real_import_test_project_with_client(&server, &client_dir, &project_dir);
+    Some(open_fixture(temp, config, project_dir, 1100, 720))
+}
+
+fn load_fixture_at(
+    label: &str,
+    width: u32,
+    height: u32,
+) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    super::fixture::materialize_client_named(
+        &server,
+        &client_dir,
+        &project_dir,
+        "M6 A Test Project",
+    );
+    Some(open_fixture(temp, config, project_dir, width, height))
+}
+
+fn open_fixture(
+    temp: TempDir,
+    config: PathBuf,
+    project_dir: PathBuf,
+    width: u32,
+    height: u32,
+) -> (Harness<App>, TempDir, TestHooks, Arc<Project>) {
     let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     load_project(&mut h, &project_dir);
     let project = h.app().open.as_ref().expect("open").project.clone();
-    Some((h, temp, hooks, project))
+    (h, temp, hooks, project)
 }
 
 fn project_edf(project: &Project, file: &str) -> eostudio_formats::edf::EdfFile {
@@ -390,7 +436,7 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
 
 #[test]
 fn m6_a_edf_preserves_encoding_and_trailing_newline_through_save_load_export_import() {
-    let Some((mut h, temp, _hooks, _project)) = load_fixture("m6-a-edf-export") else {
+    let Some((mut h, temp, _hooks, _project)) = load_real_import_fixture("m6-a-edf-export") else {
         eprintln!("skipping m6_a_edf_preserves_encoding: test data is missing");
         return;
     };
@@ -912,7 +958,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
 
 #[test]
 fn m6_a_edited_help_survives_save_load_export_import() {
-    let Some((mut h, temp, _hooks, _project)) = load_fixture("m6-a-cycle") else {
+    let Some((mut h, temp, _hooks, _project)) = load_real_import_fixture("m6-a-cycle") else {
         eprintln!(
             "skipping m6_a_edited_help_survives_save_load_export_import: test data is missing"
         );
@@ -1907,8 +1953,7 @@ fn fb5_words_string_data_has_no_embedded_line_breaks() {
 fn fb5_client_string_screenshots() {
     for (width, height, suffix) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
         let label = format!("fb5-client-shots-{suffix}");
-        let Some((mut h, _temp, _hooks, _project)) = load_fixture_at(&label, width, height, |_| {})
-        else {
+        let Some((mut h, _temp, _hooks, _project)) = load_fixture_at(&label, width, height) else {
             eprintln!("skipping fb5_client_string_screenshots: test data is missing");
             return;
         };
@@ -3145,8 +3190,7 @@ fn r2_content_strings_row_menu_matches_indexed_rules() {
 fn r2_content_text_and_sheet_editor_screenshots() {
     for (width, height, suffix) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
         let label = format!("r2-content-shots-{suffix}");
-        let Some((mut h, _temp, _hooks, _project)) = load_fixture_at(&label, width, height, |_| {})
-        else {
+        let Some((mut h, _temp, _hooks, _project)) = load_fixture_at(&label, width, height) else {
             eprintln!(
                 "skipping r2_content_text_and_sheet_editor_screenshots: test data is missing"
             );

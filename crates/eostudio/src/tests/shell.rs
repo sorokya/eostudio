@@ -26,7 +26,7 @@ fn opens_imported_project_lists_problems_and_opens_document() {
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
-    import_test_project(&server, &project_dir);
+    real_import_test_project(&server, &project_dir);
     let _hooks = TestHooks::set(Some(config), Some(project_dir));
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");

@@ -1376,7 +1376,8 @@ fn r2_content_sheet_moves_reorder_exactly_at_both_ends_and_undo_redo() {
 
 #[test]
 fn r2_content_sheet_move_refuses_unreadable_frame_and_changes_nothing() {
-    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r2-content-badmove") else {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project_full("r2-content-badmove")
+    else {
         eprintln!("skipping r2_content_sheet_move_refuses...: test data is missing");
         return;
     };
@@ -1448,7 +1449,7 @@ fn r2_content_sheet_move_refuses_unreadable_frame_and_changes_nothing() {
 
 #[test]
 fn r2_content_sheet_frame_edits_are_all_or_nothing() {
-    let Some((mut h, temp, _hooks, _project)) = g1_import_project("r2-content-atomic") else {
+    let Some((mut h, temp, _hooks, _project)) = g1_import_project_full("r2-content-atomic") else {
         eprintln!("skipping r2_content_sheet_frame_edits_are_all_or_nothing: test data is missing");
         return;
     };

@@ -2849,9 +2849,19 @@ fn robustness_record_editor_layout_survives_hidden_resize_and_dock_changes() {
     );
 }
 
-#[test]
-fn robustness_large_fill_completes_quickly_in_one_undo_step() {
-    let temp = TempDir::new("robust-fill-limit");
+fn run_large_fill(
+    label: &str,
+) -> (
+    Duration,
+    TempDir,
+    TestHooks,
+    Harness<App>,
+    DocKey,
+    Key,
+    usize,
+    usize,
+) {
+    let temp = TempDir::new(label);
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config");
@@ -2869,7 +2879,7 @@ fn robustness_large_fill_completes_quickly_in_one_undo_step() {
         .expect("lock map");
     let root = project_dir.to_string_lossy().into_owned();
     project.save(&NativeFs, &root).expect("save project");
-    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_project_open(&mut h, &project_dir, Duration::from_secs(30));
     let doc = DocKey::Map(map_key.clone());
@@ -2898,11 +2908,11 @@ fn robustness_large_fill_completes_quickly_in_one_undo_step() {
     h.click(Point::new(rect.x + sx, rect.y + sy));
     let elapsed = started.elapsed();
     let _ = h.render();
-    assert!(
-        elapsed < Duration::from_secs(5),
-        "large fill completes quickly with the bulk command ({elapsed:?})"
-    );
-    let map = &h.app().open.as_ref().expect("open").project.map_documents[&map_key];
+    (elapsed, temp, hooks, h, doc, map_key, undo_before, undo_len)
+}
+
+fn assert_large_fill_state(h: &Harness<App>, map_key: &Key, undo_before: usize, undo_len: usize) {
+    let map = &h.app().open.as_ref().expect("open").project.map_documents[map_key];
     assert_eq!(
         map.entity_layers.get("doors").map(Vec::len).unwrap_or(0),
         101 * 101,
@@ -2917,6 +2927,13 @@ fn robustness_large_fill_completes_quickly_in_one_undo_step() {
         undo_len + 1,
         "the bulk fill is one undo step"
     );
+}
+
+#[test]
+fn robustness_large_fill_completes_quickly_in_one_undo_step() {
+    let (_elapsed, _temp, _hooks, mut h, _doc, map_key, undo_before, undo_len) =
+        run_large_fill("robust-fill-limit");
+    assert_large_fill_state(&h, &map_key, undo_before, undo_len);
     h.send(Msg::Menu(MenuMsg::Undo));
     let _ = h.render();
     let map = &h.app().open.as_ref().expect("open").project.map_documents[&map_key];
@@ -2925,6 +2942,20 @@ fn robustness_large_fill_completes_quickly_in_one_undo_step() {
             .get("doors")
             .is_none_or(|records| records.is_empty()),
         "undo removes the bulk fill"
+    );
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_large_fill_completes_quickly_in_one_undo_step() {
+    let (elapsed, _temp, _hooks, h, _doc, map_key, undo_before, undo_len) =
+        run_large_fill("perf-large-fill-limit");
+    assert_large_fill_state(&h, &map_key, undo_before, undo_len);
+    perf_budget(
+        "large fill one undo step",
+        elapsed.as_secs_f64() * 1000.0,
+        5000.0,
+        false,
     );
 }
 

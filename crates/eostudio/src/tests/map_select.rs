@@ -128,39 +128,24 @@ fn focus_view(h: &mut Harness<App>, doc: &DocKey) {
     h.render();
 }
 
-/// Sends the app the same double-click mouse event the viewport would produce
-/// for `tile`, without relying on wall-clock timing between the harness's two
-/// synthetic clicks (under load they can be more than bevel's 500 ms double
-/// click window apart).
+/// Double-clicks a map tile through the harness (which scripts the click count, so
+/// the test does not depend on wall-clock timing under load).
 fn double_click_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
-    let position = {
+    let (position, rect) = {
         let map = map_doc_at(h, doc);
         let (sx, sy) = map.tile_screen_point(tile);
-        Point::new(sx, sy)
+        let viewport = map.viewport;
+        let rect = h.widget_rect(viewport).expect("map viewport visible");
+        (Point::new(rect.x + sx, rect.y + sy), rect)
     };
-    h.send(Msg::Map(MapMsg::Mouse {
-        doc: doc.clone(),
-        event: bevel::MouseEvent {
-            kind: bevel::MouseKind::Down(MouseButton::Left),
-            position,
-            buttons: bevel::MouseButtons {
-                left: true,
-                ..bevel::MouseButtons::default()
-            },
-            modifiers: Modifiers::NONE,
-            clicks: 2,
-        },
-    }));
-    h.send(Msg::Map(MapMsg::Mouse {
-        doc: doc.clone(),
-        event: bevel::MouseEvent {
-            kind: bevel::MouseKind::Up(MouseButton::Left),
-            position,
-            buttons: bevel::MouseButtons::default(),
-            modifiers: Modifiers::NONE,
-            clicks: 1,
-        },
-    }));
+    assert!(
+        position.x >= rect.x
+            && position.x < rect.right()
+            && position.y >= rect.y
+            && position.y < rect.bottom(),
+        "tile {tile:?} is visible in the map viewport"
+    );
+    h.double_click(position);
     h.render();
 }
 

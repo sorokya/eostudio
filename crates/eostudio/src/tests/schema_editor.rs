@@ -1713,7 +1713,7 @@ fn fb5_nosim_fresh_import_schema_update_has_no_changes() {
     };
     let temp = TempDir::new("fb5-nosim-fresh-schema");
     let project_dir = temp.path.join("project");
-    import_test_project(&server, &project_dir);
+    real_import_test_project(&server, &project_dir);
     let (_guard, mut h) = launch(project_dir, 1100, 720);
     let _ = h.render();
     h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
