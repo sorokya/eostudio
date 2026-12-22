@@ -4543,6 +4543,31 @@ impl UndoStack {
             .map(|outcome| outcome.command.is_some())
     }
 
+    /// Reverts the most recent command and removes it from the history, as if
+    /// it had never been recorded (used to take back a click that turned out
+    /// to be the first half of a double-click). Returns whether a command was
+    /// reverted.
+    pub fn undo_and_drop(
+        &mut self,
+        project: &mut Project,
+        refs: &mut RefIndex,
+    ) -> Result<bool, EditError> {
+        let Some(index) = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.applied)
+            .max_by_key(|(_, entry)| entry.seq)
+            .map(|(index, _)| index)
+        else {
+            return Ok(false);
+        };
+        self.entries[index].command.revert(project, refs)?;
+        self.entries.remove(index);
+        project.recompute_dirty();
+        Ok(true)
+    }
+
     /// Reapplies the next reverted command. Returns whether a redo changed anything.
     pub fn redo(&mut self, project: &mut Project, refs: &mut RefIndex) -> Result<bool, EditError> {
         self.redo_matching(project, refs, |_| true)

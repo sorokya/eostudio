@@ -367,6 +367,8 @@ fn handle_changed(app: &mut App, ui: &mut Ui<Msg>, paths: Vec<String>) {
         }
         (root, external)
     };
+    // A stroke still being drawn is an unsaved edit like any other.
+    app.finish_live_map_strokes(ui);
     let mut reload_paths = Vec::new();
     let mut conflicts = Vec::new();
     for path in paths {
@@ -536,6 +538,7 @@ fn use_disk_conflicts(app: &mut App, ui: &mut Ui<Msg>, only: Option<usize>) {
         app.changed_on_disk_dialog = Some(dialog);
         return;
     };
+    app.finish_live_map_strokes(ui);
     let Some(report) = app.edit_project(|project, refs| {
         let report = project.reload_changed_forced(&NativeFs, &root, &chosen_paths);
         if report.has_model_changes() {

@@ -752,6 +752,7 @@ impl App {
         match message {
             DockMsg::CloseRequested(id) => self.request_close_panel(ui, &id),
             DockMsg::Activate(id) => {
+                self.finish_live_map_strokes(ui);
                 if matches!(id.as_str(), dock::PROBLEMS_ID | dock::OUTPUT_ID) {
                     self.restore_problems_height(ui);
                 }
@@ -803,6 +804,7 @@ impl App {
     /// Handles a user close request from the dock: documents ask before discarding a
     /// dirty record; tool panels still hide so View can restore them.
     fn request_close_panel(&mut self, ui: &mut Ui<Msg>, id: &str) {
+        self.finish_live_map_strokes(ui);
         if let Some(index) = self
             .documents
             .iter()
@@ -982,6 +984,7 @@ impl App {
     }
 
     fn request_close_project(&mut self, ui: &mut Ui<Msg>) {
+        self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
         if !self.has_unsaved_changes() {
             self.close_project_now(ui);
@@ -999,6 +1002,7 @@ impl App {
     }
 
     fn request_exit(&mut self, ui: &mut Ui<Msg>) {
+        self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
         if !self.has_unsaved_changes() {
             self.exit_now(ui);
@@ -1286,6 +1290,9 @@ impl App {
                 return;
             }
         };
+        if matches!(action, ViewMsg::MapTool(_)) {
+            self.finish_live_map_strokes(ui);
+        }
         if matches!(action, ViewMsg::OpenBrushShapeEditor) {
             let Some(state) = self.documents[index].map.as_ref() else {
                 return;
@@ -1728,6 +1735,7 @@ impl App {
     /// Opens or creates another project, asking Save / Don't Save / Cancel first when the
     /// current project has unsaved edits (matching Close Project and Exit).
     pub(crate) fn request_project_switch(&mut self, ui: &mut Ui<Msg>, target: PendingSwitch) {
+        self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
         if self.open.is_none() || !self.has_unsaved_changes() {
             self.complete_project_switch(ui, target);
@@ -1970,10 +1978,11 @@ impl App {
         );
     }
 
-    /// The first step of every save: applies the value still being typed, stops
-    /// on invalid input (no root is returned), then lists the files that are
-    /// newer on disk, so the last typed value is part of that check.
+    /// The first step of every save: ends a map stroke still being drawn, applies
+    /// the value still being typed, stops on invalid input (no root is returned),
+    /// then lists the files that are newer on disk, so both are part of that check.
     fn open_save_conflicts(&mut self, ui: &mut Ui<Msg>) -> (Option<String>, Vec<String>) {
+        self.finish_live_map_strokes(ui);
         let committed = self.commit_focused_edit(ui);
         if self.block_save_if_invalid(ui) || !committed {
             return (None, Vec::new());
@@ -2638,6 +2647,7 @@ impl App {
     /// Focuses the first field of an open record document, so Tab and document shortcuts
     /// continue from inside the active document.
     pub(crate) fn focus_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        self.finish_live_map_strokes(ui);
         let Some(index) = self
             .documents
             .iter()
@@ -2701,6 +2711,7 @@ impl App {
     }
 
     fn close_all_documents(&mut self, ui: &mut Ui<Msg>) {
+        self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
         let mut prompted = false;
         while !self.documents.is_empty() {
@@ -2831,7 +2842,7 @@ impl App {
     }
 
     fn undo_redo(&mut self, ui: &mut Ui<Msg>, undo: bool) {
-        // r2-maps: finish any live map stroke here before undoing/redoing.
+        self.finish_live_map_strokes(ui);
         let committed = self.commit_focused_edit(ui);
         let invalid = self.focused_invalid_input(ui);
         if !committed || invalid.is_some() {
@@ -7136,6 +7147,7 @@ impl App {
                         | bevel::MouseButton::Back
                         | bevel::MouseButton::Forward
                 ) | bevel::MouseKind::Move
+                    | bevel::MouseKind::Leave
                     | bevel::MouseKind::Up(bevel::MouseButton::Left)
             )
         {
@@ -7332,6 +7344,9 @@ impl App {
                         bevel::Key::Char(ch)
                             if crate::map_edit::tools::Tool::from_shortcut(ch).is_some()
                     );
+                if tool_shortcut {
+                    self.finish_live_map_strokes(ui);
+                }
                 let Some(open) = self.open.as_ref() else {
                     return;
                 };
@@ -7817,7 +7832,7 @@ impl App {
         let DocKey::Map(map_key) = doc else {
             return;
         };
-        let Some((width, height)) = self.properties_dock.as_ref().and_then(|dock| {
+        let Some((width_tiles, height_tiles)) = self.properties_dock.as_ref().and_then(|dock| {
             if dock.map_key != *map_key {
                 return None;
             }
@@ -7826,6 +7841,7 @@ impl App {
         }) else {
             return;
         };
+        let (width, height) = (width_tiles - 1, height_tiles - 1);
         let plan = {
             let Some(open) = self.open.as_ref() else {
                 return;
@@ -7858,20 +7874,27 @@ impl App {
                 ui,
                 self.form,
                 doc,
-                width,
-                height,
+                width_tiles,
+                height_tiles,
                 &schema,
                 &plan.summary,
             ));
             return;
         }
-        self.commit_map_resize(ui, doc, width, height, command, plan.summary);
+        self.commit_map_resize(ui, doc, width_tiles, height_tiles, command, plan.summary);
     }
 
-    fn apply_map_resize(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, width: i32, height: i32) {
+    fn apply_map_resize(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        width_tiles: i32,
+        height_tiles: i32,
+    ) {
         let DocKey::Map(map_key) = doc else {
             return;
         };
+        let (width, height) = (width_tiles - 1, height_tiles - 1);
         let plan = {
             let Some(open) = self.open.as_ref() else {
                 return;
@@ -7890,7 +7913,7 @@ impl App {
             self.refresh_properties_dock(ui);
             return;
         };
-        self.commit_map_resize(ui, doc, width, height, command, plan.summary);
+        self.commit_map_resize(ui, doc, width_tiles, height_tiles, command, plan.summary);
     }
 
     fn commit_map_resize(

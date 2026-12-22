@@ -58,6 +58,10 @@ pub const CURSOR_RESOURCE: u32 = 124;
 pub const CURSOR_FRAME_WIDTH: i32 = 64;
 pub const CURSOR_FRAME_HEIGHT: i32 = 32;
 
+/// Alpha of the tile-spec overlay and its preview, light enough to keep the
+/// map art readable when Specs is on by default.
+pub const SPEC_OVERLAY_ALPHA: u8 = 96;
+
 /// Resource id base for synthetic tile-spec overlay bitmaps inside
 /// [`EDITOR_MARKER_GFX`] (`200 + spec value`).
 pub const SPEC_MARKER_BASE: u32 = 200;
@@ -1011,7 +1015,7 @@ fn push_preview_overlays(
             src_rect: None,
             dst: origin,
             flip_x: false,
-            blend: preview_blend(Blend::Alpha(150), preview.alpha),
+            blend: preview_blend(Blend::Alpha(SPEC_OVERLAY_ALPHA), preview.alpha),
         });
     }
     for marker in &preview.markers {
@@ -1498,7 +1502,7 @@ fn push_spec_overlay(
                 src_rect: None,
                 dst: origin,
                 flip_x: false,
-                blend: Blend::Alpha(150),
+                blend: Blend::Alpha(SPEC_OVERLAY_ALPHA),
             });
         }
     }

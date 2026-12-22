@@ -22,7 +22,7 @@ use eostudio_core::gfx_lib;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
     LookupEntry, MapDocument, entity_coord, entity_layer_records, lookup_entries, map_height,
-    map_width,
+    map_tile_size, map_width,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::Value;
@@ -222,8 +222,6 @@ pub enum HeaderWidget {
 /// Size width/height spins, Resize button and clipped-entity notice.
 #[derive(Debug)]
 pub struct SizeWidgets {
-    pub width_field: String,
-    pub height_field: String,
     pub width: Handle<SpinEdit<Msg>>,
     pub height: Handle<SpinEdit<Msg>>,
     #[allow(dead_code)]
@@ -358,17 +356,21 @@ pub fn build_dock(
         {
             if !built_size {
                 built_size = true;
-                let width_bounds = int_bounds(&width_field.ty);
-                let height_bounds = int_bounds(&height_field.ty);
+                let width_bounds = tile_bounds(&width_field.ty);
+                let height_bounds = tile_bounds(&height_field.ty);
+                let width_name =
+                    format!("Map {} in tiles", field_label(width_field).to_lowercase());
+                let height_name =
+                    format!("Map {} in tiles", field_label(height_field).to_lowercase());
                 add_label(ui, body, "Size".to_owned(), MARGIN, y + 3, LABEL_WIDTH);
                 let width_spin = ui.add(
                     body,
                     SpinEdit::new()
                         .range(width_bounds.0, width_bounds.1)
-                        .accessible_name("Map width")
+                        .accessible_name(width_name)
                         .bounds(CONTROL_X, y, 46, 21)
                         .anchors(Anchors::LEFT | Anchors::TOP)
-                        .hint(field_help(width_field)),
+                        .hint(format!("{} in tiles", field_label(width_field))),
                 );
                 ui.add(
                     body,
@@ -381,10 +383,10 @@ pub fn build_dock(
                     body,
                     SpinEdit::new()
                         .range(height_bounds.0, height_bounds.1)
-                        .accessible_name("Map height")
+                        .accessible_name(height_name)
                         .bounds(CONTROL_X + 64, y, 48, 21)
                         .anchors(Anchors::LEFT | Anchors::TOP)
-                        .hint(field_help(height_field)),
+                        .hint(format!("{} in tiles", field_label(height_field))),
                 );
                 let resize_doc = doc.clone();
                 let resize = ui.add(
@@ -405,8 +407,6 @@ pub fn build_dock(
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
                 );
                 size = Some(SizeWidgets {
-                    width_field: width_field.name.clone(),
-                    height_field: height_field.name.clone(),
                     width: width_spin,
                     height: height_spin,
                     resize,
@@ -841,8 +841,7 @@ pub fn refresh(
         }
     }
     if let Some(size) = &dock.size {
-        let width = map_header_i32(map, &size.width_field).unwrap_or(0);
-        let height = map_header_i32(map, &size.height_field).unwrap_or(0);
+        let (width, height) = map_tile_size(map, schema);
         if ui[size.width].get_value() != width {
             ui[size.width].set_value(width);
         }
@@ -1133,6 +1132,13 @@ fn int_bounds(ty: &FieldType) -> (i32, i32) {
     let min = i32::try_from(*min).unwrap_or(i32::MIN);
     let max = i32::try_from(*max).unwrap_or(i32::MAX);
     (min.min(max), max.max(min))
+}
+
+/// Tile-count bounds for a stored map width/height field: the schema stores
+/// the highest coordinate, so a stored 0..=252 allows 1..=253 tiles.
+fn tile_bounds(ty: &FieldType) -> (i32, i32) {
+    let (min, max) = int_bounds(ty);
+    (min.saturating_add(1).max(1), max.saturating_add(1))
 }
 
 fn enum_variants(schema: &Schema, ty: &FieldType) -> Vec<String> {

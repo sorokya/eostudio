@@ -57,6 +57,9 @@ pub fn build_preview_with_alpha(
     alpha: u8,
 ) -> Option<MapPreview> {
     let hover = hover_tile?;
+    if crate::map_edit::paint_block_reason(schema, edit).is_some() {
+        return None;
+    }
     let tool = edit.tool;
     let width = map_width(map, schema);
     let height = map_height(map, schema);
