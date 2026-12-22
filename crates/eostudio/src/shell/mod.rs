@@ -7,6 +7,7 @@ pub mod doc_header;
 pub mod dock;
 pub mod find;
 pub mod git_panel;
+pub mod git_reload;
 pub mod menus;
 pub mod problems;
 pub mod project_tree;
