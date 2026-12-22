@@ -18,7 +18,7 @@ use crate::diff::{DiffSide, EditStatus, FileChange, TextLineKind};
 use crate::error::GitError;
 use crate::map_diff::MapEntityKind;
 use crate::project::{PathKind, map_path};
-use crate::repo::{GitRepo, StatusKind};
+use crate::repo::{ConflictKind, ConflictSide, GitRepo, RepoOperation, StatusKind};
 
 fn init_env() {
     static ONCE: Once = Once::new();
@@ -94,6 +94,7 @@ fn git_ok(dir: Option<&Path>, args: &[&str]) -> String {
 fn init_repo(root: &Path) {
     std::fs::create_dir_all(root).expect("create repo dir");
     git_ok(Some(root), &["init", "-b", "main"]);
+    git_ok(Some(root), &["config", "core.autocrlf", "false"]);
     git_ok(Some(root), &["config", "user.name", "Config Author"]);
     git_ok(
         Some(root),
@@ -406,6 +407,7 @@ fn push_pull_fetch_local_bare_remote_and_failing_remote() {
         Some(temp.path()),
         &["clone", remote_url, repo_b.to_str().expect("repo b path")],
     );
+    git_ok(Some(&repo_b), &["config", "core.autocrlf", "false"]);
     git_ok(Some(&repo_b), &["config", "user.name", "Config Author"]);
     git_ok(
         Some(&repo_b),
@@ -787,5 +789,898 @@ fn semantic_diff_quest_and_client_text_hunks() {
         client_lines
             .iter()
             .any(|line| { line.kind == TextLineKind::Added && line.text == "line two changed" })
+    );
+}
+
+fn setup_conflict_repo(label: &str) -> (TempDir, std::path::PathBuf, GitRepo) {
+    let temp = TempDir::new(label);
+    let root = temp.path().to_path_buf();
+    init_repo(&root);
+    write_file(&root, "mod.txt", "base\n");
+    write_file(&root, "del_them.txt", "base\n");
+    write_file(&root, "del_us.txt", "base\n");
+    std::fs::write(
+        root.join("b.png"),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRbase",
+    )
+    .expect("write png");
+    git_add_all_commit(&root, "base");
+    git_ok(Some(&root), &["checkout", "-b", "side"]);
+    write_file(&root, "mod.txt", "side\n");
+    write_file(&root, "del_them.txt", "side\n");
+    std::fs::remove_file(root.join("del_us.txt")).expect("delete del_us on side");
+    std::fs::write(
+        root.join("b.png"),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRside",
+    )
+    .expect("write png side");
+    write_file(&root, "added.txt", "side added\n");
+    git_add_all_commit(&root, "side");
+    git_ok(Some(&root), &["checkout", "main"]);
+    write_file(&root, "mod.txt", "main\n");
+    std::fs::remove_file(root.join("del_them.txt")).expect("delete del_them on main");
+    write_file(&root, "del_us.txt", "main\n");
+    std::fs::write(
+        root.join("b.png"),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRmain",
+    )
+    .expect("write png main");
+    write_file(&root, "added.txt", "main added\n");
+    git_add_all_commit(&root, "main");
+    let merge = git_command(Some(&root), &["merge", "side"]);
+    assert!(!merge.status.success(), "merge should conflict");
+    let repo = GitRepo::open(&root).expect("open repo");
+    (temp, root, repo)
+}
+
+#[test]
+fn status_reports_every_conflict_kind_and_binary_flag() {
+    let (_temp, _root, repo) = setup_conflict_repo("conflict-kinds");
+    let statuses = repo.status().expect("status");
+    assert_eq!(
+        status_for(&statuses, "mod.txt").conflict_kind,
+        Some(ConflictKind::BothModified)
+    );
+    // del_them.txt was deleted on our side (HEAD/main) and modified by theirs.
+    assert_eq!(
+        status_for(&statuses, "del_them.txt").conflict_kind,
+        Some(ConflictKind::DeletedByUs)
+    );
+    // del_us.txt was modified on our side and deleted by theirs.
+    assert_eq!(
+        status_for(&statuses, "del_us.txt").conflict_kind,
+        Some(ConflictKind::DeletedByThem)
+    );
+    assert_eq!(
+        status_for(&statuses, "added.txt").conflict_kind,
+        Some(ConflictKind::BothAdded)
+    );
+    let png = status_for(&statuses, "b.png");
+    assert_eq!(png.conflict_kind, Some(ConflictKind::BothModified));
+    assert!(png.binary, "PNG conflict is marked binary");
+    assert!(!status_for(&statuses, "mod.txt").binary);
+
+    let state = repo.operation_state().expect("operation state");
+    let RepoOperation::Merge { heads, message } = state else {
+        panic!("expected merge state, got {state:?}");
+    };
+    assert_eq!(heads.len(), 1);
+    assert_eq!(heads[0].len(), 40);
+    assert!(message.contains("side"), "{message}");
+}
+
+#[test]
+fn stage_refuses_conflicted_files_with_markers_and_stages_the_rest() {
+    let (_temp, root, repo) = setup_conflict_repo("stage-markers");
+    write_file(&root, "new.txt", "new\n");
+    let outcome = repo
+        .stage_checked(&["mod.txt", "new.txt"])
+        .expect("stage batch");
+    assert!(
+        outcome.staged.contains(&"new.txt".to_owned()),
+        "{outcome:?}"
+    );
+    assert!(
+        outcome
+            .refused_conflict_markers
+            .contains(&"mod.txt".to_owned()),
+        "{outcome:?}"
+    );
+    let refused = repo
+        .stage(&["mod.txt"])
+        .expect_err("stage refuses a conflicted file with markers");
+    assert!(refused.to_string().contains("mod.txt"), "{refused}");
+    let statuses = repo.status().expect("status");
+    assert!(
+        status_for(&statuses, "mod.txt").conflicted,
+        "conflicted file stays conflicted"
+    );
+    assert!(
+        !status_for(&statuses, "new.txt").untracked,
+        "the rest of the batch is staged"
+    );
+    let unmerged = git_ok(Some(&root), &["ls-files", "-u"]);
+    assert!(unmerged.contains("mod.txt"), "{unmerged}");
+    let new_entry = git_ok(Some(&root), &["ls-files", "--stage", "new.txt"]);
+    assert!(new_entry.starts_with("100644 "), "{new_entry}");
+
+    // Removing the markers lets Mark as Resolved stage it.
+    write_file(&root, "mod.txt", "resolved\n");
+    let outcome = repo.stage_checked(&["mod.txt"]).expect("stage resolved");
+    assert!(outcome.staged.contains(&"mod.txt".to_owned()));
+    assert!(outcome.refused_conflict_markers.is_empty());
+    assert!(!status_for(&repo.status().expect("status"), "mod.txt").conflicted);
+}
+
+#[test]
+fn resolve_conflicts_use_mine_and_theirs_handle_deletions_and_binary() {
+    let (_temp, root, repo) = setup_conflict_repo("resolve-sides");
+    // Use Mine on modified text, Both-added and PNG; use Theirs on deletions.
+    repo.resolve_conflict("mod.txt", ConflictSide::Mine)
+        .expect("mine mod");
+    repo.resolve_conflict("added.txt", ConflictSide::Mine)
+        .expect("mine added");
+    repo.resolve_conflict("b.png", ConflictSide::Mine)
+        .expect("mine png");
+    repo.resolve_conflict("del_them.txt", ConflictSide::Mine)
+        .expect("mine deleted file");
+    repo.resolve_conflict("del_us.txt", ConflictSide::Theirs)
+        .expect("theirs deleted file");
+    assert_eq!(
+        std::fs::read_to_string(root.join("mod.txt")).unwrap(),
+        "main\n"
+    );
+    assert_eq!(
+        std::fs::read(root.join("b.png")).unwrap(),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRmain"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("added.txt")).unwrap(),
+        "main added\n"
+    );
+    assert!(!root.join("del_them.txt").exists(), "mine deleted the file");
+    assert!(!root.join("del_us.txt").exists(), "theirs deleted the file");
+    let statuses = repo.status().expect("status");
+    assert!(
+        statuses.iter().all(|entry| !entry.conflicted),
+        "{statuses:?}"
+    );
+    let commit = repo.commit("merge sides").expect("merge commit");
+    assert_eq!(commit.summary, "merge sides");
+    let parents = git_ok(Some(&root), &["log", "-1", "--format=%P"]);
+    assert_eq!(parents.split_whitespace().count(), 2, "{parents}");
+    assert!(!root.join(".git/MERGE_HEAD").exists());
+    assert!(!root.join(".git/MERGE_MSG").exists());
+    assert!(
+        git_ok(Some(&root), &["status", "--porcelain"])
+            .trim()
+            .is_empty()
+    );
+    git_ok(Some(&root), &["fsck", "--no-dangling"]);
+
+    // Now check Use Theirs for the content conflicts and both sides for both-added.
+    let temp = TempDir::new("resolve-theirs");
+    let root = temp.path();
+    init_repo(root);
+    write_file(root, "a.txt", "base\n");
+    write_file(root, "b.txt", "base\n");
+    std::fs::write(
+        root.join("c.png"),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRbase",
+    )
+    .unwrap();
+    git_add_all_commit(root, "base");
+    git_ok(Some(root), &["checkout", "-b", "side"]);
+    write_file(root, "a.txt", "side\n");
+    write_file(root, "both.txt", "side both\n");
+    std::fs::write(
+        root.join("c.png"),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRside",
+    )
+    .unwrap();
+    git_add_all_commit(root, "side");
+    git_ok(Some(root), &["checkout", "main"]);
+    write_file(root, "a.txt", "main\n");
+    write_file(root, "b.txt", "main\n");
+    write_file(root, "both.txt", "main both\n");
+    std::fs::write(
+        root.join("c.png"),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRmain",
+    )
+    .unwrap();
+    git_add_all_commit(root, "main");
+    let merge = git_command(Some(root), &["merge", "side"]);
+    assert!(!merge.status.success());
+    let repo = GitRepo::open(root).expect("open repo");
+    let resolved = repo
+        .resolve_all_conflicts(ConflictSide::Theirs)
+        .expect("resolve all theirs");
+    assert!(resolved.contains(&"a.txt".to_owned()), "{resolved:?}");
+    assert!(resolved.contains(&"both.txt".to_owned()), "{resolved:?}");
+    assert!(resolved.contains(&"c.png".to_owned()), "{resolved:?}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.txt")).unwrap(),
+        "side\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("both.txt")).unwrap(),
+        "side both\n"
+    );
+    assert_eq!(
+        std::fs::read(root.join("c.png")).unwrap(),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRside"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("b.txt")).unwrap(),
+        "main\n"
+    );
+    repo.commit("theirs merge").expect("commit");
+    let parents = git_ok(Some(root), &["log", "-1", "--format=%P"]);
+    assert_eq!(parents.split_whitespace().count(), 2, "{parents}");
+    git_ok(Some(root), &["fsck", "--no-dangling"]);
+}
+
+#[test]
+fn crlf_conflict_markers_are_detected_and_resolution_preserves_crlf() {
+    let temp = TempDir::new("crlf-conflict");
+    let root = temp.path();
+    init_repo(root);
+    git_ok(Some(root), &["config", "core.autocrlf", "true"]);
+    std::fs::write(root.join("win.txt"), b"base\r\nline\r\n").unwrap();
+    std::fs::write(root.join("edit.txt"), b"one\r\ntwo\r\nthree\r\n").unwrap();
+    git_add_all_commit(root, "base");
+    // With core.autocrlf=true, staging a CRLF edit must normalise only the
+    // index blob (LF) without turning the change into a whole-file rewrite.
+    std::fs::write(root.join("edit.txt"), b"one\r\nTWO\r\nthree\r\n").unwrap();
+    let repo = GitRepo::open(root).expect("open repo");
+    repo.stage(&["edit.txt"]).expect("stage crlf edit");
+    let staged_blob = git_ok(Some(root), &["show", ":edit.txt"]);
+    assert_eq!(staged_blob, "one\nTWO\nthree\n");
+    let numstat = git_ok(Some(root), &["diff", "--cached", "--numstat", "edit.txt"]);
+    assert!(
+        numstat.starts_with("1\t1\tedit.txt"),
+        "only one line changed, not whole-file CRLF churn: {numstat:?}"
+    );
+    assert_eq!(
+        std::fs::read(root.join("edit.txt")).unwrap(),
+        b"one\r\nTWO\r\nthree\r\n"
+    );
+    repo.discard(&["edit.txt"]).expect("discard crlf edit");
+    assert_eq!(
+        std::fs::read(root.join("edit.txt")).unwrap(),
+        b"one\r\ntwo\r\nthree\r\n",
+        "discard restores CRLF line endings in the working tree"
+    );
+    let status = git_ok(Some(root), &["status", "--porcelain"]);
+    assert!(status.trim().is_empty(), "discard is clean: {status}");
+    git_ok(Some(root), &["checkout", "-b", "side"]);
+    std::fs::write(root.join("win.txt"), b"side\r\nline\r\n").unwrap();
+    git_add_all_commit(root, "side");
+    git_ok(Some(root), &["checkout", "main"]);
+    std::fs::write(root.join("win.txt"), b"main\r\nline\r\n").unwrap();
+    git_add_all_commit(root, "main");
+    let merge = git_command(Some(root), &["merge", "side"]);
+    assert!(!merge.status.success());
+    let repo = GitRepo::open(root).expect("open repo");
+    assert!(status_for(&repo.status().expect("status"), "win.txt").conflicted);
+    let outcome = repo
+        .stage_checked(&["win.txt"])
+        .expect("stage crlf conflict");
+    assert!(
+        outcome
+            .refused_conflict_markers
+            .contains(&"win.txt".to_owned()),
+        "CRLF conflict markers are detected: {outcome:?}"
+    );
+    assert!(repo.stage(&["win.txt"]).is_err());
+    repo.resolve_conflict("win.txt", ConflictSide::Theirs)
+        .expect("resolve theirs");
+    assert_eq!(
+        std::fs::read(root.join("win.txt")).unwrap(),
+        b"side\r\nline\r\n",
+        "resolving keeps CRLF in the working tree"
+    );
+    assert_eq!(git_ok(Some(root), &["show", ":win.txt"]), "side\nline\n");
+    let status = git_ok(Some(root), &["status", "--porcelain"]);
+    assert!(
+        status.lines().any(|line| line == "M  win.txt"),
+        "resolution is staged with no whole-file CRLF churn: {status:?}"
+    );
+    let numstat = git_ok(Some(root), &["diff", "--cached", "--numstat", "win.txt"]);
+    assert!(
+        numstat.starts_with("1\t1\twin.txt"),
+        "only one line changed after resolving: {numstat:?}"
+    );
+    repo.commit("crlf merge").expect("commit");
+    git_ok(Some(root), &["fsck", "--no-dangling"]);
+}
+
+#[test]
+fn abort_merge_restores_premerge_state_keeps_untracked_and_refuses_local_edits() {
+    let (_temp, root, repo) = setup_conflict_repo("abort-merge");
+    write_file(&root, "keep.txt", "untracked\n");
+    write_file(&root, "unrelated.txt", "unrelated\n");
+    // Also have a local edit to a tracked file not involved in the merge.
+    // Recreate one commit with it to keep the merge valid; edit after merge.
+    write_file(&root, "mod.txt", "manual edit without markers\n");
+    let error = repo
+        .abort_merge()
+        .expect_err("must refuse to lose manual edit");
+    assert!(
+        !error.to_string().is_empty() && error.to_string().contains("mod.txt"),
+        "{error}"
+    );
+    assert!(root.join(".git/MERGE_HEAD").exists(), "merge state is kept");
+    assert_eq!(
+        std::fs::read_to_string(root.join("mod.txt")).unwrap(),
+        "manual edit without markers\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("keep.txt")).unwrap(),
+        "untracked\n"
+    );
+    // A fresh conflict that has not been manually edited aborts cleanly.
+    let temp = TempDir::new("abort-merge-ok");
+    let root = temp.path();
+    init_repo(root);
+    write_file(root, "a.txt", "base\n");
+    write_file(root, "b.txt", "base\n");
+    git_add_all_commit(root, "base");
+    git_ok(Some(root), &["checkout", "-b", "side"]);
+    write_file(root, "a.txt", "side\n");
+    git_add_all_commit(root, "side");
+    git_ok(Some(root), &["checkout", "main"]);
+    write_file(root, "a.txt", "main\n");
+    git_add_all_commit(root, "main");
+    write_file(root, "keep.txt", "untracked\n");
+    let merge = git_command(Some(root), &["merge", "side"]);
+    assert!(!merge.status.success());
+    // Local edit to an unrelated tracked file is preserved.
+    git_ok(Some(root), &["config", "user.name", "Config Author"]);
+    let repo = GitRepo::open(root).expect("open repo");
+    write_file(root, "b.txt", "local edit\n");
+    repo.abort_merge().expect("abort merge");
+    assert!(!root.join(".git/MERGE_HEAD").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.txt")).unwrap(),
+        "main\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("keep.txt")).unwrap(),
+        "untracked\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("b.txt")).unwrap(),
+        "local edit\n"
+    );
+    let porcelain = git_ok(Some(root), &["status", "--porcelain"]);
+    assert!(porcelain.contains("keep.txt"), "{porcelain}");
+    assert!(porcelain.contains("b.txt"), "{porcelain}");
+    assert!(!porcelain.contains("a.txt"), "{porcelain}");
+    git_ok(Some(root), &["fsck", "--no-dangling"]);
+}
+
+#[test]
+fn rebase_and_cherry_pick_are_detected_and_block_commit() {
+    let temp = TempDir::new("cherry-pick");
+    let root = temp.path();
+    init_repo(root);
+    write_file(root, "a.txt", "one\n");
+    git_add_all_commit(root, "base");
+    git_ok(Some(root), &["checkout", "-b", "side"]);
+    write_file(root, "a.txt", "side\n");
+    git_add_all_commit(root, "side");
+    git_ok(Some(root), &["checkout", "main"]);
+    write_file(root, "a.txt", "main\n");
+    git_add_all_commit(root, "main");
+    let side = git_ok(Some(root), &["rev-parse", "side"]).trim().to_owned();
+    let pick = git_command(Some(root), &["cherry-pick", &side]);
+    assert!(!pick.status.success());
+    let repo = GitRepo::open(root).expect("open repo");
+    assert_eq!(
+        repo.operation_state().expect("state"),
+        RepoOperation::CherryPick
+    );
+    let error = repo
+        .commit("should fail")
+        .expect_err("cherry-pick blocks commit");
+    assert!(error.to_string().contains("cherry-pick"), "{error}");
+    // Simulate a rebase state directory.
+    git_ok(Some(root), &["cherry-pick", "--abort"]);
+    std::fs::create_dir_all(root.join(".git/rebase-merge")).unwrap();
+    assert_eq!(
+        repo.operation_state().expect("state"),
+        RepoOperation::Rebase
+    );
+    let error = repo
+        .commit("should fail")
+        .expect_err("rebase blocks commit");
+    assert!(error.to_string().contains("rebase"), "{error}");
+}
+
+#[test]
+fn stage_and_unstage_sort_the_index_once_per_operation() {
+    let temp = TempDir::new("index-sort-once");
+    let root = temp.path();
+    init_repo(root);
+    for index in 0..6 {
+        write_file(root, &format!("f{index}.txt"), "base\n");
+    }
+    git_add_all_commit(root, "base");
+    let repo = GitRepo::open(root).expect("open repo");
+    for index in 0..6 {
+        write_file(root, &format!("f{index}.txt"), "changed\n");
+    }
+    let paths: Vec<String> = (0..6).map(|index| format!("f{index}.txt")).collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    crate::repo::reset_index_sorts_for_test();
+    repo.stage(&refs).expect("stage many");
+    assert_eq!(
+        crate::repo::index_sorts_for_test(),
+        1,
+        "the index is sorted once for the whole staging operation"
+    );
+    assert!(
+        git_ok(Some(root), &["status", "--porcelain"])
+            .lines()
+            .all(|line| line.starts_with("M "))
+    );
+    crate::repo::reset_index_sorts_for_test();
+    repo.unstage(&refs).expect("unstage many");
+    assert_eq!(
+        crate::repo::index_sorts_for_test(),
+        1,
+        "the index is sorted once for the whole unstaging operation"
+    );
+}
+
+#[test]
+fn abort_merge_refuses_local_edit_even_while_conflict_markers_remain() {
+    let temp = TempDir::new("abort-marker-edit");
+    let root = temp.path();
+    init_repo(root);
+    write_file(root, "a.txt", "base\n");
+    git_add_all_commit(root, "base");
+    git_ok(Some(root), &["checkout", "-b", "side"]);
+    write_file(root, "a.txt", "side\n");
+    git_add_all_commit(root, "side");
+    git_ok(Some(root), &["checkout", "main"]);
+    write_file(root, "a.txt", "main\n");
+    git_add_all_commit(root, "main");
+    let merge = git_command(Some(root), &["merge", "side"]);
+    assert!(!merge.status.success());
+    let repo = GitRepo::open(root).expect("open repo");
+    let text = std::fs::read_to_string(root.join("a.txt")).unwrap();
+    std::fs::write(root.join("a.txt"), format!("{text}local addition\n")).unwrap();
+    let error = repo
+        .abort_merge()
+        .expect_err("local marker edit must not be lost");
+    assert!(error.to_string().contains("a.txt"), "{error}");
+    assert!(root.join(".git/MERGE_HEAD").exists());
+    assert!(
+        std::fs::read_to_string(root.join("a.txt"))
+            .unwrap()
+            .contains("local addition")
+    );
+}
+
+#[test]
+fn abort_merge_with_autocrlf_true_compares_and_restores_crlf_files() {
+    let temp = TempDir::new("abort-autocrlf");
+    let root = temp.path();
+    init_repo(root);
+    git_ok(Some(root), &["config", "core.autocrlf", "true"]);
+    std::fs::write(root.join("conflict.txt"), b"base\r\nline\r\n").unwrap();
+    std::fs::write(root.join("auto.txt"), b"one\r\ntwo\r\n").unwrap();
+    git_add_all_commit(root, "base");
+    git_ok(Some(root), &["checkout", "-b", "side"]);
+    std::fs::write(root.join("conflict.txt"), b"side\r\nline\r\n").unwrap();
+    std::fs::write(root.join("auto.txt"), b"SIDE\r\ntwo\r\n").unwrap();
+    git_add_all_commit(root, "side");
+    git_ok(Some(root), &["checkout", "main"]);
+    std::fs::write(root.join("conflict.txt"), b"main\r\nline\r\n").unwrap();
+    std::fs::write(root.join("auto.txt"), b"one\r\nMAIN\r\n").unwrap();
+    git_add_all_commit(root, "main");
+    let merge = git_command(Some(root), &["merge", "side"]);
+    assert!(!merge.status.success());
+    let repo = GitRepo::open(root).expect("open repo");
+    repo.abort_merge().expect("abort with autocrlf=true");
+    assert!(!root.join(".git/MERGE_HEAD").exists());
+    assert_eq!(
+        std::fs::read(root.join("conflict.txt")).unwrap(),
+        b"main\r\nline\r\n"
+    );
+    assert_eq!(
+        std::fs::read(root.join("auto.txt")).unwrap(),
+        b"one\r\nMAIN\r\n"
+    );
+    let status = git_ok(Some(root), &["status", "--porcelain"]);
+    assert!(status.trim().is_empty(), "{status}");
+    git_ok(Some(root), &["fsck", "--no-dangling"]);
+}
+
+#[test]
+fn unstage_skips_conflicted_paths_directly_and_through_parent_folder() {
+    let temp = TempDir::new("unstage-conflict");
+    let root = temp.path();
+    init_repo(root);
+    write_file(root, "dir/a.txt", "base\n");
+    write_file(root, "dir/other.txt", "base\n");
+    git_add_all_commit(root, "base");
+    git_ok(Some(root), &["checkout", "-b", "side"]);
+    write_file(root, "dir/a.txt", "side\n");
+    git_add_all_commit(root, "side");
+    git_ok(Some(root), &["checkout", "main"]);
+    write_file(root, "dir/a.txt", "main\n");
+    write_file(root, "dir/other.txt", "changed\n");
+    git_add_all_commit(root, "main");
+    let merge = git_command(Some(root), &["merge", "side"]);
+    assert!(!merge.status.success());
+    let repo = GitRepo::open(root).expect("open repo");
+    let outcome = repo
+        .unstage(&["dir/a.txt"])
+        .expect("unstage direct conflict");
+    assert_eq!(outcome.skipped_conflicted, vec!["dir/a.txt".to_owned()]);
+    assert!(status_for(&repo.status().expect("status"), "dir/a.txt").conflicted);
+
+    // Stage a change to the sibling, then unstage the folder: the sibling is
+    // unstaged while the conflicted path keeps its stages.
+    write_file(root, "dir/other.txt", "qwerty\n");
+    repo.stage(&["dir/other.txt"]).expect("stage sibling");
+    let outcome = repo.unstage(&["dir"]).expect("unstage folder");
+    assert_eq!(outcome.skipped_conflicted, vec!["dir/a.txt".to_owned()]);
+    assert!(
+        outcome.unstaged.contains(&"dir/other.txt".to_owned()),
+        "{outcome:?}"
+    );
+    assert!(status_for(&repo.status().expect("status"), "dir/a.txt").conflicted);
+    let unmerged = git_ok(Some(root), &["ls-files", "-u"]);
+    assert!(unmerged.contains("dir/a.txt"), "{unmerged}");
+    assert_eq!(
+        git_ok(
+            Some(root),
+            &["diff", "--cached", "--name-only", "--", "dir/other.txt"]
+        )
+        .trim(),
+        ""
+    );
+    let statuses = repo.status().expect("status");
+    let sibling = status_for(&statuses, "dir/other.txt");
+    assert_eq!(sibling.staged, None);
+    assert_eq!(sibling.unstaged, Some(StatusKind::Modified));
+}
+
+#[test]
+fn stage_refuses_binary_and_delete_conflicts_until_mark_resolved() {
+    let (_temp, root, repo) = setup_conflict_repo("stage-needs-choice");
+    let outcome = repo
+        .stage_checked(&["b.png", "del_them.txt", "mod.txt"])
+        .expect("stage batch");
+    assert!(
+        outcome.refused_conflicts.contains(&"b.png".to_owned()),
+        "{outcome:?}"
+    );
+    assert!(
+        outcome
+            .refused_conflicts
+            .contains(&"del_them.txt".to_owned()),
+        "{outcome:?}"
+    );
+    assert!(
+        outcome
+            .refused_conflict_markers
+            .contains(&"mod.txt".to_owned()),
+        "{outcome:?}"
+    );
+    assert!(outcome.staged.is_empty(), "{outcome:?}");
+    let statuses = repo.status().expect("status");
+    assert!(status_for(&statuses, "b.png").conflicted);
+    assert!(status_for(&statuses, "del_them.txt").conflicted);
+    let err = repo
+        .stage(&["b.png"])
+        .expect_err("binary conflict needs a choice");
+    assert!(matches!(err, GitError::ConflictNeedsChoice { .. }), "{err}");
+
+    // Mark as Resolved is the explicit way to accept the disk version.
+    let outcome = repo.mark_resolved("b.png").expect("mark binary resolved");
+    assert_eq!(outcome.staged, vec!["b.png".to_owned()]);
+    let statuses = repo.status().expect("status");
+    assert!(
+        statuses
+            .iter()
+            .all(|entry| entry.path != "b.png" || !entry.conflicted),
+        "{statuses:?}"
+    );
+    assert_eq!(
+        std::fs::read(root.join("b.png")).unwrap(),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRmain"
+    );
+    let outcome = repo
+        .mark_resolved("del_them.txt")
+        .expect("mark delete/modify resolved");
+    assert_eq!(outcome.staged, vec!["del_them.txt".to_owned()]);
+    assert!(!status_for(&repo.status().expect("status"), "del_them.txt").conflicted);
+    assert_eq!(
+        std::fs::read_to_string(root.join("del_them.txt")).unwrap(),
+        "side\n"
+    );
+}
+
+#[test]
+fn lone_separator_line_is_not_a_conflict_marker() {
+    let temp = TempDir::new("lone-separator");
+    let root = temp.path();
+    init_repo(root);
+    write_file(root, "help.txt", "base\n=======\nend\n");
+    git_add_all_commit(root, "base");
+    git_ok(Some(root), &["checkout", "-b", "side"]);
+    write_file(root, "help.txt", "side\n=======\nend\n");
+    git_add_all_commit(root, "side");
+    git_ok(Some(root), &["checkout", "main"]);
+    write_file(root, "help.txt", "main\n=======\nend\n");
+    git_add_all_commit(root, "main");
+    let merge = git_command(Some(root), &["merge", "side"]);
+    assert!(!merge.status.success());
+    let repo = GitRepo::open(root).expect("open repo");
+    // A file with a lone ======= line, no opening/closing markers, is accepted.
+    write_file(root, "help.txt", "resolved\n=======\nend\n");
+    let outcome = repo.stage_checked(&["help.txt"]).expect("stage resolved");
+    assert!(outcome.refused_conflict_markers.is_empty(), "{outcome:?}");
+    assert_eq!(outcome.staged, vec!["help.txt".to_owned()]);
+    assert!(!status_for(&repo.status().expect("status"), "help.txt").conflicted);
+}
+
+fn write_fake_filter_script(path: &Path) -> String {
+    let script = r#"op="$1"
+store="$2"
+file="$3"
+mkdir -p "$store"
+case "$op" in
+  clean)
+    tmp="$store/tmp.$$"
+    cat > "$tmp"
+    wc_out=$(wc -c < "$tmp")
+    set -- $wc_out
+    key="$1"
+    mv "$tmp" "$store/$key"
+    printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize 1\n' "$key"
+    ;;
+  smudge)
+    if [ -f .fake-lfs-fail ] && [ "${file%fail.png}" != "$file" ]; then
+      exit 1
+    fi
+    IFS= read -r _line1
+    IFS= read -r line2
+    key=${line2#oid sha256:}
+    cat "$store/$key"
+    ;;
+  fail)
+    exit 1
+    ;;
+esac
+"#;
+    let _ = path;
+    script.to_owned()
+}
+
+fn configure_fake_filter(root: &Path, script_name: &str, smudge_op: &str) {
+    let script_path = root.join(script_name);
+    let script = write_fake_filter_script(&script_path);
+    std::fs::write(&script_path, script).expect("write filter script");
+    let shell = gix::path::env::shell().to_string_lossy().into_owned();
+    let shell_q = shell.replace('\'', "'\\''");
+    let script_str = script_path.to_string_lossy().replace('\'', "'\\''");
+    let command = |op: &str| format!("'{shell_q}' '{script_str}' {op} '.fake-lfs-store' %f");
+    git_ok(
+        Some(root),
+        &["config", "filter.fake.clean", &command("clean")],
+    );
+    git_ok(
+        Some(root),
+        &["config", "filter.fake.smudge", &command(smudge_op)],
+    );
+    git_ok(Some(root), &["config", "filter.fake.required", "true"]);
+}
+
+fn write_fake_lfs_attrs(root: &Path) {
+    write_file(
+        root,
+        ".gitattributes",
+        "gfx/gfx001/*.png filter=fake diff=fake -merge -text\n",
+    );
+}
+
+const FAKE_BASE_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRbase-image";
+const FAKE_SIDE_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRside-image-longer";
+const FAKE_MAIN_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRmain-image-longest";
+
+#[test]
+fn fake_lfs_filter_stage_discard_use_mine_theirs_resolve_and_abort() {
+    let temp = TempDir::new("fake-lfs");
+    let root = temp.path();
+    init_repo(root);
+    configure_fake_filter(root, "filter.sh", "smudge");
+    write_fake_lfs_attrs(root);
+    write_file(root, "gfx/gfx001/5.png", "placeholder");
+    std::fs::write(root.join("gfx/gfx001/5.png"), FAKE_BASE_PNG).unwrap();
+    std::fs::write(root.join("gfx/gfx001/6.png"), FAKE_BASE_PNG).unwrap();
+    let repo = GitRepo::open(root).expect("open repo");
+    repo.stage(&[".gitattributes", "gfx/gfx001/5.png", "gfx/gfx001/6.png"])
+        .expect("stage base through fake lfs");
+    let pointer = git_ok(Some(root), &["show", ":gfx/gfx001/5.png"]);
+    assert!(
+        pointer.starts_with("version https://git-lfs.github.com/spec/v1"),
+        "{pointer}"
+    );
+    assert!(!pointer.contains("IHDR"), "{pointer}");
+    assert_eq!(
+        std::fs::read(root.join("gfx/gfx001/5.png")).unwrap(),
+        FAKE_BASE_PNG
+    );
+    repo.commit("base").expect("commit base");
+
+    // Discard writes the image back through the smudge filter, not the pointer.
+    std::fs::write(root.join("gfx/gfx001/5.png"), b"edited-working-png").unwrap();
+    repo.discard(&["gfx/gfx001/5.png"])
+        .expect("discard fake lfs");
+    assert_eq!(
+        std::fs::read(root.join("gfx/gfx001/5.png")).unwrap(),
+        FAKE_BASE_PNG
+    );
+    assert!(
+        !std::fs::read(root.join("gfx/gfx001/5.png"))
+            .unwrap()
+            .starts_with(b"version https://git-lfs.github.com")
+    );
+    assert!(
+        git_ok(Some(root), &["status", "--porcelain", "gfx/gfx001/5.png"])
+            .trim()
+            .is_empty()
+    );
+
+    // Conflict two LFS images and resolve one with Mine and one with Theirs.
+    git_ok(Some(root), &["checkout", "-b", "side"]);
+    std::fs::write(root.join("gfx/gfx001/5.png"), FAKE_SIDE_PNG).unwrap();
+    std::fs::write(root.join("gfx/gfx001/6.png"), FAKE_SIDE_PNG).unwrap();
+    repo.stage(&["gfx/gfx001/5.png", "gfx/gfx001/6.png"])
+        .expect("stage side");
+    repo.commit("side").expect("commit side");
+    git_ok(Some(root), &["checkout", "main"]);
+    std::fs::write(root.join("gfx/gfx001/5.png"), FAKE_MAIN_PNG).unwrap();
+    std::fs::write(root.join("gfx/gfx001/6.png"), FAKE_MAIN_PNG).unwrap();
+    repo.stage(&["gfx/gfx001/5.png", "gfx/gfx001/6.png"])
+        .expect("stage main");
+    repo.commit("main").expect("commit main");
+    let merge = git_command(Some(root), &["merge", "side"]);
+    assert!(!merge.status.success(), "LFS pointer merge should conflict");
+    let repo = GitRepo::open(root).expect("open repo");
+    let statuses = repo.status().expect("status");
+    let conflict = status_for(&statuses, "gfx/gfx001/5.png");
+    assert!(
+        conflict.conflicted,
+        "statuses: {statuses:?}, merge stderr: {}",
+        String::from_utf8_lossy(&merge.stderr)
+    );
+    assert!(
+        conflict.binary,
+        "conflicted LFS pointer still counts as binary"
+    );
+    assert!(
+        repo.stage(&["gfx/gfx001/5.png"]).is_err(),
+        "stage must not decide LFS conflict"
+    );
+
+    repo.resolve_conflict("gfx/gfx001/5.png", ConflictSide::Mine)
+        .expect("resolve mine fake lfs");
+    assert_eq!(
+        std::fs::read(root.join("gfx/gfx001/5.png")).unwrap(),
+        FAKE_MAIN_PNG
+    );
+    repo.resolve_conflict("gfx/gfx001/6.png", ConflictSide::Theirs)
+        .expect("resolve theirs fake lfs");
+    assert_eq!(
+        std::fs::read(root.join("gfx/gfx001/6.png")).unwrap(),
+        FAKE_SIDE_PNG
+    );
+    repo.commit("merge lfs").expect("commit merge");
+    git_ok(Some(root), &["fsck", "--no-dangling"]);
+
+    // Abort Merge smudges HEAD images back and compares cleaned bytes.
+    git_ok(Some(root), &["checkout", "-b", "third"]);
+    std::fs::write(root.join("gfx/gfx001/5.png"), FAKE_SIDE_PNG).unwrap();
+    repo.stage(&["gfx/gfx001/5.png"]).expect("stage third");
+    repo.commit("third").expect("commit third");
+    git_ok(Some(root), &["checkout", "main"]);
+    std::fs::write(root.join("gfx/gfx001/5.png"), FAKE_BASE_PNG).unwrap();
+    repo.stage(&["gfx/gfx001/5.png"])
+        .expect("stage main change");
+    repo.commit("main change").expect("commit main change");
+    let merge = git_command(Some(root), &["merge", "third"]);
+    assert!(!merge.status.success());
+    let repo = GitRepo::open(root).expect("open repo");
+    repo.abort_merge().expect("abort fake lfs merge");
+    assert!(!root.join(".git/MERGE_HEAD").exists());
+    assert_eq!(
+        std::fs::read(root.join("gfx/gfx001/5.png")).unwrap(),
+        FAKE_BASE_PNG
+    );
+    assert!(
+        git_ok(Some(root), &["status", "--porcelain", "gfx/gfx001/5.png"])
+            .trim()
+            .is_empty()
+    );
+}
+
+#[test]
+fn fake_lfs_filter_failure_changes_nothing_for_batch_and_discard() {
+    let temp = TempDir::new("fake-lfs-fail");
+    let root = temp.path();
+    init_repo(root);
+    configure_fake_filter(root, "filter.sh", "smudge");
+    write_fake_lfs_attrs(root);
+    std::fs::create_dir_all(root.join("gfx/gfx001")).unwrap();
+    std::fs::write(root.join("gfx/gfx001/5.png"), FAKE_BASE_PNG).unwrap();
+    std::fs::write(root.join("gfx/gfx001/fail.png"), FAKE_BASE_PNG).unwrap();
+    let repo = GitRepo::open(root).expect("open repo");
+    repo.stage(&[".gitattributes", "gfx/gfx001/5.png", "gfx/gfx001/fail.png"])
+        .expect("stage base");
+    repo.commit("base").expect("commit base");
+
+    let good_changed = b"good-working-change";
+    let fail_changed = b"fail-working-change";
+    std::fs::write(root.join("gfx/gfx001/5.png"), good_changed).unwrap();
+    std::fs::write(root.join("gfx/gfx001/fail.png"), fail_changed).unwrap();
+    std::fs::write(root.join(".fake-lfs-fail"), b"1").unwrap();
+    let error = repo
+        .discard(&["gfx/gfx001/5.png", "gfx/gfx001/fail.png"])
+        .expect_err("second filter failure must abort the batch");
+    assert!(!error.to_string().is_empty());
+    assert_eq!(
+        std::fs::read(root.join("gfx/gfx001/5.png")).unwrap(),
+        good_changed,
+        "first file must not be written when a later conversion fails"
+    );
+    assert_eq!(
+        std::fs::read(root.join("gfx/gfx001/fail.png")).unwrap(),
+        fail_changed
+    );
+    std::fs::remove_file(root.join(".fake-lfs-fail")).unwrap();
+
+    // A failing smudge filter configured as required also changes nothing.
+    configure_fake_filter(root, "filter-fail.sh", "fail");
+    let repo = GitRepo::open(root).expect("reopen repo with failing filter");
+    std::fs::write(root.join("gfx/gfx001/5.png"), good_changed).unwrap();
+    let error = repo
+        .discard(&["gfx/gfx001/5.png"])
+        .expect_err("failing filter must abort discard");
+    assert!(!error.to_string().is_empty());
+    assert_eq!(
+        std::fs::read(root.join("gfx/gfx001/5.png")).unwrap(),
+        good_changed
+    );
+}
+
+#[test]
+fn unconfigured_lfs_never_replaces_a_real_png_with_a_pointer() {
+    let temp = TempDir::new("unconfigured-lfs");
+    let root = temp.path();
+    init_repo(root);
+    write_file(
+        root,
+        ".gitattributes",
+        "gfx/gfx001/*.png filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 42\n";
+    write_file(root, "gfx/gfx001/5.png", pointer);
+    git_add_all_commit(root, "pointer in git");
+    std::fs::write(root.join("gfx/gfx001/5.png"), FAKE_BASE_PNG).unwrap();
+    let repo = GitRepo::open(root).expect("open repo");
+    let error = repo
+        .discard(&["gfx/gfx001/5.png"])
+        .expect_err("must not overwrite a real PNG with a pointer");
+    assert!(error.to_string().contains("Git LFS"), "{error}");
+    assert_eq!(
+        std::fs::read(root.join("gfx/gfx001/5.png")).unwrap(),
+        FAKE_BASE_PNG
     );
 }

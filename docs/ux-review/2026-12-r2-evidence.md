@@ -54,3 +54,11 @@ character, Schema tabs use the project undo, Paint zoom takes a full step per sc
 12. "Refill time ... periods" is unclear, and Entity List text formats are inconsistent.
 13. The Paint canvas is not centred.
 14. "Used By" in the graphics library is one row tall.
+
+## Reported by the owner
+
+15. Paint treats every frame of a sheet as a layer (`gfx_paint_doc.rs`, `reload_paint_document`: one
+    `PaintLayer` per resource of the entry) and "Composite" stacks all the poses. Layers are meant
+    for drawing one frame: each frame needs its own canvas and layer stack, with a grid to choose
+    the frame. The single-frame preview is good and stays. A resource that holds several frames
+    (effects) must be split into its frames too.

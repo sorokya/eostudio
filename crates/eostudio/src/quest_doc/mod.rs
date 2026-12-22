@@ -20,7 +20,7 @@ use bevel::{
     ModalResult, MouseButton, MouseKind, PageControl, Panel, Point, ScrollBar, ScrollBars,
     Signature, SignatureContext, TabSheet, Ui,
 };
-use eostudio_core::edit::{Command as EditCommand, RecordRef};
+use eostudio_core::edit::{Command as EditCommand, RecordRef, UndoStack};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Project, QuestDialect as CoreQuestDialect, QuestSource};
 use eostudio_quest::{
@@ -1166,13 +1166,67 @@ pub fn undo_label(doc: &QuestDoc, undo: bool) -> Option<&'static str> {
     }
 }
 
-/// Updates the quest saved point after the project has been saved.
-pub fn mark_saved(app: &mut App) {
+/// Updates quest saved points except for quests whose files were kept dirty.
+pub fn mark_saved_except(app: &mut App, excluded: &std::collections::BTreeSet<String>) {
     for document in &mut app.documents {
         if let Some(quest) = document.quest.as_mut() {
+            let path = format!("quests/{}.{}", quest.key, quest.dialect.extension());
+            if excluded.contains(&path) {
+                continue;
+            }
             quest.saved = quest.current.clone();
             quest.saved_dialect = quest.dialect;
         }
+    }
+}
+
+/// Resets every open quest document to the current project source and
+/// discards undo history (used after reloading the project from disk).
+pub(crate) fn reset_all_to_project(app: &mut App, ui: &mut Ui<Msg>) {
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let project = open.project.clone();
+    let revision = project.revision();
+    let rebuilt = Arc::new(env::QuestEnvData::new(
+        project.clone(),
+        app.ref_ui.service(),
+    ));
+    let mut remove = Vec::new();
+    for index in 0..app.documents.len() {
+        let Some(quest) = app.documents[index].quest.as_mut() else {
+            continue;
+        };
+        let key = quest.key.clone();
+        let Some(source) = project.quests.get(&key) else {
+            remove.push(index);
+            continue;
+        };
+        let dialect = env::dialect_of(source);
+        quest.undo.clear();
+        quest.redo.clear();
+        let snapshot = QuestSnapshot {
+            text: source.text.clone(),
+            dialect,
+        };
+        restore_snapshot(ui, quest, &snapshot);
+        quest.saved = source.text.clone();
+        quest.saved_dialect = dialect;
+        *quest.data.lock().unwrap_or_else(|error| error.into_inner()) = rebuilt.clone();
+        quest.snapshot_revision = revision;
+        refresh_presentation(ui, quest);
+        rebuild_graph(ui, quest);
+        sync_header(ui, quest, &project);
+        app.documents[index].undo = UndoStack::new();
+        app.documents[index].save_point = app.documents[index].undo.save_point();
+        app.documents[index].save_cursor = 0;
+        app.documents[index].dirty = false;
+        let panel = app.documents[index].panel;
+        ui.set_panel_dirty(panel, false);
+    }
+    for index in remove.into_iter().rev() {
+        let document = app.documents.remove(index);
+        ui.remove_panel(document.panel);
     }
 }
 
