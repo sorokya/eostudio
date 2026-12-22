@@ -2154,3 +2154,141 @@ fn w3_docs_split_keeps_map_docks_with_a_side_by_side_map_and_record() {
         Some(1)
     );
 }
+
+#[test]
+fn r2_mappaint_minimap_average_fill_colors_diamond_and_frame_follows_pan() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-mappaint-minimap") else {
+        eprintln!("skipping r2 minimap color test: test data missing");
+        return;
+    };
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    let map = project.map_documents.get(&map_key).expect("map").clone();
+    let ground = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.graphic_layers.first())
+        .cloned()
+        .expect("ground layer");
+    let fill_field = ground.fill_field.clone().expect("ground layer fill field");
+    let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
+    let graphics = crate::map_edit::palette::graphic_palette_graphics(&project, &ground);
+    let average = |graphic: i32| -> Option<[u8; 3]> {
+        let resource = u32::try_from(graphic + ground.resource_offset).ok()?;
+        crate::map_edit::minimap::average_bitmap_color(&source, &ground.gfx, resource)
+    };
+    let fill_graphic = graphics
+        .iter()
+        .copied()
+        .find(|graphic| average(*graphic).is_some())
+        .expect("a decodable ground graphic");
+    let other_graphic = graphics
+        .iter()
+        .copied()
+        .find(|graphic| *graphic != fill_graphic && average(*graphic).is_some())
+        .expect("a second decodable ground graphic");
+    let mut test_map = map.clone();
+    test_map
+        .header
+        .insert(fill_field, Value::Int(i64::from(fill_graphic)));
+    let width = map_width(&test_map, &schema);
+    let height = map_height(&test_map, &schema);
+    let tile = (0..=width)
+        .flat_map(|x| (0..=height).map(move |y| (x, y)))
+        .find(|&(x, y)| map_model::graphic_cell(&test_map, &ground.key, x, y).is_none())
+        .unwrap_or((2, 2));
+    let expected_fill = average(fill_graphic).expect("fill average");
+    let mut colors = std::collections::HashMap::new();
+    assert_eq!(
+        crate::map_edit::minimap::tile_color(&test_map, &schema, tile, &source, &mut colors),
+        Some(bevel::Color::new(
+            expected_fill[0],
+            expected_fill[1],
+            expected_fill[2],
+            255
+        )),
+        "a fill-tile ground cell uses the average colour of the fill bitmap"
+    );
+    map_model::set_graphic_cell(
+        &mut test_map,
+        &ground.key,
+        tile.0,
+        tile.1,
+        Some(other_graphic),
+    );
+    let expected_other = average(other_graphic).expect("other average");
+    assert_eq!(
+        crate::map_edit::minimap::tile_color(&test_map, &schema, tile, &source, &mut colors),
+        Some(bevel::Color::new(
+            expected_other[0],
+            expected_other[1],
+            expected_other[2],
+            255
+        )),
+        "an explicit ground cell uses its own tile average"
+    );
+    map_model::set_graphic_cell(&mut test_map, &ground.key, tile.0, tile.1, Some(0));
+    assert_eq!(
+        crate::map_edit::minimap::tile_color(&test_map, &schema, tile, &source, &mut colors),
+        None,
+        "an explicit blank ground tile stays empty on the minimap"
+    );
+
+    // The view frame follows panning immediately, without waiting for the dock timer.
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+    let viewport = m47_v1_map_doc(&h, &doc).expect("map").viewport;
+    let rect = h.widget_rect(viewport).expect("viewport visible");
+    let start = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let (before_signature, before_frame, before_draws) = {
+        let dock = h.app().minimap_dock.as_ref().expect("Minimap dock");
+        let signature = dock
+            .last_signature
+            .as_ref()
+            .map(|signature| signature.camera);
+        let frame = crate::map_edit::minimap::viewport_rect(
+            dock.size,
+            width,
+            height,
+            m47_v1_map_doc(&h, &doc).expect("map"),
+        )
+        .expect("frame");
+        (signature, frame, dock.draw_count)
+    };
+    h.pointer_move(start);
+    h.mouse_button(MouseButton::Right, true);
+    let _ = h.render();
+    h.pointer_move(Point::new(start.x + 60, start.y + 30));
+    let _ = h.render();
+    let dock = h.app().minimap_dock.as_ref().expect("Minimap dock");
+    let after_signature = dock
+        .last_signature
+        .as_ref()
+        .map(|signature| signature.camera);
+    assert_ne!(
+        after_signature, before_signature,
+        "the minimap camera signature follows a live pan without waiting for a timer"
+    );
+    assert!(
+        dock.draw_count > before_draws,
+        "the minimap redraws its frame while panning"
+    );
+    let after_frame = crate::map_edit::minimap::viewport_rect(
+        dock.size,
+        width,
+        height,
+        m47_v1_map_doc(&h, &doc).expect("map"),
+    )
+    .expect("frame");
+    assert_ne!(
+        after_frame, before_frame,
+        "the minimap view frame moves with the panned map view"
+    );
+    h.mouse_button(MouseButton::Right, false);
+    let _ = h.render();
+}
