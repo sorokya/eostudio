@@ -2173,8 +2173,21 @@ pub fn shortened_path(path: &str, max_chars: usize) -> String {
     if prefix_len > 0 && prefix_len + 1 < max_chars {
         let tail_keep = max_chars - prefix_len - 1;
         if chars.len() > tail_keep {
+            let mut tail_start = chars.len() - tail_keep;
+            // Prefer dropping a whole leading folder instead of cutting its name in half.
+            if tail_start > 0
+                && !matches!(chars[tail_start - 1], '/' | '\\')
+                && let Some(separator) = chars[tail_start..]
+                    .iter()
+                    .position(|ch| matches!(ch, '/' | '\\'))
+            {
+                let separator = tail_start + separator;
+                if separator >= prefix_len && separator + 1 < chars.len() {
+                    tail_start = separator;
+                }
+            }
             let head: String = chars[..prefix_len].iter().collect();
-            let tail: String = chars[chars.len() - tail_keep..].iter().collect();
+            let tail: String = chars[tail_start..].iter().collect();
             return format!("{head}\u{2026}{tail}");
         }
     }

@@ -2360,6 +2360,10 @@ fn recent_projects_use_windows_paths_and_deduplicate_case_and_slashes() {
         "keeps the drive root: {shortened}"
     );
     assert!(shortened.contains('\u{2026}'), "{shortened}");
+    assert!(
+        !shortened.contains("very_long_"),
+        "drops whole folders: {shortened}"
+    );
 
     // Windows comparison ignores letter case and separator style.
     assert_eq!(
