@@ -23,6 +23,10 @@ pub enum GitError {
     Dirty { paths: Vec<String> },
     #[error("merge conflict markers are still present in:\n{}", .paths.join("\n"))]
     ConflictMarkers { paths: Vec<String> },
+    #[error("conflicts need an explicit choice (Use Mine, Use Theirs or Mark as Resolved):\n{}", .paths.join("\n"))]
+    ConflictNeedsChoice { paths: Vec<String> },
+    #[error("Git LFS is needed to restore `{path}`; install Git LFS and try again")]
+    LfsNeeded { path: String },
     #[error("a {operation} is in progress; finish it in another Git tool before committing")]
     OperationInProgress { operation: String },
     #[error("cannot abort the merge because local changes would be lost in:\n{}", .paths.join("\n"))]

@@ -22,7 +22,7 @@ pub use map_diff::{
 pub use project::{PathKind, ProjectPath, display_name, map_path, readable_name};
 pub use repo::{
     BranchInfo, BranchList, CommitInfo, ConflictKind, ConflictSide, FileStatus, GitOutput, GitRepo,
-    RepoOperation, StageOutcome, StatusKind,
+    RepoOperation, StageOutcome, StatusKind, UnstageOutcome,
 };
 
 #[cfg(test)]
