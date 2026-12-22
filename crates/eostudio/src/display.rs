@@ -9,7 +9,7 @@
 
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Project, ServerSchema, TargetFormat};
-use eostudio_core::record::Value;
+use eostudio_core::record::{RefValue, Value};
 use eostudio_core::schema::{
     EntityLayerDef, EnumAttrValue, Field, FieldRef, FieldType, Role, Schema, Stat, StringEncoding,
 };
@@ -126,6 +126,135 @@ pub fn record_name(project: &Project, table: &str, key: &Key) -> String {
         "maps" => map_name(project, key),
         "quests" => quest_name(project, key),
         _ => eostudio_core::edit::record_display_name(project, table, key),
+    }
+}
+
+/// Sorted labels for a record picker, with same-named records told apart by
+/// the schema fields whose values differ in words, and numbered `(1 of 2)`
+/// when nothing readable differs. Never shows a raw record key. r2-find is
+/// adding a shared helper here; this small function is the seam to replace.
+pub fn record_choice_labels(project: &Project, table: &str, keys: &[Key]) -> Vec<(Key, String)> {
+    let mut rows: Vec<(Key, String)> = keys
+        .iter()
+        .map(|key| (key.clone(), record_name(project, table, key)))
+        .collect();
+    rows.sort_by(|left, right| {
+        left.1
+            .to_lowercase()
+            .cmp(&right.1.to_lowercase())
+            .then_with(|| left.0.as_str().cmp(right.0.as_str()))
+    });
+    let mut out = Vec::with_capacity(rows.len());
+    let mut start = 0;
+    while start < rows.len() {
+        let mut end = start + 1;
+        while end < rows.len() && rows[end].1.eq_ignore_ascii_case(&rows[start].1) {
+            end += 1;
+        }
+        if end - start == 1 {
+            out.push(rows[start].clone());
+        } else {
+            let group = &rows[start..end];
+            let differing = differing_choice_fields(project, table, group);
+            for (index, (key, name)) in group.iter().enumerate() {
+                let count = group.len();
+                let ordinal = index + 1;
+                let details: Vec<String> = differing
+                    .iter()
+                    .filter_map(|(field, values)| {
+                        let value = values.get(index)?.as_ref()?;
+                        Some(format!("{} {}", field_label(field), value))
+                    })
+                    .collect();
+                let label = if details.is_empty() {
+                    format!("{name} ({ordinal} of {count})")
+                } else {
+                    format!(
+                        "{name} \u{2014} {} ({ordinal} of {count})",
+                        details.join(", ")
+                    )
+                };
+                out.push((key.clone(), label));
+            }
+        }
+        start = end;
+    }
+    out
+}
+
+/// Schema fields whose readable value differs between same-named records, with
+/// one display value per record (None when the field is a list/struct).
+fn differing_choice_fields(
+    project: &Project,
+    table: &str,
+    group: &[(Key, String)],
+) -> Vec<(Field, Vec<Option<String>>)> {
+    let Some(schema) = project.schema(table) else {
+        return Vec::new();
+    };
+    let Some(records) = project.tables.get(table) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(Field, Vec<Option<String>>)> = Vec::new();
+    for field in &schema.fields {
+        if field.role(&Role::Name) {
+            continue;
+        }
+        let values: Vec<Option<String>> = group
+            .iter()
+            .map(|(key, _)| {
+                let record = records.get(key)?;
+                choice_field_display(project, schema, field, record)
+            })
+            .collect();
+        if values.iter().all(Option::is_none) {
+            continue;
+        }
+        let first = &values[0];
+        if values.iter().skip(1).any(|value| value != first) {
+            out.push((field.clone(), values));
+            if out.len() == 3 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn choice_field_display(
+    project: &Project,
+    schema: &Schema,
+    field: &Field,
+    record: &eostudio_core::record::Record,
+) -> Option<String> {
+    let value = record.get(&field.name)?;
+    match value {
+        Value::Str(text) => Some(if text.trim().is_empty() {
+            "empty".to_owned()
+        } else {
+            text.trim().to_owned()
+        }),
+        Value::Bool(flag) => Some(if *flag { "yes" } else { "no" }.to_owned()),
+        Value::Enum(_) => field_enum_label(schema, field, value),
+        Value::Ref(RefValue::None) => Some("(none)".to_owned()),
+        Value::Ref(RefValue::Dangling(_)) => Some("missing record".to_owned()),
+        Value::Ref(RefValue::Key(key)) => {
+            let table =
+                eostudio_core::edit::field_reference_table(field, &schema.fields, schema, record)?;
+            Some(record_name(project, &table, key))
+        }
+        Value::Int(number) => {
+            if let Some(table) =
+                eostudio_core::edit::field_reference_table(field, &schema.fields, schema, record)
+                && *number > 0
+                && let Ok(id) = u32::try_from(*number)
+                && let Some(key) = project.lock.table(&table).and_then(|lock| lock.key_of(id))
+            {
+                return Some(record_name(project, &table, key));
+            }
+            Some(number.to_string())
+        }
+        Value::List(_) | Value::Struct(_) => None,
     }
 }
 

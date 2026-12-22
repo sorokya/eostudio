@@ -270,6 +270,22 @@ impl Settings {
         let table = entry.entry(table.to_owned()).or_default();
         *table.entry(column.to_owned()).or_insert(width) = width;
     }
+
+    /// Forgets one record-grid column's width so it autosizes again.
+    pub fn remove_grid_column_width(&mut self, project: &str, table: &str, column: &str) {
+        let Some(entry) = self.project_grid_columns.get_mut(project) else {
+            return;
+        };
+        if let Some(columns) = entry.get_mut(table) {
+            columns.remove(column);
+            if columns.is_empty() {
+                entry.remove(table);
+            }
+        }
+        if entry.is_empty() {
+            self.project_grid_columns.remove(project);
+        }
+    }
 }
 
 fn settings_path() -> Option<PathBuf> {

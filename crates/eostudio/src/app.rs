@@ -168,11 +168,22 @@ enum PendingAppClose {
 
 /// Clipboard contents owned by the app for grid rows and cells (maps keep their
 /// own rich clipboard). The plain text is also put on the system clipboard.
+/// Stored row values copied from a record grid for Cut or a full-width Copy.
+#[derive(Debug, Clone)]
+pub(crate) struct RecordRowsClipboard {
+    pub item_fields: Vec<eostudio_core::schema::Field>,
+    pub rows: Vec<Value>,
+    pub cut: bool,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum GridClipboard {
-    /// A cell block copied from a record editor list grid (the text itself is
-    /// on the system clipboard).
-    RecordCells,
+    /// A cell block copied from a record editor list grid; `rows` holds the
+    /// stored values when Cut or a full-width Copy took whole rows.
+    RecordCells {
+        text: String,
+        rows: Option<RecordRowsClipboard>,
+    },
     /// Rows copied from a client-string table grid.
     StringRows {
         rows: Vec<Vec<String>>,
@@ -2131,6 +2142,7 @@ impl App {
     /// then lists the files that are newer on disk, so both are part of that check.
     fn open_save_conflicts(&mut self, ui: &mut Ui<Msg>) -> (Option<String>, Vec<String>) {
         self.finish_live_map_strokes(ui);
+        crate::editor::grid_ops::finish_pending_row(self, ui);
         let committed = self.commit_focused_edit(ui);
         if self.block_save_if_invalid(ui) || !committed {
             return (None, Vec::new());
@@ -4892,6 +4904,23 @@ impl App {
         }
     }
 
+    pub(crate) fn clear_grid_cell_error_for(
+        &mut self,
+        doc: &DocKey,
+        path: &FieldPath,
+        row: usize,
+        col: usize,
+    ) {
+        if let Some(editor) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_mut())
+        {
+            record_editor::clear_grid_cell_error(editor, path, row, col);
+        }
+    }
+
     fn strings_grid_selected_visual(
         &self,
         ui: &Ui<Msg>,
@@ -5211,9 +5240,7 @@ impl App {
                     crate::editor::grid_ops::copy_selected_cells(self, ui, &ctx);
                 }
                 EditAction::Cut => {
-                    if crate::editor::grid_ops::copy_selected_cells(self, ui, &ctx) {
-                        crate::editor::grid_ops::delete_selected_rows(self, ui, &ctx);
-                    }
+                    crate::editor::grid_ops::cut_selected_rows(self, ui, &ctx);
                 }
                 EditAction::Paste => {
                     crate::editor::grid_ops::paste_from_clipboard(self, ui, &ctx);
@@ -6212,8 +6239,10 @@ impl App {
                     };
                     status::set_message(ui, app.status, status_message);
                     app.refresh_grid_for_doc(ui, &doc, &path);
-                    ui[grid_handle].select(Some((row, col)));
-                    ui.focus(grid_handle);
+                    if ui.has_focus(grid_handle) {
+                        ui[grid_handle].select(Some((row, col)));
+                        ui.focus(grid_handle);
+                    }
                 };
                 if let Some(crate::editor::record::ComputedColumn::DropRatePercent { field }) =
                     &spec.computed
@@ -6356,6 +6385,9 @@ impl App {
                 width,
             } => {
                 crate::editor::grid_ops::handle_column_resized(self, ui, doc, path, col, width);
+            }
+            EditorMsg::GridColumnAutosize { doc, path, col } => {
+                crate::editor::grid_ops::handle_column_autosize(self, ui, doc, path, col);
             }
             EditorMsg::GridPasteChoice { doc, issue, choice } => {
                 crate::editor::grid_ops::handle_paste_choice(self, doc, issue, choice);

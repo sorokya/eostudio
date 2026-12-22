@@ -1611,13 +1611,20 @@ pub enum EditorMsg {
         row: usize,
         col: usize,
     },
-    /// The user resized a record grid column; remember the width per table and
-    /// column.
+    /// The user finished resizing a record grid column; remember the width per
+    /// table, list path and column.
     GridColumnResized {
         doc: DocKey,
         path: FieldPath,
         col: usize,
         width: i32,
+    },
+    /// The user double-clicked a record grid divider; autosize the column and
+    /// forget its remembered width.
+    GridColumnAutosize {
+        doc: DocKey,
+        path: FieldPath,
+        col: usize,
     },
     /// The paste-from-spreadsheet dialog picked a candidate for one unresolved
     /// reference cell (`choice` indexes its list, 0 leaves the cell empty).

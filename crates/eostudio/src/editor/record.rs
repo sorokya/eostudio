@@ -375,6 +375,7 @@ pub(crate) struct ScalarCell {
 #[derive(Debug, Clone)]
 struct NestedCell {
     field_name: String,
+    path: FieldPath,
     label: Handle<Label>,
     explanation: Option<Handle<Label>>,
     grid: Handle<Grid<Msg>>,
@@ -1765,10 +1766,6 @@ fn hint_kind(_schema_table: &str, field: &Field) -> Option<HintKind> {
     }
 }
 
-fn format_drop_percent(rate: i64) -> String {
-    format!("{:.2}%", rate as f64 * 100.0 / 64_000.0)
-}
-
 fn format_thousands(value: u64) -> String {
     let raw = value.to_string();
     let mut out = String::with_capacity(raw.len() + raw.len() / 3);
@@ -1788,7 +1785,7 @@ fn compute_hint(kind: &HintKind, value: Option<&Value>) -> Option<FieldHint> {
     let value = *value;
     match kind {
         HintKind::DropRate => Some(FieldHint {
-            text: format_drop_percent(value),
+            text: drops::format_percent(value),
             warn: false,
         }),
         HintKind::TalkRate => {
@@ -2798,6 +2795,17 @@ fn build_list_grid(
                 })
             }
         })
+        .on_column_autosize({
+            let doc = doc_key.clone();
+            let source = source.clone();
+            move |col| {
+                Msg::Editor(EditorMsg::GridColumnAutosize {
+                    doc: doc.clone(),
+                    path: source.current(),
+                    col,
+                })
+            }
+        })
         .on_edit({
             let doc = doc_key.clone();
             let source = source.clone();
@@ -3222,7 +3230,7 @@ fn build_list_cell(
                 path.clone(),
                 GridBinding {
                     grid,
-                    path,
+                    path: path.clone(),
                     schema_table: schema_table.to_owned(),
                     item_fields,
                     columns: columns.clone(),
@@ -3249,6 +3257,7 @@ fn build_list_cell(
             );
             nested_cells.push(NestedCell {
                 field_name: nested_field.name.clone(),
+                path: path.clone(),
                 label,
                 explanation,
                 grid,
@@ -4809,6 +4818,7 @@ fn fit_record_grid_columns(
     grid: Handle<Grid<Msg>>,
     grid_width: i32,
     grid_height: i32,
+    path: &FieldPath,
     columns: &[GridColumnSpec],
     user_widths: &Rc<RefCell<BTreeSet<String>>>,
 ) {
@@ -4905,7 +4915,7 @@ fn fit_record_grid_columns(
     }
     let user_widths = user_widths.borrow();
     for (col, width) in widths.into_iter().enumerate() {
-        if user_widths.contains(&grid_column_key(&columns[col])) {
+        if user_widths.contains(&grid_column_key(path, &columns[col])) {
             continue;
         }
         if ui[grid].columns()[col].get_width() != width {
@@ -4986,6 +4996,7 @@ fn layout_master_detail(
         list_grid,
         grid_width,
         grid_height,
+        list_path,
         &columns,
         &list_user_widths,
     );
@@ -5995,6 +6006,7 @@ fn layout_list_cell_filtered(
         cell.grid,
         grid_width,
         grid_height,
+        &cell.path,
         &cell.columns,
         &cell.user_widths,
     );
@@ -6072,6 +6084,7 @@ fn layout_list_cell_filtered(
                 nested.grid,
                 nested_width,
                 nested_height,
+                &nested.path,
                 &nested.columns,
                 &nested.user_widths,
             );
@@ -6129,6 +6142,7 @@ fn layout_list_cell_filtered(
             nested.grid,
             nested_width,
             nested_height,
+            &nested.path,
             &nested.columns,
             &nested.user_widths,
         );
@@ -6440,20 +6454,40 @@ pub fn select_tab_by_caption(
     true
 }
 
-/// Stable key of a generated grid column within its table, used to remember
-/// user-set widths per table and column in settings.
-pub(crate) fn grid_column_key(column: &GridColumnSpec) -> String {
-    if let Some(field) = &column.field {
-        return field.name.clone();
+/// A list path without its row indexes (`crafts[0].ingredients` -> `crafts.ingredients`).
+pub(crate) fn path_without_indexes(path: &FieldPath) -> String {
+    let mut out = String::new();
+    let mut chars = path.as_str().chars();
+    while let Some(ch) = chars.next() {
+        if ch == '[' {
+            for next in chars.by_ref() {
+                if next == ']' {
+                    break;
+                }
+            }
+        } else {
+            out.push(ch);
+        }
     }
-    match &column.computed {
-        Some(ComputedColumn::DropRatePercent { field }) => format!("{field}.percent"),
-        Some(ComputedColumn::SimulatedDropPercent) => "simulated".to_owned(),
-        Some(ComputedColumn::NestedListSummary { field, .. }) => field.clone(),
-        Some(ComputedColumn::StatRequirementsSummary) => "stat_requirements".to_owned(),
-        Some(ComputedColumn::RefListCount { field }) => format!("{field}.count"),
-        None => column.label.clone(),
-    }
+    out
+}
+
+/// Stable key of a generated grid column: its list path without indexes plus
+/// the schema field or computed column key, used per table in settings.
+pub(crate) fn grid_column_key(path: &FieldPath, column: &GridColumnSpec) -> String {
+    let column = if let Some(field) = &column.field {
+        field.name.clone()
+    } else {
+        match &column.computed {
+            Some(ComputedColumn::DropRatePercent { field }) => format!("{field}.percent"),
+            Some(ComputedColumn::SimulatedDropPercent) => "simulated".to_owned(),
+            Some(ComputedColumn::NestedListSummary { field, .. }) => field.clone(),
+            Some(ComputedColumn::StatRequirementsSummary) => "stat_requirements".to_owned(),
+            Some(ComputedColumn::RefListCount { field }) => format!("{field}.count"),
+            None => column.label.clone(),
+        }
+    };
+    format!("{}.{column}", path_without_indexes(path))
 }
 
 /// Applies saved user column widths to every grid in the editor, marking those
@@ -6468,7 +6502,7 @@ pub(crate) fn apply_saved_grid_widths(
             continue;
         };
         for (col, spec) in grid.columns.iter().enumerate() {
-            let key = grid_column_key(spec);
+            let key = grid_column_key(&grid.path, spec);
             if let Some(&width) = table_widths.get(&key) {
                 ui[grid.grid].set_column_width(col, width);
                 grid.user_widths.borrow_mut().insert(key);
@@ -7560,6 +7594,7 @@ pub(crate) fn refresh_master_detail_ui(ui: &mut Ui<Msg>, editor: &RecordEditor) 
                 detail.list_grid,
                 rect.width,
                 rect.height,
+                &detail.list_path,
                 &grid.columns,
                 &grid.user_widths,
             );
@@ -7715,6 +7750,7 @@ pub fn refresh_grid_field(
                 grid.grid,
                 rect.width,
                 rect.height,
+                &grid.path,
                 &grid.columns,
                 &grid.user_widths,
             );
@@ -8661,10 +8697,12 @@ pub(crate) fn refresh_grid(
                 if effective == 0 {
                     Some("This row never drops: earlier drops already cover 100%.".to_owned())
                 } else {
+                    let covered: i64 = rules[..row_index].iter().map(|rule| rule.rate).sum();
                     Some(format!(
-                        "This row is cut: it drops at {effective}/64000 ({}), not {}/64000.",
-                        format_drop_percent(effective),
-                        rule.rate
+                        "Drops at {} instead of {}: the rows above already use {}.",
+                        drops::format_percent(effective),
+                        drops::format_percent(rule.rate),
+                        drops::format_percent(covered)
                     ))
                 }
             } else if rule.rate <= 0 {
@@ -8713,7 +8751,7 @@ pub(crate) fn refresh_grid(
                                         .copied()
                                         .map(i64::from)
                                         .unwrap_or(*rate);
-                                    format_drop_percent(shown)
+                                    drops::format_percent(shown)
                                 }
                                 _ => String::new(),
                             },
@@ -8817,7 +8855,7 @@ pub(crate) fn refresh_grid(
     // clipped captions. Columns whose width the user set stay untouched.
     let user_widths = grid.user_widths.borrow();
     for (col, spec) in grid.columns.iter().enumerate() {
-        if user_widths.contains(&grid_column_key(spec)) {
+        if user_widths.contains(&grid_column_key(&grid.path, spec)) {
             continue;
         }
         let header_width = ui.text_size(&spec.label, false).width + 18;
@@ -8922,7 +8960,7 @@ pub(crate) fn refresh_grid(
                 _ => None,
             })
             .sum();
-        let percent = format_drop_percent(total);
+        let percent = drops::format_percent(total);
         let mut caption = format!("Total drop chance: {percent}");
         if let Some(result) = &simulation {
             caption.push_str(&format!(
