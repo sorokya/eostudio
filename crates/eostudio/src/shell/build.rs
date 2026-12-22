@@ -147,6 +147,23 @@ impl JobFs {
         self.cancel.load(Ordering::Relaxed)
     }
 
+    fn backup_path(&self, path: &str) -> Result<(), FsError> {
+        let mut backups = self
+            .backups
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if backups.contains_key(path) {
+            return Ok(());
+        }
+        let original = if self.inner.exists(path)? {
+            Some(self.inner.read(path)?)
+        } else {
+            None
+        };
+        backups.insert(path.to_owned(), original);
+        Ok(())
+    }
+
     fn cleanup(&self) {
         let backups = std::mem::take(
             &mut *self
@@ -190,19 +207,7 @@ impl Fs for JobFs {
                 message: "build cancelled".to_owned(),
             });
         }
-        let mut backups = self
-            .backups
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if !backups.contains_key(path) {
-            let original = if self.inner.exists(path)? {
-                Some(self.inner.read(path)?)
-            } else {
-                None
-            };
-            backups.insert(path.to_owned(), original);
-        }
-        drop(backups);
+        self.backup_path(path)?;
         self.inner.write(path, bytes)
     }
 
@@ -242,6 +247,13 @@ impl Fs for JobFs {
     }
 
     fn remove_file(&self, path: &str) -> Result<(), FsError> {
+        if self.cancelled() {
+            return Err(FsError::Other {
+                path: path.to_owned(),
+                message: "build cancelled".to_owned(),
+            });
+        }
+        self.backup_path(path)?;
         self.inner.remove_file(path)
     }
 }
@@ -444,6 +456,13 @@ fn build_error_failure(error: BuildError) -> BuildJobFail {
     }
 }
 
+/// Whether a finished background job was really cancelled. A late Cancel
+/// after the job already produced an Ok result must not discard the export
+/// (or delete output that replaced an earlier export).
+fn outcome_cancelled(result: &Result<BuildJobOk, BuildJobFail>) -> bool {
+    matches!(result, Err(BuildJobFail::Cancelled))
+}
+
 fn run_build_job(
     mut project: Project,
     root: String,
@@ -545,8 +564,8 @@ fn run_build_job(
                 results.push((result_label, result));
             }
             Err(error) => {
+                job_fs.cleanup();
                 if cancel.load(Ordering::Relaxed) {
-                    job_fs.cleanup();
                     return Err(BuildJobFail::Cancelled);
                 }
                 return Err(build_error_failure(error));
@@ -563,15 +582,6 @@ fn run_build_job(
         base_lock,
         base_manifest_files,
     })
-}
-
-fn cleanup_build_results(results: &[(String, BuildResult)]) {
-    for (_label, result) in results {
-        for file in &result.files {
-            let path = Path::new(&result.output_dir).join(&file.path);
-            let _ = std::fs::remove_file(path);
-        }
-    }
 }
 
 impl App {
@@ -743,14 +753,14 @@ impl App {
         self.build_state.active_token = None;
         let active = self.build_state.active_request.take();
         self.build_state.active_generation = None;
-        let cancel = self.build_state.active_cancel.take();
+        self.build_state.active_cancel.take();
         let is_export = active.as_ref().is_some_and(|(_, is_export)| *is_export)
             || self
                 .export_dialog
                 .as_ref()
                 .is_some_and(|dialog| dialog.job_token == Some(token));
         if !generation_matches || self.open.is_none() {
-            let _ = result;
+            drop(result);
             self.log_output(
                 ui,
                 "Discarded a build result for a project that was closed or switched".to_owned(),
@@ -758,11 +768,7 @@ impl App {
             self.refresh_commands(ui);
             return;
         }
-        if was_cancelled || matches!(&result, Err(BuildJobFail::Cancelled)) {
-            if let Ok(job) = &result {
-                cleanup_build_results(&job.results);
-            }
-            let _ = cancel;
+        if outcome_cancelled(&result) {
             self.build_state.pending_override = None;
             if let Some(dialog) = self.export_dialog.take() {
                 ui.close(dialog.form);
@@ -838,7 +844,11 @@ impl App {
                     format!("Built {} targets", labels.len())
                 };
                 self.log_output(ui, label.clone());
-                status::set_message(ui, self.status, "Build complete");
+                if was_cancelled {
+                    status::set_message(ui, self.status, "The export had already finished");
+                } else {
+                    status::set_message(ui, self.status, "Build complete");
+                }
                 self.refresh_commands(ui);
                 self.refresh_window_menu(ui);
             }
@@ -978,8 +988,7 @@ impl App {
                 ui.close(dialog.form);
                 self.start_build_all(ui);
             }
-            WorkMsg::BuildResult(result) => {
-                let _ = result;
+            WorkMsg::BuildResult(_result) => {
                 if let Some(dialog) = self.build_dialog.take() {
                     ui.close(dialog.form);
                 }
@@ -1068,4 +1077,70 @@ fn validation_prompt_text(names: &[String], summary: &ValidationSummary) -> Stri
         ));
     }
     text.trim_end().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "eostudio-jobfs-{label}-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn job_fs_restores_overwritten_removed_and_new_files_on_cancel_or_error() {
+        let dir = temp_dir("restore");
+        let old = dir.join("old.txt");
+        let removed = dir.join("removed.txt");
+        let added = dir.join("new.txt");
+        std::fs::write(&old, b"old output").unwrap();
+        std::fs::write(&removed, b"previous output").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let fs = JobFs::new(cancel.clone());
+        fs.write(old.to_str().unwrap(), b"new output").unwrap();
+        fs.write(added.to_str().unwrap(), b"partial").unwrap();
+        fs.remove_file(removed.to_str().unwrap()).unwrap();
+        fs.cleanup();
+        assert_eq!(std::fs::read(&old).unwrap(), b"old output");
+        assert_eq!(std::fs::read(&removed).unwrap(), b"previous output");
+        assert!(!added.exists(), "new partial output removed");
+
+        cancel.store(true, Ordering::Relaxed);
+        assert!(
+            fs.write(old.to_str().unwrap(), b"cancelled").is_err(),
+            "write refused after cancel"
+        );
+        assert!(
+            fs.remove_file(old.to_str().unwrap()).is_err(),
+            "remove refused after cancel"
+        );
+        assert_eq!(std::fs::read(&old).unwrap(), b"old output");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn late_cancel_after_ok_build_result_does_not_discard_the_export() {
+        let project = Project::from_preset("0.3.x", "Late Cancel").unwrap();
+        let ok = BuildJobOk {
+            results: Vec::new(),
+            project: project.clone(),
+            base_lock: project.lock.clone(),
+            base_manifest_files: project.manifest.files.clone(),
+        };
+        assert!(
+            !outcome_cancelled(&Ok(ok)),
+            "an already finished Ok result is kept, never deleted, even if Cancel arrived late"
+        );
+        assert!(outcome_cancelled(&Err(BuildJobFail::Cancelled)));
+    }
 }
