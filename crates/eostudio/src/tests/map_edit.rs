@@ -4713,6 +4713,61 @@ fn r2_maps_live_strokes_finalize_on_every_interruption() {
 }
 
 #[test]
+fn r2_maps_file_changed_on_disk_mid_stroke_keeps_the_stroke_as_an_edit() {
+    let Some((temp, _hooks, mut h, base_map)) = open_fixture("r2-stroke-disk") else {
+        eprintln!("skipping r2 stroke disk change test: test data missing");
+        return;
+    };
+    let key = create_small_map(&mut h, &DocKey::Map(base_map), 8, 8);
+    let doc = DocKey::Map(key.clone());
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Brush);
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let relative = format!("maps/{}.toml", key.as_str());
+    let path = temp.path.join("project").join(&relative);
+    let mut text = fs::read_to_string(&path).expect("saved map file");
+    text.push_str("# changed outside\n");
+
+    let (point, _) = center_tile(&mut h, &doc, (2, 2));
+    h.pointer_move(point);
+    h.pointer_down();
+    let _ = h.render();
+    fs::write(&path, text).expect("change the map outside");
+    h.send(Msg::Watch(crate::msg::WatchMsg::Changed {
+        paths: vec![relative],
+    }));
+    let _ = h.render();
+    assert!(
+        h.app().changed_on_disk_dialog.is_some(),
+        "a stroke still being drawn counts as an unsaved edit"
+    );
+    assert!(map_doc_at(&h, &doc).edit.active_stroke.is_none());
+    assert_eq!(r2_map_cell(&h, &key, "ground", (2, 2)), Some(7));
+    assert_eq!(h.app().documents[doc_index(&h, &doc)].undo.len(), 1);
+
+    h.send(Msg::Watch(crate::msg::WatchMsg::ChangedOnDiskUse));
+    let _ = h.render();
+    h.pointer_up();
+    let _ = h.render();
+    assert_eq!(
+        r2_map_cell(&h, &key, "ground", (2, 2)),
+        None,
+        "Use Disk drops the stroke with the other edits"
+    );
+    let document = &h.app().documents[doc_index(&h, &doc)];
+    assert!(document.undo.is_empty() && !document.dirty);
+}
+
+#[test]
 fn r2_maps_active_layer_is_always_drawn_and_specs_overlay_light() {
     let Some((_temp, _hooks, mut h, map_key, project)) = open_town_fixture("r2-active") else {
         eprintln!("skipping r2 active layer test: test data missing");

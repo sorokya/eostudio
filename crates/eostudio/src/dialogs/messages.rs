@@ -3,13 +3,15 @@
 //! They are routed through one [`crate::msg::Msg::Work`] variant so the central
 //! [`crate::msg`] module only needs one hook.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use bevel::{
     DroppedFile, FileDialogAction, FileDialogResult, FolderDialogAction, FolderDialogResult,
     ModalResult,
 };
-use eostudio_core::project::Project;
+use eostudio_core::idlock::IdLock;
+use eostudio_core::project::{BinaryFileMeta, Project};
 use eostudio_formats::build::{BuildResult, ValidationSummary};
 use eostudio_formats::loss::LossReport;
 
@@ -73,8 +75,12 @@ impl ExportFormat {
 pub struct BuildJobOk {
     /// One entry per target built, in build order, with the label shown in Output.
     pub results: Vec<(String, BuildResult)>,
-    /// The saved project (lock and manifest metadata updated).
+    /// The build clone with its id lock and manifest metadata updated.
     pub project: Project,
+    /// Id lock when the build began, so only the build's changes merge back.
+    pub base_lock: IdLock,
+    /// Manifest file metadata when the build began.
+    pub base_manifest_files: BTreeMap<String, BinaryFileMeta>,
 }
 
 /// Why a build/export job stopped.
@@ -82,6 +88,8 @@ pub struct BuildJobOk {
 pub enum BuildJobFail {
     /// Validation errors blocked the build; the user may override and build anyway.
     Validation(ValidationSummary),
+    /// The user cancelled the export/build.
+    Cancelled,
     /// Any other build/export error.
     Error(String),
 }
