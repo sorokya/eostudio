@@ -1637,6 +1637,10 @@ fn update_status(
     path: &str,
     update: impl FnOnce(&mut FileStatus),
 ) {
+    // Crash-safe save temporary files are studio internals, never Git changes.
+    if eostudio_core::project::is_temp_path(path) {
+        return;
+    }
     let entry = entries
         .entry(path.to_owned())
         .or_insert_with(|| FileStatus {

@@ -37,6 +37,12 @@ pub const STRING_ENCODING: &str = "string-encoding";
 pub const WORD_FILTER_DELIMITER: &str = "word-filter-delimiter";
 /// The stable code for a missing referenced key.
 pub const MISSING_REF: &str = "missing-ref";
+/// The stable code for a reference whose target file could not be read.
+pub const UNREADABLE_REF: &str = "unreadable-ref";
+/// The stable code for a project file that could not be read or parsed.
+pub const BROKEN_FILE: &str = "broken-file";
+/// The stable code for a project file that still has Git conflict markers.
+pub const MERGE_CONFLICT: &str = "merge-conflict";
 /// The stable code for a value outside its schema bounds.
 pub const VALUE_OUT_OF_BOUNDS: &str = "value-out-of-bounds";
 /// The stable code for a value within its field's encoding capacity but
@@ -79,6 +85,9 @@ pub const ENTITY_REQUIRES: &str = "entity-requires";
 pub const CODE_NAMES: &[&str] = &[
     DANGLING_REF,
     MISSING_REF,
+    UNREADABLE_REF,
+    BROKEN_FILE,
+    MERGE_CONFLICT,
     VALUE_OUT_OF_BOUNDS,
     VALUE_OUT_OF_RANGE,
     UNKNOWN_ENUM_VALUE,
@@ -201,6 +210,27 @@ pub struct Problem {
 /// Validates a project and returns problems in deterministic location order.
 pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     let mut problems = Vec::new();
+
+    for broken in project.broken_files.values() {
+        let location_path = match broken.line {
+            Some(line) => format!("{}:{line}", broken.path),
+            None => broken.path.clone(),
+        };
+        let (code, message) = if broken.merge_conflict {
+            (MERGE_CONFLICT, "has a merge conflict".to_owned())
+        } else {
+            (BROKEN_FILE, broken.reason())
+        };
+        push(
+            &mut problems,
+            Severity::Error,
+            code,
+            Location::File {
+                path: location_path,
+            },
+            message,
+        );
+    }
 
     for (table, records) in &project.tables {
         let Some(schema) = project.schemas.get(table) else {
@@ -1068,13 +1098,26 @@ fn validate_reference(
             if let Some(table) = target
                 && !target_exists(project, table, key)
             {
-                push(
-                    problems,
-                    Severity::Error,
-                    MISSING_REF,
-                    origin.location(path),
-                    format!("`{table}` record `{key}` does not exist"),
-                );
+                if let Some(broken) = broken_target(project, table, key) {
+                    push(
+                        problems,
+                        Severity::Error,
+                        UNREADABLE_REF,
+                        origin.location(path),
+                        format!(
+                            "`{table}` record `{key}` can't be read because its file {}",
+                            broken.reason()
+                        ),
+                    );
+                } else {
+                    push(
+                        problems,
+                        Severity::Error,
+                        MISSING_REF,
+                        origin.location(path),
+                        format!("`{table}` record `{key}` does not exist"),
+                    );
+                }
             }
         }
         Value::Ref(RefValue::None) => {
@@ -1265,6 +1308,22 @@ fn level_cap_message(number: i64, cap: i64, max_level: i64, capacity: i64) -> St
     } else {
         format!("level {number} exceeds the level cap {cap} (formulas.toml max_level)")
     }
+}
+
+/// The broken file for a record/map/quest target, when there is one.
+fn broken_target<'a>(
+    project: &'a Project,
+    table: &str,
+    key: &Key,
+) -> Option<&'a crate::project::BrokenFile> {
+    if table == "quests" {
+        let prefix = format!("quests/{key}.");
+        return project
+            .broken_files
+            .values()
+            .find(|file| file.path.starts_with(&prefix));
+    }
+    project.broken_record_file(table, key)
 }
 
 fn target_exists(project: &Project, table: &str, key: &Key) -> bool {
@@ -1691,18 +1750,40 @@ fn validate_map(
                     ),
                     RefValue::Key(destination_key) => {
                         match project.map_documents.get(destination_key) {
-                            None => push(
-                                problems,
-                                Severity::Error,
-                                MISSING_REF,
-                                map_location(
-                                    map_key,
-                                    coord.map(|_| x),
-                                    coord.map(|_| y),
-                                    &map_path,
-                                ),
-                                format!("`maps` record `{destination_key}` does not exist"),
-                            ),
+                            None => {
+                                if let Some(broken) =
+                                    broken_target(project, "maps", destination_key)
+                                {
+                                    push(
+                                        problems,
+                                        Severity::Error,
+                                        UNREADABLE_REF,
+                                        map_location(
+                                            map_key,
+                                            coord.map(|_| x),
+                                            coord.map(|_| y),
+                                            &map_path,
+                                        ),
+                                        format!(
+                                            "`maps` record `{destination_key}` can't be read because its file {}",
+                                            broken.reason()
+                                        ),
+                                    );
+                                } else {
+                                    push(
+                                        problems,
+                                        Severity::Error,
+                                        MISSING_REF,
+                                        map_location(
+                                            map_key,
+                                            coord.map(|_| x),
+                                            coord.map(|_| y),
+                                            &map_path,
+                                        ),
+                                        format!("`maps` record `{destination_key}` does not exist"),
+                                    );
+                                }
+                            }
                             Some(destination) => {
                                 if !map_in_bounds(schema, destination, triple.x, triple.y) {
                                     push(
@@ -1918,13 +1999,26 @@ fn validate_map_ref(
         ),
         RefValue::Key(key) => {
             if !target_exists(project, table, key) {
-                push(
-                    problems,
-                    Severity::Error,
-                    MISSING_REF,
-                    map_location(map_key, Some(x), Some(y), path),
-                    format!("`{table}` record `{key}` does not exist"),
-                );
+                if let Some(broken) = broken_target(project, table, key) {
+                    push(
+                        problems,
+                        Severity::Error,
+                        UNREADABLE_REF,
+                        map_location(map_key, Some(x), Some(y), path),
+                        format!(
+                            "`{table}` record `{key}` can't be read because its file {}",
+                            broken.reason()
+                        ),
+                    );
+                } else {
+                    push(
+                        problems,
+                        Severity::Error,
+                        MISSING_REF,
+                        map_location(map_key, Some(x), Some(y), path),
+                        format!("`{table}` record `{key}` does not exist"),
+                    );
+                }
             }
         }
         RefValue::None => {}
@@ -2333,6 +2427,47 @@ mod tests {
                 path: FieldPath::new("class_requirement"),
             }
         );
+    }
+
+    #[test]
+    fn reference_to_a_broken_record_says_the_file_cannot_be_read() {
+        let mut project = project();
+        let schema = project.schema("items").unwrap().clone();
+        let mut item = blank_record(&schema);
+        item.insert("name".to_owned(), Value::Str("Broken".to_owned()));
+        item.insert(
+            "class_requirement".to_owned(),
+            Value::Ref(RefValue::Key(key("ghost_class"))),
+        );
+        project.insert_record("items", key("broken"), item);
+        project.broken_files.insert(
+            "classes/ghost_class.toml".to_owned(),
+            crate::project::BrokenFile {
+                path: "classes/ghost_class.toml".to_owned(),
+                message: "bad toml".to_owned(),
+                line: Some(3),
+                merge_conflict: false,
+            },
+        );
+        let found = problems(&project);
+        assert!(
+            !found.iter().any(|p| p.code == MISSING_REF),
+            "a broken record is not reported as missing: {found:?}"
+        );
+        let problem = found
+            .iter()
+            .find(|p| p.code == UNREADABLE_REF)
+            .expect("unreadable-ref problem");
+        assert!(
+            problem.message.contains("can't be read"),
+            "{}",
+            problem.message
+        );
+        let broken = found
+            .iter()
+            .find(|p| p.code == BROKEN_FILE)
+            .expect("broken-file problem");
+        assert!(matches!(&broken.location, Location::File { path } if path.ends_with(":3")));
     }
 
     #[test]

@@ -182,3 +182,58 @@ fn explicit_renumber_matches_compact_policy() {
     );
     assert_eq!(result.id_mapping.table("items").unwrap().get(&3), Some(&2));
 }
+
+#[test]
+fn broken_files_block_only_targets_that_need_them() {
+    use eostudio_core::project::BrokenFile;
+    let mut project = item_project();
+    project.broken_files.insert(
+        "items/alpha.toml".to_owned(),
+        BrokenFile {
+            path: "items/alpha.toml".to_owned(),
+            message: "bad toml".to_owned(),
+            line: Some(2),
+            merge_conflict: false,
+        },
+    );
+    let fs = MemoryFs::new();
+    let vanilla = target(TargetFormat::Vanilla, "build/v", IdPolicy::Stable);
+    let error = build::run_export(&mut project, &vanilla, &BuildOptions::new(&fs, "proj"))
+        .expect_err("broken record blocks every target");
+    match error {
+        BuildError::BrokenFiles(files) => {
+            assert!(
+                files.iter().any(|file| file.contains("items/alpha.toml")),
+                "{files:?}"
+            );
+            assert!(
+                files.iter().any(|file| file.contains("bad toml")),
+                "{files:?}"
+            );
+        }
+        other => panic!("unexpected error: {other}"),
+    }
+    assert!(
+        !fs.snapshot().contains_key("proj/build/v/pub/dat001.eif"),
+        "nothing was exported"
+    );
+
+    // A broken graphics metadata file only blocks the client target.
+    project.broken_files.clear();
+    project.broken_files.insert(
+        "gfx/gfx023/_meta.toml".to_owned(),
+        BrokenFile {
+            path: "gfx/gfx023/_meta.toml".to_owned(),
+            message: "bad meta".to_owned(),
+            line: Some(1),
+            merge_conflict: false,
+        },
+    );
+    let fs2 = MemoryFs::new();
+    build::run_export(&mut project, &vanilla, &BuildOptions::new(&fs2, "proj"))
+        .expect("server target does not need graphics metadata");
+    let client = target(TargetFormat::Client, "build/c", IdPolicy::Stable);
+    let error = build::run_export(&mut project, &client, &BuildOptions::new(&fs2, "proj"))
+        .expect_err("client target needs graphics metadata");
+    assert!(matches!(error, BuildError::BrokenFiles(_)), "{error}");
+}

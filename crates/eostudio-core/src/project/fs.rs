@@ -45,7 +45,26 @@ impl FsError {
     }
 }
 
+/// Prefix of temporary files written next to a project file while it is being
+/// replaced (crash-safe saving). Leftovers from a crash are removed at the next
+/// project open and ignored by the watcher, Git and the importer.
+pub const TEMP_FILE_PREFIX: &str = ".eostudio-tmp-";
+
+/// Whether a file name is one of the studio's temporary save files.
+pub fn is_temp_file_name(name: &str) -> bool {
+    name.starts_with(TEMP_FILE_PREFIX)
+}
+
+/// Whether any component of a path is a temporary save file.
+pub fn is_temp_path(path: &str) -> bool {
+    path.split(['/', '\\']).any(is_temp_file_name)
+}
+
 /// File operations needed to load and save a project.
+///
+/// Implementations used for real project files replace a file atomically
+/// through a temporary file in the same folder (see `NativeFs`). `MemoryFs`
+/// stores bytes directly for tests.
 pub trait Fs: Send + Sync {
     fn read(&self, path: &str) -> Result<Vec<u8>, FsError>;
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FsError>;

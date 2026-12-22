@@ -311,8 +311,8 @@ impl Manifest {
 
     /// Parses and validates a manifest.
     pub fn from_toml(text: &str) -> Result<Self, ManifestError> {
-        let raw: RawManifest = toml::from_str(text)
-            .map_err(|error| ManifestError::Toml(error.message().to_owned()))?;
+        let raw: RawManifest =
+            toml::from_str(text).map_err(|error| ManifestError::Toml(error.to_string()))?;
         if raw.format_version != MANIFEST_FORMAT_VERSION {
             return Err(ManifestError::UnsupportedVersion {
                 version: raw.format_version,

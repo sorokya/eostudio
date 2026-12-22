@@ -29,6 +29,10 @@ use crate::schema::Schema;
 use crate::text::decode_cp1252;
 use eostudio_quest::Catalog;
 
+/// One item in a recovery snapshot: project-relative path, bytes (`None` for a
+/// restored deletion) and the disk baseline hash when the snapshot was taken.
+pub type RecoveryRestoreItem = (String, Option<Vec<u8>>, Option<String>);
+
 /// One model entry reloaded from disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReloadChange {
@@ -197,6 +201,63 @@ fn read_utf8(fs: &dyn super::Fs, path: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|error| error.to_string())
 }
 
+/// An overlay filesystem used to restore recovery snapshots: listed paths
+/// read from the snapshot (or report as deleted) while everything else falls
+/// through to the real filesystem.
+struct RecoveryFs<'a> {
+    inner: &'a dyn super::Fs,
+    root: &'a str,
+    files: &'a BTreeMap<String, Option<Vec<u8>>>,
+}
+
+impl RecoveryFs<'_> {
+    fn key<'a>(&self, path: &'a str) -> Option<&'a str> {
+        if self.root.is_empty() {
+            return Some(path);
+        }
+        path.strip_prefix(&format!("{}/", self.root))
+    }
+}
+
+impl super::Fs for RecoveryFs<'_> {
+    fn read(&self, path: &str) -> Result<Vec<u8>, super::FsError> {
+        if let Some(key) = self.key(path)
+            && let Some(value) = self.files.get(key)
+        {
+            return match value {
+                Some(bytes) => Ok(bytes.clone()),
+                None => Err(super::FsError::not_found(path)),
+            };
+        }
+        self.inner.read(path)
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), super::FsError> {
+        self.inner.write(path, bytes)
+    }
+
+    fn create_dir_all(&self, path: &str) -> Result<(), super::FsError> {
+        self.inner.create_dir_all(path)
+    }
+
+    fn list_dir(&self, path: &str) -> Result<Vec<super::DirEntry>, super::FsError> {
+        self.inner.list_dir(path)
+    }
+
+    fn exists(&self, path: &str) -> Result<bool, super::FsError> {
+        if let Some(key) = self.key(path)
+            && let Some(value) = self.files.get(key)
+        {
+            return Ok(value.is_some());
+        }
+        self.inner.exists(path)
+    }
+
+    fn remove_file(&self, path: &str) -> Result<(), super::FsError> {
+        self.inner.remove_file(path)
+    }
+}
+
 impl Project {
     fn clear_record_dirty(&mut self, table: &str, key: &Key) {
         let item = (table.to_owned(), key.clone());
@@ -225,6 +286,12 @@ impl Project {
     fn clear_passthrough_dirty(&mut self, relative: &str) {
         self.dirty.passthrough.remove(relative);
         self.dirty.deleted_passthrough.remove(relative);
+    }
+
+    fn note_broken_file(&mut self, relative: &str, text: Option<&str>, message: &str) {
+        let broken = super::broken_from_message(relative, text.unwrap_or(""), message);
+        self.broken_files.insert(relative.to_owned(), broken);
+        self.touch();
     }
 
     /// Number of successful studio saves recorded on this project.
@@ -349,7 +416,7 @@ impl Project {
         root: &str,
         paths: &[String],
     ) -> ReloadReport {
-        self.reload_changed_impl(fs, root, paths, true)
+        self.reload_changed_impl(fs, root, paths, true, true)
     }
 
     /// Reload as explicitly requested by the user ("Reload" on a notice bar), applying disk
@@ -360,7 +427,7 @@ impl Project {
         root: &str,
         paths: &[String],
     ) -> ReloadReport {
-        self.reload_changed_impl(fs, root, paths, false)
+        self.reload_changed_impl(fs, root, paths, false, true)
     }
 
     fn reload_changed_impl(
@@ -369,6 +436,7 @@ impl Project {
         root: &str,
         paths: &[String],
         ignore_own_saves: bool,
+        refresh_clean: bool,
     ) -> ReloadReport {
         let mut report = ReloadReport::default();
         let unique: BTreeSet<String> = paths
@@ -396,10 +464,185 @@ impl Project {
                 any_changes = true;
             }
         }
-        if any_changes {
+        if any_changes && refresh_clean {
             self.refresh_clean_after_reload(fs, root, &report);
         }
         report
+    }
+
+    /// Applies a recovery snapshot as unsaved edits. Present items are parsed
+    /// into the model and marked dirty; deleted items are removed from the
+    /// model and marked as deleted. The disk baseline for each restored item is
+    /// reset to the hash it had when the recovery snapshot was taken, so Save
+    /// still asks with "Changed on Disk" if the file changed in the meantime.
+    pub fn restore_recovery(
+        &mut self,
+        fs: &dyn super::Fs,
+        root: &str,
+        items: &[RecoveryRestoreItem],
+    ) -> ReloadReport {
+        let mut report = ReloadReport::default();
+        let mut overlay: BTreeMap<String, Option<Vec<u8>>> = BTreeMap::new();
+        for (path, bytes, _base) in items {
+            let Some(relative) = normalize_relative(path) else {
+                continue;
+            };
+            if let Some(rest) = relative.strip_prefix("gfx/")
+                && let Some((_file, leaf)) = rest.split_once('/')
+                && let Some(stem) = leaf.strip_suffix(".png")
+                && stem.parse::<u32>().is_ok()
+            {
+                continue;
+            }
+            overlay.insert(relative, bytes.clone());
+        }
+        let paths: Vec<String> = overlay.keys().cloned().collect();
+        let overlay_fs = RecoveryFs {
+            inner: fs,
+            root,
+            files: &overlay,
+        };
+        if !paths.is_empty() {
+            let mut result = self.reload_changed_impl(&overlay_fs, root, &paths, false, false);
+            report.changes.append(&mut result.changes);
+            report.notes.append(&mut result.notes);
+            report.errors.append(&mut result.errors);
+            report.lock_repaired |= result.lock_repaired;
+            report.reloaded_paths.append(&mut result.reloaded_paths);
+        }
+        let failed: BTreeSet<String> = report
+            .errors
+            .iter()
+            .map(|error| error.path.replace('\\', "/"))
+            .collect();
+        for (path, bytes, _base) in items {
+            let Some(relative) = normalize_relative(path) else {
+                continue;
+            };
+            if failed.contains(&relative) {
+                continue;
+            }
+            if let Some(rest) = relative.strip_prefix("gfx/")
+                && let Some((file, leaf)) = rest.split_once('/')
+                && let Some(stem) = leaf.strip_suffix(".png")
+                && let Ok(id) = stem.parse::<u32>()
+            {
+                if let Some(bytes) = bytes {
+                    self.gfx_insert_png(file, id, bytes.clone(), self.gfx_common_format(file));
+                } else {
+                    self.graphics
+                        .files
+                        .get_mut(file)
+                        .and_then(|gfx| gfx.bitmaps.remove(&id));
+                    self.dirty.gfx_pngs.remove(&(file.to_owned(), id));
+                    self.dirty.deleted_gfx_pngs.insert((file.to_owned(), id));
+                    self.touch();
+                }
+                continue;
+            }
+            self.mark_restored_dirty(&relative, bytes.is_some());
+        }
+        for (path, _bytes, base) in items {
+            if let Some(relative) = normalize_relative(path) {
+                self.set_disk_baseline_hash(&relative, base.clone());
+            }
+        }
+        report
+    }
+
+    fn mark_restored_dirty(&mut self, relative: &str, present: bool) {
+        match relative {
+            MANIFEST_FILE => self.dirty.manifest = true,
+            LOCK_FILE => self.dirty.lock = true,
+            FORMULAS_FILE => self.dirty.formulas = true,
+            _ => {
+                if let Some(rest) = relative.strip_prefix(&format!("{SCHEMA_DIR}/"))
+                    && !rest.contains('/')
+                    && let Some(table) = rest.strip_suffix(".toml")
+                {
+                    self.dirty.schemas.insert(table.to_owned());
+                } else if let Some(rest) = relative.strip_prefix(&format!("{MAPS_DIR}/"))
+                    && !rest.contains('/')
+                    && let Some(stem) = rest.strip_suffix(".toml")
+                    && let Ok(key) = Key::new(stem)
+                {
+                    if present {
+                        self.dirty.deleted_maps.remove(&key);
+                        self.dirty.maps.insert(key);
+                    } else {
+                        self.dirty.maps.remove(&key);
+                        self.dirty.deleted_maps.insert(key);
+                    }
+                } else if let Some(rest) = relative.strip_prefix(&format!("{QUESTS_DIR}/"))
+                    && !rest.contains('/')
+                {
+                    if let Some(stem) = rest.strip_suffix(".toml")
+                        && let Ok(key) = Key::new(stem)
+                    {
+                        if present {
+                            self.dirty.deleted_quest_meta.remove(relative);
+                            self.dirty.quest_meta.insert(key);
+                        } else {
+                            self.dirty.quest_meta.remove(&key);
+                            self.dirty.deleted_quest_meta.insert(relative.to_owned());
+                        }
+                    } else if let Some((stem, extension)) = rest.split_once('.')
+                        && let (Ok(key), Some(_)) =
+                            (Key::new(stem), QuestDialect::from_extension(extension))
+                    {
+                        if present {
+                            self.dirty.deleted_quests.remove(relative);
+                            self.dirty.quests.insert(key);
+                        } else {
+                            self.dirty.quests.remove(&key);
+                            self.dirty.deleted_quests.insert(relative.to_owned());
+                        }
+                    }
+                } else if let Some(rest) = relative.strip_prefix(&format!("{CLIENT_DIR}/")) {
+                    if present {
+                        self.dirty.deleted_client_files.remove(rest);
+                        self.dirty.client_files.insert(rest.to_owned());
+                    } else {
+                        self.dirty.client_files.remove(rest);
+                        self.dirty.deleted_client_files.insert(rest.to_owned());
+                    }
+                } else if let Some(rest) = relative.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
+                    if present {
+                        self.dirty.deleted_passthrough.remove(rest);
+                        self.dirty.passthrough.insert(rest.to_owned());
+                    } else {
+                        self.dirty.passthrough.remove(rest);
+                        self.dirty.deleted_passthrough.insert(rest.to_owned());
+                    }
+                } else if let Some(rest) = relative.strip_prefix("gfx/")
+                    && let Some((file, leaf)) = rest.split_once('/')
+                {
+                    if leaf == "_meta.toml" {
+                        if present {
+                            self.dirty.deleted_gfx_meta.remove(file);
+                            self.dirty.gfx_meta.insert(file.to_owned());
+                        } else {
+                            self.dirty.gfx_meta.remove(file);
+                            self.dirty.deleted_gfx_meta.insert(file.to_owned());
+                        }
+                    }
+                } else if let Some((table, rest)) = relative.split_once('/')
+                    && !rest.contains('/')
+                    && let Some(stem) = rest.strip_suffix(".toml")
+                    && let Ok(key) = Key::new(stem)
+                {
+                    let item = (table.to_owned(), key);
+                    if present {
+                        self.dirty.deleted_records.remove(&item);
+                        self.dirty.records.insert(item);
+                    } else {
+                        self.dirty.records.remove(&item);
+                        self.dirty.deleted_records.insert(item);
+                    }
+                }
+            }
+        }
+        self.touch();
     }
 
     fn reload_one(
@@ -802,6 +1045,7 @@ impl Project {
         let relative = format!("{table}/{key}.toml");
         let path = join(root, &relative);
         if !fs.exists(&path).unwrap_or(false) {
+            let broken_had = self.broken_files.remove(&relative).is_some();
             let existed = self
                 .tables
                 .get_mut(table)
@@ -822,7 +1066,7 @@ impl Project {
                     .deleted_records
                     .contains(&(table.to_owned(), key.clone()));
             self.clear_record_dirty(table, &key);
-            if existed || attached_removed || dirty_had {
+            if existed || attached_removed || dirty_had || broken_had {
                 self.touch();
                 report.change(ReloadChange::Record {
                     table: table.to_owned(),
@@ -835,6 +1079,20 @@ impl Project {
         let text = match read_utf8(fs, &path) {
             Ok(text) => text,
             Err(error) => {
+                let existed = self
+                    .tables
+                    .get_mut(table)
+                    .and_then(|records| records.shift_remove(&key))
+                    .is_some();
+                self.clear_record_dirty(table, &key);
+                self.note_broken_file(&relative, None, &error);
+                if existed {
+                    report.change(ReloadChange::Record {
+                        table: table.to_owned(),
+                        key,
+                        removed: true,
+                    });
+                }
                 report.error(&relative, error);
                 return;
             }
@@ -847,6 +1105,7 @@ impl Project {
                 Ok(record) => {
                     let changed = self.tables.get(table).and_then(|records| records.get(&key))
                         != Some(&record);
+                    self.broken_files.remove(&relative);
                     self.clear_record_dirty(table, &key);
                     if changed {
                         self.tables
@@ -861,7 +1120,23 @@ impl Project {
                         });
                     }
                 }
-                Err(error) => report.error(&relative, error.to_string()),
+                Err(error) => {
+                    let existed = self
+                        .tables
+                        .get_mut(table)
+                        .and_then(|records| records.shift_remove(&key))
+                        .is_some();
+                    self.clear_record_dirty(table, &key);
+                    self.note_broken_file(&relative, Some(&text), &error.to_string());
+                    if existed {
+                        report.change(ReloadChange::Record {
+                            table: table.to_owned(),
+                            key,
+                            removed: true,
+                        });
+                    }
+                    report.error(&relative, error.to_string());
+                }
             }
             return;
         }
@@ -870,10 +1145,30 @@ impl Project {
         let (record, attached) = match parsed {
             Ok((record, attached, _warnings)) => (record, attached),
             Err(error) => {
+                let existed = self
+                    .tables
+                    .get_mut(table)
+                    .and_then(|records| records.shift_remove(&key))
+                    .is_some();
+                for attached_schema in &attached_schemas {
+                    if let Some(owners) = self.attached.get_mut(&attached_schema.table) {
+                        owners.shift_remove(&key);
+                    }
+                }
+                self.clear_record_dirty(table, &key);
+                self.note_broken_file(&relative, Some(&text), &error.to_string());
+                if existed {
+                    report.change(ReloadChange::Record {
+                        table: table.to_owned(),
+                        key: key.clone(),
+                        removed: true,
+                    });
+                }
                 report.error(&relative, error.to_string());
                 return;
             }
         };
+        self.broken_files.remove(&relative);
         let record_same =
             self.tables.get(table).and_then(|records| records.get(&key)) == Some(&record);
         let attached_same = attached_schemas.iter().all(|attached_schema| {
@@ -924,11 +1219,12 @@ impl Project {
         let relative = format!("{MAPS_DIR}/{key}.toml");
         let path = join(root, &relative);
         if !fs.exists(&path).unwrap_or(false) {
+            let broken_had = self.broken_files.remove(&relative).is_some();
             let existed = self.map_documents.shift_remove(&key).is_some();
             let dirty_had =
                 self.dirty.maps.contains(&key) || self.dirty.deleted_maps.contains(&key);
             self.clear_map_dirty(&key);
-            if existed || dirty_had {
+            if existed || dirty_had || broken_had {
                 self.touch();
                 report.change(ReloadChange::Map { key, removed: true });
             }
@@ -937,6 +1233,15 @@ impl Project {
         let text = match read_utf8(fs, &path) {
             Ok(text) => text,
             Err(error) => {
+                let existed = self.map_documents.shift_remove(&key).is_some();
+                self.clear_map_dirty(&key);
+                self.note_broken_file(&relative, None, &error);
+                if existed {
+                    report.change(ReloadChange::Map {
+                        key: key.clone(),
+                        removed: true,
+                    });
+                }
                 report.error(&relative, error);
                 return;
             }
@@ -948,6 +1253,7 @@ impl Project {
         match MapDocument::from_toml(&schema, &text) {
             Ok(map) => {
                 let changed = self.map_documents.get(&key) != Some(&map);
+                self.broken_files.remove(&relative);
                 self.clear_map_dirty(&key);
                 if changed {
                     self.map_documents.insert(key.clone(), map);
@@ -958,7 +1264,18 @@ impl Project {
                     });
                 }
             }
-            Err(error) => report.error(&relative, error.to_string()),
+            Err(error) => {
+                let existed = self.map_documents.shift_remove(&key).is_some();
+                self.clear_map_dirty(&key);
+                self.note_broken_file(&relative, Some(&text), &error.to_string());
+                if existed {
+                    report.change(ReloadChange::Map {
+                        key: key.clone(),
+                        removed: true,
+                    });
+                }
+                report.error(&relative, error.to_string());
+            }
         }
     }
 
@@ -973,6 +1290,7 @@ impl Project {
         let dirty_had = self.dirty.quest_meta.contains(&key)
             || self.dirty.deleted_quest_meta.contains(relative);
         if !fs.exists(path).unwrap_or(false) {
+            self.broken_files.remove(relative);
             let existed = self.quest_meta.shift_remove(&key).is_some();
             self.dirty.quest_meta.remove(&key);
             self.dirty.deleted_quest_meta.remove(relative);
@@ -985,6 +1303,14 @@ impl Project {
         let text = match read_utf8(fs, path) {
             Ok(text) => text,
             Err(error) => {
+                let existed = self.quest_meta.shift_remove(&key).is_some();
+                if existed {
+                    report.change(ReloadChange::QuestMeta {
+                        key: key.clone(),
+                        removed: true,
+                    });
+                }
+                self.note_broken_file(relative, None, &error);
                 report.error(relative, error);
                 return;
             }
@@ -992,10 +1318,19 @@ impl Project {
         let meta = match super::QuestMeta::from_toml(&key, &text) {
             Ok(meta) => meta,
             Err(error) => {
+                let existed = self.quest_meta.shift_remove(&key).is_some();
+                if existed {
+                    report.change(ReloadChange::QuestMeta {
+                        key: key.clone(),
+                        removed: true,
+                    });
+                }
+                self.note_broken_file(relative, Some(&text), &error);
                 report.error(relative, error);
                 return;
             }
         };
+        self.broken_files.remove(relative);
         let next = if meta.is_empty() { None } else { Some(meta) };
         let previous = self.quest_meta.get(&key).cloned();
         let changed = previous != next;
@@ -1052,6 +1387,7 @@ impl Project {
             text: decode_cp1252(&bytes),
         };
         let changed = self.quests.get(&key) != Some(&source);
+        self.broken_files.remove(relative);
         self.clear_quest_dirty(&key);
         if changed {
             self.quests.insert(key.clone(), source);
@@ -1087,6 +1423,8 @@ impl Project {
         match fs.read(path) {
             Ok(bytes) => {
                 let changed = self.client_files.get(relative) != Some(&bytes);
+                self.broken_files
+                    .remove(&format!("{CLIENT_DIR}/{relative}"));
                 self.clear_client_dirty(relative);
                 if changed {
                     self.client_files.insert(relative.to_owned(), bytes);
@@ -1125,6 +1463,8 @@ impl Project {
         match fs.read(path) {
             Ok(bytes) => {
                 let changed = self.passthrough.get(relative) != Some(&bytes);
+                self.broken_files
+                    .remove(&format!("{PASSTHROUGH_DIR}/{relative}"));
                 self.clear_passthrough_dirty(relative);
                 if changed {
                     self.passthrough.insert(relative.to_owned(), bytes);
