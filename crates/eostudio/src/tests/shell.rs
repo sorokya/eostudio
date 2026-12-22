@@ -2380,13 +2380,15 @@ fn recent_projects_use_windows_paths_and_deduplicate_case_and_slashes() {
     let temp = TempDir::new("recent-windows");
     let config = temp.path.join("config");
     fs::create_dir_all(&config).expect("config dir");
-    let mut seeded = Settings::default();
-    seeded.recent_projects = vec![
-        r"C:\Users\Ana\Harbor".to_owned(),
-        "c:/users/ana/harbor/".to_owned(),
-        r"C:\Users\Ana\Gone\".to_owned(),
-        "c:/users/ana/gone".to_owned(),
-    ];
+    let seeded = Settings {
+        recent_projects: vec![
+            r"C:\Users\Ana\Harbor".to_owned(),
+            "c:/users/ana/harbor/".to_owned(),
+            r"C:\Users\Ana\Gone\".to_owned(),
+            "c:/users/ana/gone".to_owned(),
+        ],
+        ..Settings::default()
+    };
     fs::write(
         config.join("settings.toml"),
         toml::to_string(&seeded).expect("serialise settings"),
