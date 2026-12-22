@@ -1545,3 +1545,23 @@ fn r2_files_perf_external_reload_one_record_and_thousand_pngs() {
         true,
     );
 }
+
+#[test]
+fn watcher_ignores_temporary_save_files() {
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("r2-watch-temp-ignore", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let before = h.app().watch.batch_count;
+    let root = h.app().open.as_ref().unwrap().path.clone();
+    fs::write(root.join(".eostudio-tmp-123-0"), b"partial").expect("temp file");
+    fs::create_dir_all(root.join("items")).expect("items dir");
+    fs::write(root.join("items/.eostudio-tmp-9-1"), b"partial").expect("nested temp file");
+    let _ = h.wait_for_message(Duration::from_millis(700));
+    assert_eq!(
+        h.app().watch.batch_count,
+        before,
+        "temporary save files are ignored by the watcher"
+    );
+}

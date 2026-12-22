@@ -9,7 +9,7 @@ use std::sync::Once;
 use crate::git_diff_doc::GitDoc;
 use crate::msg::{
     DocumentMsg, EditorMsg, GitBranchDialogKind, GitConfirmKind, GitMsg, HelpDocMsg, MenuMsg,
-    TreeMsg,
+    TreeMsg, WatchMsg,
 };
 use bevel::ModalResult;
 
@@ -2922,6 +2922,7 @@ fn git_discard_row_prompt_keeps_target_off_disk_when_saving() {
     let _ = h.render();
     assert!(click_button(&mut h, "Discard Changes"));
     let _ = h.render();
+    crate::shell::build::set_test_build_delay_ms(0);
     assert!(click_button(&mut h, "Discard Changes"));
     wait_until(&mut h, "discard completes", |app| {
         app.git.status_task.is_none() && app.git.status.iter().all(|entry| entry.path != path)
@@ -3246,4 +3247,288 @@ fn git_pull_conflict_finished_with_unsaved_edits_offers_keep_or_reload() {
         Some("Wooden Sword")
     );
     assert!(repo_b.join(".git/MERGE_HEAD").exists());
+}
+
+#[test]
+fn git_commit_save_continues_after_changed_on_disk_dialog() {
+    let temp = TempDir::new("git-commit-continuation");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+    let doc = open_record_doc(&mut h, "items", "wooden_sword");
+    edit_record_name(&mut h, &doc, "Mine Sword");
+    // Make the file newer on disk so the save must ask first.
+    let path = repo.join("items/wooden_sword.toml");
+    let text = fs::read_to_string(&path).expect("record");
+    fs::write(&path, text.replace("Wooden Sword", "Disk Sword")).expect("external edit");
+
+    h.send(Msg::Git(GitMsg::CommitMessage("Commit mine".to_owned())));
+    h.send(Msg::Git(GitMsg::Commit));
+    let _ = h.render();
+    assert!(wait_dialog_button(&h, "Save and Commit"));
+    assert!(click_button(&mut h, "Save and Commit"));
+    assert!(
+        h.app().changed_on_disk_dialog.is_some(),
+        "save asks before overwriting the newer disk version"
+    );
+    assert_eq!(
+        git_ok(Some(&repo), &["rev-list", "--count", "HEAD"]).trim(),
+        "1",
+        "commit waits for the save"
+    );
+    assert!(click_button(&mut h, "Keep Mine"));
+    wait_until(&mut h, "deferred commit finishes", |app| {
+        app.git.status_task.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("Committed"))
+    });
+    assert!(h.app().changed_on_disk_dialog.is_none());
+    assert_eq!(
+        git_ok(Some(&repo), &["log", "-1", "--format=%s"]).trim(),
+        "Commit mine"
+    );
+    let committed = git_ok(Some(&repo), &["show", "HEAD:items/wooden_sword.toml"]);
+    assert!(committed.contains("Mine Sword"), "{committed}");
+}
+
+#[test]
+fn git_action_save_continues_after_changed_on_disk_dialog() {
+    let temp = TempDir::new("git-action-continuation");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    // Change a client file in the working tree before opening (loaded as is).
+    fs::write(repo.join("client/help/faq.txt"), "working change\n").expect("edit faq");
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+    let doc = open_record_doc(&mut h, "items", "wooden_sword");
+    edit_record_name(&mut h, &doc, "Mine Sword");
+    let path = repo.join("items/wooden_sword.toml");
+    let text = fs::read_to_string(&path).expect("record");
+    fs::write(&path, text.replace("Wooden Sword", "Disk Sword")).expect("external edit");
+
+    h.send(Msg::Git(GitMsg::DiscardChanges {
+        path: "client/help/faq.txt".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(wait_dialog_button(&h, "Save"));
+    assert!(click_button(&mut h, "Save"));
+    assert!(
+        h.app().changed_on_disk_dialog.is_some(),
+        "the pre-action save asks first"
+    );
+    assert!(click_button(&mut h, "Keep Mine"));
+    wait_until(&mut h, "discard confirmation after conflict", |app| {
+        app.changed_on_disk_dialog.is_none()
+            && app.git.confirm_dialog.as_ref().is_some_and(|dialog| {
+                dialog.purpose == crate::shell::git_panel::GitConfirmPurpose::ConfirmAction
+            })
+    });
+    assert!(click_button(&mut h, "Discard Changes"));
+    wait_until(&mut h, "discard action completes", |app| {
+        app.git.status_task.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("Discarded changes"))
+    });
+    assert_eq!(
+        fs::read_to_string(repo.join("client/help/faq.txt")).unwrap(),
+        "line one\nline two\n",
+        "the deferred discard ran after the save resolved"
+    );
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Mine Sword"),
+        "reload after the action shows the saved disk version"
+    );
+    let disk = fs::read_to_string(&path).unwrap();
+    assert!(disk.contains("Mine Sword"), "{disk}");
+}
+
+#[test]
+fn git_pull_keep_my_edits_then_save_asks_when_pull_changed_the_file() {
+    let temp = TempDir::new("git-pull-keep-same-file");
+    init_git_env();
+    let config = temp.path.join("config");
+    let remote = temp.path.join("remote.git");
+    let repo_a = temp.path.join("repo-a");
+    let repo_b = temp.path.join("repo-b");
+    fs::create_dir_all(&remote).expect("bare dir");
+    git_ok(Some(&remote), &["init", "--bare", "-b", "main"]);
+    init_repo(&repo_a);
+    let mut project_a = seed_project(&repo_a);
+    git_commit_all(&repo_a, "base project");
+    let remote_url = remote.to_str().expect("remote path");
+    git_ok(Some(&repo_a), &["remote", "add", "origin", remote_url]);
+    git_ok(Some(&repo_a), &["push", "-u", "origin", "main"]);
+    git_ok(
+        Some(&temp.path),
+        &["clone", remote_url, repo_b.to_str().expect("repo b path")],
+    );
+    git_ok(Some(&repo_b), &["config", "core.autocrlf", "false"]);
+    git_ok(Some(&repo_b), &["config", "user.name", "Config Author"]);
+    git_ok(
+        Some(&repo_b),
+        &["config", "user.email", "config-author@example.test"],
+    );
+
+    // Remote changes the same record the user will edit locally.
+    project_a
+        .record_mut("items", &Key::new("wooden_sword").unwrap())
+        .unwrap()
+        .insert("name".into(), Value::Str("Remote Sword".to_owned()));
+    save_project(&mut project_a, &repo_a);
+    git_commit_all(&repo_a, "remote sword");
+    git_ok(Some(&repo_a), &["push"]);
+
+    let (_hooks, mut h) = start_app(&repo_b, &config);
+    wait_git_idle(&mut h);
+    let doc = open_record_doc(&mut h, "items", "wooden_sword");
+    h.send(Msg::Git(GitMsg::Pull));
+    edit_record_name(&mut h, &doc, "Local Screen");
+    wait_until(&mut h, "pull finished prompt", |app| {
+        app.git.confirm_dialog.as_ref().is_some_and(|dialog| {
+            dialog.purpose == crate::shell::git_panel::GitConfirmPurpose::PullFinished
+        })
+    });
+    assert!(click_button(&mut h, "Keep My Edits"));
+    assert!(h.app().git.confirm_dialog.is_none());
+    // Saving now writes the same file the pull changed: ask first.
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(
+        h.app().changed_on_disk_dialog.is_some(),
+        "Keep My Edits then Save asks when the pull changed the file"
+    );
+    let path = repo_b.join("items/wooden_sword.toml");
+    assert!(fs::read_to_string(&path).unwrap().contains("Remote Sword"));
+    // Cancel leaves the disk version and the unsaved edit alone.
+    assert!(click_button(&mut h, "Cancel"));
+    assert!(fs::read_to_string(&path).unwrap().contains("Remote Sword"));
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Local Screen")
+    );
+}
+
+#[test]
+fn git_reload_while_build_runs_closes_dialog_and_drops_old_build_result() {
+    let temp = TempDir::new("git-reload-build");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    {
+        let mut project = base_project("Reload Build");
+        add_item(&mut project, "wooden_sword", "Wooden Sword", 0);
+        project.insert_client_file("help/faq.txt".to_owned(), b"line one\nline two\n".to_vec());
+        save_project(&mut project, &repo);
+    }
+    git_commit_all(&repo, "base project");
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+    let doc = open_record_doc(&mut h, "items", "wooden_sword");
+    edit_record_name(&mut h, &doc, "Mine Sword");
+    // External change creates a Changed on Disk conflict for the dirty record.
+    let path = repo.join("items/wooden_sword.toml");
+    let text = fs::read_to_string(&path).expect("record");
+    fs::write(&path, text.replace("Wooden Sword", "Disk Sword")).expect("external edit");
+    h.send(Msg::Watch(WatchMsg::Changed {
+        paths: vec!["items/wooden_sword.toml".to_owned()],
+    }));
+    let _ = h.render();
+    assert!(h.app().changed_on_disk_dialog.is_some());
+    // Start a build while the dialog is open (delayed so it is still running).
+    crate::shell::build::set_test_build_delay_ms(2000);
+    h.send(Msg::Menu(MenuMsg::BuildAll));
+    let _ = h.render();
+    let had_build = h.app().build_state.active_token.is_some();
+    assert!(had_build, "build started");
+    // A Git action that discards unsaved edits reloads from disk.
+    h.send(Msg::Git(GitMsg::DiscardChanges {
+        path: "client/help/faq.txt".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(wait_dialog_button(&h, "Discard Changes"));
+    assert!(click_button(&mut h, "Discard Changes"));
+    let _ = h.render();
+    assert!(
+        h.app().changed_on_disk_dialog.is_none(),
+        "old dialog closed; output: {:?}; git notice: {:?}; confirm: {:?}",
+        h.app().output_lines,
+        h.app().git.notice,
+        h.app().git.confirm_dialog.as_ref().map(|d| d.purpose)
+    );
+    assert!(
+        h.app().build_state.active_token.is_none(),
+        "old build detached (had_build={had_build})"
+    );
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .and_then(|open| open.project.tables.get("items"))
+            .and_then(|records| records.get(&Key::new("wooden_sword").unwrap()))
+            .and_then(|record| record.get("name"))
+            == Some(&Value::Str("Disk Sword".to_owned())),
+        "reloaded project has the disk version"
+    );
+    for _ in 0..25 {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::LossReport),
+        "old build result did not open a report in the reloaded project"
+    );
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .all(|line| !line.contains("Built 4 targets")),
+        "old build completion ignored"
+    );
+}
+
+#[test]
+fn git_panel_ignores_temporary_save_files() {
+    let temp = TempDir::new("git-temp-ignore");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    fs::write(repo.join(".eostudio-tmp-123-0"), b"partial").expect("temp file");
+    fs::write(repo.join("items/.eostudio-tmp-9-1"), b"partial").expect("nested temp");
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+    assert!(
+        h.app()
+            .git
+            .rows
+            .iter()
+            .all(|row| !row.path.contains(".eostudio-tmp-")),
+        "Git panel does not list temporary save files: {:?}",
+        h.app().git.rows.iter().map(|r| &r.path).collect::<Vec<_>>()
+    );
+    let repo_handle = GitRepo::discover(&repo).expect("repo");
+    assert!(
+        repo_handle
+            .status()
+            .expect("status")
+            .iter()
+            .all(|entry| !entry.path.contains(".eostudio-tmp-")),
+        "Git status ignores temporary files"
+    );
 }

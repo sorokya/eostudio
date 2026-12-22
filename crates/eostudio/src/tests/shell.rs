@@ -2204,13 +2204,16 @@ fn ux_shell_welcome_actions_missing_recent_remove_and_placeholder() {
         .save(&NativeFs, &project_dir.to_string_lossy())
         .expect("save project");
     let missing = temp.path.join("gone_project");
+    let settings = Settings {
+        recent_projects: vec![
+            missing.to_string_lossy().into_owned(),
+            project_dir.to_string_lossy().into_owned(),
+        ],
+        ..Default::default()
+    };
     fs::write(
         config.join("settings.toml"),
-        format!(
-            "recent_projects = [\"{}\", \"{}\"]\n",
-            missing.to_string_lossy(),
-            project_dir.to_string_lossy()
-        ),
+        toml::to_string(&settings).expect("serialize settings"),
     )
     .expect("seed settings");
     let _hooks = TestHooks::set(Some(config.clone()), None);

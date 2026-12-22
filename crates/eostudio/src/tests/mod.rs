@@ -1,4 +1,5 @@
 mod associations;
+mod broken_files;
 mod build_ui;
 mod bulk_edit;
 mod client_data;
@@ -24,6 +25,7 @@ mod quests;
 mod record_layouts;
 mod records;
 mod records_crud;
+mod recovery;
 mod robustness;
 mod schema_driven;
 mod schema_driven_m49;

@@ -2363,19 +2363,30 @@ fn robustness_external_malformed_unreadable_and_deleted_record_files() {
     let doc = robust_open_item(&mut h, "sword");
     let path = project_dir.join("items/sword.toml");
 
-    // A malformed record TOML on disk is reported plainly and keeps the last good record.
+    // A malformed record TOML on disk becomes a broken file: reported plainly
+    // in Output and Problems, removed from the editable model, no modal.
     fs::write(&path, "name = \"unterminated\n[broken\n").expect("write malformed TOML");
     h.send(Msg::Watch(WatchMsg::Changed {
         paths: vec!["items/sword.toml".to_owned()],
     }));
     let _ = h.render();
-    assert_eq!(robust_item_name(&h, "sword").as_deref(), Some("Sword"));
+    assert_eq!(robust_item_name(&h, "sword"), None);
     assert!(
         h.app()
-            .documents
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.broken_file("items/sword.toml").is_some()),
+        "broken record is listed"
+    );
+    h.run_timers_after(Duration::from_millis(400));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .problem_state
+            .view
             .iter()
-            .any(|document| document.key == doc && document.open),
-        "the open document survives a failed reload"
+            .any(|row| row.problem.code == eostudio_core::validate::BROKEN_FILE),
+        "broken record appears in Problems"
     );
     assert!(
         h.app()
@@ -2393,6 +2404,7 @@ fn robustness_external_malformed_unreadable_and_deleted_record_files() {
         h.find::<Button<Msg>>("OK").is_none(),
         "a background reload error does not break the UI with a modal"
     );
+    let _ = doc;
 
     #[cfg(unix)]
     {
@@ -2404,7 +2416,7 @@ fn robustness_external_malformed_unreadable_and_deleted_record_files() {
         }));
         let _ = h.render();
         let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o644));
-        assert_eq!(robust_item_name(&h, "sword").as_deref(), Some("Sword"));
+        assert_eq!(robust_item_name(&h, "sword"), None);
         assert!(
             h.app()
                 .output_lines
@@ -2431,55 +2443,35 @@ fn robustness_external_malformed_unreadable_and_deleted_record_files() {
 }
 
 #[test]
-fn robustness_opening_project_with_malformed_record_toml_reports_a_plain_error() {
+fn robustness_opening_project_with_malformed_record_toml_loads_the_rest_and_lists_it() {
     let temp = TempDir::new("robust-malformed-open");
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config");
-    write_robust_project(&project_dir, "Broken On Disk", &[("sword", "Sword")]);
+    write_robust_project(
+        &project_dir,
+        "Broken On Disk",
+        &[("sword", "Sword"), ("shield", "Shield")],
+    );
     let bad = project_dir.join("items/sword.toml");
     fs::write(&bad, "name = not_a_string\n").expect("write malformed record");
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while h.app().open.is_none()
-        && !h
-            .app()
-            .output_lines
-            .iter()
-            .any(|line| line.starts_with("Failed to open"))
-    {
-        assert!(Instant::now() < deadline, "open failure timed out");
-        let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
-    }
+    wait_for_project_open(&mut h, &project_dir, Duration::from_secs(30));
     let _ = h.render();
-    assert!(h.app().open.is_none());
-    let status = h.app().status;
-    assert_eq!(h.ui()[status].text(0), Some("Failed to open project"));
+    let open = h.app().open.as_ref().expect("project still opens");
+    assert!(open.project.tables["items"].contains_key(&Key::new("shield").unwrap()));
+    assert!(!open.project.tables["items"].contains_key(&Key::new("sword").unwrap()));
+    assert!(open.project.broken_file("items/sword.toml").is_some());
     assert!(
         h.app()
-            .output_lines
+            .problem_state
+            .view
             .iter()
-            .any(|line| line.contains("Failed to open") && line.contains("sword.toml")),
-        "open error names the malformed file: {:?}",
-        h.app().output_lines
+            .any(|row| row.problem.code == eostudio_core::validate::BROKEN_FILE),
+        "broken record is listed in Problems"
     );
-    let labels: Vec<String> = h
-        .widgets::<Label>()
-        .iter()
-        .map(|label| h.ui()[*label].caption().to_owned())
-        .collect();
-    assert!(
-        labels
-            .iter()
-            .any(|label| label.contains("Could not open the project")),
-        "the error dialog is plain language: {labels:?}"
-    );
-    assert!(h.find::<Button<Msg>>("OK").is_some());
-    h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
-    assert!(h.app().welcome_panel.is_some());
+    assert!(h.find::<Button<Msg>>("OK").is_none(), "no blocking dialog");
 }
 
 #[test]
