@@ -20,6 +20,46 @@ pub const DEFAULT_SIMULATION_KILLS: u64 = 100_000;
 /// deterministic across runs.
 pub const DEFAULT_SIMULATION_SEED: u32 = 1;
 
+/// One percent of drop chance in the canonical 1/64000 rate.
+///
+/// The original server rolls once in 64,000 (`eo-verity
+/// server/src/game/Npcvalues.cpp:256-286`), so one percent is 640 units
+/// (`eo-verity/docs/server/EOSERV_IMPORT.md` §5: rate = percent × 640).
+pub const RATE_PER_PERCENT: f64 = 640.0;
+
+/// Converts a chance percentage to the canonical 1/64000 rate, rounding to the
+/// nearest integer and clamping to 0..=100% (0..=64000). Non-finite input maps
+/// to 0, matching the import rule (`eo-verity/docs/server/EOSERV_IMPORT.md` §5).
+pub fn percent_to_rate(percent: f64) -> i64 {
+    let scaled = (percent * RATE_PER_PERCENT).round();
+    if !scaled.is_finite() {
+        return 0;
+    }
+    scaled.clamp(0.0, DROP_ROLL_RANGE as f64) as i64
+}
+
+/// Parses plain percentage text as shown in the drop grid ("2.5%" or "2.5")
+/// and returns the stored 1/64000 rate.
+pub fn parse_percent_text(text: &str) -> Result<i64, String> {
+    let trimmed = text.trim();
+    let number = trimmed.strip_suffix('%').map(str::trim).unwrap_or(trimmed);
+    if number.is_empty() {
+        return Err(format!("`{}` is not a percentage", trimmed));
+    }
+    let percent = number
+        .parse::<f64>()
+        .map_err(|_| format!("`{}` is not a percentage", trimmed))?;
+    if !percent.is_finite() {
+        return Err(format!("`{}` is not a percentage", trimmed));
+    }
+    Ok(percent_to_rate(percent))
+}
+
+/// Formats a stored 1/64000 rate as a percentage with two decimal places.
+pub fn format_percent(rate: i64) -> String {
+    format!("{:.2}%", rate as f64 * 100.0 / DROP_ROLL_RANGE as f64)
+}
+
 /// Returns each drop's effective rate after truncating the list at 64000 in
 /// list order.
 ///
@@ -214,6 +254,21 @@ mod tests {
             min_amount: 1,
             max_amount: 1,
         }
+    }
+
+    #[test]
+    fn percent_text_converts_with_the_640_rule() {
+        assert_eq!(super::parse_percent_text("2.5%"), Ok(1600));
+        assert_eq!(super::parse_percent_text("2.5"), Ok(1600));
+        assert_eq!(super::parse_percent_text(" 100 % "), Ok(64_000));
+        assert_eq!(super::parse_percent_text("0"), Ok(0));
+        assert_eq!(super::parse_percent_text("-5"), Ok(0));
+        assert_eq!(super::parse_percent_text("150"), Ok(64_000));
+        assert_eq!(super::parse_percent_text("0.0015625"), Ok(1));
+        assert!(super::parse_percent_text("abc").is_err());
+        assert!(super::parse_percent_text("").is_err());
+        assert!(super::parse_percent_text("%").is_err());
+        assert_eq!(super::format_percent(19_200), "30.00%");
     }
 
     #[test]
