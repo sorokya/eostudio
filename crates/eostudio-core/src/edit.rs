@@ -6,6 +6,7 @@
 //! the owning record dirty. New values are checked against the schema before
 //! they are applied so the UI can refuse invalid input with a readable reason.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,7 +19,8 @@ use crate::index::{MapSite, RefIndex, RefSite, Source};
 use crate::keys::{Key, KeyAllocator, KeyError, table_singular};
 use crate::map_model::{
     MapDocument, entity_coord, map_height, map_name, map_width, set_entity_cell_records,
-    set_graphic_cell, set_graphic_cells, set_grid_cell, set_grid_cells, set_map_name, set_map_size,
+    set_entity_coord, set_graphic_cell, set_graphic_cells, set_grid_cell, set_grid_cells,
+    set_map_name, set_map_size, value_i32,
 };
 use crate::project::{Project, QuestDialect, QuestMeta, QuestSource};
 use crate::record::refs::target_table;
@@ -1680,6 +1682,92 @@ pub fn create_named_map_command(
     })
 }
 
+/// Anchor cell of the resize grid: which side of the old map stays fixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MapResizeAnchor {
+    #[default]
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl MapResizeAnchor {
+    pub const ALL: [MapResizeAnchor; 9] = [
+        Self::TopLeft,
+        Self::Top,
+        Self::TopRight,
+        Self::Left,
+        Self::Center,
+        Self::Right,
+        Self::BottomLeft,
+        Self::Bottom,
+        Self::BottomRight,
+    ];
+
+    pub fn from_grid(row: i32, column: i32) -> Self {
+        match (row.clamp(0, 2), column.clamp(0, 2)) {
+            (0, 0) => Self::TopLeft,
+            (0, 1) => Self::Top,
+            (0, 2) => Self::TopRight,
+            (1, 0) => Self::Left,
+            (1, 1) => Self::Center,
+            (1, 2) => Self::Right,
+            (2, 0) => Self::BottomLeft,
+            (2, 1) => Self::Bottom,
+            _ => Self::BottomRight,
+        }
+    }
+
+    pub fn row(self) -> i32 {
+        match self {
+            Self::TopLeft | Self::Top | Self::TopRight => 0,
+            Self::Left | Self::Center | Self::Right => 1,
+            Self::BottomLeft | Self::Bottom | Self::BottomRight => 2,
+        }
+    }
+
+    pub fn column(self) -> i32 {
+        match self {
+            Self::TopLeft | Self::Left | Self::BottomLeft => 0,
+            Self::Top | Self::Center | Self::Bottom => 1,
+            Self::TopRight | Self::Right | Self::BottomRight => 2,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TopLeft => "Top Left",
+            Self::Top => "Top",
+            Self::TopRight => "Top Right",
+            Self::Left => "Left",
+            Self::Center => "Center",
+            Self::Right => "Right",
+            Self::BottomLeft => "Bottom Left",
+            Self::Bottom => "Bottom",
+            Self::BottomRight => "Bottom Right",
+        }
+    }
+
+    /// Moves the anchor one cell by `(dx, dy)` (clamped to the 3x3 grid).
+    pub fn moved(self, dx: i32, dy: i32) -> Self {
+        Self::from_grid(self.row() + dy, self.column() + dx)
+    }
+
+    /// Offset that moves old content into the new tile grid while keeping the
+    /// chosen anchor side fixed.
+    pub fn offset(self, old_tiles: (i32, i32), new_tiles: (i32, i32)) -> (i32, i32) {
+        let dx = (new_tiles.0 - old_tiles.0) * self.column() / 2;
+        let dy = (new_tiles.1 - old_tiles.1) * self.row() / 2;
+        (dx, dy)
+    }
+}
+
 /// Counts of map content that a resize would remove because it falls outside
 /// the new stored bounds (0..=width, 0..=height inclusive).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1714,8 +1802,9 @@ impl MapResizeSummary {
     }
 }
 
-/// A planned map resize: the single undoable command (header size plus removal
-/// of out-of-bounds tiles and entities) and what it removes.
+/// A planned map resize: the single undoable command (header size, moved
+/// content and removal of out-of-bounds tiles/entities, including inbound warp
+/// destinations on other maps) and what it removes.
 #[derive(Debug, Clone)]
 pub struct MapResizePlan {
     pub command: Option<Command>,
@@ -1728,16 +1817,19 @@ impl MapResizePlan {
     }
 }
 
-/// Builds the one-step map resize command. Shrinking removes any graphic tiles,
-/// grid tiles (including specs) and entity records whose coordinates fall
-/// outside the new inclusive bounds `0..=width, 0..=height`; one undo restores
-/// every part. Returns `None` for `command` when the size is unchanged.
+/// Builds the one-step anchored map resize command. Tiles and entities on this
+/// map shift by the anchor offset; warp destination coordinates on every map
+/// that lead here shift by the same offset. Anything still outside the new
+/// inclusive bounds `0..=width, 0..=height` is removed. One undo restores all
+/// maps.
 pub fn plan_map_resize(
     project: &Project,
     map_key: &Key,
     width: i32,
     height: i32,
+    anchor: MapResizeAnchor,
 ) -> Result<MapResizePlan, EditError> {
+    validate_map_size(width, height)?;
     let schema = project
         .map_schema()
         .ok_or_else(|| EditError::UnknownTable("maps".to_owned()))?;
@@ -1752,7 +1844,6 @@ pub fn plan_map_resize(
         .map
         .as_ref()
         .ok_or_else(|| EditError::UnknownTable("maps".to_owned()))?;
-    validate_map_size(width, height)?;
     let width_field = schema
         .fields
         .iter()
@@ -1775,6 +1866,9 @@ pub fn plan_map_resize(
     let height_path = FieldPath::new(&height_field.name);
     let old_width = map_header_value_at(project, map_key, &width_path)?;
     let old_height = map_header_value_at(project, map_key, &height_path)?;
+    let old_width_i = value_i32(&old_width).unwrap_or(0);
+    let old_height_i = value_i32(&old_height).unwrap_or(0);
+    let (dx, dy) = anchor.offset((old_width_i + 1, old_height_i + 1), (width + 1, height + 1));
     let new_width = Value::Int(i64::from(width));
     let new_height = Value::Int(i64::from(height));
     let mut commands = Vec::new();
@@ -1796,72 +1890,257 @@ pub fn plan_map_resize(
     }
     let in_bounds = |x: i32, y: i32| x >= 0 && y >= 0 && x <= width && y <= height;
     let mut summary = MapResizeSummary::default();
+    let mut moved = map.clone();
+
+    // Graphic layers: shift cells by the anchor offset, drop out-of-bounds ones.
     for layer_def in &map_schema.graphic_layers {
-        let Some(layer) = map.graphic_layers.get(&layer_def.key) else {
-            continue;
-        };
-        let mut changes = Vec::new();
-        for row in &layer.rows {
+        let old_layer = map
+            .graphic_layers
+            .get(&layer_def.key)
+            .cloned()
+            .unwrap_or_default();
+        let mut old_cells: BTreeMap<(i32, i32), i32> = BTreeMap::new();
+        let mut new_cells: BTreeMap<(i32, i32), i32> = BTreeMap::new();
+        let mut removed = 0usize;
+        for row in &old_layer.rows {
             for tile in &row.tiles {
-                if !in_bounds(tile.x, row.y) {
-                    changes.push((tile.x, row.y, Some(tile.graphic), None));
+                old_cells.insert((tile.x, row.y), tile.graphic);
+                let nx = tile.x + dx;
+                let ny = row.y + dy;
+                if in_bounds(nx, ny) {
+                    new_cells.insert((nx, ny), tile.graphic);
+                } else {
+                    removed += 1;
                 }
             }
         }
+        let keys: std::collections::BTreeSet<(i32, i32)> =
+            old_cells.keys().chain(new_cells.keys()).copied().collect();
+        let mut changes = Vec::new();
+        for &(x, y) in &keys {
+            let old = old_cells.get(&(x, y)).copied();
+            let new = new_cells.get(&(x, y)).copied();
+            if old != new {
+                changes.push((x, y, old, new));
+            }
+        }
         if !changes.is_empty() {
-            summary.tiles.push((layer_def.key.clone(), changes.len()));
             commands.push(Command::SetMapGraphicTiles {
                 key: map_key.clone(),
                 layer: layer_def.key.clone(),
                 changes,
             });
         }
-    }
-    for layer_def in &map_schema.grid_layers {
-        let Some(layer) = map.grid_layers.get(&layer_def.key) else {
-            continue;
+        if removed > 0 {
+            summary.tiles.push((layer_def.key.clone(), removed));
+        }
+        let mut rows: BTreeMap<i32, Vec<crate::map_model::GraphicTile>> = BTreeMap::new();
+        for ((x, y), graphic) in new_cells {
+            rows.entry(y)
+                .or_default()
+                .push(crate::map_model::GraphicTile { x, graphic });
+        }
+        let layer = crate::map_model::GraphicLayer {
+            rows: rows
+                .into_iter()
+                .map(|(y, tiles)| crate::map_model::GraphicRow { y, tiles })
+                .collect(),
         };
-        let mut changes = Vec::new();
-        for row in &layer.rows {
+        moved.graphic_layers.insert(layer_def.key.clone(), layer);
+    }
+
+    // Grid layers (tile specs): same shift, preserving each stored value.
+    for layer_def in &map_schema.grid_layers {
+        let old_layer = map
+            .grid_layers
+            .get(&layer_def.key)
+            .cloned()
+            .unwrap_or_default();
+        let mut old_cells: BTreeMap<(i32, i32), Value> = BTreeMap::new();
+        let mut new_cells: BTreeMap<(i32, i32), Value> = BTreeMap::new();
+        let mut removed = 0usize;
+        for row in &old_layer.rows {
             for tile in &row.tiles {
-                if !in_bounds(tile.x, row.y) {
-                    changes.push((tile.x, row.y, Some(tile.value.clone()), None));
+                old_cells.insert((tile.x, row.y), tile.value.clone());
+                let nx = tile.x + dx;
+                let ny = row.y + dy;
+                if in_bounds(nx, ny) {
+                    new_cells.insert((nx, ny), tile.value.clone());
+                } else {
+                    removed += 1;
                 }
             }
         }
+        let keys: std::collections::BTreeSet<(i32, i32)> =
+            old_cells.keys().chain(new_cells.keys()).copied().collect();
+        let mut changes = Vec::new();
+        for &(x, y) in &keys {
+            let old = old_cells.get(&(x, y)).cloned();
+            let new = new_cells.get(&(x, y)).cloned();
+            if old != new {
+                changes.push((x, y, old, new));
+            }
+        }
         if !changes.is_empty() {
-            summary
-                .grid_tiles
-                .push((layer_def.key.clone(), changes.len()));
             commands.push(Command::SetMapGridTiles {
                 key: map_key.clone(),
                 layer: layer_def.key.clone(),
                 changes,
             });
         }
-    }
-    for layer_def in &map_schema.entity_layers {
-        let Some(records) = map.entity_layers.get(&layer_def.key) else {
-            continue;
+        if removed > 0 {
+            summary.grid_tiles.push((layer_def.key.clone(), removed));
+        }
+        let mut rows: BTreeMap<i32, Vec<crate::map_model::GridTile>> = BTreeMap::new();
+        for ((x, y), value) in new_cells {
+            rows.entry(y)
+                .or_default()
+                .push(crate::map_model::GridTile { x, value });
+        }
+        let layer = crate::map_model::GridLayer {
+            rows: rows
+                .into_iter()
+                .map(|(y, tiles)| crate::map_model::GridRow { y, tiles })
+                .collect(),
         };
-        let kept: Vec<Record> = records
-            .iter()
-            .filter(|record| {
-                entity_coord(&layer_def.fields, record).is_none_or(|(x, y)| in_bounds(x, y))
-            })
+        moved.grid_layers.insert(layer_def.key.clone(), layer);
+    }
+
+    // Entity layers on this map: shift their tile coordinates (or remove the
+    // record when the shifted tile falls outside the new bounds).
+    for layer_def in &map_schema.entity_layers {
+        let old_records = map
+            .entity_layers
+            .get(&layer_def.key)
             .cloned()
-            .collect();
-        let removed = records.len().saturating_sub(kept.len());
+            .unwrap_or_default();
+        let mut new_records = Vec::with_capacity(old_records.len());
+        let mut removed = 0usize;
+        for record in &old_records {
+            let Some((x, y)) = entity_coord(&layer_def.fields, record) else {
+                new_records.push(record.clone());
+                continue;
+            };
+            let nx = x + dx;
+            let ny = y + dy;
+            if in_bounds(nx, ny) {
+                let mut moved_record = record.clone();
+                set_entity_coord(layer_def, &mut moved_record, nx, ny);
+                new_records.push(moved_record);
+            } else {
+                removed += 1;
+            }
+        }
         if removed > 0 {
             summary.entities.push((layer_def.key.clone(), removed));
-            commands.push(Command::SetMapEntityTiles {
-                key: map_key.clone(),
-                layer: layer_def.key.clone(),
-                old: records.clone(),
-                new: kept,
-            });
+        }
+        moved
+            .entity_layers
+            .insert(layer_def.key.clone(), new_records);
+    }
+
+    // Inbound warps: every warp on any map whose destination is this map moves
+    // its landing coordinate by the same offset.
+    if let Some(warp_def) = crate::map_model::entity_layer_by_role(schema, "warp") {
+        if let Some(records) = moved.entity_layers.get_mut(&warp_def.key) {
+            for record in records.iter_mut() {
+                shift_inbound_warp_destinations(&warp_def.fields, record, map_key, dx, dy);
+            }
+        }
+        let mut other_keys: Vec<Key> = project
+            .map_documents
+            .keys()
+            .filter(|key| *key != map_key)
+            .cloned()
+            .collect();
+        other_keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        let mut changed_others: Vec<(Key, crate::map_model::MapDocument)> = Vec::new();
+        for key in other_keys {
+            let Some(other_map) = project.map_documents.get(&key) else {
+                continue;
+            };
+            let mut candidate = other_map.clone();
+            let mut changed = false;
+            if let Some(records) = candidate.entity_layers.get_mut(&warp_def.key) {
+                for record in records.iter_mut() {
+                    changed |=
+                        shift_inbound_warp_destinations(&warp_def.fields, record, map_key, dx, dy);
+                }
+            }
+            if changed {
+                changed_others.push((key, candidate));
+            }
+        }
+        let mut entity_commands = Vec::new();
+        for layer_def in &map_schema.entity_layers {
+            let old = map
+                .entity_layers
+                .get(&layer_def.key)
+                .cloned()
+                .unwrap_or_default();
+            let new = moved
+                .entity_layers
+                .get(&layer_def.key)
+                .cloned()
+                .unwrap_or_default();
+            if old != new {
+                entity_commands.push(Command::SetMapEntityTiles {
+                    key: map_key.clone(),
+                    layer: layer_def.key.clone(),
+                    old,
+                    new,
+                });
+            }
+        }
+        for (key, other_map) in changed_others {
+            let Some(original) = project.map_documents.get(&key) else {
+                continue;
+            };
+            for layer_def in &map_schema.entity_layers {
+                let old = original
+                    .entity_layers
+                    .get(&layer_def.key)
+                    .cloned()
+                    .unwrap_or_default();
+                let new = other_map
+                    .entity_layers
+                    .get(&layer_def.key)
+                    .cloned()
+                    .unwrap_or_default();
+                if old != new {
+                    entity_commands.push(Command::SetMapEntityTiles {
+                        key: key.clone(),
+                        layer: layer_def.key.clone(),
+                        old,
+                        new,
+                    });
+                }
+            }
+        }
+        commands.extend(entity_commands);
+    } else {
+        for layer_def in &map_schema.entity_layers {
+            let old = map
+                .entity_layers
+                .get(&layer_def.key)
+                .cloned()
+                .unwrap_or_default();
+            let new = moved
+                .entity_layers
+                .get(&layer_def.key)
+                .cloned()
+                .unwrap_or_default();
+            if old != new {
+                commands.push(Command::SetMapEntityTiles {
+                    key: map_key.clone(),
+                    layer: layer_def.key.clone(),
+                    old,
+                    new,
+                });
+            }
         }
     }
+
     let command = match commands.len() {
         0 => None,
         1 => commands.pop(),
@@ -1871,6 +2150,76 @@ pub fn plan_map_resize(
         command.validate(project)?;
     }
     Ok(MapResizePlan { command, summary })
+}
+
+fn shift_inbound_warp_destinations(
+    fields: &[Field],
+    record: &mut Record,
+    target_map: &Key,
+    dx: i32,
+    dy: i32,
+) -> bool {
+    let mut changed = false;
+    type CoordGroup = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let mut groups: Vec<CoordGroup> = Vec::new();
+    for field in fields {
+        let roles: Vec<Role> = field.roles_for(record).to_vec();
+        for role in roles {
+            let group = match &role {
+                Role::CoordMap(group) | Role::CoordX(group) | Role::CoordY(group) => group.clone(),
+                _ => continue,
+            };
+            let index = if let Some(index) = groups.iter().position(|entry| entry.0 == group) {
+                index
+            } else {
+                groups.push((group, None, None, None));
+                groups.len() - 1
+            };
+            match role {
+                Role::CoordMap(_) => groups[index].1 = Some(field.name.clone()),
+                Role::CoordX(_) => groups[index].2 = Some(field.name.clone()),
+                Role::CoordY(_) => groups[index].3 = Some(field.name.clone()),
+                _ => {}
+            }
+        }
+    }
+    for (_, map_field, x_field, y_field) in groups {
+        let (Some(map_field), Some(x_field), Some(y_field)) = (map_field, x_field, y_field) else {
+            continue;
+        };
+        let is_target = matches!(
+            record.get(&map_field),
+            Some(Value::Ref(RefValue::Key(key))) if key == target_map
+        );
+        if !is_target {
+            continue;
+        }
+        if let Some(Value::Int(x)) = record.get(&x_field)
+            && let Some(value) = x.checked_add(i64::from(dx))
+        {
+            record.insert(x_field, Value::Int(value));
+            changed = true;
+        }
+        if let Some(Value::Int(y)) = record.get(&y_field)
+            && let Some(value) = y.checked_add(i64::from(dy))
+        {
+            record.insert(y_field, Value::Int(value));
+            changed = true;
+        }
+    }
+    for field in fields {
+        if let FieldType::Struct(subfields) = &field.ty
+            && let Some(Value::Struct(inner)) = record.get_mut(&field.name)
+        {
+            changed |= shift_inbound_warp_destinations(subfields, inner, target_map, dx, dy);
+        }
+    }
+    changed
 }
 
 /// Builds a command that duplicates an existing map named `"<name> copy"`.

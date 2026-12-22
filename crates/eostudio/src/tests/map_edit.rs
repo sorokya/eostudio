@@ -445,13 +445,21 @@ fn m7_b1_every_tool_on_graphic_grid_and_entity_layers() {
         },
     );
     paint_via_tile(&mut h, &doc, (1, 1));
+    // Entity fill needs a selection; fill only inside it.
+    send_tool(&mut h, &doc, Tool::Select);
+    w2_drag_select(&mut h, &doc, (0, 0), (5, 5));
+    assert!(map_doc_at(&h, &doc).edit.selection.is_some());
     send_tool(&mut h, &doc, Tool::Fill);
     click_tile(&mut h, &doc, (0, 0));
     let map = project_map(&h, &small_key);
     let layer_def = schema.entity_layer(&npc_layer).expect("layer");
     assert!(
         !map_model::entity_cell_records(&map, layer_def, 5, 5).is_empty(),
-        "entity fill covers bounds"
+        "entity fill covers the selected bounds"
+    );
+    assert!(
+        map_model::entity_cell_records(&map, layer_def, 6, 6).is_empty(),
+        "entity fill stays inside the selection"
     );
 
     // Eye dropper loads the clicked tile's entity records into the stamp.
@@ -3360,10 +3368,13 @@ fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
     let blank = Point::new(rect.x + 18, rect.y + 18);
     h.pointer_move(blank);
     let _ = h.render();
-    assert_eq!(
-        h.ui()[canvas].hint_text(),
-        "Blank — no ground; overrides the fill tile",
-        "the first palette cell hovers as Blank (no ground)"
+    assert!(
+        h.ui()[canvas]
+            .hint_text()
+            .starts_with("Blank — no ground; overrides the fill tile")
+            && h.ui()[canvas].hint_text().contains("used"),
+        "the first palette cell hovers as Blank with its usage: {:?}",
+        h.ui()[canvas].hint_text()
     );
     // Paint an explicit tile, then pick Blank from the palette and paint over
     // it: an explicit 0 overrides the fill tile (no ground drawn).
@@ -3428,9 +3439,10 @@ fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
     let rect = h.widget_rect(canvas).expect("objects palette visible");
     h.pointer_move(Point::new(rect.x + 18, rect.y + 18));
     let _ = h.render();
-    assert_ne!(
-        h.ui()[canvas].hint_text(),
-        "Blank — no ground; overrides the fill tile",
+    assert!(
+        !h.ui()[canvas]
+            .hint_text()
+            .starts_with("Blank — no ground; overrides the fill tile"),
         "the Objects palette has no Blank cell"
     );
     h.click(Point::new(rect.x + 18, rect.y + 18));
@@ -3941,6 +3953,7 @@ fn w2_c2_resize_confirm_counts_removes_outside_content_and_one_undo_restores() {
         &map_key,
         new_width,
         new_height,
+        edit::MapResizeAnchor::TopLeft,
     )
     .expect("resize plan");
     assert!(

@@ -1,23 +1,24 @@
-//! Minimap overview dock for the map editor (M7 D32).
+//! Minimap overview dock for the map editor (M7 D32, plan 3 "Seeing").
 //!
 //! The minimap is a dock pane so it behaves like the Palette, Entity List and
-//! Map Properties docks: View > Minimap toggles it, it stays visible beside the
-//! right-hand map docks, follows the active map and survives map tab switches.
-//! It draws a sampled overview of the whole map and a bright viewport
-//! rectangle; clicking or dragging centres the map view without changing zoom
-//! or edit state. Redraws after edits/panning are throttled with a short
-//! one-shot timer.
+//! Map Properties docks. It draws an isometric (diamond) overview of the whole
+//! map using the average colour of each tile's ground bitmap (including the
+//! map's fill tile), plus the current view frame. The map base image is rebuilt
+//! only when the map content or canvas size changes, so panning redraws only
+//! the cached image and its moving view frame.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use bevel::{
-    Bevel, Canvas, Color, DockHost, DockPanel, DockSide, Handle, Key as BevelKey, KeyEvent,
+    Bevel, Canvas, Color, DockHost, DockPanel, DockSide, Handle, Image, Key as BevelKey, KeyEvent,
     MouseButton, MouseEvent, MouseKind, Panel, Point, Rect, TimerId, Ui,
 };
 use eostudio_core::keys::Key;
-use eostudio_core::map_model::{MapDocument, graphic_cell, map_height, map_width};
+use eostudio_core::map_model::{MapDocument, graphic_cell, layer_fill_tile, map_height, map_width};
 use eostudio_core::schema::Schema;
 use eostudio_render::map::view_to_tile;
+use eostudio_render::{BitmapRef, BitmapSource};
 
 use crate::app::App;
 use crate::map_doc::{self, MapDocument as ViewDocument};
@@ -25,7 +26,7 @@ use crate::msg::{MapMsg, Msg};
 
 /// Stable dock panel id for the Minimap.
 pub const MINIMAP_PANEL_ID: &str = "map-minimap";
-/// Minimum time between minimap redraws after rapid edits/panning.
+/// Minimum time between minimap base-image redraws after rapid edits.
 pub const REFRESH_INTERVAL: Duration = Duration::from_millis(60);
 /// Accessible name of the minimap canvas.
 pub const MINIMAP_ACCESSIBLE_NAME: &str = "Map Minimap";
@@ -33,12 +34,14 @@ pub const MINIMAP_ACCESSIBLE_NAME: &str = "Map Minimap";
 pub const MINIMAP_HINT: &str =
     "Overview of the whole map; click or drag, or press the arrow keys, to move the map view";
 
-/// Canvas geometry of the fitted map rectangle.
+/// Canvas geometry of the fitted isometric (diamond) map bounding box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MinimapGeometry {
     pub x: i32,
     pub y: i32,
+    /// Bounding-box width of the whole map diamond.
     pub width: i32,
+    /// Bounding-box height of the whole map diamond.
     pub height: i32,
     /// Map grid dimensions in tiles (header width/height + 1).
     pub cells_x: i32,
@@ -46,36 +49,64 @@ pub struct MinimapGeometry {
 }
 
 impl MinimapGeometry {
-    /// Top-left canvas point of tile `(x, y)` (inclusive range `0..=cells-1`).
-    pub fn tile_origin(self, tile: (i32, i32)) -> (i32, i32) {
-        let sx = f64::from(self.width) / f64::from(self.cells_x.max(1));
-        let sy = f64::from(self.height) / f64::from(self.cells_y.max(1));
+    fn units(self) -> f64 {
+        f64::from(self.cells_x + self.cells_y).max(1.0)
+    }
+
+    fn half_step(self) -> (f64, f64) {
+        let units = self.units();
         (
-            self.x + (f64::from(tile.0).clamp(0.0, f64::from(self.cells_x)) * sx).round() as i32,
-            self.y + (f64::from(tile.1).clamp(0.0, f64::from(self.cells_y)) * sy).round() as i32,
+            f64::from(self.width) / units,
+            f64::from(self.height) / units,
         )
     }
 
-    /// Canvas rectangle covering the inclusive tile range `x0..=x1, y0..=y1`.
+    /// Top-left canvas point of tile `(x, y)`'s isometric diamond (tests).
+    #[cfg(test)]
+    pub fn tile_origin(self, tile: (i32, i32)) -> (i32, i32) {
+        let (dx, dy) = self.half_step();
+        let x =
+            f64::from(self.x) + f64::from(tile.0 - tile.1 + self.cells_y.saturating_sub(1)) * dx;
+        let y = f64::from(self.y) + f64::from(tile.0 + tile.1) * dy;
+        (x.round() as i32, y.round() as i32)
+    }
+
+    /// Canvas rectangle covering the projected tile range `x0..=x1, y0..=y1`.
     pub fn tile_rect(self, x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
-        let (left, top) = self.tile_origin((x0, y0));
-        let (right, bottom) = self.tile_origin((x1.saturating_add(1), y1.saturating_add(1)));
+        let (dx, dy) = self.half_step();
+        let left = f64::from(self.x) + f64::from(x0 - y1 + self.cells_y.saturating_sub(1)) * dx;
+        let right =
+            f64::from(self.x) + f64::from(x1 - y0 + self.cells_y.saturating_sub(1) + 2) * dx;
+        let top = f64::from(self.y) + f64::from(x0 + y0) * dy;
+        let bottom = f64::from(self.y) + f64::from(x1 + y1 + 2) * dy;
+        let left = left.floor() as i32;
+        let top = top.floor() as i32;
+        let right = right.ceil() as i32;
+        let bottom = bottom.ceil() as i32;
         Rect::new(left, top, (right - left).max(1), (bottom - top).max(1))
     }
 
     /// Tile under a canvas-local point, clamped to the map's inclusive range.
     pub fn point_to_tile(self, point: Point) -> (i32, i32) {
-        let sx = f64::from(self.cells_x.max(1)) / f64::from(self.width.max(1));
-        let sy = f64::from(self.cells_y.max(1)) / f64::from(self.height.max(1));
-        let tx =
-            ((f64::from(point.x - self.x) * sx).floor() as i32).clamp(0, (self.cells_x - 1).max(0));
-        let ty =
-            ((f64::from(point.y - self.y) * sy).floor() as i32).clamp(0, (self.cells_y - 1).max(0));
-        (tx, ty)
+        let (dx, dy) = self.half_step();
+        if dx <= 0.0 || dy <= 0.0 {
+            return (0, 0);
+        }
+        let x_unit = (f64::from(point.x)
+            - f64::from(self.x)
+            - f64::from(self.cells_y.saturating_sub(1)) * dx)
+            / dx;
+        let y_unit = (f64::from(point.y) - f64::from(self.y)) / dy;
+        let tx = ((x_unit + y_unit - 1.0) / 2.0).floor() as i32;
+        let ty = ((y_unit - x_unit + 1.0) / 2.0).floor() as i32;
+        (
+            tx.clamp(0, (self.cells_x - 1).max(0)),
+            ty.clamp(0, (self.cells_y - 1).max(0)),
+        )
     }
 }
 
-/// Fits the whole map inside the canvas with a small margin, preserving aspect.
+/// Fits the whole isometric map diamond inside the canvas with a small margin.
 pub fn geometry(
     canvas_size: (i32, i32),
     map_width_tiles: i32,
@@ -89,10 +120,10 @@ pub fn geometry(
     }
     let cells_x = map_width_tiles + 1;
     let cells_y = map_height_tiles + 1;
-    let scale =
-        (f64::from(avail_w) / f64::from(cells_x)).min(f64::from(avail_h) / f64::from(cells_y));
-    let width = ((f64::from(cells_x) * scale).floor() as i32).max(1);
-    let height = ((f64::from(cells_y) * scale).floor() as i32).max(1);
+    let units = f64::from(cells_x + cells_y).max(1.0);
+    let scale = (f64::from(avail_w) / (32.0 * units)).min(f64::from(avail_h) / (16.0 * units));
+    let width = ((32.0 * units * scale).floor() as i32).max(1);
+    let height = ((16.0 * units * scale).floor() as i32).max(1);
     let x = (canvas_size.0 - width) / 2;
     let y = (canvas_size.1 - height) / 2;
     Some(MinimapGeometry {
@@ -166,6 +197,70 @@ pub fn viewport_rect(
     Some(geometry.tile_rect(x0, y0, x1, y1))
 }
 
+/// Average opaque/non-keyed RGB colour of one tile bitmap.
+pub fn average_bitmap_color(
+    source: &dyn BitmapSource,
+    gfx_file: &str,
+    resource: u32,
+) -> Option<[u8; 3]> {
+    let gfx = gfx_file.strip_prefix("gfx")?.parse::<u16>().ok()?;
+    let image = source.pixels(BitmapRef::new(gfx, resource))?;
+    let mut sum = [0u64; 3];
+    let mut count = 0u64;
+    for pixel in image.pixels.as_chunks::<4>().0 {
+        if pixel[3] == 0 {
+            continue;
+        }
+        if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+            continue;
+        }
+        sum[0] += u64::from(pixel[0]);
+        sum[1] += u64::from(pixel[1]);
+        sum[2] += u64::from(pixel[2]);
+        count += 1;
+    }
+    if count == 0 {
+        return None;
+    }
+    Some([
+        ((sum[0] + count / 2) / count) as u8,
+        ((sum[1] + count / 2) / count) as u8,
+        ((sum[2] + count / 2) / count) as u8,
+    ])
+}
+
+/// Average colour of the tile's effective ground graphic, including the map's
+/// fill tile. Explicit blank Ground tiles (stored 0) stay background-coloured.
+pub fn tile_color(
+    map: &MapDocument,
+    schema: &Schema,
+    tile: (i32, i32),
+    source: &dyn BitmapSource,
+    colors: &mut HashMap<(String, u32), Option<[u8; 3]>>,
+) -> Option<Color> {
+    let def = schema.map.as_ref()?.graphic_layers.first()?;
+    let value =
+        graphic_cell(map, &def.key, tile.0, tile.1).unwrap_or_else(|| layer_fill_tile(map, def));
+    if value <= 0 {
+        return None;
+    }
+    let resource = value
+        .checked_add(def.resource_offset)
+        .and_then(|resource| u32::try_from(resource).ok())?;
+    let key = (def.gfx.clone(), resource);
+    let color = if let Some(cached) = colors.get(&key) {
+        *cached
+    } else {
+        let computed = average_bitmap_color(source, &def.gfx, resource);
+        colors.insert(key, computed);
+        computed
+    }?;
+    Some(Color::new(color[0], color[1], color[2], 255))
+}
+
+/// Key of the cached minimap base image: map, revision and canvas size.
+type MinimapBaseCacheKey = (Key, u64, (i32, i32));
+
 /// State and widgets of the Minimap dock.
 #[derive(Debug)]
 pub struct MinimapDock {
@@ -179,6 +274,8 @@ pub struct MinimapDock {
     pub timer: Option<TimerId>,
     /// Number of completed draws (tests and timing).
     pub draw_count: u64,
+    colors: HashMap<(String, u32), Option<[u8; 3]>>,
+    base_cache: Option<(MinimapBaseCacheKey, Image)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,6 +327,8 @@ pub fn build_dock(ui: &mut Ui<Msg>, dock: Handle<DockHost<Msg>>, map_key: &Key) 
         pending_signature: None,
         timer: None,
         draw_count: 0,
+        colors: HashMap::new(),
+        base_cache: None,
     }
 }
 
@@ -251,46 +350,78 @@ pub fn signature(
     }
 }
 
-fn ground_key(schema: &Schema) -> Option<&str> {
-    schema
-        .map
-        .as_ref()
-        .and_then(|map| map.graphic_layers.first())
-        .map(|layer| layer.key.as_str())
+fn build_base_image(
+    map: &MapDocument,
+    schema: &Schema,
+    size: (i32, i32),
+    source: &dyn BitmapSource,
+    colors: &mut HashMap<(String, u32), Option<[u8; 3]>>,
+) -> Option<Image> {
+    let width = size.0.max(1);
+    let height = size.1.max(1);
+    let mut buffer = vec![0u8; (width as usize) * (height as usize) * 4];
+    for pixel in buffer.as_chunks_mut::<4>().0 {
+        pixel[..4].copy_from_slice(&[0x18, 0x1c, 0x20, 255]);
+    }
+    let map_w = map_width(map, schema);
+    let map_h = map_height(map, schema);
+    if let Some(geometry) = geometry(size, map_w, map_h) {
+        let (dx, dy) = geometry.half_step();
+        let units = geometry.units();
+        let _ = units;
+        let set_pixel = |buffer: &mut [u8], x: i32, y: i32, color: Color| {
+            if x < 0 || y < 0 || x >= width || y >= height {
+                return;
+            }
+            let at = ((y as usize) * (width as usize) + x as usize) * 4;
+            buffer[at] = color.r;
+            buffer[at + 1] = color.g;
+            buffer[at + 2] = color.b;
+            buffer[at + 3] = 255;
+        };
+        for y in 0..=map_h {
+            for x in 0..=map_w {
+                let Some(color) = tile_color(map, schema, (x, y), source, colors) else {
+                    continue;
+                };
+                let center_x = f64::from(geometry.x) + f64::from(x - y + geometry.cells_y) * dx;
+                let center_y = f64::from(geometry.y) + f64::from(x + y + 1) * dy;
+                if dx < 1.0 || dy < 1.0 {
+                    set_pixel(
+                        &mut buffer,
+                        center_x.round() as i32,
+                        center_y.round() as i32,
+                        color,
+                    );
+                    continue;
+                }
+                let top = (center_y - dy).floor() as i32;
+                let bottom = (center_y + dy).ceil() as i32;
+                let left = (center_x - dx).floor() as i32;
+                let right = (center_x + dx).ceil() as i32;
+                for py in top..=bottom {
+                    for px in left..=right {
+                        let mx = (f64::from(px) - center_x).abs() / dx;
+                        let my = (f64::from(py) - center_y).abs() / dy;
+                        if mx + my <= 1.08 {
+                            set_pixel(&mut buffer, px, py, color);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Image::from_rgba(
+        u32::try_from(width).ok()?,
+        u32::try_from(height).ok()?,
+        buffer,
+    )
+    .ok()
 }
 
-fn tile_color(map: &MapDocument, schema: &Schema, tile: (i32, i32)) -> Option<Color> {
-    if map_doc::warp_at(map, schema, tile).is_some() {
-        return Some(Color::rgb(0x4a7cdc));
-    }
-    if map_doc::spec_at(map, schema, tile).is_some() {
-        return Some(Color::rgb(0xc88a32));
-    }
-    let key = ground_key(schema)?;
-    let value = graphic_cell(map, key, tile.0, tile.1)?;
-    if value <= 0 {
-        return None;
-    }
-    const PALETTE: [[u8; 3]; 8] = [
-        [0x3c, 0x6b, 0x3a],
-        [0x4a, 0x78, 0x42],
-        [0x5a, 0x6e, 0x46],
-        [0x60, 0x7c, 0x58],
-        [0x4c, 0x64, 0x54],
-        [0x6a, 0x76, 0x50],
-        [0x45, 0x5c, 0x6c],
-        [0x58, 0x52, 0x44],
-    ];
-    let index = (value.unsigned_abs() as usize) % PALETTE.len();
-    Some(Color::new(
-        PALETTE[index][0],
-        PALETTE[index][1],
-        PALETTE[index][2],
-        255,
-    ))
-}
-
-/// Draws the minimap for one map view.
+/// Draws the minimap for one map view, reusing the cached base image when the
+/// map content and canvas size are unchanged (so panning only moves the frame).
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     ui: &mut Ui<Msg>,
     dock: &mut MinimapDock,
@@ -299,45 +430,25 @@ pub fn draw(
     schema: &Schema,
     doc: &ViewDocument,
     revision: u64,
+    source: &dyn BitmapSource,
 ) {
-    let size = dock.size;
+    let size = (dock.size.0.max(1), dock.size.1.max(1));
     let width = map_width(map, schema);
     let height = map_height(map, schema);
-    let geometry = geometry(size, width, height);
-    let viewport = viewport_rect(size, width, height, doc);
-    let map_cells = (width + 1, height + 1);
-    ui[dock.canvas].draw(|d| {
-        d.fill_rect(
-            Rect::new(0, 0, size.0.max(1), size.1.max(1)),
-            Color::rgb(0x181c20),
-        );
-        let Some(geometry) = geometry else {
-            return;
-        };
-        d.fill_rect(
-            Rect::new(geometry.x, geometry.y, geometry.width, geometry.height),
-            Color::rgb(0x242a30),
-        );
-        let step = ((map_cells.0.max(map_cells.1) as f64) / 140.0)
-            .ceil()
-            .max(1.0) as i32;
-        let mut y = 0;
-        while y <= height {
-            let mut x = 0;
-            while x <= width {
-                if let Some(color) = tile_color(map, schema, (x, y)) {
-                    let (left, top) = geometry.tile_origin((x, y));
-                    let (right, bottom) = geometry
-                        .tile_origin(((x + step).min(width + 1), (y + step).min(height + 1)));
-                    d.fill_rect(
-                        Rect::new(left, top, (right - left).max(1), (bottom - top).max(1)),
-                        color,
-                    );
-                }
-                x += step;
-            }
-            y += step;
+    let base_key = (map_key.clone(), revision, size);
+    let image = match &dock.base_cache {
+        Some((key, image)) if *key == base_key => image.clone(),
+        _ => {
+            let Some(image) = build_base_image(map, schema, size, source, &mut dock.colors) else {
+                return;
+            };
+            dock.base_cache = Some((base_key, image.clone()));
+            image
         }
+    };
+    let viewport = viewport_rect(size, width, height, doc);
+    ui[dock.canvas].draw(move |d| {
+        d.image(Point::new(0, 0), &image);
         if let Some(view) = viewport {
             d.frame_rect(view, Color::rgb(0xffffff));
             d.frame_rect(
@@ -357,7 +468,9 @@ pub fn draw(
     dock.draw_count += 1;
 }
 
-/// Ensures the dock has a pending redraw, throttled to [`REFRESH_INTERVAL`].
+/// Ensures the dock has a pending redraw. A pan/zoom frame-only change redraws
+/// immediately from the cached base image; map content changes are throttled.
+#[allow(clippy::too_many_arguments)]
 pub fn request_refresh(
     ui: &mut Ui<Msg>,
     dock: &mut MinimapDock,
@@ -366,6 +479,7 @@ pub fn request_refresh(
     schema: &Schema,
     doc: &ViewDocument,
     revision: u64,
+    source: &dyn BitmapSource,
 ) {
     let sig = signature(map_key, revision, map, schema, doc);
     if dock.last_signature.as_ref() == Some(&sig)
@@ -373,12 +487,25 @@ pub fn request_refresh(
     {
         return;
     }
+    let base_key = (
+        map_key.clone(),
+        revision,
+        (dock.size.0.max(1), dock.size.1.max(1)),
+    );
+    let frame_only = dock
+        .base_cache
+        .as_ref()
+        .is_some_and(|(key, _)| *key == base_key);
+    if frame_only {
+        draw(ui, dock, map_key, map, schema, doc, revision, source);
+        return;
+    }
     let now = Instant::now();
     let due = dock
         .last_draw
         .is_none_or(|last| now.duration_since(last) >= REFRESH_INTERVAL);
     if due {
-        draw(ui, dock, map_key, map, schema, doc, revision);
+        draw(ui, dock, map_key, map, schema, doc, revision, source);
     } else {
         dock.pending_signature = Some(sig);
         if dock.timer.is_none() {

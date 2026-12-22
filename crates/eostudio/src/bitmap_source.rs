@@ -22,7 +22,9 @@ use eostudio_core::project::Fs;
 use eostudio_core::schema::{GraphicLayerDef, Schema};
 use eostudio_egf::png::decode_png;
 use eostudio_render::map::{
-    BLANK_PREVIEW_MARKER, EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE, STACK_BADGE_BASE,
+    BLANK_PREVIEW_MARKER, EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE,
+    STACK_BADGE_BASE, WALKABILITY_BLOCKED_MARKER, WALKABILITY_NPC_ONLY_MARKER,
+    WALKABILITY_UNREACHABLE_MARKER,
 };
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
 
@@ -64,6 +66,13 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
             map.insert(BLANK_PREVIEW_MARKER, Arc::new(blank_tile_preview_art()));
             for count in 2..=999u32 {
                 map.insert(STACK_BADGE_BASE + count, Arc::new(badge_art(count)));
+            }
+            for (id, color) in [
+                (WALKABILITY_BLOCKED_MARKER, [0xd8, 0x3a, 0x3a]),
+                (WALKABILITY_NPC_ONLY_MARKER, [0xe6, 0xa0, 0x20]),
+                (WALKABILITY_UNREACHABLE_MARKER, [0x3a, 0x78, 0xe0]),
+            ] {
+                map.insert(id, Arc::new(walkability_art(color)));
             }
             map
         })
@@ -339,6 +348,30 @@ fn badge_art(count: u32) -> Rgba8 {
             7,
             [255, 255, 255, 255],
         );
+    }
+    image
+}
+
+/// 64x32 isometric tile diamond tint used by the walkability overlay.
+/// Pixels outside the diamond stay pure black (the editor marker colour key).
+fn walkability_art(color: [u8; 3]) -> Rgba8 {
+    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+    let rim = [
+        color[0].saturating_sub(24),
+        color[1].saturating_sub(24),
+        color[2].saturating_sub(24),
+    ];
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            let dx = ((2 * x + 1) - 64).abs();
+            let dy = ((2 * y + 1) - 32).abs();
+            let metric = dx + 2 * dy;
+            if metric > 64 {
+                continue;
+            }
+            let pixel = if metric >= 60 { rim } else { color };
+            image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
+        }
     }
     image
 }

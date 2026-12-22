@@ -17,19 +17,22 @@ use eostudio_core::schema::{EntityLayerDef, Schema};
 use crate::app::App;
 use crate::documents::DocKey;
 use crate::map_edit::layers::LayerId;
+use crate::map_edit::select::Selection;
 use crate::map_edit::tools::Tool;
-use crate::map_edit::{ActiveStroke, paint_block_reason};
+use crate::map_edit::{ActiveStroke, mix_pick, paint_block_reason};
 use crate::msg::Msg;
 
-enum PaintTarget {
+pub(crate) enum PaintTarget {
     Graphic {
         layer: String,
-        value: i32,
+        base: i32,
+        mix: Vec<i32>,
     },
     Grid {
         layer: String,
         enum_name: String,
-        value: Value,
+        base: i32,
+        mix: Vec<i32>,
     },
     Entity {
         layer: EntityLayerDef,
@@ -37,9 +40,25 @@ enum PaintTarget {
     },
 }
 
-struct PaintSpec {
-    target: PaintTarget,
-    erasing: bool,
+fn pick_mix(base: i32, mix: &[i32], tile: (i32, i32)) -> i32 {
+    if mix.is_empty() {
+        base
+    } else {
+        mix_pick(mix, tile)
+    }
+}
+
+fn grid_value_for(schema: &Schema, enum_name: &str, value: i32) -> Value {
+    schema
+        .enum_def(enum_name)
+        .and_then(|definition| definition.variant(i64::from(value)))
+        .map(|variant| Value::Enum(variant.to_owned()))
+        .unwrap_or(Value::Int(i64::from(value)))
+}
+
+pub(crate) struct PaintSpec {
+    pub target: PaintTarget,
+    pub erasing: bool,
 }
 
 /// Handles left-button painting events for a map document. Returns whether an
@@ -52,13 +71,20 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
     else {
         return;
     };
-    let Some(doc) = app.documents[index].map.as_ref() else {
-        return;
+    let (tile, tool) = {
+        let Some(doc) = app.documents[index].map.as_ref() else {
+            return;
+        };
+        (
+            doc.tile_at_point((event.position.x, event.position.y)),
+            doc.edit.tool,
+        )
     };
-    let tile = doc.tile_at_point((event.position.x, event.position.y));
+    if let Some(doc) = app.documents[index].map.as_mut() {
+        doc.edit.shift_held = event.modifiers.shift;
+    }
     match event.kind {
         MouseKind::Down(MouseButton::Left) => {
-            let tool = doc.edit.tool;
             // Finish any live stroke before starting another action.
             finalize_stroke(app, ui, index);
             if let Some(doc) = app.documents[index].map.as_mut() {
@@ -66,6 +92,7 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
             }
             if let Some(reason) = paint_block_reason_for(app, index) {
                 crate::shell::status::set_message(ui, app.status, reason);
+                crate::map_edit::refresh_overlay_at(app, ui, index);
                 return;
             }
             let undo_cursor_before = app.documents[index].undo.cursor();
@@ -87,6 +114,10 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
                 }
                 Tool::EyeDropper => pick_at(app, ui, index, tile),
                 Tool::Brush | Tool::Eraser => {
+                    let last_painted = app.documents[index]
+                        .map
+                        .as_ref()
+                        .and_then(|doc| doc.edit.last_painted_tile);
                     if let Some(doc) = app.documents[index].map.as_mut() {
                         doc.edit.active_stroke = Some(ActiveStroke {
                             tool,
@@ -94,7 +125,20 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
                             commands: Vec::new(),
                         });
                     }
-                    paint_tiles(app, ui, index, &[tile], tool == Tool::Eraser, true);
+                    let tiles = if event.modifiers.shift
+                        && let Some(from) = last_painted
+                    {
+                        let mut line = vec![from];
+                        line.extend(line_tiles(from, tile));
+                        line
+                    } else {
+                        vec![tile]
+                    };
+                    let erasing = tool == Tool::Eraser;
+                    paint_tiles(app, ui, index, &tiles, erasing, true);
+                    if let Some(doc) = app.documents[index].map.as_mut() {
+                        doc.edit.last_painted_tile = Some(tile);
+                    }
                 }
                 Tool::Select => {}
             }
@@ -115,6 +159,7 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
                     && let Some(stroke) = doc.edit.active_stroke.as_mut()
                 {
                     stroke.last_tile = Some(tile);
+                    doc.edit.last_painted_tile = Some(tile);
                 }
             }
         }
@@ -165,7 +210,7 @@ fn in_bounds(tile: (i32, i32), width: i32, height: i32) -> bool {
     tile.0 >= 0 && tile.1 >= 0 && tile.0 <= width && tile.1 <= height
 }
 
-fn line_tiles(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
+pub(crate) fn line_tiles(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
     let dx = to.0 - from.0;
     let dy = to.1 - from.1;
     let steps = dx.abs().max(dy.abs());
@@ -184,41 +229,30 @@ fn line_tiles(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
     out
 }
 
-fn build_paint_spec(app: &App, index: usize) -> Option<(eostudio_core::keys::Key, PaintSpec)> {
-    let DocKey::Map(map_key) = &app.documents.get(index)?.key else {
-        return None;
-    };
-    let doc = app.documents[index].map.as_ref()?;
-    let tool = doc.edit.tool;
+pub(crate) fn paint_spec_for(
+    edit: &crate::map_edit::EditState,
+    schema: &Schema,
+) -> Option<PaintSpec> {
+    let tool = edit.tool;
     let erasing = tool == Tool::Eraser;
-    let open = app.open.as_ref()?;
-    let schema = open.project.map_schema()?;
-    let target = match &doc.edit.active_layer {
-        LayerId::Graphic(layer) => {
-            let value = doc.edit.graphic_selected(layer);
-            PaintTarget::Graphic {
-                layer: layer.clone(),
-                value,
-            }
-        }
+    let target = match &edit.active_layer {
+        LayerId::Graphic(layer) => PaintTarget::Graphic {
+            layer: layer.clone(),
+            base: edit.graphic_selected(layer),
+            mix: edit.graphic_mix(layer).to_vec(),
+        },
         LayerId::Grid(layer) => {
             let def = schema.grid_layer(layer)?;
-            let selected = doc.edit.grid_selected(layer);
-            let value = schema
-                .enum_def(&def.enum_name)
-                .and_then(|definition| definition.variant(i64::from(selected)))
-                .map(|variant| Value::Enum(variant.to_owned()))
-                .unwrap_or(Value::Int(i64::from(selected)));
             PaintTarget::Grid {
                 layer: layer.clone(),
                 enum_name: def.enum_name.clone(),
-                value,
+                base: edit.grid_selected(layer),
+                mix: edit.grid_mix(layer).to_vec(),
             }
         }
         LayerId::Entity(layer) => {
             let def = schema.entity_layer(layer)?.clone();
-            let mut records = doc
-                .edit
+            let mut records = edit
                 .stamp(layer)
                 .map(|stamp| stamp.records.clone())
                 .unwrap_or_default();
@@ -231,7 +265,17 @@ fn build_paint_spec(app: &App, index: usize) -> Option<(eostudio_core::keys::Key
             }
         }
     };
-    Some((map_key.clone(), PaintSpec { target, erasing }))
+    Some(PaintSpec { target, erasing })
+}
+
+fn build_paint_spec(app: &App, index: usize) -> Option<(eostudio_core::keys::Key, PaintSpec)> {
+    let DocKey::Map(map_key) = &app.documents.get(index)?.key else {
+        return None;
+    };
+    let doc = app.documents[index].map.as_ref()?;
+    let open = app.open.as_ref()?;
+    let schema = open.project.map_schema()?;
+    Some((map_key.clone(), paint_spec_for(&doc.edit, schema)?))
 }
 
 fn paint_tiles(
@@ -278,10 +322,34 @@ fn paint_tiles(
     if cells.is_empty() {
         return;
     }
+    let grid_values: HashMap<(i32, i32), Value> = {
+        let schema = app.open.as_ref().and_then(|open| open.project.map_schema());
+        match (&spec.target, schema) {
+            (
+                PaintTarget::Grid {
+                    enum_name,
+                    base,
+                    mix,
+                    ..
+                },
+                Some(schema),
+            ) => cells
+                .iter()
+                .map(|&tile| {
+                    (
+                        tile,
+                        grid_value_for(schema, enum_name, pick_mix(*base, mix, tile)),
+                    )
+                })
+                .collect(),
+            _ => HashMap::new(),
+        }
+    };
     let result = app.edit_project(|project, refs| {
         let mut commands = Vec::new();
         for tile in &cells {
-            let Some(command) = build_cell_command(project, &map_key, &spec, *tile) else {
+            let Some(command) = build_cell_command(project, &map_key, &spec, *tile, &grid_values)
+            else {
                 continue;
             };
             command.validate(project)?;
@@ -307,7 +375,36 @@ fn paint_tiles(
     {
         stroke.commands.extend(commands.clone());
     }
+    record_recent(app, index, &spec, &cells);
     refresh_scene(app, ui, index, &map_key);
+}
+
+fn record_recent(app: &mut App, index: usize, spec: &PaintSpec, cells: &[(i32, i32)]) {
+    if spec.erasing {
+        return;
+    }
+    let Some(doc) = app.documents[index].map.as_mut() else {
+        return;
+    };
+    match &spec.target {
+        PaintTarget::Graphic { layer, base, mix } => {
+            let values: Vec<i32> = cells
+                .iter()
+                .map(|tile| pick_mix(*base, mix, *tile))
+                .collect();
+            doc.edit.record_recent_graphics(layer, values);
+        }
+        PaintTarget::Grid {
+            layer, base, mix, ..
+        } => {
+            let values: Vec<i32> = cells
+                .iter()
+                .map(|tile| pick_mix(*base, mix, *tile))
+                .collect();
+            doc.edit.record_recent_grid(layer, values);
+        }
+        PaintTarget::Entity { .. } => {}
+    }
 }
 
 fn build_cell_command(
@@ -315,18 +412,23 @@ fn build_cell_command(
     map_key: &eostudio_core::keys::Key,
     spec: &PaintSpec,
     tile: (i32, i32),
+    grid_values: &HashMap<(i32, i32), Value>,
 ) -> Option<Command> {
     let map = project.map_documents.get(map_key)?;
     let (x, y) = tile;
     match &spec.target {
-        PaintTarget::Graphic { layer, value } => {
+        PaintTarget::Graphic { layer, base, mix } => {
             let old = graphic_cell(map, layer, x, y);
             // The Ground layer's blank tile is an EXPLICIT 0: it overrides
             // the map's fill tile and renders empty/background (eo-verity
             // client/game-0.3.29k/Mapprotection.cpp:184-188,303-321;
             // TMainForm.cpp:1566-1570). Only the Eraser removes the entry so
             // the fill tile shows again.
-            let new = if spec.erasing { None } else { Some(*value) };
+            let new = if spec.erasing {
+                None
+            } else {
+                Some(pick_mix(*base, mix, tile))
+            };
             (old != new).then(|| Command::SetMapGraphicTile {
                 key: map_key.clone(),
                 layer: layer.clone(),
@@ -336,17 +438,12 @@ fn build_cell_command(
                 new,
             })
         }
-        PaintTarget::Grid {
-            layer,
-            enum_name,
-            value,
-        } => {
-            let _ = enum_name;
+        PaintTarget::Grid { layer, .. } => {
             let old = grid_cell(map, layer, x, y);
             let new = if spec.erasing {
                 None
             } else {
-                Some(value.clone())
+                grid_values.get(&tile).cloned()
             };
             (old != new).then(|| Command::SetMapGridTile {
                 key: map_key.clone(),
@@ -416,6 +513,10 @@ pub(crate) fn finalize_stroke(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
         return;
     }
     let composite = Command::Composite(commands);
+    let map_key = match app.documents.get(index).map(|document| &document.key) {
+        Some(DocKey::Map(key)) => Some(key.clone()),
+        _ => None,
+    };
     let Some(document) = app.documents.get_mut(index) else {
         return;
     };
@@ -426,7 +527,15 @@ pub(crate) fn finalize_stroke(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
     ui.set_panel_dirty(panel, dirty);
     app.refresh_commands(ui);
     app.sync_caption(ui);
-    app.schedule_validation(ui, None, false);
+    if let Some(map_key) = map_key {
+        app.schedule_validation(
+            ui,
+            Some(eostudio_core::edit::RecordRef::new("maps", map_key)),
+            false,
+        );
+    } else {
+        app.schedule_validation(ui, None, false);
+    }
 }
 
 impl App {
@@ -557,6 +666,18 @@ fn fill_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
     let Some((map_key, spec)) = build_paint_spec(app, index) else {
         return;
     };
+    let selection = app.documents[index]
+        .map
+        .as_ref()
+        .and_then(|doc| doc.edit.selection);
+    if matches!(spec.target, PaintTarget::Entity { .. }) && selection.is_none() {
+        crate::shell::status::set_message(
+            ui,
+            app.status,
+            "Select an area first to fill entity layers",
+        );
+        return;
+    }
     let Some(open) = app.open.as_ref() else {
         return;
     };
@@ -566,7 +687,10 @@ fn fill_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
     let Some(map) = open.project.map_documents.get(&map_key) else {
         return;
     };
-    let mut cells = flood_cells(map, schema, &spec, tile);
+    if selection.is_some_and(|selection| !selection.contains(tile)) {
+        return;
+    }
+    let mut cells = flood_cells(map, schema, &spec, tile, selection);
     if cells.is_empty() {
         return;
     }
@@ -574,14 +698,18 @@ fn fill_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
     // canonical even if a future writer emits changes in this order.
     cells.sort_by_key(|&(x, y)| (y, x));
     let command = match &spec.target {
-        PaintTarget::Graphic { layer, value } => {
+        PaintTarget::Graphic { layer, base, mix } => {
             // Fill Bucket writes the same explicit 0 for Blank; only the
             // Eraser removes explicit cells.
-            let new = if spec.erasing { None } else { Some(*value) };
             let changes: Vec<(i32, i32, Option<i32>, Option<i32>)> = cells
                 .iter()
                 .filter_map(|&(x, y)| {
                     let old = graphic_cell(map, layer, x, y);
+                    let new = if spec.erasing {
+                        None
+                    } else {
+                        Some(pick_mix(*base, mix, (x, y)))
+                    };
                     (old != new).then_some((x, y, old, new))
                 })
                 .collect();
@@ -594,17 +722,26 @@ fn fill_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
                 changes,
             }
         }
-        PaintTarget::Grid { layer, value, .. } => {
-            let new = if spec.erasing {
-                None
-            } else {
-                Some(value.clone())
-            };
+        PaintTarget::Grid {
+            layer,
+            enum_name,
+            base,
+            mix,
+        } => {
             let changes: Vec<(i32, i32, Option<Value>, Option<Value>)> = cells
                 .iter()
                 .filter_map(|&(x, y)| {
                     let old = grid_cell(map, layer, x, y);
-                    (old != new).then(|| (x, y, old, new.clone()))
+                    let new = if spec.erasing {
+                        None
+                    } else {
+                        Some(grid_value_for(
+                            schema,
+                            enum_name,
+                            pick_mix(*base, mix, (x, y)),
+                        ))
+                    };
+                    (old != new).then_some((x, y, old, new))
                 })
                 .collect();
             if changes.is_empty() {
@@ -655,18 +792,24 @@ fn fill_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
     let doc_key = DocKey::Map(map_key);
     if let Err(error) = app.execute_command(ui, &doc_key, command, false) {
         crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
+        return;
     }
+    record_recent(app, index, &spec, &cells);
 }
 
-fn flood_cells(
+pub(crate) fn flood_cells(
     map: &CoreMapDocument,
     schema: &Schema,
     spec: &PaintSpec,
     start: (i32, i32),
+    selection: Option<Selection>,
 ) -> Vec<(i32, i32)> {
     let width = map_width(map, schema);
     let height = map_height(map, schema);
-    if !in_bounds(start, width, height) {
+    let allowed = |tile: (i32, i32)| {
+        in_bounds(tile, width, height) && selection.is_none_or(|selection| selection.contains(tile))
+    };
+    if !allowed(start) {
         return Vec::new();
     }
     // Index entity records once by tile instead of scanning the whole layer for
@@ -723,7 +866,7 @@ fn flood_cells(
         out.push(tile);
         for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let next = (tile.0 + dx, tile.1 + dy);
-            if !in_bounds(next, width, height) || !seen.insert(next) {
+            if !allowed(next) || !seen.insert(next) {
                 continue;
             }
             if signature(next) == target {
@@ -786,7 +929,7 @@ fn pick_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
                     && let Some(def) = schema.grid_layer(key)
                 {
                     let number = enum_value_i32(schema, &def.enum_name, &value);
-                    doc.edit.grid_selection.insert(key.clone(), number);
+                    doc.edit.select_grid(key, number);
                 }
             }
             LayerId::Entity(key) => {

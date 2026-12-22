@@ -12,9 +12,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use bevel::{
-    Align, Bevel, Button, Cursor, DockHost, DockPanel, Handle, Key as BevelKey, KeyEvent, Label,
-    MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow, Size, StatusBar, StatusPanel,
-    TimerId, Ui, Viewport,
+    Align, Bevel, Button, Canvas, Cursor, DockHost, DockPanel, Handle, Key as BevelKey, KeyEvent,
+    Label, MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow, Point, Rect, Size,
+    StatusBar, StatusPanel, TimerId, Ui, Viewport,
 };
 use eostudio_core::gfx_ids::GOLD_ITEM_ID;
 use eostudio_core::keys::Key;
@@ -31,8 +31,8 @@ use eostudio_render::effects::ground_item_sprites;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
     EDITOR_MARKER_GFX, GROUP_VISIBLE_LIMIT, MapHooks, MapPreview, MapRenderOptions, MapSceneCache,
-    MapSpatialIndex, PreviewEntityKind, group_marker_sprite, stack_badge_ref, tile_to_view,
-    view_to_tile,
+    MapSpatialIndex, PreviewEntityKind, WalkabilityKind, WalkabilityOverlay, group_marker_sprite,
+    stack_badge_ref, tile_to_view, view_to_tile,
 };
 use eostudio_render::{
     BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite,
@@ -92,6 +92,9 @@ pub struct MapViewState {
     pub animate: bool,
     /// Minimap overview dock toggle.
     pub show_minimap: bool,
+    /// Walkability overlay toggle (off by default).
+    #[serde(default)]
+    pub show_walkability: bool,
 }
 
 impl Default for MapViewState {
@@ -107,6 +110,7 @@ impl Default for MapViewState {
             show_items: true,
             animate: true,
             show_minimap: true,
+            show_walkability: false,
         }
     }
 }
@@ -181,6 +185,9 @@ struct SceneKey {
     hover_tile: Option<(i32, i32)>,
     selection: Option<map_edit::select::Selection>,
     paste_preview: Option<map_edit::clipboard::PastePreview>,
+    shift_held: bool,
+    last_painted_tile: Option<(i32, i32)>,
+    show_walkability: bool,
 }
 
 #[derive(Debug)]
@@ -233,6 +240,12 @@ pub struct MapDocument {
     pub animate: bool,
     /// Whether the minimap overview dock is shown.
     pub show_minimap: bool,
+    /// Whether the walkability overlay is shown.
+    pub show_walkability: bool,
+    /// Legend strip shown while the walkability overlay is on.
+    pub walkability_legend: Option<Handle<Canvas<Msg>>>,
+    /// Cached walkability overlay for `(project revision, map)`.
+    walkability_cache: Option<(u64, Key, WalkabilityOverlay)>,
     /// Accumulated smooth-scroll pixels towards the next zoom ladder step.
     wheel_accum: f64,
     pub clock: Clock,
@@ -583,6 +596,9 @@ impl MapDocument {
             hover_tile: self.hover_tile,
             selection: self.edit.selection,
             paste_preview: self.edit.paste_preview,
+            shift_held: self.edit.shift_held,
+            last_painted_tile: self.edit.last_painted_tile,
+            show_walkability: self.show_walkability,
         }
     }
 
@@ -636,6 +652,8 @@ impl MapDocument {
             show_npcs,
             show_items,
             preview: None,
+            hidden_entity_layers: Vec::new(),
+            walkability: None,
         }
     }
 
@@ -660,6 +678,8 @@ impl MapDocument {
         self.show_npcs = old.show_npcs;
         self.show_items = old.show_items;
         self.animate = old.animate;
+        self.show_walkability = old.show_walkability;
+        self.walkability_cache = None;
         self.wheel_accum = old.wheel_accum;
         self.clock = old.clock;
         self.highlight = old.highlight;
@@ -1489,7 +1509,7 @@ pub(crate) fn build_scene_for_camera_cached(
     let Some(schema) = project.map_schema() else {
         return (Scene::new(), Camera::at(camera.0, camera.1, zoom));
     };
-    cache.prepare(map, schema, source);
+    cache.prepare_with_hidden(map, schema, source, &options.hidden_entity_layers);
     let index = cache.index();
     let mut hooks = MapSceneHooks::new(
         project,
@@ -1578,6 +1598,55 @@ fn rebuild_scene(
         return false;
     }
     let mut options = doc.render_options(schema_for_preview);
+    let hidden_entity_layers: Vec<String> = project
+        .map_schema()
+        .and_then(|schema| schema.map.as_ref())
+        .map(|map_schema| {
+            let active_entity_key = match &doc.edit.active_layer {
+                layers::LayerId::Entity(key) => Some(key.as_str()),
+                _ => None,
+            };
+            map_schema
+                .entity_layers
+                .iter()
+                .filter(|layer| {
+                    Some(layer.key.as_str()) != active_entity_key
+                        && !doc
+                            .edit
+                            .entity_visible
+                            .get(&layer.key)
+                            .copied()
+                            .unwrap_or(true)
+                })
+                .filter(|layer| {
+                    map.entity_layers
+                        .get(&layer.key)
+                        .is_some_and(|records| !records.is_empty())
+                })
+                .map(|layer| layer.key.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    options.hidden_entity_layers = hidden_entity_layers;
+    if doc.show_walkability
+        && let Some(schema) = schema_for_preview
+    {
+        let revision = project.revision();
+        let stale = doc
+            .walkability_cache
+            .as_ref()
+            .is_none_or(|(cached, key, _)| *cached != revision || key != &doc.key);
+        if stale {
+            let overlay = crate::map_edit::walkability::compute(project, &doc.key, schema);
+            doc.walkability_cache = Some((revision, doc.key.clone(), overlay));
+        }
+        options.walkability = doc
+            .walkability_cache
+            .as_ref()
+            .map(|(_, _, overlay)| overlay.clone());
+    } else {
+        options.walkability = None;
+    }
     options.preview = if doc.editable {
         schema_for_preview.and_then(|schema| {
             if let Some(paste) = doc.edit.paste_preview {
@@ -1607,53 +1676,10 @@ fn rebuild_scene(
         None
     };
     let start = std::time::Instant::now();
-    let mut filtered_map;
-    let active_entity_key = match &doc.edit.active_layer {
-        layers::LayerId::Entity(key) => Some(key.as_str()),
-        _ => None,
-    };
-    let render_map = if let Some(schema) = project.map_schema() {
-        let hidden: Vec<String> = schema
-            .map
-            .as_ref()
-            .map(|map_schema| {
-                map_schema
-                    .entity_layers
-                    .iter()
-                    .filter(|layer| {
-                        Some(layer.key.as_str()) != active_entity_key
-                            && !doc
-                                .edit
-                                .entity_visible
-                                .get(&layer.key)
-                                .copied()
-                                .unwrap_or(true)
-                    })
-                    .map(|layer| layer.key.clone())
-                    .filter(|key| {
-                        map.entity_layers
-                            .get(key)
-                            .is_some_and(|records| !records.is_empty())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        if hidden.is_empty() {
-            map
-        } else {
-            filtered_map = map.clone();
-            for key in hidden {
-                filtered_map.entity_layers.insert(key, Vec::new());
-            }
-            &filtered_map
-        }
-    } else {
-        map
-    };
     let show_npcs = options.show_npcs;
     let show_items = options.show_items;
     let (mut scene, camera) = build_scene_for_camera_cached(
-        render_map,
+        map,
         project,
         source,
         &options,
@@ -1692,8 +1718,69 @@ fn rebuild_scene(
     true
 }
 
+fn build_walkability_legend(
+    ui: &mut Ui<Msg>,
+    content: Handle<Panel>,
+    visible: bool,
+) -> Handle<Canvas<Msg>> {
+    ui.add(
+        content,
+        Canvas::new()
+            .align(Align::Bottom)
+            .visible(visible)
+            .accessible_name("Walkability legend")
+            .hint("Blocked tiles cannot be walked on; NPC only tiles are blocked for players but open to NPCs; Unreachable open tiles cannot be reached from a warp landing tile or the relog position.")
+            .bounds(0, 0, 320, 24),
+    )
+}
+
+fn draw_walkability_legend(ui: &mut Ui<Msg>, doc: &MapDocument) {
+    let Some(legend) = doc.walkability_legend else {
+        return;
+    };
+    if !doc.show_walkability {
+        return;
+    }
+    let window = ui.scheme().window;
+    let shadow = ui.scheme().button_shadow;
+    let text_color = ui.scheme().window_text;
+    let rect = ui.widget_rect(legend);
+    let width = rect.map_or(320, |rect| rect.width.max(160));
+    let labels: Vec<(&'static str, bevel::Color)> = WalkabilityKind::ALL
+        .into_iter()
+        .map(|kind| {
+            let color = kind.color();
+            (
+                kind.label(),
+                bevel::Color::new(color[0], color[1], color[2], 255),
+            )
+        })
+        .collect();
+    let widths: Vec<i32> = labels
+        .iter()
+        .map(|(label, _)| ui.text_size(label, false).width.max(8))
+        .collect();
+    ui[legend].draw(move |d| {
+        d.fill_rect(Rect::new(0, 0, width, 24), window);
+        d.line(Point::new(0, 0), Point::new(width, 0), shadow);
+        let mut x = 8;
+        for ((label, color), text_width) in labels.iter().zip(widths.iter()) {
+            d.fill_rect(Rect::new(x, 7, 11, 11), *color);
+            d.frame_rect(Rect::new(x, 7, 11, 11), shadow);
+            d.text(Point::new(x + 16, 5), *label, text_color);
+            x += 16 + *text_width + 18;
+        }
+    });
+}
+
 fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     layers::sync(ui, doc);
+    if let Some(legend) = doc.walkability_legend {
+        if ui[legend].is_visible() != doc.show_walkability {
+            ui[legend].set_visible(doc.show_walkability);
+        }
+        draw_walkability_legend(ui, doc);
+    }
     if let Some(controls) = &doc.controls {
         if ui[controls.overlay_button].is_checked() != doc.show_editor_overlays {
             ui[controls.overlay_button].set_checked(doc.show_editor_overlays);
@@ -2575,6 +2662,7 @@ pub(crate) fn build_map_view_inner(
             .panel(StatusPanel::new("100%").width(64)),
     );
 
+    let walkability_legend = Some(build_walkability_legend(ui, content, view.show_walkability));
     let layer_entries = schema
         .map(|schema| layers::layer_entries(schema, map))
         .unwrap_or_default();
@@ -2679,6 +2767,9 @@ pub(crate) fn build_map_view_inner(
         show_items: view.show_items,
         animate: view.animate,
         show_minimap: view.show_minimap,
+        show_walkability: view.show_walkability,
+        walkability_legend,
+        walkability_cache: None,
         wheel_accum: 0.0,
         clock: Clock::default(),
         highlight,
@@ -2766,6 +2857,7 @@ pub fn view_state(doc: &MapDocument) -> MapViewState {
         show_items: doc.show_items,
         animate: doc.animate,
         show_minimap: doc.show_minimap,
+        show_walkability: doc.show_walkability,
     }
 }
 
@@ -2790,6 +2882,10 @@ pub fn apply_view_state(
     doc.show_items = view.show_items;
     doc.animate = view.animate;
     doc.show_minimap = view.show_minimap;
+    if doc.show_walkability != view.show_walkability {
+        doc.show_walkability = view.show_walkability;
+        doc.walkability_cache = None;
+    }
     if let Some(schema) = project.map_schema() {
         if let Some(map_schema) = &schema.map {
             for (index, def) in map_schema.grid_layers.iter().enumerate() {
@@ -3043,6 +3139,20 @@ pub fn set_specs(
     }
 }
 
+pub fn set_walkability(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    visible: bool,
+) {
+    doc.show_walkability = visible;
+    doc.walkability_cache = None;
+    sync_controls(ui, doc);
+    rebuild_scene(ui, doc, map, project, source);
+}
+
 pub fn set_animate(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,
@@ -3156,6 +3266,9 @@ pub fn handle_mouse(
     event: MouseEvent,
 ) -> Option<(i32, i32)> {
     let point = (event.position.x, event.position.y);
+    let previous_shift = doc.edit.shift_held;
+    doc.edit.shift_held = event.modifiers.shift;
+    let shift_changed = previous_shift != doc.edit.shift_held;
     match event.kind {
         MouseKind::Down(MouseButton::Left) if event.clicks >= 2 => {
             let hit = doc.marker_hit_at(map, project, source, point);
@@ -3212,7 +3325,14 @@ pub fn handle_mouse(
                     camera_changed = true;
                 }
             }
-            update_hover_inner(ui, doc, map, project, source, camera_changed);
+            update_hover_inner(
+                ui,
+                doc,
+                map,
+                project,
+                source,
+                camera_changed || shift_changed,
+            );
         }
         MouseKind::Enter => {
             doc.last_pointer = Some(point);

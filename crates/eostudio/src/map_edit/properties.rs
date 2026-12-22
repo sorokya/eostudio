@@ -11,13 +11,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use bevel::{
-    Anchors, Bevel, BorderStyle, Button, CheckBox, ColorRole, Column, ComboBox, ComboStyle,
+    Anchors, Bevel, BorderStyle, Button, Canvas, CheckBox, ColorRole, Column, ComboBox, ComboStyle,
     DockHost, DockPanel, DockSide, Edit, FormId, Handle, Label, ListItem, ListView, ModalResult,
-    Panel, ScrollBox, SpinEdit, Ui,
+    Panel, Rect, ScrollBox, SpinEdit, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::fit_image_height;
-use eostudio_core::edit::{FieldPath, MapResizeSummary};
+use eostudio_core::edit::{FieldPath, MapResizeAnchor, MapResizeSummary};
 use eostudio_core::gfx_lib;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
@@ -224,6 +224,8 @@ pub enum HeaderWidget {
 pub struct SizeWidgets {
     pub width: Handle<SpinEdit<Msg>>,
     pub height: Handle<SpinEdit<Msg>>,
+    /// 3×3 anchor grid choosing which side stays fixed when resizing.
+    pub anchor: Handle<Canvas<Msg>>,
     #[allow(dead_code)]
     pub resize: Handle<Button<Msg>>,
     pub clipped: Handle<Label>,
@@ -292,6 +294,8 @@ pub struct PropertiesDock {
     pub size: Option<SizeWidgets>,
     pub music: Option<MusicWidgets>,
     pub revision: u64,
+    /// Selected anchor cell of the resize grid.
+    pub anchor: MapResizeAnchor,
 }
 
 const DOCK_WIDTH: i32 = crate::map_edit::palette::PALETTE_WIDTH - 20;
@@ -300,6 +304,10 @@ const LABEL_WIDTH: i32 = 82;
 const CONTROL_X: i32 = 88;
 const CONTROL_WIDTH: i32 = 144;
 const ROW_HEIGHT: i32 = 26;
+const ANCHOR_CELL: i32 = 12;
+const ANCHOR_INSET: i32 = 1;
+const ANCHOR_WIDTH: i32 = ANCHOR_CELL * 3 + ANCHOR_INSET * 2;
+const ANCHOR_HEIGHT: i32 = ANCHOR_WIDTH;
 /// Row height for a graphic-number field: the thumbnail button matches the
 /// record editors' 40 px graphic button.
 const GRAPHIC_ROW_HEIGHT: i32 = 46;
@@ -388,12 +396,62 @@ pub fn build_dock(
                         .anchors(Anchors::LEFT | Anchors::TOP)
                         .hint(format!("{} in tiles", field_label(height_field))),
                 );
+                ui.add(
+                    body,
+                    Label::new("Anchor")
+                        .show_accel_char(false)
+                        .hint("Which side stays fixed while resizing")
+                        .bounds(MARGIN, y + 34, LABEL_WIDTH, 14)
+                        .anchors(Anchors::LEFT | Anchors::TOP),
+                );
+                let mouse_doc = doc.clone();
+                let key_doc = doc.clone();
+                let anchor = ui.add(
+                    body,
+                    Canvas::new()
+                        .focusable(true)
+                        .accessible_name("Resize anchor: Top Left")
+                        .hint("Choose which side stays fixed when resizing; arrow keys move the anchor")
+                        .bounds(CONTROL_X, y + 24, ANCHOR_WIDTH, ANCHOR_HEIGHT)
+                        .anchors(Anchors::LEFT | Anchors::TOP)
+                        .on_mouse(move |event| {
+                            if !matches!(
+                                event.kind,
+                                bevel::MouseKind::Down(bevel::MouseButton::Left)
+                            ) {
+                                return None;
+                            }
+                            let col = ((event.position.x - ANCHOR_INSET) / ANCHOR_CELL).clamp(0, 2);
+                            let row = ((event.position.y - ANCHOR_INSET) / ANCHOR_CELL).clamp(0, 2);
+                            Some(Msg::Map(MapMsg::ResizeAnchor {
+                                doc: mouse_doc.clone(),
+                                anchor: MapResizeAnchor::from_grid(row, col),
+                            }))
+                        })
+                        .on_key(move |event| {
+                                if !event.pressed {
+                                    return None;
+                                }
+                                let (dx, dy) = match event.key {
+                                    bevel::Key::Left => (-1, 0),
+                                    bevel::Key::Right => (1, 0),
+                                    bevel::Key::Up => (0, -1),
+                                    bevel::Key::Down => (0, 1),
+                                    _ => return None,
+                                };
+                                Some(Msg::Map(MapMsg::ResizeAnchorMove {
+                                    doc: key_doc.clone(),
+                                    dx,
+                                    dy,
+                                }))
+                            }),
+                );
                 let resize_doc = doc.clone();
                 let resize = ui.add(
                     body,
                     Button::new("Resize")
-                        .hint("Resize map, keeping content; entities outside bounds are reported")
-                        .bounds(CONTROL_X, y + 24, 76, 21)
+                        .hint("Resize map and move its content from the chosen anchor; anything left outside is removed after confirmation")
+                        .bounds(CONTROL_X + 46, y + 24, 76, 22)
                         .anchors(Anchors::LEFT | Anchors::TOP)
                         .on_click(Msg::Map(MapMsg::ResizeRequest { doc: resize_doc })),
                 );
@@ -403,16 +461,17 @@ pub fn build_dock(
                         .show_accel_char(false)
                         .visible(false)
                         .text_color(ColorRole::GrayText)
-                        .bounds(MARGIN, y + 48, DOCK_WIDTH - 2 * MARGIN, 14)
+                        .bounds(MARGIN, y + 68, DOCK_WIDTH - 2 * MARGIN, 14)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
                 );
                 size = Some(SizeWidgets {
                     width: width_spin,
                     height: height_spin,
+                    anchor,
                     resize,
                     clipped,
                 });
-                y += 66;
+                y += 86;
             }
             continue;
         }
@@ -761,10 +820,44 @@ pub fn build_dock(
         size,
         music,
         revision: 0,
+        anchor: MapResizeAnchor::default(),
     };
     refresh(ui, &mut dock, map, schema, music_names, project, source);
     dock.revision = project.revision();
     dock
+}
+
+fn draw_resize_anchor(ui: &mut Ui<Msg>, anchor: MapResizeAnchor, canvas: Handle<Canvas<Msg>>) {
+    let window = ui.scheme().window;
+    let shadow = ui.scheme().button_shadow;
+    let highlight = ui.scheme().highlight;
+    let highlight_text = ui.scheme().highlight_text;
+    let button_face = ui.scheme().button_face;
+    let focused = ui.has_focus(canvas);
+    ui[canvas].draw(move |d| {
+        d.fill_rect(Rect::new(0, 0, ANCHOR_WIDTH, ANCHOR_HEIGHT), button_face);
+        for row in 0..3 {
+            for col in 0..3 {
+                let x = ANCHOR_INSET + col * ANCHOR_CELL;
+                let y = ANCHOR_INSET + row * ANCHOR_CELL;
+                let cell = Rect::new(x, y, ANCHOR_CELL - 1, ANCHOR_CELL - 1);
+                let selected = anchor.row() == row && anchor.column() == col;
+                d.fill_rect(cell, if selected { highlight } else { window });
+                d.frame_rect(cell, shadow);
+                if selected {
+                    let dot = Rect::new(x + 4, y + 4, 3, 3);
+                    d.fill_rect(dot, highlight_text);
+                }
+            }
+        }
+        if focused {
+            d.frame_rect(Rect::new(0, 0, ANCHOR_WIDTH, ANCHOR_HEIGHT), highlight_text);
+            d.frame_rect(
+                Rect::new(1, 1, ANCHOR_WIDTH - 2, ANCHOR_HEIGHT - 2),
+                highlight_text,
+            );
+        }
+    });
 }
 
 /// Updates every widget of the dock from the map model.
@@ -841,6 +934,11 @@ pub fn refresh(
         }
     }
     if let Some(size) = &dock.size {
+        draw_resize_anchor(ui, dock.anchor, size.anchor);
+        let anchor_name = format!("Resize anchor: {}", dock.anchor.label());
+        if ui[size.anchor].accessible_name_text() != Some(anchor_name.as_str()) {
+            ui[size.anchor].set_accessible_name(anchor_name);
+        }
         let (width, height) = map_tile_size(map, schema);
         if ui[size.width].get_value() != width {
             ui[size.width].set_value(width);
@@ -1007,6 +1105,7 @@ pub fn show_resize_confirm_dialog(
     doc: &DocKey,
     width: i32,
     height: i32,
+    anchor: MapResizeAnchor,
     schema: &Schema,
     summary: &MapResizeSummary,
 ) -> FormId {
@@ -1031,6 +1130,7 @@ pub fn show_resize_confirm_dialog(
                 doc: doc_key.clone(),
                 width,
                 height,
+                anchor,
                 result,
             })
         });

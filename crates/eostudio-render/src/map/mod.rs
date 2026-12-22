@@ -99,6 +99,63 @@ pub fn stack_badge_ref(count: usize) -> BitmapRef {
     BitmapRef::new(EDITOR_MARKER_GFX, STACK_BADGE_BASE + count)
 }
 
+/// First synthetic resource id for walkability tint diamonds inside
+/// [`EDITOR_MARKER_GFX`].
+pub const WALKABILITY_MARKER_BASE: u32 = 3000;
+/// Synthetic resource ids for the three walkability overlay categories.
+pub const WALKABILITY_BLOCKED_MARKER: u32 = WALKABILITY_MARKER_BASE;
+pub const WALKABILITY_NPC_ONLY_MARKER: u32 = WALKABILITY_MARKER_BASE + 1;
+pub const WALKABILITY_UNREACHABLE_MARKER: u32 = WALKABILITY_MARKER_BASE + 2;
+/// Alpha of the walkability tint overlay (keeps the map readable).
+pub const WALKABILITY_OVERLAY_ALPHA: u8 = 112;
+
+/// The three walkability overlay categories shown by the map editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WalkabilityKind {
+    Blocked,
+    NpcOnly,
+    Unreachable,
+}
+
+impl WalkabilityKind {
+    pub const ALL: [WalkabilityKind; 3] = [
+        WalkabilityKind::Blocked,
+        WalkabilityKind::NpcOnly,
+        WalkabilityKind::Unreachable,
+    ];
+
+    pub const fn marker_ref(self) -> BitmapRef {
+        let id = match self {
+            Self::Blocked => WALKABILITY_BLOCKED_MARKER,
+            Self::NpcOnly => WALKABILITY_NPC_ONLY_MARKER,
+            Self::Unreachable => WALKABILITY_UNREACHABLE_MARKER,
+        };
+        BitmapRef::new(EDITOR_MARKER_GFX, id)
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Blocked => "Blocked",
+            Self::NpcOnly => "NPC only",
+            Self::Unreachable => "Unreachable",
+        }
+    }
+
+    pub const fn color(self) -> [u8; 3] {
+        match self {
+            Self::Blocked => [0xd8, 0x3a, 0x3a],
+            Self::NpcOnly => [0xe6, 0xa0, 0x20],
+            Self::Unreachable => [0x3a, 0x78, 0xe0],
+        }
+    }
+}
+
+/// Precomputed walkability tint cells passed to the scene builder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WalkabilityOverlay {
+    pub cells: Vec<((i32, i32), WalkabilityKind)>,
+}
+
 /// Cursor frame chosen by the client for `tile` (`TMainForm.cpp:1636-1649`):
 /// frame 2 when a ground item is present, else frame 1 when the tile has a
 /// cursor-marked tile spec or an NPC spawn, else frame 0.
@@ -248,6 +305,11 @@ pub struct MapRenderOptions {
     /// Cursor preview overlay (D35), drawn with the placed render's placement
     /// code at the layer's pass.
     pub preview: Option<MapPreview>,
+    /// Schema entity layer keys hidden while rendering. The spatial index
+    /// omits their records instead of cloning the whole map.
+    pub hidden_entity_layers: Vec<String>,
+    /// Walkability tint overlay, when the View toggle is on.
+    pub walkability: Option<WalkabilityOverlay>,
 }
 
 impl Default for MapRenderOptions {
@@ -264,6 +326,8 @@ impl Default for MapRenderOptions {
             show_npcs: true,
             show_items: true,
             preview: None,
+            hidden_entity_layers: Vec::new(),
+            walkability: None,
         }
     }
 }
@@ -315,6 +379,16 @@ impl MapRenderOptions {
 
     pub fn with_preview(mut self, preview: Option<MapPreview>) -> Self {
         self.preview = preview;
+        self
+    }
+
+    pub fn with_hidden_entity_layers(mut self, hidden: Vec<String>) -> Self {
+        self.hidden_entity_layers = hidden;
+        self
+    }
+
+    pub fn with_walkability(mut self, overlay: Option<WalkabilityOverlay>) -> Self {
+        self.walkability = overlay;
         self
     }
 }
@@ -586,16 +660,34 @@ impl MapSceneCache {
     /// Rebuilds the index once for this map and schema. Repeated calls are
     /// nearly free because an already prepared index is reused.
     pub fn prepare(&mut self, map: &MapDocument, schema: &Schema, source: &dyn BitmapSource) {
+        self.prepare_with_hidden(map, schema, source, &[]);
+    }
+
+    /// Like [`Self::prepare`], skipping entity layers named in `hidden` so
+    /// hiding a layer masks its records without cloning the map.
+    pub fn prepare_with_hidden(
+        &mut self,
+        map: &MapDocument,
+        schema: &Schema,
+        source: &dyn BitmapSource,
+        hidden: &[String],
+    ) {
         if self.index.prepared {
             return;
         }
+        let hidden_role = |role: &str| {
+            entity_layer_by_role(schema, role)
+                .is_some_and(|layer| hidden.iter().any(|key| key == &layer.key))
+        };
         let mut bitmap_sizes = HashMap::new();
         let extents = {
             let mut sizes = SizeCache::new(source, &mut bitmap_sizes);
             map_extents(map, schema, &mut sizes)
         };
         let mut warps = TileRecords::default();
-        if let Some(layer) = entity_layer_by_role(schema, "warp") {
+        if !hidden_role("warp")
+            && let Some(layer) = entity_layer_by_role(schema, "warp")
+        {
             for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
                 if let Some(tile) = entity_coord(&layer.fields, record) {
                     warps.insert(tile, index);
@@ -603,7 +695,9 @@ impl MapSceneCache {
             }
         }
         let mut signs = TileRecords::default();
-        if let Some(layer) = entity_layer_by_role(schema, "sign") {
+        if !hidden_role("sign")
+            && let Some(layer) = entity_layer_by_role(schema, "sign")
+        {
             for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
                 if let Some(tile) = entity_coord(&layer.fields, record) {
                     signs.insert(tile, index);
@@ -611,7 +705,9 @@ impl MapSceneCache {
             }
         }
         let mut spawns = TileRecords::default();
-        if let Some(layer) = entity_layer_by_role(schema, "npc_spawn") {
+        if !hidden_role("npc_spawn")
+            && let Some(layer) = entity_layer_by_role(schema, "npc_spawn")
+        {
             for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
                 if let Some(tile) = entity_coord(&layer.fields, record) {
                     spawns.insert(tile, index);
@@ -619,7 +715,9 @@ impl MapSceneCache {
             }
         }
         let mut items = TileRecords::default();
-        if let Some(layer) = entity_layer_by_role(schema, "item_spawn") {
+        if !hidden_role("item_spawn")
+            && let Some(layer) = entity_layer_by_role(schema, "item_spawn")
+        {
             for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
                 if let Some(tile) = entity_coord(&layer.fields, record) {
                     items.insert(tile, index);
@@ -1064,7 +1162,7 @@ pub fn map_scene(
     hooks: &mut dyn MapHooks,
 ) -> Scene {
     let mut cache = MapSceneCache::default();
-    cache.prepare(map, schema, source);
+    cache.prepare_with_hidden(map, schema, source, &options.hidden_entity_layers);
     map_scene_with_index(
         map,
         schema,
@@ -1412,6 +1510,9 @@ pub fn map_scene_with_index(
             (candidate_x0, candidate_x1, candidate_y0, candidate_y1),
         );
     }
+    if let Some(overlay) = &options.walkability {
+        push_walkability_overlay(&mut scene, overlay, view, scroll_x, scroll_y);
+    }
     if options.show_specs {
         push_spec_overlay(&mut scene, schema, &grid, view, scroll_x, scroll_y);
     }
@@ -1431,6 +1532,24 @@ pub fn map_scene_with_index(
 /// tile diamond's centre (`origin + (32, 16)`).
 fn marker_bitmap_size(_kind: EditorOverlayKind) -> (i32, i32) {
     (32, 16)
+}
+
+fn push_walkability_overlay(
+    scene: &mut Scene,
+    overlay: &WalkabilityOverlay,
+    view: IRect,
+    scroll_x: i32,
+    scroll_y: i32,
+) {
+    for &(tile, kind) in &overlay.cells {
+        let origin = tile_origin(scroll_x, scroll_y, tile.0, tile.1);
+        if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
+            continue;
+        }
+        let mut sprite = Sprite::new(kind.marker_ref(), origin);
+        sprite.blend = Blend::Alpha(WALKABILITY_OVERLAY_ALPHA);
+        scene.sprites.push(sprite);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

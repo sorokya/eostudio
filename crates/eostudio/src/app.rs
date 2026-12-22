@@ -409,6 +409,9 @@ pub struct App {
     /// Bottom dock panels auto-hidden for the map workspace, restored when a
     /// non-map document becomes active again.
     map_auto_hidden_panels: Vec<String>,
+    /// A live paint stroke deferred the derived-surface and dock refresh; run
+    /// it once the stroke finishes.
+    deferred_paint_refresh: bool,
 }
 
 impl Application for App {
@@ -577,6 +580,7 @@ impl Application for App {
             map_sizes_active: false,
             map_workspace_active: false,
             map_auto_hidden_panels: Vec::new(),
+            deferred_paint_refresh: false,
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -613,15 +617,36 @@ impl Application for App {
         let revision = self.open.as_ref().map(|open| open.project.revision());
         self.handle_message(message, ui);
         self.sync_preview_promotions(ui);
-        if revision != self.open.as_ref().map(|open| open.project.revision()) {
-            self.promote_active_preview(ui);
-            self.refresh_after_project_revision(ui);
+        let revision_changed = revision != self.open.as_ref().map(|open| open.project.revision());
+        let live_stroke = self.has_live_map_stroke();
+        if revision_changed || self.deferred_paint_refresh {
+            if live_stroke {
+                self.deferred_paint_refresh = true;
+            } else {
+                self.deferred_paint_refresh = false;
+                if revision_changed {
+                    self.promote_active_preview(ui);
+                }
+                self.refresh_after_project_revision(ui);
+                self.refresh_live_references(ui);
+                self.refresh_map_docks(ui);
+            }
         }
         crate::recovery::on_app_update(self, ui);
     }
 }
 
 impl App {
+    /// Whether any open map document is in the middle of a live paint stroke.
+    pub(crate) fn has_live_map_stroke(&self) -> bool {
+        self.documents.iter().any(|document| {
+            document
+                .map
+                .as_ref()
+                .is_some_and(|map| map.edit.active_stroke.is_some())
+        })
+    }
+
     /// Refreshes every derived surface after a project mutation: other open
     /// record editors (reference grids and fields), open tab titles, the
     /// window menu, the search index and Find results.
@@ -737,8 +762,14 @@ impl App {
             .documents
             .iter()
             .any(|document| document.map.as_ref().is_some_and(|map| map.is_panning()));
+        if self.has_live_map_stroke() {
+            self.deferred_paint_refresh = true;
+            return;
+        }
         self.refresh_live_references(ui);
-        if !map_panning {
+        if map_panning {
+            self.refresh_minimap_frame(ui);
+        } else {
             self.refresh_map_docks(ui);
         }
     }
@@ -1326,6 +1357,7 @@ impl App {
             | ViewMsg::ToggleMapGrid
             | ViewMsg::ToggleMapSpecs
             | ViewMsg::ToggleMapMinimap
+            | ViewMsg::ToggleMapWalkability
             | ViewMsg::ToggleMapAnimate
             | ViewMsg::ToggleMapOverlays
             | ViewMsg::MapTool(_)
@@ -1420,6 +1452,10 @@ impl App {
                     let visible = !state.show_editor_overlays;
                     map_doc::set_editor_overlays(ui, state, map, &open.project, source, visible);
                 }
+                ViewMsg::ToggleMapWalkability => {
+                    let visible = !state.show_walkability;
+                    map_doc::set_walkability(ui, state, map, &open.project, source, visible);
+                }
                 ViewMsg::MapTool(tool) => {
                     map_doc::set_tool(ui, state, map, &open.project, source, tool);
                 }
@@ -1436,6 +1472,7 @@ impl App {
             ViewMsg::ToggleMapGrid
                 | ViewMsg::ToggleMapSpecs
                 | ViewMsg::ToggleMapMinimap
+                | ViewMsg::ToggleMapWalkability
                 | ViewMsg::ToggleMapAnimate
                 | ViewMsg::ToggleMapOverlays
         ) && let Some(view) = self
@@ -4178,6 +4215,28 @@ impl App {
         }
     }
 
+    /// Updates only the minimap view frame while panning (the base image is cached).
+    fn refresh_minimap_frame(&mut self, ui: &mut Ui<Msg>) {
+        let Some(map_key) = self.current_map_key(ui) else {
+            return;
+        };
+        let show = self
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::Map(map_key.clone()))
+            .and_then(|document| document.map.as_ref())
+            .is_some_and(|map| map.show_minimap && map.is_panning());
+        if !show {
+            return;
+        }
+        let revision = self
+            .open
+            .as_ref()
+            .map(|open| open.project.revision())
+            .unwrap_or(0);
+        self.refresh_minimap_dock(ui, &map_key, revision);
+    }
+
     /// Shows or hides the minimap dock for the active map and requests a
     /// throttled redraw when its map/view signature changed.
     fn refresh_minimap_dock(&mut self, ui: &mut Ui<Msg>, map_key: &Key, revision: u64) {
@@ -4209,6 +4268,7 @@ impl App {
         }
         let App {
             open,
+            bitmaps,
             documents,
             minimap_dock,
             ..
@@ -4222,6 +4282,9 @@ impl App {
         let Some(map) = open.project.map_documents.get(map_key) else {
             return;
         };
+        let Some(source) = bitmaps.as_ref() else {
+            return;
+        };
         let Some(view) = documents
             .iter()
             .find(|document| document.key == DocKey::Map(map_key.clone()))
@@ -4232,7 +4295,9 @@ impl App {
         let Some(dock) = minimap_dock.as_mut() else {
             return;
         };
-        crate::map_edit::minimap::request_refresh(ui, dock, map_key, map, schema, view, revision);
+        crate::map_edit::minimap::request_refresh(
+            ui, dock, map_key, map, schema, view, revision, source,
+        );
     }
 
     /// The user selected a layer (or eye-dropped content): bring the
@@ -7287,6 +7352,27 @@ impl App {
             map_doc.edit.active_layer = layer.clone();
             layer_changed = true;
         }
+        let template = self
+            .active_document_key(ui)
+            .and_then(|active| {
+                self.documents
+                    .iter()
+                    .find(|document| document.key == active)
+                    .and_then(|document| document.map.as_ref())
+            })
+            .or_else(|| {
+                self.documents
+                    .iter()
+                    .rev()
+                    .find_map(|document| document.map.as_ref())
+            })
+            .map(|state| state.edit.clone());
+        if let Some(template) = template {
+            map_doc.edit.inherit_shared_from(&template);
+            if let Some(schema) = open.project.map_schema() {
+                map_doc.edit.ensure_defaults(&open.project, schema);
+            }
+        }
         self.documents.push(Document::new(
             doc_key.clone(),
             panel,
@@ -7406,11 +7492,18 @@ impl App {
                 }
                 return;
             }
-            MapMsg::PaletteHint { hint } => {
-                if let Some(palette) = self.palette_dock.as_ref()
-                    && let Some(canvas) = palette.canvas
-                {
-                    ui[canvas].set_hint(hint);
+            MapMsg::PaletteHint { hint, value } => {
+                let changed = self
+                    .palette_dock
+                    .as_ref()
+                    .is_some_and(|palette| palette.hovered != value || palette.hover_hint != hint);
+                if let Some(palette) = self.palette_dock.as_mut() {
+                    if let Some(canvas) = palette.canvas {
+                        ui[canvas].set_hint(hint.clone());
+                    }
+                    if changed {
+                        crate::map_edit::palette::set_hover(ui, palette, value, &hint);
+                    }
                 }
                 return;
             }
@@ -7533,6 +7626,7 @@ impl App {
                 return;
             }
             MapMsg::ResizeRequest { doc } => {
+                let doc = self.current_map_key(ui).map(DocKey::Map).unwrap_or(doc);
                 self.map_resize_request(ui, &doc);
                 return;
             }
@@ -7540,13 +7634,28 @@ impl App {
                 doc,
                 width,
                 height,
+                anchor,
                 result,
             } => {
                 self.map_resize_dialog = None;
                 if result == bevel::ModalResult::Ok {
-                    self.apply_map_resize(ui, &doc, width, height);
+                    self.apply_map_resize(ui, &doc, width, height, anchor);
                 } else {
                     status::set_message(ui, self.status, "Resize cancelled");
+                    self.refresh_properties_dock(ui);
+                }
+                return;
+            }
+            MapMsg::ResizeAnchor { anchor, .. } => {
+                if let Some(dock) = self.properties_dock.as_mut() {
+                    dock.anchor = anchor;
+                    self.refresh_properties_dock(ui);
+                }
+                return;
+            }
+            MapMsg::ResizeAnchorMove { dx, dy, .. } => {
+                if let Some(dock) = self.properties_dock.as_mut() {
+                    dock.anchor = dock.anchor.moved(dx, dy);
                     self.refresh_properties_dock(ui);
                 }
                 return;
@@ -7560,6 +7669,7 @@ impl App {
                 | MapMsg::ToggleAnimate { .. }
                 | MapMsg::ToggleGrid { .. }
                 | MapMsg::ToggleSpecs { .. }
+                | MapMsg::ToggleWalkability { .. }
         );
         let doc = match &message {
             MapMsg::Mouse { doc, .. }
@@ -7571,6 +7681,7 @@ impl App {
             | MapMsg::ToggleAnimate { doc, .. }
             | MapMsg::ToggleGrid { doc, .. }
             | MapMsg::ToggleSpecs { doc, .. }
+            | MapMsg::ToggleWalkability { doc, .. }
             | MapMsg::SetZoom { doc, .. }
             | MapMsg::ZoomIn { doc, .. }
             | MapMsg::ZoomOut { doc, .. }
@@ -7588,6 +7699,8 @@ impl App {
             | MapMsg::HeaderEdit { .. }
             | MapMsg::ResizeRequest { .. }
             | MapMsg::ResizeResult { .. }
+            | MapMsg::ResizeAnchor { .. }
+            | MapMsg::ResizeAnchorMove { .. }
             | MapMsg::DoorKeySelect { .. }
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
@@ -7622,6 +7735,8 @@ impl App {
             | MapMsg::HeaderEdit { .. }
             | MapMsg::ResizeRequest { .. }
             | MapMsg::ResizeResult { .. }
+            | MapMsg::ResizeAnchor { .. }
+            | MapMsg::ResizeAnchorMove { .. }
             | MapMsg::DoorKeySelect { .. }
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
@@ -7910,6 +8025,25 @@ impl App {
                 map_doc::set_specs(ui, state, map, &open.project, source, visible);
                 None
             }
+            MapMsg::ToggleWalkability { visible, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.map_documents.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::set_walkability(ui, state, map, &open.project, source, visible);
+                None
+            }
             MapMsg::CenterOn { tile, .. } => {
                 let Some(open) = self.open.as_ref() else {
                     return;
@@ -8156,13 +8290,19 @@ impl App {
         let DocKey::Map(map_key) = doc else {
             return;
         };
-        let Some((width_tiles, height_tiles)) = self.properties_dock.as_ref().and_then(|dock| {
-            if dock.map_key != *map_key {
-                return None;
-            }
-            let size = dock.size.as_ref()?;
-            Some((ui[size.width].get_value(), ui[size.height].get_value()))
-        }) else {
+        let Some((width_tiles, height_tiles, anchor)) =
+            self.properties_dock.as_ref().and_then(|dock| {
+                if dock.map_key != *map_key {
+                    return None;
+                }
+                let size = dock.size.as_ref()?;
+                Some((
+                    ui[size.width].get_value(),
+                    ui[size.height].get_value(),
+                    dock.anchor,
+                ))
+            })
+        else {
             return;
         };
         let (width, height) = (width_tiles - 1, height_tiles - 1);
@@ -8170,7 +8310,7 @@ impl App {
             let Some(open) = self.open.as_ref() else {
                 return;
             };
-            match edit::plan_map_resize(&open.project, map_key, width, height) {
+            match edit::plan_map_resize(&open.project, map_key, width, height, anchor) {
                 Ok(plan) => plan,
                 Err(error) => {
                     status::set_message(ui, self.status, format!("Resize failed: {error}"));
@@ -8200,6 +8340,7 @@ impl App {
                 doc,
                 width_tiles,
                 height_tiles,
+                anchor,
                 &schema,
                 &plan.summary,
             ));
@@ -8214,6 +8355,7 @@ impl App {
         doc: &DocKey,
         width_tiles: i32,
         height_tiles: i32,
+        anchor: edit::MapResizeAnchor,
     ) {
         let DocKey::Map(map_key) = doc else {
             return;
@@ -8223,7 +8365,7 @@ impl App {
             let Some(open) = self.open.as_ref() else {
                 return;
             };
-            match edit::plan_map_resize(&open.project, map_key, width, height) {
+            match edit::plan_map_resize(&open.project, map_key, width, height, anchor) {
                 Ok(plan) => plan,
                 Err(error) => {
                     status::set_message(ui, self.status, format!("Resize failed: {error}"));
@@ -8271,6 +8413,7 @@ impl App {
             )
         };
         status::set_message(ui, self.status, message);
+        self.schedule_validation(ui, None, false);
     }
 
     fn handle_preview_message(&mut self, ui: &mut Ui<Msg>, message: PreviewMsg) {
@@ -9110,10 +9253,17 @@ impl App {
         ui[self.toolbar].set_button_enabled(toolbar::REDO, redo_label.is_some());
         let map_state = active_document
             .and_then(|document| document.map.as_ref())
-            .map(|map| (map.show_iso_grid, map.show_specs, map.show_minimap));
+            .map(|map| {
+                (
+                    map.show_iso_grid,
+                    map.show_specs,
+                    map.show_minimap,
+                    map.show_walkability,
+                )
+            });
         menus::set_map_commands(ui, self.form, map_state.is_some());
-        let (grid, specs, minimap) = map_state.unwrap_or((false, false, false));
-        menus::set_map_view_checks(ui, self.form, grid, specs, minimap);
+        let (grid, specs, minimap, walkability) = map_state.unwrap_or((false, false, false, false));
+        menus::set_map_view_checks(ui, self.form, grid, specs, minimap, walkability);
         let availability = self.command_availability(ui);
         menus::set_edit_selection_commands(
             ui,

@@ -29,13 +29,14 @@ pub const SPECS: usize = 17;
 pub const ANIMATE: usize = 18;
 pub const OVERLAYS: usize = 19;
 pub const MINIMAP: usize = 20;
-pub const SEP_ZOOM: usize = 21;
-pub const ZOOM_OUT: usize = 22;
-pub const ZOOM_IN: usize = 23;
-pub const ZOOM_ACTUAL: usize = 24;
-pub const SEP_NAV: usize = 25;
-pub const BACK: usize = 26;
-pub const FORWARD: usize = 27;
+pub const WALKABILITY: usize = 21;
+pub const SEP_ZOOM: usize = 22;
+pub const ZOOM_OUT: usize = 23;
+pub const ZOOM_IN: usize = 24;
+pub const ZOOM_ACTUAL: usize = 25;
+pub const SEP_NAV: usize = 26;
+pub const BACK: usize = 27;
+pub const FORWARD: usize = 28;
 
 /// Every button hidden when the active document is not a map document.
 pub const MAP_BUTTONS: &[usize] = &[
@@ -52,6 +53,7 @@ pub const MAP_BUTTONS: &[usize] = &[
     ANIMATE,
     OVERLAYS,
     MINIMAP,
+    WALKABILITY,
     SEP_ZOOM,
     ZOOM_OUT,
     ZOOM_IN,
@@ -227,6 +229,12 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
                 .hint("Minimap: show or hide the map overview")
                 .on_click(|| Msg::View(ViewMsg::ToggleMapMinimap)),
         )
+        .button(
+            ToolButton::check("Walkability")
+                .image(icon::MAPS)
+                .hint("Walkability: tint blocked, NPC-only and unreachable tiles")
+                .on_click(|| Msg::View(ViewMsg::ToggleMapWalkability)),
+        )
         .button(ToolButton::separator())
         .button(
             ToolButton::new("Zoom Out")
@@ -344,6 +352,7 @@ pub fn set_map_state(ui: &mut Ui<Msg>, toolbar: Handle<ToolBar<Msg>>, map: Optio
         set_down(bar, ANIMATE, map.animate);
         set_down(bar, OVERLAYS, map.show_editor_overlays);
         set_down(bar, MINIMAP, map.show_minimap);
+        set_down(bar, WALKABILITY, map.show_walkability);
         set_enabled_at(bar, ZOOM_OUT, map.zoom > ZOOM_LEVELS[0]);
         set_enabled_at(
             bar,

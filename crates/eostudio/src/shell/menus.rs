@@ -81,10 +81,11 @@ pub mod view {
     pub const ISO_GRID: usize = 10;
     pub const SPECS_LAYER: usize = 11;
     pub const MINIMAP: usize = 12;
+    pub const WALKABILITY: usize = 13;
     #[allow(dead_code)]
-    pub const COMMAND_PALETTE: usize = 14;
-    pub const BACK: usize = 16;
-    pub const FORWARD: usize = 17;
+    pub const COMMAND_PALETTE: usize = 15;
+    pub const BACK: usize = 17;
+    pub const FORWARD: usize = 18;
 }
 
 /// Project submenu item indices.
@@ -203,6 +204,7 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(command(CommandId::IsoGrid))
                 .item(command(CommandId::SpecsLayer))
                 .item(command(CommandId::Minimap))
+                .item(command(CommandId::Walkability))
                 .separator()
                 .item(command(CommandId::CommandPalette))
                 .separator()
@@ -508,6 +510,7 @@ pub fn set_map_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
             view::ISO_GRID,
             view::SPECS_LAYER,
             view::MINIMAP,
+            view::WALKABILITY,
         ] {
             if let Some(item) = items.items_mut().get_mut(index) {
                 item.set_enabled(enabled);
@@ -523,6 +526,7 @@ pub fn set_map_view_checks(
     iso_grid: bool,
     specs: bool,
     minimap: bool,
+    walkability: bool,
 ) {
     if let Some(items) = ui
         .menu_mut(form)
@@ -537,6 +541,9 @@ pub fn set_map_view_checks(
         }
         if let Some(item) = items.items_mut().get_mut(view::MINIMAP) {
             item.set_checked(minimap);
+        }
+        if let Some(item) = items.items_mut().get_mut(view::WALKABILITY) {
+            item.set_checked(walkability);
         }
     }
 }

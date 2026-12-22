@@ -907,6 +907,10 @@ pub enum MapMsg {
         doc: DocKey,
         visible: bool,
     },
+    ToggleWalkability {
+        doc: DocKey,
+        visible: bool,
+    },
     CenterOn {
         doc: DocKey,
         tile: Option<(i32, i32)>,
@@ -922,9 +926,11 @@ pub enum MapMsg {
         doc: DocKey,
         edit: MapEditMsg,
     },
-    /// The pointer moved over a palette cell; sets the palette canvas tooltip.
+    /// The pointer moved over a palette cell; sets the palette canvas tooltip
+    /// and the larger preview strip's hovered value.
     PaletteHint {
         hint: String,
+        value: Option<i32>,
     },
     /// The Brush Shape dialog closed (clears its stored cell handles).
     BrushShapeResult {
@@ -972,7 +978,19 @@ pub enum MapMsg {
         doc: DocKey,
         width: i32,
         height: i32,
+        anchor: eostudio_core::edit::MapResizeAnchor,
         result: ModalResult,
+    },
+    /// An anchor cell was clicked in Map Properties.
+    ResizeAnchor {
+        doc: DocKey,
+        anchor: eostudio_core::edit::MapResizeAnchor,
+    },
+    /// Arrow keys moved the resize anchor focus cell.
+    ResizeAnchorMove {
+        doc: DocKey,
+        dx: i32,
+        dy: i32,
     },
     /// A Map Properties door-key grid cell was selected.
     DoorKeySelect {
@@ -1327,6 +1345,7 @@ pub enum ViewMsg {
     ToggleMapGrid,
     ToggleMapSpecs,
     ToggleMapMinimap,
+    ToggleMapWalkability,
     ToggleMapAnimate,
     ToggleMapOverlays,
     /// Main toolbar map tool radio buttons.

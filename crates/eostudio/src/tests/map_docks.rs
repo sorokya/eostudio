@@ -468,6 +468,7 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         &map_key,
         new_width,
         new_height,
+        edit::MapResizeAnchor::TopLeft,
     )
     .expect("resize plan");
     assert_eq!(
@@ -1493,23 +1494,43 @@ fn w3_minimap_geometry_and_viewport_rectangle() {
     assert!(geometry.y + geometry.height <= 220);
     assert_eq!(geometry.cells_x, 81);
     assert_eq!(geometry.cells_y, 61);
-    assert_eq!(geometry.tile_origin((0, 0)), (geometry.x, geometry.y));
+    // The map is drawn as an isometric diamond (about 2:1 bounding box).
+    let ratio = f64::from(geometry.width) / f64::from(geometry.height);
+    assert!(
+        (1.8..=2.2).contains(&ratio),
+        "minimap diamond keeps the map's 2:1 iso proportions: {geometry:?}"
+    );
     let last = (geometry.cells_x - 1, geometry.cells_y - 1);
-    assert_eq!(
-        geometry.point_to_tile(Point::new(geometry.x, geometry.y)),
-        (0, 0)
+    let top_left = geometry.tile_origin((0, 0));
+    let left = geometry.tile_origin((0, last.1));
+    let right = geometry.tile_origin((last.0, 0));
+    let bottom_right = geometry.tile_origin(last);
+    assert_eq!(top_left.1, geometry.y, "top tile starts at the top edge");
+    assert_eq!(left.0, geometry.x, "left tile starts at the left edge");
+    assert!(
+        right.0 > top_left.0 && bottom_right.1 > left.1,
+        "projection spreads tiles diagonally"
     );
-    let bottom_right = geometry.tile_origin((geometry.cells_x, geometry.cells_y));
-    assert_eq!(
-        geometry.point_to_tile(Point::new(
-            (bottom_right.0 - 1).max(geometry.x),
-            (bottom_right.1 - 1).max(geometry.y)
-        )),
-        last
-    );
+    let units = (geometry.cells_x + geometry.cells_y) as f64;
+    let dx = f64::from(geometry.width) / units;
+    let dy = f64::from(geometry.height) / units;
+    for tile in [(0, 0), (3, 4), last] {
+        let (ox, oy) = geometry.tile_origin(tile);
+        let center = Point::new(
+            (f64::from(ox) + dx).round() as i32,
+            (f64::from(oy) + dy).round() as i32,
+        );
+        assert_eq!(
+            geometry.point_to_tile(center),
+            tile,
+            "diamond centre round-trips to {tile:?}"
+        );
+    }
     let cell = geometry.tile_rect(3, 4, 3, 4);
     assert!(cell.width >= 1 && cell.height >= 1);
     assert!(cell.x >= geometry.x && cell.y >= geometry.y);
+    assert!(cell.right() <= geometry.x + geometry.width);
+    assert!(cell.bottom() <= geometry.y + geometry.height);
     assert!(
         crate::map_edit::minimap::geometry((16, 16), 80, 60).is_none(),
         "a canvas too small for any margin has no geometry"

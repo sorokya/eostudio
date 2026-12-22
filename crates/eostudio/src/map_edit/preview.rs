@@ -63,11 +63,50 @@ pub fn build_preview_with_alpha(
     let tool = edit.tool;
     let width = map_width(map, schema);
     let height = map_height(map, schema);
+    if !matches!(tool, Tool::Brush | Tool::Eraser | Tool::Fill) {
+        return None;
+    }
     let mut cells = Vec::new();
-    for (dx, dy) in edit.shape.offsets() {
-        let tile = (hover.0 + dx, hover.1 + dy);
-        if tile.0 >= 0 && tile.1 >= 0 && tile.0 <= width && tile.1 <= height {
-            cells.push(tile);
+    if tool == Tool::Fill {
+        let spec = crate::map_edit::stroke::paint_spec_for(edit, schema)?;
+        if matches!(
+            spec.target,
+            crate::map_edit::stroke::PaintTarget::Entity { .. }
+        ) && edit.selection.is_none()
+        {
+            return None;
+        }
+        if edit
+            .selection
+            .is_some_and(|selection| !selection.contains(hover))
+        {
+            return None;
+        }
+        cells = crate::map_edit::stroke::flood_cells(map, schema, &spec, hover, edit.selection);
+        cells.sort_by_key(|&(x, y)| (y, x));
+    } else {
+        let anchors: Vec<(i32, i32)> = if edit.shift_held
+            && let Some(from) = edit.last_painted_tile
+        {
+            let mut line = vec![from];
+            line.extend(crate::map_edit::stroke::line_tiles(from, hover));
+            line
+        } else {
+            vec![hover]
+        };
+        let mut seen = std::collections::HashSet::new();
+        for (ax, ay) in anchors {
+            for (dx, dy) in edit.shape.offsets() {
+                let tile = (ax + dx, ay + dy);
+                if tile.0 >= 0
+                    && tile.1 >= 0
+                    && tile.0 <= width
+                    && tile.1 <= height
+                    && seen.insert(tile)
+                {
+                    cells.push(tile);
+                }
+            }
         }
     }
     if cells.is_empty() {
@@ -80,9 +119,6 @@ pub fn build_preview_with_alpha(
             cursors: cells,
             ..MapPreview::default()
         });
-    }
-    if !matches!(tool, Tool::Brush | Tool::Fill) {
-        return None;
     }
 
     match &edit.active_layer {
@@ -98,16 +134,18 @@ pub fn build_preview_with_alpha(
             // Preview it as a background-coloured tile over every brush cell
             // (the viewport also draws its normal cursor at the hovered tile).
             let def = &schema.map.as_ref()?.graphic_layers[layer];
-            let graphic = edit.graphic_selected(key);
-            if graphic == 0 && def.fill_field.is_none() {
-                return None;
-            }
-            let graphics = cells
+            let graphics: Vec<PreviewGraphic> = cells
                 .into_iter()
-                .map(|tile| PreviewGraphic {
-                    layer,
-                    tile,
-                    graphic,
+                .filter_map(|tile| {
+                    let graphic = edit.graphic_selected_at(key, tile);
+                    if graphic == 0 && def.fill_field.is_none() {
+                        return None;
+                    }
+                    Some(PreviewGraphic {
+                        layer,
+                        tile,
+                        graphic,
+                    })
                 })
                 .collect();
             Some(MapPreview {
@@ -118,10 +156,12 @@ pub fn build_preview_with_alpha(
         }
         LayerId::Grid(key) => {
             schema.grid_layer(key)?;
-            let value = edit.grid_selected(key);
             let grid = cells
                 .into_iter()
-                .map(|tile| PreviewGrid { tile, value })
+                .map(|tile| PreviewGrid {
+                    tile,
+                    value: edit.grid_selected_at(key, tile),
+                })
                 .collect();
             Some(MapPreview {
                 alpha,
