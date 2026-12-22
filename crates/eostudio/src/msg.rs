@@ -1233,6 +1233,15 @@ pub enum MenuMsg {
     ShowPalette,
     /// Window > Close All Documents.
     CloseAllDocuments,
+    /// Window > Close Others: close every other unpinned document.
+    CloseOthers,
+    /// Window > Reopen Closed Tab.
+    ReopenClosedTab,
+    /// Window > Show in Project Tree: select the active document in the tree.
+    ShowInProjectTree,
+    /// Next / previous validation problem.
+    NextProblem,
+    PreviousProblem,
     /// Create a new record in `table` (registry-driven "Add <record>" commands).
     AddRecord(String),
     /// Open the multi-record bulk editor for `table`.
@@ -1302,6 +1311,8 @@ pub enum DocumentMsg {
     CloseAll,
     /// The "Save changes?" prompt for a dirty document was answered.
     ClosePromptResult(ModalResult),
+    /// The "Save changes?" prompt for Close All or Close Others was answered.
+    CloseBulkPromptResult(ModalResult),
     /// The unsaved-changes prompt for Close Project was answered.
     ProjectClosePromptResult(ModalResult),
     /// The unsaved-changes prompt for Exit was answered.
@@ -1314,6 +1325,8 @@ pub enum PanelKind {
     Project,
     Problems,
     Output,
+    Find,
+    Git,
 }
 
 /// View menu and main-toolbar actions.
@@ -1703,6 +1716,11 @@ pub enum TreeMsg {
         node_key: String,
     },
     Selected(Option<NodeId>),
+    /// An in-place tree label edit committed new text for a node.
+    LabelEdit {
+        node: NodeId,
+        text: String,
+    },
     RenameGfxText(String),
     RenameGfxResult(ModalResult),
     /// Delete / F2 / Ctrl+N pressed with the tree focused.

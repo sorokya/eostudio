@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::map_doc::MapViewState;
+use crate::map_doc::{MapPosition, MapViewState};
 
 /// Maximum number of recent projects remembered.
 pub const RECENT_LIMIT: usize = 10;
@@ -48,10 +48,17 @@ pub struct ProjectWorkspace {
     /// Expanded Project tree section ids (`items`, `maps`, ...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tree_expanded: Vec<String>,
+    /// Saved map view centre and zoom by encoded document key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub map_positions: BTreeMap<String, MapPosition>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// The user's settings file contents.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// Project directory paths, most recent first.
     #[serde(default)]
@@ -90,6 +97,28 @@ pub struct Settings {
     /// Default folder offered by the Export dialog.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_export_folder: String,
+    /// Reopen the most recent project when the app starts.
+    #[serde(default = "default_true")]
+    pub reopen_last_project: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            recent_projects: Vec::new(),
+            dock_layout: None,
+            project_layouts: BTreeMap::new(),
+            project_tabs: BTreeMap::new(),
+            project_columns: BTreeMap::new(),
+            project_workspace: BTreeMap::new(),
+            problems_dock_height: None,
+            map_view: MapViewState::default(),
+            default_projects_folder: String::new(),
+            default_import_folder: String::new(),
+            default_export_folder: String::new(),
+            reopen_last_project: true,
+        }
+    }
 }
 
 impl Settings {

@@ -10,6 +10,8 @@ use crate::msg::{DocumentMsg, MenuMsg, Msg};
 pub enum UnsavedAction {
     /// Close one open document (`ClosePromptResult`).
     Document,
+    /// Close All / Close Others (`CloseBulkPromptResult`).
+    CloseDocuments,
     /// Close the whole project (`ProjectClosePromptResult`).
     ProjectClose,
     /// Quit the application (`ExitPromptResult`).
@@ -57,6 +59,9 @@ pub fn show_unsaved_dialog(
         .centered()
         .on_result(move |result| match action {
             UnsavedAction::Document => Msg::Document(DocumentMsg::ClosePromptResult(result)),
+            UnsavedAction::CloseDocuments => {
+                Msg::Document(DocumentMsg::CloseBulkPromptResult(result))
+            }
             UnsavedAction::ProjectClose => {
                 Msg::Document(DocumentMsg::ProjectClosePromptResult(result))
             }

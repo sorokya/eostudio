@@ -20,7 +20,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender as ChannelSender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bevel::{Sender, Ui};
 use eostudio_core::edit::UndoStack;
@@ -55,7 +55,7 @@ struct ProjectWatcher {
 }
 
 impl ProjectWatcher {
-    fn start(root: &Path, sender: Sender<Msg>) -> Result<Self, String> {
+    fn start(root: &Path, sender: Sender<Msg>, attached_at: SystemTime) -> Result<Self, String> {
         let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let (input, receiver) = mpsc::channel::<WatchInput>();
         let event_sender = input.clone();
@@ -68,7 +68,18 @@ impl ProjectWatcher {
             if matches!(event.kind, EventKind::Access(_)) {
                 return;
             }
+            // Windows reports a read that updates a file's access time as Modify(Any),
+            // even though its write time is unchanged. Ignore metadata-only events for
+            // files untouched since the watcher attached.
+            let modify = matches!(event.kind, EventKind::Modify(_));
             for path in event.paths {
+                if modify
+                    && fs::metadata(&path)
+                        .and_then(|meta| meta.modified())
+                        .is_ok_and(|modified| modified < attached_at)
+                {
+                    continue;
+                }
                 let Some(relative) = relative_to_root(&watched_root, &path) else {
                     continue;
                 };
@@ -169,7 +180,8 @@ impl WatchState {
         if WATCHING_OFF.get() {
             return;
         }
-        match ProjectWatcher::start(root, ui.sender()) {
+        let attached_at = SystemTime::now();
+        match ProjectWatcher::start(root, ui.sender(), attached_at) {
             Ok(watcher) => self.watcher = Some(watcher),
             Err(error) => {
                 ui.sender().send(Msg::Watch(WatchMsg::Unavailable(error)));

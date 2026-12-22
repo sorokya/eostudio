@@ -306,6 +306,8 @@ pub fn show_empty_workspace(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>) -> Ha
         ("Ctrl+S", "Save the project"),
         ("Ctrl+W", "Close the active document"),
         ("Ctrl+Tab", "Switch between documents"),
+        ("F7", "Build the project"),
+        ("F8", "Go to the next problem"),
         ("F6", "Switch between panes"),
         ("F1", "Open the help summary"),
     ];

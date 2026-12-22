@@ -704,9 +704,16 @@ impl App {
     /// the old rows stay visible until the new results are ready, then the current
     /// match is found again by its location.
     pub(crate) fn find_project_revision_changed(&mut self, ui: &mut Ui<Msg>) {
-        if self.open.is_some() && !self.find.query.is_empty() {
-            self.refresh_find_in_place(ui);
+        let Some(project) = self.open.as_ref().map(|open| open.project.as_ref()) else {
+            return;
+        };
+        if self.find.query.is_empty()
+            || self.find.refreshing
+            || self.find.searched_revision == project.revision()
+        {
+            return;
         }
+        self.refresh_find_in_place(ui);
     }
 
     fn stop_find_timer(&mut self, ui: &mut Ui<Msg>) {

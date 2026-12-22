@@ -18,11 +18,14 @@ use bevel::{
 };
 use bevel::{BorderStyle, Button, ModalResult};
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, record_icon};
-use eostudio_core::edit::{self, Command};
+use eostudio_core::edit::{self, Command, FieldPath};
 use eostudio_core::gfx_lib;
 use eostudio_core::index::RefIndex;
 use eostudio_core::keys::Key;
+use eostudio_core::project::QuestMeta;
 use eostudio_core::project::{Fs, NativeFs, Project};
+use eostudio_core::record::Value;
+use eostudio_core::schema::Role;
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
@@ -49,6 +52,8 @@ struct Row {
     lower_name: String,
     lower_key: String,
     id_text: Option<String>,
+    /// Dimmed detail shown after the caption when display names collide.
+    detail: String,
     thumb: Option<ThumbKey>,
     /// Nested documents shown beneath this row (for example the generated
     /// Credits Check under Credits).
@@ -323,6 +328,8 @@ fn tree_widget(
         .on_change(|node| Msg::Tree(TreeMsg::Selected(node)))
         .on_click(|node| Msg::Tree(TreeMsg::Preview(node)))
         .on_activate(|node| Msg::Tree(TreeMsg::Activate(node)))
+        .editable_labels(true)
+        .on_label_edit(|node, text| Msg::Tree(TreeMsg::LabelEdit { node, text }))
         .tooltip_for(move |node| {
             let mut context = tooltip_context
                 .lock()
@@ -371,11 +378,11 @@ pub(crate) fn form_key(
         }
         if !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
             match event.key {
-                bevel::Key::Delete if tree_focused => {
+                bevel::Key::Delete => {
                     return Some(Msg::Tree(TreeMsg::KeyDelete));
                 }
                 // F2 and F12 are local editor shortcuts while a quest Memo has focus.
-                bevel::Key::F(2) if !quest_focused => {
+                bevel::Key::F(2) if tree_focused && !quest_focused => {
                     return Some(Msg::Tree(TreeMsg::KeyRename));
                 }
                 _ => {}
@@ -772,10 +779,15 @@ impl ProjectTreeState {
     }
 
     fn row_node(&self, section: &Section, row: &Row) -> TreeNode {
-        TreeNode::new(&row.caption)
+        let mut node = TreeNode::new(&row.caption)
             .key(&row.node_key)
             .image(self.row_icon(section, row))
             .has_children(!row.children.is_empty())
+            .renameable(inline_renameable(&row.node_key));
+        if !row.detail.is_empty() {
+            node = node.detail(row.detail.clone());
+        }
+        node
     }
 
     /// Attaches nested rows (such as a generated table under its source) and
@@ -890,7 +902,8 @@ impl ProjectTreeState {
                     TreeNode::new(caption)
                         .key(format!("table:{}", section.id))
                         .image(self.generics.index(section.icon_table))
-                        .has_children(!section.rows.is_empty()),
+                        .has_children(!section.rows.is_empty())
+                        .renameable(false),
                 );
                 if *expanded && !rows.is_empty() {
                     let children: Vec<TreeNode> = rows
@@ -926,7 +939,13 @@ impl ProjectTreeState {
                 } else {
                     self.generics.index(icon_table)
                 };
-                let id = tree.add_root(TreeNode::new(&row.caption).key(&row.node_key).image(icon));
+                let id = tree.add_root(
+                    TreeNode::new(&row.caption)
+                        .key(&row.node_key)
+                        .image(icon)
+                        .detail(row.detail.clone())
+                        .renameable(false),
+                );
                 if let Some(source) = node_tooltip_source(&row.node_key) {
                     registrations.push((id, source));
                 }
@@ -1036,6 +1055,7 @@ impl ProjectTreeState {
         &mut self,
         ui: &mut Ui<Msg>,
         tree_handle: &mut Handle<TreeView<Msg>>,
+        project: &Project,
         node_key: &str,
         caption: &str,
     ) {
@@ -1066,6 +1086,7 @@ impl ProjectTreeState {
         if !changed {
             return;
         }
+        self.recompute_duplicate_details(ui, tree_handle, project);
         if still_matches {
             if let Some(node) = ui[*tree_handle].find(node_key) {
                 ui[*tree_handle].set_caption(node, caption);
@@ -1121,6 +1142,9 @@ impl ProjectTreeState {
         }
         if !caption_changed && !thumb_changed {
             return;
+        }
+        if caption_changed {
+            self.recompute_duplicate_details(ui, tree_handle, project);
         }
         if !still_matches {
             self.refresh_tree(ui, tree_handle);
@@ -1179,7 +1203,34 @@ impl ProjectTreeState {
     ) {
         let node_key = format!("map:{}", key.as_str());
         let caption = crate::display::map_name(project, key);
-        self.update_row_caption(ui, tree_handle, &node_key, &caption);
+        self.update_row_caption(ui, tree_handle, project, &node_key, &caption);
+    }
+
+    /// Recomputes duplicate-name dimmed details after a live caption change and
+    /// updates the existing tree nodes in place.
+    fn recompute_duplicate_details(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        tree_handle: &mut Handle<TreeView<Msg>>,
+        project: &Project,
+    ) {
+        assign_duplicate_details(project, &mut self.model);
+        fn collect(rows: &[Row], out: &mut Vec<(String, String)>) {
+            for row in rows {
+                out.push((row.node_key.clone(), row.detail.clone()));
+                collect(&row.children, out);
+            }
+        }
+        let mut updates = Vec::new();
+        for section in &self.model.sections {
+            collect(&section.rows, &mut updates);
+        }
+        collect(&self.model.extra_roots, &mut updates);
+        for (node_key, detail) in updates {
+            if let Some(node) = ui[*tree_handle].find(&node_key) {
+                ui[*tree_handle].set_detail(node, detail);
+            }
+        }
     }
 
     fn key_of(&self, ui: &Ui<Msg>, tree: Handle<TreeView<Msg>>, node: NodeId) -> Option<String> {
@@ -1235,8 +1286,85 @@ fn row_from(
         lower_name: name.to_lowercase(),
         lower_key: search_key.to_lowercase(),
         id_text: id.map(|value| format!("#{value}")),
+        detail: String::new(),
         thumb,
         children: Vec::new(),
+    }
+}
+
+fn inline_renameable(node_key: &str) -> bool {
+    node_key.starts_with("record:")
+        || node_key.starts_with("map:")
+        || node_key.starts_with("quest:")
+        || node_key.starts_with("help:")
+}
+
+fn duplicate_kind_and_extra(project: &Project, node_key: &str) -> Option<(String, String)> {
+    if let Some(rest) = node_key.strip_prefix("record:") {
+        let (table, key) = rest.split_once(':')?;
+        return Some((table_singular_title(table), key.to_owned()));
+    }
+    if let Some(key_text) = node_key.strip_prefix("map:") {
+        let key = Key::new(key_text).ok()?;
+        let extra = project
+            .lock
+            .table("maps")
+            .and_then(|lock| lock.id_of(&key))
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| key_text.to_owned());
+        return Some(("Map".to_owned(), extra));
+    }
+    if let Some(key_text) = node_key.strip_prefix("quest:") {
+        return Some(("Quest".to_owned(), key_text.to_owned()));
+    }
+    if let Some(file) = node_key.strip_prefix("gfx:") {
+        return Some(("Graphics library".to_owned(), file.to_owned()));
+    }
+    if let Some(relative) = node_key.strip_prefix("string:") {
+        return Some(("String table".to_owned(), relative.to_owned()));
+    }
+    if let Some(relative) = node_key.strip_prefix("help:") {
+        return Some(("Help page".to_owned(), relative.to_owned()));
+    }
+    if let Some(table) = node_key.strip_prefix("schema:") {
+        return Some(("Schema".to_owned(), table.to_owned()));
+    }
+    if node_key == "formulas" {
+        return Some(("Formula".to_owned(), "formulas".to_owned()));
+    }
+    None
+}
+
+fn assign_duplicate_details(project: &Project, model: &mut Model) {
+    for section in &mut model.sections {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for row in &section.rows {
+            *counts.entry(row.lower_name.clone()).or_default() += 1;
+        }
+        for row in &mut section.rows {
+            let duplicate = counts.get(&row.lower_name).copied().unwrap_or(0) > 1;
+            row.detail = if duplicate {
+                duplicate_kind_and_extra(project, &row.node_key)
+                    .map(|(kind, extra)| format!("{kind} \u{00b7} {extra}"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+        }
+    }
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for row in &model.extra_roots {
+        *counts.entry(row.lower_name.clone()).or_default() += 1;
+    }
+    for row in &mut model.extra_roots {
+        let duplicate = counts.get(&row.lower_name).copied().unwrap_or(0) > 1;
+        row.detail = if duplicate {
+            duplicate_kind_and_extra(project, &row.node_key)
+                .map(|(kind, extra)| format!("{kind} \u{00b7} {extra}"))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
     }
 }
 
@@ -1358,6 +1486,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             lower_name: format!("{name} {file}").to_lowercase(),
             lower_key: file.to_lowercase(),
             id_text: None,
+            detail: String::new(),
             thumb: None,
             children: Vec::new(),
         };
@@ -1386,6 +1515,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 lower_name: format!("{caption} {}", table.file).to_lowercase(),
                 lower_key: relative.to_lowercase(),
                 id_text: None,
+                detail: String::new(),
                 thumb: None,
                 children: Vec::new(),
             };
@@ -1416,6 +1546,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 lower_name: format!("{caption} {languages}").to_lowercase(),
                 lower_key: format!("{} {relative}", group.id).to_lowercase(),
                 id_text: None,
+                detail: String::new(),
                 thumb: None,
                 children: Vec::new(),
             };
@@ -1445,6 +1576,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                     lower_name: format!("{caption} {stem}").to_lowercase(),
                     lower_key: relative.to_lowercase(),
                     id_text: None,
+                    detail: String::new(),
                     thumb: None,
                     children: Vec::new(),
                 };
@@ -1474,6 +1606,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 lower_key: format!("{table} schema"),
                 caption,
                 id_text: None,
+                detail: String::new(),
                 thumb: None,
                 children: Vec::new(),
             };
@@ -1534,6 +1667,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             lower_name: "formulas".to_owned(),
             lower_key: "formulas".to_owned(),
             id_text: None,
+            detail: String::new(),
             thumb: None,
             children: Vec::new(),
         }],
@@ -1584,6 +1718,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             model.extra_roots.push(row);
         }
     }
+    assign_duplicate_details(project, &mut model);
     model
 }
 
@@ -1797,6 +1932,8 @@ impl App {
                     self.open_document_preview(doc, ui);
                     // A single click browses in the tree; keep the keyboard focus there.
                     ui.focus(self.project_tree);
+                    self.tree_focused.store(true, Ordering::Relaxed);
+                    self.refresh_commands(ui);
                 }
             }
             TreeMsg::Activate(node) => {
@@ -1839,6 +1976,7 @@ impl App {
             TreeMsg::Selected(node) => {
                 let _ = node;
             }
+            TreeMsg::LabelEdit { node, text } => self.tree_label_edit(ui, node, text),
             TreeMsg::RenameGfxText(text) => {
                 self.rename_gfx_text = text;
             }
@@ -1855,13 +1993,9 @@ impl App {
             TreeMsg::KeyRename => {
                 if ui.has_focus(self.project_tree)
                     && let Some(node_key) = self.selected_tree_key(ui)
+                    && node_key.starts_with("gfx:")
                 {
-                    let action = if node_key.starts_with("gfx:") {
-                        TreeAction::RenameGfx
-                    } else {
-                        TreeAction::RenameKey
-                    };
-                    self.tree_context_action(ui, action, &node_key);
+                    self.tree_context_action(ui, TreeAction::RenameGfx, &node_key);
                 }
             }
             TreeMsg::KeyNew => {
@@ -1972,7 +2106,9 @@ impl App {
         let Some(node_key) = ui[tree_handle].key(node).map(str::to_owned) else {
             return;
         };
-        ui[tree_handle].select(Some(node));
+        if !ui[tree_handle].is_selected(node) {
+            ui[tree_handle].select(Some(node));
+        }
 
         let action_item =
             |caption: &str, action: TreeAction, enabled: bool, shortcut: Option<Shortcut>| {
@@ -2056,7 +2192,6 @@ impl App {
             return;
         }
         let enter = Some(Shortcut::key(bevel::Key::Enter));
-        let f2 = Some(Shortcut::key(bevel::Key::F(2)));
         let del = Some(Shortcut::key(bevel::Key::Delete));
         let ctrl_n = Some(Shortcut::ctrl('n'));
         let mut menu = Menu::new();
@@ -2081,10 +2216,10 @@ impl App {
                         ))
                         .item(action_item("&Duplicate", TreeAction::Duplicate, true, None))
                         .item(action_item(
-                            "&Rename Key\u{2026}",
+                            "Rename File &Key\u{2026}",
                             TreeAction::RenameKey,
                             true,
-                            f2,
+                            None,
                         ))
                         .item(action_item(
                             "&Delete\u{2026}",
@@ -2103,10 +2238,10 @@ impl App {
                         ))
                         .item(action_item("&Duplicate", TreeAction::Duplicate, true, None))
                         .item(action_item(
-                            "&Rename Key\u{2026}",
+                            "Rename File &Key\u{2026}",
                             TreeAction::RenameKey,
                             true,
-                            f2,
+                            None,
                         ))
                         .item(action_item(
                             "&Delete\u{2026}",
@@ -2125,10 +2260,10 @@ impl App {
                         ))
                         .item(action_item("&Duplicate", TreeAction::Duplicate, true, None))
                         .item(action_item(
-                            "&Rename Key\u{2026}",
+                            "Rename File &Key\u{2026}",
                             TreeAction::RenameKey,
                             true,
-                            f2,
+                            None,
                         ))
                         .item(action_item(
                             "&Delete\u{2026}",
@@ -2146,10 +2281,10 @@ impl App {
                             ctrl_n,
                         ))
                         .item(action_item(
-                            "Rename Help &Page\u{2026}",
+                            "Rename File &Key\u{2026}",
                             TreeAction::RenameKey,
                             true,
-                            f2,
+                            None,
                         ))
                         .item(action_item(
                             "&Delete\u{2026}",
@@ -2166,7 +2301,7 @@ impl App {
                 "Rename &Library\u{2026}",
                 TreeAction::RenameGfx,
                 true,
-                f2,
+                Some(Shortcut::key(bevel::Key::F(2))),
             ));
         }
         if let Some(NodeTarget::Quest { key }) = NodeTarget::parse(&node_key)
@@ -2189,11 +2324,106 @@ impl App {
         ui.popup_menu(self.form, menu, point);
     }
 
+    fn tree_action_keys(&self, ui: &Ui<Msg>, node_key: &str) -> Vec<String> {
+        let selected = self.selected_tree_keys(ui);
+        if selected.iter().any(|key| key == node_key) {
+            selected
+        } else {
+            vec![node_key.to_owned()]
+        }
+    }
+
+    fn selected_tree_keys(&self, ui: &Ui<Msg>) -> Vec<String> {
+        let tree = &ui[self.project_tree];
+        tree.selected_nodes()
+            .into_iter()
+            .filter_map(|node| tree.key(node).map(str::to_owned))
+            .collect()
+    }
+
+    /// The selected Project tree record rows as record references, for bulk edit.
+    #[allow(dead_code)] // used by r2-records to start bulk edit
+    pub(crate) fn selected_tree_records(
+        &self,
+        ui: &Ui<Msg>,
+    ) -> Vec<eostudio_core::edit::RecordRef> {
+        self.selected_tree_keys(ui)
+            .into_iter()
+            .filter_map(|node_key| match NodeTarget::parse(&node_key)? {
+                NodeTarget::Record { table, key } => {
+                    Some(eostudio_core::edit::RecordRef::new(table, key))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn find_model_key_for_doc(&self, doc_key: &DocKey) -> Option<String> {
+        fn find_in(rows: &[Row], doc_key: &DocKey) -> Option<String> {
+            for row in rows {
+                if doc_key_for_node(&row.node_key).as_ref() == Some(doc_key) {
+                    return Some(row.node_key.clone());
+                }
+                if let Some(found) = find_in(&row.children, doc_key) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        for section in &self.tree.model.sections {
+            if let Some(found) = find_in(&section.rows, doc_key) {
+                return Some(found);
+            }
+        }
+        find_in(&self.tree.model.extra_roots, doc_key)
+    }
+
+    /// Selects the Project tree row for `doc_key`, expanding its section.
+    pub(crate) fn show_document_in_project_tree(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc_key: &DocKey,
+    ) -> bool {
+        let direct = match doc_key {
+            DocKey::Record { table, key } => Some(format!("record:{table}:{}", key.as_str())),
+            DocKey::Map(key) => Some(format!("map:{}", key.as_str())),
+            DocKey::Quest(key) => Some(format!("quest:{}", key.as_str())),
+            DocKey::Gfx(file) => Some(format!("gfx:{file}")),
+            DocKey::GfxSheet { file, .. } | DocKey::GfxPaint { file, .. } => {
+                Some(format!("gfx:{file}"))
+            }
+            DocKey::Schema(table) => Some(format!("schema:{table}")),
+            DocKey::Formulas => Some("formulas".to_owned()),
+            DocKey::Text(_) => None,
+            DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => None,
+        };
+        let node_key = direct.or_else(|| self.find_model_key_for_doc(doc_key));
+        let Some(node_key) = node_key else {
+            status::set_message(ui, self.status, "This document is not in the Project tree");
+            return false;
+        };
+        self.tree.select_node(ui, &mut self.project_tree, &node_key);
+        ui.focus(self.project_tree);
+        self.tree_focused.store(true, Ordering::Relaxed);
+        true
+    }
+
+    pub(crate) fn show_active_in_project_tree(&mut self, ui: &mut Ui<Msg>) {
+        let Some(key) = self.active_document_key(ui) else {
+            status::set_message(ui, self.status, "No active document");
+            return;
+        };
+        let _ = self.show_document_in_project_tree(ui, &key);
+    }
+
     fn tree_context_action(&mut self, ui: &mut Ui<Msg>, action: TreeAction, node_key: &str) {
+        let keys = self.tree_action_keys(ui, node_key);
         match action {
             TreeAction::Open => {
-                if let Some(doc) = doc_key_for_node(node_key) {
-                    self.open_document(doc, ui);
+                for key in &keys {
+                    if let Some(doc) = doc_key_for_node(key) {
+                        self.open_document(doc, ui);
+                    }
                 }
             }
             TreeAction::BulkEdit => {
@@ -2231,17 +2461,26 @@ impl App {
                 }
             }
             TreeAction::CopyKey => {
-                if let Some(text) = copy_text_for_node(node_key) {
-                    ui.set_clipboard_text(text.to_owned());
-                    status::set_message(ui, self.status, format!("Copied key: {text}"));
+                let copied: Vec<&str> = keys
+                    .iter()
+                    .filter_map(|key| copy_text_for_node(key))
+                    .collect();
+                if !copied.is_empty() {
+                    ui.set_clipboard_text(copied.join("\n"));
+                    let message = if copied.len() == 1 {
+                        "Copied file key".to_owned()
+                    } else {
+                        format!("Copied {} file keys", copied.len())
+                    };
+                    status::set_message(ui, self.status, message);
                 }
             }
             TreeAction::History => {
                 crate::shell::git_panel::open_history_for_node(self, ui, node_key);
             }
             TreeAction::New => self.tree_new(ui, node_key),
-            TreeAction::Duplicate => self.tree_duplicate(ui, node_key),
-            TreeAction::Delete => self.tree_delete_request(ui, node_key),
+            TreeAction::Duplicate => self.tree_duplicate_keys(ui, &keys),
+            TreeAction::Delete => self.tree_delete_request(ui, &keys),
             TreeAction::RenameKey => self.tree_rename_request(ui, node_key),
             TreeAction::RenameGfx => {
                 if let Some(file) = node_key.strip_prefix("gfx:") {
@@ -2252,6 +2491,133 @@ impl App {
                 if let Some(NodeTarget::Quest { key }) = NodeTarget::parse(node_key) {
                     crate::quest_doc::open_translation_report(self, ui, &key);
                 }
+            }
+        }
+    }
+
+    fn tree_label_edit(&mut self, ui: &mut Ui<Msg>, node: NodeId, text: String) {
+        let Some(node_key) = self.tree.key_of(ui, self.project_tree, node) else {
+            return;
+        };
+        let Some(target) = NodeTarget::parse(&node_key) else {
+            self.tree.refresh_tree(ui, &mut self.project_tree);
+            return;
+        };
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let old_label = match &target {
+            NodeTarget::Record { table, key } => crate::display::record_name(&project, table, key),
+            NodeTarget::Map { key } => crate::display::map_name(&project, key),
+            NodeTarget::Quest { key } => crate::display::quest_name(&project, key),
+            NodeTarget::HelpPage { file } => {
+                crate::display::help_page_title(crate::help_doc::help_stem(file).unwrap_or(file))
+            }
+        };
+        let mut new_node_key: Option<String> = None;
+        let mut new_label = text.trim().to_owned();
+        let built: Result<Option<Command>, String> = (|| match &target {
+            NodeTarget::Record { table, key } => {
+                let schema = project
+                    .schema(table)
+                    .ok_or_else(|| "The table schema is missing.".to_owned())?;
+                let field = schema
+                    .fields
+                    .iter()
+                    .find(|field| field.role(&Role::Name))
+                    .ok_or_else(|| "This record has no display name field.".to_owned())?;
+                let path = FieldPath::new(&field.name);
+                let record_target = eostudio_core::edit::RecordRef::new(table.clone(), key.clone());
+                let old = edit::value_at(&project, &record_target, &path)
+                    .map_err(|error| error.to_string())?;
+                let new = Value::Str(text.trim().to_owned());
+                if old == new {
+                    return Ok(None);
+                }
+                Ok(Some(Command::SetValue {
+                    target: record_target,
+                    path,
+                    old,
+                    new,
+                }))
+            }
+            NodeTarget::Map { key } => {
+                let schema = project
+                    .map_schema()
+                    .ok_or_else(|| "The map schema is missing.".to_owned())?;
+                let field = eostudio_core::map_model::header_field(schema, &Role::Name)
+                    .ok_or_else(|| "This map has no display name field.".to_owned())?;
+                let path = FieldPath::new(&field.name);
+                let old = edit::map_header_value_at(&project, key, &path)
+                    .map_err(|error| error.to_string())?;
+                let new = Value::Str(text.trim().to_owned());
+                if old == new {
+                    return Ok(None);
+                }
+                Ok(Some(Command::SetMapHeader {
+                    map: key.clone(),
+                    path,
+                    old,
+                    new,
+                }))
+            }
+            NodeTarget::Quest { key } => {
+                if new_label.is_empty() {
+                    Err("Enter a name.".to_owned())
+                } else {
+                    edit::set_quest_meta_command(
+                        &project,
+                        key,
+                        Some(QuestMeta {
+                            title: new_label.clone(),
+                        }),
+                    )
+                    .map(Some)
+                    .map_err(|error| error.to_string())
+                }
+            }
+            NodeTarget::HelpPage { file } => {
+                if new_label.is_empty() {
+                    Err("Enter a name.".to_owned())
+                } else {
+                    match crate::help_doc::rename_help_page_command(&project, file, &new_label) {
+                        Ok((command, new_file)) => {
+                            new_node_key = Some(format!("help:{new_file}"));
+                            new_label = crate::display::help_page_title(
+                                crate::help_doc::help_stem(&new_file).unwrap_or(&new_file),
+                            );
+                            Ok(Some(command))
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
+            }
+        })();
+        let command = match built {
+            Ok(Some(command)) => command,
+            Ok(None) => {
+                self.tree.refresh_tree(ui, &mut self.project_tree);
+                return;
+            }
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Rename failed: {error}"));
+                self.tree.refresh_tree(ui, &mut self.project_tree);
+                return;
+            }
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(notice) => {
+                if let Some(node_key) = new_node_key {
+                    self.tree.select_node(ui, &mut self.project_tree, &node_key);
+                }
+                let message =
+                    notice.unwrap_or_else(|| format!("Renamed {old_label} to {new_label}"));
+                status::set_message(ui, self.status, message.clone());
+                self.log_output(ui, message);
+            }
+            Err(error) => {
+                status::set_message(ui, self.status, error);
+                self.tree.refresh_tree(ui, &mut self.project_tree);
             }
         }
     }
@@ -2325,98 +2691,140 @@ impl App {
         }
     }
 
-    fn tree_duplicate(&mut self, ui: &mut Ui<Msg>, node_key: &str) {
-        let Some(target) = NodeTarget::parse(node_key) else {
+    fn tree_duplicate_keys(&mut self, ui: &mut Ui<Msg>, keys: &[String]) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.as_ref().clone()) else {
             return;
         };
-        let command = {
-            let Some(open) = self.open.as_ref() else {
-                return;
+        let mut working = project;
+        let mut refs = RefIndex::build(&working);
+        let mut commands: Vec<Command> = Vec::new();
+        let mut created: Vec<(NodeTarget, Key)> = Vec::new();
+        for node_key in keys {
+            let Some(target) = NodeTarget::parse(node_key) else {
+                continue;
             };
-            match &target {
+            let command = match &target {
                 NodeTarget::Record { table, key } => {
-                    edit::duplicate_record_command(&open.project, table, key)
+                    edit::duplicate_record_command(&working, table, key)
                 }
-                NodeTarget::Map { key } => edit::duplicate_map_command(&open.project, key),
-                NodeTarget::Quest { key } => edit::duplicate_quest_command(&open.project, key),
-                NodeTarget::HelpPage { .. } => return,
-            }
-        };
-        let command = match command {
-            Ok(command) => command,
-            Err(error) => {
+                NodeTarget::Map { key } => edit::duplicate_map_command(&working, key),
+                NodeTarget::Quest { key } => edit::duplicate_quest_command(&working, key),
+                NodeTarget::HelpPage { .. } => continue,
+            };
+            let command = match command {
+                Ok(command) => command,
+                Err(error) => {
+                    status::set_message(ui, self.status, format!("Duplicate failed: {error}"));
+                    return;
+                }
+            };
+            let copy_key = match &command {
+                Command::CreateRecord { key, .. }
+                | Command::DuplicateMap { key, .. }
+                | Command::DuplicateQuest { key, .. } => key.clone(),
+                _ => continue,
+            };
+            if let Err(error) = command.validate(&working) {
                 status::set_message(ui, self.status, format!("Duplicate failed: {error}"));
                 return;
             }
-        };
-        let copy_key = match &command {
-            Command::CreateRecord { key, .. }
-            | Command::DuplicateMap { key, .. }
-            | Command::DuplicateQuest { key, .. } => key.clone(),
-            _ => return,
+            if let Err(error) = command.apply(&mut working, &mut refs) {
+                status::set_message(ui, self.status, format!("Duplicate failed: {error}"));
+                return;
+            }
+            commands.push(command);
+            created.push((target, copy_key));
+        }
+        if commands.is_empty() {
+            return;
+        }
+        let count = created.len();
+        let command = if commands.len() == 1 {
+            commands.pop().expect("one command")
+        } else {
+            Command::Composite(commands)
         };
         match self.execute_project_command(ui, command) {
-            Ok(notice) => match target {
-                NodeTarget::Record { table, .. } => {
-                    let node_key = format!("record:{table}:{copy_key}");
+            Ok(notice) => {
+                let mut first_node_key: Option<String> = None;
+                for (target, copy_key) in &created {
+                    let (node_key, doc) = match target {
+                        NodeTarget::Record { table, .. } => (
+                            format!("record:{table}:{}", copy_key.as_str()),
+                            DocKey::Record {
+                                table: table.clone(),
+                                key: copy_key.clone(),
+                            },
+                        ),
+                        NodeTarget::Map { .. } => (
+                            format!("map:{}", copy_key.as_str()),
+                            DocKey::Map(copy_key.clone()),
+                        ),
+                        NodeTarget::Quest { .. } => (
+                            format!("quest:{}", copy_key.as_str()),
+                            DocKey::Quest(copy_key.clone()),
+                        ),
+                        NodeTarget::HelpPage { .. } => continue,
+                    };
+                    if first_node_key.is_none() {
+                        first_node_key = Some(node_key);
+                    }
+                    match &doc {
+                        DocKey::Map(map_key) => self.open_map_at(ui, map_key, None),
+                        DocKey::Quest(quest_key) => self.open_quest_at(ui, quest_key, None, None),
+                        _ => self.open_document(doc, ui),
+                    }
+                }
+                if let Some(node_key) = first_node_key {
                     self.tree.select_node(ui, &mut self.project_tree, &node_key);
-                    self.open_document(
-                        DocKey::Record {
-                            table: table.clone(),
-                            key: copy_key.clone(),
-                        },
-                        ui,
-                    );
+                }
+                let message = if count == 1 {
+                    let (target, copy_key) = &created[0];
                     let label = self
                         .open
                         .as_ref()
-                        .map(|open| crate::display::record_name(&open.project, &table, &copy_key))
+                        .map(|open| match target {
+                            NodeTarget::Record { table, .. } => {
+                                crate::display::record_name(&open.project, table, copy_key)
+                            }
+                            NodeTarget::Map { .. } => {
+                                crate::display::map_name(&open.project, copy_key)
+                            }
+                            NodeTarget::Quest { .. } => {
+                                crate::display::quest_name(&open.project, copy_key)
+                            }
+                            NodeTarget::HelpPage { .. } => copy_key.as_str().to_owned(),
+                        })
                         .unwrap_or_else(|| {
-                            eostudio_core::keys::plain_record_name(&table, &copy_key)
+                            eostudio_core::keys::plain_record_name("records", copy_key)
                         });
-                    let message = notice.unwrap_or_else(|| format!("Duplicated as {label}"));
-                    status::set_message(ui, self.status, message.clone());
-                    self.log_output(ui, message);
-                }
-                NodeTarget::Map { .. } => {
-                    let node_key = format!("map:{copy_key}");
-                    self.tree.select_node(ui, &mut self.project_tree, &node_key);
-                    self.open_map_at(ui, &copy_key, None);
-                    let label = self
-                        .open
-                        .as_ref()
-                        .map(|open| crate::display::map_name(&open.project, &copy_key))
-                        .unwrap_or_else(|| eostudio_core::keys::plain_map_name(&copy_key));
-                    let message = notice.unwrap_or_else(|| format!("Duplicated map as {label}"));
-                    status::set_message(ui, self.status, message.clone());
-                    self.log_output(ui, message);
-                }
-                NodeTarget::Quest { .. } => {
-                    let node_key = format!("quest:{copy_key}");
-                    self.tree.select_node(ui, &mut self.project_tree, &node_key);
-                    self.open_quest_at(ui, &copy_key, None, None);
-                    let label = self
-                        .open
-                        .as_ref()
-                        .map(|open| crate::display::quest_name(&open.project, &copy_key))
-                        .unwrap_or_else(|| {
-                            eostudio_core::keys::plain_record_name("quests", &copy_key)
-                        });
-                    let message = notice.unwrap_or_else(|| format!("Duplicated quest as {label}"));
-                    status::set_message(ui, self.status, message.clone());
-                    self.log_output(ui, message);
-                }
-                NodeTarget::HelpPage { .. } => {}
-            },
+                    let target_label = match target {
+                        NodeTarget::Record { .. } => "Duplicated as",
+                        NodeTarget::Map { .. } => "Duplicated map as",
+                        NodeTarget::Quest { .. } => "Duplicated quest as",
+                        NodeTarget::HelpPage { .. } => "Duplicated as",
+                    };
+                    format!("{target_label} {label}")
+                } else {
+                    format!("Duplicated {count} selected items")
+                };
+                let message = notice.unwrap_or(message);
+                status::set_message(ui, self.status, message.clone());
+                self.log_output(ui, message);
+            }
             Err(error) => status::set_message(ui, self.status, error),
         }
     }
 
-    fn tree_delete_request(&mut self, ui: &mut Ui<Msg>, node_key: &str) {
-        let Some(target) = NodeTarget::parse(node_key) else {
+    fn tree_delete_request(&mut self, ui: &mut Ui<Msg>, keys: &[String]) {
+        let targets: Vec<DeleteTarget> = keys
+            .iter()
+            .filter_map(|key| NodeTarget::parse(key))
+            .map(|target| target.delete_target())
+            .collect();
+        if targets.is_empty() {
             return;
-        };
-        let delete_target = target.delete_target();
+        }
         let dialog = {
             let Some(open) = self.open.as_ref() else {
                 return;
@@ -2426,7 +2834,7 @@ impl App {
                 self.form,
                 &open.project,
                 &open.refs,
-                delete_target,
+                targets,
                 self.ref_ui.service(),
             )
         };
@@ -2440,52 +2848,70 @@ impl App {
         if result != ModalResult::Ok {
             return;
         }
-        let command = {
+        let mut commands = Vec::new();
+        let mut labels = Vec::new();
+        {
             let Some(open) = self.open.as_ref() else {
                 return;
             };
-            match &dialog.target {
-                DeleteTarget::Record { table, key } => {
-                    edit::delete_record_command(&open.project, table, key)
-                }
-                DeleteTarget::Map { key } => edit::delete_map_command(&open.project, key),
-                DeleteTarget::Quest { key } => edit::delete_quest_command(&open.project, key),
-                DeleteTarget::HelpPage { file } => {
-                    crate::help_doc::delete_help_page_command(&open.project, file).map_err(
-                        |error| edit::EditError::InvalidValue {
-                            path: file.clone(),
-                            reason: error,
-                        },
-                    )
-                }
+            for target in &dialog.targets {
+                let command = match target {
+                    DeleteTarget::Record { table, key } => {
+                        edit::delete_record_command(&open.project, table, key)
+                    }
+                    DeleteTarget::Map { key } => edit::delete_map_command(&open.project, key),
+                    DeleteTarget::Quest { key } => edit::delete_quest_command(&open.project, key),
+                    DeleteTarget::HelpPage { file } => {
+                        crate::help_doc::delete_help_page_command(&open.project, file).map_err(
+                            |error| edit::EditError::InvalidValue {
+                                path: file.clone(),
+                                reason: error,
+                            },
+                        )
+                    }
+                };
+                let command = match command {
+                    Ok(command) => command,
+                    Err(error) => {
+                        status::set_message(ui, self.status, format!("Delete failed: {error}"));
+                        return;
+                    }
+                };
+                labels.push(match target {
+                    DeleteTarget::Record { table, key } => {
+                        crate::display::record_name(&open.project, table, key)
+                    }
+                    DeleteTarget::Map { key } => crate::display::map_name(&open.project, key),
+                    DeleteTarget::Quest { key } => crate::display::quest_name(&open.project, key),
+                    DeleteTarget::HelpPage { file } => format!(
+                        "help page {}",
+                        humanize_stem(crate::help_doc::help_stem(file).unwrap_or(file))
+                    ),
+                });
+                commands.push(command);
             }
-        };
-        let command = match command {
-            Ok(command) => command,
-            Err(error) => {
-                status::set_message(ui, self.status, format!("Delete failed: {error}"));
-                return;
-            }
-        };
-        let label = {
-            let Some(open) = self.open.as_ref() else {
-                return;
-            };
-            match &dialog.target {
-                DeleteTarget::Record { table, key } => {
-                    crate::display::record_name(&open.project, table, key)
-                }
-                DeleteTarget::Map { key } => crate::display::map_name(&open.project, key),
-                DeleteTarget::Quest { key } => crate::display::quest_name(&open.project, key),
-                DeleteTarget::HelpPage { file } => format!(
-                    "help page {}",
-                    humanize_stem(crate::help_doc::help_stem(file).unwrap_or(file))
-                ),
-            }
+        }
+        if commands.is_empty() {
+            return;
+        }
+        let count = commands.len();
+        let command = if count == 1 {
+            commands.pop().expect("one command")
+        } else {
+            Command::Composite(commands)
         };
         match self.execute_project_command(ui, command) {
             Ok(notice) => {
-                let message = notice.unwrap_or_else(|| format!("Deleted {label}"));
+                let message = notice.unwrap_or_else(|| {
+                    if count == 1 {
+                        format!(
+                            "Deleted {}",
+                            labels.first().map(String::as_str).unwrap_or("item")
+                        )
+                    } else {
+                        format!("Deleted {count} selected items")
+                    }
+                });
                 status::set_message(ui, self.status, message.clone());
                 self.log_output(ui, message);
             }
@@ -2607,17 +3033,23 @@ impl App {
         match self.execute_project_command(ui, command) {
             Ok(notice) => {
                 self.tree.select_node(ui, &mut self.project_tree, &node_key);
-                let message = notice.unwrap_or_else(|| {
-                    format!(
-                        "Renamed {} {} to {new_key}",
-                        if matches!(&dialog.target, RenameTarget::HelpPage { .. }) {
-                            "help page"
-                        } else {
-                            "key"
-                        },
-                        dialog.target.old_label()
-                    )
-                });
+                let new_label = self
+                    .open
+                    .as_ref()
+                    .map(|open| match &dialog.target {
+                        RenameTarget::Record { table, .. } => Key::new(new_key.clone())
+                            .map(|key| crate::display::record_name(&open.project, table, &key))
+                            .unwrap_or_else(|_| new_key.clone()),
+                        RenameTarget::Map { .. } => Key::new(new_key.clone())
+                            .map(|key| crate::display::map_name(&open.project, &key))
+                            .unwrap_or_else(|_| new_key.clone()),
+                        RenameTarget::Quest { .. } => Key::new(new_key.clone())
+                            .map(|key| crate::display::quest_name(&open.project, &key))
+                            .unwrap_or_else(|_| new_key.clone()),
+                        RenameTarget::HelpPage { .. } => crate::display::help_page_title(&new_key),
+                    })
+                    .unwrap_or_else(|| new_key.clone());
+                let message = notice.unwrap_or_else(|| format!("Renamed to {new_label}"));
                 status::set_message(ui, self.status, message.clone());
                 self.log_output(ui, message);
             }

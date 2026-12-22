@@ -625,16 +625,35 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
             .any(|doc| doc.key == DocKey::Map(copy_key.clone()))
     );
 
-    // F2 on the selected map row renames the key.
+    // F2 on the selected map row renames its display name in place.
     h.focus_widget(tree);
     h.press_key(InputKey::F(2), Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.app().rename_key_dialog.is_none(),
+        "F2 does not open the file-key dialog"
+    );
+    h.type_text("Harbor");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.map_schema().expect("maps schema");
+        let map = open.project.map_documents.get(&copy_key).expect("map");
+        assert_eq!(map_name(map, schema), "Harbor");
+    }
+    // Renaming the key stays available from the context menu action.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameKey,
+        node_key: format!("map:{}", copy_key.as_str()),
+    }));
     let _ = h.render();
     let (edit, ok) = {
         let dialog = h
             .app()
             .rename_key_dialog
             .as_ref()
-            .expect("F2 opens the rename key dialog");
+            .expect("Rename File Key opens the dialog");
         (dialog.edit, dialog.ok)
     };
     type_into(&mut h, edit, "harbor");

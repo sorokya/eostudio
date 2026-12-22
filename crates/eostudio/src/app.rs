@@ -210,6 +210,7 @@ struct StringsGridContext {
 #[derive(Debug, Clone)]
 pub(crate) enum PendingAfterSave {
     CloseDocument(DocKey),
+    CloseDocuments(Vec<DocKey>),
     CloseProject,
     Exit,
     Switch(PendingSwitch),
@@ -288,6 +289,8 @@ pub struct App {
     pub(crate) import_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) export_dialog: Option<dialogs::export::ExportDialog>,
     pub(crate) build_dialog: Option<dialogs::build::BuildDialog>,
+    /// The visible Validation Errors build dialog, if any.
+    pub(crate) build_blocked_form: Option<FormId>,
     pub(crate) targets_dialog: Option<dialogs::targets::TargetsDialog>,
     pub(crate) settings_dialog: Option<dialogs::settings::SettingsDialog>,
     pub(crate) schema_update_dialog: Option<dialogs::schema_update::SchemaUpdateDialog>,
@@ -307,6 +310,10 @@ pub struct App {
     pub(crate) bitmaps: Option<AppBitmapSource>,
     /// The document waiting for the answer to its "Save changes?" prompt.
     pub(crate) pending_close: Option<DocKey>,
+    /// Documents waitng for the one Close All / Close Others prompt answer.
+    pending_bulk_close: Option<Vec<DocKey>>,
+    /// Recently closed tabs (key, pinned) for Reopen Closed Tab, oldest first.
+    pub(crate) closed_tabs: Vec<(DocKey, bool)>,
     /// Whether a pending unsaved-changes prompt is for closing the project or exiting.
     pending_app_close: Option<PendingAppClose>,
     /// The visible "ID Lock Repaired" prompt, replaced if another repair happens.
@@ -422,6 +429,11 @@ impl Application for App {
         ui.set_menu_images(images.clone());
 
         let settings = Settings::load();
+        let auto_recent = settings
+            .reopen_last_project
+            .then(|| settings.recent_projects.first().cloned())
+            .flatten()
+            .map(PathBuf::from);
         let tree_focused = Arc::new(AtomicBool::new(true));
         let quest_focused = Arc::new(AtomicBool::new(false));
         let form_key = project_tree::form_key(tree_focused.clone(), quest_focused.clone());
@@ -510,6 +522,7 @@ impl Application for App {
             import_file_dialog: None,
             export_dialog: None,
             build_dialog: None,
+            build_blocked_form: None,
             targets_dialog: None,
             settings_dialog: None,
             schema_update_dialog: None,
@@ -523,6 +536,8 @@ impl Application for App {
             ref_ui: RefUi::new(ref_picker),
             bitmaps: None,
             pending_close: None,
+            pending_bulk_close: None,
+            closed_tabs: Vec::new(),
             pending_app_close: None,
             lock_repair_prompt: None,
             pending_switch: None,
@@ -598,6 +613,8 @@ impl Application for App {
         app.log_output(ui, "EO Studio ready".to_owned());
 
         if let Some(path) = startup_path() {
+            app.open_project(ui, path);
+        } else if let Some(path) = auto_recent {
             app.open_project(ui, path);
         } else {
             app.show_welcome(ui);
@@ -688,6 +705,9 @@ impl App {
             Msg::Help(message) => self.handle_help(ui, message),
             Msg::Editor(message) => self.handle_editor(ui, message),
             Msg::Tree(TreeMsg::ContextMenu(point)) => {
+                if crate::shell::dock::tab_context_menu(self, ui, point) {
+                    return;
+                }
                 if ui.has_focus(self.problem_state.list) {
                     if let Some(row) = ui[self.problem_state.list].selection()
                         && self
@@ -758,6 +778,11 @@ impl App {
             MenuMsg::SwitchPromptResult(result) => self.finish_switch_prompt(ui, result),
             MenuMsg::NextDocument => self.cycle_document(ui, true),
             MenuMsg::PreviousDocument => self.cycle_document(ui, false),
+            MenuMsg::CloseOthers => self.close_others_documents(ui),
+            MenuMsg::ReopenClosedTab => self.reopen_closed_tab(ui),
+            MenuMsg::ShowInProjectTree => self.show_active_in_project_tree(ui),
+            MenuMsg::NextProblem => self.problem_next(ui, true),
+            MenuMsg::PreviousProblem => self.problem_next(ui, false),
             MenuMsg::CloseProject => self.request_close_project(ui),
             MenuMsg::Exit => self.request_exit(ui),
             MenuMsg::Undo => self.undo_redo(ui, true),
@@ -932,16 +957,30 @@ impl App {
 
     /// Destroys one document panel; reopening the record builds it fresh.
     fn close_document_now(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
-        if let Some(index) = self
-            .documents
-            .iter()
-            .position(|document| &document.key == key)
-        {
-            let mut document = self.documents.remove(index);
-            if let Some(map) = document.map.as_mut() {
-                map_doc::cancel_timers(ui, map);
+        self.close_documents_now(ui, std::slice::from_ref(key));
+    }
+
+    fn close_documents_now(&mut self, ui: &mut Ui<Msg>, keys: &[DocKey]) {
+        for key in keys {
+            if let Some(index) = self
+                .documents
+                .iter()
+                .position(|document| &document.key == key)
+            {
+                let mut document = self.documents.remove(index);
+                if let Some(map) = document.map.as_mut() {
+                    map_doc::cancel_timers(ui, map);
+                }
+                ui.remove_panel(document.panel);
+                self.watch.document_closed(&document.key);
+                if !document.preview {
+                    self.closed_tabs
+                        .push((document.key.clone(), document.pinned));
+                    if self.closed_tabs.len() > 20 {
+                        self.closed_tabs.remove(0);
+                    }
+                }
             }
-            ui.remove_panel(document.panel);
         }
         if let Some(active) = self.active_document_key(ui) {
             if let DocKey::Map(map_key) = &active {
@@ -949,11 +988,155 @@ impl App {
             }
             self.focus_document(ui, &active);
         }
-        self.watch.document_closed(key);
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
         self.persist_layout(ui);
+    }
+
+    /// Window > Reopen Closed Tab: reopens the latest closed tab that still exists.
+    fn reopen_closed_tab(&mut self, ui: &mut Ui<Msg>) {
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        while let Some((key, pinned)) = self.closed_tabs.pop() {
+            let Some(project) = project.as_ref() else {
+                return;
+            };
+            if !document_key_available(project, &key) {
+                continue;
+            }
+            if !self.documents.iter().any(|document| document.key == key) {
+                self.open_document(key.clone(), ui);
+            } else if let Some(panel) = self
+                .documents
+                .iter()
+                .find(|document| document.key == key)
+                .map(|document| document.panel)
+            {
+                ui.activate_panel(panel);
+                self.focus_document(ui, &key);
+            }
+            if pinned
+                && let Some(index) = self
+                    .documents
+                    .iter()
+                    .position(|document| document.key == key)
+            {
+                self.documents[index].pinned = true;
+                self.documents[index].preview = false;
+                let panel = self.documents[index].panel;
+                ui.set_panel_preview(panel, false);
+                ui.set_panel_tab_pinned(panel, true);
+            }
+            let title = document_title(Some(project), &key);
+            status::set_message(ui, self.status, format!("Reopened {title}"));
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.persist_layout(ui);
+            return;
+        }
+        status::set_message(ui, self.status, "No closed tabs to reopen");
+    }
+
+    fn bulk_close_targets(&self, keep: Option<&DocKey>) -> Vec<DocKey> {
+        self.documents
+            .iter()
+            .filter(|document| {
+                document.open && !document.pinned && keep.is_none_or(|keep| &document.key != keep)
+            })
+            .map(|document| document.key.clone())
+            .collect()
+    }
+
+    fn bulk_close_items(&self, targets: &[DocKey]) -> Vec<String> {
+        let project = self.open.as_ref().map(|open| open.project.as_ref());
+        let mut items: Vec<String> = Vec::new();
+        for key in targets {
+            if let Some(document) = self.documents.iter().find(|document| &document.key == key)
+                && (document.dirty || self.document_has_invalid_input(document))
+            {
+                let title = document_title(project, key);
+                if !items.contains(&title) {
+                    items.push(title);
+                }
+            }
+        }
+        if let Some(project) = project
+            && project.is_dirty()
+        {
+            for path in project.pending_save_paths() {
+                let title = crate::display::changed_path_title(Some(project), &path);
+                if !items.contains(&title) {
+                    items.push(title);
+                }
+            }
+        }
+        if items.is_empty() {
+            items.push("Project changes".to_owned());
+        }
+        items
+    }
+
+    fn close_documents_with_prompt(&mut self, ui: &mut Ui<Msg>, targets: Vec<DocKey>) {
+        if targets.is_empty() {
+            return;
+        }
+        let dirty = targets.iter().any(|key| {
+            self.documents
+                .iter()
+                .find(|document| &document.key == key)
+                .is_some_and(|document| document.dirty || self.document_has_invalid_input(document))
+        });
+        if !dirty {
+            let count = targets.len();
+            self.close_documents_now(ui, &targets);
+            status::set_message(
+                ui,
+                self.status,
+                if count == 1 {
+                    "Closed document".to_owned()
+                } else {
+                    format!("Closed {count} documents")
+                },
+            );
+            return;
+        }
+        let items = self.bulk_close_items(&targets);
+        self.pending_bulk_close = Some(targets);
+        dialogs::unsaved::show_unsaved_dialog(
+            ui,
+            self.form,
+            "Save changes before closing these documents?",
+            &items,
+            dialogs::unsaved::UnsavedAction::CloseDocuments,
+        );
+    }
+
+    fn finish_close_bulk_prompt(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(targets) = self.pending_bulk_close.take() else {
+            return;
+        };
+        match result {
+            ModalResult::Yes => {
+                self.save_project_for(ui, PendingAfterSave::CloseDocuments(targets));
+            }
+            ModalResult::No => {
+                for key in &targets {
+                    self.revert_document(ui, key);
+                }
+                let count = targets.len();
+                self.close_documents_now(ui, &targets);
+                status::set_message(
+                    ui,
+                    self.status,
+                    if count == 1 {
+                        "Closed document".to_owned()
+                    } else {
+                        format!("Closed {count} documents")
+                    },
+                );
+            }
+            _ => {}
+        }
     }
 
     fn finish_close_prompt(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
@@ -1037,14 +1220,24 @@ impl App {
     /// Human-readable list of what would be lost on close or exit.
     fn unsaved_items(&self) -> Vec<String> {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
-        let mut items: Vec<String> = self
-            .documents
-            .iter()
-            .filter(|document| document.dirty || self.document_has_invalid_input(document))
-            .map(|document| document_title(project, &document.key))
-            .collect();
-        if items.is_empty() && project.is_some_and(Project::is_dirty) {
-            items.push("Project edits (records added, removed or renamed, or settings)".to_owned());
+        let mut items: Vec<String> = Vec::new();
+        for document in &self.documents {
+            if document.dirty || self.document_has_invalid_input(document) {
+                let title = document_title(project, &document.key);
+                if !items.contains(&title) {
+                    items.push(title);
+                }
+            }
+        }
+        if let Some(project) = project
+            && project.is_dirty()
+        {
+            for path in project.pending_save_paths() {
+                let title = crate::display::changed_path_title(Some(project), &path);
+                if !items.contains(&title) {
+                    items.push(title);
+                }
+            }
         }
         if items.is_empty() {
             items.push("Project changes".to_owned());
@@ -1287,6 +1480,7 @@ impl App {
             DocumentMsg::Activate(key) => self.activate_document(ui, &key),
             DocumentMsg::CloseAll => self.close_all_documents(ui),
             DocumentMsg::ClosePromptResult(result) => self.finish_close_prompt(ui, result),
+            DocumentMsg::CloseBulkPromptResult(result) => self.finish_close_bulk_prompt(ui, result),
             DocumentMsg::ProjectClosePromptResult(result)
             | DocumentMsg::ExitPromptResult(result) => self.finish_app_close_prompt(ui, result),
         }
@@ -1297,11 +1491,14 @@ impl App {
             ViewMsg::TogglePanel(kind) => {
                 let (panel, id) = self.panel_handle(kind);
                 let closed = ui[self.dock].is_panel_closed(id).unwrap_or(false);
-                if closed {
+                let in_front = !closed
+                    && ui[self.dock].is_panel_hidden(id) != Some(true)
+                    && ui[self.dock].is_panel_active(id) == Some(true);
+                if in_front {
+                    ui.close_panel(panel);
+                } else {
                     ui.show_panel(panel);
                     ui.activate_panel(panel);
-                } else {
-                    ui.close_panel(panel);
                 }
                 self.refresh_view_checks(ui);
                 self.persist_layout(ui);
@@ -1677,47 +1874,31 @@ impl App {
     }
 
     /// Menu Next/Previous Document: walks the open documents in most-recently-used
-    /// order (the same order Ctrl+Tab uses in the dock).
+    /// order using the same document cycle as Ctrl+Tab in the dock.
     fn cycle_document(&mut self, ui: &mut Ui<Msg>, forward: bool) {
-        let order: Vec<String> = ui[self.dock]
-            .document_mru_order()
-            .into_iter()
-            .map(str::to_owned)
-            .filter(|id| {
-                self.documents
-                    .iter()
-                    .any(|document| document.open && document.key.panel_id() == *id)
-            })
-            .collect();
-        if order.len() < 2 {
+        let Some(id) = ui[self.dock].cycle_document_id(forward) else {
             return;
-        }
-        let active = ui[self.dock].active_document_id().map(str::to_owned);
-        let index = active
-            .as_deref()
-            .and_then(|id| order.iter().position(|entry| entry == id))
-            .unwrap_or(0);
-        let next = if forward {
-            (index + 1) % order.len()
-        } else {
-            (index + order.len() - 1) % order.len()
         };
-        let id = &order[next];
-        if let Some(document) = self
+        let Some(index) = self
             .documents
             .iter()
-            .find(|document| document.key.panel_id() == *id)
-        {
-            let panel = document.panel;
-            let key = document.key.clone();
-            ui.activate_panel(panel);
-            if let DocKey::Map(map_key) = &key {
-                self.last_map_key = Some(map_key.clone());
-            }
-            self.focus_document(ui, &key);
-            self.refresh_commands(ui);
-            self.persist_layout(ui);
+            .position(|document| document.open && document.key.panel_id() == id)
+        else {
+            return;
+        };
+        self.finish_live_map_strokes(ui);
+        let key = self.documents[index].key.clone();
+        let panel = self.documents[index].panel;
+        if let DocKey::Map(map_key) = &key {
+            self.last_map_key = Some(map_key.clone());
         }
+        self.quest_focused
+            .store(self.documents[index].quest.is_some(), Ordering::Relaxed);
+        if !ui.contains_focus(panel) {
+            self.focus_document(ui, &key);
+        }
+        self.refresh_commands(ui);
+        self.persist_layout(ui);
     }
 
     fn active_document_index(&self, ui: &Ui<Msg>) -> Option<usize> {
@@ -1984,6 +2165,8 @@ impl App {
         self.watch.detach();
         self.discard_documents(ui);
         self.project_undo = UndoStack::new();
+        self.closed_tabs.clear();
+        self.pending_bulk_close = None;
         let name = open.project.manifest.name.clone();
         let problems = open.problems.clone();
         let load_ms = open.load_ms;
@@ -2192,6 +2375,7 @@ impl App {
     fn run_after_save(&mut self, ui: &mut Ui<Msg>, action: PendingAfterSave) {
         match action {
             PendingAfterSave::CloseDocument(key) => self.close_document_now(ui, &key),
+            PendingAfterSave::CloseDocuments(keys) => self.close_documents_now(ui, &keys),
             PendingAfterSave::CloseProject => self.close_project_now(ui),
             PendingAfterSave::Exit => self.exit_now(ui),
             PendingAfterSave::Switch(target) => self.complete_project_switch(ui, target),
@@ -2336,6 +2520,8 @@ impl App {
             ui.close(dialog.form);
         }
         self.pending_app_close = None;
+        self.pending_bulk_close = None;
+        self.closed_tabs.clear();
         self.save_panel_columns(ui);
         self.capture_workspace(ui);
         if let Some(key) = self.current_project_key.clone() {
@@ -2924,36 +3110,34 @@ impl App {
     fn close_all_documents(&mut self, ui: &mut Ui<Msg>) {
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
-        let mut prompted = false;
-        while !self.documents.is_empty() {
-            if self.documents[0].dirty || self.document_has_invalid_input(&self.documents[0]) {
-                let id = self.documents[0].key.panel_id();
-                self.request_close_panel(ui, &id);
-                prompted = true;
-                break;
-            }
-            let mut document = self.documents.remove(0);
-            if let Some(map) = document.map.as_mut() {
-                map_doc::cancel_timers(ui, map);
-            }
-            ui.remove_panel(document.panel);
+        let targets = self.bulk_close_targets(None);
+        if targets.is_empty() {
+            status::set_message(ui, self.status, "No unpinned documents to close");
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.sync_caption(ui);
+            return;
         }
-        self.refresh_window_menu(ui);
-        self.refresh_commands(ui);
-        self.sync_caption(ui);
-        status::set_message(
-            ui,
-            self.status,
-            if prompted {
-                "Close requested"
-            } else {
-                "Closed all documents"
-            },
-        );
+        self.close_documents_with_prompt(ui, targets);
+    }
+
+    fn close_others_documents(&mut self, ui: &mut Ui<Msg>) {
+        self.finish_live_map_strokes(ui);
+        let _ = self.commit_focused_edit(ui);
+        let Some(active) = self.active_document_key(ui) else {
+            return;
+        };
+        let targets = self.bulk_close_targets(Some(&active));
+        if targets.is_empty() {
+            status::set_message(ui, self.status, "No other unpinned documents to close");
+            return;
+        }
+        self.close_documents_with_prompt(ui, targets);
     }
 
     fn discard_documents(&mut self, ui: &mut Ui<Msg>) {
         self.pending_close = None;
+        self.pending_bulk_close = None;
         self.pending_app_close = None;
         let mut documents = std::mem::take(&mut self.documents);
         for document in &mut documents {
@@ -8321,6 +8505,8 @@ impl App {
             PanelKind::Project => (self.project_panel, dock::PROJECT_ID),
             PanelKind::Problems => (self.problems_panel, dock::PROBLEMS_ID),
             PanelKind::Output => (self.output_panel, dock::OUTPUT_ID),
+            PanelKind::Find => (self.find_panel, dock::FIND_ID),
+            PanelKind::Git => (self.git_panel, dock::GIT_ID),
         }
     }
 
@@ -8517,6 +8703,15 @@ impl App {
         let active = active_id.as_deref().and_then(encode_id);
         let left_active = left_active_id.as_deref().and_then(encode_id);
         let right_active = right_active_id.as_deref().and_then(encode_id);
+        let mut map_positions = BTreeMap::new();
+        for document in &self.documents {
+            if let (DocKey::Map(_), Some(map_state)) = (&document.key, document.map.as_ref()) {
+                map_positions.insert(
+                    encode_document_key(&document.key),
+                    map_doc::map_position(map_state),
+                );
+            }
+        }
         let workspace = ProjectWorkspace {
             documents,
             active,
@@ -8525,6 +8720,7 @@ impl App {
             right_active,
             pinned,
             tree_expanded: self.tree.expanded_sections(),
+            map_positions,
         };
         self.settings.set_workspace(&key, workspace);
     }
@@ -8636,8 +8832,40 @@ impl App {
                 ui.set_panel_tab_pinned(panel, pinned);
             }
         }
+        self.restore_workspace_map_positions(ui, workspace);
         if let Some(key) = active_key {
             self.activate_document(ui, &key);
+        }
+    }
+
+    /// Restores saved map centres and zoom levels after workspace tabs reopen.
+    fn restore_workspace_map_positions(&mut self, ui: &mut Ui<Msg>, workspace: &ProjectWorkspace) {
+        if workspace.map_positions.is_empty() {
+            return;
+        }
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.as_ref() else {
+            return;
+        };
+        for document in &mut self.documents {
+            let DocKey::Map(key) = &document.key else {
+                continue;
+            };
+            let Some(position) = workspace
+                .map_positions
+                .get(&encode_document_key(&document.key))
+            else {
+                continue;
+            };
+            let Some(map) = project.map_documents.get(key) else {
+                continue;
+            };
+            let Some(map_state) = document.map.as_mut() else {
+                continue;
+            };
+            map_doc::restore_map_position(ui, map_state, map, &project, source, *position);
         }
     }
 
@@ -9101,7 +9329,7 @@ impl App {
         menus::set_git_commands(ui, self.form, has_project, self.git.repo_root.is_some());
         let targets = self.build_target_labels();
         menus::update_build_menu(ui, self.form, has_project, &targets);
-        toolbar::set_enabled(ui, self.toolbar, has_project);
+        toolbar::set_enabled(ui, self.toolbar, has_project, !targets.is_empty());
         let active_document = self.active_open_document(ui);
         let (undo_label, redo_label) = self.undo_redo_labels(ui);
         menus::set_edit_commands(ui, self.form, undo_label.is_some(), redo_label.is_some());
@@ -9163,6 +9391,8 @@ impl App {
             (PanelKind::Project, dock::PROJECT_ID),
             (PanelKind::Problems, dock::PROBLEMS_ID),
             (PanelKind::Output, dock::OUTPUT_ID),
+            (PanelKind::Find, dock::FIND_ID),
+            (PanelKind::Git, dock::GIT_ID),
         ] {
             let closed = ui[self.dock].is_panel_closed(id).unwrap_or(true);
             menus::set_view_check(ui, self.form, kind, !closed);

@@ -873,9 +873,11 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     h.ui().focus(dock);
     h.press_key(InputKey::Char('\\'), Modifiers::CTRL);
     let _ = h.render();
+    let status_handle = h.app().status;
+    let status_text = h.ui()[status_handle].text(0).unwrap_or("").to_owned();
     assert!(
         h.ui()[dock].is_document_area_split(),
-        "Ctrl+\\ splits the editor"
+        "Ctrl+\\ splits the editor (status {status_text:?})"
     );
     assert_eq!(h.ui()[dock].document_group_of(&id1), Some(0));
     assert_eq!(h.ui()[dock].document_group_of(&id2), Some(1));
@@ -1281,4 +1283,282 @@ fn w3_docs_split_pinned_screenshots_and_layout_at_1024_and_1920() {
         );
         save_app_screenshot(&mut h, &format!("w3-docs-split-pinned-{suffix}.png"));
     }
+}
+
+#[test]
+fn r2_find_tabs_close_all_keeps_pinned_close_others_and_reopen() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-tabs-close") else {
+        eprintln!("skipping r2_find_tabs_close_all: test data is missing");
+        return;
+    };
+    let keys = m47_v1_sorted_keys(&project, "items");
+    assert!(keys.len() >= 3, "three items for tabs");
+    let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+    let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
+    let d3 = m47_v1_open_record(&mut h, "items", &keys[2]);
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: d1.clone(),
+        path: FieldPath::new("name"),
+        value: "Dirty One".to_owned(),
+        coalesce: false,
+    }));
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: d2.clone(),
+        path: FieldPath::new("name"),
+        value: "Dirty Two".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Activate(d3.clone())));
+    h.send(Msg::Menu(MenuMsg::PinTab));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == d3)
+            .is_some_and(|document| document.pinned),
+        "doc3 is pinned"
+    );
+
+    // Close All asks once, lists both unsaved tabs, then closes all unpinned tabs.
+    h.send(Msg::Menu(MenuMsg::CloseAllDocuments));
+    let _ = h.render();
+    let visible: Vec<_> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: Vec<String> = visible
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    let joined = labels.join("\n");
+    assert!(
+        joined.contains("Dirty One") && joined.contains("Dirty Two"),
+        "Close All lists every unsaved tab once: {joined:?}"
+    );
+    let dont_save = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.widget_rect(*button).is_some()
+                && h.ui()[*button].caption().replace('&', "") == "Don't Save"
+        })
+        .expect("Don't Save button");
+    h.click_widget(dont_save);
+    let _ = h.render();
+    let remaining: Vec<DocKey> = h
+        .app()
+        .documents
+        .iter()
+        .map(|document| document.key.clone())
+        .collect();
+    assert_eq!(remaining, vec![d3.clone()], "pinned tab stays open");
+    let _ = (d1, d2);
+
+    // Close Others keeps the active tab and any pinned tab.
+    let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+    let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Activate(d1.clone())));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::CloseOthers));
+    let _ = h.render();
+    let remaining: Vec<DocKey> = h
+        .app()
+        .documents
+        .iter()
+        .map(|document| document.key.clone())
+        .collect();
+    assert!(remaining.contains(&d1), "active tab stays open");
+    assert!(remaining.contains(&d3), "pinned tab stays open");
+    assert!(!remaining.contains(&d2), "other tab closed");
+
+    // Reopen Closed Tab returns the last closed tab.
+    h.press_key(
+        InputKey::Char('t'),
+        Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Modifiers::NONE
+        },
+    );
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|document| document.key == d2),
+        "Ctrl+Shift+T reopens the closed tab"
+    );
+}
+
+#[test]
+fn r2_find_unsaved_prompt_lists_records_without_a_tab() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-unsaved-items") else {
+        eprintln!("skipping r2_find_unsaved_prompt_lists_records: test data is missing");
+        return;
+    };
+    let before: BTreeSet<String> = project
+        .tables
+        .get("items")
+        .into_iter()
+        .flat_map(|items| items.keys().map(|key| key.as_str().to_owned()))
+        .collect();
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:items".to_owned(),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let open = h.app().open.as_ref().expect("project open");
+    let new_key = open
+        .project
+        .tables
+        .get("items")
+        .and_then(|items| {
+            items
+                .keys()
+                .find(|key| !before.contains(key.as_str()))
+                .cloned()
+        })
+        .expect("created item");
+    let made_name = crate::display::record_name(&open.project, "items", &new_key);
+    let made_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: new_key.clone(),
+    };
+    h.send(Msg::Dock(DockMsg::CloseRequested(made_doc.panel_id())));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        !h.app().documents.iter().any(|doc| doc.key == made_doc),
+        "the created record's tab is closed, leaving the record unsaved with no tab"
+    );
+    let other = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().find(|key| **key != new_key).cloned())
+        .expect("another item");
+    let other_doc = m47_v1_open_record(&mut h, "items", &other);
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: other_doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Tab With Edits".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    let visible: Vec<_> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: Vec<String> = visible
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    let joined = labels.join("\n");
+    assert!(
+        joined.contains(&made_name),
+        "prompt lists the created record without a tab ({made_name:?}): {joined:?}"
+    );
+    assert!(
+        joined.contains("Tab With Edits"),
+        "prompt also lists the dirty tab: {joined:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.app().open.is_some(), "Cancel keeps the project open");
+}
+
+#[test]
+fn r2_find_ctrl_tab_previous_and_window_cycle_share_sequence() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-tab-cycle") else {
+        eprintln!("skipping r2_find_ctrl_tab_previous: test data is missing");
+        return;
+    };
+    let keys = m47_v1_sorted_keys(&project, "items");
+    assert!(keys.len() >= 3);
+    let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+    let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
+    let d3 = m47_v1_open_record(&mut h, "items", &keys[2]);
+    let _ = h.render();
+    let dock = h.app().dock;
+    let id1 = d1.panel_id();
+    let id2 = d2.panel_id();
+    let id3 = d3.panel_id();
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id3.as_str()));
+    let _ = id1;
+
+    // Ctrl+Tab returns to the previous tab; releasing Ctrl ends the sequence.
+    h.ui().focus(dock);
+    h.key_down(InputKey::Control, Modifiers::CTRL);
+    h.press_key(InputKey::Tab, Modifiers::CTRL);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(id2.as_str()),
+        "Ctrl+Tab goes to the previous tab"
+    );
+    h.key_up(InputKey::Control, Modifiers::NONE);
+    h.press_key(InputKey::Tab, Modifiers::CTRL);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(id3.as_str()),
+        "after Ctrl is released, Ctrl+Tab returns to the previous tab again"
+    );
+    h.key_up(InputKey::Control, Modifiers::NONE);
+
+    // Window > Next Document uses the same sequence code instead of swapping two tabs.
+    h.send(Msg::Menu(MenuMsg::NextDocument));
+    let _ = h.render();
+    assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
+    h.send(Msg::Menu(MenuMsg::NextDocument));
+    let _ = h.render();
+    assert_ne!(
+        h.ui()[dock].active_document_id(),
+        Some(id3.as_str()),
+        "repeated Window > Next Document keeps walking the cycle"
+    );
+}
+
+#[test]
+fn r2_find_tab_context_menu_offers_tree_close_others_and_reopen() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-tab-menu") else {
+        eprintln!("skipping r2_find_tab_context_menu: test data is missing");
+        return;
+    };
+    let keys = m47_v1_sorted_keys(&project, "items");
+    assert!(keys.len() >= 2);
+    let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+    let _ = m47_v1_open_record(&mut h, "items", &keys[1]);
+    let _ = h.render();
+    let dock = h.app().dock;
+    let panel_id = d1.panel_id();
+    let host_rect = h.widget_rect(dock).expect("dock host");
+    let tab = h.ui()[dock].tab_rect(&panel_id).expect("first tab");
+    let point = Point::new(
+        host_rect.x + tab.x + tab.width / 2,
+        host_rect.y + tab.y + tab.height / 2,
+    );
+    h.right_click(point);
+    let _ = h.render();
+    let captions: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    for expected in [
+        "Show in Project Tree",
+        "Close",
+        "Close Others",
+        "Close All Documents",
+        "Reopen Closed Tab",
+    ] {
+        assert!(
+            captions.iter().any(|caption| caption == expected),
+            "tab menu has {expected:?}: {captions:?}"
+        );
+    }
+    m47_v1_close_menus(&mut h);
 }

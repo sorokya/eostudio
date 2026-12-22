@@ -5,10 +5,12 @@ use std::sync::{Arc, Mutex};
 
 use bevel::{
     Align, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit, FormBuilder,
-    Handle, ListView, Memo, Panel, ScrollBars, TreeView, Ui,
+    Handle, Key, ListView, Memo, Menu, MenuItem, Modifiers, Panel, Point, ScrollBars, Shortcut,
+    TreeView, Ui,
 };
 
-use crate::msg::{DockMsg, Msg, TreeMsg};
+use crate::app::App;
+use crate::msg::{DockMsg, MenuMsg, Msg, TreeMsg};
 use crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT;
 use crate::shell::find::{self, FindWidgets};
 use crate::shell::git_panel::{self, GitWidgets};
@@ -202,5 +204,86 @@ pub(crate) fn set_bottom_height(
     }
     layout.sizes.bottom = height;
     ui.apply_dock_layout(host, &layout);
+    true
+}
+
+/// Opens the document tab context menu when `point` (form client coordinates)
+/// lands on a document tab.
+pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
+    let dock = app.dock;
+    let Some(origin) = ui.form_client_origin(app.form) else {
+        return false;
+    };
+    let Some(dock_rect) = ui.widget_rect(dock) else {
+        return false;
+    };
+    let host_x = dock_rect.x - origin.x;
+    let host_y = dock_rect.y - origin.y;
+    let hit = app
+        .documents
+        .iter()
+        .filter(|document| document.open)
+        .find_map(|document| {
+            let panel_id = document.key.panel_id();
+            let tab = ui[dock].tab_rect(&panel_id)?;
+            let rect = bevel::Rect::new(host_x + tab.x, host_y + tab.y, tab.width, tab.height);
+            rect.contains(point)
+                .then(|| (document.key.clone(), document.panel))
+        });
+    let Some((key, panel)) = hit else {
+        return false;
+    };
+    if app.active_document_key(ui).as_ref() != Some(&key) {
+        ui.activate_panel(panel);
+    }
+    let count = app
+        .documents
+        .iter()
+        .filter(|document| document.open)
+        .count();
+    let show_shortcut = Shortcut::new(
+        Key::Char('l'),
+        Modifiers {
+            shift: true,
+            ..Modifiers::CTRL
+        },
+    );
+    let reopen_shortcut = Shortcut::new(
+        Key::Char('t'),
+        Modifiers {
+            shift: true,
+            ..Modifiers::CTRL
+        },
+    );
+    let panel_id = key.panel_id();
+    let menu = Menu::new()
+        .item(
+            MenuItem::new("&Show in Project Tree")
+                .shortcut(show_shortcut)
+                .on_click(Msg::Menu(MenuMsg::ShowInProjectTree)),
+        )
+        .separator()
+        .item(
+            MenuItem::new("&Close")
+                .shortcut(Shortcut::command('w'))
+                .on_click(Msg::Dock(DockMsg::CloseRequested(panel_id))),
+        )
+        .item(
+            MenuItem::new("Close &Others")
+                .enabled(count > 1)
+                .on_click(Msg::Menu(MenuMsg::CloseOthers)),
+        )
+        .item(
+            MenuItem::new("Close &All Documents")
+                .enabled(count > 0)
+                .on_click(Msg::Menu(MenuMsg::CloseAllDocuments)),
+        )
+        .separator()
+        .item(
+            MenuItem::new("&Reopen Closed Tab")
+                .shortcut(reopen_shortcut)
+                .on_click(Msg::Menu(MenuMsg::ReopenClosedTab)),
+        );
+    ui.popup_menu(app.form, menu, point);
     true
 }

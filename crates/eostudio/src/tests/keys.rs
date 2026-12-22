@@ -82,7 +82,7 @@ fn start_page_tab_order_reaches_actions_and_recent_projects() {
     fs::write(
         config.join("settings.toml"),
         format!(
-            "recent_projects = [\"{}\"]\n",
+            "recent_projects = [\"{}\"]\nreopen_last_project = false\n",
             recent.to_string_lossy().escape_default()
         ),
     )

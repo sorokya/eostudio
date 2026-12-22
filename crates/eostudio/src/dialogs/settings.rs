@@ -2,7 +2,8 @@
 //! and layout reset. Preferences are stored per user in `settings.rs`.
 
 use bevel::{
-    BorderStyle, Button, Column, Edit, FormId, GroupBox, Handle, Label, ListItem, ListView, Ui,
+    BorderStyle, Button, CheckBox, Column, Edit, FormId, GroupBox, Handle, Label, ListItem,
+    ListView, Ui,
 };
 
 use crate::app::App;
@@ -18,12 +19,15 @@ pub struct SettingsDialog {
     pub import_edit: Handle<Edit<Msg>>,
     pub export_edit: Handle<Edit<Msg>>,
     pub recent_list: Handle<ListView<Msg>>,
+    #[allow(dead_code)] // kept for tests and future focus tweaks
+    pub reopen_check: Handle<CheckBox<Msg>>,
     pub layout_label: Handle<Label>,
     pub projects_folder: String,
     pub import_folder: String,
     pub export_folder: String,
     pub recent_projects: Vec<String>,
     pub reset_layout: bool,
+    pub reopen_last_project: bool,
 }
 
 fn recent_items(recent: &[String]) -> Vec<ListItem> {
@@ -47,7 +51,7 @@ pub fn show_settings_dialog(
     settings: &Settings,
 ) -> SettingsDialog {
     let width = 640;
-    let height = 500;
+    let height = 560;
     let mut form = ui
         .form()
         .caption("Options")
@@ -147,7 +151,24 @@ pub fn show_settings_dialog(
             .bounds(12, 144, 400, 14),
     );
 
-    let layout_group = form.add(GroupBox::new("Layout").bounds(12, 360, width - 24, 76));
+    let startup_group = form.add(GroupBox::new("Startup").bounds(12, 360, width - 24, 62));
+    let reopen_check = form.add_to(
+        startup_group,
+        CheckBox::new("Reopen last project on start")
+            .checked(settings.reopen_last_project)
+            .hint("Open the most recent project when EO Studio starts")
+            .bounds(12, 24, 260, 17)
+            .on_change(|on| Msg::Work(WorkMsg::SettingsReopenLastProject(on))),
+    );
+    form.add_to(
+        startup_group,
+        Label::new("Opens the most recent project when the app starts.")
+            .show_accel_char(false)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(12, 42, 480, 14),
+    );
+
+    let layout_group = form.add(GroupBox::new("Layout").bounds(12, 430, width - 24, 76));
     form.add_to(
         layout_group,
         Button::new("&Reset Layout")
@@ -184,12 +205,14 @@ pub fn show_settings_dialog(
         import_edit,
         export_edit,
         recent_list,
+        reopen_check,
         layout_label,
         projects_folder: settings.default_projects_folder.clone(),
         import_folder: settings.default_import_folder.clone(),
         export_folder: settings.default_export_folder.clone(),
         recent_projects: settings.recent_projects.clone(),
         reset_layout: false,
+        reopen_last_project: settings.reopen_last_project,
     }
 }
 
@@ -218,6 +241,11 @@ impl App {
                         .set_caption("Layout reset is pending. Click OK to apply.");
                 }
             }
+            WorkMsg::SettingsReopenLastProject(on) => {
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.reopen_last_project = on;
+                }
+            }
             WorkMsg::SettingsClearRecent => {
                 if let Some(dialog) = self.settings_dialog.as_mut() {
                     dialog.recent_projects.clear();
@@ -242,6 +270,7 @@ impl App {
         self.settings.default_import_folder = dialog.import_folder.trim().to_owned();
         self.settings.default_export_folder = dialog.export_folder.trim().to_owned();
         self.settings.recent_projects = dialog.recent_projects;
+        self.settings.reopen_last_project = dialog.reopen_last_project;
         if dialog.reset_layout {
             self.reset_layout(ui);
         }

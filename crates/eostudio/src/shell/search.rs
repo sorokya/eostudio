@@ -964,7 +964,7 @@ fn compute_results(state: &mut SearchState) {
                 .iter_mut()
                 .find(|(group, _)| matches!(group, SearchGroup::Commands))
             {
-                members.extend(loose.drain(..));
+                members.append(&mut loose);
             } else {
                 regular.push((SearchGroup::Commands, std::mem::take(&mut loose)));
             }

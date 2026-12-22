@@ -57,7 +57,8 @@ impl App {
             }
             WorkMsg::JobProgress { .. }
             | WorkMsg::BuildFinished { .. }
-            | WorkMsg::BuildOverrideResult(_) => self.handle_build_message(ui, message),
+            | WorkMsg::BuildOverrideResult(_)
+            | WorkMsg::BuildShowProblems => self.handle_build_message(ui, message),
             WorkMsg::TargetsSelect(_)
             | WorkMsg::TargetsRemove
             | WorkMsg::TargetsOutput(_)
@@ -72,6 +73,7 @@ impl App {
             | WorkMsg::SettingsImportFolder(_)
             | WorkMsg::SettingsExportFolder(_)
             | WorkMsg::SettingsResetLayout
+            | WorkMsg::SettingsReopenLastProject(_)
             | WorkMsg::SettingsClearRecent
             | WorkMsg::SettingsResult(_) => self.handle_settings_message(ui, message),
             WorkMsg::LossSort(_)

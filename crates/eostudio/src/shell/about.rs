@@ -88,7 +88,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
 }
 
 const HELP_WIDTH: i32 = 520;
-const HELP_HEIGHT: i32 = 412;
+const HELP_HEIGHT: i32 = 550;
 
 /// Shows the F1 Help summary: what the main areas do and the core shortcuts.
 pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
@@ -144,6 +144,15 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         ("Ctrl+W / Ctrl+F4", "Close the active document"),
         ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous document"),
         ("F6 / Shift+F6", "Next / previous pane"),
+        ("F7", "Build the project"),
+        ("F8 / Shift+F8", "Next / previous problem"),
+        ("F2", "Rename the selected item in the Project tree"),
+        ("Ctrl+Enter", "Commit in the Git panel"),
+        ("Ctrl+Shift+T", "Reopen the last closed tab"),
+        (
+            "Ctrl+Shift+L",
+            "Show the active document in the Project tree",
+        ),
     ];
     let mut y = 116;
     for (keys, description) in shortcuts {
