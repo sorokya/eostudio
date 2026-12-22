@@ -14,9 +14,7 @@ use bevel::{
 use eostudio::thumbs::{ThumbService, table_icon};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
-use eostudio_core::map_model::{
-    MapDocument as CoreMapDocument, map_display_name, map_height, map_width,
-};
+use eostudio_core::map_model::{MapDocument as CoreMapDocument, map_display_name, map_tile_size};
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldType, Role, Schema};
@@ -184,11 +182,8 @@ pub(crate) fn map_bounds_for_value(
     let key = resolve_map_key(project, value?)?;
     let map = project.map_documents.get(&key)?;
     let schema = project.map_schema()?;
-    let dimension = if x_axis {
-        map_width(map, schema)
-    } else {
-        map_height(map, schema)
-    };
+    let (width_tiles, height_tiles) = map_tile_size(map, schema);
+    let dimension = if x_axis { width_tiles } else { height_tiles };
     (dimension > 0).then(|| (0, i64::from(dimension - 1)))
 }
 
@@ -493,10 +488,11 @@ impl CoordPicker {
         tile: (i32, i32),
     ) -> bool {
         let (x, y) = (i64::from(tile.0), i64::from(tile.1));
+        let (width_tiles, height_tiles) = map_tile_size(map, schema);
         tile.0 >= 0
             && tile.1 >= 0
-            && tile.0 < map_width(map, schema)
-            && tile.1 < map_height(map, schema)
+            && tile.0 < width_tiles
+            && tile.1 < height_tiles
             && x >= self.x_bounds.0
             && x <= self.x_bounds.1
             && y >= self.y_bounds.0
@@ -698,7 +694,8 @@ fn open_purpose(
                 .filter(|key| project.map_documents.contains_key(key.as_str()))
         })?;
     let map = project.map_documents.get(&map_key)?;
-    let in_map = x >= 0 && y >= 0 && x <= map_width(map, schema) && y <= map_height(map, schema);
+    let (width_tiles, height_tiles) = map_tile_size(map, schema);
+    let in_map = x >= 0 && y >= 0 && x < width_tiles && y < height_tiles;
     let centre_current = (!had_forced_map && stored_map.is_some()) || (had_forced_map && in_map);
     let (center, highlight) = if centre_current {
         ((x, y), Some((x, y)))
@@ -861,8 +858,19 @@ pub(crate) fn open_map_list(ui: &mut Ui<Msg>, picker: &CoordPicker) {
     ui.open_pick_list_below(pick, drop);
 }
 
+/// Result of one mouse event in the picker's map viewport.
+pub(crate) enum PickerClick {
+    /// Nothing to pick (a drag, hover, or a button other than a click).
+    Ignored,
+    /// The user clicked an allowed tile.
+    Picked((i32, i32)),
+    /// The user clicked a tile outside the map or field bounds.
+    Outside,
+}
+
 /// Handles one mouse event in the picker's map viewport. Returns a valid tile
-/// when the user clicked one to pick.
+/// when the user clicked one to pick, or `Outside` so the app can explain a
+/// rejected click.
 pub(crate) fn handle_mouse(
     ui: &mut Ui<Msg>,
     picker: &mut CoordPicker,
@@ -870,9 +878,11 @@ pub(crate) fn handle_mouse(
     project: &Project,
     source: &AppBitmapSource,
     event: bevel::MouseEvent,
-) -> Option<(i32, i32)> {
+) -> PickerClick {
     let point = (event.position.x, event.position.y);
-    let schema = project.map_schema()?;
+    let Some(schema) = project.map_schema() else {
+        return PickerClick::Ignored;
+    };
     match event.kind {
         bevel::MouseKind::Down(bevel::MouseButton::Left) => {
             picker.press = Some(point);
@@ -880,24 +890,34 @@ pub(crate) fn handle_mouse(
                 map_doc::handle_mouse(ui, &mut picker.map_view, map, project, source, event);
             if let Some(tile) = activation {
                 picker.selected_tile = Some(tile);
-                return picker.tile_allowed(map, schema, tile).then_some(tile);
+                return if picker.tile_allowed(map, schema, tile) {
+                    PickerClick::Picked(tile)
+                } else {
+                    PickerClick::Outside
+                };
             }
-            None
+            PickerClick::Ignored
         }
         bevel::MouseKind::Up(bevel::MouseButton::Left) => {
             let press = picker.press.take();
             map_doc::handle_mouse(ui, &mut picker.map_view, map, project, source, event);
-            let press = press?;
+            let Some(press) = press else {
+                return PickerClick::Ignored;
+            };
             if (point.0 - press.0).abs() > 3 || (point.1 - press.1).abs() > 3 {
-                return None;
+                return PickerClick::Ignored;
             }
             let tile = picker.map_view.tile_at_point(point);
             picker.selected_tile = Some(tile);
-            picker.tile_allowed(map, schema, tile).then_some(tile)
+            if picker.tile_allowed(map, schema, tile) {
+                PickerClick::Picked(tile)
+            } else {
+                PickerClick::Outside
+            }
         }
         _ => {
             map_doc::handle_mouse(ui, &mut picker.map_view, map, project, source, event);
-            None
+            PickerClick::Ignored
         }
     }
 }
@@ -1070,6 +1090,7 @@ impl App {
             return;
         };
         if !picker.tile_allowed(map, schema, tile) {
+            status::set_message(ui, self.status, "Outside the map");
             return;
         }
         let doc = picker.doc.clone();
@@ -1206,9 +1227,14 @@ impl App {
                     return;
                 };
                 let mut picked = None;
+                let mut outside = false;
                 match other {
                     CoordPickerMsg::Mouse { event } => {
-                        picked = handle_mouse(ui, picker, map, &open.project, source, event);
+                        match handle_mouse(ui, picker, map, &open.project, source, event) {
+                            PickerClick::Picked(tile) => picked = Some(tile),
+                            PickerClick::Outside => outside = true,
+                            PickerClick::Ignored => {}
+                        }
                     }
                     CoordPickerMsg::Key { event } => {
                         let _ = map_doc::handle_key(
@@ -1318,6 +1344,8 @@ impl App {
                 }
                 if let Some(tile) = picked {
                     self.finish_coord_picker(ui, Some(tile));
+                } else if outside {
+                    status::set_message(ui, self.status, "Outside the map");
                 }
             }
         }

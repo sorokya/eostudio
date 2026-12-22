@@ -590,7 +590,7 @@ pub fn table_singular_noun(table: &str) -> &'static str {
     }
 }
 
-fn with_article(noun: &str) -> String {
+pub(crate) fn with_article(noun: &str) -> String {
     let lower = noun.to_lowercase();
     let vowel = matches!(lower.chars().next(), Some('a' | 'e' | 'i' | 'o' | 'u'))
         || lower.starts_with("npc")

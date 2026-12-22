@@ -16,9 +16,9 @@ use eostudio_core::schema::{EntityLayerDef, Schema};
 
 use crate::app::App;
 use crate::documents::DocKey;
-use crate::map_edit::ActiveStroke;
 use crate::map_edit::layers::LayerId;
 use crate::map_edit::tools::Tool;
+use crate::map_edit::{ActiveStroke, paint_block_reason};
 use crate::msg::Msg;
 
 enum PaintTarget {
@@ -57,10 +57,25 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
     };
     let tile = doc.tile_at_point((event.position.x, event.position.y));
     match event.kind {
-        MouseKind::Down(MouseButton::Left) if event.clicks < 2 => {
+        MouseKind::Down(MouseButton::Left) => {
             let tool = doc.edit.tool;
             // Finish any live stroke before starting another action.
             finalize_stroke(app, ui, index);
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.last_click_paint = None;
+            }
+            if let Some(reason) = paint_block_reason_for(app, index) {
+                crate::shell::status::set_message(ui, app.status, reason);
+                return;
+            }
+            let undo_cursor_before = app.documents[index].undo.cursor();
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.last_click_paint = matches!(tool, Tool::Brush | Tool::Eraser | Tool::Fill)
+                    .then_some(crate::map_edit::LastClickPaint {
+                        tile,
+                        undo_cursor_before,
+                    });
+            }
             match tool {
                 Tool::Fill => {
                     let Some(tile) =
@@ -103,11 +118,29 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
                 }
             }
         }
+        MouseKind::Move | MouseKind::Leave => {
+            // A move without the left button (or leaving the viewport while
+            // the capture was lost) ends a live stroke.
+            if app.documents[index]
+                .map
+                .as_ref()
+                .is_some_and(|doc| doc.edit.active_stroke.is_some())
+            {
+                finalize_stroke(app, ui, index);
+            }
+        }
         MouseKind::Up(MouseButton::Left) => {
             finalize_stroke(app, ui, index);
         }
         _ => {}
     }
+}
+
+fn paint_block_reason_for(app: &App, index: usize) -> Option<String> {
+    let open = app.open.as_ref()?;
+    let schema = open.project.map_schema()?;
+    let doc = app.documents.get(index)?.map.as_ref()?;
+    paint_block_reason(schema, &doc.edit)
 }
 
 fn fill_bounds_contains(app: &App, doc_key: &DocKey, tile: (i32, i32)) -> bool {
@@ -371,7 +404,7 @@ fn build_cell_command(
     }
 }
 
-fn finalize_stroke(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
+pub(crate) fn finalize_stroke(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
     let commands = app
         .documents
         .get_mut(index)
@@ -394,6 +427,109 @@ fn finalize_stroke(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
     app.refresh_commands(ui);
     app.sync_caption(ui);
     app.schedule_validation(ui, None, false);
+}
+
+impl App {
+    /// One-line entry point for app actions that must finish live map strokes
+    /// first (undo/redo, save, close, tab switch, tool change).
+    pub(crate) fn finish_live_map_strokes(&mut self, ui: &mut Ui<Msg>) {
+        finish_live_strokes(self, ui);
+    }
+}
+
+/// Finishes every map document's live stroke as one undo step before an
+/// action that must not leave it open (undo/redo, save, close, tab switch,
+/// tool or layer change).
+pub(crate) fn finish_live_strokes(app: &mut App, ui: &mut Ui<Msg>) {
+    for index in 0..app.documents.len() {
+        if app.documents[index]
+            .map
+            .as_ref()
+            .is_some_and(|doc| doc.edit.active_stroke.is_some())
+        {
+            finalize_stroke(app, ui, index);
+        }
+        if let Some(doc) = app.documents[index].map.as_mut() {
+            doc.edit.last_click_paint = None;
+        }
+    }
+}
+
+/// Takes back the previous single click's paint stroke when the second click
+/// of a double-click arrives on an entity. Returns whether a rollback ran.
+pub(crate) fn rollback_click_stroke(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    index: usize,
+    tile: (i32, i32),
+) -> bool {
+    finalize_stroke(app, ui, index);
+    let Some(last) = app
+        .documents
+        .get(index)
+        .and_then(|document| document.map.as_ref())
+        .and_then(|doc| doc.edit.last_click_paint.clone())
+    else {
+        return false;
+    };
+    if last.tile != tile {
+        return false;
+    }
+    if let Some(doc) = app.documents[index].map.as_mut() {
+        doc.edit.last_click_paint = None;
+    }
+    let current = app.documents[index].undo.cursor();
+    let before = last.undo_cursor_before;
+    if current == before {
+        return true;
+    }
+    if current != before + 1 {
+        return false;
+    }
+    let mut undo = std::mem::take(&mut app.documents[index].undo);
+    let result = app.edit_project(|project, refs| undo.undo_and_drop(project, refs));
+    app.documents[index].undo = undo;
+    match result {
+        Some(Ok(true)) => {
+            {
+                let document = &mut app.documents[index];
+                document.dirty = !document.undo.is_clean_at(document.save_point);
+                let panel = document.panel;
+                let dirty = document.dirty;
+                ui.set_panel_dirty(panel, dirty);
+            }
+            let map_key = match &app.documents[index].key {
+                DocKey::Map(key) => Some(key.clone()),
+                _ => None,
+            };
+            if let Some(map_key) = map_key {
+                refresh_scene(app, ui, index, &map_key);
+            }
+            app.refresh_commands(ui);
+            app.sync_caption(ui);
+            app.schedule_validation(ui, None, false);
+            true
+        }
+        Some(Ok(false)) | None => true,
+        Some(Err(error)) => {
+            crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
+            false
+        }
+    }
+}
+
+/// Whether the tile has an entity that double-clicking would open.
+pub(crate) fn has_activation_target(app: &App, doc_key: &DocKey, tile: (i32, i32)) -> bool {
+    let DocKey::Map(map_key) = doc_key else {
+        return false;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return false;
+    };
+    let Some(map) = open.project.map_documents.get(map_key) else {
+        return false;
+    };
+    !crate::map_doc::activation_entries(&open.project, map, tile).is_empty()
 }
 
 fn refresh_scene(
