@@ -1693,13 +1693,18 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
         };
         return format!("{title}{}", line_suffix.unwrap_or_default());
     }
-    match project {
-        Some(project) => format!(
+    if let Some(project) = project
+        && project.broken_file(file).is_some()
+    {
+        return format!(
             "{}{}",
             changed_path_title(Some(project), file),
             line_suffix.unwrap_or_default()
-        ),
-        None => format!("{file}{}", line_suffix.unwrap_or_default()),
+        );
+    }
+    match (project, line) {
+        (Some(_), Some(_)) => format!("{file}{}", line_suffix.unwrap_or_default()),
+        _ => file.to_owned(),
     }
 }
 

@@ -4,6 +4,7 @@
 //! runs `validate_incremental` for the edited record and its affected referrers, and replaces
 //! just those entries; very large full passes run on a bevel background task.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -442,11 +443,13 @@ fn place_text(project: Option<&Project>, problem: &Problem) -> String {
 /// Builds the grouped, formatted rows for `problems` (already filtered by severity).
 fn build_problem_rows(project: Option<&Project>, problems: &[Problem]) -> Vec<ProblemRow> {
     let mut groups: Vec<(String, Vec<Problem>)> = Vec::new();
+    let mut group_index: HashMap<String, usize> = HashMap::new();
     for problem in problems {
         let key = problem_group_key(project, problem);
-        if let Some((_, members)) = groups.iter_mut().find(|(existing, _)| *existing == key) {
-            members.push(problem.clone());
+        if let Some(&index) = group_index.get(&key) {
+            groups[index].1.push(problem.clone());
         } else {
+            group_index.insert(key.clone(), groups.len());
             groups.push((key, vec![problem.clone()]));
         }
     }

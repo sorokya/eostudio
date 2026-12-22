@@ -1316,6 +1316,9 @@ fn broken_target<'a>(
     table: &str,
     key: &Key,
 ) -> Option<&'a crate::project::BrokenFile> {
+    if project.broken_files.is_empty() {
+        return None;
+    }
     if table == "quests" {
         let prefix = format!("quests/{key}.");
         return project
