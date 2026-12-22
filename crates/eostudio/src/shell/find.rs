@@ -675,7 +675,7 @@ impl App {
             return;
         };
         let root = open.path.to_string_lossy().into_owned();
-        let tracker = open.project.gfx_content_tracker();
+        let tracker = open.project.seen_content_tracker();
         let fs: Arc<dyn Fs> = Arc::new(NativeFs);
         let source = Arc::new(GfxFsSource::new(fs, root).with_content_tracker(tracker));
         let service = ThumbService::new(

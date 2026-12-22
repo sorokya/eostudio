@@ -345,7 +345,7 @@ fn handle_changed(app: &mut App, ui: &mut Ui<Msg>, paths: Vec<String>) {
         // are still noticed while reads and time-only changes are ignored.
         let external: Vec<String> = paths
             .into_iter()
-            .filter(|path| !open.project.matches_saved_content(&NativeFs, &root, path))
+            .filter(|path| !open.project.matches_seen_content(&NativeFs, &root, path))
             .collect();
         if external.is_empty() {
             return;

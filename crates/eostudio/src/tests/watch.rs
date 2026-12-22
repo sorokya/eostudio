@@ -1764,3 +1764,239 @@ fn graphics_read_and_time_only_change_are_ignored_but_replace_is_noticed() {
         "the graphics replacement is reported"
     );
 }
+
+#[test]
+fn seen_content_broken_file_restored_to_original_reloads() {
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("r2-fix2-seen-broken", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let path = project_path(&h, "items/sword.toml");
+    let original = fs::read(&path).expect("original record bytes");
+    fs::write(&path, b"name = [broken on disk").expect("break record");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.open
+                .as_ref()
+                .is_some_and(|open| open.project.broken_files.contains_key("items/sword.toml"))
+        }),
+        "the broken file is recorded after the failed reload"
+    );
+    fs::write(&path, &original).expect("restore original bytes");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.open.as_ref().is_some_and(|open| {
+                !open.project.broken_files.contains_key("items/sword.toml")
+                    && open
+                        .project
+                        .tables
+                        .get("items")
+                        .and_then(|items| items.get(&key("sword")))
+                        .and_then(|record| record.get("name"))
+                        == Some(&Value::Str("Sword".to_owned()))
+            })
+        }),
+        "restoring bytes older than the failed parse reloads the file"
+    );
+}
+
+#[test]
+fn seen_content_graphics_delete_then_restore_same_bytes_reloads() {
+    let Some((mut h, _temp, _hooks, original_png)) =
+        open_watch_gfx_fixture("r2-fix2-seen-gfx-delete")
+    else {
+        return;
+    };
+    let root = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let _ = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .gfx_png_bytes(&NativeFs, &root, "gfx003", 7)
+        .expect("read PNG");
+    let path = project_path(&h, "gfx/gfx003/7.png");
+    fs::remove_file(&path).expect("delete PNG");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.open.as_ref().is_some_and(|open| {
+                open.project
+                    .graphics
+                    .files
+                    .get("gfx003")
+                    .and_then(|gfx| gfx.bitmaps.get(&7))
+                    .is_none()
+            })
+        }),
+        "the deleted PNG is removed from the project graphics"
+    );
+    fs::write(&path, &original_png).expect("restore PNG bytes");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.open.as_ref().is_some_and(|open| {
+                open.project
+                    .graphics
+                    .files
+                    .get("gfx003")
+                    .is_some_and(|gfx| gfx.bitmaps.contains_key(&7))
+            })
+        }),
+        "restoring the same PNG bytes after deletion reloads the bitmap"
+    );
+}
+
+#[test]
+fn seen_content_save_s2_then_back_to_s1_reloads_s1() {
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("r2-fix2-seen-save-s1", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let doc = open_record(&mut h, "sword");
+    make_studio_edit(&mut h, &doc, "Saved One");
+    let before_batch = h.app().watch.batch_count;
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let path = project_path(&h, "items/sword.toml");
+    let s1 = fs::read(&path).expect("saved S1 bytes");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.watch.batch_count > before_batch
+        }),
+        "the save's own event batch is handled"
+    );
+    replace_record_name(&path, "Saved One", "Other Two");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.open
+                .as_ref()
+                .and_then(|open| open.project.tables.get("items"))
+                .and_then(|items| items.get(&key("sword")))
+                .and_then(|record| record.get("name"))
+                == Some(&Value::Str("Other Two".to_owned()))
+        }),
+        "external S2 reloads"
+    );
+    fs::write(&path, &s1).expect("restore S1 bytes");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.open
+                .as_ref()
+                .and_then(|open| open.project.tables.get("items"))
+                .and_then(|items| items.get(&key("sword")))
+                .and_then(|record| record.get("name"))
+                == Some(&Value::Str("Saved One".to_owned()))
+        }),
+        "returning to the last saved S1 content is a real change from S2"
+    );
+}
+
+#[test]
+fn seen_content_saved_file_delete_then_restore_same_bytes_reloads() {
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("r2-fix2-seen-save-delete", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let doc = open_record(&mut h, "sword");
+    make_studio_edit(&mut h, &doc, "Saved Sword");
+    let before_batch = h.app().watch.batch_count;
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let path = project_path(&h, "items/sword.toml");
+    let saved = fs::read(&path).expect("saved bytes");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.watch.batch_count > before_batch
+        }),
+        "the save's own event batch is handled"
+    );
+    fs::remove_file(&path).expect("delete saved file");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.open.as_ref().is_some_and(|open| {
+                !open
+                    .project
+                    .tables
+                    .get("items")
+                    .is_some_and(|items| items.contains_key(&key("sword")))
+            })
+        }),
+        "the deleted file removes the record"
+    );
+    fs::write(&path, &saved).expect("restore saved bytes");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.open
+                .as_ref()
+                .and_then(|open| open.project.tables.get("items"))
+                .and_then(|items| items.get(&key("sword")))
+                .and_then(|record| record.get("name"))
+                == Some(&Value::Str("Saved Sword".to_owned()))
+        }),
+        "restoring the same saved bytes after deletion reloads the record"
+    );
+}
+
+#[test]
+fn reading_changed_png_before_the_batch_does_not_hide_the_change() {
+    let Some((mut h, _temp, _hooks, original_png)) =
+        open_watch_gfx_fixture("r2-fix2-read-after-change")
+    else {
+        return;
+    };
+    let root = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let read_before = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .gfx_png_bytes(&NativeFs, &root, "gfx003", 7)
+        .expect("initial read");
+    assert_eq!(read_before, original_png);
+    let path = project_path(&h, "gfx/gfx003/7.png");
+    let image =
+        eostudio_egf::bitmap::Rgba8Image::new(2, 2, [0, 255, 0, 255].repeat(4)).expect("new image");
+    let new_png = eostudio_egf::png::encode_png(&image).expect("encode new PNG");
+    let before_batch = h.app().watch.batch_count;
+    let before_reload = h.app().watch.reload_count;
+    fs::write(&path, &new_png).expect("external PNG change");
+
+    // Read the changed bytes before the watcher's debounce batch arrives.
+    let read_between = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .gfx_png_bytes(&NativeFs, &root, "gfx003", 7)
+        .expect("read changed bytes before batch");
+    assert_eq!(read_between, new_png);
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.watch.batch_count > before_batch
+        }),
+        "the changed PNG event batch is delivered"
+    );
+    assert!(
+        h.app().watch.reload_count > before_reload,
+        "reading changed PNG bytes before the batch must not hide the external change"
+    );
+}

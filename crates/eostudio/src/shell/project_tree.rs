@@ -1857,7 +1857,7 @@ impl App {
         let project = open.project.clone();
         let refs = open.refs.clone();
         let bitmaps = self.bitmaps.clone();
-        let tracker = project.gfx_content_tracker();
+        let tracker = project.seen_content_tracker();
         let fs: Arc<dyn Fs> = Arc::new(NativeFs);
         let source = Arc::new(GfxFsSource::new(fs, root).with_content_tracker(tracker));
         let service = ThumbService::new(

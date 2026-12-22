@@ -18,7 +18,7 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 
-use eostudio_core::project::{Fs, GfxContentTracker};
+use eostudio_core::project::{Fs, SeenContentTracker};
 use eostudio_core::schema::{GraphicLayerDef, Schema};
 use eostudio_egf::png::decode_png;
 use eostudio_render::map::{
@@ -472,7 +472,7 @@ struct Shared {
     root: String,
     /// Records PNG bytes actually decoded from disk so the file watcher can
     /// ignore timestamp-only events.
-    content_tracker: Option<GfxContentTracker>,
+    content_tracker: Option<SeenContentTracker>,
     /// In-memory PNG bytes for unsaved graphics edits (M6 B); `Some(None)`
     /// means the bitmap is removed until saved or undone.
     overrides: Mutex<HashMap<BitmapRef, Option<Vec<u8>>>>,
@@ -624,7 +624,7 @@ impl AppBitmapSource {
     pub fn with_content_tracker(
         fs: Arc<dyn Fs>,
         root: impl Into<String>,
-        tracker: GfxContentTracker,
+        tracker: SeenContentTracker,
     ) -> Self {
         Self::with_config_and_tracker(
             fs,
@@ -640,7 +640,7 @@ impl AppBitmapSource {
         root: impl Into<String>,
         budget_bytes: usize,
         workers: usize,
-        content_tracker: Option<GfxContentTracker>,
+        content_tracker: Option<SeenContentTracker>,
     ) -> Self {
         let root = root.into();
         let root = root.trim_end_matches(['/', '\\']).to_owned();

@@ -2514,3 +2514,53 @@ fn perf_duplicate_and_delete_one_and_hundred_items() {
         perf_budget(&format!("Delete {count} item(s)"), elapsed, 2000.0, true);
     }
 }
+
+#[test]
+fn r2_fix2_duplicate_numbering_is_the_same_record_in_tree_and_search() {
+    let (mut h, _temp, _hooks) = open_synthetic_tree_app(
+        "r2-fix2-same-numbering",
+        &[("alpha", "Same"), ("beta", "Same")],
+    );
+    let tree = h.app().project_tree;
+    let alpha_node = tree_node_key(&mut h, "record:items:alpha").expect("alpha node");
+    let beta_node = tree_node_key(&mut h, "record:items:beta").expect("beta node");
+    let tree_one_key = if h.ui()[tree].detail(alpha_node) == Some("1 of 2") {
+        "alpha"
+    } else {
+        assert_eq!(
+            h.ui()[tree].detail(beta_node),
+            Some("1 of 2"),
+            "tree numbers the duplicate pair 1 and 2"
+        );
+        "beta"
+    };
+    assert_eq!(
+        h.ui()[tree].detail(if tree_one_key == "alpha" {
+            alpha_node
+        } else {
+            beta_node
+        }),
+        Some("1 of 2")
+    );
+
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    settle(&mut h);
+    h.type_text("Same");
+    settle(&mut h);
+    let search_one_key = h
+        .app()
+        .search_state
+        .entries
+        .iter()
+        .find(|entry| {
+            entry.text == "Same" && entry.kind == "Item" && entry.detail == "Item \u{00b7} 1 of 2"
+        })
+        .and_then(|entry| entry.key.clone())
+        .expect("Search has an Item · 1 of 2 entry");
+    assert_eq!(
+        search_one_key, tree_one_key,
+        "tree and Search number the same record as 1 of 2"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+}

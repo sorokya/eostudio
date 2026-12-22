@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use bevel::{Image, Sender};
-use eostudio_core::project::{Fs, GFX_DIR, GfxContentTracker, Project};
+use eostudio_core::project::{Fs, GFX_DIR, Project, SeenContentTracker};
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_core::{gfx_ids, gfx_lib};
@@ -150,7 +150,7 @@ where
 pub struct GfxFsSource {
     fs: Arc<dyn Fs>,
     root: String,
-    content_tracker: Option<GfxContentTracker>,
+    content_tracker: Option<SeenContentTracker>,
 }
 
 impl GfxFsSource {
@@ -167,7 +167,7 @@ impl GfxFsSource {
 
     /// Records PNG bytes read from disk in `tracker` so the file watcher can
     /// ignore metadata-only events for content the app already has.
-    pub fn with_content_tracker(mut self, tracker: GfxContentTracker) -> Self {
+    pub fn with_content_tracker(mut self, tracker: SeenContentTracker) -> Self {
         self.content_tracker = Some(tracker);
         self
     }

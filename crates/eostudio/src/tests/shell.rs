@@ -4963,3 +4963,75 @@ fn r2_fix_cli_project_wins_over_reopen_and_clears_marker() {
         "loading the CLI project clears the marker"
     );
 }
+
+#[test]
+fn r2_fix2_exit_while_auto_open_loading_clears_marker() {
+    let temp = TempDir::new("r2-fix2-exit-loading");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Slow Load Project").expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+    for index in 0..400u32 {
+        let mut record = eostudio_core::project::blank_record(&schema);
+        record.insert("name".to_owned(), Value::Str(format!("Item {index}")));
+        project.insert_record(
+            "items",
+            Key::new(format!("item_{index:04}")).expect("key"),
+            record,
+        );
+    }
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let settings = Settings {
+        recent_projects: vec![project_dir.to_string_lossy().into_owned()],
+        reopen_last_project: true,
+        auto_open_in_progress: false,
+        ..Settings::default()
+    };
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&settings).expect("settings toml"),
+    )
+    .expect("seed settings");
+    let _hooks = TestHooks::set(Some(config.clone()), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("GPU adapter");
+    assert!(
+        h.app().open.is_none() && h.app().pending_load.is_some(),
+        "the automatic open is still in progress"
+    );
+    assert!(
+        Settings::load().auto_open_in_progress,
+        "the in-progress marker was saved before loading"
+    );
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    assert!(
+        !Settings::load().auto_open_in_progress,
+        "a normal exit while loading clears the in-progress marker"
+    );
+    drop(h);
+
+    let mut next = Settings::load();
+    next.reopen_last_project = false;
+    next.save().expect("save next settings");
+    let _hooks2 = TestHooks::set(Some(config), None);
+    let mut h2 = Harness::<App>::new(1100, 720).expect("GPU adapter");
+    let _ = h2.render();
+    assert!(h2.app().welcome_panel.is_some());
+    let visible_labels: Vec<Handle<Label>> = h2
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h2.widget_rect(*label).is_some())
+        .collect();
+    let labels: String = visible_labels
+        .iter()
+        .map(|label| h2.ui()[*label].caption().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !labels.contains("did not finish opening"),
+        "next start does not claim the project failed to open: {labels:?}"
+    );
+}

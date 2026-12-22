@@ -306,41 +306,50 @@ impl Project {
         self.save_generation
     }
 
-    /// Whether the file now on disk is the same as what the studio last loaded
-    /// or saved for that path. Compares content hashes, never timestamps.
-    pub fn matches_saved_content(&self, fs: &dyn super::Fs, root: &str, relative: &str) -> bool {
+    /// Whether the file now on disk is the same content as (or absence of)
+    /// what the app last saw for this path. Compares content hashes, never
+    /// timestamps, and asks only the single seen-content map.
+    pub fn matches_seen_content(&self, fs: &dyn super::Fs, root: &str, relative: &str) -> bool {
         let Some(relative) = normalize_relative(relative) else {
             return false;
         };
-        self.matches_saved_content_normalized(fs, root, &relative)
+        self.matches_seen_content_normalized(fs, root, &relative)
     }
 
-    fn matches_saved_content_normalized(
+    fn matches_seen_content_normalized(
         &self,
         fs: &dyn super::Fs,
         root: &str,
         relative: &str,
     ) -> bool {
+        let Some(expected) = self.seen_content.value(relative) else {
+            return false;
+        };
         let full = join(root, relative);
-        if let Some(saved) = self.saved_content.get(relative) {
-            return match saved {
-                None => matches!(fs.exists(&full), Ok(false)),
-                Some(hash) => fs
-                    .read(&full)
-                    .is_ok_and(|bytes| super::hash_bytes(&bytes) == *hash),
-            };
-        }
-        if let Some(baseline) = self.disk_baseline.get(relative) {
-            return fs
+        match expected {
+            None => matches!(fs.exists(&full), Ok(false)),
+            Some(hash) => fs
                 .read(&full)
-                .is_ok_and(|bytes| super::hash_bytes(&bytes) == *baseline);
+                .is_ok_and(|bytes| super::hash_bytes(&bytes) == hash),
         }
-        if let Some(loaded) = self.gfx_content.hash(relative) {
-            return fs
-                .read(&full)
-                .is_ok_and(|bytes| super::hash_bytes(&bytes) == loaded);
+    }
+
+    /// Records what the real disk holds after a handled reload: content hash
+    /// when readable, or absent when the file is gone. Parse errors still see
+    /// the bytes that were read, so a later restore is compared against them.
+    fn remember_seen_disk(&self, fs: &dyn super::Fs, root: &str, relative: &str) {
+        let full = join(root, relative);
+        match fs.read(&full) {
+            Ok(bytes) => self
+                .seen_content
+                .set(relative, Some(super::hash_bytes(&bytes))),
+            Err(super::FsError::NotFound { .. }) => self.seen_content.set(relative, None),
+            Err(_) => {
+                if matches!(fs.exists(&full), Ok(false)) {
+                    self.seen_content.set(relative, None);
+                }
+            }
         }
-        false
     }
 
     /// Whether the project model has unsaved edits to the file at `relative`.
@@ -433,7 +442,7 @@ impl Project {
         root: &str,
         paths: &[String],
     ) -> ReloadReport {
-        self.reload_changed_impl(fs, root, paths, true, true)
+        self.reload_changed_impl(fs, root, paths, true, true, true)
     }
 
     /// Reload as explicitly requested by the user ("Reload" on a notice bar), applying disk
@@ -444,7 +453,7 @@ impl Project {
         root: &str,
         paths: &[String],
     ) -> ReloadReport {
-        self.reload_changed_impl(fs, root, paths, false, true)
+        self.reload_changed_impl(fs, root, paths, false, true, true)
     }
 
     fn reload_changed_impl(
@@ -454,6 +463,7 @@ impl Project {
         paths: &[String],
         ignore_own_saves: bool,
         refresh_clean: bool,
+        track_seen: bool,
     ) -> ReloadReport {
         let mut report = ReloadReport::default();
         let unique: BTreeSet<String> = paths
@@ -466,13 +476,16 @@ impl Project {
             Result<Option<super::graphics::GfxMetaFile>, ProjectError>,
         > = BTreeMap::new();
         for relative in unique {
-            if ignore_own_saves && self.matches_saved_content_normalized(fs, root, &relative) {
+            if ignore_own_saves && self.matches_seen_content_normalized(fs, root, &relative) {
                 continue;
             }
             let changes_before = report.changes.len();
             let errors_before = report.errors.len();
             let repaired_before = report.lock_repaired;
             self.reload_one(fs, root, &relative, &mut report, &mut gfx_meta_cache);
+            if track_seen {
+                self.remember_seen_disk(fs, root, &relative);
+            }
             if report.errors.len() == errors_before
                 && (report.changes.len() > changes_before
                     || (report.lock_repaired && !repaired_before))
@@ -542,7 +555,8 @@ impl Project {
             files: &overlay,
         };
         if !paths.is_empty() {
-            let mut result = self.reload_changed_impl(&overlay_fs, root, &paths, false, false);
+            let mut result =
+                self.reload_changed_impl(&overlay_fs, root, &paths, false, false, false);
             report.changes.append(&mut result.changes);
             report.notes.append(&mut result.notes);
             report.errors.append(&mut result.errors);

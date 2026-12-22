@@ -82,7 +82,9 @@ fn unique_project_mut(project: &mut Arc<Project>) -> &mut Project {
     while Arc::strong_count(project) > 1 && Instant::now() < deadline {
         std::thread::yield_now();
     }
-    Arc::make_mut(project)
+    let project = Arc::make_mut(project);
+    project.claim_seen_writer();
+    project
 }
 
 fn quest_env_handles(documents: &[Document]) -> Vec<Arc<crate::quest_doc::QuestEnvData>> {
@@ -2255,7 +2257,7 @@ impl App {
                 .as_ref()
                 .expect("project open")
                 .project
-                .gfx_content_tracker(),
+                .seen_content_tracker(),
         );
         if let Some(schema) = self
             .open
@@ -9109,6 +9111,8 @@ impl App {
     fn exit_now(&mut self, ui: &mut Ui<Msg>) {
         crate::recovery::end_session(self, ui);
         self.pending_app_close = None;
+        // A normal exit while an automatic load is still running is not a crash.
+        self.settings.auto_open_in_progress = false;
         self.capture_workspace(ui);
         if !self.problem_state.collapsed
             && let Some(layout) = self.saved_layout_normalized(ui)
