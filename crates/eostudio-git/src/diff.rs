@@ -7,6 +7,7 @@ use gix::bstr::ByteSlice;
 
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::MapDocument;
+use eostudio_core::project::Project;
 use eostudio_core::record::toml::{record_from_toml_with_owner, record_to_toml};
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Role, Schema};
@@ -402,6 +403,77 @@ pub(crate) fn semantic_diff(
     }
 
     Ok(SemanticDiff { files })
+}
+
+/// Semantic diff of one project file between two byte snapshots (for example
+/// the in-memory unsaved version and the file on disk). `before` is the left
+/// side and `after` the right side, matching [`GitRepo::semantic_diff`].
+pub fn semantic_file_diff(
+    project: &Project,
+    path: &str,
+    before: Option<&[u8]>,
+    after: Option<&[u8]>,
+) -> Result<Option<SemanticFileDiff>> {
+    if before == after {
+        return Ok(None);
+    }
+    let path = path.replace('\\', "/");
+    let mapping = map_path(&path);
+    let schemas: BTreeMap<String, Schema> = project
+        .schemas
+        .iter()
+        .map(|(table, schema)| (table.clone(), schema.clone()))
+        .collect();
+    let status = match (&before, &after) {
+        (None, Some(_)) => EditStatus::Added,
+        (Some(_), None) => EditStatus::Deleted,
+        _ => EditStatus::Modified,
+    };
+    let change = match mapping.kind {
+        PathKind::Record => {
+            let table = mapping.table.as_deref().unwrap_or_default();
+            let key = mapping.key.as_deref().unwrap_or_default();
+            if schemas.contains_key(table) {
+                FileChange::Record(diff_record(&schemas, &path, table, key, before, after)?)
+            } else {
+                FileChange::Text(text_diff(&path, before, after, status, PathKind::Record))
+            }
+        }
+        PathKind::Map => {
+            let schema = schemas.get("maps").ok_or_else(|| GitError::Parse {
+                path: path.clone(),
+                message: "missing schema table `maps`".to_owned(),
+            })?;
+            let old_map = match before {
+                Some(bytes) => Some(parse_map(schema, &path, bytes)?),
+                None => None,
+            };
+            let new_map = match after {
+                Some(bytes) => Some(parse_map(schema, &path, bytes)?),
+                None => None,
+            };
+            let mut diff = diff_maps(schema, old_map.as_ref(), new_map.as_ref());
+            if diff.name.trim().is_empty() {
+                diff.name = mapping.key.clone().unwrap_or_else(|| path.clone());
+            }
+            FileChange::Map(diff)
+        }
+        PathKind::Quest | PathKind::Client | PathKind::QuestMeta => {
+            FileChange::Text(text_diff(&path, before, after, status, mapping.kind))
+        }
+        _ => FileChange::Text(text_diff(&path, before, after, status, PathKind::Client)),
+    };
+    let name = match &change {
+        FileChange::Record(diff) => Some(diff.name.clone()),
+        FileChange::Map(diff) => Some(diff.name.clone()),
+        FileChange::Text(_) => mapping.key.clone(),
+    };
+    Ok(Some(SemanticFileDiff {
+        path,
+        mapping,
+        name,
+        change,
+    }))
 }
 
 fn parse_map(schema: &Schema, path: &str, bytes: &[u8]) -> Result<MapDocument> {
