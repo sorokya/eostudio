@@ -1221,13 +1221,18 @@ impl Command {
     /// this command wrote, so an older command can never overwrite a newer edit
     /// of the same field. Composite sub-commands whose field has moved on are
     /// skipped while the rest of the composite still reverts.
-    fn revert_guarded(&self, project: &mut Project, refs: &mut RefIndex) -> Result<(), EditError> {
+    fn revert_guarded(
+        &self,
+        project: &mut Project,
+        refs: &mut RefIndex,
+    ) -> Result<bool, EditError> {
         match self {
             Self::Composite(commands) => {
+                let mut changed = false;
                 for command in commands.iter().rev() {
-                    command.revert_guarded(project, refs)?;
+                    changed |= command.revert_guarded(project, refs)?;
                 }
-                Ok(())
+                Ok(changed)
             }
             Self::SetValue {
                 target,
@@ -1236,23 +1241,29 @@ impl Command {
                 new,
             } => {
                 if value_at(project, target, path).ok().as_ref() != Some(new) {
-                    return Ok(());
+                    return Ok(false);
                 }
-                mutate(project, refs, target, path, Mutation::Set(old))
+                mutate(project, refs, target, path, Mutation::Set(old))?;
+                Ok(true)
             }
-            _ => self.revert(project, refs),
+            _ => {
+                self.revert(project, refs)?;
+                Ok(true)
+            }
         }
     }
 
     /// Reapplies the command only where the current value still equals the value
-    /// the command reverted to (a guarded redo mirrors guarded undo).
-    fn apply_guarded(&self, project: &mut Project, refs: &mut RefIndex) -> Result<(), EditError> {
+    /// the command reverted to (a guarded redo mirrors guarded undo). Returns
+    /// whether anything was actually changed.
+    fn apply_guarded(&self, project: &mut Project, refs: &mut RefIndex) -> Result<bool, EditError> {
         match self {
             Self::Composite(commands) => {
+                let mut changed = false;
                 for command in commands {
-                    command.apply_guarded(project, refs)?;
+                    changed |= command.apply_guarded(project, refs)?;
                 }
-                Ok(())
+                Ok(changed)
             }
             Self::SetValue {
                 target,
@@ -1261,11 +1272,15 @@ impl Command {
                 new,
             } => {
                 if value_at(project, target, path).ok().as_ref() != Some(old) {
-                    return Ok(());
+                    return Ok(false);
                 }
-                mutate(project, refs, target, path, Mutation::Set(new))
+                mutate(project, refs, target, path, Mutation::Set(new))?;
+                Ok(true)
             }
-            _ => self.apply(project, refs),
+            _ => {
+                self.apply(project, refs)?;
+                Ok(true)
+            }
         }
     }
 }
@@ -4268,6 +4283,15 @@ fn meta_changed_field(old: &Option<QuestMeta>, new: &Option<QuestMeta>) -> Optio
     (old.title != new.title).then_some(0)
 }
 
+/// The result of a selective undo/redo search: the command that changed the
+/// project, if any, and the first guarded command that was skipped because a
+/// newer edit replaced its value.
+#[derive(Debug, Clone, Default)]
+pub struct UndoOutcome {
+    pub command: Option<(Command, u64)>,
+    pub skipped: Option<Command>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct UndoStack {
     entries: Vec<Entry>,
@@ -4505,72 +4529,103 @@ impl UndoStack {
             .map(|entry| (&entry.command, entry.seq))
     }
 
-    /// Reverts the most recent command. Returns whether an undo happened.
+    /// Reverts the most recent command. Returns whether an undo changed anything.
     pub fn undo(&mut self, project: &mut Project, refs: &mut RefIndex) -> Result<bool, EditError> {
         self.undo_matching(project, refs, |_| true)
-            .map(|option| option.is_some())
+            .map(|outcome| outcome.command.is_some())
     }
 
-    /// Reapplies the next reverted command. Returns whether a redo happened.
+    /// Reapplies the next reverted command. Returns whether a redo changed anything.
     pub fn redo(&mut self, project: &mut Project, refs: &mut RefIndex) -> Result<bool, EditError> {
         self.redo_matching(project, refs, |_| true)
-            .map(|option| option.is_some())
+            .map(|outcome| outcome.command.is_some())
     }
 
     /// Reverts the newest applied command matching `predicate`, leaving newer
-    /// applied commands for other documents in place. Returns the reverted command
-    /// and its sequence when one matched.
+    /// applied commands for other documents in place. A guarded command whose
+    /// value was replaced by a newer edit is consumed and the search continues
+    /// with the next matching command; `skipped` keeps the first such command for
+    /// a "changed again later" status message.
     pub fn undo_matching<F>(
         &mut self,
         project: &mut Project,
         refs: &mut RefIndex,
         predicate: F,
-    ) -> Result<Option<(Command, u64)>, EditError>
+    ) -> Result<UndoOutcome, EditError>
     where
         F: Fn(&Command) -> bool,
     {
-        let Some((index, seq)) = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.applied && predicate(&entry.command))
-            .max_by_key(|(_, entry)| entry.seq)
-            .map(|(index, entry)| (index, entry.seq))
-        else {
-            return Ok(None);
-        };
-        let command = self.entries[index].command.clone();
-        command.revert_guarded(project, refs)?;
-        self.entries[index].applied = false;
-        project.recompute_dirty();
-        Ok(Some((command, seq)))
+        let mut skipped = None;
+        loop {
+            let Some((index, seq)) = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.applied && predicate(&entry.command))
+                .max_by_key(|(_, entry)| entry.seq)
+                .map(|(index, entry)| (index, entry.seq))
+            else {
+                return Ok(UndoOutcome {
+                    command: None,
+                    skipped,
+                });
+            };
+            let command = self.entries[index].command.clone();
+            let changed = command.revert_guarded(project, refs)?;
+            self.entries[index].applied = false;
+            project.recompute_dirty();
+            if changed {
+                return Ok(UndoOutcome {
+                    command: Some((command, seq)),
+                    skipped,
+                });
+            }
+            if skipped.is_none() {
+                skipped = Some(command);
+            }
+        }
     }
 
-    /// Reapplies the next undone command matching `predicate`.
+    /// Reapplies the next undone command matching `predicate`, skipping guarded
+    /// entries whose old value was replaced by a newer edit.
     pub fn redo_matching<F>(
         &mut self,
         project: &mut Project,
         refs: &mut RefIndex,
         predicate: F,
-    ) -> Result<Option<(Command, u64)>, EditError>
+    ) -> Result<UndoOutcome, EditError>
     where
         F: Fn(&Command) -> bool,
     {
-        let Some((index, seq)) = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| !entry.applied && predicate(&entry.command))
-            .min_by_key(|(_, entry)| entry.seq)
-            .map(|(index, entry)| (index, entry.seq))
-        else {
-            return Ok(None);
-        };
-        let command = self.entries[index].command.clone();
-        command.apply_guarded(project, refs)?;
-        self.entries[index].applied = true;
-        project.recompute_dirty();
-        Ok(Some((command, seq)))
+        let mut skipped = None;
+        loop {
+            let Some((index, seq)) = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| !entry.applied && predicate(&entry.command))
+                .min_by_key(|(_, entry)| entry.seq)
+                .map(|(index, entry)| (index, entry.seq))
+            else {
+                return Ok(UndoOutcome {
+                    command: None,
+                    skipped,
+                });
+            };
+            let command = self.entries[index].command.clone();
+            let changed = command.apply_guarded(project, refs)?;
+            self.entries[index].applied = true;
+            project.recompute_dirty();
+            if changed {
+                return Ok(UndoOutcome {
+                    command: Some((command, seq)),
+                    skipped,
+                });
+            }
+            if skipped.is_none() {
+                skipped = Some(command);
+            }
+        }
     }
 
     /// The number of undoable commands currently applied.

@@ -4,8 +4,8 @@ use super::harness::*;
 
 use crate::display;
 use crate::msg::{
-    BulkMsg, DockMsg, EditorMsg, GfxMsg, GfxSheetAction, MenuMsg, Msg, PaintAction, PaintMsg,
-    PaintTool, SchemaMsg, TreeMsg,
+    BulkMsg, DockMsg, EditorMsg, GfxMsg, GfxSheetAction, HelpDocMsg, MenuMsg, Msg, PaintAction,
+    PaintMsg, PaintTool, SchemaMsg, TreeMsg,
 };
 use bevel::{KeyEvent, ModalResult};
 use eostudio_core::edit::Command;
@@ -1256,4 +1256,621 @@ fn r2_edit_sheet_frame_grid_passes_shortcuts() {
     h.press_key(InputKey::Char('s'), Modifiers::CTRL);
     settle(&mut h);
     assert_eq!(status_message(&mut h), "Project saved");
+}
+
+fn click_button(h: &mut Harness<App>, caption: &str) -> bool {
+    let Some(button) = h.find::<Button<Msg>>(caption) else {
+        return false;
+    };
+    h.click_widget(button);
+    settle(h);
+    true
+}
+
+fn second_npc_with_hp(project: &Project, first: &Key) -> Key {
+    let hp_field = project
+        .schema("npcs")
+        .and_then(|schema| schema.field("hp"))
+        .expect("NPC hp field");
+    m47_v1_sorted_keys(project, "npcs")
+        .into_iter()
+        .find(|key| {
+            key != first
+                && project
+                    .tables
+                    .get("npcs")
+                    .and_then(|records| records.get(key))
+                    .is_some_and(|record| record.contains_key("hp") && hp_field.applies_to(record))
+        })
+        .expect("a second NPC with hp")
+}
+
+fn open_npc(
+    h: &mut Harness<App>,
+    key: &Key,
+) -> (
+    DocKey,
+    Handle<bevel::SpinEdit<Msg>>,
+    Handle<bevel::Edit<Msg>>,
+) {
+    let doc = m47_v1_open_record(h, "npcs", key);
+    select_doc_tab(h, &doc, "Combat");
+    let editor = w2_editor(h, &doc);
+    let hp = match editor.fields.get(&FieldPath::new("hp")) {
+        Some(FieldBinding::IntSpin { widget }) => *widget,
+        other => panic!("hp binding: {other:?}"),
+    };
+    let name = match editor.fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("name binding: {other:?}"),
+    };
+    (doc, hp, name)
+}
+
+fn make_hp_invalid(h: &mut Harness<App>, _doc: &DocKey, hp: Handle<bevel::SpinEdit<Msg>>) {
+    h.focus_widget(hp);
+    h.type_text("abc");
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    settle(h);
+    assert_eq!(h.ui()[hp].text(), "abc", "typed invalid text is kept");
+}
+
+fn field_has_error(h: &Harness<App>, doc: &DocKey, path: &str) -> bool {
+    w2_editor(h, doc)
+        .field_errors
+        .contains_key(&FieldPath::new(path))
+}
+
+#[test]
+fn r2_edit_invalid_focused_field_undo_restores_and_other_tabs_are_ignored() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-edit-invalid-undo") else {
+        eprintln!(
+            "skipping r2_edit_invalid_focused_field_undo_restores_and_other_tabs_are_ignored: data missing"
+        );
+        return;
+    };
+    let key_a = npc_with_drops(&project).expect("NPC A with drops");
+    let key_b = second_npc_with_hp(&project, &key_a);
+    let target_a = RecordRef::new("npcs", key_a.clone());
+    let old_hp = match value(&h, &target_a, "hp") {
+        Value::Int(number) => number.to_string(),
+        other => panic!("hp is an int: {other:?}"),
+    };
+    let (doc_a, hp_a, name_a) = open_npc(&mut h, &key_a);
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc_a.clone(),
+        path: FieldPath::new("name"),
+        value: "Alpha Edited".to_owned(),
+        coalesce: false,
+    }));
+    settle(&mut h);
+
+    // Undo with invalid text in the focused spin restores that field's last valid
+    // text and stops; it does not undo the earlier valid edit.
+    make_hp_invalid(&mut h, &doc_a, hp_a);
+    assert!(field_has_error(&h, &doc_a, "hp"));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(h.ui()[hp_a].text(), old_hp, "invalid text is restored");
+    assert!(!field_has_error(&h, &doc_a, "hp"));
+    assert_eq!(
+        value(&h, &target_a, "name"),
+        Value::Str("Alpha Edited".to_owned()),
+        "nothing else is undone"
+    );
+
+    // Redo does the same and stops without redoing an earlier command.
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc_a.clone(),
+        path: FieldPath::new("name"),
+        value: "Alpha Two".to_owned(),
+        coalesce: false,
+    }));
+    settle(&mut h);
+    h.focus_widget(name_a);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        value(&h, &target_a, "name"),
+        Value::Str("Alpha Edited".to_owned())
+    );
+    let (_, hp_a, _name_a) = open_npc(&mut h, &key_a);
+    make_hp_invalid(&mut h, &doc_a, hp_a);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    assert_eq!(h.ui()[hp_a].text(), old_hp, "redo restores invalid text");
+    assert_eq!(
+        value(&h, &target_a, "name"),
+        Value::Str("Alpha Edited".to_owned()),
+        "redo stops instead of redoing the older name edit"
+    );
+
+    // Invalid text in another tab is ignored by Undo in this tab.
+    let (doc_b, hp_b, _) = open_npc(&mut h, &key_b);
+    make_hp_invalid(&mut h, &doc_b, hp_b);
+    h.send(Msg::Document(DocumentMsg::Open(doc_a.clone())));
+    settle(&mut h);
+    let (_, _, name_a) = open_npc(&mut h, &key_a);
+    h.focus_widget(name_a);
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc_a.clone(),
+        path: FieldPath::new("name"),
+        value: "Alpha Three".to_owned(),
+        coalesce: false,
+    }));
+    settle(&mut h);
+    h.focus_widget(name_a);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        value(&h, &target_a, "name"),
+        Value::Str("Alpha Edited".to_owned()),
+        "invalid field in another tab does not block Undo"
+    );
+    assert!(field_has_error(&h, &doc_b, "hp"));
+}
+
+#[test]
+fn r2_edit_close_tab_prompts_for_invalid_tab_only() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-edit-close-invalid") else {
+        eprintln!("skipping r2_edit_close_tab_prompts_for_invalid_tab_only: data missing");
+        return;
+    };
+    let key_a = npc_with_drops(&project).expect("NPC A with drops");
+    let key_b = second_npc_with_hp(&project, &key_a);
+    let (doc_a, hp_a, name_a) = open_npc(&mut h, &key_a);
+    make_hp_invalid(&mut h, &doc_a, hp_a);
+    h.focus_widget(name_a);
+    h.send(Msg::Dock(DockMsg::CloseRequested(doc_a.panel_id())));
+    settle(&mut h);
+    assert!(
+        h.find::<Button<Msg>>("Save").is_some(),
+        "an invalid field in the closing tab asks Save / Don't Save / Cancel"
+    );
+    assert!(h.find::<Button<Msg>>("Don't Save").is_some());
+    assert!(click_button(&mut h, "Save"));
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key == doc_a),
+        "Save keeps the tab open"
+    );
+    assert!(h.has_focus(hp_a), "Save goes to the invalid field");
+    assert_eq!(h.ui()[hp_a].text(), "abc");
+    assert!(status_message(&mut h).contains("Fix the highlighted"));
+
+    h.send(Msg::Dock(DockMsg::CloseRequested(doc_a.panel_id())));
+    settle(&mut h);
+    assert!(click_button(&mut h, "Don't Save"));
+    assert!(
+        !h.app().documents.iter().any(|doc| doc.key == doc_a),
+        "Don't Save closes the invalid tab"
+    );
+
+    // A clean tab closes without prompting even when another tab is invalid.
+    let (doc_b, hp_b, _) = open_npc(&mut h, &key_b);
+    make_hp_invalid(&mut h, &doc_b, hp_b);
+    let (doc_a, _, name_a) = open_npc(&mut h, &key_a);
+    h.focus_widget(name_a);
+    h.send(Msg::Dock(DockMsg::CloseRequested(doc_a.panel_id())));
+    settle(&mut h);
+    assert!(
+        h.find::<Button<Msg>>("Save").is_none(),
+        "closing a clean tab ignores invalid fields in other tabs"
+    );
+    assert!(!h.app().documents.iter().any(|doc| doc.key == doc_a));
+    assert!(h.app().documents.iter().any(|doc| doc.key == doc_b));
+
+    h.send(Msg::Dock(DockMsg::CloseRequested(doc_b.panel_id())));
+    settle(&mut h);
+    assert!(h.find::<Button<Msg>>("Save").is_some());
+    assert!(click_button(&mut h, "Don't Save"));
+    assert!(!h.app().documents.iter().any(|doc| doc.key == doc_b));
+}
+
+#[test]
+fn r2_edit_close_project_switch_and_exit_prompt_for_invalid_fields() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("r2-edit-close-app-invalid")
+    else {
+        eprintln!(
+            "skipping r2_edit_close_project_switch_and_exit_prompt_for_invalid_fields: data missing"
+        );
+        return;
+    };
+    let key_a = npc_with_drops(&project).expect("NPC A with drops");
+    let key_b = second_npc_with_hp(&project, &key_a);
+    let project_a = h.app().open.as_ref().unwrap().path.clone();
+
+    // Close Project with an invalid focused spin in the active tab: prompt appears
+    // and Don't Save closes.
+    let (doc_a, hp_a, _) = open_npc(&mut h, &key_a);
+    make_hp_invalid(&mut h, &doc_a, hp_a);
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    settle(&mut h);
+    assert!(h.find::<Button<Msg>>("Save").is_some());
+    assert!(h.find::<Button<Msg>>("Don't Save").is_some());
+    assert!(click_button(&mut h, "Don't Save"));
+    assert!(h.app().open.is_none(), "Don't Save closes the project");
+
+    // Switch with an invalid spin in the active tab: prompt appears and Don't Save
+    // switches to the other project.
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_a.clone())));
+    wait_project_open(&mut h, Instant::now() + Duration::from_secs(60));
+    let (doc_b, hp_b, _) = open_npc(&mut h, &key_b);
+    make_hp_invalid(&mut h, &doc_b, hp_b);
+    let project_b = temp.path.join("project_b_invalid");
+    fs::create_dir_all(&project_b).expect("project B dir");
+    let mut other = Project::from_preset("0.3.x", "Project B Invalid").expect("preset");
+    other
+        .save(&NativeFs, &project_b.to_string_lossy())
+        .expect("save project B");
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_b)));
+    settle(&mut h);
+    assert!(h.find::<Button<Msg>>("Save").is_some());
+    assert!(h.find::<Button<Msg>>("Don't Save").is_some());
+    assert!(click_button(&mut h, "Don't Save"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !h
+        .app()
+        .open
+        .as_ref()
+        .is_some_and(|open| open.project.manifest.name == "Project B Invalid")
+    {
+        assert!(Instant::now() < deadline, "switch to project B timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let _ = h.render();
+    }
+    settle(&mut h);
+
+    // Exit with an invalid spin in another tab: prompt appears and Don't Save works.
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_a.clone())));
+    wait_project_open(&mut h, Instant::now() + Duration::from_secs(60));
+    let (doc_b, hp_b, _) = open_npc(&mut h, &key_b);
+    make_hp_invalid(&mut h, &doc_b, hp_b);
+    let (doc_a, _, name_a) = open_npc(&mut h, &key_a);
+    h.focus_widget(name_a);
+    h.send(Msg::Menu(MenuMsg::Exit));
+    settle(&mut h);
+    assert!(h.find::<Button<Msg>>("Save").is_some());
+    assert!(h.find::<Button<Msg>>("Don't Save").is_some());
+    assert!(click_button(&mut h, "Don't Save"));
+    assert!(h.find::<Button<Msg>>("Save").is_none());
+    let _ = doc_a;
+}
+
+#[test]
+fn r2_edit_quest_tab_redo_replays_project_command() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-edit-quest-redo") else {
+        eprintln!("skipping r2_edit_quest_tab_redo_replays_project_command: data missing");
+        return;
+    };
+    let Some(old_key) = project.quests.keys().next().cloned() else {
+        eprintln!(
+            "skipping r2_edit_quest_tab_redo_replays_project_command: no quests in test data"
+        );
+        return;
+    };
+    let new_key = Key::new(format!("{}_redo", old_key.as_str())).expect("valid quest key");
+    let doc = DocKey::Quest(old_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameKey,
+        node_key: format!("quest:{}", old_key.as_str()),
+    }));
+    settle(&mut h);
+    h.send(Msg::Tree(TreeMsg::RenameKeyText(
+        new_key.as_str().to_owned(),
+    )));
+    settle(&mut h);
+    h.send(Msg::Tree(TreeMsg::RenameKeyResult(ModalResult::Ok)));
+    settle(&mut h);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .quests
+            .contains_key(&new_key)
+    );
+
+    // Undo the rename from the tree, leaving it on the project redo stack.
+    h.focus_widget(h.app().project_tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .quests
+            .contains_key(&old_key)
+    );
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .quests
+            .contains_key(&new_key)
+    );
+
+    // Redo from the quest tab must replay the project rename.
+    let memo = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.quest.as_ref())
+        .map(|quest| quest.memo)
+        .expect("quest doc open after rename undo");
+    h.focus_widget(memo);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .quests
+            .contains_key(&new_key),
+        "Redo in a quest tab replays the undone project rename"
+    );
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .quests
+            .contains_key(&old_key)
+    );
+}
+
+#[test]
+fn r2_edit_undo_labels_are_plain_and_match_the_menu() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-edit-labels") else {
+        eprintln!("skipping r2_edit_undo_labels_are_plain_and_match_the_menu: data missing");
+        return;
+    };
+    let key = npc_with_drops(&project).expect("NPC with drops");
+    let doc = m47_v1_open_record(&mut h, "npcs", &key);
+    select_doc_tab(&mut h, &doc, "Combat");
+    let name = display::record_name(&project, "npcs", &key);
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: doc.clone(),
+        path: FieldPath::new("hp"),
+        value: 123,
+    }));
+    settle(&mut h);
+    let hp = match w2_editor(&h, &doc).fields.get(&FieldPath::new("hp")) {
+        Some(FieldBinding::IntSpin { widget }) => *widget,
+        other => panic!("hp binding: {other:?}"),
+    };
+    h.focus_widget(hp);
+    h.press_key(InputKey::Char('e'), Modifiers::ALT);
+    let items = h.menu_items();
+    assert!(
+        items.iter().any(|(caption, enabled)| {
+            caption.replace('&', "") == format!("Undo Change HP of {name}") && *enabled
+        }),
+        "Edit menu caption matches the status text: {items:?}"
+    );
+    m47_v1_close_menus(&mut h);
+    h.focus_widget(hp);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        status_message(&mut h),
+        format!("Undid: Change HP of {name}")
+    );
+
+    // Create map / Create quest say Create, never Duplicate.
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r2-edit-labels-create") else {
+        return;
+    };
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:quests".to_owned(),
+    }));
+    settle(&mut h);
+    h.send(Msg::Tree(TreeMsg::NewQuestResult(ModalResult::Ok)));
+    settle(&mut h);
+    h.focus_widget(h.app().project_tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(status_message(&mut h), "Undid: Create quest New Quest");
+
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:maps".to_owned(),
+    }));
+    settle(&mut h);
+    h.send(Msg::Tree(TreeMsg::NewMapResult(ModalResult::Ok)));
+    settle(&mut h);
+    h.focus_widget(h.app().project_tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(status_message(&mut h), "Undid: Create map New Map");
+
+    // Bulk edit with dependent changes counts records and names the field the
+    // user changed.
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::BulkEdit,
+        node_key: "table:npcs".to_owned(),
+    }));
+    settle(&mut h);
+    h.send(Msg::Bulk(BulkMsg::SelectAll));
+    settle(&mut h);
+    let passive_row = project
+        .schema("npcs")
+        .unwrap()
+        .enum_def("NpcType")
+        .map(|definition| {
+            definition
+                .values
+                .keys()
+                .position(|variant| variant == "Passive")
+                .expect("NpcType Passive")
+        })
+        .expect("NpcType enum");
+    let offset = {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("bulk dialog");
+        dialog
+            .fields
+            .iter()
+            .find(|row| row.path.as_str() == "type")
+            .and_then(|row| match &row.widget {
+                crate::dialogs::bulk_edit::BulkWidget::Enum { offset, .. } => Some(offset.get()),
+                _ => None,
+            })
+            .unwrap_or(0)
+    };
+    h.send(Msg::Bulk(BulkMsg::Enum {
+        path: FieldPath::new("type"),
+        row: Some(offset + passive_row),
+    }));
+    settle(&mut h);
+    h.send(Msg::Bulk(BulkMsg::Apply));
+    settle(&mut h);
+    let changed_records = match h
+        .app()
+        .project_undo
+        .undo_command()
+        .expect("bulk edit undo command")
+    {
+        Command::Composite(commands) => commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::SetValue { target, .. } => {
+                    Some((target.table.clone(), target.key.clone()))
+                }
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>()
+            .len(),
+        _ => panic!("bulk edit is a composite"),
+    };
+    h.focus_widget(h.app().project_tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        status_message(&mut h),
+        format!("Undid: Change Type of {changed_records} NPCs")
+    );
+
+    // Graphics and client-file commands use display names, not raw files/paths.
+    let sheet_doc = DocKey::GfxSheet {
+        file: "gfx024".to_owned(),
+        id: 1,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(sheet_doc.clone())));
+    settle(&mut h);
+    let canvas = h.app().documents[doc_index(&h, &sheet_doc)]
+        .sheet
+        .as_ref()
+        .unwrap()
+        .canvas;
+    h.focus_widget(canvas);
+    h.send(Msg::Gfx(GfxMsg::SheetKey {
+        doc: sheet_doc.clone(),
+        event: KeyEvent::press(InputKey::Home, Modifiers::NONE),
+    }));
+    settle(&mut h);
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: sheet_doc.clone(),
+        action: GfxSheetAction::Clear,
+    }));
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let gfx_title = display::gfx_sheet_title(Some(&project), "gfx024", 1);
+    h.focus_widget(canvas);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        status_message(&mut h),
+        format!("Undid: Replace {gfx_title}")
+    );
+    assert!(!status_message(&mut h).contains("gfx024"));
+
+    let Some((help_doc, memo, help_file)) = open_help_file(&mut h) else {
+        return;
+    };
+    let original = h.ui()[memo].text().to_owned();
+    h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
+        doc: help_doc,
+        text: format!("{original}Z"),
+    }));
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let help_title = display::client_file_title_in(Some(&project), &help_file);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(status_message(&mut h), format!("Undid: Edit {help_title}"));
+    assert!(!status_message(&mut h).contains("client/"));
+    assert!(!status_message(&mut h).contains(".txt"));
+}
+
+#[test]
+fn r2_edit_guarded_undo_that_changed_nothing_reports_it() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-edit-skipped-undo") else {
+        eprintln!("skipping r2_edit_guarded_undo_that_changed_nothing_reports_it: data missing");
+        return;
+    };
+    let key = npc_with_drops(&project).expect("NPC with drops");
+    let target = RecordRef::new("npcs", key.clone());
+    let name = display::record_name(&project, "npcs", &key);
+    let old_hp = match value(&h, &target, "hp") {
+        Value::Int(number) => number,
+        other => panic!("hp is an int: {other:?}"),
+    };
+
+    // Project command (bulk edit) on one NPC, then a newer document edit.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::BulkEdit,
+        node_key: "table:npcs".to_owned(),
+    }));
+    settle(&mut h);
+    h.send(Msg::Bulk(BulkMsg::Filter(name.clone())));
+    settle(&mut h);
+    let row = {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("bulk dialog");
+        dialog
+            .shown
+            .iter()
+            .position(|&index| dialog.records[index].0 == key)
+            .expect("NPC shown by filter")
+    };
+    h.send(Msg::Bulk(BulkMsg::ToggleRow { row, checked: true }));
+    settle(&mut h);
+    h.send(Msg::Bulk(BulkMsg::IntText {
+        path: FieldPath::new("hp"),
+        text: (old_hp + 20).to_string(),
+    }));
+    settle(&mut h);
+    h.send(Msg::Bulk(BulkMsg::Apply));
+    settle(&mut h);
+
+    let doc = m47_v1_open_record(&mut h, "npcs", &key);
+    select_doc_tab(&mut h, &doc, "Combat");
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: doc.clone(),
+        path: FieldPath::new("hp"),
+        value: old_hp + 40,
+    }));
+    settle(&mut h);
+
+    // With the tree focused Undo picks the older project command, whose value
+    // was replaced by the newer document edit.
+    h.focus_widget(h.app().project_tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(value(&h, &target, "hp"), Value::Int(old_hp + 40));
+    assert_eq!(
+        status_message(&mut h),
+        format!("Nothing to undo: HP of {name} was changed again later")
+    );
 }

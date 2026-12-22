@@ -420,7 +420,8 @@ impl App {
         allow_errors: bool,
         is_export: bool,
     ) -> Option<u64> {
-        if !self.commit_focused_edit(ui) {
+        let committed = self.commit_focused_edit(ui);
+        if self.block_save_if_invalid(ui) || !committed {
             return None;
         }
         if self.build_state.active_token.is_some() {
@@ -743,7 +744,8 @@ impl App {
     /// Starts an export from the Export dialog's current state and updates the
     /// dialog's progress handles.
     pub(crate) fn start_export_from_dialog(&mut self, ui: &mut Ui<Msg>) {
-        if !self.commit_focused_edit(ui) {
+        let committed = self.commit_focused_edit(ui);
+        if self.block_save_if_invalid(ui) || !committed {
             return;
         }
         let Some(dialog) = self.export_dialog.as_ref() else {

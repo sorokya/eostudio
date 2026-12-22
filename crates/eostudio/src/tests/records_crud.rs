@@ -460,6 +460,8 @@ fn m5_a_rename_dialog_validates_rewrites_and_undoes_as_one_step() {
     }
 
     // The Edit menu names the project command while the tree has focus.
+    let renamed_item_name =
+        crate::display::record_name(&h.app().open.as_ref().unwrap().project, "items", &new_key);
     let tree = h.app().project_tree;
     h.focus_widget(tree);
     let _ = tree;
@@ -472,7 +474,7 @@ fn m5_a_rename_dialog_validates_rewrites_and_undoes_as_one_step() {
         items.iter().any(|(caption, _)| {
             caption
                 .replace('&', "")
-                .starts_with(&format!("Undo Rename key {item_key}"))
+                .starts_with(&format!("Undo Rename Item {renamed_item_name}"))
         }),
         "Edit menu names the command: {items:?}"
     );

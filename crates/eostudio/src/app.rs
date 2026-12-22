@@ -94,6 +94,35 @@ enum UndoChoice {
     Document,
 }
 
+/// The focused field/grid cell holding invalid typed text, if any.
+enum FocusedInvalid {
+    Field {
+        doc: DocKey,
+        path: FieldPath,
+        target: RecordRef,
+    },
+    GridCell {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+        target: RecordRef,
+        column_label: String,
+    },
+}
+
+fn binding_focus_id(binding: &FieldBinding) -> WidgetId {
+    match binding {
+        FieldBinding::IntSpin { widget } => widget.id(),
+        FieldBinding::IntEdit { widget } => widget.id(),
+        FieldBinding::Str { widget } => widget.id(),
+        FieldBinding::Bool { widget } => widget.id(),
+        FieldBinding::Checkbox { widget } => widget.id(),
+        FieldBinding::Enum { widget, .. } | FieldBinding::Choice { widget, .. } => widget.id(),
+        FieldBinding::Ref { field } => field.focus.id(),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PendingAppClose {
     Project,
@@ -752,16 +781,27 @@ impl App {
     /// Handles a user close request from the dock: documents ask before discarding a
     /// dirty record; tool panels still hide so View can restore them.
     fn request_close_panel(&mut self, ui: &mut Ui<Msg>, id: &str) {
-        if !self.commit_focused_edit(ui) {
-            return;
-        }
         if let Some(index) = self
             .documents
             .iter()
             .position(|document| document.key.panel_id() == id)
         {
             let key = self.documents[index].key.clone();
-            if self.documents[index].dirty {
+            // Commit the focused control (it may belong to this tab or another);
+            // invalid text is not a reason to block closing a different tab.
+            let _ = self.commit_focused_edit(ui);
+            let Some(index) = self
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let invalid = self.documents[index]
+                .editor
+                .as_ref()
+                .is_some_and(record_editor::has_invalid_input);
+            if self.documents[index].dirty || invalid {
                 let title =
                     document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
                 self.pending_close = Some(key);
@@ -829,7 +869,15 @@ impl App {
         };
         match result {
             ModalResult::Yes => {
-                if self.save_project(ui) {
+                let invalid = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == key)
+                    .and_then(|document| document.editor.as_ref())
+                    .is_some_and(record_editor::has_invalid_input);
+                if invalid {
+                    self.focus_document_invalid(ui, &key);
+                } else if self.save_project(ui) {
                     self.close_document_now(ui, &key);
                 }
             }
@@ -841,12 +889,56 @@ impl App {
         }
     }
 
+    /// Activates one document, focuses its first invalid field or cell and shows
+    /// the invalid-value status message. Returns whether the document had one.
+    fn focus_document_invalid(&mut self, ui: &mut Ui<Msg>, key: &DocKey) -> bool {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return false;
+        };
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == key)
+        else {
+            return false;
+        };
+        let panel = self.documents[index].panel;
+        ui.activate_panel(panel);
+        ui.relayout(self.form);
+        let focused = self.documents[index]
+            .editor
+            .as_mut()
+            .is_some_and(|editor| record_editor::focus_first_invalid(ui, editor, &project));
+        if focused {
+            status::set_message(
+                ui,
+                self.status,
+                "Fix the highlighted invalid value to continue",
+            );
+        }
+        focused
+    }
+
+    fn document_has_invalid_input(&self, document: &Document) -> bool {
+        document
+            .editor
+            .as_ref()
+            .is_some_and(record_editor::has_invalid_input)
+    }
+
+    fn any_invalid_input(&self) -> bool {
+        self.documents
+            .iter()
+            .any(|document| self.document_has_invalid_input(document))
+    }
+
     /// Whether closing the project or exiting would lose unsaved edits.
     fn has_unsaved_changes(&self) -> bool {
         self.open
             .as_ref()
             .is_some_and(|open| open.project.is_dirty())
             || self.documents.iter().any(|document| document.dirty)
+            || self.any_invalid_input()
     }
 
     /// Human-readable list of what would be lost on close or exit.
@@ -855,7 +947,7 @@ impl App {
         let mut items: Vec<String> = self
             .documents
             .iter()
-            .filter(|document| document.dirty)
+            .filter(|document| document.dirty || self.document_has_invalid_input(document))
             .map(|document| document_title(project, &document.key))
             .collect();
         if items.is_empty() && project.is_some_and(Project::is_dirty) {
@@ -868,9 +960,7 @@ impl App {
     }
 
     fn request_close_project(&mut self, ui: &mut Ui<Msg>) {
-        if !self.commit_focused_edit(ui) {
-            return;
-        }
+        let _ = self.commit_focused_edit(ui);
         if !self.has_unsaved_changes() {
             self.close_project_now(ui);
             return;
@@ -887,9 +977,7 @@ impl App {
     }
 
     fn request_exit(&mut self, ui: &mut Ui<Msg>) {
-        if !self.commit_focused_edit(ui) {
-            return;
-        }
+        let _ = self.commit_focused_edit(ui);
         if !self.has_unsaved_changes() {
             self.exit_now(ui);
             return;
@@ -1622,9 +1710,7 @@ impl App {
     /// Opens or creates another project, asking Save / Don't Save / Cancel first when the
     /// current project has unsaved edits (matching Close Project and Exit).
     pub(crate) fn request_project_switch(&mut self, ui: &mut Ui<Msg>, target: PendingSwitch) {
-        if !self.commit_focused_edit(ui) {
-            return;
-        }
+        let _ = self.commit_focused_edit(ui);
         if self.open.is_none() || !self.has_unsaved_changes() {
             self.complete_project_switch(ui, target);
             return;
@@ -1868,10 +1954,8 @@ impl App {
         else {
             return false;
         };
-        if !self.commit_focused_edit(ui) {
-            return false;
-        }
-        if self.block_save_if_invalid(ui) {
+        let committed = self.commit_focused_edit(ui);
+        if self.block_save_if_invalid(ui) || !committed {
             return false;
         }
         let Some(result) = self.edit_project(|project, _| project.save(&NativeFs, &root)) else {
@@ -2476,12 +2560,10 @@ impl App {
     }
 
     fn close_all_documents(&mut self, ui: &mut Ui<Msg>) {
-        if !self.commit_focused_edit(ui) {
-            return;
-        }
+        let _ = self.commit_focused_edit(ui);
         let mut prompted = false;
         while !self.documents.is_empty() {
-            if self.documents[0].dirty {
+            if self.documents[0].dirty || self.document_has_invalid_input(&self.documents[0]) {
                 let id = self.documents[0].key.panel_id();
                 self.request_close_panel(ui, &id);
                 prompted = true;
@@ -2609,7 +2691,21 @@ impl App {
 
     fn undo_redo(&mut self, ui: &mut Ui<Msg>, undo: bool) {
         // r2-maps: finish any live map stroke here before undoing/redoing.
-        if !self.commit_focused_edit(ui) {
+        let committed = self.commit_focused_edit(ui);
+        let invalid = self.focused_invalid_input(ui);
+        if !committed || invalid.is_some() {
+            if let Some(invalid) = invalid {
+                let subject = self.restore_focused_invalid_field(ui, &invalid);
+                status::set_message(
+                    ui,
+                    self.status,
+                    format!(
+                        "{}: Restore {subject}",
+                        if undo { "Undid" } else { "Redid" }
+                    ),
+                );
+                self.refresh_commands(ui);
+            }
             return;
         }
         let active_index = ui[self.dock]
@@ -2631,10 +2727,15 @@ impl App {
                 .quest
                 .as_ref()
                 .is_some_and(|quest| crate::quest_doc::undo_label(quest, undo).is_some());
-            let project_can = self
-                .project_undo
-                .undo_candidate_matching(|command| project_command_affects_doc(command, &key))
-                .is_some();
+            let project_can = if undo {
+                self.project_undo
+                    .undo_candidate_matching(|command| project_command_affects_doc(command, &key))
+                    .is_some()
+            } else {
+                self.project_undo
+                    .redo_candidate_matching(|command| project_command_affects_doc(command, &key))
+                    .is_some()
+            };
             if quest_can || !project_can {
                 crate::quest_doc::undo_redo(self, ui, &key, undo);
                 return;
@@ -2666,7 +2767,7 @@ impl App {
                 })
             }
             .map(|(command, _)| command.clone());
-            let Some(candidate) = candidate else {
+            if candidate.is_none() {
                 status::set_message(
                     ui,
                     self.status,
@@ -2677,11 +2778,8 @@ impl App {
                     },
                 );
                 return;
-            };
-            let action_label = undo_action_label(
-                self.open.as_ref().map(|open| open.project.as_ref()),
-                &candidate,
-            );
+            }
+            let project_before = self.open.as_ref().map(|open| open.project.clone());
             let project_undo = &mut self.project_undo;
             let Some(result) = edit_project_fields(
                 &mut self.open,
@@ -2707,29 +2805,51 @@ impl App {
                 return;
             };
             match result {
-                Ok(Some((command, _))) => {
-                    let effects = command_effects(&command, !undo);
-                    let notice = self.apply_project_effects(ui, &effects);
-                    if tree_focus {
-                        self.tree_focused.store(true, Ordering::Relaxed);
-                    }
-                    status::set_message(
-                        ui,
-                        self.status,
-                        notice.unwrap_or_else(|| {
-                            format!("{}: {action_label}", if undo { "Undid" } else { "Redid" })
-                        }),
-                    );
-                }
-                Ok(None) => status::set_message(
-                    ui,
-                    self.status,
-                    if undo {
-                        "Nothing to undo"
+                Ok(outcome) => {
+                    if let Some((command, _)) = outcome.command {
+                        let label_project = if undo {
+                            project_before.as_deref()
+                        } else {
+                            self.open.as_ref().map(|open| open.project.as_ref())
+                        };
+                        let action_label = undo_action_label(label_project, &command);
+                        let effects = command_effects(&command, !undo);
+                        let notice = self.apply_project_effects(ui, &effects);
+                        if tree_focus {
+                            self.tree_focused.store(true, Ordering::Relaxed);
+                        }
+                        status::set_message(
+                            ui,
+                            self.status,
+                            notice.unwrap_or_else(|| {
+                                format!("{}: {action_label}", if undo { "Undid" } else { "Redid" })
+                            }),
+                        );
+                    } else if let Some(skipped) = outcome.skipped {
+                        let subject = undo_action_subject(
+                            self.open.as_ref().map(|open| open.project.as_ref()),
+                            &skipped,
+                        );
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!(
+                                "Nothing to {}: {subject} was changed again later",
+                                if undo { "undo" } else { "redo" }
+                            ),
+                        );
                     } else {
-                        "Nothing to redo"
-                    },
-                ),
+                        status::set_message(
+                            ui,
+                            self.status,
+                            if undo {
+                                "Nothing to undo"
+                            } else {
+                                "Nothing to redo"
+                            },
+                        );
+                    }
+                }
                 Err(error) => {
                     status::set_message(ui, self.status, format!("Edit failed: {error}"));
                 }
@@ -2749,20 +2869,6 @@ impl App {
             self.documents[index].key,
             DocKey::Gfx(_) | DocKey::GfxSheet { .. } | DocKey::GfxPaint { .. }
         );
-        let step_command = {
-            let document = &self.documents[index];
-            if undo {
-                document.undo.undo_command().cloned()
-            } else {
-                document.undo.redo_command().cloned()
-            }
-        };
-        let action_label = step_command.as_ref().map(|command| {
-            undo_action_label(
-                self.open.as_ref().map(|open| open.project.as_ref()),
-                command,
-            )
-        });
         let result = {
             let document = &mut self.documents[index];
             edit_project_fields(
@@ -2771,9 +2877,9 @@ impl App {
                 &self.bitmaps,
                 |project, refs| {
                     if undo {
-                        document.undo.undo(project, refs)
+                        document.undo.undo_matching(project, refs, |_| true)
                     } else {
-                        document.undo.redo(project, refs)
+                        document.undo.redo_matching(project, refs, |_| true)
                     }
                 },
             )
@@ -2782,9 +2888,85 @@ impl App {
             return;
         };
         match result {
-            Ok(true) => {
-                let action = action_label.unwrap_or_else(|| "Edit".to_owned());
-                if is_gfx {
+            Ok(outcome) => {
+                if let Some((command, _)) = outcome.command {
+                    let action = undo_action_label(
+                        self.open.as_ref().map(|open| open.project.as_ref()),
+                        &command,
+                    );
+                    if is_gfx {
+                        {
+                            let document = &mut self.documents[index];
+                            document.dirty = !document.undo.is_clean_at(document.save_point);
+                            let panel = document.panel;
+                            let dirty = document.dirty;
+                            ui.set_panel_dirty(panel, dirty);
+                        }
+                        let effects = command_effects(&command, !undo);
+                        let notice = self.apply_gfx_effects(ui, &effects);
+                        status::set_message(
+                            ui,
+                            self.status,
+                            notice.unwrap_or_else(|| {
+                                format!("{}: {action}", if undo { "Undid" } else { "Redid" })
+                            }),
+                        );
+                        return;
+                    }
+                    let service = self.ref_ui.service();
+                    {
+                        let Some(open) = self.open.as_ref() else {
+                            return;
+                        };
+                        let document = &mut self.documents[index];
+                        document.dirty = !document.undo.is_clean_at(document.save_point);
+                        let panel = document.panel;
+                        let dirty = document.dirty;
+                        ui.set_panel_dirty(panel, dirty);
+                        if let Some(editor) = document.editor.as_mut() {
+                            record_editor::sync_nested_selection(ui, editor);
+                            record_editor::refresh_record_editor(
+                                ui,
+                                editor,
+                                &open.project,
+                                service,
+                            );
+                        } else if let Some(formula) = document.formula.as_mut() {
+                            crate::formula_doc::refresh_formula_doc(ui, formula, &open.project);
+                        } else if matches!(document.key, DocKey::Text(_)) {
+                            crate::help_doc::refresh_document(ui, document, &open.project);
+                        } else if matches!(document.key, DocKey::Map(_)) {
+                            let map_key = match &document.key {
+                                DocKey::Map(key) => Some(key.clone()),
+                                _ => None,
+                            };
+                            if let Some(map_key) = map_key
+                                && let Some(source) = self.bitmaps.as_ref()
+                                && let Some(map) = open.project.map_documents.get(&map_key)
+                                && let Some(state) = document.map.as_mut()
+                            {
+                                map_doc::refresh(ui, state, map, &open.project, source);
+                            }
+                        }
+                    }
+                    self.refresh_map_after_change(ui, index, true);
+                    if matches!(doc_key, DocKey::Formulas) {
+                        self.refresh_open_record_editors(ui);
+                    }
+                    status::set_message(
+                        ui,
+                        self.status,
+                        format!("{}: {action}", if undo { "Undid" } else { "Redid" }),
+                    );
+                    self.refresh_doc_name_and_tree(ui, &doc_key);
+                    self.refresh_commands(ui);
+                    self.sync_caption(ui);
+                    if let Some(changed) = changed {
+                        self.schedule_validation(ui, Some(changed), false);
+                    } else if matches!(doc_key, DocKey::Text(_)) {
+                        self.schedule_validation(ui, None, false);
+                    }
+                } else {
                     {
                         let document = &mut self.documents[index];
                         document.dirty = !document.undo.is_clean_at(document.save_point);
@@ -2792,78 +2974,33 @@ impl App {
                         let dirty = document.dirty;
                         ui.set_panel_dirty(panel, dirty);
                     }
-                    let notice = step_command.as_ref().and_then(|command| {
-                        let effects = command_effects(command, !undo);
-                        self.apply_gfx_effects(ui, &effects)
-                    });
-                    status::set_message(
-                        ui,
-                        self.status,
-                        notice.unwrap_or_else(|| {
-                            format!("{}: {action}", if undo { "Undid" } else { "Redid" })
-                        }),
-                    );
-                    return;
-                }
-                let service = self.ref_ui.service();
-                {
-                    let Some(open) = self.open.as_ref() else {
-                        return;
-                    };
-                    let document = &mut self.documents[index];
-                    document.dirty = !document.undo.is_clean_at(document.save_point);
-                    let panel = document.panel;
-                    let dirty = document.dirty;
-                    ui.set_panel_dirty(panel, dirty);
-                    if let Some(editor) = document.editor.as_mut() {
-                        record_editor::sync_nested_selection(ui, editor);
-                        record_editor::refresh_record_editor(ui, editor, &open.project, service);
-                    } else if let Some(formula) = document.formula.as_mut() {
-                        crate::formula_doc::refresh_formula_doc(ui, formula, &open.project);
-                    } else if matches!(document.key, DocKey::Text(_)) {
-                        crate::help_doc::refresh_document(ui, document, &open.project);
-                    } else if matches!(document.key, DocKey::Map(_)) {
-                        let map_key = match &document.key {
-                            DocKey::Map(key) => Some(key.clone()),
-                            _ => None,
-                        };
-                        if let Some(map_key) = map_key
-                            && let Some(source) = self.bitmaps.as_ref()
-                            && let Some(map) = open.project.map_documents.get(&map_key)
-                            && let Some(state) = document.map.as_mut()
-                        {
-                            map_doc::refresh(ui, state, map, &open.project, source);
-                        }
+                    self.refresh_commands(ui);
+                    self.sync_caption(ui);
+                    if let Some(skipped) = outcome.skipped {
+                        let subject = undo_action_subject(
+                            self.open.as_ref().map(|open| open.project.as_ref()),
+                            &skipped,
+                        );
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!(
+                                "Nothing to {}: {subject} was changed again later",
+                                if undo { "undo" } else { "redo" }
+                            ),
+                        );
+                    } else {
+                        status::set_message(
+                            ui,
+                            self.status,
+                            if undo {
+                                "Nothing to undo"
+                            } else {
+                                "Nothing to redo"
+                            },
+                        );
                     }
                 }
-                self.refresh_map_after_change(ui, index, true);
-                if matches!(doc_key, DocKey::Formulas) {
-                    self.refresh_open_record_editors(ui);
-                }
-                status::set_message(
-                    ui,
-                    self.status,
-                    format!("{}: {action}", if undo { "Undid" } else { "Redid" }),
-                );
-                self.refresh_doc_name_and_tree(ui, &doc_key);
-                self.refresh_commands(ui);
-                self.sync_caption(ui);
-                if let Some(changed) = changed {
-                    self.schedule_validation(ui, Some(changed), false);
-                } else if matches!(doc_key, DocKey::Text(_)) {
-                    self.schedule_validation(ui, None, false);
-                }
-            }
-            Ok(false) => {
-                status::set_message(
-                    ui,
-                    self.status,
-                    if undo {
-                        "Nothing to undo"
-                    } else {
-                        "Nothing to redo"
-                    },
-                );
             }
             Err(error) => {
                 status::set_message(ui, self.status, format!("Edit failed: {error}"));
@@ -4091,8 +4228,8 @@ impl App {
     /// Commits the focused control's pending edit (spin box text, open grid
     /// cell, etc.) exactly as leaving it would, without moving focus, caret or
     /// selection, and processes the resulting message before a shortcut action
-    /// continues. Returns false after the existing invalid-field handling when
-    /// the typed value is invalid.
+    /// continues. Returns false when the focused field still holds invalid text.
+    /// Callers that save, build or export also call `block_save_if_invalid`.
     pub(crate) fn commit_focused_edit(&mut self, ui: &mut Ui<Msg>) -> bool {
         let committed = ui.commit_focused_edit();
         loop {
@@ -4104,22 +4241,97 @@ impl App {
                 self.update(message, ui);
             }
         }
-        if !committed {
-            if !self.block_save_if_invalid(ui) {
-                status::set_message(
-                    ui,
-                    self.status,
-                    "Fix the highlighted invalid value before saving",
-                );
-            }
-            return false;
-        }
-        !self.block_save_if_invalid(ui)
+        committed && self.focused_invalid_input(ui).is_none()
     }
 
-    /// Blocks saving while any open record form holds invalid input, activating
-    /// that document and focusing its first invalid field or cell.
-    fn block_save_if_invalid(&mut self, ui: &mut Ui<Msg>) -> bool {
+    /// The focused field or grid cell holding invalid typed text, if any.
+    fn focused_invalid_input(&self, ui: &Ui<Msg>) -> Option<FocusedInvalid> {
+        let focused = ui.focused()?;
+        for document in &self.documents {
+            let Some(editor) = document.editor.as_ref() else {
+                continue;
+            };
+            for (path, binding) in &editor.fields {
+                if binding_focus_id(binding) == focused && editor.field_errors.contains_key(path) {
+                    return Some(FocusedInvalid::Field {
+                        doc: document.key.clone(),
+                        path: path.clone(),
+                        target: editor.target.clone(),
+                    });
+                }
+            }
+            for (path, grid) in &editor.grids {
+                if grid.grid.id() != focused {
+                    continue;
+                }
+                let errors = grid.errors.borrow();
+                if errors.is_empty() {
+                    continue;
+                }
+                let cell = ui[grid.grid]
+                    .caret()
+                    .filter(|cell| errors.contains_key(cell))
+                    .or_else(|| errors.keys().next().copied());
+                if let Some((row, col)) = cell {
+                    let column_label = grid
+                        .columns
+                        .get(col)
+                        .map(|column| column.label.clone())
+                        .unwrap_or_else(|| "Cell".to_owned());
+                    return Some(FocusedInvalid::GridCell {
+                        doc: document.key.clone(),
+                        path: path.clone(),
+                        row,
+                        col,
+                        target: editor.target.clone(),
+                        column_label,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    /// Restores the focused invalid field to its stored valid text and returns a
+    /// plain subject for the status bar ("HP of Goat").
+    fn restore_focused_invalid_field(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        invalid: &FocusedInvalid,
+    ) -> String {
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        let project_ref = project.as_deref();
+        match invalid {
+            FocusedInvalid::Field { doc, path, target } => {
+                self.set_record_field_error(ui, doc, path, None);
+                self.refresh_field_for_doc(ui, doc, path);
+                let field = crate::display::field_path_label(
+                    project_ref.and_then(|project| project.schema(&target.table)),
+                    path.as_str(),
+                );
+                let name = crate::display::record_name_opt(project_ref, &target.table, &target.key);
+                format!("{field} of {name}")
+            }
+            FocusedInvalid::GridCell {
+                doc,
+                path,
+                row,
+                col,
+                target,
+                column_label,
+            } => {
+                self.clear_grid_cell_error(doc, path, *row, *col);
+                self.refresh_grid_for_doc(ui, doc, path);
+                let name = crate::display::record_name_opt(project_ref, &target.table, &target.key);
+                format!("{column_label} of {name}")
+            }
+        }
+    }
+
+    /// Blocks saving, building and exporting while any open record form holds
+    /// invalid input, activating that document and focusing its first invalid
+    /// field or cell.
+    pub(crate) fn block_save_if_invalid(&mut self, ui: &mut Ui<Msg>) -> bool {
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return false;
         };
@@ -4140,7 +4352,7 @@ impl App {
         status::set_message(
             ui,
             self.status,
-            "Fix the highlighted invalid value before saving",
+            "Fix the highlighted invalid value to continue",
         );
         true
     }
@@ -8201,12 +8413,17 @@ impl App {
     }
 
     fn undo_redo_labels(&self, ui: &Ui<Msg>) -> (Option<String>, Option<String>) {
+        let project = self.open.as_ref().map(|open| open.project.as_ref());
         let active_document = self.active_open_document(ui);
         let tree_focus = self.tree_or_filter_focused(ui);
         if tree_focus || active_document.is_none() {
             return (
-                self.project_undo.undo_command().map(Command::label),
-                self.project_undo.redo_command().map(Command::label),
+                self.project_undo
+                    .undo_command()
+                    .map(|command| undo_action_label(project, command)),
+                self.project_undo
+                    .redo_command()
+                    .map(|command| undo_action_label(project, command)),
             );
         }
         let Some(index) = self.active_document_index(ui) else {
@@ -8224,20 +8441,26 @@ impl App {
                     if undo {
                         self.project_undo
                             .undo_candidate_matching(affects)
-                            .map(|(command, _)| command.label())
+                            .map(|(command, _)| undo_action_label(project, command))
                     } else {
                         self.project_undo
                             .redo_candidate_matching(affects)
-                            .map(|(command, _)| command.label())
+                            .map(|(command, _)| undo_action_label(project, command))
                     }
                 }
                 UndoChoice::Document => {
                     if let Some(quest) = document.quest.as_ref() {
                         crate::quest_doc::undo_label(quest, undo).map(str::to_owned)
                     } else if undo {
-                        document.undo.undo_command().map(Command::label)
+                        document
+                            .undo
+                            .undo_command()
+                            .map(|command| undo_action_label(project, command))
                     } else {
-                        document.undo.redo_command().map(Command::label)
+                        document
+                            .undo
+                            .redo_command()
+                            .map(|command| undo_action_label(project, command))
                     }
                 }
             };
@@ -8690,6 +8913,7 @@ fn project_command_affects_doc(command: &Command, document: &DocKey) -> bool {
             },
         ) if table == doc_table => key == old || key == new,
         (Command::RenameMapKey { old, new }, DocKey::Map(key)) => key == old || key == new,
+        (Command::RenameQuestKey { old, new }, DocKey::Quest(key)) => key == old || key == new,
         (Command::Schema(schema), DocKey::Schema(table)) => schema.table() == table,
         (Command::Schema(schema), DocKey::Record { table, .. }) => schema.table() == table,
         (Command::Composite(commands), doc) => commands
@@ -8754,28 +8978,46 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         Command::SetFormula { field, .. } => {
             format!("Change {} formula", crate::display::formula_label(field))
         }
-        Command::SetGfxName { number, .. } => format!("Rename graphics library {number}"),
+        Command::SetGfxName {
+            number: _,
+            old,
+            new,
+        } => match new {
+            Some(name) => format!("Rename graphics library to {name}"),
+            None => match old {
+                Some(name) => format!("Reset graphics library name from {name}"),
+                None => "Rename graphics library".to_owned(),
+            },
+        },
         Command::SetGfxBitmap {
             file,
             id,
             before,
             after,
             ..
-        } => match (before, after) {
-            (None, Some(_)) => format!("Add {file} bitmap {id}"),
-            (Some(_), None) => format!("Remove {file} bitmap {id}"),
-            _ => format!("Replace {file} bitmap {id}"),
-        },
+        } => {
+            let entry_id = eostudio_core::gfx_lib::entry_id_for_resource(file, *id).unwrap_or(*id);
+            let entry = crate::display::gfx_sheet_title(project, file, entry_id);
+            match (before, after) {
+                (None, Some(_)) => format!("Add {entry}"),
+                (Some(_), None) => format!("Remove {entry}"),
+                _ => format!("Replace {entry}"),
+            }
+        }
         Command::SetClientFile {
             path,
             before,
             after,
             ..
-        } => match (before, after) {
-            (None, Some(_)) => format!("Create {path}"),
-            (Some(_), None) => format!("Delete {path}"),
-            _ => format!("Edit {path}"),
-        },
+        } => {
+            let relative = path.strip_prefix("client/").unwrap_or(path);
+            let title = crate::display::client_file_title_in(project, relative);
+            match (before, after) {
+                (None, Some(_)) => format!("Create {title}"),
+                (Some(_), None) => format!("Delete {title}"),
+                _ => format!("Edit {title}"),
+            }
+        }
         Command::CreateRecord { table, key, .. } => format!(
             "Create {} {}",
             crate::display::table_singular_title(table),
@@ -8786,12 +9028,23 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
             crate::display::table_singular_title(table),
             record_name(table, key)
         ),
-        Command::RenameKey { table, old, .. } => format!(
-            "Rename {} {}",
-            crate::display::table_singular_title(table),
-            record_name(table, old)
-        ),
-        Command::CreateMap { key, .. } | Command::DuplicateMap { key, .. } => {
+        Command::RenameKey { table, old, new } => {
+            let key = if project
+                .and_then(|project| project.tables.get(table))
+                .is_some_and(|records| records.contains_key(new))
+            {
+                new
+            } else {
+                old
+            };
+            format!(
+                "Rename {} {}",
+                crate::display::table_singular_title(table),
+                record_name(table, key)
+            )
+        }
+        Command::CreateMap { key, .. } => format!("Create map {}", record_name("maps", key)),
+        Command::DuplicateMap { key, .. } => {
             format!("Duplicate map {}", record_name("maps", key))
         }
         Command::DeleteMap { key, .. } => format!("Delete map {}", record_name("maps", key)),
@@ -8829,7 +9082,8 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
                 record_name("maps", map)
             )
         }
-        Command::CreateQuest { key, .. } | Command::DuplicateQuest { key, .. } => {
+        Command::CreateQuest { key, .. } => format!("Create quest {}", record_name("quests", key)),
+        Command::DuplicateQuest { key, .. } => {
             format!("Duplicate quest {}", record_name("quests", key))
         }
         Command::DeleteQuest { key, .. } => format!("Delete quest {}", record_name("quests", key)),
@@ -8845,31 +9099,68 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         Command::Schema(command) => command.label(),
         Command::Composite(commands) => {
             if let Some(Command::SetValue { target, path, .. }) = commands.first()
-                && commands.len() > 1
-                && commands.iter().all(|command| {
-                    matches!(
-                        command,
-                        Command::SetValue {
-                            target: other_target,
-                            path: other_path,
-                            ..
-                        } if other_target.table == target.table && other_path == path
-                    )
-                })
+                && commands
+                    .iter()
+                    .all(|command| matches!(command, Command::SetValue { .. }))
             {
-                let noun = crate::display::table_title(&target.table);
-                return format!(
-                    "Change {} of {} {}",
-                    field_name(&target.table, path),
-                    commands.len(),
-                    noun
-                );
+                let mut targets: BTreeSet<(String, Key)> = BTreeSet::new();
+                for command in commands {
+                    if let Command::SetValue { target, .. } = command {
+                        targets.insert((target.table.clone(), target.key.clone()));
+                    }
+                }
+                if targets.len() == 1
+                    && let Some((table, key)) = targets.iter().next()
+                {
+                    return format!(
+                        "Change {} of {}",
+                        field_name(table, path),
+                        record_name(table, key)
+                    );
+                }
+                if targets.len() > 1 {
+                    return format!(
+                        "Change {} of {} {}",
+                        field_name(&target.table, path),
+                        targets.len(),
+                        crate::display::table_title(&target.table)
+                    );
+                }
             }
             commands
                 .first()
                 .map(|command| undo_action_label(project, command))
                 .unwrap_or_else(|| "Edit".to_owned())
         }
+    }
+}
+
+/// Subject phrase for a guarded command skipped because a newer edit replaced
+/// its field ("HP of Goat"), used in the "changed again later" status message.
+fn undo_action_subject(project: Option<&Project>, command: &Command) -> String {
+    let record_name = |table: &str, key: &Key| crate::display::record_name_opt(project, table, key);
+    let field_name = |table: &str, path: &FieldPath| {
+        let schema = project.and_then(|project| project.schema(table));
+        crate::display::field_path_label(schema, path.as_str())
+    };
+    match command {
+        Command::SetValue { target, path, .. } => format!(
+            "{} of {}",
+            field_name(&target.table, path),
+            record_name(&target.table, &target.key)
+        ),
+        Command::Composite(commands) => commands
+            .iter()
+            .find_map(|command| match command {
+                Command::SetValue { target, path, .. } => Some(format!(
+                    "{} of {}",
+                    field_name(&target.table, path),
+                    record_name(&target.table, &target.key)
+                )),
+                _ => None,
+            })
+            .unwrap_or_else(|| undo_action_label(project, command)),
+        _ => undo_action_label(project, command),
     }
 }
 
