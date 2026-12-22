@@ -201,6 +201,11 @@ pub struct App {
     pub(crate) folder_pick: Option<dialogs::folder::FolderPick>,
     pub(crate) loss_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) build_state: crate::shell::build::BuildState,
+    /// The one Changed on Disk dialog for external changes and save conflicts.
+    pub(crate) changed_on_disk_dialog: Option<dialogs::changed_on_disk::ChangedOnDiskDialog>,
+    /// Incremented whenever the open project session changes; background
+    /// builds tied to an older session drop their result.
+    pub(crate) open_generation: u64,
     pub(crate) pending_loss_after_open: Option<crate::dialogs::messages::LossContent>,
     pub(crate) ref_ui: RefUi,
     /// Shared renderer bitmap source for the open project.
@@ -410,6 +415,8 @@ impl Application for App {
             folder_pick: None,
             loss_file_dialog: None,
             build_state: crate::shell::build::BuildState::new(),
+            changed_on_disk_dialog: None,
+            open_generation: 0,
             pending_loss_after_open: None,
             ref_ui: RefUi::new(ref_picker),
             bitmaps: None,
@@ -1654,6 +1661,8 @@ impl App {
     }
 
     pub(crate) fn open_project(&mut self, ui: &mut Ui<Msg>, path: PathBuf) {
+        self.open_generation = self.open_generation.wrapping_add(1);
+        self.build_state.project_changed();
         let path = if path.is_absolute() {
             path
         } else if let Ok(cwd) = std::env::current_dir() {
@@ -1706,6 +1715,11 @@ impl App {
     }
 
     pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
+        self.open_generation = self.open_generation.wrapping_add(1);
+        self.build_state.project_changed();
+        if let Some(dialog) = self.changed_on_disk_dialog.take() {
+            ui.close(dialog.form);
+        }
         self.capture_workspace(ui);
         self.close_welcome(ui);
         self.watch.detach();
@@ -1849,6 +1863,28 @@ impl App {
         else {
             return false;
         };
+        let conflicts = self
+            .open
+            .as_ref()
+            .map(|open| open.project.save_conflicts(&NativeFs, &root))
+            .unwrap_or_default();
+        if !conflicts.is_empty() {
+            crate::watch::show_save_conflicts(self, ui, &conflicts);
+            return false;
+        }
+        self.save_project_now(ui)
+    }
+
+    /// Performs the save after any Changed on Disk conflicts were resolved
+    /// (or when Save was chosen as Keep Mine).
+    pub(crate) fn save_project_now(&mut self, ui: &mut Ui<Msg>) -> bool {
+        let Some(root) = self
+            .open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned())
+        else {
+            return false;
+        };
         if self.block_save_if_invalid(ui) {
             return false;
         }
@@ -1893,6 +1929,11 @@ impl App {
     }
 
     fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
+        self.open_generation = self.open_generation.wrapping_add(1);
+        self.build_state.project_changed();
+        if let Some(dialog) = self.changed_on_disk_dialog.take() {
+            ui.close(dialog.form);
+        }
         self.pending_app_close = None;
         self.save_panel_columns(ui);
         self.capture_workspace(ui);
@@ -4817,19 +4858,36 @@ impl App {
     ) -> Option<String> {
         let mut changed_gfx_files: Vec<String> = Vec::new();
         for effect in effects {
-            if let ProjectEffect::GfxChanged { file, changes } = effect {
-                for (id, png) in changes {
-                    if let Some(source) = self.bitmaps.as_ref() {
-                        source.set_png_bytes(file, *id, png.clone());
+            match effect {
+                ProjectEffect::GfxChanged { file, changes } => {
+                    for (id, png) in changes {
+                        if let Some(source) = self.bitmaps.as_ref() {
+                            source.set_png_bytes(file, *id, png.clone());
+                        }
+                        if let Some(thumbs) = self.ref_ui.service() {
+                            thumbs.set_bitmap(file, *id, png.clone());
+                        }
+                        self.tree.set_gfx_bitmap(file, *id, png.clone());
                     }
-                    if let Some(thumbs) = self.ref_ui.service() {
-                        thumbs.set_bitmap(file, *id, png.clone());
+                    if !changed_gfx_files.contains(file) {
+                        changed_gfx_files.push(file.clone());
                     }
-                    self.tree.set_gfx_bitmap(file, *id, png.clone());
                 }
-                if !changed_gfx_files.contains(file) {
-                    changed_gfx_files.push(file.clone());
+                ProjectEffect::GfxReloaded { file, ids } => {
+                    for id in ids {
+                        if let Some(source) = self.bitmaps.as_ref() {
+                            source.clear_png_bytes(file, *id);
+                        }
+                        if let Some(thumbs) = self.ref_ui.service() {
+                            thumbs.clear_bitmap(file, *id);
+                        }
+                        self.tree.clear_gfx_bitmap(file, *id);
+                    }
+                    if !changed_gfx_files.contains(file) {
+                        changed_gfx_files.push(file.clone());
+                    }
                 }
+                _ => {}
             }
         }
         if let Some(open) = self.open.as_ref() {
@@ -4870,6 +4928,20 @@ impl App {
                             thumbs.set_bitmap(file, *id, png.clone());
                         }
                         self.tree.set_gfx_bitmap(file, *id, png.clone());
+                    }
+                    if !changed_gfx_files.contains(file) {
+                        changed_gfx_files.push(file.clone());
+                    }
+                }
+                ProjectEffect::GfxReloaded { file, ids } => {
+                    for id in ids {
+                        if let Some(source) = self.bitmaps.as_ref() {
+                            source.clear_png_bytes(file, *id);
+                        }
+                        if let Some(thumbs) = self.ref_ui.service() {
+                            thumbs.clear_bitmap(file, *id);
+                        }
+                        self.tree.clear_gfx_bitmap(file, *id);
                     }
                     if !changed_gfx_files.contains(file) {
                         changed_gfx_files.push(file.clone());
@@ -8407,6 +8479,11 @@ pub(crate) enum ProjectEffect {
     GfxChanged {
         file: String,
         changes: Vec<(u32, Option<Vec<u8>>)>,
+    },
+    /// External disk reload: clear overrides and caches, then refresh docs.
+    GfxReloaded {
+        file: String,
+        ids: Vec<u32>,
     },
     ClientFilesChanged {
         deleted: Vec<String>,

@@ -60,10 +60,22 @@ pub enum WatchMsg {
     Changed { paths: Vec<String> },
     /// The watcher could not be started; the message is shown in Output.
     Unavailable(String),
-    /// The user chose "Reload" on a changed-on-disk document.
-    Reload(DocKey),
-    /// The user chose "Keep Mine" on a changed-on-disk document.
-    KeepMine(DocKey),
+    /// The Changed on Disk dialog's selected item changed.
+    ChangedOnDiskSelect(usize),
+    /// Keep Mine for the selected item.
+    ChangedOnDiskKeep,
+    /// Use Disk for the selected item.
+    ChangedOnDiskUse,
+    /// Keep Mine for every listed item.
+    ChangedOnDiskKeepAll,
+    /// Use Disk for every listed item.
+    ChangedOnDiskUseAll,
+    /// Toggle the difference preview for the selected item.
+    ChangedOnDiskShowDiff,
+    /// Cancel the dialog without saving.
+    ChangedOnDiskCancel,
+    /// The dialog window was closed with its close button.
+    ChangedOnDiskClosed,
 }
 
 /// Events from the Git panel, Git menu and semantic diff/history documents (M10 B).

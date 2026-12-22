@@ -1,13 +1,17 @@
 //! Build/Import/Export background jobs, progress in Output, validation
 //! override prompting and opening loss reports (M11 C, DESIGN.md §6.9).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use bevel::{MessageButtons, MessageIcon, ModalResult, Ui};
 use eostudio_core::index::RefIndex;
 use eostudio_core::project::{
-    Manifest, NativeFs, Project, Target, create_project_files, ordered_target_names,
+    DirEntry, Fs, FsError, Manifest, NativeFs, Project, Target, create_project_files,
+    ordered_target_names,
 };
 use eostudio_core::schema::presets;
 use eostudio_core::validate;
@@ -82,6 +86,10 @@ pub struct BuildState {
     pub active_request: Option<(JobRequest, bool)>,
     pub pending_override: Option<(JobRequest, bool)>,
     pub active_token: Option<u64>,
+    /// Open-project generation a build/export job belongs to (None for imports).
+    pub active_generation: Option<u64>,
+    /// Cancel flag shared with the running build/export job.
+    pub active_cancel: Option<Arc<AtomicBool>>,
     pub last_opened_folder: Option<String>,
 }
 
@@ -91,6 +99,150 @@ impl BuildState {
             next_token: 1,
             ..Self::default()
         }
+    }
+
+    /// Detaches any build/export job tied to the previous open project, so
+    /// its result is dropped when it arrives.
+    pub(crate) fn project_changed(&mut self) {
+        if self.active_generation.is_some() {
+            if let Some(cancel) = self.active_cancel.as_ref() {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            self.active_token = None;
+            self.active_request = None;
+            self.pending_override = None;
+            self.active_generation = None;
+            self.active_cancel = None;
+        }
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.active_cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+}
+
+/// Filesystem passed to the background build: refuses writes once cancelled
+/// and remembers what it overwrote so a cancelled export leaves no partial
+/// output behind.
+struct JobFs {
+    inner: NativeFs,
+    cancel: Arc<AtomicBool>,
+    backups: Mutex<BTreeMap<String, Option<Vec<u8>>>>,
+    created_dirs: Mutex<Vec<String>>,
+}
+
+impl JobFs {
+    fn new(cancel: Arc<AtomicBool>) -> Self {
+        Self {
+            inner: NativeFs,
+            cancel,
+            backups: Mutex::new(BTreeMap::new()),
+            created_dirs: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn cleanup(&self) {
+        let backups = std::mem::take(
+            &mut *self
+                .backups
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+        );
+        for (path, original) in backups.into_iter().rev() {
+            match original {
+                Some(bytes) => {
+                    let _ = self.inner.write(&path, &bytes);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+        let mut dirs = std::mem::take(
+            &mut *self
+                .created_dirs
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+        );
+        dirs.sort_by_key(|path| std::cmp::Reverse(path.len()));
+        dirs.dedup();
+        for dir in dirs {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
+impl Fs for JobFs {
+    fn read(&self, path: &str) -> Result<Vec<u8>, FsError> {
+        self.inner.read(path)
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FsError> {
+        if self.cancelled() {
+            return Err(FsError::Other {
+                path: path.to_owned(),
+                message: "build cancelled".to_owned(),
+            });
+        }
+        let mut backups = self
+            .backups
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !backups.contains_key(path) {
+            let original = if self.inner.exists(path)? {
+                Some(self.inner.read(path)?)
+            } else {
+                None
+            };
+            backups.insert(path.to_owned(), original);
+        }
+        drop(backups);
+        self.inner.write(path, bytes)
+    }
+
+    fn create_dir_all(&self, path: &str) -> Result<(), FsError> {
+        if self.cancelled() {
+            return Err(FsError::Other {
+                path: path.to_owned(),
+                message: "build cancelled".to_owned(),
+            });
+        }
+        let mut missing = Vec::new();
+        let mut current = path;
+        while !current.is_empty() && !self.inner.exists(current)? {
+            missing.push(current.to_owned());
+            match current.rsplit_once('/') {
+                Some((parent, _)) if !parent.is_empty() => current = parent,
+                _ => break,
+            }
+        }
+        self.inner.create_dir_all(path)?;
+        if !missing.is_empty() {
+            let mut dirs = self
+                .created_dirs
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            dirs.extend(missing);
+        }
+        Ok(())
+    }
+
+    fn list_dir(&self, path: &str) -> Result<Vec<DirEntry>, FsError> {
+        self.inner.list_dir(path)
+    }
+
+    fn exists(&self, path: &str) -> Result<bool, FsError> {
+        self.inner.exists(path)
+    }
+
+    fn remove_file(&self, path: &str) -> Result<(), FsError> {
+        self.inner.remove_file(path)
     }
 }
 
@@ -299,7 +451,15 @@ fn run_build_job(
     allow_errors: bool,
     sender: bevel::Sender<Msg>,
     token: u64,
+    cancel: Arc<AtomicBool>,
 ) -> Result<BuildJobOk, BuildJobFail> {
+    let base_lock = project.lock.clone();
+    let base_manifest_files = project.manifest.files.clone();
+    let job_fs = JobFs::new(cancel.clone());
+    if cancel.load(Ordering::Relaxed) {
+        job_fs.cleanup();
+        return Err(BuildJobFail::Cancelled);
+    }
     let is_export_request = matches!(&request, JobRequest::Export { .. });
     let targets: Vec<(String, Target)> = match &request {
         JobRequest::Targets(names) => {
@@ -324,6 +484,10 @@ fn run_build_job(
     let total = targets.len().max(1) as i32;
     let mut results: Vec<(String, BuildResult)> = Vec::new();
     for (index, (_name, target)) in targets.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            job_fs.cleanup();
+            return Err(BuildJobFail::Cancelled);
+        }
         let base = (index as i32 * 70) / total;
         send_progress(
             &sender,
@@ -335,12 +499,12 @@ fn run_build_job(
             base + 5,
         );
         let options = BuildOptions {
-            fs: &NativeFs,
+            fs: &job_fs,
             project_root: &root,
             allow_errors,
             renumber: false,
         };
-        match build::run(&mut project, target, &options) {
+        match build::run_export(&mut project, target, &options) {
             Ok(result) => {
                 send_progress(
                     &sender,
@@ -380,11 +544,34 @@ fn run_build_job(
                 };
                 results.push((result_label, result));
             }
-            Err(error) => return Err(build_error_failure(error)),
+            Err(error) => {
+                if cancel.load(Ordering::Relaxed) {
+                    job_fs.cleanup();
+                    return Err(BuildJobFail::Cancelled);
+                }
+                return Err(build_error_failure(error));
+            }
         }
     }
-    send_progress(&sender, token, "Saving project", 95);
-    Ok(BuildJobOk { results, project })
+    if cancel.load(Ordering::Relaxed) {
+        job_fs.cleanup();
+        return Err(BuildJobFail::Cancelled);
+    }
+    Ok(BuildJobOk {
+        results,
+        project,
+        base_lock,
+        base_manifest_files,
+    })
+}
+
+fn cleanup_build_results(results: &[(String, BuildResult)]) {
+    for (_label, result) in results {
+        for file in &result.files {
+            let path = Path::new(&result.output_dir).join(&file.path);
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 impl App {
@@ -438,6 +625,9 @@ impl App {
         self.build_state.next_token += 1;
         self.build_state.active_token = Some(token);
         self.build_state.active_request = Some((request.clone(), is_export));
+        self.build_state.active_generation = Some(self.open_generation);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.build_state.active_cancel = Some(cancel.clone());
         let names = request.names();
         let sender = ui.sender();
         self.log_output(
@@ -445,7 +635,7 @@ impl App {
             format!("Building {} target(s)\u{2026}", names.len().max(1)),
         );
         ui.spawn(async move {
-            let result = run_build_job(project, root, request, allow_errors, sender, token);
+            let result = run_build_job(project, root, request, allow_errors, sender, token, cancel);
             Msg::Work(WorkMsg::BuildFinished {
                 token,
                 names,
@@ -476,6 +666,9 @@ impl App {
     pub(crate) fn handle_build_message(&mut self, ui: &mut Ui<Msg>, message: WorkMsg) {
         match message {
             WorkMsg::JobProgress { token, line, done } => {
+                if self.build_state.active_token != Some(token) {
+                    return;
+                }
                 if !line.is_empty() {
                     self.log_output(ui, line.clone());
                 }
@@ -545,13 +738,41 @@ impl App {
         if self.build_state.active_token != Some(token) {
             return;
         }
+        let generation_matches = self.build_state.active_generation == Some(self.open_generation);
+        let was_cancelled = self.build_state.is_cancelled();
         self.build_state.active_token = None;
         let active = self.build_state.active_request.take();
+        self.build_state.active_generation = None;
+        let cancel = self.build_state.active_cancel.take();
         let is_export = active.as_ref().is_some_and(|(_, is_export)| *is_export)
             || self
                 .export_dialog
                 .as_ref()
                 .is_some_and(|dialog| dialog.job_token == Some(token));
+        if !generation_matches || self.open.is_none() {
+            let _ = result;
+            self.log_output(
+                ui,
+                "Discarded a build result for a project that was closed or switched".to_owned(),
+            );
+            self.refresh_commands(ui);
+            return;
+        }
+        if was_cancelled || matches!(&result, Err(BuildJobFail::Cancelled)) {
+            if let Ok(job) = &result {
+                cleanup_build_results(&job.results);
+            }
+            let _ = cancel;
+            self.build_state.pending_override = None;
+            if let Some(dialog) = self.export_dialog.take() {
+                ui.close(dialog.form);
+            }
+            self.log_output(ui, "Export cancelled".to_owned());
+            status::set_message(ui, self.status, "Export cancelled");
+            self.schedule_validation(ui, None, false);
+            self.refresh_commands(ui);
+            return;
+        }
         match result {
             Ok(job) => {
                 let labels: Vec<String> = names
@@ -565,11 +786,41 @@ impl App {
                             .unwrap_or_else(|| name.clone())
                     })
                     .collect();
-                if self.open.is_some() {
-                    let updated = job.project;
-                    let _ = self.edit_project(|project, _| {
-                        *project = updated;
-                    });
+                let root = self
+                    .open
+                    .as_ref()
+                    .map(|open| open.path.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let built_lock = job.project.lock.clone();
+                let built_manifest_files = job.project.manifest.files.clone();
+                let merged = self.edit_project(|project, refs| {
+                    let report = project.apply_build_changes(
+                        &NativeFs,
+                        &root,
+                        &job.base_lock,
+                        &built_lock,
+                        &job.base_manifest_files,
+                        &built_manifest_files,
+                    );
+                    if matches!(&report, Ok(report) if report.lock_changed || report.manifest_changed)
+                    {
+                        *refs = RefIndex::build(project);
+                    }
+                    report
+                });
+                match merged {
+                    Some(Ok(report)) => {
+                        if report.saved_lock || report.saved_manifest {
+                            self.log_output(
+                                ui,
+                                "Updated the build lock and manifest hashes".to_owned(),
+                            );
+                        }
+                    }
+                    Some(Err(error)) => {
+                        self.log_output(ui, format!("Build metadata merge failed: {error}"));
+                    }
+                    None => {}
                 }
                 if is_export && let Some(dialog) = self.export_dialog.take() {
                     ui.close(dialog.form);
@@ -615,6 +866,7 @@ impl App {
                 status::set_message(ui, self.status, "Build blocked: validation errors");
                 crate::dialogs::build::show_build_blocked_dialog(ui, self.form, &text);
             }
+            Err(BuildJobFail::Cancelled) => unreachable!("cancelled handled above"),
             Err(BuildJobFail::Error(error)) => {
                 self.log_output(ui, format!("Build failed: {error}"));
                 status::set_message(ui, self.status, "Build failed");
@@ -636,7 +888,6 @@ impl App {
             }
         }
     }
-
     pub(crate) fn handle_import_finished(
         &mut self,
         ui: &mut Ui<Msg>,
