@@ -1738,6 +1738,7 @@ fn build_walkability_legend(
         Canvas::new()
             .align(Align::Bottom)
             .visible(visible)
+            .color(ui.scheme().button_face)
             .accessible_name("Walkability legend")
             .hint("Blocked tiles cannot be walked on; NPCs blocked tiles can be walked on by players but block NPCs; Unreachable open tiles cannot be reached from a warp landing tile or the relog position.")
             .bounds(0, 0, 320, 24),
@@ -1751,11 +1752,10 @@ fn draw_walkability_legend(ui: &mut Ui<Msg>, doc: &MapDocument) {
     if !doc.show_walkability {
         return;
     }
-    let window = ui.scheme().window;
+    let face = ui.scheme().button_face;
     let shadow = ui.scheme().button_shadow;
     let text_color = ui.scheme().window_text;
-    let rect = ui.widget_rect(legend);
-    let width = rect.map_or(320, |rect| rect.width.max(160));
+    ui[legend].set_color(Some(face));
     let labels: Vec<(&'static str, bevel::Color)> = WalkabilityKind::ALL
         .into_iter()
         .map(|kind| {
@@ -1771,8 +1771,6 @@ fn draw_walkability_legend(ui: &mut Ui<Msg>, doc: &MapDocument) {
         .map(|(label, _)| ui.text_size(label, false).width.max(8))
         .collect();
     ui[legend].draw(move |d| {
-        d.fill_rect(Rect::new(0, 0, width, 24), window);
-        d.line(Point::new(0, 0), Point::new(width, 0), shadow);
         let mut x = 8;
         for ((label, color), text_width) in labels.iter().zip(widths.iter()) {
             d.fill_rect(Rect::new(x, 7, 11, 11), *color);

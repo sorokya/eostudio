@@ -60,7 +60,6 @@ impl ProjectWatcher {
         let (input, receiver) = mpsc::channel::<WatchInput>();
         let event_sender = input.clone();
         let watched_root = root.clone();
-        let started = std::time::SystemTime::now();
         let handler = move |result: NotifyResult| {
             let Ok(event) = result else {
                 return;
@@ -73,12 +72,6 @@ impl ProjectWatcher {
                 let Some(relative) = relative_to_root(&watched_root, &path) else {
                     continue;
                 };
-                let modified = fs::metadata(&path)
-                    .and_then(|metadata| metadata.modified())
-                    .ok();
-                if stale_metadata_event(&event.kind, modified, started) {
-                    continue;
-                }
                 if event_sender.send(WatchInput::Path(relative)).is_err() {
                     break;
                 }
@@ -132,21 +125,6 @@ impl Drop for ProjectWatcher {
             let _ = worker.join();
         }
     }
-}
-
-/// On Windows a plain read can update the file's access timestamp and notify
-/// reports that as `Modify(Any)`. A modify event whose file modification time
-/// predates the watcher is such metadata noise, not a project edit.
-fn stale_metadata_event(
-    kind: &EventKind,
-    modified: Option<std::time::SystemTime>,
-    started: std::time::SystemTime,
-) -> bool {
-    matches!(
-        kind,
-        EventKind::Modify(notify::event::ModifyKind::Any)
-            | EventKind::Modify(notify::event::ModifyKind::Metadata(_))
-    ) && modified.is_some_and(|modified| modified < started)
 }
 
 fn relative_to_root(root: &Path, path: &Path) -> Option<String> {
@@ -965,40 +943,5 @@ fn reset_documents_for_reload(app: &mut App, ui: &mut Ui<Msg>, paths: &[String])
             }
             _ => {}
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{Duration, SystemTime};
-
-    #[test]
-    fn old_file_metadata_events_are_ignored() {
-        let started = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
-        let old = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(50));
-        let recent = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(150));
-        assert!(stale_metadata_event(
-            &EventKind::Modify(notify::event::ModifyKind::Any),
-            old,
-            started
-        ));
-        assert!(!stale_metadata_event(
-            &EventKind::Modify(notify::event::ModifyKind::Any),
-            recent,
-            started
-        ));
-        assert!(!stale_metadata_event(
-            &EventKind::Modify(notify::event::ModifyKind::Data(
-                notify::event::DataChange::Content
-            )),
-            old,
-            started
-        ));
-        assert!(!stale_metadata_event(
-            &EventKind::Create(notify::event::CreateKind::File),
-            old,
-            started
-        ));
     }
 }

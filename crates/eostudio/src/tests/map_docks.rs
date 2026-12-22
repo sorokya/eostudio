@@ -2391,3 +2391,85 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
     let _ = doc;
     drop(h);
 }
+
+#[test]
+fn r2_mappaint_minimap_pixel_sampling_fills_both_sizes_and_maps() {
+    let Some((h, _temp, _hooks, project)) = g1_import_project("r2-mappaint-minimap-pixels") else {
+        eprintln!("skipping r2 minimap pixel coverage test: test data missing");
+        return;
+    };
+    let schema = project.map_schema().expect("maps schema").clone();
+    let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
+    let aeven = find_town_map(&project).expect("Aeven");
+    let largest = project
+        .map_documents
+        .iter()
+        .max_by_key(|(_, map)| {
+            let w = map_model::map_width(map, &schema) + 1;
+            let h = map_model::map_height(map, &schema) + 1;
+            (w.saturating_mul(h), w.max(h))
+        })
+        .map(|(key, _)| key.clone())
+        .expect("largest map");
+    let background = [0x18, 0x1c, 0x20];
+    for (label, key) in [("aeven", aeven), ("largest", largest)] {
+        let map = project.map_documents.get(&key).expect("map");
+        let map_w = map_model::map_width(map, &schema);
+        let map_h = map_model::map_height(map, &schema);
+        for size in [(260, 200), (276, 224)] {
+            let mut colors = std::collections::HashMap::new();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let (pixels, geometry) = loop {
+                let (pixels, geometry, pending) = crate::map_edit::minimap::base_pixels_for_test(
+                    map,
+                    &schema,
+                    size,
+                    &source,
+                    &mut colors,
+                );
+                if !pending {
+                    break (pixels, geometry);
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "minimap tile colours did not finish decoding for {label} at {size:?}"
+                );
+                source.wait_idle();
+            };
+            let geometry = geometry.expect("minimap geometry");
+            let units = f64::from(geometry.cells_x + geometry.cells_y).max(1.0);
+            let dx = f64::from(geometry.width) / units;
+            let dy = f64::from(geometry.height) / units;
+            let (w, h) = size;
+            let mut checked = 0usize;
+            for py in 0..h {
+                for px in 0..w {
+                    let v = (f64::from(py) - f64::from(geometry.y)) / dy;
+                    let b = v - 1.0;
+                    let u = (f64::from(px) - f64::from(geometry.x)) / dx;
+                    let a = u - f64::from(geometry.cells_y);
+                    let tx = (a + b) * 0.5;
+                    let ty = (b - a) * 0.5;
+                    let well_inside = tx >= -0.25
+                        && tx <= map_w as f64 + 0.25
+                        && ty >= -0.25
+                        && ty <= map_h as f64 + 0.25;
+                    if !well_inside {
+                        continue;
+                    }
+                    let at = ((py as usize) * (w as usize) + px as usize) * 4;
+                    let pixel = [pixels[at], pixels[at + 1], pixels[at + 2]];
+                    assert_ne!(
+                        pixel, background,
+                        "{label} at {size:?}: pixel ({px},{py}) inside the map is background, not a tile colour"
+                    );
+                    checked += 1;
+                }
+            }
+            assert!(
+                checked > 1000,
+                "{label} at {size:?}: sampled enough interior pixels ({checked})"
+            );
+        }
+    }
+}

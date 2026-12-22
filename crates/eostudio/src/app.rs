@@ -415,6 +415,9 @@ pub struct App {
     /// One shared copy of the map editing choices (tool, brush shape, palette
     /// tile/mix, recent rows and entity stamps) carried across map switches.
     map_edit_shared: crate::map_edit::SharedEditState,
+    /// Map whose editing choices were last active, including changes the dock
+    /// makes itself before it emits `DockMsg::Activate`.
+    map_edit_active_map: Option<Key>,
     #[cfg(test)]
     pub(crate) dock_refresh_count: usize,
     #[cfg(test)]
@@ -589,6 +592,7 @@ impl Application for App {
             map_auto_hidden_panels: Vec::new(),
             deferred_paint_refresh: false,
             map_edit_shared: crate::map_edit::SharedEditState::default(),
+            map_edit_active_map: None,
             #[cfg(test)]
             dock_refresh_count: 0,
             #[cfg(test)]
@@ -626,13 +630,10 @@ impl Application for App {
         {
             self.handled_messages += 1;
         }
-        let before_map = self.active_map_key(ui);
+        self.sync_active_map_edit(ui);
         let revision = self.open.as_ref().map(|open| open.project.revision());
         self.handle_message(message, ui);
-        let after_map = self.active_map_key(ui);
-        if after_map.is_some() && after_map != before_map {
-            self.apply_shared_map_edit(ui);
-        }
+        self.sync_active_map_edit(ui);
         self.sync_preview_promotions(ui);
         let revision_changed = revision != self.open.as_ref().map(|open| open.project.revision());
         let live_stroke = self.has_live_map_stroke();
@@ -675,6 +676,21 @@ impl App {
             DocKey::Map(key) => Some(key),
             _ => None,
         }
+    }
+
+    /// Applies the shared choices when the active map differs from the one
+    /// last remembered. Checking at both ends of `update` covers dock tab
+    /// clicks (the dock switches itself before emitting `Activate`) and a
+    /// pointer press in the other half of a split view.
+    fn sync_active_map_edit(&mut self, ui: &mut Ui<Msg>) {
+        let active = self.active_map_key(ui);
+        if active == self.map_edit_active_map {
+            return;
+        }
+        if active.is_some() {
+            self.apply_shared_map_edit(ui);
+        }
+        self.map_edit_active_map = active;
     }
 
     fn capture_active_map_edit(&mut self, ui: &Ui<Msg>) {
@@ -2110,6 +2126,8 @@ impl App {
             }
         };
         self.last_map_key = None;
+        self.map_edit_shared = crate::map_edit::SharedEditState::default();
+        self.map_edit_active_map = None;
         self.nav_history.clear();
         self.navigating_history = false;
         self.gfx_usage_cache = MapUsageCache::new();
@@ -2472,6 +2490,8 @@ impl App {
         self.nav_history.clear();
         self.navigating_history = false;
         self.last_map_key = None;
+        self.map_edit_shared = crate::map_edit::SharedEditState::default();
+        self.map_edit_active_map = None;
         self.ref_project_closed(ui);
         self.gfx_usage_cache = MapUsageCache::new();
         self.open = None;
@@ -4196,6 +4216,7 @@ impl App {
             .documents
             .iter()
             .position(|document| document.key == doc_key);
+        let mut rebuild_properties = false;
         {
             let App {
                 open,
@@ -4262,7 +4283,7 @@ impl App {
                     dock.map_key = map_key.clone();
                 }
                 if switched || dock.revision != revision {
-                    properties::refresh(
+                    if properties::refresh(
                         ui,
                         dock,
                         map,
@@ -4270,10 +4291,16 @@ impl App {
                         music_names,
                         &open.project,
                         self.bitmaps.as_ref(),
-                    );
-                    dock.revision = revision;
+                    ) {
+                        rebuild_properties = true;
+                    } else {
+                        dock.revision = revision;
+                    }
                 }
             }
+        }
+        if rebuild_properties {
+            self.rebuild_properties_dock(ui, &map_key, revision);
         }
         self.refresh_minimap_dock(ui, &map_key, revision);
         if self.activate_palette_tab {
@@ -8302,22 +8329,94 @@ impl App {
         let Some(map_key) = self.current_map_key(ui) else {
             return;
         };
-        let Some(open) = self.open.as_ref() else {
+        let revision = self
+            .open
+            .as_ref()
+            .map(|open| open.project.revision())
+            .unwrap_or(0);
+        let needs_rebuild = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(schema) = open.project.map_schema() else {
+                return;
+            };
+            let Some(map) = open.project.map_documents.get(&map_key) else {
+                return;
+            };
+            let Some(dock) = self.properties_dock.as_mut() else {
+                return;
+            };
+            if dock.map_key != map_key {
+                return;
+            }
+            if properties::refresh(
+                ui,
+                dock,
+                map,
+                schema,
+                &self.music_names,
+                &open.project,
+                self.bitmaps.as_ref(),
+            ) {
+                true
+            } else {
+                dock.revision = revision;
+                false
+            }
+        };
+        if needs_rebuild {
+            self.rebuild_properties_dock(ui, &map_key, revision);
+        }
+    }
+
+    /// Rebuilds Map Properties when its clipped-entities notice row appears or
+    /// disappears, so its reserved vertical space always matches the fields.
+    fn rebuild_properties_dock(&mut self, ui: &mut Ui<Msg>, map_key: &Key, revision: u64) {
+        let Some(old) = self.properties_dock.take() else {
             return;
         };
-        let Some(schema) = open.project.map_schema() else {
-            return;
+        let panel_id = crate::map_edit::properties::PROPERTIES_PANEL_ID;
+        let was_active = ui[self.dock].is_panel_active(panel_id) == Some(true);
+        let was_hidden = ui[self.dock].is_panel_hidden(panel_id) == Some(true);
+        let was_closed = ui[self.dock].is_panel_closed(panel_id) == Some(true);
+        ui.remove_panel(old.panel);
+        let built = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(schema) = open.project.map_schema() else {
+                return;
+            };
+            let Some(map) = open.project.map_documents.get(map_key) else {
+                return;
+            };
+            let doc_key = DocKey::Map(map_key.clone());
+            properties::build_dock(
+                ui,
+                self.dock,
+                map_key,
+                &doc_key,
+                &open.project,
+                map,
+                schema,
+                &self.music_names,
+                self.bitmaps.as_ref(),
+            )
         };
-        let Some(map) = open.project.map_documents.get(&map_key) else {
-            return;
-        };
-        let project = &open.project;
-        let source = self.bitmaps.as_ref();
-        if let Some(dock) = self.properties_dock.as_mut()
-            && dock.map_key == map_key
-        {
-            properties::refresh(ui, dock, map, schema, &self.music_names, project, source);
-            dock.revision = project.revision();
+        let mut built = built;
+        built.revision = revision;
+        let panel = built.panel;
+        self.properties_dock = Some(built);
+        if was_closed {
+            ui.show_panel(panel);
+        } else if was_hidden {
+            ui.unhide_panel(panel);
+        }
+        if was_active {
+            ui.activate_panel(panel);
+            self.map_dock_active =
+                Some(crate::map_edit::properties::PROPERTIES_PANEL_ID.to_owned());
         }
     }
 
@@ -8507,7 +8606,7 @@ impl App {
                 Some(properties::resize_removal_lines(schema, &summary))
             })
             .unwrap_or_default();
-        let message = if removed.is_empty() {
+        let mut message = if removed.is_empty() {
             format!("Resized map to {width}\u{00d7}{height}")
         } else {
             format!(
@@ -8515,6 +8614,10 @@ impl App {
                 removed.join(", ")
             )
         };
+        for notice in properties::resize_edge_notices(&summary) {
+            message.push_str("; ");
+            message.push_str(&notice);
+        }
         status::set_message(ui, self.status, message);
         self.schedule_validation(ui, None, false);
     }

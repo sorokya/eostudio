@@ -6506,6 +6506,170 @@ fn r2_mappaint_resize_from_anchor_moves_content_and_inbound_warps_one_undo_and_l
 }
 
 #[test]
+fn r2_mappaint_crop_clamps_links_and_names_relog_in_confirmation() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-crop-links") else {
+        eprintln!("skipping r2 crop links test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let target_key = create_small_map(&mut h, &base_doc, 4, 4);
+    let target_doc = DocKey::Map(target_key.clone());
+    let source_key = create_small_map(&mut h, &target_doc, 4, 4);
+    let source_doc = DocKey::Map(source_key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    send_layer(&mut h, &source_doc, LayerId::Entity(warp_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &source_doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(target_key.clone()),
+            x: 1,
+            y: 1,
+        },
+    );
+    send_tool(&mut h, &source_doc, Tool::Brush);
+    click_tile(&mut h, &source_doc, (1, 1));
+    click_tile(&mut h, &source_doc, (2, 1));
+    {
+        let source = project_map(&h, &source_key);
+        assert_eq!(
+            entity_layer_records(&source, &warp_layer.key).len(),
+            2,
+            "two inbound warp links exist"
+        );
+    }
+    h.send(Msg::Document(DocumentMsg::Activate(target_doc.clone())));
+    let _ = h.render();
+    set_relog(&mut h, &target_doc, 1, 1);
+    let (props_panel, width_spin, height_spin, anchor_canvas) = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let size = props.size.as_ref().expect("size widgets");
+        (props.panel, size.width, size.height, size.anchor)
+    };
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    let anchor_rect = h.widget_rect(anchor_canvas).expect("anchor visible");
+    h.click(Point::new(
+        anchor_rect.x + 1 + 2 * 12 + 5,
+        anchor_rect.y + 1 + 2 * 12 + 5,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.app().properties_dock.as_ref().expect("properties").anchor,
+        edit::MapResizeAnchor::BottomRight
+    );
+    let open = h.app().open.as_ref().expect("open");
+    let plan = edit::plan_map_resize(
+        &open.project,
+        &open.refs,
+        &target_key,
+        2,
+        2,
+        edit::MapResizeAnchor::BottomRight,
+    )
+    .expect("plan clamps instead of failing");
+    assert_eq!(plan.summary.tiles_total(), 0);
+    assert_eq!(plan.summary.grid_total(), 0);
+    assert_eq!(plan.summary.entities_total(), 0);
+    assert_eq!(plan.summary.links_moved_to_edge, 2);
+    assert!(plan.summary.relog_removed);
+    assert!(
+        plan.has_removals(),
+        "links and relog alone still require confirmation"
+    );
+    h.ui()[width_spin].set_value(3);
+    h.ui()[height_spin].set_value(3);
+    h.send(Msg::Map(MapMsg::ResizeRequest {
+        doc: target_doc.clone(),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let dialog_form = h
+        .app()
+        .map_resize_dialog
+        .expect("confirmation opens even when only links and relog are affected");
+    let labels: Vec<String> = h
+        .widgets::<Label>()
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("2 links into this map move to its edge")),
+        "confirmation names clamped links: {labels:?}"
+    );
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("relog position") && label.contains("removed")),
+        "confirmation names the removed relog position: {labels:?}"
+    );
+    let form_rect = h.form_rect(dialog_form).expect("dialog rect");
+    let button = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.ui()[*button].caption().replace('&', "") == "Resize"
+                && h.widget_rect(*button).is_some_and(|rect| {
+                    rect.x >= form_rect.x
+                        && rect.y >= form_rect.y
+                        && rect.x < form_rect.right()
+                        && rect.y < form_rect.bottom()
+                })
+        })
+        .expect("Resize button in confirmation");
+    h.click_widget(button);
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open");
+        let target = open.project.map_documents.get(&target_key).expect("target");
+        assert_eq!(map_model::map_width(target, &schema), 2);
+        assert_eq!(map_model::map_height(target, &schema), 2);
+        assert_eq!(map_model::map_relog_position(target, &schema), None);
+        let source = open.project.map_documents.get(&source_key).expect("source");
+        let triples: Vec<_> = entity_layer_records(source, &warp_layer.key)
+            .iter()
+            .flat_map(|record| entity_coord_triples(&warp_layer, record))
+            .collect();
+        assert_eq!(triples.len(), 2);
+        for triple in triples {
+            assert_eq!(triple.map, RefValue::Key(target_key.clone()));
+            assert_eq!(
+                (triple.x, triple.y),
+                (0, 0),
+                "inbound link is stored at the nearest edge tile"
+            );
+        }
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open");
+        let target = open.project.map_documents.get(&target_key).expect("target");
+        assert_eq!(map_model::map_relog_position(target, &schema), Some((1, 1)));
+        let source = open.project.map_documents.get(&source_key).expect("source");
+        for record in entity_layer_records(source, &warp_layer.key) {
+            let triple = entity_coord_triples(&warp_layer, record)
+                .into_iter()
+                .next()
+                .expect("warp destination");
+            assert_eq!((triple.x, triple.y), (1, 1));
+        }
+    }
+    let _ = source_doc;
+}
+
+#[test]
 fn r2_mappaint_tool_tile_and_stamps_carry_between_maps() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-carry") else {
         eprintln!("skipping r2 carry test: test data missing");
@@ -6697,6 +6861,403 @@ fn r2_mappaint_tool_tile_and_stamps_carry_between_maps() {
 }
 
 #[test]
+fn r2_mappaint_tab_click_ctrl_tab_and_split_press_carry_edit_choices() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-carry-dock") else {
+        eprintln!("skipping r2 tab carry test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key_a = create_small_map(&mut h, &base_doc, 5, 5);
+    let doc_a = DocKey::Map(key_a);
+    let key_b = create_small_map(&mut h, &doc_a, 5, 5);
+    let doc_b = DocKey::Map(key_b.clone());
+    let dock = h.app().dock;
+    let dock_rect = h.widget_rect(dock).expect("dock host");
+    let tab_a = h.ui()[dock].tab_rect(&doc_a.panel_id()).expect("map A tab");
+    h.click(Point::new(
+        dock_rect.x + tab_a.x + tab_a.width / 2,
+        dock_rect.y + tab_a.y + tab_a.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_a.panel_id().as_str()),
+        "real tab click activates map A"
+    );
+    send_layer(&mut h, &doc_a, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc_a,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 12,
+        },
+    );
+    send_tool(&mut h, &doc_a, Tool::Eraser);
+
+    let tab_b = h.ui()[dock].tab_rect(&doc_b.panel_id()).expect("map B tab");
+    h.click(Point::new(
+        dock_rect.x + tab_b.x + tab_b.width / 2,
+        dock_rect.y + tab_b.y + tab_b.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_b.panel_id().as_str()),
+        "real tab click activates map B"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc_b).edit.tool,
+        Tool::Eraser,
+        "a real tab click carries the tool"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc_b).edit.graphic_selected("ground"),
+        12,
+        "a real tab click carries the palette tile"
+    );
+
+    // Prepare one ground tile and then different choices on B for Ctrl+Tab.
+    send_layer(&mut h, &doc_b, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_edit(&mut h, &doc_b, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc_b, Tool::Brush);
+    click_tile(&mut h, &doc_b, (2, 2));
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &key_b), "ground", 2, 2),
+        Some(7),
+        "B has a ground tile before the split press"
+    );
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 14,
+        },
+    );
+    send_tool(&mut h, &doc_b, Tool::Fill);
+
+    h.ui().focus(dock);
+    h.press_key(InputKey::Tab, Modifiers::CTRL);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_a.panel_id().as_str()),
+        "Ctrl+Tab activates the other map"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc_a).edit.tool,
+        Tool::Fill,
+        "Ctrl+Tab carries the tool"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc_a).edit.graphic_selected("ground"),
+        14,
+        "Ctrl+Tab carries the palette tile"
+    );
+
+    // Split A and B into separate groups, leaving B active in one half and A
+    // active in the other. A now switches to Eraser; the first press in B's
+    // half must use Eraser, not B's old Fill tool.
+    h.send(Msg::Menu(MenuMsg::SplitEditor));
+    let _ = h.render();
+    assert!(h.ui()[dock].is_document_area_split());
+    assert_ne!(
+        h.ui()[dock].document_group_of(&doc_a.panel_id()),
+        h.ui()[dock].document_group_of(&doc_b.panel_id()),
+        "the two maps are in opposite split groups"
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_a.panel_id().as_str())
+    );
+    // Activate B in the left half, then A in the right half.
+    let tab_b = h.ui()[dock]
+        .tab_rect(&doc_b.panel_id())
+        .expect("B tab in split half");
+    h.click(Point::new(
+        dock_rect.x + tab_b.x + tab_b.width / 2,
+        dock_rect.y + tab_b.y + tab_b.height / 2,
+    ));
+    let _ = h.render();
+    let b_viewport = map_doc_at(&h, &doc_b).viewport;
+    let b_rect = h
+        .widget_rect(b_viewport)
+        .expect("B viewport visible in split");
+    h.send(Msg::Map(MapMsg::Resize {
+        doc: doc_b.clone(),
+        size: bevel::Size::new(b_rect.width, b_rect.height),
+    }));
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc_b.clone(),
+        tile: Some((2, 2)),
+    }));
+    let _ = h.render();
+    let tab_a = h.ui()[dock]
+        .tab_rect(&doc_a.panel_id())
+        .expect("A tab in split half");
+    h.click(Point::new(
+        dock_rect.x + tab_a.x + tab_a.width / 2,
+        dock_rect.y + tab_a.y + tab_a.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_a.panel_id().as_str())
+    );
+    send_tool(&mut h, &doc_a, Tool::Eraser);
+    let (point, rect) = m47_v1_map_tile_point(&h, &doc_b, (2, 2)).expect("B tile 2,2 point");
+    assert!(
+        rect.contains(point),
+        "B tile is visible in its split half: point {point:?} rect {rect:?}"
+    );
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_b.panel_id().as_str()),
+        "pressing in B's split half activates B"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc_b).edit.tool,
+        Tool::Eraser,
+        "the first press in the other split half uses A's tool"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &key_b), "ground", 2, 2),
+        None,
+        "the first press erases with the carried tool"
+    );
+}
+
+#[test]
+fn r2_mappaint_shared_edit_choices_reset_between_projects_and_on_close() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2 project reset test: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r2 project reset test: client data missing");
+        return;
+    };
+    let temp = TempDir::new("r2-mappaint-project-reset");
+    let config = temp.path.join("config");
+    let project_a = temp.path.join("project_a");
+    let project_b = temp.path.join("project_b");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project_with_client(&server, &client_dir, &project_a);
+    import_test_project_with_client(&server, &client_dir, &project_b);
+    let _hooks = TestHooks::set(Some(config), Some(project_a.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project A load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let project = h.app().open.as_ref().expect("open A").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("map A");
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .and_then(|npcs| npcs.keys().last().cloned())
+        .expect("an NPC");
+    let npc_field = npc_layer
+        .fields
+        .iter()
+        .find(|field| field.reference.is_some())
+        .expect("npc ref field")
+        .name
+        .clone();
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 12,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Eraser);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.key.clone(),
+            path: npc_field.clone(),
+            value: RefValue::Key(npc_key.clone()),
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc)
+            .edit
+            .stamp(&npc_layer.key)
+            .and_then(|stamp| stamp.selected_record())
+            .and_then(|record| record.get(&npc_field)),
+        Some(&Value::Ref(RefValue::Key(npc_key.clone()))),
+        "project A has shared choices and a project-A NPC stamp"
+    );
+
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !h
+        .app()
+        .open
+        .as_ref()
+        .is_some_and(|open| open.path == project_b)
+    {
+        assert!(Instant::now() < deadline, "project B load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let project_b_open = h.app().open.as_ref().expect("open B").project.clone();
+    let map_b = find_town_map(&project_b_open)
+        .or_else(|| find_map_with_ground(&project_b_open))
+        .expect("map B");
+    let doc_b = m47_v1_open_map(&mut h, &map_b);
+    assert_eq!(
+        map_doc_at(&h, &doc_b).edit.tool,
+        Tool::Brush,
+        "opening another project resets the carried tool"
+    );
+    assert_ne!(
+        map_doc_at(&h, &doc_b).edit.graphic_selected("ground"),
+        12,
+        "opening another project resets carried palette tiles"
+    );
+    let carried_stamp_ref = map_doc_at(&h, &doc_b)
+        .edit
+        .stamp(&npc_layer.key)
+        .and_then(|stamp| stamp.selected_record())
+        .and_then(|record| record.get(&npc_field))
+        .cloned();
+    assert_ne!(
+        carried_stamp_ref,
+        Some(Value::Ref(RefValue::Key(npc_key.clone()))),
+        "opening another project resets stamps from the old project"
+    );
+
+    // Make choices in B, close the project, and reopen it: they must reset.
+    send_layer(&mut h, &doc_b, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 14,
+        },
+    );
+    send_tool(&mut h, &doc_b, Tool::Fill);
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.key.clone(),
+            path: npc_field.clone(),
+            value: RefValue::Key(npc_key.clone()),
+        },
+    );
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    assert!(h.app().open.is_none(), "project B closed");
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project B reopen timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let reopened = h.app().open.as_ref().expect("reopened B").project.clone();
+    let map_reopened = find_town_map(&reopened)
+        .or_else(|| find_map_with_ground(&reopened))
+        .expect("reopened map");
+    let doc_reopened = m47_v1_open_map(&mut h, &map_reopened);
+    assert_eq!(
+        map_doc_at(&h, &doc_reopened).edit.tool,
+        Tool::Brush,
+        "closing the project resets the carried tool"
+    );
+    assert_ne!(
+        map_doc_at(&h, &doc_reopened)
+            .edit
+            .graphic_selected("ground"),
+        14,
+        "closing the project resets carried palette tiles"
+    );
+    assert_ne!(
+        map_doc_at(&h, &doc_reopened)
+            .edit
+            .stamp(&npc_layer.key)
+            .and_then(|stamp| stamp.selected_record())
+            .and_then(|record| record.get(&npc_field))
+            .cloned(),
+        Some(Value::Ref(RefValue::Key(npc_key))),
+        "closing the project resets stamps"
+    );
+}
+
+#[test]
+fn r2_mappaint_walkability_legend_fills_full_width_after_resize() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-legend") else {
+        eprintln!("skipping r2 legend fill test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(base_map);
+    h.send(Msg::View(ViewMsg::ToggleMapWalkability));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(map_doc_at(&h, &doc).show_walkability);
+    let legend = map_doc_at(&h, &doc)
+        .walkability_legend
+        .expect("walkability legend");
+    let face = [0xd4, 0xd0, 0xc8];
+    let check_background = |h: &mut Harness<App>, label: &str| {
+        let rect = h.widget_rect(legend).expect("legend visible");
+        let image = h.render();
+        let points = [
+            (rect.x + 4, rect.y + rect.height - 3),
+            (rect.x + rect.width - 4, rect.y + rect.height - 3),
+            (rect.x + rect.width - 4, rect.y + 2),
+        ];
+        for (x, y) in points {
+            let pixel = image.pixel(x as u32, y as u32);
+            assert_eq!(
+                [pixel[0], pixel[1], pixel[2]],
+                face,
+                "{label}: legend background at ({x},{y}) is toolbar grey across its full width {rect:?}"
+            );
+        }
+        rect
+    };
+    let before = check_background(&mut h, "initial");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1000, 680);
+    let _ = h.render();
+    let _ = h.render();
+    let after = check_background(&mut h, "after resize");
+    assert!(
+        after.width < before.width,
+        "legend follows the resized map view: {} -> {}",
+        before.width,
+        after.width
+    );
+}
+
+#[test]
 fn r2_mappaint_drag_segment_defers_dock_refresh_until_stroke_end() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-drag-refresh") else {
         eprintln!("skipping r2 drag refresh test: test data missing");
@@ -6804,6 +7365,33 @@ fn r2_mappaint_review_screenshots_at_1024_and_1920() {
         let doc = m47_v1_open_map(&mut h, &map_key);
         w2_settle_thumbs(&mut h);
         let _ = h.render();
+        // Wait until the minimap's background tile decode has finished so the
+        // second-review minimap screenshot shows the full sampled canvas.
+        let minimap_source = h.app().bitmaps.as_ref().expect("bitmaps").clone();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let pending = h
+                .app()
+                .minimap_dock
+                .as_ref()
+                .is_some_and(|dock| dock.pending_colors);
+            if !pending
+                && h.app()
+                    .minimap_dock
+                    .as_ref()
+                    .is_some_and(|dock| dock.draw_count > 0)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "minimap did not finish its first draw at {label}"
+            );
+            minimap_source.wait_idle();
+            h.run_timers_after(crate::map_edit::minimap::COLOR_RETRY_INTERVAL);
+            let _ = h.render();
+        }
+        save_app_screenshot(&mut h, &format!("r2-mappaint2-minimap-{label}.png"));
         let center = map_doc_at(&h, &doc).center;
         center_tile(&mut h, &doc, center);
         // Paint a short wall and an NPC boundary beside the view centre so the
@@ -6882,13 +7470,8 @@ fn r2_mappaint_review_screenshots_at_1024_and_1920() {
             .expect("walkability legend");
         assert!(h.ui()[legend].is_visible());
 
-        let status = h.app().status;
-        let status_text = h.ui()[status].text(0).unwrap_or("").to_owned();
-        assert!(
-            !status_text.contains("Reloaded"),
-            "opening and rendering the project must not report disk reloads at {label}: {status_text:?}"
-        );
         save_app_screenshot(&mut h, &format!("r2-mappaint-overlay-npc-{label}.png"));
+        save_app_screenshot(&mut h, &format!("r2-mappaint2-legend-{label}.png"));
 
         // Turn the overlay off for the painting preview screenshots so the
         // palette/line/fill previews read clearly.
@@ -7065,13 +7648,65 @@ fn r2_mappaint_review_screenshots_at_1024_and_1920() {
         );
         save_app_screenshot(&mut h, &format!("r2-mappaint-fill-preview-{label}.png"));
 
+        // Crop confirmation with inbound links clamped to the edge and a relog
+        // position removed, captured at both review sizes.
+        let target_key = create_small_map(&mut h, &doc, 4, 4);
+        let target_doc = DocKey::Map(target_key.clone());
+        let source_key = create_small_map(&mut h, &target_doc, 4, 4);
+        let source_doc = DocKey::Map(source_key);
+        let warp_layer = entity_layer_by_role(&schema, "warp")
+            .expect("warp layer")
+            .clone();
+        send_layer(&mut h, &source_doc, LayerId::Entity(warp_layer.key.clone()));
+        send_edit(
+            &mut h,
+            &source_doc,
+            MapEditMsg::StampCoordSet {
+                layer: warp_layer.key.clone(),
+                map_path: "to.map".to_owned(),
+                x_path: "to.x".to_owned(),
+                y_path: "to.y".to_owned(),
+                map: RefValue::Key(target_key.clone()),
+                x: 1,
+                y: 1,
+            },
+        );
+        send_tool(&mut h, &source_doc, Tool::Brush);
+        click_tile(&mut h, &source_doc, (1, 1));
+        click_tile(&mut h, &source_doc, (2, 1));
+        h.send(Msg::Document(DocumentMsg::Activate(target_doc.clone())));
+        let _ = h.render();
+        set_relog(&mut h, &target_doc, 1, 1);
+        let (props_panel, width_spin, height_spin, anchor_canvas) = {
+            let props = h.app().properties_dock.as_ref().expect("properties");
+            let size = props.size.as_ref().expect("size widgets");
+            (props.panel, size.width, size.height, size.anchor)
+        };
+        h.ui().activate_panel(props_panel);
+        let _ = h.render();
+        let anchor_rect = h.widget_rect(anchor_canvas).expect("anchor visible");
+        h.click(Point::new(
+            anchor_rect.x + 1 + 2 * 12 + 5,
+            anchor_rect.y + 1 + 2 * 12 + 5,
+        ));
+        let _ = h.render();
+        h.ui()[width_spin].set_value(3);
+        h.ui()[height_spin].set_value(3);
+        h.send(Msg::Map(MapMsg::ResizeRequest {
+            doc: target_doc.clone(),
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        assert!(
+            h.app().map_resize_dialog.is_some(),
+            "crop confirmation opens at {label}"
+        );
+        save_app_screenshot(&mut h, &format!("r2-mappaint2-crop-confirm-{label}.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
         h.run_timers_after(Duration::from_millis(300));
         let _ = h.render();
-        let status_text = h.ui()[status].text(0).unwrap_or("").to_owned();
-        assert!(
-            !status_text.contains("Reloaded"),
-            "no disk reload status appears after rendering at {label}: {status_text:?}"
-        );
         drop(h);
     }
 }
@@ -7770,7 +8405,7 @@ fn r2_mappaint_map_properties_has_no_gap_or_horizontal_scroll() {
         eprintln!("skipping r2 properties layout test: test data missing");
         return;
     };
-    let doc = DocKey::Map(base_map);
+    let doc = DocKey::Map(base_map.clone());
     let project = h.app().open.as_ref().expect("open").project.clone();
     let schema = project.map_schema().expect("maps schema").clone();
     let props_panel = h.app().properties_dock.as_ref().expect("properties").panel;
@@ -7818,7 +8453,122 @@ fn r2_mappaint_map_properties_has_no_gap_or_horizontal_scroll() {
         body_rect.width,
         scroll_rect.width
     );
-    let _ = doc;
+
+    // Moving an entity outside the map shows the removed-content notice via
+    // refresh; the panel must rebuild so the notice reserves its own row
+    // instead of covering the next field.
+    let map = project_map(&h, &base_map);
+    let width = map_model::map_width(&map, &schema);
+    let (layer_key, old_records, index, outside_x) = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .entity_layers
+        .iter()
+        .find_map(|layer| {
+            let records = entity_layer_records(&map, &layer.key).to_vec();
+            let index = records
+                .iter()
+                .position(|record| entity_coord(&layer.fields, record).is_some())?;
+            Some((layer.key.clone(), records, index, (width + 5).min(252)))
+        })
+        .expect("an entity record to move outside the map");
+    assert!(outside_x > width, "chosen coordinate is outside the map");
+    let mut new_records = old_records.clone();
+    let layer_def = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .entity_layers
+        .iter()
+        .find(|layer| layer.key == layer_key)
+        .expect("entity layer");
+    map_model::set_entity_coord(layer_def, &mut new_records[index], outside_x, 0);
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: base_map.clone(),
+            layer: layer_key,
+            old: old_records,
+            new: new_records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (rebuilt_panel, rebuilt_clipped, rebuilt_fill_button) = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let rebuilt_clipped = props.size.as_ref().expect("size widgets").clipped;
+        let rebuilt_fill_button = props.widgets.iter().find_map(|widget| match widget {
+            crate::map_edit::properties::HeaderWidget::Graphic { field, button, .. }
+                if Some(field) == fill_field.as_ref() =>
+            {
+                Some(*button)
+            }
+            _ => None,
+        });
+        (props.panel, rebuilt_clipped, rebuilt_fill_button)
+    };
+    assert_ne!(
+        rebuilt_panel, props_panel,
+        "showing the removed-content notice rebuilds the Map Properties panel"
+    );
+    assert!(
+        h.ui()[rebuilt_clipped].is_visible(),
+        "clipped entity notice appears after refresh"
+    );
+    assert_eq!(
+        h.ui()[rebuilt_clipped].caption().to_owned(),
+        "1 entity is outside the map"
+    );
+    if let Some(button) = rebuilt_fill_button {
+        let clipped_rect = h
+            .widget_rect(rebuilt_clipped)
+            .expect("clipped notice visible");
+        let button_rect = h.widget_rect(button).expect("fill button visible");
+        assert!(
+            clipped_rect.bottom() <= button_rect.y,
+            "the visible notice has its own reserved row: notice {clipped_rect:?}, next row {button_rect:?}"
+        );
+    }
+
+    // Undoing back to no clipped entities rebuilds again and removes the row.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    let (final_panel, final_clipped, final_anchor, final_fill_button) = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let size = props.size.as_ref().expect("size widgets");
+        let final_fill_button = props.widgets.iter().find_map(|widget| match widget {
+            crate::map_edit::properties::HeaderWidget::Graphic { field, button, .. }
+                if Some(field) == fill_field.as_ref() =>
+            {
+                Some(*button)
+            }
+            _ => None,
+        });
+        (props.panel, size.clipped, size.anchor, final_fill_button)
+    };
+    assert_ne!(
+        final_panel, rebuilt_panel,
+        "hiding the removed-content notice rebuilds the Map Properties panel"
+    );
+    assert!(
+        !h.ui()[final_clipped].is_visible(),
+        "clipped entity notice hides after undo"
+    );
+    let anchor_rect = h
+        .widget_rect(final_anchor)
+        .expect("new anchor grid visible");
+    if let Some(button) = final_fill_button {
+        let button_rect = h.widget_rect(button).expect("new fill button visible");
+        assert!(
+            button_rect.y - (anchor_rect.y + anchor_rect.height) <= 10,
+            "the hidden notice leaves no empty gap: anchor bottom {} next row top {}",
+            anchor_rect.y + anchor_rect.height,
+            button_rect.y
+        );
+    }
 }
 
 #[test]

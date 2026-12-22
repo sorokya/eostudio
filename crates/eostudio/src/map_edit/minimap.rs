@@ -15,8 +15,8 @@ use bevel::{
     MouseButton, MouseEvent, MouseKind, Panel, Point, Rect, TimerId, Ui,
 };
 use eostudio_core::keys::Key;
-use eostudio_core::map_model::{MapDocument, graphic_cell, layer_fill_tile, map_height, map_width};
-use eostudio_core::schema::Schema;
+use eostudio_core::map_model::{GraphicLayer, MapDocument, layer_fill_tile, map_height, map_width};
+use eostudio_core::schema::{GraphicLayerDef, Schema};
 #[cfg(test)]
 use eostudio_render::BitmapSource;
 use eostudio_render::map::view_to_tile;
@@ -267,8 +267,8 @@ pub fn tile_color(
     colors: &mut HashMap<(String, u32), Option<[u8; 3]>>,
 ) -> Option<Color> {
     let def = schema.map.as_ref()?.graphic_layers.first()?;
-    let value =
-        graphic_cell(map, &def.key, tile.0, tile.1).unwrap_or_else(|| layer_fill_tile(map, def));
+    let value = eostudio_core::map_model::graphic_cell(map, &def.key, tile.0, tile.1)
+        .unwrap_or_else(|| layer_fill_tile(map, def));
     if value <= 0 {
         return None;
     }
@@ -286,18 +286,20 @@ pub fn tile_color(
     Some(Color::new(color[0], color[1], color[2], 255))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn tile_color_cached(
-    map: &MapDocument,
-    schema: &Schema,
-    tile: (i32, i32),
+fn explicit_ground_graphic(layer: &GraphicLayer, x: i32, y: i32) -> Option<i32> {
+    let row_index = layer.rows.binary_search_by_key(&y, |row| row.y).ok()?;
+    let row = layer.rows.get(row_index)?;
+    let tile_index = row.tiles.binary_search_by_key(&x, |tile| tile.x).ok()?;
+    row.tiles.get(tile_index).map(|tile| tile.graphic)
+}
+
+fn color_for_ground_value(
+    value: i32,
+    def: &GraphicLayerDef,
     source: &AppBitmapSource,
     colors: &mut HashMap<(String, u32), Option<[u8; 3]>>,
     pending: &mut std::collections::HashSet<(String, u32)>,
 ) -> Option<Color> {
-    let def = schema.map.as_ref()?.graphic_layers.first()?;
-    let value =
-        graphic_cell(map, &def.key, tile.0, tile.1).unwrap_or_else(|| layer_fill_tile(map, def));
     if value <= 0 {
         return None;
     }
@@ -428,13 +430,13 @@ pub fn signature(
     }
 }
 
-fn build_base_image(
+fn sample_base_pixels(
     map: &MapDocument,
     schema: &Schema,
     size: (i32, i32),
     source: &AppBitmapSource,
     colors: &mut HashMap<(String, u32), Option<[u8; 3]>>,
-) -> Option<(MinimapBaseChunks, bool)> {
+) -> (Vec<u8>, Option<MinimapGeometry>, bool) {
     let width = size.0.max(1);
     let height = size.1.max(1);
     let mut buffer = vec![0u8; (width as usize) * (height as usize) * 4];
@@ -443,53 +445,77 @@ fn build_base_image(
     }
     let map_w = map_width(map, schema);
     let map_h = map_height(map, schema);
+    let geometry = geometry(size, map_w, map_h);
     let mut pending = std::collections::HashSet::new();
-    if let Some(geometry) = geometry(size, map_w, map_h) {
+    if let Some(geometry) = geometry
+        && let Some(def) = schema
+            .map
+            .as_ref()
+            .and_then(|map_schema| map_schema.graphic_layers.first())
+    {
         let (dx, dy) = geometry.half_step();
-        let set_pixel = |buffer: &mut [u8], x: i32, y: i32, color: Color| {
-            if x < 0 || y < 0 || x >= width || y >= height {
-                return;
-            }
-            let at = ((y as usize) * (width as usize) + x as usize) * 4;
-            buffer[at] = color.r;
-            buffer[at + 1] = color.g;
-            buffer[at + 2] = color.b;
-            buffer[at + 3] = 255;
-        };
-        for y in 0..=map_h {
-            for x in 0..=map_w {
-                let Some(color) =
-                    tile_color_cached(map, schema, (x, y), source, colors, &mut pending)
-                else {
-                    continue;
-                };
-                let center_x = f64::from(geometry.x) + f64::from(x - y + geometry.cells_y) * dx;
-                let center_y = f64::from(geometry.y) + f64::from(x + y + 1) * dy;
-                if dx < 1.0 || dy < 1.0 {
-                    set_pixel(
-                        &mut buffer,
-                        center_x.round() as i32,
-                        center_y.round() as i32,
-                        color,
-                    );
-                    continue;
+        if dx > 0.0 && dy > 0.0 {
+            let fill = layer_fill_tile(map, def);
+            let layer = map.graphic_layers.get(&def.key);
+            let max_x = map_w.max(0);
+            let max_y = map_h.max(0);
+            let set_pixel = |buffer: &mut [u8], x: i32, y: i32, color: Color| {
+                if x < 0 || y < 0 || x >= width || y >= height {
+                    return;
                 }
-                let top = (center_y - dy).floor() as i32;
-                let bottom = (center_y + dy).ceil() as i32;
-                let left = (center_x - dx).floor() as i32;
-                let right = (center_x + dx).ceil() as i32;
-                for py in top..=bottom {
-                    for px in left..=right {
-                        let mx = (f64::from(px) - center_x).abs() / dx;
-                        let my = (f64::from(py) - center_y).abs() / dy;
-                        if mx + my <= 1.08 {
-                            set_pixel(&mut buffer, px, py, color);
-                        }
+                let at = ((y as usize) * (width as usize) + x as usize) * 4;
+                buffer[at] = color.r;
+                buffer[at + 1] = color.g;
+                buffer[at + 2] = color.b;
+                buffer[at + 3] = 255;
+            };
+            let mut tile_colors: HashMap<(i32, i32), Option<Color>> = HashMap::new();
+            for py in 0..height {
+                let v = (f64::from(py) - f64::from(geometry.y)) / dy;
+                let b = v - 1.0;
+                for px in 0..width {
+                    let u = (f64::from(px) - f64::from(geometry.x)) / dx;
+                    let a = u - f64::from(geometry.cells_y);
+                    // Inverse of the tile-centre projection: round the
+                    // continuous tile coordinates to the diamond containing
+                    // this canvas pixel.
+                    let tx = ((a + b) * 0.5 + 0.5).floor() as i32;
+                    let ty = ((b - a) * 0.5 + 0.5).floor() as i32;
+                    if tx < 0 || ty < 0 || tx > max_x || ty > max_y {
+                        continue;
+                    }
+                    let color = if let Some(cached) = tile_colors.get(&(tx, ty)) {
+                        *cached
+                    } else {
+                        let value = layer
+                            .and_then(|layer| explicit_ground_graphic(layer, tx, ty))
+                            .unwrap_or(fill);
+                        let color =
+                            color_for_ground_value(value, def, source, colors, &mut pending);
+                        tile_colors.insert((tx, ty), color);
+                        color
+                    };
+                    if let Some(color) = color {
+                        set_pixel(&mut buffer, px, py, color);
                     }
                 }
             }
         }
     }
+    let pending = !pending.is_empty();
+    (buffer, geometry, pending)
+}
+
+fn build_base_image(
+    map: &MapDocument,
+    schema: &Schema,
+    size: (i32, i32),
+    source: &AppBitmapSource,
+    colors: &mut HashMap<(String, u32), Option<[u8; 3]>>,
+) -> Option<(MinimapBaseChunks, bool)> {
+    let (buffer, _geometry, pending) = sample_base_pixels(map, schema, size, source, colors);
+    let width = size.0.max(1);
+    let height = size.1.max(1);
     let mut chunks = Vec::new();
     for top in (0..height).step_by(CHUNK_HEIGHT as usize) {
         let chunk_height = CHUNK_HEIGHT.min(height - top);
@@ -510,9 +536,8 @@ fn build_base_image(
             chunks.push((Point::new(left, top), image));
         }
     }
-    Some((chunks, !pending.is_empty()))
+    Some((chunks, pending))
 }
-
 /// Draws the minimap for one map view, reusing the cached base image when the
 /// map content and canvas size are unchanged (so panning only moves the frame).
 #[allow(clippy::too_many_arguments)]
@@ -629,6 +654,18 @@ pub fn request_refresh(
             dock.timer = Some(ui.set_timer(remaining, Msg::Map(MapMsg::MinimapTick)));
         }
     }
+}
+
+/// Pixel buffer and geometry for minimap coverage tests.
+#[cfg(test)]
+pub(crate) fn base_pixels_for_test(
+    map: &MapDocument,
+    schema: &Schema,
+    size: (i32, i32),
+    source: &AppBitmapSource,
+    colors: &mut HashMap<(String, u32), Option<[u8; 3]>>,
+) -> (Vec<u8>, Option<MinimapGeometry>, bool) {
+    sample_base_pixels(map, schema, size, source, colors)
 }
 
 /// Times one cold base-image build for the minimap perf test.

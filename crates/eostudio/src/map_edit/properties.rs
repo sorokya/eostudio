@@ -289,15 +289,17 @@ pub fn graphic_header_field(schema: &Schema, field_name: &str) -> Option<Graphic
 #[derive(Debug)]
 pub struct PropertiesDock {
     pub panel: Handle<DockPanel>,
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub scroll: Handle<ScrollBox>,
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub body: Handle<Panel>,
     pub map_key: Key,
     pub widgets: Vec<HeaderWidget>,
     pub size: Option<SizeWidgets>,
     pub music: Option<MusicWidgets>,
     pub revision: u64,
+    /// Whether the layout was built with the clipped-entities notice row.
+    clipped_shown: bool,
     /// Selected anchor cell of the resize grid.
     pub anchor: MapResizeAnchor,
 }
@@ -821,13 +823,16 @@ pub fn build_dock(
 
     let mut dock = PropertiesDock {
         panel,
+        #[cfg(test)]
         scroll,
+        #[cfg(test)]
         body,
         map_key: map_key.clone(),
         widgets,
         size,
         music,
         revision: 0,
+        clipped_shown: clipped_now,
         anchor: MapResizeAnchor::default(),
     };
     refresh(ui, &mut dock, map, schema, music_names, project, source);
@@ -868,7 +873,9 @@ fn draw_resize_anchor(ui: &mut Ui<Msg>, anchor: MapResizeAnchor, canvas: Handle<
     });
 }
 
-/// Updates every widget of the dock from the map model.
+/// Updates every widget of the dock from the map model. Returns `true` when
+/// the clipped-entities notice row appeared or disappeared, so the caller must
+/// rebuild the panel with the new reserved height before refreshing it again.
 pub fn refresh(
     ui: &mut Ui<Msg>,
     dock: &mut PropertiesDock,
@@ -877,7 +884,12 @@ pub fn refresh(
     music_names: &MusicNames,
     project: &Project,
     source: Option<&AppBitmapSource>,
-) {
+) -> bool {
+    let clipped_now =
+        clipped_entities(map, schema, map_width(map, schema), map_height(map, schema)) > 0;
+    if clipped_now != dock.clipped_shown {
+        return true;
+    }
     for widget in &dock.widgets {
         match widget {
             HeaderWidget::Text { field, edit } => {
@@ -1014,6 +1026,7 @@ pub fn refresh(
             }
         }
     }
+    false
 }
 
 /// Inline thumbnail for a map header graphic number, keyed from the layer's
@@ -1103,6 +1116,23 @@ pub fn resize_removal_lines(schema: &Schema, summary: &MapResizeSummary) -> Vec<
         .collect()
 }
 
+/// Lines naming inbound links clamped to the new edge and a removed relog.
+pub fn resize_edge_notices(summary: &MapResizeSummary) -> Vec<String> {
+    let mut notices = Vec::new();
+    if summary.links_moved_to_edge > 0 {
+        let count = summary.links_moved_to_edge;
+        notices.push(format!(
+            "{count} link{} into this map move{} to its edge",
+            if count == 1 { "" } else { "s" },
+            if count == 1 { "s" } else { "" }
+        ));
+    }
+    if summary.relog_removed {
+        notices.push("The relog position is removed because it falls outside the map".to_owned());
+    }
+    notices
+}
+
 /// Shows the confirmation for a shrinking resize that removes out-of-bounds
 /// content. Returns the modal form id; the result arrives as
 /// `MapMsg::ResizeResult`.
@@ -1119,10 +1149,21 @@ pub fn show_resize_confirm_dialog(
 ) -> FormId {
     let width_px = 460;
     let rows = resize_removal_rows(schema, summary);
+    let notices = resize_edge_notices(summary);
     let visible_rows = rows.len().clamp(1, 7) as i32;
     let list_top = 52;
-    let list_height = visible_rows * 20 + 24;
-    let undo_y = list_top + list_height + 12;
+    let list_height = if rows.is_empty() {
+        0
+    } else {
+        visible_rows * 20 + 24
+    };
+    let mut cursor = list_top + if rows.is_empty() { 0 } else { list_height + 8 };
+    let notice_height = 28;
+    let notice_top = cursor;
+    if !notices.is_empty() {
+        cursor += notices.len() as i32 * notice_height;
+    }
+    let undo_y = cursor + 4;
     let buttons_y = undo_y + 16 + 16;
     let height_px = buttons_y + 23 + 32;
     let doc_key = doc.clone();
@@ -1142,35 +1183,61 @@ pub fn show_resize_confirm_dialog(
                 result,
             })
         });
+    let intro = if rows.is_empty() {
+        let affected = match (summary.links_moved_to_edge > 0, summary.relog_removed) {
+            (true, true) => "links and the relog",
+            (true, false) => "links",
+            (false, true) => "the relog position",
+            (false, false) => "content",
+        };
+        format!(
+            "Resizing to {width} \u{00d7} {height} changes {affected} outside the new map bounds:"
+        )
+    } else {
+        format!("Resizing to {width} \u{00d7} {height} removes content outside the new map bounds:")
+    };
     form.add(
-        Label::new(format!(
-            "Resizing to {width} \u{00d7} {height} removes content outside the new map bounds:"
-        ))
-        .show_accel_char(false)
-        .word_wrap(true)
-        .bounds(14, 12, width_px - 28, 34),
+        Label::new(intro)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(14, 12, width_px - 28, 34),
     );
-    let list_width = width_px - 24;
-    let kind_width = 260;
-    let count_width = list_width - kind_width;
-    let items: Vec<ListItem> = rows
-        .iter()
-        .map(|(kind, count)| {
-            ListItem::new(kind.clone()).subitem(crate::display::grouped_number(*count))
-        })
-        .collect();
-    form.add(
-        ListView::new()
-            .accessible_name("Removed content")
-            .style(bevel::ListViewStyle::Report)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .show_header(true)
-            .row_select(false)
-            .column(Column::new("Kind").width(kind_width))
-            .column(Column::new("Count").width(count_width))
-            .items(items)
-            .bounds(12, list_top, list_width, list_height),
-    );
+    if !rows.is_empty() {
+        let list_width = width_px - 24;
+        let kind_width = 260;
+        let count_width = list_width - kind_width;
+        let items: Vec<ListItem> = rows
+            .iter()
+            .map(|(kind, count)| {
+                ListItem::new(kind.clone()).subitem(crate::display::grouped_number(*count))
+            })
+            .collect();
+        form.add(
+            ListView::new()
+                .accessible_name("Removed content")
+                .style(bevel::ListViewStyle::Report)
+                .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+                .show_header(true)
+                .row_select(false)
+                .column(Column::new("Kind").width(kind_width))
+                .column(Column::new("Count").width(count_width))
+                .items(items)
+                .bounds(12, list_top, list_width, list_height),
+        );
+    }
+    for (index, notice) in notices.iter().enumerate() {
+        form.add(
+            Label::new(notice.clone())
+                .show_accel_char(false)
+                .word_wrap(true)
+                .bounds(
+                    14,
+                    notice_top + index as i32 * notice_height,
+                    width_px - 28,
+                    notice_height - 2,
+                ),
+        );
+    }
     form.add(
         Label::new("Undo restores everything in one step.")
             .show_accel_char(false)

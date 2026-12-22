@@ -1818,11 +1818,19 @@ pub struct MapResizeSummary {
     pub grid_tiles: Vec<(String, usize)>,
     /// Removed entity record counts by schema layer key.
     pub entities: Vec<(String, usize)>,
+    /// Inbound coordinate links shifted past the edge and clamped inside.
+    pub links_moved_to_edge: usize,
+    /// A set relog position whose shifted tile fell outside and was cleared.
+    pub relog_removed: bool,
 }
 
 impl MapResizeSummary {
     pub fn is_empty(&self) -> bool {
-        self.tiles.is_empty() && self.grid_tiles.is_empty() && self.entities.is_empty()
+        self.tiles.is_empty()
+            && self.grid_tiles.is_empty()
+            && self.entities.is_empty()
+            && self.links_moved_to_edge == 0
+            && !self.relog_removed
     }
 
     pub fn tiles_total(&self) -> usize {
@@ -1862,9 +1870,10 @@ impl MapResizePlan {
 /// Builds the one-step anchored map resize command. Tiles, entities and the
 /// relog position on this map shift by the anchor offset; every coordinate
 /// group elsewhere that points here (warps, inn spawns, Teleport items and so
-/// on) shifts by the same offset using the reference index. Anything still
-/// outside the new inclusive bounds `0..=width, 0..=height` is removed. One
-/// undo restores everything.
+/// on) shifts by the same offset using the reference index and clamps to the
+/// nearest tile inside the new inclusive bounds `0..=width, 0..=height`. A
+/// relog shifted outside those bounds is cleared. Anything else still outside
+/// is removed. One undo restores everything.
 pub fn plan_map_resize(
     project: &Project,
     refs: &RefIndex,
@@ -1938,11 +1947,19 @@ pub fn plan_map_resize(
         });
     }
 
-    // The map's relog position follows the content when it is set.
+    let mut summary = MapResizeSummary::default();
+
+    // The map's relog position follows the content when it is set. If the
+    // shifted position leaves the new bounds, the relog is removed (0, 0).
     if let Some((relog_x, relog_y)) = crate::map_model::map_relog_position(map, schema) {
         let nx = relog_x + dx;
         let ny = relog_y + dy;
-        let (nx, ny) = if in_bounds(nx, ny) { (nx, ny) } else { (0, 0) };
+        let (nx, ny) = if in_bounds(nx, ny) {
+            (nx, ny)
+        } else {
+            summary.relog_removed = true;
+            (0, 0)
+        };
         for (role, value) in [(Role::MapRelogX, nx), (Role::MapRelogY, ny)] {
             let Some(field) = schema
                 .fields
@@ -1968,7 +1985,6 @@ pub fn plan_map_resize(
         }
     }
 
-    let mut summary = MapResizeSummary::default();
     let mut moved = map.clone();
 
     // Graphic layers: shift cells by the anchor offset, drop out-of-bounds ones.
@@ -2115,6 +2131,8 @@ pub fn plan_map_resize(
                 target_map_id,
                 dx,
                 dy,
+                (width, height),
+                &mut summary.links_moved_to_edge,
             );
             new_records.push(candidate);
         }
@@ -2177,6 +2195,8 @@ pub fn plan_map_resize(
                     target_map_id,
                     dx,
                     dy,
+                    (width, height),
+                    &mut summary.links_moved_to_edge,
                 ) {
                     continue;
                 }
@@ -2224,6 +2244,8 @@ pub fn plan_map_resize(
                     target_map_id,
                     dx,
                     dy,
+                    (width, height),
+                    &mut summary.links_moved_to_edge,
                 ) {
                     continue;
                 }
@@ -2282,6 +2304,8 @@ pub fn plan_map_resize(
                 target_map_id,
                 dx,
                 dy,
+                (width, height),
+                &mut summary.links_moved_to_edge,
             ) {
                 continue;
             }
@@ -2327,6 +2351,8 @@ pub fn plan_map_resize(
                     target_map_id,
                     dx,
                     dy,
+                    (width, height),
+                    &mut summary.links_moved_to_edge,
                 );
             }
             if changed && old != new {
@@ -2381,6 +2407,7 @@ fn schema_may_have_coord_map(schema: &Schema) -> bool {
     schema.fields.iter().any(field_may_have_coord_map)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn shift_coordinate_groups(
     fields: &[Field],
     record: &mut Record,
@@ -2388,6 +2415,8 @@ fn shift_coordinate_groups(
     target_map_id: Option<u32>,
     dx: i32,
     dy: i32,
+    bounds: (i32, i32),
+    links_moved_to_edge: &mut usize,
 ) -> bool {
     let mut changed = false;
     type CoordGroup = (
@@ -2431,17 +2460,31 @@ fn shift_coordinate_groups(
         if !is_target {
             continue;
         }
-        if let Some(Value::Int(x)) = record.get(&x_field)
-            && let Some(value) = x.checked_add(i64::from(dx))
+        let max_x = i64::from(bounds.0.max(0));
+        let max_y = i64::from(bounds.1.max(0));
+        let mut clamped_group = false;
+        if let Some(Value::Int(old)) = record.get(&x_field).cloned()
+            && let Some(value) = old.checked_add(i64::from(dx))
         {
-            record.insert(x_field, Value::Int(value));
-            changed = true;
+            let moved = value.clamp(0, max_x);
+            clamped_group |= moved != value;
+            if moved != old {
+                record.insert(x_field, Value::Int(moved));
+                changed = true;
+            }
         }
-        if let Some(Value::Int(y)) = record.get(&y_field)
-            && let Some(value) = y.checked_add(i64::from(dy))
+        if let Some(Value::Int(old)) = record.get(&y_field).cloned()
+            && let Some(value) = old.checked_add(i64::from(dy))
         {
-            record.insert(y_field, Value::Int(value));
-            changed = true;
+            let moved = value.clamp(0, max_y);
+            clamped_group |= moved != value;
+            if moved != old {
+                record.insert(y_field, Value::Int(moved));
+                changed = true;
+            }
+        }
+        if clamped_group {
+            *links_moved_to_edge += 1;
         }
     }
     for field in fields {
@@ -2455,6 +2498,8 @@ fn shift_coordinate_groups(
                         target_map_id,
                         dx,
                         dy,
+                        bounds,
+                        links_moved_to_edge,
                     );
                 }
             }
@@ -2471,6 +2516,8 @@ fn shift_coordinate_groups(
                                 target_map_id,
                                 dx,
                                 dy,
+                                bounds,
+                                links_moved_to_edge,
                             );
                         }
                     }
@@ -6919,6 +6966,90 @@ mod tests {
         let header = &moved.map_documents[&map_key].header;
         assert_eq!(header.get("relog_x"), Some(&Value::Int(2)));
         assert_eq!(header.get("relog_y"), Some(&Value::Int(1)));
+        plan.command
+            .as_ref()
+            .unwrap()
+            .revert(&mut moved, &mut refs_after)
+            .unwrap();
+        let restored = &moved.tables["items"][&item_key];
+        assert_eq!(restored.get("spec2"), Some(&Value::Int(1)));
+        assert_eq!(restored.get("spec3"), Some(&Value::Int(1)));
+        let header = &moved.map_documents[&map_key].header;
+        assert_eq!(header.get("relog_x"), Some(&Value::Int(1)));
+        assert_eq!(header.get("relog_y"), Some(&Value::Int(1)));
+    }
+    #[test]
+    fn anchored_resize_clamps_links_to_the_edge_and_reports_removed_relog() {
+        let mut project = Project::from_preset("0.3.x", "Resize Clamp").unwrap();
+        let Command::CreateMap { key: map_key, map } = create_map_command(&project, 4, 4).unwrap()
+        else {
+            panic!("create_map_command returns CreateMap");
+        };
+        project.insert_map_document(map_key.clone(), map);
+        project.lock.assign("maps", std::slice::from_ref(&map_key));
+        let map_id = project
+            .lock
+            .table("maps")
+            .and_then(|lock| lock.id_of(&map_key))
+            .expect("new map lock id");
+        if let Some(map) = project.map_document_mut(&map_key) {
+            map.header.insert("relog_x".to_owned(), Value::Int(1));
+            map.header.insert("relog_y".to_owned(), Value::Int(1));
+        }
+        let relog_refs = RefIndex::build(&project);
+        let relog_plan = plan_map_resize(
+            &project,
+            &relog_refs,
+            &map_key,
+            2,
+            2,
+            MapResizeAnchor::BottomRight,
+        )
+        .expect("relog-only crop plans");
+        assert_eq!(relog_plan.summary.links_moved_to_edge, 0);
+        assert!(relog_plan.summary.relog_removed);
+        assert!(
+            relog_plan.has_removals(),
+            "a removed relog alone still requires confirmation"
+        );
+        let item_key = key("edge_scroll");
+        let item_schema = project.schema("items").unwrap();
+        let mut item = default_record(item_schema);
+        item.insert("type".to_owned(), Value::Enum("Teleport".to_owned()));
+        item.insert("spec1".to_owned(), Value::Int(i64::from(map_id)));
+        item.insert("spec2".to_owned(), Value::Int(1));
+        item.insert("spec3".to_owned(), Value::Int(1));
+        project.insert_record("items", item_key.clone(), item);
+        let refs = RefIndex::build(&project);
+        let plan = plan_map_resize(
+            &project,
+            &refs,
+            &map_key,
+            2,
+            2,
+            MapResizeAnchor::BottomRight,
+        )
+        .expect("shrinking clamps links instead of failing validation");
+        assert_eq!(plan.shift, (-2, -2));
+        assert_eq!(plan.summary.links_moved_to_edge, 1);
+        assert!(plan.summary.relog_removed);
+        assert!(
+            plan.has_removals(),
+            "a clamped link and removed relog require confirmation"
+        );
+        let mut moved = project.clone();
+        let mut refs_after = refs.clone();
+        plan.command
+            .as_ref()
+            .expect("resize command")
+            .apply(&mut moved, &mut refs_after)
+            .expect("clamped resize applies and validates");
+        let changed = &moved.tables["items"][&item_key];
+        assert_eq!(changed.get("spec2"), Some(&Value::Int(0)));
+        assert_eq!(changed.get("spec3"), Some(&Value::Int(0)));
+        let header = &moved.map_documents[&map_key].header;
+        assert_eq!(header.get("relog_x"), Some(&Value::Int(0)));
+        assert_eq!(header.get("relog_y"), Some(&Value::Int(0)));
         plan.command
             .as_ref()
             .unwrap()

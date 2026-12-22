@@ -1533,21 +1533,21 @@ const ICON_DROP_ARROW: [&str; 16] = [
 
 const ICON_WALKABILITY: [&str; 16] = [
     "................",
-    "....######......",
-    "...#GGGGGG#.....",
-    "..#GGG##GGG#....",
-    ".#GGG#RR#GGG#...",
-    ".#GG#RRRR#GG#...",
-    ".#GG#RRRR#GG#...",
-    ".#GGG#RR#GGG#...",
-    "..#GGG##GGG#....",
-    "...#GGGGGG#.....",
-    "....######......",
-    "......##........",
-    ".....####.......",
-    "....GGGGGG......",
-    "...GGGGGGGG.....",
-    "................",
+    "...##...........",
+    "..####..........",
+    ".#GGGG#.........",
+    ".#GEEG#...##....",
+    ".#GEEG#..####...",
+    ".#GGGG#.#GGGG#..",
+    "..####..#GEEG#..",
+    "...##...#GEEG#..",
+    "........#GGGG#..",
+    "..#GG#...####...",
+    "..#GG#....##....",
+    "...##...........",
+    ".........#GG#...",
+    ".........#GG#...",
+    "..........##....",
 ];
 
 /// The character grids in [`Icon`] order.
@@ -1788,5 +1788,25 @@ mod tests {
                 icon.id()
             );
         }
+        let footprint_image = image(Icon::Walkability);
+        let footprint = footprint_image.rgba();
+        assert!(
+            footprint
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0 && pixel[1] > pixel[0].saturating_add(40)),
+            "Walkability icon is a green footprint"
+        );
+        assert!(
+            !footprint
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0
+                    && pixel[0] > pixel[1].saturating_add(40)
+                    && pixel[0] > pixel[2].saturating_add(40)),
+            "Walkability icon no longer has the old webcam's red lens"
+        );
     }
 }
