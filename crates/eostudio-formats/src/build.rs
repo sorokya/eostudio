@@ -201,6 +201,23 @@ pub fn run(
     target: &Target,
     options: &BuildOptions<'_>,
 ) -> Result<BuildResult, BuildError> {
+    let result = run_export(project, target, options)?;
+    // The new lock and manifest hashes are the next build's previous mapping.
+    project
+        .save(options.fs, options.project_root)
+        .map_err(Box::new)?;
+    Ok(result)
+}
+
+/// Runs `target` and writes only its output files, leaving the project's own
+/// files untouched. The caller merges the project's id-lock/manifest changes
+/// back into the live project itself (used by the app's background builds so
+/// they never overwrite edits saved while the build ran).
+pub fn run_export(
+    project: &mut Project,
+    target: &Target,
+    options: &BuildOptions<'_>,
+) -> Result<BuildResult, BuildError> {
     let refs = RefIndex::build(project);
     let validation = ValidationSummary::from_problems(validate::validate(project, &refs));
     if validation.has_errors() && !options.allow_errors {
@@ -305,11 +322,6 @@ pub fn run(
         }
         options.fs.write(&path, &file.bytes)?;
     }
-
-    // The new lock and manifest hashes are the next build's previous mapping.
-    project
-        .save(options.fs, options.project_root)
-        .map_err(Box::new)?;
 
     Ok(BuildResult {
         format: target.format,

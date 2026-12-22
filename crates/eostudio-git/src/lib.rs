@@ -13,7 +13,7 @@ pub mod repo;
 
 pub use diff::{
     DiffSide, EditStatus, FieldChange, FileChange, RecordDiff, SemanticDiff, SemanticFileDiff,
-    TextDiff, TextDiffLine, TextHunk, TextLineKind,
+    TextDiff, TextDiffLine, TextHunk, TextLineKind, semantic_file_diff,
 };
 pub use error::{GitError, Result};
 pub use map_diff::{

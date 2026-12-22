@@ -427,6 +427,39 @@ pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
     mapping.key.unwrap_or(mapping.path)
 }
 
+/// Display name for a project file shown in the Changed on Disk dialog.
+/// Uses the record/map/quest/client names and readable graphics captions; never
+/// exposes raw keys or file paths.
+pub fn changed_path_title(project: Option<&Project>, path: &str) -> String {
+    let mapping = eostudio_git::map_path(path);
+    match mapping.kind {
+        eostudio_git::PathKind::Graphics => {
+            if let Some(key) = mapping.key.as_deref()
+                && let Some((file, leaf)) = key.split_once('/')
+            {
+                if leaf == "_meta.toml" {
+                    return project
+                        .map(|project| project.gfx_display_name(file))
+                        .unwrap_or_else(|| gfx_entry_noun(file).to_owned());
+                }
+                if let Ok(resource) = leaf.parse::<u32>() {
+                    let entry = eostudio_core::gfx_lib::entry_id_for_resource(file, resource);
+                    if let Some(entry) = entry {
+                        return gfx_sheet_title(project, file, entry);
+                    }
+                    return project
+                        .map(|project| project.gfx_display_name(file))
+                        .unwrap_or_else(|| gfx_entry_noun(file).to_owned());
+                }
+            }
+            "Graphics".to_owned()
+        }
+        eostudio_git::PathKind::Lock => "Project IDs".to_owned(),
+        eostudio_git::PathKind::Formulas => "Formulas".to_owned(),
+        _ => repo_path_title(project, path),
+    }
+}
+
 /// Title-case a label (`normal` -> `Normal`, `If diff, once` -> `If Diff, Once`),
 /// preserving all-uppercase acronyms such as `HP` and `NPC`, and turning
 /// `Size2x3` into `2 × 3`.
