@@ -33,7 +33,9 @@ client/help/_meta.toml     per-page encoding / line ending / trailing newline de
 passthrough/server/<path>  server files kept verbatim under their original path
 passthrough/client/<path>  client files kept verbatim under their original path
 .gitignore
-.gitattributes             ids.lock.toml merge=eostudio-ids and Git LFS for gfx/**/*.png
+.gitattributes             LF line endings for canonical text, verbatim quests and
+                           passthrough files, ids.lock.toml merge=eostudio-ids and
+                           Git LFS for gfx/**/*.png
 ```
 
 `formulas.toml` holds the project's named combat/progression formulas, class
@@ -228,8 +230,13 @@ minimal PE files via `write_egf`.
   import skips it and reports it with that reason. Other files under `config/`
   are stored under `passthrough/client/`.
 
-New projects always add `gfx/**/*.png filter=lfs diff=lfs merge=lfs -text` to
-`.gitattributes` (on top of the id-lock merge driver line).
+New projects write a `.gitattributes` that keeps canonical project text as LF
+on every platform (`* text=auto eol=lf`, so Git for Windows with
+`core.autocrlf=true` does not check files out as CRLF), keeps quest sources
+(`quests/*.oqf`, `quests/*.eqf`) and `passthrough/**` files byte for byte,
+routes `ids.lock.toml` through the id-lock merge driver, and adds Git LFS for
+`gfx/**/*.png filter=lfs diff=lfs merge=lfs -text`. Existing projects are not
+modified on open; only new projects get the file.
 
 ## Own-id fields
 

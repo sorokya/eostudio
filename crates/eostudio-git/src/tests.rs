@@ -1096,6 +1096,32 @@ fn crlf_conflict_markers_are_detected_and_resolution_preserves_crlf() {
 }
 
 #[test]
+fn crlf_checkout_is_clean_in_status_and_semantic_diff() {
+    let temp = TempDir::new("crlf-status");
+    let root = temp.path();
+    init_repo(root);
+    git_ok(Some(root), &["config", "core.autocrlf", "true"]);
+    write_file(root, "client/help/index.txt", "Hello\nWorld\n");
+    git_add_all_commit(root, "base");
+    // Git for Windows with core.autocrlf=true checks text files out with CRLF.
+    std::fs::write(root.join("client/help/index.txt"), b"Hello\r\nWorld\r\n").unwrap();
+
+    let repo = GitRepo::open(root).expect("open repo");
+    let statuses = repo.status().expect("status");
+    assert!(
+        statuses.iter().all(|entry| !entry.is_dirty()),
+        "a CRLF checkout must not show as modified: {statuses:?}"
+    );
+    let diff = repo
+        .semantic_diff(DiffSide::Revision("HEAD"), DiffSide::WorkingTree)
+        .expect("semantic diff");
+    assert!(
+        diff.is_empty(),
+        "a CRLF checkout must have no semantic diff: {diff:?}"
+    );
+}
+
+#[test]
 fn abort_merge_restores_premerge_state_keeps_untracked_and_refuses_local_edits() {
     let (_temp, root, repo) = setup_conflict_repo("abort-merge");
     write_file(&root, "keep.txt", "untracked\n");
@@ -1683,4 +1709,51 @@ fn unconfigured_lfs_never_replaces_a_real_png_with_a_pointer() {
         std::fs::read(root.join("gfx/gfx001/5.png")).unwrap(),
         FAKE_BASE_PNG
     );
+}
+
+#[test]
+fn worktree_file_writes_update_regular_files_in_place_and_replace_symlinks() {
+    let temp = TempDir::new("in-place");
+    let root = temp.path();
+    let file = root.join("file.txt");
+    std::fs::write(&file, b"one").expect("write initial file");
+    #[cfg(unix)]
+    let before_inode = {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(&file).expect("metadata").ino()
+    };
+    crate::repo::write_worktree_file(&file, b"two", gix::index::entry::Mode::FILE)
+        .expect("update file");
+    assert_eq!(std::fs::read(&file).expect("read file"), b"two");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            std::fs::metadata(&file).expect("metadata").ino(),
+            before_inode,
+            "an existing regular file is overwritten in place, not replaced"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        let target = root.join("target.txt");
+        std::fs::write(&target, b"keep").expect("write target");
+        let link = root.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        crate::repo::write_worktree_file(&link, b"replaced", gix::index::entry::Mode::FILE)
+            .expect("replace symlink");
+        assert_eq!(
+            std::fs::read(&target).expect("read target"),
+            b"keep",
+            "writing must not follow an existing symlink"
+        );
+        assert!(
+            !std::fs::symlink_metadata(&link)
+                .expect("metadata")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(&link).expect("read link path"), b"replaced");
+    }
 }

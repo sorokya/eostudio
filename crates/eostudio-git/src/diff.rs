@@ -15,7 +15,7 @@ use eostudio_core::text::decode_cp1252;
 use crate::error::{GitError, Result};
 use crate::map_diff::{MapDiff, diff_maps};
 use crate::project::{PathKind, ProjectPath, map_path};
-use crate::repo::GitRepo;
+use crate::repo::{GitRepo, clean_through_pipeline};
 
 /// What happened to a project item between two snapshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,7 +176,19 @@ impl<'a> Snapshot<'a> {
             None => {
                 let full = self.root.join(path);
                 match std::fs::read(&full) {
-                    Ok(bytes) => Ok(Some(bytes)),
+                    Ok(bytes) => {
+                        // Compare the cleaned (repository-form) working bytes, as
+                        // Git status does, so a CRLF checkout (core.autocrlf) is
+                        // not reported as a semantic change.
+                        let (mut pipeline, filter_index) = self.repo.filter_pipeline(None)?;
+                        let filter_state: &gix::index::State = &filter_index;
+                        Ok(Some(clean_through_pipeline(
+                            &mut pipeline,
+                            filter_state,
+                            path,
+                            &bytes,
+                        )?))
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
                     Err(error) => Err(error.into()),
                 }

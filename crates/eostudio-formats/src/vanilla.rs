@@ -1935,4 +1935,29 @@ mod tests {
             "export substitutes the current locked id"
         );
     }
+    #[test]
+    fn crlf_quest_keeps_its_bytes_through_import_and_export() {
+        let raw = b"state Begin\r\n{\r\n\tquestname \"Line\"\r\n\taction End()\r\n}\r\n";
+        let mut project = Project::from_preset("0.0.28", "CRLF Quest").unwrap();
+        let report = import(
+            &[VanillaFile {
+                path: "quests/00007.txt".into(),
+                bytes: raw.to_vec(),
+            }],
+            &mut project,
+        )
+        .unwrap();
+        assert_eq!(report.counts["quests"], 1);
+        let source = project.quests.values().next().expect("imported quest");
+        assert_eq!(
+            source.text,
+            "state Begin\r\n{\r\n\tquestname \"Line\"\r\n\taction End()\r\n}\r\n"
+        );
+        let exported = export(&mut project).unwrap();
+        let file = exported
+            .iter()
+            .find(|file| file.path == "quests/00007.txt")
+            .expect("exported quest");
+        assert_eq!(file.bytes, raw, "CRLF quest bytes round-trip unchanged");
+    }
 }

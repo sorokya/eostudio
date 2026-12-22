@@ -425,6 +425,59 @@ impl GitRepo {
             });
         }
 
+        // gix's fast status path marks a file modified on a size mismatch without
+        // running the clean filter. A CRLF checkout under core.autocrlf (or an
+        // LFS/attribute filter) can change the size while the repository blob is
+        // identical. Re-check those paths through the clean filter.
+        let modified_paths: Vec<String> = entries
+            .values()
+            .filter(|status| status.unstaged == Some(StatusKind::Modified) && !status.conflicted)
+            .map(|status| status.path.clone())
+            .collect();
+        if !modified_paths.is_empty() {
+            let index = self.open_index()?;
+            let state: &gix::index::State = &index;
+            let mut index_entries: BTreeMap<String, (gix::ObjectId, Mode)> = BTreeMap::new();
+            for entry in state
+                .entries()
+                .iter()
+                .filter(|entry| entry.stage() == Stage::Unconflicted)
+            {
+                index_entries.insert(lossy(entry.path(state)), (entry.id, entry.mode));
+            }
+            let (mut pipeline, filter_index) = self.repo.filter_pipeline(None)?;
+            let filter_state: &gix::index::State = &filter_index;
+            for path in modified_paths {
+                let Some((id, mode)) = index_entries.get(&path) else {
+                    continue;
+                };
+                if mode.contains(Mode::SYMLINK) {
+                    continue;
+                }
+                let Ok(raw) = std::fs::read(self.root.join(&path)) else {
+                    continue;
+                };
+                let Ok(cleaned) = clean_through_pipeline(&mut pipeline, filter_state, &path, &raw)
+                else {
+                    continue;
+                };
+                let Ok(blob) = self.repo.find_blob(*id) else {
+                    continue;
+                };
+                if cleaned.as_slice() == blob.data.as_slice() {
+                    if let Some(entry) = entries.get_mut(&path) {
+                        entry.unstaged = None;
+                    }
+                }
+            }
+            entries.retain(|_, status| {
+                status.staged.is_some()
+                    || status.unstaged.is_some()
+                    || status.conflicted
+                    || status.untracked
+            });
+        }
+
         Ok(entries.into_values().collect())
     }
 
@@ -1517,7 +1570,7 @@ fn is_lfs_pointer(bytes: &[u8]) -> bool {
     bytes.starts_with(b"version https://git-lfs.github.com/spec/v1")
 }
 
-fn clean_through_pipeline(
+pub(crate) fn clean_through_pipeline(
     pipeline: &mut gix::filter::Pipeline<'_>,
     index: &gix::index::State,
     path: &str,
@@ -1588,7 +1641,7 @@ fn has_conflict_markers(bytes: &[u8]) -> bool {
     false
 }
 
-fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Result<()> {
+pub(crate) fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -1607,10 +1660,17 @@ fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Result<()> {
         }
         return Ok(());
     }
-    match std::fs::remove_file(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => {}
+    // Replace a symlink with a regular file (never write through it), but
+    // overwrite an existing regular file in place so another program holding
+    // it open on Windows does not turn this into a delete/create failure.
+    let existing_is_symlink =
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink());
+    if existing_is_symlink {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     std::fs::write(path, bytes)?;
     #[cfg(unix)]
