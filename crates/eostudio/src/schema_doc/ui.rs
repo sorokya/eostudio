@@ -1392,7 +1392,7 @@ fn refresh_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             .get(state.selected_enum)
             .cloned()
             .unwrap_or_default();
-        if ui[state.enum_name_edit].text() != name {
+        if ui[state.enum_name_edit].text() != name && !ui.has_focus(state.enum_name_edit) {
             ui[state.enum_name_edit].set_text(name);
         }
         state.enum_name_text = state
@@ -1401,7 +1401,9 @@ fn refresh_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             .cloned()
             .unwrap_or_default();
     } else {
-        ui[state.enum_name_edit].set_text("");
+        if !ui[state.enum_name_edit].text().is_empty() && !ui.has_focus(state.enum_name_edit) {
+            ui[state.enum_name_edit].set_text("");
+        }
         state.enum_name_text.clear();
     }
     state.enum_values = enum_def
@@ -1557,14 +1559,20 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         state.layout_rows.clear();
         ui[state.layout_grid].set_cells(Vec::<Vec<String>>::new());
         ui[state.layout_summary].set_caption("No layouts");
-        ui[state.layout_header_magic_edit].set_text("");
+        if !ui[state.layout_header_magic_edit].text().is_empty()
+            && !ui.has_focus(state.layout_header_magic_edit)
+        {
+            ui[state.layout_header_magic_edit].set_text("");
+        }
         ui[state.layout_header_grid].set_cells(Vec::<Vec<String>>::new());
         ui[state.layout_header_add_btn].set_enabled(false);
         ui[state.layout_header_remove_btn].set_enabled(false);
         return;
     };
     let magic = layout.header.magic.clone().unwrap_or_default();
-    if ui[state.layout_header_magic_edit].text() != magic {
+    if ui[state.layout_header_magic_edit].text() != magic
+        && !ui.has_focus(state.layout_header_magic_edit)
+    {
         ui[state.layout_header_magic_edit].set_text(magic);
         ui[state.layout_header_magic_edit].select(0, 0);
     }
