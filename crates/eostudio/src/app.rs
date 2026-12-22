@@ -176,13 +176,23 @@ pub(crate) struct RecordRowsClipboard {
     pub cut: bool,
 }
 
+/// One stored reference value kept beside copied cell text, with the table it
+/// was resolved in, so pasting our own clipboard never asks again.
+#[derive(Debug, Clone)]
+pub(crate) struct CopiedReference {
+    pub table: String,
+    pub value: Value,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum GridClipboard {
     /// A cell block copied from a record editor list grid; `rows` holds the
-    /// stored values when Cut or a full-width Copy took whole rows.
+    /// stored values when Cut or a full-width Copy took whole rows, and
+    /// `references` keeps aligned stored reference cells for any block width.
     RecordCells {
         text: String,
         rows: Option<RecordRowsClipboard>,
+        references: Vec<Vec<Option<CopiedReference>>>,
     },
     /// Rows copied from a client-string table grid.
     StringRows {
@@ -2142,8 +2152,8 @@ impl App {
     /// then lists the files that are newer on disk, so both are part of that check.
     fn open_save_conflicts(&mut self, ui: &mut Ui<Msg>) -> (Option<String>, Vec<String>) {
         self.finish_live_map_strokes(ui);
-        crate::editor::grid_ops::finish_pending_row(self, ui);
         let committed = self.commit_focused_edit(ui);
+        crate::editor::grid_ops::finish_pending_row(self, ui);
         if self.block_save_if_invalid(ui) || !committed {
             return (None, Vec::new());
         }

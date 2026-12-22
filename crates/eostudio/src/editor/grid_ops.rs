@@ -519,6 +519,21 @@ pub(crate) fn finish_pending_row_keeping(
         return;
     }
     app.pending_new_row = None;
+    let row_has_error = app
+        .documents
+        .iter()
+        .find(|document| document.key == pending.doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.grids.get(&pending.path))
+        .is_some_and(|grid| {
+            grid.errors
+                .borrow()
+                .keys()
+                .any(|(row, _)| *row == pending.row)
+        });
+    if row_has_error {
+        return;
+    }
     let Some((document_index, value)) = pending_row_untouched(app, &pending) else {
         return;
     };
@@ -1183,6 +1198,7 @@ fn parse_paste_grid(text: &str) -> Result<Vec<Vec<String>>, String> {
             let mut j = i + 1;
             let mut content = String::new();
             let mut valid = None;
+            let mut has_tab_or_break = false;
             while j < n {
                 if chars[j] == '"' {
                     if j + 1 < n && chars[j + 1] == '"' {
@@ -1190,10 +1206,13 @@ fn parse_paste_grid(text: &str) -> Result<Vec<Vec<String>>, String> {
                         j += 2;
                         continue;
                     }
-                    if j + 1 == n || matches!(chars[j + 1], '\t' | '\n') {
+                    if has_tab_or_break && (j + 1 == n || matches!(chars[j + 1], '\t' | '\n')) {
                         valid = Some(j + 1);
                     }
                     break;
+                }
+                if matches!(chars[j], '\t' | '\n') {
+                    has_tab_or_break = true;
                 }
                 content.push(chars[j]);
                 j += 1;
@@ -1395,6 +1414,7 @@ fn prepare_grid_paste(
     start_row: usize,
     start_col: usize,
     text: &str,
+    copied_references: Option<&[Vec<Option<crate::app::CopiedReference>>]>,
 ) -> Result<GridPastePlan, String> {
     let parsed = parse_paste_grid(text)?;
     if parsed.is_empty() {
@@ -1589,6 +1609,15 @@ fn prepare_grid_paste(
                     });
                     continue;
                 };
+                if let Some(stored) = copied_references
+                    .and_then(|block| block.get(paste_row))
+                    .and_then(|row| row.get(paste_col))
+                    .and_then(|entry| entry.as_ref())
+                    .filter(|entry| entry.table == table)
+                {
+                    assign_plan_value(&mut plan, &mut working_rows, &slot, stored.value.clone());
+                    continue;
+                }
                 let trimmed = text.trim();
                 if trimmed == "(none)" {
                     assign_plan_value(&mut plan, &mut working_rows, &slot, slot.empty.clone());
@@ -1763,6 +1792,7 @@ pub(crate) fn prepare_paste_updates_for_test(
         start_row,
         start_col,
         text,
+        None,
     )?;
     Ok(plan.updates.into_iter().collect())
 }
@@ -1816,6 +1846,75 @@ fn build_paste_command(project: &Project, plan: &GridPastePlan) -> Result<Option
     }
 }
 
+/// Stored reference values aligned with a copied cell block, so pasting our
+/// own clipboard uses the exact records rather than matching display names.
+fn collect_copied_references(
+    app: &App,
+    ctx: &RecordGridContext,
+    r0: usize,
+    r1: usize,
+    c0: usize,
+    c1: usize,
+) -> Vec<Vec<Option<crate::app::CopiedReference>>> {
+    let Some(open) = app.open.as_ref() else {
+        return Vec::new();
+    };
+    let project = &open.project;
+    let schema = project.schema(&ctx.schema_table);
+    let mut out = Vec::new();
+    for row in r0..=r1 {
+        let mut line = Vec::new();
+        for col in c0..=c1 {
+            let Some(spec) = ctx.columns.get(col) else {
+                line.push(None);
+                continue;
+            };
+            if !spec.reference || spec.computed.is_some() {
+                line.push(None);
+                continue;
+            }
+            let table = if let Some(field) = &spec.field {
+                match (schema, ctx.rows.get(row)) {
+                    (Some(schema), Some(Value::Struct(record))) => {
+                        edit::field_reference_table(field, &ctx.item_fields, schema, record)
+                    }
+                    _ => spec.ref_table.clone(),
+                }
+            } else {
+                spec.ref_table.clone()
+            };
+            let Some(table) = table else {
+                line.push(None);
+                continue;
+            };
+            let path = match &spec.field {
+                Some(field) => ctx.path.index(row).field(&field.name),
+                None => ctx.path.index(row),
+            };
+            let Ok(value) = edit::value_at(project, &ctx.target, &path) else {
+                line.push(None);
+                continue;
+            };
+            line.push(Some(crate::app::CopiedReference { table, value }));
+        }
+        out.push(line);
+    }
+    out
+}
+
+fn copied_references_from_clipboard(
+    app: &App,
+    clipboard_text: &str,
+) -> Option<Vec<Vec<Option<crate::app::CopiedReference>>>> {
+    let Some(GridClipboard::RecordCells {
+        text, references, ..
+    }) = &app.grid_clipboard
+    else {
+        return None;
+    };
+    (text == clipboard_text).then(|| references.clone())
+}
+
 /// Copies the selected cell block as tab-separated display names/values. A
 /// full-width block also keeps the stored row values for pasting back.
 pub(crate) fn copy_selected_cells(
@@ -1847,7 +1946,12 @@ pub(crate) fn copy_selected_cells(
         rows: ctx.rows.get(r0..=r1).unwrap_or(&[]).to_vec(),
         cut: false,
     });
-    app.grid_clipboard = Some(GridClipboard::RecordCells { text, rows });
+    let references = collect_copied_references(app, ctx, r0, r1, c0, c1);
+    app.grid_clipboard = Some(GridClipboard::RecordCells {
+        text,
+        rows,
+        references,
+    });
     let cells = (r1 - r0 + 1) * (c1 - c0 + 1);
     status::set_message(
         ui,
@@ -1879,6 +1983,7 @@ pub(crate) fn cut_selected_rows(app: &mut App, ui: &mut Ui<Msg>, ctx: &RecordGri
         .collect::<Vec<_>>()
         .join("\n");
     ui.set_clipboard_text(text.clone());
+    let references = collect_copied_references(app, ctx, r0, r1, 0, width - 1);
     app.grid_clipboard = Some(GridClipboard::RecordCells {
         text,
         rows: Some(crate::app::RecordRowsClipboard {
@@ -1886,6 +1991,7 @@ pub(crate) fn cut_selected_rows(app: &mut App, ui: &mut Ui<Msg>, ctx: &RecordGri
             rows: ctx.rows.get(r0..=r1).unwrap_or(&[]).to_vec(),
             cut: true,
         }),
+        references,
     });
     delete_rows(app, ui, &ctx.doc_key, &ctx.path, r0, r1)
 }
@@ -1932,6 +2038,7 @@ fn structured_rows_from_clipboard(
     let Some(GridClipboard::RecordCells {
         text,
         rows: Some(rows),
+        ..
     }) = &app.grid_clipboard
     else {
         return None;
@@ -2090,6 +2197,7 @@ pub(crate) fn paste_from_clipboard(
         .selection()
         .map(|((row, col), _)| (row, col))
         .unwrap_or((0, 0));
+    let copied_references = copied_references_from_clipboard(app, &clipboard_text);
     let plan = match prepare_grid_paste(
         &project,
         &ctx.target,
@@ -2102,6 +2210,7 @@ pub(crate) fn paste_from_clipboard(
         start.0,
         start.1,
         &clipboard_text,
+        copied_references.as_deref(),
     ) {
         Ok(plan) => plan,
         Err(message) => {
@@ -2503,6 +2612,7 @@ pub(crate) fn handle_paste_result(
             );
             return;
         };
+        let copied_references = copied_references_from_clipboard(app, &dialog.text);
         let plan = match prepare_grid_paste(
             &project,
             &ctx.target,
@@ -2515,6 +2625,7 @@ pub(crate) fn handle_paste_result(
             dialog.start_row,
             dialog.start_col,
             &dialog.text,
+            copied_references.as_deref(),
         ) {
             Ok(plan) => plan,
             Err(message) => {

@@ -1885,7 +1885,11 @@ fn ux_grids_paste_quoted_cells_and_clear_text_cells() {
         "Tab here",
         "a quoted tab is one cell and text cells turn tabs into spaces"
     );
-    assert_eq!(h.ui()[grid].cell(2, 0), "Say \"hi\"");
+    assert_eq!(
+        h.ui()[grid].cell(2, 0),
+        "\"Say \"\"hi\"\"\"",
+        "a quoted cell without tabs or line breaks stays exactly as written"
+    );
     assert_eq!(
         h.ui()[grid].cell(3, 0),
         "\"Hello\" he said",
@@ -1899,21 +1903,21 @@ fn ux_grids_paste_quoted_cells_and_clear_text_cells() {
     settle(&mut h);
     assert_eq!(h.ui()[grid].rows(), 2, "the paste is one undo step");
 
-    // An empty quoted pasted cell clears a text cell.
-    h.set_clipboard("\"\"");
+    // An empty pasted TSV cell clears a text cell.
+    h.set_clipboard("First\n\nThird");
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &talk.doc, "talk[0].messages", 0);
     h.press_key(InputKey::Char('v'), Modifiers::CTRL);
     settle(&mut h);
-    assert_eq!(h.ui()[grid].cell(0, 0), "");
+    assert_eq!(h.ui()[grid].cell(1, 0), "");
     assert_eq!(
-        value(&h, &talk.target, "talk[0].messages[0].message"),
+        value(&h, &talk.target, "talk[0].messages[1].message"),
         Value::Str(String::new())
     );
     h.press_key(InputKey::Char('z'), Modifiers::CTRL);
     settle(&mut h);
-    assert_eq!(h.ui()[grid].cell(0, 0), "First");
+    assert_eq!(h.ui()[grid].cell(1, 0), "Second");
     let _ = talk.doc;
 }
 
@@ -2609,6 +2613,442 @@ fn ux_grids_paste_uses_the_same_row_discriminator_for_a_polymorphic_reference() 
         value_at("trades[0].target"),
         Some(Value::Ref(RefValue::Key(shop_key))),
         "the reference resolves in the table selected by the pasted discriminator"
+    );
+}
+
+fn append_keyboard_row(h: &mut Harness<App>, grid: Handle<Grid<Msg>>) -> usize {
+    let before = h.ui()[grid].rows();
+    h.focus_widget(grid);
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    settle(h);
+    let pick = h.app().ref_ui.picker.pick_list();
+    if h.ui()[pick].is_open() {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(h);
+    }
+    h.focus_widget(grid);
+    assert_eq!(h.ui()[grid].rows(), before + 1);
+    assert!(h.app().pending_new_row.is_some());
+    before
+}
+
+fn type_in_grid_cell(
+    h: &mut Harness<App>,
+    grid: Handle<Grid<Msg>>,
+    row: usize,
+    col: usize,
+    text: &str,
+) {
+    h.ui()[grid].select(Some((row, col)));
+    h.focus_widget(grid);
+    h.press_key(InputKey::F(2), Modifiers::NONE);
+    h.type_text(text);
+    settle(h);
+    assert_eq!(h.ui()[grid].editing(), Some((row, col)));
+}
+
+fn trigger_build_dialog_by_key(h: &mut Harness<App>) {
+    h.press_key(InputKey::Char('b'), Modifiers::ALT);
+    settle(h);
+    let items = h.menu_items();
+    assert!(
+        items.iter().any(|(caption, enabled)| {
+            caption.replace('&', "").starts_with("Build Project") && *enabled
+        }),
+        "Alt+B opens the Build menu with Build Project enabled: {items:?}"
+    );
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(h);
+    assert!(h.app().build_dialog.is_some(), "Build dialog opens by key");
+}
+
+fn trigger_export_dialog_by_key(h: &mut Harness<App>) {
+    h.press_key(InputKey::Char('p'), Modifiers::ALT);
+    settle(h);
+    let items = h.menu_items();
+    assert!(
+        items
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "") == "Export"),
+        "Alt+P opens the Project menu with Export: {items:?}"
+    );
+    // Validate -> Import -> Export -> Vanilla Server.
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    h.press_key(InputKey::Right, Modifiers::NONE);
+    settle(h);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(h);
+    assert!(
+        h.app().export_dialog.is_some(),
+        "Export dialog opens by key"
+    );
+}
+
+fn close_build_dialog(h: &mut Harness<App>) {
+    if h.app().build_dialog.is_some() {
+        h.send(Msg::Work(crate::dialogs::messages::WorkMsg::BuildResult(
+            ModalResult::Cancel,
+        )));
+        settle(h);
+    }
+}
+
+fn close_export_dialog(h: &mut Harness<App>) {
+    if h.app().export_dialog.is_some() {
+        h.send(Msg::Work(crate::dialogs::messages::WorkMsg::ExportResult(
+            ModalResult::Cancel,
+        )));
+        settle(h);
+    }
+}
+
+fn click_editor_tab(h: &mut Harness<App>, doc: &DocKey, caption: &str) {
+    let (pages, captions) = {
+        let editor = w2_editor(h, doc);
+        let pages = editor.pages.expect("record editor pages");
+        (pages, editor.tab_captions().to_vec())
+    };
+    let index = captions
+        .iter()
+        .position(|candidate| candidate == caption)
+        .unwrap_or_else(|| panic!("tab {caption:?} in {captions:?}"));
+    let rect = h.widget_rect(pages).expect("pages rect");
+    let metrics = h.ui().theme_metrics();
+    let mut x = metrics.tab_top;
+    let mut point = None;
+    for (i, text) in captions.iter().enumerate() {
+        let width = h.ui().text_size(text, false).width + 2 * metrics.tab_pad;
+        if i == index {
+            point = Some(Point::new(
+                rect.x + x + width / 2,
+                rect.y + metrics.tab_top + metrics.tab_height / 2,
+            ));
+            break;
+        }
+        x += width;
+    }
+    h.click(point.expect("tab point"));
+    settle(h);
+}
+
+#[test]
+fn ux_grids_save_build_export_commit_a_typed_row_before_cleanup() {
+    // Save with a typed value: commit stores 5, then the row is no longer untouched.
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-save-typed", &[("only_item", "Only Item")])
+    else {
+        eprintln!(
+            "skipping ux_grids_save_build_export_commit_a_typed_row_before_cleanup: data missing"
+        );
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    type_in_grid_cell(&mut h, shop.grid, 0, 1, "5");
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    settle(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 1, "Ctrl+S keeps the typed row");
+    assert_eq!(
+        value(&h, &shop.target, "trades[0].buy_price"),
+        Value::Int(5),
+        "Ctrl+S commits the typed value into the row"
+    );
+    assert!(h.app().pending_new_row.is_none());
+
+    // Save with an untouched row removes it.
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-save-untouched", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    settle(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 0, "Ctrl+S drops an untouched row");
+
+    // Save with an invalid value keeps the row and its error.
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-save-invalid", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    type_in_grid_cell(&mut h, shop.grid, 0, 1, "abc");
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    settle(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 1, "refused commit keeps the row");
+    assert_eq!(h.ui()[shop.grid].cell(0, 1), "abc");
+    assert_eq!(
+        h.ui()[shop.grid].cell_color(0, 1),
+        Some(TextColor::Role(ColorRole::ErrorText))
+    );
+
+    // Build by key press: typed row kept with value, untouched row removed.
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-build-typed", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    type_in_grid_cell(&mut h, shop.grid, 0, 1, "5");
+    trigger_build_dialog_by_key(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 1, "Build keeps the typed row");
+    assert_eq!(
+        value(&h, &shop.target, "trades[0].buy_price"),
+        Value::Int(5)
+    );
+    close_build_dialog(&mut h);
+
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-build-untouched", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    trigger_build_dialog_by_key(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 0, "Build drops an untouched row");
+    close_build_dialog(&mut h);
+
+    // Export by key press: typed row kept with value, untouched row removed.
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-export-typed", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    type_in_grid_cell(&mut h, shop.grid, 0, 1, "5");
+    trigger_export_dialog_by_key(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 1, "Export keeps the typed row");
+    assert_eq!(
+        value(&h, &shop.target, "trades[0].buy_price"),
+        Value::Int(5)
+    );
+    close_export_dialog(&mut h);
+
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-export-untouched", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    trigger_export_dialog_by_key(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 0, "Export drops an untouched row");
+    close_export_dialog(&mut h);
+}
+
+#[test]
+fn ux_grids_leaving_grid_commits_a_typed_row_before_cleanup() {
+    // F6 with a typed row commits it; F6 with an untouched row drops it.
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-f6-typed", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    type_in_grid_cell(&mut h, shop.grid, 0, 1, "5");
+    h.press_key(InputKey::F(6), Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 1, "F6 keeps the typed row");
+    assert_eq!(
+        value(&h, &shop.target, "trades[0].buy_price"),
+        Value::Int(5)
+    );
+
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-f6-untouched", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    h.press_key(InputKey::F(6), Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 0, "F6 drops an untouched row");
+
+    // Clicking another control with a typed row commits it; untouched row drops.
+    let name_edit = |h: &Harness<App>, doc: &DocKey| match w2_editor(h, doc)
+        .fields
+        .get(&FieldPath::new("name"))
+    {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("name edit: {other:?}"),
+    };
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-click-typed", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    type_in_grid_cell(&mut h, shop.grid, 0, 1, "5");
+    let edit = name_edit(&h, &shop.doc);
+    h.click_widget(edit);
+    settle(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 1, "click keeps the typed row");
+    assert_eq!(
+        value(&h, &shop.target, "trades[0].buy_price"),
+        Value::Int(5)
+    );
+    assert!(h.has_focus(edit));
+
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-click-untouched", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    let edit = name_edit(&h, &shop.doc);
+    h.click_widget(edit);
+    settle(&mut h);
+    assert_eq!(h.ui()[shop.grid].rows(), 0, "click drops an untouched row");
+
+    // Refused commit when leaving by F6 keeps the row and error.
+    let Some((mut h, _temp, _hooks, shop)) =
+        open_empty_shop("ux-grids-f6-invalid", &[("only_item", "Only Item")])
+    else {
+        return;
+    };
+    append_keyboard_row(&mut h, shop.grid);
+    type_in_grid_cell(&mut h, shop.grid, 0, 1, "abc");
+    h.press_key(InputKey::F(6), Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        h.ui()[shop.grid].rows(),
+        1,
+        "refused F6 commit keeps the row"
+    );
+    assert_eq!(h.ui()[shop.grid].cell(0, 1), "abc");
+
+    // Switching editor tabs while a cell editor is open commits typed rows and
+    // drops untouched ones.
+    let Some((mut h, _temp, _hooks, npc)) = open_drops_grid("ux-grids-tab-typed") else {
+        return;
+    };
+    let before = h.ui()[npc.grid].rows();
+    append_keyboard_row(&mut h, npc.grid);
+    type_in_grid_cell(&mut h, npc.grid, before, 1, "5");
+    click_editor_tab(&mut h, &npc.doc, "General");
+    settle(&mut h);
+    assert_eq!(
+        h.ui()[npc.grid].rows(),
+        before + 1,
+        "tab switch keeps typed row"
+    );
+    assert_eq!(
+        value(
+            &h,
+            &npc.target,
+            &format!("drops[0].drops[{before}].min_amount")
+        ),
+        Value::Int(5)
+    );
+
+    let Some((mut h, _temp, _hooks, npc)) = open_drops_grid("ux-grids-tab-untouched") else {
+        return;
+    };
+    let before = h.ui()[npc.grid].rows();
+    append_keyboard_row(&mut h, npc.grid);
+    click_editor_tab(&mut h, &npc.doc, "General");
+    settle(&mut h);
+    assert_eq!(
+        h.ui()[npc.grid].rows(),
+        before,
+        "tab switch drops untouched row"
+    );
+}
+
+#[test]
+fn ux_grids_copy_paste_keeps_our_quoted_talk_line() {
+    let Some((mut h, _temp, _hooks, talk)) = open_talk_grid("ux-grids-quoted-copy") else {
+        return;
+    };
+    let grid = talk.grid;
+    h.send(Msg::Editor(EditorMsg::Cell {
+        doc: talk.doc.clone(),
+        path: FieldPath::new("talk[0].messages"),
+        row: 0,
+        col: 0,
+        text: "\"Stay away!\"".to_owned(),
+    }));
+    settle(&mut h);
+    assert_eq!(h.ui()[grid].cell(0, 0), "\"Stay away!\"");
+    h.ui()[grid].select(Some((0, 0)));
+    h.focus_widget(grid);
+    refresh_grid_commands(&mut h, &talk.doc, "talk[0].messages", 0);
+    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    settle(&mut h);
+    assert_eq!(h.clipboard(), "\"Stay away!\"");
+    h.ui()[grid].select(Some((1, 0)));
+    h.focus_widget(grid);
+    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    settle(&mut h);
+    assert!(h.app().grid_paste_dialog.is_none());
+    assert_eq!(
+        h.ui()[grid].cell(1, 0),
+        "\"Stay away!\"",
+        "our copy of a quoted talk line pastes back with its quotes"
+    );
+    assert_eq!(
+        value(&h, &talk.target, "talk[0].messages[1].message"),
+        Value::Str("\"Stay away!\"".to_owned())
+    );
+}
+
+#[test]
+fn ux_grids_copy_paste_ambiguous_reference_uses_the_copied_reference() {
+    use eostudio_core::project::blank_record;
+    use eostudio_core::record::Record;
+    let Some((mut h, _temp, _hooks, _project)) =
+        open_synthetic_project("ux-grids-copied-ref", |project| {
+            for (key_name, graphic) in [("gloves_a", 1), ("gloves_b", 2)] {
+                let schema = project.schema("items").expect("items").clone();
+                let mut item = blank_record(&schema);
+                item.insert("name".into(), Value::Str("Leather Gloves".into()));
+                item.insert("graphic_id".into(), Value::Int(graphic));
+                project.insert_record("items", Key::new(key_name).expect("key"), item);
+            }
+            let shop_schema = project.schema("shops").expect("shops").clone();
+            for (shop_name, glove) in [("glove_shop_a", "gloves_a"), ("glove_shop_b", "gloves_b")] {
+                let mut row = Record::new();
+                row.insert(
+                    "item_id".into(),
+                    Value::Ref(RefValue::Key(Key::new(glove).expect("glove key"))),
+                );
+                row.insert("buy_price".into(), Value::Int(10));
+                row.insert("sell_price".into(), Value::Int(5));
+                row.insert("max_amount".into(), Value::Int(100));
+                let mut shop = blank_record(&shop_schema);
+                shop.insert("name".into(), Value::Str(shop_name.into()));
+                shop.insert("trades".into(), Value::List(vec![Value::Struct(row)]));
+                project.insert_record("shops", Key::new(shop_name).expect("shop key"), shop);
+            }
+        })
+    else {
+        return;
+    };
+    let shop_a = Key::new("glove_shop_a").expect("a");
+    let shop_b = Key::new("glove_shop_b").expect("b");
+    let doc_a = m47_v1_open_record(&mut h, "shops", &shop_a);
+    settle(&mut h);
+    let (grid_a, _) = grid_for(&h, &doc_a, "trades").expect("grid a");
+    h.ui()[grid_a].select(Some((0, 0)));
+    h.focus_widget(grid_a);
+    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    settle(&mut h);
+    assert_eq!(h.clipboard(), "Leather Gloves");
+    let doc_b = m47_v1_open_record(&mut h, "shops", &shop_b);
+    settle(&mut h);
+    let (grid_b, _) = grid_for(&h, &doc_b, "trades").expect("grid b");
+    h.ui()[grid_b].select(Some((0, 0)));
+    h.focus_widget(grid_b);
+    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    settle(&mut h);
+    assert!(
+        h.app().grid_paste_dialog.is_none(),
+        "copied reference pastes without asking which same-named item is meant"
+    );
+    assert_eq!(
+        value(&h, &RecordRef::new("shops", shop_b), "trades[0].item_id"),
+        Value::Ref(RefValue::Key(Key::new("gloves_a").expect("gloves_a"))),
+        "the exact copied stored reference is used"
     );
 }
 

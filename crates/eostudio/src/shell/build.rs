@@ -653,8 +653,8 @@ impl App {
         allow_errors: bool,
         is_export: bool,
     ) -> Option<u64> {
-        crate::editor::grid_ops::finish_pending_row(self, ui);
         let committed = self.commit_focused_edit(ui);
+        crate::editor::grid_ops::finish_pending_row(self, ui);
         if self.block_save_if_invalid(ui) || !committed {
             return None;
         }
