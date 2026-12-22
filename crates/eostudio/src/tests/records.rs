@@ -1016,21 +1016,16 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
         "Paste and Enter commit the spin box text"
     );
 
-    // Copy a drops row and paste it into another NPC's drops grid.
+    // Copy one drops cell as display text and paste it into another NPC's cell.
     select_doc_tab(&mut h, &src_doc, "Drops");
-    let src_rows =
-        match edit::value_at(&project, &src_target, &FieldPath::new("drops[0].drops")).unwrap() {
-            Value::List(rows) => rows,
-            other => panic!("drops: {other:?}"),
-        };
-    let copied_row = src_rows[0].clone();
     h.ui()[drops_grid].select(Some((0, 0)));
     h.focus_widget(drops_grid);
     h.send(Msg::Menu(MenuMsg::Copy));
     let _ = h.render();
+    let copied_text = h.ui()[drops_grid].cell(0, 0);
     assert!(
-        !h.clipboard().is_empty(),
-        "copying a drops row also puts readable text on the clipboard"
+        !h.clipboard().is_empty() && h.clipboard() == copied_text,
+        "copying a drops cell puts its display text on the clipboard"
     );
     assert!(h.app().grid_clipboard.is_some());
     let dst_doc = DocKey::Record {
@@ -1065,28 +1060,20 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
         Value::List(rows) => rows.len(),
         _ => panic!("drops list"),
     };
+    h.ui()[dst_grid].select(Some((0, 0)));
     h.focus_widget(dst_grid);
     h.send(Msg::Menu(MenuMsg::Paste));
     let _ = h.render();
-    let dst_rows = match edit::value_at(
-        &h.app().open.as_ref().unwrap().project,
-        &dst_target,
-        &FieldPath::new("drops[0].drops"),
-    )
-    .unwrap()
-    {
-        Value::List(rows) => rows,
-        _ => panic!("drops list"),
-    };
-    assert_eq!(dst_rows.len(), dst_before + 1, "paste inserts one row");
-    assert!(
-        dst_rows.iter().any(|row| row == &copied_row),
-        "the pasted row matches the copied drops row"
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dst_grid].cell(0, 0),
+        copied_text,
+        "pasting a single cell writes the display name into the cell"
     );
     assert_eq!(
         h.ui()[dst_grid].rows(),
-        dst_before + 1,
-        "the destination grid shows the pasted row"
+        dst_before,
+        "pasting into an existing cell does not add a row"
     );
 
     // Delete removes the selected row in one step and Undo restores it.
@@ -1104,7 +1091,11 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
         Value::List(rows) => rows.len(),
         _ => panic!("drops list"),
     };
-    assert_eq!(after_delete, dst_before, "Delete removes the selected row");
+    assert_eq!(
+        after_delete,
+        dst_before - 1,
+        "Delete removes the selected row"
+    );
     h.send(Msg::Menu(MenuMsg::Undo));
     let _ = h.render();
     let restored = match edit::value_at(
@@ -1117,7 +1108,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
         Value::List(rows) => rows.len(),
         _ => panic!("drops list"),
     };
-    assert_eq!(restored, dst_before + 1);
+    assert_eq!(restored, dst_before);
 }
 
 #[test]

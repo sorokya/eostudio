@@ -71,6 +71,11 @@ pub struct Settings {
     /// Remembered list-column widths per canonical project path and panel id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_columns: BTreeMap<String, BTreeMap<String, Vec<i32>>>,
+    /// Remembered record-grid column widths per canonical project path, record
+    /// table and column key. Columns present here are user-set and never
+    /// overwritten by autosize.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_grid_columns: BTreeMap<String, BTreeMap<String, BTreeMap<String, i32>>>,
     /// Reopenable document tabs, active document and tree expansion per project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_workspace: BTreeMap<String, ProjectWorkspace>,
@@ -245,6 +250,25 @@ impl Settings {
         } else {
             self.project_columns.insert(project.to_owned(), columns);
         }
+    }
+
+    /// Remembered record-grid column widths for `project`, keyed by table then
+    /// column key.
+    pub fn grid_columns_for(&self, project: &str) -> BTreeMap<String, BTreeMap<String, i32>> {
+        self.project_grid_columns
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Remembers one record-grid column's width for a project's table.
+    pub fn set_grid_column_width(&mut self, project: &str, table: &str, column: &str, width: i32) {
+        let entry = self
+            .project_grid_columns
+            .entry(project.to_owned())
+            .or_default();
+        let table = entry.entry(table.to_owned()).or_default();
+        *table.entry(column.to_owned()).or_insert(width) = width;
     }
 }
 

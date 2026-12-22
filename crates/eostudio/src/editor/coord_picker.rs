@@ -8,8 +8,8 @@
 //! tile click fills map + X + Y as one composite undoable edit.
 
 use bevel::{
-    Align, Anchors, Bevel, BorderStyle, Button, FormId, GroupBox, Handle, Label, LinkLabel, Menu,
-    MenuItem, ModalResult, Panel, PickList, Point, Ui,
+    Align, Anchors, Bevel, BorderStyle, Button, FormId, GroupBox, Handle, Label, LinkLabel,
+    MenuItem, ModalResult, Panel, PickList, Ui,
 };
 use eostudio::thumbs::{ThumbService, table_icon};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
@@ -925,37 +925,22 @@ pub(crate) fn handle_mouse(
 /// Shows the coordinate context menu for a list-grid row whose struct carries a
 /// coordinate triple. Returns whether a menu was shown.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn show_grid_context_menu(
-    ui: &mut Ui<Msg>,
-    form: FormId,
+pub(crate) fn grid_coordinate_items(
     project: &Project,
     editor: &RecordEditor,
     doc: &DocKey,
     path: &FieldPath,
     row: usize,
-    _col: usize,
-    point: Point,
-) -> bool {
+) -> Vec<MenuItem<Msg>> {
     let Some(grid) = editor.grids.get(path) else {
-        return false;
+        return Vec::new();
     };
     let base = path.index(row);
     let Ok(Value::Struct(row_record)) = edit::value_at(project, &editor.target, &base) else {
-        return false;
+        return Vec::new();
     };
     let triples = triples_for_fields(&grid.item_fields, &row_record);
-    if triples.is_empty() {
-        return false;
-    }
-    let grid_handle = grid.grid;
-    let Some(rect) = ui.widget_rect(grid_handle) else {
-        return false;
-    };
-    let Some(origin) = ui.form_client_origin(form) else {
-        return false;
-    };
-    let client_point = Point::new(rect.x - origin.x + point.x, rect.y - origin.y + point.y);
-    let mut menu = Menu::new();
+    let mut items = Vec::new();
     for triple in &triples {
         let map_path = base.field(&triple.map.name);
         let x_path = base.field(&triple.x.name);
@@ -976,35 +961,33 @@ pub(crate) fn show_grid_context_menu(
             field_bounds(triple.x, &row_record),
             field_bounds(triple.y, &row_record),
         );
-        menu = menu
-            .item(
-                MenuItem::new(format!("Pick on Map\u{2026}{suffix}")).on_click(Msg::Editor(
-                    EditorMsg::PickOnMap {
-                        doc: doc.clone(),
-                        map_path: map_path.clone(),
-                        x_path: x_path.clone(),
-                        y_path: y_path.clone(),
-                        master_list: None,
-                        x_bounds,
-                        y_bounds,
-                        refresh_path: Some(path.clone()),
-                    },
-                )),
-            )
-            .item(
-                MenuItem::new(format!("Show on Map{suffix}")).on_click(Msg::Editor(
-                    EditorMsg::ShowOnMap {
-                        doc: doc.clone(),
-                        map_path,
-                        x_path,
-                        y_path,
-                        master_list: None,
-                    },
-                )),
-            );
+        items.push(
+            MenuItem::new(format!("Pick on Map\u{2026}{suffix}")).on_click(Msg::Editor(
+                EditorMsg::PickOnMap {
+                    doc: doc.clone(),
+                    map_path: map_path.clone(),
+                    x_path: x_path.clone(),
+                    y_path: y_path.clone(),
+                    master_list: None,
+                    x_bounds,
+                    y_bounds,
+                    refresh_path: Some(path.clone()),
+                },
+            )),
+        );
+        items.push(
+            MenuItem::new(format!("Show on Map{suffix}")).on_click(Msg::Editor(
+                EditorMsg::ShowOnMap {
+                    doc: doc.clone(),
+                    map_path,
+                    x_path,
+                    y_path,
+                    master_list: None,
+                },
+            )),
+        );
     }
-    ui.popup_menu(form, menu, client_point);
-    true
+    items
 }
 
 impl App {
