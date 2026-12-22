@@ -211,6 +211,9 @@ impl App {
         if self.export_dialog.is_some() {
             return;
         }
+        if !self.commit_focused_edit(ui) {
+            return;
+        }
         let Some(open) = self.open.as_ref() else {
             status::set_message(ui, self.status, "No project open");
             return;

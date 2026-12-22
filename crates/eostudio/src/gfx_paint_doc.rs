@@ -603,6 +603,12 @@ fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     });
 }
 
+/// Keys the paint canvas handles as plain characters (tools, brush size, zoom).
+fn is_paint_shortcut_char(c: char) -> bool {
+    matches!(c.to_ascii_lowercase(), 'p' | 'b' | 'e' | 'f' | 'i')
+        || matches!(c, '[' | ']' | '+' | '=' | '-' | '_')
+}
+
 fn draw_current_swatch(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let scheme = ui.scheme().clone();
     let color = doc.color;
@@ -1329,13 +1335,23 @@ pub fn build_gfx_paint_document(
                 })),
             })
             .on_key(move |event| {
+                if !event.pressed {
+                    return None;
+                }
                 let modifiers = event.modifiers;
-                (!(modifiers.ctrl || modifiers.alt || modifiers.logo)).then(|| {
-                    Msg::Paint(PaintMsg::Key {
-                        doc: key_key.clone(),
-                        event: event.clone(),
-                    })
-                })
+                if modifiers.ctrl || modifiers.alt || modifiers.logo {
+                    return None;
+                }
+                // Tool and zoom keys fall through to the paint handler.
+                match event.key {
+                    bevel::Key::Char(c) if is_paint_shortcut_char(c) => {
+                        Some(Msg::Paint(PaintMsg::Key {
+                            doc: key_key.clone(),
+                            event: event.clone(),
+                        }))
+                    }
+                    _ => None,
+                }
             }),
     );
     let side_panel = ui.add(
@@ -1375,10 +1391,30 @@ pub fn build_gfx_paint_document(
                 _ => None,
             })
             .on_key(move |event| {
-                Some(Msg::Paint(PaintMsg::LayerKey {
-                    doc: layer_key.clone(),
-                    event: event.clone(),
-                }))
+                if !event.pressed {
+                    return None;
+                }
+                let modifiers = event.modifiers;
+                if modifiers.ctrl || modifiers.alt || modifiers.logo {
+                    return None;
+                }
+                match event.key {
+                    bevel::Key::Up
+                    | bevel::Key::Down
+                    | bevel::Key::Home
+                    | bevel::Key::End
+                    | bevel::Key::Space => Some(Msg::Paint(PaintMsg::LayerKey {
+                        doc: layer_key.clone(),
+                        event: event.clone(),
+                    })),
+                    bevel::Key::Char(c) if is_paint_shortcut_char(c) => {
+                        Some(Msg::Paint(PaintMsg::Key {
+                            doc: layer_key.clone(),
+                            event: event.clone(),
+                        }))
+                    }
+                    _ => None,
+                }
             }),
     );
     let composite_label = ui.add(
@@ -1419,10 +1455,37 @@ pub fn build_gfx_paint_document(
                 _ => None,
             })
             .on_key(move |event| {
-                Some(Msg::Paint(PaintMsg::PaletteKey {
-                    doc: palette_key.clone(),
-                    event: event.clone(),
-                }))
+                if !event.pressed {
+                    return None;
+                }
+                let modifiers = event.modifiers;
+                if modifiers.alt || modifiers.logo {
+                    return None;
+                }
+                match event.key {
+                    bevel::Key::Left
+                    | bevel::Key::Right
+                    | bevel::Key::Up
+                    | bevel::Key::Down
+                    | bevel::Key::Space
+                    | bevel::Key::Enter
+                        if !modifiers.ctrl =>
+                    {
+                        Some(Msg::Paint(PaintMsg::PaletteKey {
+                            doc: palette_key.clone(),
+                            event: event.clone(),
+                        }))
+                    }
+                    bevel::Key::Char(c)
+                        if !modifiers.ctrl && is_paint_shortcut_char(c) =>
+                    {
+                        Some(Msg::Paint(PaintMsg::Key {
+                            doc: palette_key.clone(),
+                            event: event.clone(),
+                        }))
+                    }
+                    _ => None,
+                }
             }),
     );
     let current_swatch = ui.add(

@@ -1225,7 +1225,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             format_field_type(field)
         ));
         let help_value = field.hints.help.clone().unwrap_or_default();
-        if ui[state.detail_help].text() != help_value {
+        if ui[state.detail_help].text() != help_value && !ui.has_focus(state.detail_help) {
             ui[state.detail_help].set_text(help_value);
         }
         ui[state.detail_help].set_enabled(true);
@@ -1250,7 +1250,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         ];
         for (index, value) in values.into_iter().enumerate() {
             let edit = state.detail_edits[index];
-            if ui[edit].text() != value {
+            if ui[edit].text() != value && !ui.has_focus(edit) {
                 ui[edit].set_text(value.clone());
                 ui[edit].select(0, 0);
             }
@@ -1260,12 +1260,12 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         ui[state.detail_title].set_enabled(true);
     } else {
         ui[state.detail_title].set_caption("Select a field");
-        if !ui[state.detail_help].text().is_empty() {
+        if !ui[state.detail_help].text().is_empty() && !ui.has_focus(state.detail_help) {
             ui[state.detail_help].set_text("");
         }
         ui[state.detail_help].set_enabled(false);
         for edit in state.detail_edits {
-            if !ui[edit].text().is_empty() {
+            if !ui[edit].text().is_empty() && !ui.has_focus(edit) {
                 ui[edit].set_text("");
             }
             ui[edit].set_hint("");
@@ -1277,7 +1277,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         ui[label].set_enabled(field.is_some());
     }
     let description = schema.description.clone().unwrap_or_default();
-    if ui[state.description_edit].text() != description {
+    if ui[state.description_edit].text() != description && !ui.has_focus(state.description_edit) {
         ui[state.description_edit].set_text(description);
         ui[state.description_edit].select(0, 0);
     }

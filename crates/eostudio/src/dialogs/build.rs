@@ -233,6 +233,12 @@ impl App {
         if self.build_dialog.is_some() {
             return;
         }
+        if self.open.is_none() {
+            return;
+        }
+        if !self.commit_focused_edit(ui) {
+            return;
+        }
         let Some(open) = self.open.as_ref() else {
             return;
         };
