@@ -321,13 +321,24 @@ pub struct App {
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
     /// Map key that opened the activation picker (for warp history).
-    map_pick_from: Option<Key>,
+    pub(crate) map_pick_from: Option<Key>,
     /// App-owned map clipboard shared across maps and documents (M7 D32).
     pub(crate) clipboard: Option<crate::map_edit::clipboard::MapClipboard>,
     /// App-owned clipboard for record and client-string grids.
     pub(crate) grid_clipboard: Option<GridClipboard>,
     /// Which map layers copy, cut, paste and delete act on.
     pub(crate) clipboard_scope: crate::map_edit::clipboard::ClipboardScope,
+    /// Whether pasting replaces empty cells too (Exact Replace).
+    pub(crate) paste_exact_replace: bool,
+    /// Set when a right-click cancelled a floating paste, so that click does
+    /// not also open the tile context menu.
+    pub(crate) suppress_context_menu: bool,
+    /// Choices shown by the shared chooser when several entities share a tile.
+    pub(crate) map_edit_choices: Vec<crate::map_edit::entity_edit::EditChoice>,
+    /// The pending Create Return Warp prompt/conflict dialog.
+    pub(crate) pending_return_warp: Option<crate::map_edit::warps::PendingReturnWarp>,
+    /// Last map picked as a warp destination, used to start the coordinate picker.
+    pub(crate) last_picked_map: Option<Key>,
     /// Shared document/record/quest/map Back/Forward history.
     pub(crate) nav_history: crate::map_edit::history::NavigationHistory,
     /// True while Back/Forward is restoring an entry, so it does not push again.
@@ -534,6 +545,11 @@ impl Application for App {
             clipboard: None,
             grid_clipboard: None,
             clipboard_scope: crate::map_edit::clipboard::ClipboardScope::default(),
+            paste_exact_replace: false,
+            suppress_context_menu: false,
+            map_edit_choices: Vec::new(),
+            pending_return_warp: None,
+            last_picked_map: None,
             nav_history: crate::map_edit::history::NavigationHistory::new(),
             navigating_history: false,
             project_undo: UndoStack::new(),
@@ -767,6 +783,29 @@ impl App {
             MenuMsg::Paste => self.handle_edit_clipboard(ui, EditAction::Paste),
             MenuMsg::Delete => self.handle_edit_clipboard(ui, EditAction::Delete),
             MenuMsg::SelectNone => self.handle_select_none(ui),
+            MenuMsg::SelectAll => self.handle_edit_clipboard(ui, EditAction::SelectAll),
+            MenuMsg::MirrorLeftRight => {
+                if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
+                    crate::map_edit::handle_edit(
+                        self,
+                        ui,
+                        &doc,
+                        crate::map_edit::MapEditMsg::MirrorLeftRight,
+                    );
+                    self.refresh_commands(ui);
+                }
+            }
+            MenuMsg::MirrorTopBottom => {
+                if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
+                    crate::map_edit::handle_edit(
+                        self,
+                        ui,
+                        &doc,
+                        crate::map_edit::MapEditMsg::MirrorTopBottom,
+                    );
+                    self.refresh_commands(ui);
+                }
+            }
             MenuMsg::Find => self.open_find(ui),
             MenuMsg::FindNext => self.find_next(ui, true),
             MenuMsg::FindPrevious => self.find_next(ui, false),
@@ -3463,6 +3502,9 @@ impl App {
         index: usize,
         force_palette: bool,
     ) {
+        let synced = crate::map_edit::entity_edit::sync_from_map(self, index);
+        let force_palette = force_palette || synced;
+        let clipboard_scope = self.clipboard_scope;
         let App {
             open,
             bitmaps,
@@ -3493,6 +3535,7 @@ impl App {
         let Some(state) = documents[index].map.as_mut() else {
             return;
         };
+        state.edit.clipboard_scope = clipboard_scope;
         let thumbs = ref_ui.service();
         map_doc::refresh_edit_state(ui, state, map, &open.project, source, thumbs, force_palette);
         if let Some(palette) = palette_dock.as_mut()
@@ -3763,6 +3806,7 @@ impl App {
                 &map_key,
                 &doc,
                 &open.project,
+                &open.refs,
                 map,
                 schema,
                 &self.music_names,
@@ -4140,6 +4184,7 @@ impl App {
                         schema,
                         music_names,
                         &open.project,
+                        &open.refs,
                         self.bitmaps.as_ref(),
                     );
                     dock.revision = revision;
@@ -5435,7 +5480,7 @@ impl App {
             EditAction::Copy => crate::map_edit::MapEditMsg::CopySelection,
             EditAction::Paste => crate::map_edit::MapEditMsg::PasteClipboard,
             EditAction::Delete => crate::map_edit::MapEditMsg::DeleteSelection,
-            EditAction::SelectAll => return,
+            EditAction::SelectAll => crate::map_edit::MapEditMsg::SelectAll,
         };
         crate::map_edit::handle_edit(self, ui, &doc, edit);
         self.refresh_commands(ui);
@@ -7468,6 +7513,7 @@ impl App {
                 event.kind,
                 bevel::MouseKind::Down(
                     bevel::MouseButton::Left
+                        | bevel::MouseButton::Right
                         | bevel::MouseButton::Back
                         | bevel::MouseButton::Forward
                 ) | bevel::MouseKind::Move
@@ -7492,6 +7538,16 @@ impl App {
         }
         match message {
             MapMsg::PickActivation(row) => {
+                if !self.map_edit_choices.is_empty() {
+                    let choices = std::mem::take(&mut self.map_edit_choices);
+                    self.map_pick_targets.clear();
+                    self.map_pick_from = None;
+                    ui.close_pick_list(self.map_pick);
+                    if let Some(choice) = choices.get(row).cloned() {
+                        crate::map_edit::entity_edit::apply_choice(self, ui, choice);
+                    }
+                    return;
+                }
                 let target = self.map_pick_targets.get(row).cloned();
                 self.map_pick_targets.clear();
                 let from_key = self.map_pick_from.take();
@@ -7504,6 +7560,7 @@ impl App {
             MapMsg::PickCancel => {
                 self.map_pick_targets.clear();
                 self.map_pick_from = None;
+                self.map_edit_choices.clear();
                 ui.close_pick_list(self.map_pick);
                 return;
             }
@@ -7513,6 +7570,22 @@ impl App {
             }
             MapMsg::EntityActivate { doc, node } => {
                 self.map_entity_activate(ui, &doc, node);
+                return;
+            }
+            MapMsg::EntityOpen { doc, node } => {
+                self.map_entity_open(ui, &doc, node);
+                return;
+            }
+            MapMsg::LeadActivate { doc, row } => {
+                properties::handle_lead_activate(self, ui, &doc, row);
+                return;
+            }
+            MapMsg::CreateReturnWarp { doc, tile } => {
+                crate::map_edit::warps::create_return_warp_request(self, ui, &doc, tile);
+                return;
+            }
+            MapMsg::ReturnWarpResult { result } => {
+                crate::map_edit::warps::handle_prompt_result(self, ui, result);
                 return;
             }
             MapMsg::EntityExpand { doc, node } => {
@@ -7583,6 +7656,10 @@ impl App {
             | MapMsg::PickCancel
             | MapMsg::EntityFilter { .. }
             | MapMsg::EntityActivate { .. }
+            | MapMsg::EntityOpen { .. }
+            | MapMsg::LeadActivate { .. }
+            | MapMsg::CreateReturnWarp { .. }
+            | MapMsg::ReturnWarpResult { .. }
             | MapMsg::EntityExpand { .. }
             | MapMsg::EntityCollapse { .. }
             | MapMsg::HeaderEdit { .. }
@@ -7617,6 +7694,10 @@ impl App {
             | MapMsg::PickCancel
             | MapMsg::EntityFilter { .. }
             | MapMsg::EntityActivate { .. }
+            | MapMsg::EntityOpen { .. }
+            | MapMsg::LeadActivate { .. }
+            | MapMsg::CreateReturnWarp { .. }
+            | MapMsg::ReturnWarpResult { .. }
             | MapMsg::EntityExpand { .. }
             | MapMsg::EntityCollapse { .. }
             | MapMsg::HeaderEdit { .. }
@@ -8017,7 +8098,7 @@ impl App {
         if let Some(dock) = self.entity_list_dock.as_mut()
             && dock.map_key == *map_key
         {
-            dock.selected_key = node_key;
+            dock.selected_key = node_key.clone();
             // Selecting a row keeps the Entity List tab visible in the shared
             // right-hand tab group, even if a preceding layer change showed the
             // palette tab.
@@ -8046,6 +8127,47 @@ impl App {
             return;
         };
         map_doc::reveal_tile(ui, state, map, &open.project, source, tile);
+        if let Some((_, layer, record_index)) =
+            node_key.as_deref().and_then(entity_list::parse_node_key)
+        {
+            let layer = layer.to_owned();
+            crate::map_edit::entity_edit::begin_edit(
+                self,
+                ui,
+                doc,
+                tile,
+                &layer,
+                Some(record_index),
+            );
+        }
+    }
+
+    fn map_entity_open(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, node: bevel::NodeId) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let Some(dock) = self.entity_list_dock.as_ref() else {
+            return;
+        };
+        if dock.map_key != *map_key {
+            return;
+        }
+        let Some(target) = ui[dock.tree]
+            .key(node)
+            .and_then(|key| dock.open_targets.get(key).cloned())
+        else {
+            crate::shell::status::set_message(ui, self.status, "This entity has nothing to open");
+            return;
+        };
+        match target {
+            entity_list::EntityOpenTarget::Map { key, tile } => {
+                let target = map_doc::TileTarget::Map { key, tile };
+                self.open_tile_target(ui, &target, Some(map_key));
+            }
+            entity_list::EntityOpenTarget::Record { table, key } => {
+                self.open_record_ref_persistent(ui, &table, &key);
+            }
+        }
     }
 
     fn map_entity_expand(
@@ -8107,7 +8229,16 @@ impl App {
         if let Some(dock) = self.properties_dock.as_mut()
             && dock.map_key == map_key
         {
-            properties::refresh(ui, dock, map, schema, &self.music_names, project, source);
+            properties::refresh(
+                ui,
+                dock,
+                map,
+                schema,
+                &self.music_names,
+                project,
+                &open.refs,
+                source,
+            );
             dock.revision = project.revision();
         }
     }
@@ -9123,6 +9254,7 @@ impl App {
             availability.can_paste,
             availability.can_delete,
             availability.can_select_none,
+            availability.active_map,
         );
         menus::set_navigation_commands(
             ui,

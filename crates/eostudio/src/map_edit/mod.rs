@@ -4,16 +4,19 @@
 
 pub mod clipboard;
 pub mod context_menu;
+pub mod entity_edit;
 pub mod entity_list;
 pub mod history;
 pub mod layers;
 pub mod minimap;
+pub mod mirror;
 pub mod palette;
 pub mod preview;
 pub mod properties;
 pub mod select;
 pub mod stroke;
 pub mod tools;
+pub mod warps;
 
 use std::collections::HashMap;
 
@@ -26,6 +29,7 @@ use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{DefaultValue, Field, FieldLookup, FieldType, Role, Schema};
 
 use crate::app::App;
+use crate::documents::DocKey;
 use crate::msg::Msg;
 
 use layers::LayerId;
@@ -124,6 +128,12 @@ pub struct EditState {
     pub paste_clipboard: Option<clipboard::MapClipboard>,
     /// Clipboard layer scope captured when the paste preview started.
     pub paste_scope: clipboard::ClipboardScope,
+    /// Clipboard layer scope shown while Select is active.
+    pub clipboard_scope: clipboard::ClipboardScope,
+    /// Whether the floating paste replaces empty cells (Exact Replace).
+    pub paste_exact_replace: bool,
+    /// The map entity loaded for in-place editing, if any.
+    pub editing: Option<entity_edit::EditingEntity>,
 }
 
 /// Whether a graphic layer's palette carries the blank (graphic 0) cell.
@@ -152,6 +162,9 @@ impl EditState {
             paste_preview: None,
             paste_clipboard: None,
             paste_scope: clipboard::ClipboardScope::default(),
+            clipboard_scope: clipboard::ClipboardScope::default(),
+            paste_exact_replace: false,
+            editing: None,
         };
         if let Some(schema) = schema {
             state.init_from_schema(schema);
@@ -280,10 +293,20 @@ impl EditState {
     }
 
     pub fn stamp(&self, layer: &str) -> Option<&StampState> {
+        if let Some(editing) = self.editing.as_ref()
+            && editing.layer == layer
+        {
+            return Some(&editing.stamp);
+        }
         self.stamps.get(layer)
     }
 
     pub fn stamp_mut(&mut self, layer: &str) -> Option<&mut StampState> {
+        if let Some(editing) = self.editing.as_mut()
+            && editing.layer == layer
+        {
+            return Some(&mut editing.stamp);
+        }
         self.stamps.get_mut(layer)
     }
 
@@ -502,6 +525,16 @@ pub enum MapEditMsg {
     SetClipboardScope {
         scope: clipboard::ClipboardScope,
     },
+    /// Toggle Exact Replace for pasting empty cells.
+    SetPasteExactReplace {
+        exact: bool,
+    },
+    /// Select every tile of the map.
+    SelectAll,
+    /// Mirror the selection or the floating paste preview horizontally.
+    MirrorLeftRight,
+    /// Mirror the selection or the floating paste preview vertically.
+    MirrorTopBottom,
     /// Warp history navigation (toolbar buttons).
     NavigateBack,
     NavigateForward,
@@ -567,7 +600,7 @@ pub fn set_stamp_value(
     let Some(layer) = schema.entity_layer(layer_key) else {
         return false;
     };
-    let Some(stamp) = edit.stamps.get_mut(layer_key) else {
+    let Some(stamp) = edit.stamp_mut(layer_key) else {
         return false;
     };
     let Some(record) = stamp.selected_record_mut() else {
@@ -715,21 +748,86 @@ pub fn handle_edit(
         }
         MapEditMsg::SetClipboardScope { scope } => {
             app.clipboard_scope = *scope;
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.clipboard_scope = *scope;
+                if doc.edit.paste_preview.is_some() {
+                    doc.edit.paste_scope = *scope;
+                }
+            }
             crate::shell::status::set_message(
                 ui,
                 app.status,
-                format!("Clipboard layers: {}", scope.label()),
+                format!("Copy scope: {}", scope.label()),
             );
+            refresh_overlay_at(app, ui, index);
+            return;
+        }
+        MapEditMsg::SetPasteExactReplace { exact } => {
+            app.paste_exact_replace = *exact;
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.paste_exact_replace = *exact;
+            }
+            crate::shell::status::set_message(
+                ui,
+                app.status,
+                if *exact {
+                    "Paste: Exact Replace (empty cells clear)".to_owned()
+                } else {
+                    "Paste: skip empty cells".to_owned()
+                },
+            );
+            refresh_overlay_at(app, ui, index);
+            return;
+        }
+        MapEditMsg::SelectAll => {
+            let dimensions = app.open.as_ref().and_then(|open| {
+                let schema = open.project.map_schema()?;
+                let DocKey::Map(key) = doc_key else {
+                    return None;
+                };
+                let map = open.project.map_documents.get(key)?;
+                Some((
+                    eostudio_core::map_model::map_width(map, schema),
+                    eostudio_core::map_model::map_height(map, schema),
+                ))
+            });
+            if let Some((width, height)) = dimensions
+                && let Some(doc) = app.documents[index].map.as_mut()
+            {
+                doc.edit.selection = Some(select::Selection {
+                    x0: 0,
+                    y0: 0,
+                    x1: width,
+                    y1: height,
+                });
+                doc.edit.selection_drag = None;
+            }
+            refresh_overlay_at(app, ui, index);
+            return;
+        }
+        MapEditMsg::MirrorLeftRight => {
+            mirror_current(app, ui, index, true);
+            return;
+        }
+        MapEditMsg::MirrorTopBottom => {
+            mirror_current(app, ui, index, false);
             return;
         }
         MapEditMsg::ClearSelection => {
-            if let Some(doc) = app.documents[index].map.as_mut() {
+            let cleared_editing = if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.selection = None;
                 doc.edit.selection_drag = None;
                 doc.edit.paste_preview = None;
                 doc.edit.paste_clipboard = None;
+                doc.edit.editing.take().is_some()
+            } else {
+                false
+            };
+            if cleared_editing {
+                crate::map_edit::refresh_document_editor(app, ui, index, true);
+            } else {
+                refresh_overlay_at(app, ui, index);
             }
-            refresh_overlay_at(app, ui, index);
             return;
         }
         MapEditMsg::DeleteSelection => {
@@ -755,6 +853,15 @@ pub fn handle_edit(
             doc.edit.last_click_paint = None;
         }
     }
+    let editing_layer = app.documents[index].map.as_ref().and_then(|doc| {
+        doc.edit
+            .editing
+            .as_ref()
+            .map(|editing| editing.layer.clone())
+    });
+    let stamp_edit_layer =
+        editing_layer.filter(|layer| entity_edit::is_stamp_mutation(&edit_msg, layer));
+    // A form value change on an entity being edited in place writes to the map.
     let toggled_layer = matches!(&edit_msg, MapEditMsg::ToggleLayerVisibility { .. });
     let force = matches!(
         edit_msg,
@@ -777,11 +884,15 @@ pub fn handle_edit(
         MapEditMsg::SetTool(tool) => {
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.tool = tool;
+                if tool != tools::Tool::Select {
+                    doc.edit.editing = None;
+                }
             }
         }
         MapEditMsg::SetActiveLayer(layer) => {
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.active_layer = layer;
+                doc.edit.editing = None;
             }
         }
         MapEditMsg::ToggleLayerVisibility { layer, visible } => {
@@ -1145,6 +1256,9 @@ pub fn handle_edit(
             }
         }
         MapEditMsg::CopyLayer { tile, layer } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.editing = None;
+            }
             context_menu::copy_layer(app, doc_key, tile, &layer);
         }
         MapEditMsg::CopySelection
@@ -1152,11 +1266,18 @@ pub fn handle_edit(
         | MapEditMsg::PasteClipboard
         | MapEditMsg::CancelPaste
         | MapEditMsg::SetClipboardScope { .. }
+        | MapEditMsg::SetPasteExactReplace { .. }
+        | MapEditMsg::SelectAll
+        | MapEditMsg::MirrorLeftRight
+        | MapEditMsg::MirrorTopBottom
         | MapEditMsg::ClearSelection
         | MapEditMsg::DeleteSelection
         | MapEditMsg::NavigateBack
         | MapEditMsg::NavigateForward
         | MapEditMsg::ScrollPalette { .. } => return,
+    }
+    if let Some(layer) = stamp_edit_layer {
+        entity_edit::commit_stamp_to_map(app, ui, index, &layer);
     }
     if toggled_layer
         && let Some(view) = app
@@ -1168,6 +1289,79 @@ pub fn handle_edit(
         app.apply_map_view_change(ui, view);
     }
     refresh_document_editor(app, ui, index, force);
+}
+
+fn mirror_current(
+    app: &mut crate::app::App,
+    ui: &mut bevel::Ui<crate::msg::Msg>,
+    index: usize,
+    left_right: bool,
+) {
+    let Some(doc_key) = app.documents.get(index).map(|doc| doc.key.clone()) else {
+        return;
+    };
+    let has_preview = app.documents[index]
+        .map
+        .as_ref()
+        .is_some_and(|doc| doc.edit.paste_preview.is_some());
+    if has_preview {
+        if clipboard::mirror_paste_preview(app, ui, &doc_key, left_right) {
+            crate::shell::status::set_message(
+                ui,
+                app.status,
+                if left_right {
+                    "Mirrored paste preview left-right"
+                } else {
+                    "Mirrored paste preview top-bottom"
+                },
+            );
+        }
+        return;
+    }
+    let Some(selection) = app.documents[index]
+        .map
+        .as_ref()
+        .and_then(|doc| doc.edit.selection)
+    else {
+        crate::shell::status::set_message(ui, app.status, "Nothing selected");
+        return;
+    };
+    let prepared = {
+        let Some(open) = app.open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let DocKey::Map(map_key) = &doc_key else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(map_key) else {
+            return;
+        };
+        mirror::mirror_selection_command(&open.project, schema, map_key, map, selection, left_right)
+    };
+    let (command, new_selection) = prepared;
+    if let Some(doc) = app.documents[index].map.as_mut() {
+        doc.edit.selection = Some(new_selection);
+        doc.edit.selection_drag = None;
+    }
+    if let Some(command) = command
+        && let Err(error) = app.execute_command(ui, &doc_key, command, false)
+    {
+        crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
+        return;
+    }
+    crate::map_edit::refresh_overlay_at(app, ui, index);
+    crate::shell::status::set_message(
+        ui,
+        app.status,
+        if left_right {
+            "Mirrored selection left-right"
+        } else {
+            "Mirrored selection top-bottom"
+        },
+    );
 }
 
 /// Rebuilds one map view's scene after a selection/paste overlay change.

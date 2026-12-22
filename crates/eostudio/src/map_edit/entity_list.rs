@@ -9,13 +9,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use bevel::{
-    Align, Bevel, DockHost, DockPanel, DockSide, Edit, Handle, Image, ImageList, NodeId, Panel,
-    TreeNode, TreeView, Ui,
+    Align, Alignment, Anchors, Bevel, ColorRole, DockHost, DockPanel, DockSide, Edit, Handle,
+    Image, ImageList, Label, NodeId, Panel, TreeNode, TreeView, Ui,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
     MapDocument, entity_amount, entity_coord, entity_coord_triples, entity_direction,
-    entity_first_ref, entity_layer_records, lookup_entries, record_i32, sign_text,
+    entity_first_ref, entity_layer_records, entity_refs, lookup_entries, record_i32, sign_text,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
@@ -99,6 +99,13 @@ impl EntityRow {
     }
 }
 
+/// What Enter or double-clicking an Entity List row opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntityOpenTarget {
+    Record { table: String, key: Key },
+    Map { key: Key, tile: (i32, i32) },
+}
+
 /// State and widgets of the Entity List dock.
 #[derive(Debug)]
 pub struct EntityListDock {
@@ -110,6 +117,10 @@ pub struct EntityListDock {
     pub filter_text: String,
     pub expanded: BTreeSet<String>,
     pub targets: HashMap<String, (i32, i32)>,
+    /// Record/map target opened by Enter or double-click for each node.
+    pub open_targets: HashMap<String, EntityOpenTarget>,
+    /// Shown over the tree when the map has no entities or the filter hides them.
+    pub empty: Handle<Label>,
     pub selected_key: Option<String>,
     pub revision: u64,
     /// Image list currently attached to the tree (generic + loaded thumbs).
@@ -157,6 +168,18 @@ pub fn build_dock(
                 })
             }),
     );
+    let empty = ui.add(
+        body,
+        Label::new("")
+            .show_accel_char(false)
+            .alignment(Alignment::Center)
+            .word_wrap(true)
+            .auto_size(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(12, 24, 0, 0)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
+            .visible(false),
+    );
     let tree = ui.add(
         body,
         TreeView::new()
@@ -174,12 +197,21 @@ pub fn build_dock(
                     })
                 }
             })
-            .on_activate({
+            .on_click({
                 let doc = doc.clone();
                 move |node| {
                     Msg::Map(MapMsg::EntityActivate {
                         doc: doc.clone(),
                         node: Some(node),
+                    })
+                }
+            })
+            .on_activate({
+                let doc = doc.clone();
+                move |node| {
+                    Msg::Map(MapMsg::EntityOpen {
+                        doc: doc.clone(),
+                        node,
                     })
                 }
             })
@@ -211,6 +243,8 @@ pub fn build_dock(
         filter_text: String::new(),
         expanded: BTreeSet::new(),
         targets: HashMap::new(),
+        open_targets: HashMap::new(),
+        empty,
         selected_key: None,
         revision: 0,
         images: ImageList::new(16, 16),
@@ -317,6 +351,27 @@ pub fn refresh(
     ui[tree].set_images(dock.images.clone());
     ui[tree].clear();
     dock.targets.clear();
+    dock.open_targets.clear();
+    let visible_count = visible.len();
+    let empty_message = if visible_count > 0 {
+        String::new()
+    } else if rows_is_empty(&rows) {
+        "This map has no entities".to_owned()
+    } else {
+        let query = dock.filter_text.trim();
+        if query.is_empty() {
+            "This map has no entities".to_owned()
+        } else {
+            format!("No entities match \"{query}\"")
+        }
+    };
+    if ui[dock.empty].caption() != empty_message {
+        ui[dock.empty].set_caption(&empty_message);
+    }
+    let show_empty = !empty_message.is_empty();
+    if ui[dock.empty].is_visible() != show_empty {
+        ui[dock.empty].set_visible(show_empty);
+    }
 
     let mut selected: Option<NodeId> = None;
     for (row, parent_key, members) in visible {
@@ -329,6 +384,11 @@ pub fn refresh(
         let node_id = ui[tree].add_root(node);
         if let Some(coord) = row.coord {
             dock.targets.insert(parent_key.clone(), coord);
+        }
+        if let Some(target) =
+            entity_open_target(project, schema, map, &row.layer_key, row.first_index)
+        {
+            dock.open_targets.insert(parent_key.clone(), target);
         }
         if dock.selected_key.as_deref() == Some(parent_key.as_str()) {
             selected = Some(node_id);
@@ -350,6 +410,11 @@ pub fn refresh(
                 if let Some(child_id) = ui[tree].add_child(node_id, child) {
                     if let Some(coord) = row.coord {
                         dock.targets.insert(member.key.clone(), coord);
+                    }
+                    if let Some(target) =
+                        entity_open_target(project, schema, map, &row.layer_key, member.index)
+                    {
+                        dock.open_targets.insert(member.key.clone(), target);
                     }
                     if dock.selected_key.as_deref() == Some(member.key.as_str()) {
                         selected = Some(child_id);
@@ -433,6 +498,55 @@ pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, key: &ThumbKey, image:
             ui[tree].set_node_image(node, Some(index));
         }
     }
+}
+
+fn rows_is_empty(rows: &[EntityRow]) -> bool {
+    rows.is_empty()
+}
+
+/// Record/map target for a row's entity record.
+fn entity_open_target(
+    project: &Project,
+    schema: &Schema,
+    map: &MapDocument,
+    layer_key: &str,
+    record_index: usize,
+) -> Option<EntityOpenTarget> {
+    let def = schema.entity_layer(layer_key)?;
+    let record = entity_layer_records(map, layer_key).get(record_index)?;
+    if def.role.as_deref() == Some("warp") {
+        if let Some(triple) = entity_coord_triples(def, record)
+            .into_iter()
+            .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
+            && let RefValue::Key(key) = triple.map
+            && project.map_documents.contains_key(&key)
+        {
+            return Some(EntityOpenTarget::Map {
+                key: key.clone(),
+                tile: (triple.x, triple.y),
+            });
+        }
+        return None;
+    }
+    for reference in entity_refs(def, record) {
+        let RefValue::Key(key) = reference.value else {
+            continue;
+        };
+        if reference.table == "npcs" || reference.table == "items" {
+            return Some(EntityOpenTarget::Record {
+                table: reference.table,
+                key: key.clone(),
+            });
+        }
+    }
+    None
+}
+
+/// Splits an Entity List node key into `(kind, layer, record index)`.
+pub fn parse_node_key(key: &str) -> Option<(&str, &str, usize)> {
+    let (kind, rest) = key.split_once(':')?;
+    let (layer, index) = rest.rsplit_once(':')?;
+    Some((kind, layer, index.parse().ok()?))
 }
 
 fn row_matches(row: &EntityRow, query: &str) -> bool {

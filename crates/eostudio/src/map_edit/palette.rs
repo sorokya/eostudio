@@ -58,6 +58,7 @@ struct BuildKey {
     layer: LayerId,
     stamp_len: usize,
     stamp_selected: usize,
+    editing: bool,
 }
 
 #[derive(Debug)]
@@ -291,6 +292,7 @@ pub fn refresh(
         layer: active.clone(),
         stamp_len: stamp_info.0,
         stamp_selected: stamp_info.1,
+        editing: edit.editing.is_some(),
     };
     let needs_rebuild = force || palette.build_key.as_ref() != Some(&key);
     if needs_rebuild {
@@ -1639,16 +1641,35 @@ fn build_entity_palette(
             schema,
         );
     }
+    let mode_title = crate::map_edit::entity_edit::mode_title(edit, schema);
     if def.role.as_deref() == Some("sign") {
         let Some(record) = stamp.selected_record() else {
             return;
         };
-        build_sign_form(ui, palette, content, doc_key, def, record, schema);
+        build_sign_form(
+            ui,
+            palette,
+            content,
+            doc_key,
+            def,
+            record,
+            schema,
+            mode_title.as_deref(),
+        );
         return;
     }
     if let Some(spec) = &chest_spec {
         build_chest_form(
-            ui, palette, content, doc_key, def, spec, stamp, project, thumbs,
+            ui,
+            palette,
+            content,
+            doc_key,
+            def,
+            spec,
+            stamp,
+            project,
+            thumbs,
+            mode_title.as_deref(),
         );
         return;
     }
@@ -1656,6 +1677,7 @@ fn build_entity_palette(
         return;
     };
     let (default_title, default_body) = layer_help_default(def);
+    let default_title = mode_title.unwrap_or(default_title);
     install_help_strip(ui, content, palette, &default_title, &default_body);
     let scroll = ui.add(
         content,
@@ -1884,8 +1906,10 @@ fn build_chest_form(
     stamp: &crate::map_edit::StampState,
     project: &Project,
     thumbs: Option<&ThumbService>,
+    mode_title: Option<&str>,
 ) {
     let (default_title, default_body) = layer_help_default(def);
+    let default_title = mode_title.map(str::to_owned).unwrap_or(default_title);
     install_help_strip(ui, content, palette, &default_title, &default_body);
     let scroll = ui.add(
         content,
@@ -2507,13 +2531,17 @@ fn build_sign_form(
     def: &EntityLayerDef,
     record: &Record,
     _schema: &Schema,
+    mode_title: Option<&str>,
 ) {
     let text = sign_text(record);
+    let title = mode_title
+        .map(str::to_owned)
+        .unwrap_or_else(|| crate::display::entity_layer_label(def));
     install_help_strip(
         ui,
         content,
         palette,
-        &crate::display::entity_layer_label(def),
+        &title,
         "Title and message appear in the sign window when a player clicks the sign.",
     );
     let scroll = ui.add(

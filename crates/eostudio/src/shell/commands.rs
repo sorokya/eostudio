@@ -107,6 +107,9 @@ pub enum CommandId {
     Paste,
     Delete,
     SelectNone,
+    SelectAll,
+    MirrorLeftRight,
+    MirrorTopBottom,
     Back,
     Forward,
     Find,
@@ -171,6 +174,9 @@ impl CommandId {
         Self::Paste,
         Self::Delete,
         Self::SelectNone,
+        Self::SelectAll,
+        Self::MirrorLeftRight,
+        Self::MirrorTopBottom,
         Self::Back,
         Self::Forward,
         Self::Find,
@@ -386,6 +392,51 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
                 Some(icon::SELECT),
                 None,
                 Menu(MenuMsg::SelectNone),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::SelectAll => {
+            let mut s = spec(
+                "Select &All",
+                Some(Shortcut::command('a')),
+                Some(icon::SELECT),
+                None,
+                Menu(MenuMsg::SelectAll),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::MirrorLeftRight => {
+            let mut s = spec(
+                "Mirror &Left-Right",
+                Some(Shortcut::new(
+                    bevel::Key::Char('h'),
+                    bevel::Modifiers {
+                        shift: true,
+                        ..bevel::Modifiers::CTRL
+                    },
+                )),
+                Some(icon::SELECT),
+                None,
+                Menu(MenuMsg::MirrorLeftRight),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::MirrorTopBottom => {
+            let mut s = spec(
+                "Mirror &Top-Bottom",
+                Some(Shortcut::new(
+                    bevel::Key::Char('t'),
+                    bevel::Modifiers {
+                        shift: true,
+                        ..bevel::Modifiers::CTRL
+                    },
+                )),
+                Some(icon::SELECT),
+                None,
+                Menu(MenuMsg::MirrorTopBottom),
             );
             s.enabled = false;
             s
@@ -960,6 +1011,9 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         CommandId::Copy => a.can_copy,
         CommandId::Delete => a.can_delete,
         CommandId::SelectNone => a.can_select_none,
+        CommandId::SelectAll | CommandId::MirrorLeftRight | CommandId::MirrorTopBottom => {
+            a.active_map
+        }
         CommandId::Paste => a.can_paste,
         CommandId::Back => a.can_back,
         CommandId::Forward => a.can_forward,

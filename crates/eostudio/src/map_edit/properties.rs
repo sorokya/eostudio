@@ -19,13 +19,14 @@ use eostudio::table_icons::table_icon;
 use eostudio::thumbs::fit_image_height;
 use eostudio_core::edit::{FieldPath, MapResizeSummary};
 use eostudio_core::gfx_lib;
+use eostudio_core::index::{RefIndex, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
     LookupEntry, MapDocument, entity_coord, entity_layer_records, lookup_entries, map_height,
-    map_tile_size, map_width,
+    map_tile_size, map_width, record_i32,
 };
 use eostudio_core::project::Project;
-use eostudio_core::record::Value;
+use eostudio_core::record::{RefValue, Value};
 use eostudio_core::schema::{Field, FieldLookup, FieldType, Role, Schema};
 
 use crate::bitmap_source::AppBitmapSource;
@@ -283,14 +284,158 @@ pub fn graphic_header_field(schema: &Schema, field_name: &str) -> Option<Graphic
     })
 }
 
+/// One warp, quest or item that leads to this map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeadEntry {
+    pub kind: &'static str,
+    pub name: String,
+    pub tile: Option<(i32, i32)>,
+    pub target: LeadTarget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeadTarget {
+    Map { key: Key, tile: (i32, i32) },
+    Record { table: String, key: Key },
+    Quest { key: Key, state: String },
+}
+
+/// Collects every warp, quest and item that leads to `map_key` from the
+/// incremental project reference index (so this runs only when the project
+/// revision changes, never per redraw).
+pub fn collect_leads(
+    project: &Project,
+    refs: &RefIndex,
+    schema: &Schema,
+    map_key: &Key,
+) -> Vec<LeadEntry> {
+    let mut warps = Vec::new();
+    let mut quests = Vec::new();
+    let mut items = Vec::new();
+    for site in refs.refs_to("maps", map_key) {
+        match &site.source {
+            Source::Map {
+                key: source_map_key,
+                site: map_site,
+            } => {
+                let Some(def) = schema.entity_layer(&map_site.layer) else {
+                    continue;
+                };
+                if def.role.as_deref() != Some("warp") {
+                    continue;
+                }
+                let Some(map) = project.map_documents.get(source_map_key) else {
+                    continue;
+                };
+                let Some(record) = entity_layer_records(map, &map_site.layer).get(map_site.index)
+                else {
+                    continue;
+                };
+                let Some(tile) = entity_coord(&def.fields, record) else {
+                    continue;
+                };
+                warps.push(LeadEntry {
+                    kind: "Warp",
+                    name: crate::display::map_name(project, source_map_key),
+                    tile: Some(tile),
+                    target: LeadTarget::Map {
+                        key: source_map_key.clone(),
+                        tile,
+                    },
+                });
+            }
+            Source::Quest { key } => {
+                let name = crate::display::quest_name(project, key);
+                quests.push(LeadEntry {
+                    kind: "Quest",
+                    name,
+                    tile: None,
+                    target: LeadTarget::Quest {
+                        key: key.clone(),
+                        state: site.path.as_str().to_owned(),
+                    },
+                });
+            }
+            _ => {}
+        }
+    }
+    // Teleport scrolls store their destination map as a numeric id in the
+    // imported game data until the record is edited, so resolve the schema's
+    // coordinate triple through the lock as well as through direct key refs.
+    if let Some(item_schema) = project.schema("items")
+        && let Some(records) = project.tables.get("items")
+    {
+        for (key, record) in records {
+            let mut tile = None;
+            let mut leads_to_map = false;
+            for triple in item_schema.coord_triples(record) {
+                let Some(map_value) = record.get(&triple.map.name) else {
+                    continue;
+                };
+                if resolve_map_ref(project, map_value).as_ref() != Some(map_key) {
+                    continue;
+                }
+                leads_to_map = true;
+                tile = record_i32(record, &triple.x.name).zip(record_i32(record, &triple.y.name));
+                break;
+            }
+            if !leads_to_map {
+                continue;
+            }
+            items.push(LeadEntry {
+                kind: "Item",
+                name: crate::display::record_name_opt(Some(project), "items", key),
+                tile,
+                target: LeadTarget::Record {
+                    table: "items".to_owned(),
+                    key: key.clone(),
+                },
+            });
+        }
+    }
+    warps.sort_by(|a, b| a.name.cmp(&b.name).then(a.tile.cmp(&b.tile)));
+    quests.sort_by(|a, b| a.name.cmp(&b.name));
+    items.sort_by(|a, b| a.name.cmp(&b.name).then(a.tile.cmp(&b.tile)));
+    warps.extend(quests);
+    warps.extend(items);
+    warps
+}
+
+fn resolve_map_ref(project: &Project, value: &Value) -> Option<Key> {
+    match value {
+        Value::Ref(RefValue::Key(key)) if project.map_documents.contains_key(key) => {
+            Some(key.clone())
+        }
+        Value::Int(id) if *id > 0 => u32::try_from(*id)
+            .ok()
+            .and_then(|id| project.lock.table("maps").and_then(|lock| lock.key_of(id)))
+            .filter(|key| project.map_documents.contains_key(key.as_str()))
+            .cloned(),
+        Value::Ref(RefValue::Dangling(id)) => project
+            .lock
+            .table("maps")
+            .and_then(|lock| lock.key_of(*id))
+            .filter(|key| project.map_documents.contains_key(key.as_str()))
+            .cloned(),
+        _ => None,
+    }
+}
+
 /// State and widgets of the Map Properties dock.
 #[derive(Debug)]
 pub struct PropertiesDock {
     pub panel: Handle<DockPanel>,
     pub map_key: Key,
+    pub content: Handle<Panel>,
     pub widgets: Vec<HeaderWidget>,
     pub size: Option<SizeWidgets>,
     pub music: Option<MusicWidgets>,
+    pub leads: Vec<LeadEntry>,
+    pub leads_list: Handle<ListView<Msg>>,
+    pub leads_empty: Handle<Label>,
+    leads_y: i32,
+    leads_revision: u64,
+    leads_map_key: Option<Key>,
     pub revision: u64,
 }
 
@@ -319,6 +464,7 @@ pub fn build_dock(
     map_key: &Key,
     doc: &DocKey,
     project: &Project,
+    refs: &RefIndex,
     map: &MapDocument,
     schema: &Schema,
     music_names: &MusicNames,
@@ -754,20 +900,92 @@ pub fn build_dock(
         }
     }
 
+    let leads_y = y + 4;
+    add_label(
+        ui,
+        body,
+        "Leads Here".to_owned(),
+        MARGIN,
+        leads_y,
+        LABEL_WIDTH,
+    );
+    let leads_list = ui.add(
+        body,
+        ListView::new()
+            .accessible_name("Leads Here")
+            .style(bevel::ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .show_header(true)
+            .row_select(true)
+            .hide_selection(false)
+            .column(Column::new("Name").width(146))
+            .column(Column::new("Tile").width(82))
+            .bounds(
+                MARGIN,
+                leads_y + 20,
+                DOCK_WIDTH - 2 * MARGIN,
+                crate::list_style::TEXT_ROW_HEIGHT + 24,
+            )
+            .on_click({
+                let doc = doc.clone();
+                move |row| {
+                    Msg::Map(MapMsg::LeadActivate {
+                        doc: doc.clone(),
+                        row,
+                    })
+                }
+            })
+            .on_activate({
+                let doc = doc.clone();
+                move |row| {
+                    Msg::Map(MapMsg::LeadActivate {
+                        doc: doc.clone(),
+                        row,
+                    })
+                }
+            }),
+    );
+    let leads_empty = ui.add(
+        body,
+        Label::new("No warps, quests or items lead to this map.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .auto_size(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(MARGIN + 2, leads_y + 20, DOCK_WIDTH - 2 * MARGIN - 4, 32)
+            .visible(false),
+    );
     let mut dock = PropertiesDock {
         panel,
         map_key: map_key.clone(),
+        content: body,
         widgets,
         size,
         music,
+        leads: Vec::new(),
+        leads_list,
+        leads_empty,
+        leads_y,
+        leads_revision: u64::MAX,
+        leads_map_key: None,
         revision: 0,
     };
-    refresh(ui, &mut dock, map, schema, music_names, project, source);
+    refresh(
+        ui,
+        &mut dock,
+        map,
+        schema,
+        music_names,
+        project,
+        refs,
+        source,
+    );
     dock.revision = project.revision();
     dock
 }
 
 /// Updates every widget of the dock from the map model.
+#[allow(clippy::too_many_arguments)]
 pub fn refresh(
     ui: &mut Ui<Msg>,
     dock: &mut PropertiesDock,
@@ -775,6 +993,7 @@ pub fn refresh(
     schema: &Schema,
     music_names: &MusicNames,
     project: &Project,
+    refs: &RefIndex,
     source: Option<&AppBitmapSource>,
 ) {
     for widget in &dock.widgets {
@@ -906,6 +1125,71 @@ pub fn refresh(
             if ui[*control].selection() != selected {
                 ui[*control].select(selected);
             }
+        }
+    }
+    let revision = project.revision();
+    if dock.leads_revision != revision || dock.leads_map_key.as_ref() != Some(&dock.map_key) {
+        dock.leads = collect_leads(project, refs, schema, &dock.map_key);
+        dock.leads_revision = revision;
+        dock.leads_map_key = Some(dock.map_key.clone());
+        let items: Vec<ListItem> = dock
+            .leads
+            .iter()
+            .map(|lead| {
+                let tile = lead
+                    .tile
+                    .map(|(x, y)| format!("({x}, {y})"))
+                    .unwrap_or_else(|| "\u{2014}".to_owned());
+                ListItem::new(format!("{}: {}", lead.kind, lead.name)).subitem(tile)
+            })
+            .collect();
+        let empty = items.is_empty();
+        ui[dock.leads_list].set_items(items);
+        ui[dock.leads_list].set_bounds(
+            MARGIN,
+            dock.leads_y + 20,
+            DOCK_WIDTH - 2 * MARGIN,
+            if empty {
+                1
+            } else {
+                (dock.leads.len() as i32).clamp(1, 6) * crate::list_style::TEXT_ROW_HEIGHT + 22
+            },
+        );
+        ui[dock.leads_list].set_visible(!empty);
+        ui[dock.leads_empty].set_visible(empty);
+    }
+    let list_height = if dock.leads.is_empty() {
+        20
+    } else {
+        (dock.leads.len() as i32).clamp(1, 6) * crate::list_style::TEXT_ROW_HEIGHT + 22
+    };
+    let total_height = (dock.leads_y + 24 + list_height + 16).max(520);
+    ui[dock.content].set_bounds(0, 0, DOCK_WIDTH, total_height);
+}
+
+/// Activates a "Leads Here" row: jumps to the source map tile, opens the item
+/// or opens the quest at its referencing state.
+pub fn handle_lead_activate(app: &mut crate::app::App, ui: &mut Ui<Msg>, doc: &DocKey, row: usize) {
+    let DocKey::Map(map_key) = doc else {
+        return;
+    };
+    let Some(dock) = app.properties_dock.as_ref() else {
+        return;
+    };
+    if dock.map_key != *map_key {
+        return;
+    }
+    let Some(lead) = dock.leads.get(row).cloned() else {
+        return;
+    };
+    match lead.target {
+        LeadTarget::Map { key, tile } => app.open_map_at(ui, &key, Some(tile)),
+        LeadTarget::Record { table, key } => {
+            app.open_record_ref_persistent(ui, &table, &key);
+        }
+        LeadTarget::Quest { key, state } => {
+            let state = (!state.trim().is_empty()).then_some(state);
+            app.open_quest_at(ui, &key, None, state.as_deref());
         }
     }
 }

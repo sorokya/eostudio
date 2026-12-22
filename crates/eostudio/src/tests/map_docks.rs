@@ -2133,3 +2133,475 @@ fn w3_docs_split_keeps_map_docks_with_a_side_by_side_map_and_record() {
         Some(1)
     );
 }
+
+// ---------------------------------------------------------------------------
+// r2-mapbuild: Entity List empty/open and Leads Here
+// ---------------------------------------------------------------------------
+
+fn r2_mb_entity_list_map(
+    schema: &Schema,
+    name: &str,
+    npc_key: Option<&Key>,
+    warp_to: Option<(&Key, (i32, i32))>,
+    item_key: Option<&Key>,
+) -> map_model::MapDocument {
+    let mut map = map_model::MapDocument::empty(schema);
+    map_model::set_map_name(&mut map, schema, name);
+    map_model::set_map_size(&mut map, schema, 6, 6);
+    if let Some(npc_key) = npc_key {
+        let npc_layer = entity_layer_by_role(schema, "npc_spawn").unwrap();
+        let mut record = map_model::entity_record(schema, &npc_layer.key, &[]);
+        map_model::set_entity_coord(npc_layer, &mut record, 2, 2);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "npc",
+            Value::Ref(RefValue::Key(npc_key.clone())),
+        );
+        map.entity_layers
+            .entry(npc_layer.key.clone())
+            .or_default()
+            .push(record);
+    }
+    if let Some((dest_key, (dx, dy))) = warp_to {
+        let warp_layer = entity_layer_by_role(schema, "warp").unwrap();
+        let mut record = map_model::entity_record(schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(warp_layer, &mut record, 1, 1);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.map",
+            Value::Ref(RefValue::Key(dest_key.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.x",
+            Value::Int(i64::from(dx)),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.y",
+            Value::Int(i64::from(dy)),
+        );
+        map.entity_layers
+            .entry(warp_layer.key.clone())
+            .or_default()
+            .push(record);
+    }
+    if let Some(item_key) = item_key {
+        let item_layer = entity_layer_by_role(schema, "item_spawn").unwrap();
+        let mut record = map_model::entity_record(schema, &item_layer.key, &[]);
+        map_model::set_entity_coord(item_layer, &mut record, 3, 3);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &item_layer.fields,
+            "item",
+            Value::Ref(RefValue::Key(item_key.clone())),
+        );
+        map.entity_layers
+            .entry(item_layer.key.clone())
+            .or_default()
+            .push(record);
+    }
+    map
+}
+
+#[test]
+fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
+    let temp = TempDir::new("r2-mb-docks");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "R2 Mapbuild Docks").expect("preset");
+    let schema = project.map_schema().expect("maps schema").clone();
+
+    // A minimal NPC and a teleport item that leads to the destination map.
+    let npc_key = Key::new("guide").unwrap();
+    let npc_schema = project.schema("npcs").unwrap().clone();
+    let mut npc = eostudio_core::project::blank_record(&npc_schema);
+    npc.insert("name".into(), Value::Str("Guide".into()));
+    project.insert_record("npcs", npc_key.clone(), npc);
+
+    let dest_key = Key::new("dest_map").unwrap();
+    let source_key = Key::new("source_map").unwrap();
+    let empty_key = Key::new("empty_map").unwrap();
+
+    let item_key = Key::new("warp_scroll").unwrap();
+    let item_schema = project.schema("items").unwrap().clone();
+    let mut item = eostudio_core::project::blank_record(&item_schema);
+    item.insert("name".into(), Value::Str("Warp Scroll".into()));
+    item.insert("type".into(), Value::Enum("Teleport".into()));
+    item.insert("spec1".into(), Value::Int(0));
+    item.insert("spec2".into(), Value::Int(3));
+    item.insert("spec3".into(), Value::Int(4));
+    project.insert_record("items", item_key.clone(), item);
+
+    let dest_map = r2_mb_entity_list_map(&schema, "Dest Map", None, None, None);
+    let source_map = r2_mb_entity_list_map(
+        &schema,
+        "Source Map",
+        Some(&npc_key),
+        Some((&dest_key, (2, 2))),
+        Some(&item_key),
+    );
+    let empty_map = r2_mb_entity_list_map(&schema, "Empty Map", None, None, None);
+    project.insert_map_document(dest_key.clone(), dest_map);
+    project.insert_map_document(source_key.clone(), source_map);
+    project.insert_map_document(empty_key.clone(), empty_map);
+
+    let quest_key = Key::new("visit_dest").unwrap();
+    project.insert_quest(
+        quest_key.clone(),
+        eostudio_core::project::QuestSource {
+            dialect: eostudio_core::project::QuestDialect::Original,
+            text: "questname \"Visit Dest\"\nstate Begin\n{\n\trule EnterMap( @map:dest_map ) goto End\n}\nstate End\n{\n}\n"
+                .to_owned(),
+        },
+    );
+    let root = project_dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save project");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project_open(&mut h);
+
+    let source_doc = m47_v1_open_map(&mut h, &source_key);
+    let _ = h.render();
+    let (tree, filter, empty_label, panel) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.tree, dock.filter, dock.empty, dock.panel)
+    };
+    assert_eq!(
+        h.ui()[empty_label].caption(),
+        "",
+        "populated map has no empty message"
+    );
+    // Clicking an Entity List row edits in place and shows the form label.
+    let warp_row = entity_list::collect_entities(
+        &h.app().open.as_ref().unwrap().project,
+        &h.app().open.as_ref().unwrap().project.map_documents[&source_key],
+        &schema,
+    )
+    .into_iter()
+    .find(|row| row.layer_label == "Warps")
+    .expect("warp row");
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    let warp_node = h.ui()[tree].find(&warp_row.key).expect("warp node");
+    let warp_point = tree_node_point(&mut h, tree, warp_node).expect("warp row point");
+    h.click(warp_point);
+    let _ = h.render();
+    let editing = m47_v1_map_doc(&h, &source_doc)
+        .expect("source map open")
+        .edit
+        .editing
+        .as_ref()
+        .expect("row click edits the entity in place")
+        .clone();
+    assert_eq!(editing.tile, (1, 1));
+    let editing_title = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        palette
+            .help_title
+            .map(|label| h.ui()[label].caption().to_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(editing_title, "Editing warp at 1, 1");
+
+    // Enter/double-click opens an NPC, an item or the destination map.
+    let open_node = |h: &mut Harness<App>, key: &str| {
+        let node = h.ui()[tree].find(key).expect("row node");
+        h.send(Msg::Map(MapMsg::EntityOpen {
+            doc: source_doc.clone(),
+            node,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+    };
+    open_node(&mut h, &warp_row.key);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.map_documents.contains_key(&dest_key)),
+        "destination map exists"
+    );
+    let dest_doc = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == DocKey::Map(dest_key.clone()))
+        .expect("Entity List opens the warp destination map");
+    assert_eq!(
+        dest_doc.map.as_ref().expect("dest map view").center,
+        (2, 2),
+        "destination map opens centred on the warp destination tile"
+    );
+    // Filtering out every row says so (back on the source map's Entity List).
+    h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::EntityFilter {
+        doc: source_doc.clone(),
+        text: "nothing-matches".into(),
+    }));
+    let _ = h.render();
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    assert!(
+        h.ui()[empty_label].is_visible(),
+        "filtered-out Entity List shows its empty message"
+    );
+    assert!(
+        h.ui()[empty_label].caption().contains("No entities match"),
+        "filtered-out message explains the filter: {:?}",
+        h.ui()[empty_label].caption()
+    );
+    h.send(Msg::Map(MapMsg::EntityFilter {
+        doc: source_doc.clone(),
+        text: String::new(),
+    }));
+    let _ = h.render();
+    let rows = entity_list::collect_entities(
+        &h.app().open.as_ref().unwrap().project,
+        &h.app().open.as_ref().unwrap().project.map_documents[&source_key],
+        &schema,
+    );
+    let npc_row = rows
+        .iter()
+        .find(|row| row.layer_label == "NPC Spawns")
+        .unwrap();
+    let item_row = rows
+        .iter()
+        .find(|row| row.layer_label == "Item Spawns")
+        .unwrap();
+    open_node(&mut h, &npc_row.key);
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "npcs".into(),
+                    key: npc_key.clone(),
+                }
+        }),
+        "Entity List opens the NPC record"
+    );
+    // Return to the source map for the item row.
+    h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
+    let _ = h.render();
+    let item_node = h.ui()[tree].find(&item_row.key).expect("item row node");
+    h.send(Msg::Map(MapMsg::EntityOpen {
+        doc: source_doc.clone(),
+        node: item_node,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "items".into(),
+                    key: item_key.clone(),
+                }
+        }),
+        "Entity List opens the item record"
+    );
+
+    // Empty map Entity List says it has no entities.
+    let empty_doc = m47_v1_open_map(&mut h, &empty_key);
+    let _ = h.render();
+    let _ = h.render();
+    let dock = h.app().entity_list_dock.as_ref().expect("dock");
+    let empty_label = dock.empty;
+    assert!(
+        h.ui()[empty_label].is_visible(),
+        "an empty map's Entity List shows its message"
+    );
+    assert_eq!(h.ui()[empty_label].caption(), "This map has no entities");
+    let _ = empty_doc;
+
+    // Leads Here: the warp, the quest and the teleport item lead to dest_map.
+    let dest_doc = m47_v1_open_map(&mut h, &dest_key);
+    let _ = h.render();
+    let _ = h.render();
+    let (props_panel, leads_list, leads) = {
+        let props = h.app().properties_dock.as_ref().expect("properties dock");
+        (props.panel, props.leads_list, props.leads.clone())
+    };
+    let warp_lead = leads
+        .iter()
+        .position(|lead| lead.kind == "Warp" && lead.name == "Source Map")
+        .expect("warp lead");
+    assert_eq!(leads[warp_lead].tile, Some((1, 1)));
+    let quest_lead = leads
+        .iter()
+        .position(|lead| lead.kind == "Quest")
+        .expect("quest lead");
+    assert!(leads[quest_lead].name.contains("Visit Dest"));
+    assert_eq!(h.ui()[leads_list].len(), leads.len());
+    // Row 0's Name and Tile columns show the name and tile.
+    let warp_first = leads.iter().position(|lead| lead.kind == "Warp").unwrap();
+    let text = h.ui()[leads_list].item(warp_first).text(0).to_owned();
+    assert!(
+        text.contains("Source Map"),
+        "lead row names the source: {text}"
+    );
+    // Clicking a lead row goes there: warp -> source map centred on its tile.
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::LeadActivate {
+        doc: dest_doc.clone(),
+        row: warp_lead,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let source_view = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == DocKey::Map(source_key.clone()))
+        .and_then(|document| document.map.as_ref())
+        .expect("source map opened by lead");
+    assert_eq!(
+        source_view.center,
+        (1, 1),
+        "lead click centres the warp tile"
+    );
+    let _ = filter;
+    let _ = item_key;
+}
+
+#[test]
+fn r2_mb_leads_here_lists_and_opens_teleport_item() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2 leads item test: test data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r2 leads item test: client test data missing");
+        return;
+    };
+    let temp = TempDir::new("r2-mb-leads-item");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let items = project.tables.get("items").expect("items table");
+    let map_key_of = |record: &Record| -> Option<Key> {
+        match record.get("spec1")? {
+            Value::Ref(RefValue::Key(key)) if project.map_documents.contains_key(key) => {
+                Some(key.clone())
+            }
+            Value::Int(id) if *id > 0 => u32::try_from(*id)
+                .ok()
+                .and_then(|id| project.lock.table("maps").and_then(|lock| lock.key_of(id)))
+                .filter(|key| project.map_documents.contains_key(key.as_str()))
+                .cloned(),
+            Value::Ref(RefValue::Dangling(id)) => project
+                .lock
+                .table("maps")
+                .and_then(|lock| lock.key_of(*id))
+                .filter(|key| project.map_documents.contains_key(key.as_str()))
+                .cloned(),
+            _ => None,
+        }
+    };
+    let (item_key, dest_key, old_name) = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .find_map(|key| {
+            let record = items.get(&key)?;
+            if !matches!(record.get("type"), Some(Value::Enum(kind)) if kind == "Teleport") {
+                return None;
+            }
+            let dest = map_key_of(record)?;
+            let name = match record.get("name")? {
+                Value::Str(name) => name.clone(),
+                _ => return None,
+            };
+            Some((key, dest, name))
+        })
+        .expect("a teleport scroll with a destination map");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let dest_doc = m47_v1_open_map(&mut h, &dest_key);
+    let _ = h.render();
+    let _ = h.render();
+    let (props_panel, leads_list, leads) = {
+        let props = h.app().properties_dock.as_ref().expect("properties dock");
+        (props.panel, props.leads_list, props.leads.clone())
+    };
+    let item_row = leads
+        .iter()
+        .position(|lead| {
+            lead.kind == "Item"
+                && lead.target
+                    == crate::map_edit::properties::LeadTarget::Record {
+                        table: "items".to_owned(),
+                        key: item_key.clone(),
+                    }
+        })
+        .expect("Leads Here lists the teleport item");
+    assert!(
+        leads[item_row].name.contains(&old_name),
+        "item lead uses its display name: {:?}",
+        leads[item_row]
+    );
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    let row_text = h.ui()[leads_list].item(item_row).text(0).to_owned();
+    assert!(
+        row_text.contains(&old_name),
+        "Leads Here row names the item: {row_text:?}"
+    );
+    let tile_text = h.ui()[leads_list].item(item_row).text(1).to_owned();
+    assert!(
+        tile_text.starts_with('(') && tile_text.ends_with(')'),
+        "Leads Here row shows the item's tile: {tile_text:?}"
+    );
+
+    // A project revision refreshes the cached Leads Here list.
+    let renamed = "Renamed Warp Scroll";
+    let command = Command::SetValue {
+        target: RecordRef::new("items", item_key.clone()),
+        path: eostudio_core::edit::FieldPath::new("name"),
+        old: Value::Str(old_name),
+        new: Value::Str(renamed.to_owned()),
+    };
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: dest_doc.clone(),
+        command,
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (panel, leads_list, leads) = {
+        let props = h.app().properties_dock.as_ref().expect("properties dock");
+        (props.panel, props.leads_list, props.leads.clone())
+    };
+    let item_row = leads
+        .iter()
+        .position(|lead| lead.kind == "Item" && lead.name == renamed)
+        .expect("Leads Here refreshes after the item is renamed");
+    let _ = (panel, leads_list);
+
+    // Clicking the item lead opens its record editor.
+    h.send(Msg::Map(MapMsg::LeadActivate {
+        doc: dest_doc.clone(),
+        row: item_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "items".to_owned(),
+                    key: item_key.clone(),
+                }
+        }),
+        "clicking the item lead opens the item record"
+    );
+}

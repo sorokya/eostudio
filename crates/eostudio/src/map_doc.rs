@@ -390,6 +390,11 @@ impl MapDocument {
         self.hover_tile
     }
 
+    /// Last pointer position in viewport pixels, if the pointer is inside.
+    pub(crate) fn last_pointer_position(&self) -> Option<(i32, i32)> {
+        self.last_pointer
+    }
+
     /// Tile under a viewport-relative screen point.
     #[allow(dead_code)]
     pub fn tile_at_point(&self, point: (i32, i32)) -> (i32, i32) {
@@ -1842,27 +1847,38 @@ fn active_layer_status(project: &Project, map: &CoreMapDocument, doc: &MapDocume
 }
 
 fn context_status(project: &Project, map: &CoreMapDocument, doc: &MapDocument) -> String {
+    let select = doc.edit.tool == tools::Tool::Select;
+    let scope_note = if select {
+        format!(" · Layers: {}", doc.edit.clipboard_scope.label())
+    } else {
+        String::new()
+    };
     if let Some(preview) = doc.edit.paste_preview {
+        let exact = if doc.edit.paste_exact_replace {
+            " · Exact Replace"
+        } else {
+            " · skips empty"
+        };
         return match preview.tile {
             Some((x, y)) => format!(
-                "Paste {}×{} at ({x}, {y}) · Esc cancels",
+                "Paste {}×{} at ({x}, {y}){exact} · Esc cancels{scope_note}",
                 preview.width, preview.height
             ),
             None => format!(
-                "Paste {}×{} · click to place · Esc cancels",
+                "Paste {}×{}{exact} · click to place · Esc cancels{scope_note}",
                 preview.width, preview.height
             ),
         };
     }
     if let Some(selection) = doc.edit.selection {
         return format!(
-            "Selection {}×{} · Ctrl+C/X/V · Del",
+            "Selection {}×{} · Ctrl+C/X/V · Del{scope_note}",
             selection.width(),
             selection.height()
         );
     }
-    if doc.edit.tool == tools::Tool::Select {
-        return SELECT_HINT.to_owned();
+    if select {
+        return format!("{SELECT_HINT}{scope_note}");
     }
     if let Some(schema) = project.map_schema()
         && let Some(reason) = crate::map_edit::paint_block_reason(schema, &doc.edit)
@@ -1900,29 +1916,7 @@ fn sync_cursor(ui: &mut Ui<Msg>, doc: &mut MapDocument, project: &Project) {
             | tools::Tool::Eraser
             | tools::Tool::Fill
             | tools::Tool::EyeDropper => Cursor::Crosshair,
-            tools::Tool::Select => {
-                let mut shape = Cursor::Crosshair;
-                if let (Some(tile), Some(selection)) = (doc.hover_tile, doc.edit.selection)
-                    && selection.contains(tile)
-                {
-                    let left = tile.0 == selection.x0;
-                    let right = tile.0 == selection.x1;
-                    let top = tile.1 == selection.y0;
-                    let bottom = tile.1 == selection.y1;
-                    shape = match (left || right, top || bottom) {
-                        (true, true) => {
-                            if (left && top) || (right && bottom) {
-                                Cursor::ResizeNorthWestSouthEast
-                            } else {
-                                Cursor::ResizeNorthEastSouthWest
-                            }
-                        }
-                        (true, false) | (false, true) => Cursor::ResizeHorizontal,
-                        (false, false) => Cursor::Move,
-                    };
-                }
-                shape
-            }
+            tools::Tool::Select => crate::map_edit::select::cursor_for(doc),
         }
     };
     if doc.last_cursor != cursor {

@@ -591,6 +591,7 @@ pub(crate) fn open(
     y_bounds: (i64, i64),
     refresh_path: Option<FieldPath>,
     forced_map: Option<Key>,
+    preferred_map: Option<Key>,
 ) -> Option<CoordPicker> {
     let purpose = CoordPickPurpose::Record {
         target,
@@ -600,7 +601,17 @@ pub(crate) fn open(
         refresh_path,
     };
     open_purpose(
-        ui, owner, project, source, thumbs, doc, purpose, x_bounds, y_bounds, forced_map,
+        ui,
+        owner,
+        project,
+        source,
+        thumbs,
+        doc,
+        purpose,
+        x_bounds,
+        y_bounds,
+        forced_map,
+        preferred_map,
     )
 }
 
@@ -634,6 +645,7 @@ pub(crate) fn open_quest(
         (0, i64::from(i32::MAX)),
         (0, i64::from(i32::MAX)),
         None,
+        None,
     )
 }
 
@@ -649,6 +661,7 @@ fn open_purpose(
     x_bounds: (i64, i64),
     y_bounds: (i64, i64),
     forced_map: Option<Key>,
+    preferred_map: Option<Key>,
 ) -> Option<CoordPicker> {
     let (map_entries, map_rows) = ref_field::map_picker_rows(project, thumbs);
     if map_entries.is_empty() {
@@ -687,6 +700,11 @@ fn open_purpose(
     let map_key = forced_map
         .filter(|key| project.map_documents.contains_key(key.as_str()))
         .or(stored_map.clone())
+        .or_else(|| {
+            preferred_map
+                .clone()
+                .filter(|key| project.map_documents.contains_key(key.as_str()))
+        })
         .or_else(|| {
             map_entries
                 .iter()
@@ -1066,6 +1084,7 @@ impl App {
             y_bounds,
             refresh_path,
             None,
+            self.last_picked_map.clone(),
         );
         match picker {
             Some(picker) => self.coord_picker = Some(picker),
@@ -1094,6 +1113,7 @@ impl App {
             return;
         }
         let doc = picker.doc.clone();
+        self.last_picked_map = Some(picker.map_key.clone());
         match &picker.purpose {
             CoordPickPurpose::Quest { .. } => {
                 crate::quest_doc::finish_coord_picker(self, ui, &doc, &picker.map_key, tile);
@@ -1106,6 +1126,33 @@ impl App {
                 y_path,
                 ..
             } => {
+                let editing_warp = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.map.as_ref())
+                    .and_then(|map| map.edit.editing.as_ref())
+                    .is_some_and(|editing| editing.layer == *layer);
+                if editing_warp {
+                    if crate::map_edit::warps::destination_picked(
+                        self,
+                        ui,
+                        &doc,
+                        layer,
+                        map_path,
+                        x_path,
+                        y_path,
+                        &picker.map_key,
+                        tile,
+                    ) {
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("Picked tile ({}, {}) on {}", tile.0, tile.1, picker.map_key),
+                        );
+                    }
+                    return;
+                }
                 let edit = MapEditMsg::StampCoordSet {
                     layer: layer.clone(),
                     map_path: map_path.clone(),
@@ -1190,6 +1237,7 @@ impl App {
                 if key == picker.map_key {
                     return;
                 }
+                self.last_picked_map = Some(key.clone());
                 let Some(old) = self.close_coord_picker_form(ui) else {
                     return;
                 };
@@ -1210,6 +1258,7 @@ impl App {
                     old.x_bounds,
                     old.y_bounds,
                     Some(key),
+                    None,
                 );
                 self.coord_picker = reopened;
             }
@@ -1411,6 +1460,10 @@ impl App {
             start_x,
             start_y,
         };
+        let preferred = self.last_picked_map.clone().or_else(|| match doc {
+            DocKey::Map(key) => Some(key.clone()),
+            _ => None,
+        });
         let picker = open_purpose(
             ui,
             self.form,
@@ -1422,6 +1475,7 @@ impl App {
             x_bounds,
             y_bounds,
             None,
+            preferred,
         );
         match picker {
             Some(picker) => self.coord_picker = Some(picker),

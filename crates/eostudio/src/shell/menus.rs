@@ -64,10 +64,13 @@ pub mod edit {
     pub const PASTE: usize = 5;
     pub const DELETE: usize = 6;
     pub const SELECT_NONE: usize = 7;
-    pub const FIND: usize = 9;
-    pub const FIND_NEXT: usize = 10;
-    pub const FIND_PREVIOUS: usize = 11;
-    pub const GOTO: usize = 13;
+    pub const SELECT_ALL: usize = 8;
+    pub const MIRROR_LEFT_RIGHT: usize = 9;
+    pub const MIRROR_TOP_BOTTOM: usize = 10;
+    pub const FIND: usize = 12;
+    pub const FIND_NEXT: usize = 13;
+    pub const FIND_PREVIOUS: usize = 14;
+    pub const GOTO: usize = 16;
 }
 
 /// View submenu item indices.
@@ -180,6 +183,9 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(command(CommandId::Paste))
                 .item(command(CommandId::Delete))
                 .item(command(CommandId::SelectNone))
+                .item(command(CommandId::SelectAll))
+                .item(command(CommandId::MirrorLeftRight))
+                .item(command(CommandId::MirrorTopBottom))
                 .separator()
                 .item(command(CommandId::Find))
                 .item(command(CommandId::FindNext))
@@ -543,6 +549,7 @@ pub fn set_map_view_checks(
 
 /// Enables or disables the Edit menu's selection/clipboard commands from the
 /// focused widget/grid/map capability.
+#[allow(clippy::too_many_arguments)]
 pub fn set_edit_selection_commands(
     ui: &mut Ui<Msg>,
     form: FormId,
@@ -551,6 +558,7 @@ pub fn set_edit_selection_commands(
     paste: bool,
     delete: bool,
     select_none: bool,
+    select_all: bool,
 ) {
     if let Some(items) = ui
         .menu_mut(form)
@@ -563,6 +571,9 @@ pub fn set_edit_selection_commands(
             (edit::PASTE, paste),
             (edit::DELETE, delete),
             (edit::SELECT_NONE, select_none),
+            (edit::SELECT_ALL, select_all),
+            (edit::MIRROR_LEFT_RIGHT, select_all),
+            (edit::MIRROR_TOP_BOTTOM, select_all),
         ] {
             if let Some(item) = items.items_mut().get_mut(index) {
                 item.set_enabled(enabled);

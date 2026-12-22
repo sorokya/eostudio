@@ -1,16 +1,23 @@
-//! Isometric rectangle selection for the Select tool (M7 D32).
+//! Isometric rectangle selection for the Select tool (M7 D32, batch 3).
 //!
 //! A selection is a rectangle in map tile coordinates (inclusive on both
 //! ends); on screen it is drawn as an isometric parallelogram whose corners
 //! are the projected tile-grid boundaries. The overlay is made of crisp scene
-//! lines: a translucent scanline fill clipped to the viewport plus the outline.
+//! lines: a translucent scanline fill clipped to the viewport plus the outline
+//! and eight small resize handles.
 
-use bevel::{MouseButton, MouseEvent, MouseKind, Ui};
+use bevel::{Cursor, MouseButton, MouseEvent, MouseKind, Ui};
 use eostudio_render::map::tile_to_view;
 use eostudio_render::{Line, Scene};
 
 use crate::app::App;
+use crate::map_doc::MapDocument;
 use crate::msg::Msg;
+
+/// Screen-space half size of a selection resize handle.
+pub const HANDLE_RADIUS: i32 = 6;
+/// Drawn handle square size in screen pixels at 100% zoom.
+const HANDLE_PIXELS: i32 = 7;
 
 /// Selected tile rectangle, inclusive in map tile coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +36,16 @@ impl Selection {
             y0: a.1.min(b.1),
             x1: a.0.max(b.0),
             y1: a.1.max(b.1),
+        }
+    }
+
+    /// One-tile selection at `tile`.
+    pub fn single(tile: (i32, i32)) -> Self {
+        Self {
+            x0: tile.0,
+            y0: tile.1,
+            x1: tile.0,
+            y1: tile.1,
         }
     }
 
@@ -65,7 +82,6 @@ impl Selection {
 
     /// The four tile-grid corners of the projected iso parallelogram, in
     /// view-space coordinates: top, right, bottom, left.
-    #[allow(dead_code)]
     pub fn iso_corners(self) -> [(i32, i32); 4] {
         iso_parallelogram(self.x0, self.y0, self.width(), self.height())
     }
@@ -101,31 +117,17 @@ pub enum Handle {
     Bottom,
 }
 
-impl Handle {
-    fn from_edges(left: bool, right: bool, top: bool, bottom: bool) -> Option<Self> {
-        match (left, right, top, bottom) {
-            (true, _, true, _) => Some(Self::TopLeft),
-            (_, true, true, _) => Some(Self::TopRight),
-            (true, _, _, true) => Some(Self::BottomLeft),
-            (_, true, _, true) => Some(Self::BottomRight),
-            (true, false, false, false) => Some(Self::Left),
-            (false, true, false, false) => Some(Self::Right),
-            (false, false, true, false) => Some(Self::Top),
-            (false, false, false, true) => Some(Self::Bottom),
-            _ => None,
-        }
-    }
-}
-
 /// Active selection drag gesture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DragMode {
     New {
         anchor: (i32, i32),
     },
-    Move {
+    /// Dragging inside the selection moves (or with Ctrl copies) its contents.
+    MoveContents {
         start: (i32, i32),
         original: Selection,
+        copy: bool,
     },
     Resize {
         handle: Handle,
@@ -137,38 +139,122 @@ pub enum DragMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SelectionDrag {
     pub mode: DragMode,
+    /// Whether the pointer moved to another tile (a click selects one tile).
+    pub moved: bool,
+    /// Pointer position where the gesture began, in viewport pixels.
+    pub start_point: (i32, i32),
 }
 
-/// Chooses how a press on `tile` adjusts an existing selection (or starts a
-/// new one): borders and corners resize, interior tiles move, outside tiles
-/// start a new rectangle.
-pub fn drag_mode_for(existing: Option<Selection>, tile: (i32, i32)) -> SelectionDrag {
-    if let Some(sel) = existing
-        && sel.contains(tile)
-    {
-        let left = tile.0 == sel.x0;
-        let right = tile.0 == sel.x1;
-        let top = tile.1 == sel.y0;
-        let bottom = tile.1 == sel.y1;
-        if left || right || top || bottom {
-            let handle =
-                Handle::from_edges(left, right, top, bottom).unwrap_or(Handle::BottomRight);
+fn view_to_screen_point(doc: &MapDocument, view: (i32, i32)) -> (i32, i32) {
+    let zoom = f64::from(doc.zoom.max(1));
+    (
+        ((f64::from(view.0) - doc.camera.0) * zoom / 100.0).round() as i32,
+        ((f64::from(view.1) - doc.camera.1) * zoom / 100.0).round() as i32,
+    )
+}
+
+/// The eight resize handle positions in view-space coordinates.
+pub fn handle_view_positions(selection: Selection) -> [(Handle, (i32, i32)); 8] {
+    let c = selection.iso_corners();
+    let mid = |a: (i32, i32), b: (i32, i32)| ((a.0 + b.0) / 2, (a.1 + b.1) / 2);
+    [
+        (Handle::TopLeft, c[0]),
+        (Handle::TopRight, c[1]),
+        (Handle::BottomRight, c[2]),
+        (Handle::BottomLeft, c[3]),
+        (Handle::Top, mid(c[0], c[1])),
+        (Handle::Right, mid(c[1], c[2])),
+        (Handle::Bottom, mid(c[2], c[3])),
+        (Handle::Left, mid(c[3], c[0])),
+    ]
+}
+
+/// The eight resize handle positions in viewport pixels.
+#[allow(dead_code)]
+pub fn handle_screen_positions(
+    selection: Selection,
+    doc: &MapDocument,
+) -> [(Handle, (i32, i32)); 8] {
+    handle_view_positions(selection).map(|(handle, view)| (handle, view_to_screen_point(doc, view)))
+}
+
+/// Which handle is under `point` (viewport pixels), if any.
+pub fn handle_at_point(
+    selection: Selection,
+    point: (i32, i32),
+    doc: &MapDocument,
+) -> Option<Handle> {
+    for (handle, view) in handle_view_positions(selection) {
+        let (sx, sy) = view_to_screen_point(doc, view);
+        if (point.0 - sx).abs() <= HANDLE_RADIUS && (point.1 - sy).abs() <= HANDLE_RADIUS {
+            return Some(handle);
+        }
+    }
+    None
+}
+
+/// Chooses how a press on `tile` adjusts an existing selection: a small handle
+/// resizes, the interior starts a move/copy drag, outside starts a new
+/// rectangle. Resize handles are small screen-space squares, so even a one-tile
+/// selection can be clicked and dragged inside.
+pub fn drag_mode_for_point(
+    existing: Option<Selection>,
+    tile: (i32, i32),
+    point: (i32, i32),
+    doc: &MapDocument,
+    copy: bool,
+) -> SelectionDrag {
+    if let Some(sel) = existing {
+        if let Some(handle) = handle_at_point(sel, point, doc) {
             return SelectionDrag {
                 mode: DragMode::Resize {
                     handle,
                     original: sel,
                 },
+                moved: false,
+                start_point: point,
             };
         }
+        if sel.contains(tile) {
+            return SelectionDrag {
+                mode: DragMode::MoveContents {
+                    start: tile,
+                    original: sel,
+                    copy,
+                },
+                moved: false,
+                start_point: point,
+            };
+        }
+    }
+    SelectionDrag {
+        mode: DragMode::New { anchor: tile },
+        moved: false,
+        start_point: point,
+    }
+}
+
+/// The old tile-only helper kept for tests: inside starts a move, outside a new
+/// rectangle; resize needs a pointer position (small handles).
+#[allow(dead_code)]
+pub fn drag_mode_for(existing: Option<Selection>, tile: (i32, i32)) -> SelectionDrag {
+    if let Some(sel) = existing
+        && sel.contains(tile)
+    {
         return SelectionDrag {
-            mode: DragMode::Move {
+            mode: DragMode::MoveContents {
                 start: tile,
                 original: sel,
+                copy: false,
             },
+            moved: false,
+            start_point: (0, 0),
         };
     }
     SelectionDrag {
         mode: DragMode::New { anchor: tile },
+        moved: false,
+        start_point: (0, 0),
     }
 }
 
@@ -191,7 +277,9 @@ pub fn apply_drag(
             let anchor = clamp_tile(anchor);
             Selection::from_corners(anchor, current).clamp_to(width, height)
         }
-        DragMode::Move { start, original } => {
+        DragMode::MoveContents {
+            start, original, ..
+        } => {
             let dx = current.0 - start.0.clamp(0, width.max(0));
             let dy = current.1 - start.1.clamp(0, height.max(0));
             let w = original.width();
@@ -245,6 +333,32 @@ pub fn apply_drag(
     }
 }
 
+/// The pointer shape for the Select tool at the current hover point.
+pub fn cursor_for(doc: &MapDocument) -> Cursor {
+    let Some(selection) = doc.edit.selection else {
+        return Cursor::Crosshair;
+    };
+    if let Some(point) = doc.last_pointer_position()
+        && let Some(handle) = handle_at_point(selection, point, doc)
+    {
+        return match handle {
+            Handle::TopLeft | Handle::BottomRight => Cursor::ResizeNorthWestSouthEast,
+            Handle::TopRight | Handle::BottomLeft => Cursor::ResizeNorthEastSouthWest,
+            Handle::Left | Handle::Right => Cursor::ResizeHorizontal,
+            Handle::Top | Handle::Bottom => Cursor::ResizeVertical,
+        };
+    }
+    let tile = doc.hovered_tile().or_else(|| {
+        doc.last_pointer_position()
+            .map(|point| doc.tile_at_point(point))
+    });
+    if tile.is_some_and(|tile| selection.contains(tile)) {
+        Cursor::Move
+    } else {
+        Cursor::Crosshair
+    }
+}
+
 /// Handles left-button selection gestures while the Select tool is active.
 /// Returns whether the event belonged to the Select tool.
 pub fn handle_mouse(
@@ -281,42 +395,109 @@ pub fn handle_mouse(
     let tile = doc.tile_at_point(point);
     match event.kind {
         MouseKind::Down(MouseButton::Left) => {
-            let drag = drag_mode_for(doc.edit.selection, tile);
+            let copy = event.modifiers.ctrl;
+            let drag = drag_mode_for_point(doc.edit.selection, tile, point, doc, copy);
+            let keep_existing = matches!(
+                drag.mode,
+                DragMode::MoveContents { .. } | DragMode::Resize { .. }
+            );
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.selection_drag = Some(drag);
-                // A plain click outside the selection clears it; a new rectangle
-                // appears once the pointer drags out a corner.
-                doc.edit.selection = match drag.mode {
-                    DragMode::New { .. } => None,
-                    DragMode::Move { original, .. } | DragMode::Resize { original, .. } => {
-                        Some(original)
-                    }
+                if !keep_existing {
+                    // Pressing outside starts a one-tile selection; dragging
+                    // grows it into a rectangle.
+                    doc.edit.selection = Some(Selection::single(tile));
                 }
-                .and_then(|sel| sel.clamp_to(width, height));
             }
             crate::map_edit::refresh_overlay_at(app, ui, index);
         }
         MouseKind::Move if event.buttons.left => {
-            let Some(drag) = doc.edit.selection_drag else {
+            let Some(mut drag) = doc.edit.selection_drag else {
                 return;
             };
+            let start_tile = match drag.mode {
+                DragMode::New { anchor } => anchor,
+                DragMode::MoveContents { start, .. } => start,
+                DragMode::Resize { .. } => tile,
+            };
+            if tile != start_tile {
+                drag.moved = true;
+            }
             let selection = apply_drag(drag, tile, width, height);
             if let Some(doc) = app.documents[index].map.as_mut() {
-                doc.edit.selection = selection;
+                doc.edit.selection_drag = Some(drag);
+                if let Some(selection) = selection {
+                    doc.edit.selection = Some(selection);
+                }
             }
             crate::map_edit::refresh_overlay_at(app, ui, index);
         }
         MouseKind::Up(MouseButton::Left) => {
-            if let Some(doc) = app.documents[index].map.as_mut() {
-                doc.edit.selection_drag = None;
+            let Some(drag) = app.documents[index]
+                .map
+                .as_mut()
+                .and_then(|doc| doc.edit.selection_drag.take())
+            else {
+                return;
+            };
+            match drag.mode {
+                DragMode::MoveContents {
+                    start,
+                    original,
+                    copy,
+                } => {
+                    let moved = drag.moved || tile != start;
+                    if moved {
+                        let destination = app.documents[index]
+                            .map
+                            .as_ref()
+                            .and_then(|doc| doc.edit.selection)
+                            .map(|selection| (selection.x0, selection.y0))
+                            .unwrap_or((original.x0, original.y0));
+                        if (destination != (original.x0, original.y0) || copy)
+                            && !crate::map_edit::clipboard::move_selection_contents(
+                                app,
+                                ui,
+                                doc_key,
+                                original,
+                                destination,
+                                copy,
+                            )
+                        {
+                            // Nothing changed; leave the selection where it is.
+                        }
+                    } else {
+                        let selection = Selection::single(tile);
+                        if let Some(doc) = app.documents[index].map.as_mut() {
+                            doc.edit.selection = Some(selection);
+                        }
+                        crate::map_edit::refresh_overlay_at(app, ui, index);
+                        crate::map_edit::entity_edit::begin_edit_at_tile(app, ui, doc_key, tile);
+                    }
+                }
+                DragMode::New { .. } => {
+                    if !drag.moved {
+                        let selection = Selection::single(tile);
+                        if let Some(doc) = app.documents[index].map.as_mut() {
+                            doc.edit.selection = Some(selection);
+                        }
+                        crate::map_edit::refresh_overlay_at(app, ui, index);
+                        crate::map_edit::entity_edit::begin_edit_at_tile(app, ui, doc_key, tile);
+                    } else {
+                        crate::map_edit::refresh_overlay_at(app, ui, index);
+                    }
+                }
+                DragMode::Resize { .. } => {
+                    crate::map_edit::refresh_overlay_at(app, ui, index);
+                }
             }
         }
         _ => {}
     }
 }
 
-/// Appends the iso selection parallelogram (translucent fill and outline) to
-/// `scene`, clipped to the world rectangle visible through the camera.
+/// Appends the iso selection parallelogram (translucent fill and outline) and
+/// its small resize handles to `scene`, clipped to the visible world rectangle.
 pub fn append_selection_overlay(
     scene: &mut Scene,
     selection: Selection,
@@ -338,6 +519,47 @@ pub fn append_selection_overlay(
         [0, 168, 255],
         56,
     );
+    // Small filled square handles in view space, scaling with zoom so they
+    // stay about HANDLE_PIXELS screen pixels.
+    let zoom_factor = f64::from(zoom.max(1)) / 100.0;
+    let half = ((f64::from(HANDLE_PIXELS) / 2.0) / zoom_factor)
+        .round()
+        .max(2.0) as i32;
+    for (_, (x, y)) in handle_view_positions(selection) {
+        for dy in -half..=half {
+            scene.lines.push(Line::new(
+                (x - half, y + dy),
+                (x + half, y + dy),
+                [0, 120, 215],
+                235,
+            ));
+        }
+        // A white 1 px border keeps the handle visible on dark and light maps.
+        scene.lines.push(Line::new(
+            (x - half, y - half),
+            (x + half, y - half),
+            [255, 255, 255],
+            255,
+        ));
+        scene.lines.push(Line::new(
+            (x - half, y + half),
+            (x + half, y + half),
+            [255, 255, 255],
+            255,
+        ));
+        scene.lines.push(Line::new(
+            (x - half, y - half),
+            (x - half, y + half),
+            [255, 255, 255],
+            255,
+        ));
+        scene.lines.push(Line::new(
+            (x + half, y - half),
+            (x + half, y + half),
+            [255, 255, 255],
+            255,
+        ));
+    }
 }
 
 /// Appends one iso parallelogram to `scene` with a translucent scanline fill.

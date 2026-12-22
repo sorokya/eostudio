@@ -89,12 +89,12 @@ pub struct PastePreview {
 /// Which layers copy, cut, paste and delete act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ClipboardScope {
-    /// Visible layers only (the default). Hidden layers are skipped and named
-    /// in the status message.
-    #[default]
+    /// Visible layers only. Hidden layers are skipped and named in the status
+    /// message.
     VisibleLayers,
-    /// Every schema layer, including hidden ones; hidden layers are named in
-    /// the status message.
+    /// Every schema layer, including hidden ones (the default); hidden layers
+    /// are named in the status message.
+    #[default]
     AllLayers,
     /// Only the active layer, whether or not it is visible; other layers are
     /// named as skipped.
@@ -444,11 +444,27 @@ fn build_clear_command(
 }
 
 /// Builds the one-step paste command and counts clipped/placed layer cells.
+/// Empty source cells are skipped by default so pasting a shape does not erase
+/// the map around it; pass `exact_replace` (the Exact Replace option) to write
+/// empty cells too.
+#[allow(dead_code)]
 pub fn build_paste_command(
     project: &Project,
     map_key: &Key,
     clipboard: &MapClipboard,
     destination: (i32, i32),
+) -> PasteOutcome {
+    build_paste_command_exact(project, map_key, clipboard, destination, false)
+}
+
+/// Builds the paste command with the Exact Replace option: empty source cells
+/// clear the destination cells instead of leaving them untouched.
+pub fn build_paste_command_exact(
+    project: &Project,
+    map_key: &Key,
+    clipboard: &MapClipboard,
+    destination: (i32, i32),
+    exact_replace: bool,
 ) -> PasteOutcome {
     let Some(schema) = project.map_schema() else {
         return PasteOutcome::default();
@@ -477,9 +493,13 @@ pub fn build_paste_command(
                             clipped += 1;
                             continue;
                         }
-                        placed += 1;
                         let idx = (sy * w + sx) as usize;
-                        let new = cells.get(idx).copied().flatten();
+                        let cell = cells.get(idx).copied().flatten();
+                        if cell.is_none() && !exact_replace {
+                            continue;
+                        }
+                        placed += 1;
+                        let new = cell;
                         let old = graphic_cell(map, key, tx, ty);
                         if old != new {
                             commands.push(Command::SetMapGraphicTile {
@@ -506,9 +526,13 @@ pub fn build_paste_command(
                             clipped += 1;
                             continue;
                         }
-                        placed += 1;
                         let idx = (sy * w + sx) as usize;
-                        let new = cells.get(idx).cloned().flatten();
+                        let cell = cells.get(idx).cloned().flatten();
+                        if cell.is_none() && !exact_replace {
+                            continue;
+                        }
+                        placed += 1;
+                        let new = cell;
                         let old = grid_cell(map, key, tx, ty);
                         if old != new {
                             commands.push(Command::SetMapGridTile {
@@ -536,12 +560,13 @@ pub fn build_paste_command(
                             clipped += 1;
                             continue;
                         }
-                        placed += 1;
                         let idx = (sy * w + sx) as usize;
-                        let mut new_records: Vec<Record> = cells
-                            .get(idx)
-                            .cloned()
-                            .unwrap_or_default()
+                        let cell = cells.get(idx).cloned().unwrap_or_default();
+                        if cell.is_empty() && !exact_replace {
+                            continue;
+                        }
+                        placed += 1;
+                        let mut new_records: Vec<Record> = cell
                             .into_iter()
                             .map(|mut record| {
                                 set_entity_coord(def, &mut record, tx, ty);
@@ -735,6 +760,7 @@ pub fn start_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bool {
     else {
         return false;
     };
+    let exact = app.paste_exact_replace;
     let Some(doc) = app.documents[index].map.as_mut() else {
         return false;
     };
@@ -746,8 +772,32 @@ pub fn start_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bool {
     });
     doc.edit.paste_clipboard = Some(clipboard);
     doc.edit.paste_scope = app.clipboard_scope;
+    doc.edit.paste_exact_replace = exact;
     crate::map_edit::refresh_overlay_at(app, ui, index);
     true
+}
+
+/// Clears only the floating paste preview (right-click cancels a paste).
+pub fn cancel_paste_preview(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bool {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return false;
+    };
+    let had = if let Some(doc) = app.documents[index].map.as_mut() {
+        let had = doc.edit.paste_preview.is_some();
+        doc.edit.paste_preview = None;
+        doc.edit.paste_clipboard = None;
+        had
+    } else {
+        false
+    };
+    if had {
+        crate::map_edit::refresh_overlay_at(app, ui, index);
+    }
+    had
 }
 
 /// Cancels the floating paste preview (and clears the selection) on Esc.
@@ -778,7 +828,13 @@ pub fn cancel_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) -> bool {
     had_state
 }
 
-fn commit_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, tile: (i32, i32)) -> bool {
+fn commit_paste(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    tile: (i32, i32),
+    keep_active: bool,
+) -> bool {
     let Some(index) = app
         .documents
         .iter()
@@ -786,13 +842,17 @@ fn commit_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, tile: (i32, i
     else {
         return false;
     };
-    let (clipboard, scope) = {
+    let (clipboard, scope, exact) = {
         let Some(doc) = app.documents[index].map.as_mut() else {
             return false;
         };
-        doc.edit.paste_preview = None;
         let scope = doc.edit.paste_scope;
-        (doc.edit.paste_clipboard.take(), scope)
+        let exact = doc.edit.paste_exact_replace;
+        let clipboard = doc.edit.paste_clipboard.take();
+        if !keep_active {
+            doc.edit.paste_preview = None;
+        }
+        (clipboard, scope, exact)
     };
     let Some(clipboard) = clipboard.or_else(|| app.clipboard.clone()) else {
         return false;
@@ -831,16 +891,59 @@ fn commit_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, tile: (i32, i
         scoped
             .layers
             .retain(|layer| included.contains(&layer.layer_id()));
-        let outcome = build_paste_command(&open.project, &map_key, &scoped, tile);
-        (outcome, schema.clone(), picked, scoped.width, scoped.height)
+        let outcome = build_paste_command_exact(&open.project, &map_key, &scoped, tile, exact);
+        let (width, height) = (
+            open.project
+                .map_documents
+                .get(&map_key)
+                .map(|map| map_width(map, schema))
+                .unwrap_or(0),
+            open.project
+                .map_documents
+                .get(&map_key)
+                .map(|map| map_height(map, schema))
+                .unwrap_or(0),
+        );
+        (
+            outcome,
+            schema.clone(),
+            picked,
+            scoped.width,
+            scoped.height,
+            width,
+            height,
+        )
     };
-    let (outcome, schema, picked, width, height) = outcome;
+    let (outcome, schema, picked, width, height, map_width, map_height) = outcome;
     if let Some(command) = outcome.command
         && let Err(error) = app.execute_command(ui, doc_key, command, false)
     {
         crate::shell::status::set_message(ui, app.status, format!("Paste failed: {error}"));
         crate::map_edit::refresh_overlay_at(app, ui, index);
         return false;
+    }
+    // The pasted area is selected afterwards (and the paste preview keeps its
+    // clipboard for Shift+click repeated placement).
+    let pasted = Selection {
+        x0: tile.0,
+        y0: tile.1,
+        x1: tile.0 + width - 1,
+        y1: tile.1 + height - 1,
+    }
+    .clamp_to(map_width, map_height);
+    if let Some(doc) = app.documents[index].map.as_mut() {
+        doc.edit.selection = pasted;
+        if keep_active {
+            doc.edit.paste_preview = Some(PastePreview {
+                width,
+                height,
+                tile: Some(tile),
+            });
+            doc.edit.paste_clipboard = Some(clipboard.clone());
+        } else {
+            doc.edit.paste_preview = None;
+            doc.edit.paste_clipboard = None;
+        }
     }
     let count = picked.included.len();
     let included = layer_labels(&schema, &picked.included);
@@ -859,8 +962,160 @@ fn commit_paste(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, tile: (i32, i
             outcome.clipped
         ));
     }
+    if !exact {
+        message.push_str(" · skipped empty cells");
+    }
     message.push_str(&scope_note(&schema, scope, &picked));
     crate::shell::status::set_message(ui, app.status, message);
+    crate::map_edit::refresh_overlay_at(app, ui, index);
+    true
+}
+
+/// Moves (or Ctrl+drag copies) the selected contents to `destination` as one
+/// undo step, selecting the destination rectangle afterwards.
+pub fn move_selection_contents(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    from: Selection,
+    destination: (i32, i32),
+    copy: bool,
+) -> bool {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return false;
+    };
+    let DocKey::Map(map_key) = &app.documents[index].key else {
+        return false;
+    };
+    let map_key = map_key.clone();
+    let scope = app.clipboard_scope;
+    let prepared = {
+        let Some(open) = app.open.as_ref() else {
+            return false;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return false;
+        };
+        let Some(map) = open.project.map_documents.get(&map_key) else {
+            return false;
+        };
+        let Some(view) = app.documents[index].map.as_ref() else {
+            return false;
+        };
+        let Some((clipboard, picked)) = extract_clipboard_scoped(view, schema, map, from, scope)
+        else {
+            return false;
+        };
+        let width = clipboard.width;
+        let height = clipboard.height;
+        let map_w = map_width(map, schema);
+        let map_h = map_height(map, schema);
+        let target = Selection {
+            x0: destination.0,
+            y0: destination.1,
+            x1: destination.0 + width - 1,
+            y1: destination.1 + height - 1,
+        };
+        let Some(target_selection) = target.clamp_to(map_w, map_h) else {
+            return false;
+        };
+        let paste =
+            build_paste_command_exact(&open.project, &map_key, &clipboard, destination, true);
+        let clear = if copy {
+            None
+        } else {
+            build_clear_command(&open.project, &map_key, view, from, scope)
+        };
+        let mut commands = Vec::new();
+        if let Some(clear) = clear {
+            commands.push(clear);
+        }
+        if let Some(paste) = paste.command {
+            commands.push(paste);
+        }
+        let command = match commands.len() {
+            0 => None,
+            1 => commands.pop(),
+            _ => Some(Command::Composite(commands)),
+        };
+        (
+            command,
+            schema.clone(),
+            picked,
+            width,
+            height,
+            target_selection,
+        )
+    };
+    let (command, schema, picked, width, height, target_selection) = prepared;
+    let Some(command) = command else {
+        return false;
+    };
+    if let Err(error) = app.execute_command(ui, doc_key, command, false) {
+        crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
+        return false;
+    }
+    if let Some(doc) = app.documents[index].map.as_mut() {
+        doc.edit.selection = Some(target_selection);
+    }
+    crate::map_edit::refresh_overlay_at(app, ui, index);
+    let count = picked.included.len();
+    let mut message = format!(
+        "{} {width}\u{00d7}{height} tiles on {} layer{}",
+        if copy { "Copied" } else { "Moved" },
+        count,
+        if count == 1 { "" } else { "s" }
+    );
+    let included = layer_labels(&schema, &picked.included);
+    if !included.is_empty() {
+        message.push_str(": ");
+        message.push_str(&included);
+    }
+    crate::shell::status::set_message(ui, app.status, message);
+    true
+}
+
+/// Mirrors the active floating paste preview (and the clipboard it came from)
+/// left-right or top-bottom.
+pub fn mirror_paste_preview(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    left_right: bool,
+) -> bool {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return false;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.map_schema())
+        .cloned()
+    else {
+        return false;
+    };
+    let Some(doc) = app.documents[index].map.as_mut() else {
+        return false;
+    };
+    let Some(preview) = doc.edit.paste_preview.as_mut() else {
+        return false;
+    };
+    let Some(clipboard) = doc.edit.paste_clipboard.take() else {
+        return false;
+    };
+    let mirrored = crate::map_edit::mirror::mirror_clipboard(&schema, &clipboard, left_right);
+    preview.width = mirrored.width;
+    preview.height = mirrored.height;
+    doc.edit.paste_clipboard = Some(mirrored.clone());
+    app.clipboard = Some(mirrored);
     crate::map_edit::refresh_overlay_at(app, ui, index);
     true
 }
@@ -893,13 +1148,13 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
             }
             false
         }
-        MouseKind::Down(MouseButton::Left) => commit_paste(app, ui, doc_key, tile),
+        MouseKind::Down(MouseButton::Left) => {
+            commit_paste(app, ui, doc_key, tile, event.modifiers.shift)
+        }
         MouseKind::Down(MouseButton::Right) => {
-            if let Some(doc) = app.documents[index].map.as_mut() {
-                doc.edit.paste_preview = None;
-                doc.edit.paste_clipboard = None;
-            }
-            crate::map_edit::refresh_overlay_at(app, ui, index);
+            // Right-click cancels a floating paste without opening the tile menu.
+            app.suppress_context_menu = true;
+            cancel_paste_preview(app, ui, doc_key);
             true
         }
         _ => false,

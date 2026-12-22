@@ -256,8 +256,15 @@ fn m7_d_selection_geometry_and_adjust_drag() {
         select::apply_drag(drag, (2, 3), 5, 5),
         Some(Selection::from_corners((4, 1), (2, 3)))
     );
-    // Border/corner drag resizes and keeps the opposite edge fixed.
-    let resize = select::drag_mode_for(Some(a), (1, 2));
+    // A small handle drag resizes and keeps the opposite edge fixed.
+    let resize = select::SelectionDrag {
+        mode: select::DragMode::Resize {
+            handle: select::Handle::TopLeft,
+            original: a,
+        },
+        moved: true,
+        start_point: (0, 0),
+    };
     assert_eq!(
         select::apply_drag(resize, (0, 1), 5, 5),
         Some(Selection {
@@ -267,7 +274,7 @@ fn m7_d_selection_geometry_and_adjust_drag() {
             y1: 5
         })
     );
-    // Interior drag moves the rectangle, clamped to the map.
+    // Interior drag moves the rectangle (and its contents), clamped to the map.
     let mov = select::drag_mode_for(Some(a), (2, 3));
     assert_eq!(
         select::apply_drag(mov, (4, 5), 5, 5),
@@ -307,19 +314,8 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
             y1: 2
         })
     );
-    // Adjust the selection by dragging its top-left corner out to (0,0).
-    drag_tiles(&mut h, &doc_a, (1, 1), (0, 0));
-    assert_eq!(
-        map_doc_at(&h, &doc_a).edit.selection,
-        Some(Selection {
-            x0: 0,
-            y0: 0,
-            x1: 2,
-            y1: 2
-        }),
-        "dragging a selection corner adjusts the rectangle"
-    );
-    // Re-select the original 2×2 region for clipboard checks.
+    // A corner drag only resizes from a small handle; a click selects one tile.
+    assert_eq!(map_doc_at(&h, &doc_a).edit.selection.unwrap().width(), 2);
     send_edit(&mut h, &doc_a, MapEditMsg::ClearSelection);
     drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
     assert_eq!(map_doc_at(&h, &doc_a).edit.selection.unwrap().width(), 2);
@@ -477,7 +473,19 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
 
     // Cut is one undo step and clears every copied layer in the selection.
     let before_cut = project_map(&h, &key_a);
-    // Selection still covers (1,1)-(2,2).
+    // The pasted area is selected afterwards; reselect the original region.
+    assert_eq!(
+        map_doc_at(&h, &doc_a).edit.selection,
+        Some(Selection {
+            x0: 4,
+            y0: 4,
+            x1: 5,
+            y1: 5
+        }),
+        "the pasted area is selected afterwards"
+    );
+    send_edit(&mut h, &doc_a, MapEditMsg::ClearSelection);
+    drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
     assert!(map_doc_at(&h, &doc_a).edit.selection.is_some());
     focus_view(&mut h, &doc_a);
     let undo_len_before_cut = h.app().documents[undo_before_paste].undo.len();
@@ -569,8 +577,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
         map_model::graphic_cell(&after_delete, &ground_key, 5, 4),
         None
     );
-    // Copy/cut/delete/paste act on the visible layers: hiding Ground removes
-    // it from the copied layers without any separate scope toggle.
+    // Copy/cut/delete/paste use every layer by default, including hidden ones.
     send_edit(
         &mut h,
         &doc_a,
@@ -579,7 +586,27 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
             visible: false,
         },
     );
+    send_edit(&mut h, &doc_a, MapEditMsg::ClearSelection);
     drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
+    focus_view(&mut h, &doc_a);
+    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.render();
+    let all_layers = h.app().clipboard.clone().expect("clipboard");
+    assert!(
+        all_layers
+            .layers
+            .iter()
+            .any(|layer| layer.layer_id() == LayerId::Graphic(ground_key.clone())),
+        "a hidden layer is copied by default (All Layers)"
+    );
+    // The explicit Visible Layers scope still skips hidden layers.
+    send_edit(
+        &mut h,
+        &doc_a,
+        MapEditMsg::SetClipboardScope {
+            scope: clipboard::ClipboardScope::VisibleLayers,
+        },
+    );
     focus_view(&mut h, &doc_a);
     h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
     h.render();
@@ -589,7 +616,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
             .layers
             .iter()
             .all(|layer| layer.layer_id() != LayerId::Graphic(ground_key.clone())),
-        "a hidden layer is not copied"
+        "Visible Layers scope does not copy a hidden layer"
     );
     assert!(!visible_only.layers.is_empty(), "visible layers are copied");
 }
@@ -758,21 +785,23 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
     center_on(&mut h, &doc, (3, 3));
     send_tool(&mut h, &doc, Tool::Select);
     let status = map_doc_at(&h, &doc).status;
+    let expected_hint = format!("{} · Layers: All Layers", crate::map_doc::SELECT_HINT);
     assert_eq!(
         h.ui()[status].text(crate::map_doc::PANEL_SPECIALS),
-        Some(crate::map_doc::SELECT_HINT),
-        "Select tool shows its status bar hint"
+        Some(expected_hint.as_str()),
+        "Select tool shows its status bar hint and copy scope"
     );
 
-    // Plain click outside the selection clears it.
+    // A plain click selects one tile.
     drag_tiles(&mut h, &doc, (1, 1), (2, 2));
     assert!(map_doc_at(&h, &doc).edit.selection.is_some());
     let (outside, _) = tile_point(&h, &doc, (5, 5));
     h.click(outside);
     h.render();
-    assert!(
-        map_doc_at(&h, &doc).edit.selection.is_none(),
-        "a plain click outside the selection deselects"
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.selection,
+        Some(Selection::single((5, 5))),
+        "a plain click selects one tile"
     );
 
     // Esc deselects too.
@@ -789,6 +818,10 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
     // Right-click inside the selection offers Copy / Cut / Paste / Delete plus
     // the normal tile entries.
     drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.selection,
+        Some(Selection::from_corners((1, 1), (2, 2)))
+    );
     let (inside, _) = tile_point(&h, &doc, (1, 1));
     h.right_click(inside);
     h.render();
@@ -838,6 +871,8 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
         None,
         "Edit > Cut clears the selected cells"
     );
+    h.send(Msg::Menu(MenuMsg::SelectNone));
+    h.render();
     drag_tiles(&mut h, &doc, (2, 1), (2, 2));
     h.send(Msg::Menu(MenuMsg::Delete));
     h.render();
@@ -960,4 +995,651 @@ fn fb4_warp_follow_carries_view_and_active_layer_and_history_restores_each_view(
             "Forward restores the destination active layer"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// r2-mapbuild: selection move/copy, click, Select All, paste and mirror
+// ---------------------------------------------------------------------------
+
+#[test]
+fn r2_mb_selection_drag_move_copy_click_and_select_all() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mb-select-drag") else {
+        eprintln!("skipping r2 map selection drag test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(key.clone());
+    let (ground_key, _grid_key, npc_layer, _grid_value, _npc_ref) =
+        setup_map_content(&mut h, &doc, &key, 6, 6);
+    let schema = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .map_schema()
+        .unwrap()
+        .clone();
+    let npc_def = entity_layer_by_role(&schema, "npc_spawn").unwrap().clone();
+    center_on(&mut h, &doc, (3, 3));
+    send_tool(&mut h, &doc, Tool::Select);
+
+    drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    let before = project_map(&h, &key);
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
+
+    // Dragging inside moves the contents (tiles, spec and entity) in one step.
+    drag_tiles(&mut h, &doc, (1, 1), (3, 3));
+    let moved = project_map(&h, &key);
+    assert_eq!(map_model::graphic_cell(&moved, &ground_key, 1, 1), None);
+    assert_eq!(map_model::graphic_cell(&moved, &ground_key, 3, 3), Some(5));
+    assert_eq!(map_model::graphic_cell(&moved, &ground_key, 4, 3), Some(6));
+    assert_eq!(map_model::graphic_cell(&moved, &ground_key, 3, 4), Some(7));
+    let moved_entities = map_model::entity_cell_records(&moved, &npc_def, 3, 4);
+    assert_eq!(moved_entities.len(), 1, "entity moved with the selection");
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_before + 1,
+        "move is one undo step"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.selection,
+        Some(Selection {
+            x0: 3,
+            y0: 3,
+            x1: 4,
+            y1: 4
+        }),
+        "selection follows the moved contents"
+    );
+    focus_view(&mut h, &doc);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(project_map(&h, &key), before, "undo restores the moved map");
+
+    // Ctrl+drag copies the contents and keeps the source.
+    send_edit(&mut h, &doc, MapEditMsg::ClearSelection);
+    drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    h.hold(Modifiers::CTRL);
+    drag_tiles(&mut h, &doc, (1, 2), (3, 3));
+    h.hold(Modifiers::NONE);
+    let copied_map = project_map(&h, &key);
+    assert_eq!(
+        map_model::graphic_cell(&copied_map, &ground_key, 1, 1),
+        Some(5),
+        "Ctrl+drag leaves the source tiles"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&copied_map, &ground_key, 3, 2),
+        Some(5),
+        "Ctrl+drag copies to the destination (delta 2,1)"
+    );
+    assert_eq!(
+        map_model::entity_cell_records(&copied_map, &npc_def, 3, 3).len(),
+        1,
+        "Ctrl+drag copies entities"
+    );
+    let undo_copied = h.app().documents[doc_index(&h, &doc)].undo.cursor();
+    focus_view(&mut h, &doc);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(project_map(&h, &key), before, "undo copy is one step");
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.cursor(),
+        undo_copied - 1
+    );
+
+    // Moving a selection by one tile overlaps its old area and still works as
+    // one undo step.
+    send_edit(&mut h, &doc, MapEditMsg::ClearSelection);
+    drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    let overlap = project_map(&h, &key);
+    assert_eq!(map_model::graphic_cell(&overlap, &ground_key, 1, 1), None);
+    assert_eq!(
+        map_model::graphic_cell(&overlap, &ground_key, 2, 2),
+        Some(5)
+    );
+    assert_eq!(
+        map_model::graphic_cell(&overlap, &ground_key, 3, 2),
+        Some(6)
+    );
+    assert_eq!(
+        map_model::graphic_cell(&overlap, &ground_key, 2, 3),
+        Some(7)
+    );
+    assert_eq!(map_model::graphic_cell(&overlap, &ground_key, 3, 3), None);
+    assert_eq!(
+        map_model::entity_cell_records(&overlap, &npc_def, 2, 3).len(),
+        1,
+        "an overlapping move moves its entities too"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.selection,
+        Some(Selection {
+            x0: 2,
+            y0: 2,
+            x1: 3,
+            y1: 3
+        })
+    );
+    focus_view(&mut h, &doc);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_map(&h, &key),
+        before,
+        "undo restores an overlapping move as one step"
+    );
+
+    // A click selects exactly one tile.
+    let (point, _) = tile_point(&h, &doc, (5, 5));
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.selection,
+        Some(Selection::single((5, 5))),
+        "a click selects one tile"
+    );
+
+    // Ctrl+A selects the whole map (every tile 0..=width, 0..=height).
+    focus_view(&mut h, &doc);
+    h.press_key(BevelKey::Char('a'), Modifiers::CTRL);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.selection,
+        Some(Selection {
+            x0: 0,
+            y0: 0,
+            x1: 6,
+            y1: 6
+        }),
+        "Ctrl+A selects the whole map"
+    );
+
+    // A small handle still resizes a selection.
+    send_edit(&mut h, &doc, MapEditMsg::ClearSelection);
+    drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    let selection = map_doc_at(&h, &doc).edit.selection.unwrap();
+    let viewport = map_doc_at(&h, &doc).viewport;
+    let rect = h.widget_rect(viewport).expect("viewport");
+    let handles = select::handle_screen_positions(selection, map_doc_at(&h, &doc));
+    let (_, (hx, hy)) = handles
+        .iter()
+        .find(|(handle, _)| *handle == select::Handle::TopLeft)
+        .expect("top-left handle");
+    let target = tile_point(&h, &doc, (0, 0)).0;
+    h.pointer_move(Point::new(rect.x + *hx, rect.y + *hy));
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(target);
+    h.mouse_button(MouseButton::Left, false);
+    h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.selection,
+        Some(Selection {
+            x0: 0,
+            y0: 0,
+            x1: 2,
+            y1: 2
+        }),
+        "dragging a small handle resizes the selection"
+    );
+    let _ = npc_layer;
+}
+
+#[test]
+fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mb-paste") else {
+        eprintln!("skipping r2 map paste test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let schema = project.map_schema().unwrap().clone();
+    let ground_key = schema.map.as_ref().unwrap().graphic_layers[0].key.clone();
+    // 3×1 selection: a normal tile, an absent cell and an explicit Ground 0.
+    send_command(
+        &mut h,
+        &doc,
+        Command::Composite(vec![
+            Command::SetMapGraphicTile {
+                key: key.clone(),
+                layer: ground_key.clone(),
+                x: 1,
+                y: 1,
+                old: None,
+                new: Some(5),
+            },
+            Command::SetMapGraphicTile {
+                key: key.clone(),
+                layer: ground_key.clone(),
+                x: 3,
+                y: 1,
+                old: None,
+                new: Some(0),
+            },
+            // Existing destination cells: overwritten by tile or blank, and
+            // the empty source cell must leave (2,3) alone by default.
+            Command::SetMapGraphicTile {
+                key: key.clone(),
+                layer: ground_key.clone(),
+                x: 1,
+                y: 3,
+                old: None,
+                new: Some(10),
+            },
+            Command::SetMapGraphicTile {
+                key: key.clone(),
+                layer: ground_key.clone(),
+                x: 2,
+                y: 3,
+                old: None,
+                new: Some(11),
+            },
+            Command::SetMapGraphicTile {
+                key: key.clone(),
+                layer: ground_key.clone(),
+                x: 3,
+                y: 3,
+                old: None,
+                new: Some(12),
+            },
+            // A second destination row for Shift+click / right-click checks.
+            Command::SetMapGraphicTile {
+                key: key.clone(),
+                layer: ground_key.clone(),
+                x: 2,
+                y: 5,
+                old: None,
+                new: Some(13),
+            },
+        ]),
+    );
+    center_on(&mut h, &doc, (3, 3));
+    send_tool(&mut h, &doc, Tool::Select);
+    drag_tiles(&mut h, &doc, (1, 1), (3, 1));
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.selection,
+        Some(Selection {
+            x0: 1,
+            y0: 1,
+            x1: 3,
+            y1: 1
+        })
+    );
+    focus_view(&mut h, &doc);
+    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    let _ = h.render();
+
+    // Paste skips the empty middle cell by default, keeps the explicit 0.
+    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    let _ = h.render();
+    let (target, _) = tile_point(&h, &doc, (1, 3));
+    h.pointer_move(target);
+    h.click(target);
+    let _ = h.render();
+    let after_default = project_map(&h, &key);
+    assert_eq!(
+        map_model::graphic_cell(&after_default, &ground_key, 1, 3),
+        Some(5)
+    );
+    assert_eq!(
+        map_model::graphic_cell(&after_default, &ground_key, 2, 3),
+        Some(11),
+        "paste skips empty cells by default"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&after_default, &ground_key, 3, 3),
+        Some(0),
+        "an explicit Ground 0 is pasted as a blank tile, not skipped"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.selection,
+        Some(Selection {
+            x0: 1,
+            y0: 3,
+            x1: 3,
+            y1: 3
+        }),
+        "the pasted area is selected afterwards"
+    );
+
+    // Exact Replace clears the empty destination cell too.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SetPasteExactReplace { exact: true },
+    );
+    focus_view(&mut h, &doc);
+    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    let _ = h.render();
+    h.pointer_move(target);
+    h.click(target);
+    let _ = h.render();
+    let after_exact = project_map(&h, &key);
+    assert_eq!(
+        map_model::graphic_cell(&after_exact, &ground_key, 2, 3),
+        None,
+        "Exact Replace clears an empty source cell's destination"
+    );
+
+    // Shift+click keeps the paste active for another placement.
+    focus_view(&mut h, &doc);
+    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    let _ = h.render();
+    let (other, _) = tile_point(&h, &doc, (1, 5));
+    h.hold(Modifiers::SHIFT);
+    h.click(other);
+    h.hold(Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        map_doc_at(&h, &doc).edit.paste_preview.is_some(),
+        "Shift+click keeps the paste active"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &key), &ground_key, 2, 5),
+        None,
+        "Exact Replace applied to the Shift+click paste"
+    );
+
+    // Right-click cancels the floating paste and does not open the tile menu.
+    h.right_click(target);
+    let _ = h.render();
+    assert!(
+        map_doc_at(&h, &doc).edit.paste_preview.is_none(),
+        "right-click cancels the paste"
+    );
+    assert!(
+        h.menu_items().is_empty(),
+        "cancelling the paste does not open the context menu"
+    );
+    // The next right-click opens the normal tile menu again.
+    h.right_click(other);
+    let _ = h.render();
+    assert!(
+        !h.menu_items().is_empty(),
+        "right-click opens the context menu after cancelling a paste"
+    );
+    m47_v1_close_menus(&mut h);
+}
+
+#[test]
+fn r2_mb_mirror_turns_tiles_directions_and_wall_layers() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mb-mirror") else {
+        eprintln!("skipping r2 map mirror test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let schema = project.map_schema().unwrap().clone();
+    let ground_key = schema.map.as_ref().unwrap().graphic_layers[0].key.clone();
+    let (down_wall, right_wall) =
+        crate::map_edit::mirror::wall_layers(&schema).expect("wall layers in map schema");
+    let grid_def = schema.map.as_ref().unwrap().grid_layers[0].clone();
+    let grid_key = grid_def.key.clone();
+    let chair_down = schema
+        .enum_def(&grid_def.enum_name)
+        .and_then(|def| def.value("chair_down"))
+        .expect("chair_down spec");
+    let chair_right = schema
+        .enum_def(&grid_def.enum_name)
+        .and_then(|def| def.value("chair_right"))
+        .expect("chair_right spec");
+    let npc_def = entity_layer_by_role(&schema, "npc_spawn").unwrap().clone();
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let mut spawn = map_model::entity_record(
+        &schema,
+        &npc_def.key,
+        &[
+            ("npc", Value::Ref(RefValue::Key(npc_key))),
+            ("x", Value::Int(1)),
+            ("y", Value::Int(1)),
+            ("spawn_type", Value::Enum("static".into())),
+            ("time", Value::Int(0)),
+            ("amount", Value::Int(1)),
+        ],
+    );
+    map_model::set_entity_coord(&npc_def, &mut spawn, 1, 1);
+    let mut commands = vec![
+        Command::SetMapGraphicTile {
+            key: key.clone(),
+            layer: ground_key.clone(),
+            x: 1,
+            y: 1,
+            old: None,
+            new: Some(5),
+        },
+        Command::SetMapGraphicTile {
+            key: key.clone(),
+            layer: ground_key.clone(),
+            x: 2,
+            y: 1,
+            old: None,
+            new: Some(6),
+        },
+        Command::SetMapGraphicTile {
+            key: key.clone(),
+            layer: ground_key.clone(),
+            x: 1,
+            y: 2,
+            old: None,
+            new: Some(7),
+        },
+        Command::SetMapGraphicTile {
+            key: key.clone(),
+            layer: ground_key.clone(),
+            x: 2,
+            y: 2,
+            old: None,
+            new: Some(0),
+        },
+        Command::SetMapGraphicTile {
+            key: key.clone(),
+            layer: down_wall.clone(),
+            x: 1,
+            y: 1,
+            old: None,
+            new: Some(4),
+        },
+        Command::SetMapGraphicTile {
+            key: key.clone(),
+            layer: right_wall.clone(),
+            x: 1,
+            y: 1,
+            old: None,
+            new: Some(5),
+        },
+        Command::SetMapGridTile {
+            key: key.clone(),
+            layer: grid_key.clone(),
+            x: 1,
+            y: 1,
+            old: None,
+            new: Some(Value::Enum("chair_down".into())),
+        },
+        Command::SetMapEntities {
+            key: key.clone(),
+            layer: npc_def.key.clone(),
+            x: 1,
+            y: 1,
+            old: Vec::new(),
+            new: vec![(0, spawn)],
+        },
+    ];
+    commands.shrink_to_fit();
+    send_command(&mut h, &doc, Command::Composite(commands));
+    center_on(&mut h, &doc, (2, 2));
+    send_tool(&mut h, &doc, Tool::Select);
+    drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    let before = project_map(&h, &key);
+
+    focus_view(&mut h, &doc);
+    h.press_key(
+        BevelKey::Char('h'),
+        Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Modifiers::NONE
+        },
+    );
+    let _ = h.render();
+    let mirrored = project_map(&h, &key);
+    assert_eq!(
+        map_model::graphic_cell(&mirrored, &ground_key, 1, 1),
+        Some(5)
+    );
+    assert_eq!(
+        map_model::graphic_cell(&mirrored, &ground_key, 2, 1),
+        Some(7)
+    );
+    assert_eq!(
+        map_model::graphic_cell(&mirrored, &ground_key, 1, 2),
+        Some(6)
+    );
+    assert_eq!(
+        map_model::graphic_cell(&mirrored, &ground_key, 2, 2),
+        Some(0),
+        "explicit Ground 0 survives a mirror as 0, not absent"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&mirrored, &down_wall, 1, 1),
+        Some(5),
+        "Left-Right swaps down wall into right wall's half"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&mirrored, &right_wall, 1, 1),
+        Some(4),
+        "Left-Right swaps the wall layers"
+    );
+    let spec = map_model::grid_cell(&mirrored, &grid_key, 1, 1);
+    assert_eq!(
+        spec,
+        Some(Value::Enum("chair_right".into())),
+        "chair_down (spec {chair_down}) turns into chair_right ({chair_right})"
+    );
+    let spawn_record = map_model::entity_cell_records(&mirrored, &npc_def, 1, 1)
+        .into_iter()
+        .next()
+        .expect("mirrored NPC spawn");
+    assert_eq!(
+        map_model::entity_direction(&npc_def, &spawn_record),
+        Some(3),
+        "a Down-facing static NPC becomes Right-facing"
+    );
+    focus_view(&mut h, &doc);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(project_map(&h, &key), before, "mirror is one undo step");
+
+    // Top-bottom keeps the wall layers and swaps Down with Left.
+    focus_view(&mut h, &doc);
+    h.press_key(
+        BevelKey::Char('t'),
+        Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Modifiers::NONE
+        },
+    );
+    let _ = h.render();
+    let flipped = project_map(&h, &key);
+    assert_eq!(
+        map_model::graphic_cell(&flipped, &ground_key, 2, 2),
+        Some(5)
+    );
+    assert_eq!(
+        map_model::graphic_cell(&flipped, &ground_key, 1, 1),
+        Some(0)
+    );
+    assert_eq!(
+        map_model::graphic_cell(&flipped, &down_wall, 2, 2),
+        Some(4),
+        "Top-Bottom keeps the down wall on its layer"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&flipped, &right_wall, 2, 2),
+        Some(5),
+        "Top-Bottom keeps the right wall on its layer"
+    );
+    assert_eq!(
+        map_model::grid_cell(&flipped, &grid_key, 2, 2),
+        Some(Value::Enum("chair_left".into())),
+        "chair_down turns into chair_left under Top-Bottom"
+    );
+    let flipped_spawn = map_model::entity_cell_records(&flipped, &npc_def, 2, 2)
+        .into_iter()
+        .next()
+        .expect("Top-Bottom mirrored NPC is at the swapped corner");
+    assert_eq!(
+        map_model::entity_direction(&npc_def, &flipped_spawn),
+        Some(1),
+        "a Down-facing static NPC becomes Left-facing under Top-Bottom"
+    );
+    focus_view(&mut h, &doc);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_map(&h, &key),
+        before,
+        "Top-Bottom mirror is one undo step"
+    );
+
+    // Mirror the floating paste preview: same transformations, no map change.
+    focus_view(&mut h, &doc);
+    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    let _ = h.render();
+    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(map_doc_at(&h, &doc).edit.paste_preview.is_some());
+    send_edit(&mut h, &doc, MapEditMsg::MirrorLeftRight);
+    assert_eq!(
+        project_map(&h, &key),
+        before,
+        "preview mirror leaves the map alone"
+    );
+    let preview_clip = map_doc_at(&h, &doc)
+        .edit
+        .paste_clipboard
+        .clone()
+        .expect("paste clipboard");
+    let ground_cells = preview_clip
+        .layers
+        .iter()
+        .find_map(|layer| match layer {
+            clipboard::ClipboardLayer::Graphic { key, cells } if key == &ground_key => {
+                Some(cells.clone())
+            }
+            _ => None,
+        })
+        .expect("ground clipboard");
+    assert_eq!(
+        ground_cells,
+        vec![Some(5), Some(7), Some(6), Some(0)],
+        "mirrored clipboard swaps the tile axes"
+    );
+    let right_cells = preview_clip.layers.iter().find_map(|layer| match layer {
+        clipboard::ClipboardLayer::Graphic { key, cells } if key == &ground_key => None,
+        clipboard::ClipboardLayer::Graphic { key, cells } if key == &right_wall => {
+            Some(cells.clone())
+        }
+        _ => None,
+    });
+    assert_eq!(
+        right_cells,
+        Some(vec![Some(4), None, None, None]),
+        "mirrored clipboard swaps wall layers"
+    );
+    send_edit(&mut h, &doc, MapEditMsg::CancelPaste);
 }

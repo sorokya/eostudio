@@ -945,6 +945,25 @@ pub enum MapMsg {
         doc: DocKey,
         node: Option<NodeId>,
     },
+    /// An Entity List row was opened with Enter or a double-click.
+    EntityOpen {
+        doc: DocKey,
+        node: NodeId,
+    },
+    /// A Map Properties "Leads Here" row was clicked.
+    LeadActivate {
+        doc: DocKey,
+        row: usize,
+    },
+    /// The context menu asked for a return warp for the warp at `tile`.
+    CreateReturnWarp {
+        doc: DocKey,
+        tile: (i32, i32),
+    },
+    /// The Create Return Warp prompt/conflict dialog closed.
+    ReturnWarpResult {
+        result: ModalResult,
+    },
     /// A stacked Entity List row was expanded.
     EntityExpand {
         doc: DocKey,
@@ -1208,6 +1227,9 @@ pub enum MenuMsg {
     Paste,
     Delete,
     SelectNone,
+    SelectAll,
+    MirrorLeftRight,
+    MirrorTopBottom,
     Find,
     FindNext,
     FindPrevious,
