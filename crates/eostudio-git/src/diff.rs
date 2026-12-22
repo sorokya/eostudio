@@ -124,10 +124,16 @@ impl SemanticDiff {
     }
 }
 
+struct WorktreeFilter<'a> {
+    pipeline: gix::filter::Pipeline<'a>,
+    index: gix::worktree::IndexPersistedOrInMemory,
+}
+
 struct Snapshot<'a> {
     repo: &'a gix::Repository,
     root: PathBuf,
     tree: Option<BTreeMap<String, gix::ObjectId>>,
+    filter: Option<WorktreeFilter<'a>>,
 }
 
 impl<'a> Snapshot<'a> {
@@ -143,13 +149,21 @@ impl<'a> Snapshot<'a> {
                     repo,
                     root,
                     tree: Some(blobs),
+                    filter: None,
                 })
             }
-            DiffSide::WorkingTree => Ok(Self {
-                repo,
-                root,
-                tree: None,
-            }),
+            DiffSide::WorkingTree => {
+                // Build the filter pipeline once per snapshot; it loads the
+                // index and attribute stack, so per-file construction is very
+                // slow for large diffs.
+                let (pipeline, index) = repo.filter_pipeline(None)?;
+                Ok(Self {
+                    repo,
+                    root,
+                    tree: None,
+                    filter: Some(WorktreeFilter { pipeline, index }),
+                })
+            }
         }
     }
 
@@ -164,7 +178,7 @@ impl<'a> Snapshot<'a> {
         }
     }
 
-    fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+    fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
         match &self.tree {
             Some(tree) => {
                 let Some(id) = tree.get(path) else {
@@ -180,10 +194,12 @@ impl<'a> Snapshot<'a> {
                         // Compare the cleaned (repository-form) working bytes, as
                         // Git status does, so a CRLF checkout (core.autocrlf) is
                         // not reported as a semantic change.
-                        let (mut pipeline, filter_index) = self.repo.filter_pipeline(None)?;
-                        let filter_state: &gix::index::State = &filter_index;
+                        let Some(filter) = self.filter.as_mut() else {
+                            return Ok(Some(bytes));
+                        };
+                        let filter_state: &gix::index::State = &filter.index;
                         Ok(Some(clean_through_pipeline(
-                            &mut pipeline,
+                            &mut filter.pipeline,
                             filter_state,
                             path,
                             &bytes,
@@ -254,7 +270,7 @@ fn collect_worktree_paths(root: &PathBuf, prefix: &str, out: &mut BTreeSet<Strin
     Ok(())
 }
 
-fn load_schemas(snapshot: &Snapshot<'_>) -> Result<BTreeMap<String, Schema>> {
+fn load_schemas(snapshot: &mut Snapshot<'_>) -> Result<BTreeMap<String, Schema>> {
     let mut sources: Vec<(String, String)> = Vec::new();
     for path in snapshot.paths()? {
         let Some(rest) = path.strip_prefix("schema/") else {
@@ -316,11 +332,11 @@ pub(crate) fn semantic_diff(
     from: DiffSide<'_>,
     to: DiffSide<'_>,
 ) -> Result<SemanticDiff> {
-    let from_snapshot = Snapshot::from_repo(git.gix(), git.root().to_path_buf(), from)?;
-    let to_snapshot = Snapshot::from_repo(git.gix(), git.root().to_path_buf(), to)?;
+    let mut from_snapshot = Snapshot::from_repo(git.gix(), git.root().to_path_buf(), from)?;
+    let mut to_snapshot = Snapshot::from_repo(git.gix(), git.root().to_path_buf(), to)?;
 
-    let mut schemas = load_schemas(&from_snapshot)?;
-    for (table, schema) in load_schemas(&to_snapshot)? {
+    let mut schemas = load_schemas(&mut from_snapshot)?;
+    for (table, schema) in load_schemas(&mut to_snapshot)? {
         schemas.entry(table).or_insert(schema);
     }
 

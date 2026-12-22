@@ -1757,3 +1757,82 @@ fn worktree_file_writes_update_regular_files_in_place_and_replace_symlinks() {
         assert_eq!(std::fs::read(&link).expect("read link path"), b"replaced");
     }
 }
+
+#[test]
+#[ignore = "perf: run with cargo test -p eostudio-git --release -- --ignored --nocapture"]
+fn perf_status_and_semantic_diff_5000_toml_files() {
+    use std::time::Instant;
+
+    let temp = TempDir::new("perf-5000");
+    let root = temp.path();
+    init_repo(root);
+    let mut project = base_project();
+    for index in 0..5000u32 {
+        add_item(
+            &mut project,
+            &format!("item_{index:05}"),
+            &format!("Item {index}"),
+            i64::from(index),
+        );
+    }
+    save_project(&mut project, root);
+    git_add_all_commit(root, "5000 items");
+    let repo = GitRepo::open(root).expect("open repo");
+
+    // (a) 1,000 files really changed.
+    for index in 0..1000u32 {
+        let path = root.join(format!("items/item_{index:05}.toml"));
+        let text = std::fs::read_to_string(&path).expect("read item");
+        std::fs::write(
+            &path,
+            text.replace(
+                &format!("name = \"Item {index}\""),
+                &format!("name = \"Changed {index}\""),
+            ),
+        )
+        .expect("write changed item");
+    }
+    let start = Instant::now();
+    let statuses = repo.status().expect("status changed files");
+    let status_changed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let changed = statuses
+        .iter()
+        .filter(|entry| entry.unstaged == Some(StatusKind::Modified))
+        .count();
+    assert_eq!(changed, 1000, "status reports 1,000 changed files");
+    let start = Instant::now();
+    let diff = repo
+        .semantic_diff(DiffSide::Revision("HEAD"), DiffSide::WorkingTree)
+        .expect("semantic diff changed files");
+    let diff_changed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(diff.files.len(), 1000, "semantic diff has 1,000 files");
+    println!(
+        "perf 5000 toml, 1000 changed: status {status_changed_ms:.1} ms, semantic diff {diff_changed_ms:.1} ms"
+    );
+
+    // (b) All 5,000 records checked out as CRLF with core.autocrlf=true.
+    git_ok(Some(root), &["checkout", "--", "items"]);
+    git_ok(Some(root), &["config", "core.autocrlf", "true"]);
+    for index in 0..5000u32 {
+        let path = root.join(format!("items/item_{index:05}.toml"));
+        let text = std::fs::read_to_string(&path).expect("read item");
+        std::fs::write(&path, text.replace('\n', "\r\n")).expect("write CRLF item");
+    }
+    let repo = GitRepo::open(root).expect("reopen repo with autocrlf");
+    let start = Instant::now();
+    let statuses = repo.status().expect("status CRLF checkout");
+    let status_crlf_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(
+        statuses.iter().all(|entry| !entry.is_dirty()),
+        "CRLF checkout is clean: {statuses:?}"
+    );
+    let start = Instant::now();
+    let diff = repo
+        .semantic_diff(DiffSide::Revision("HEAD"), DiffSide::WorkingTree)
+        .expect("semantic diff CRLF checkout");
+    let diff_crlf_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(diff.is_empty(), "CRLF checkout has no semantic diff");
+    println!(
+        "perf 5000 toml, 5000 CRLF (core.autocrlf=true): status {status_crlf_ms:.1} ms, semantic diff {diff_crlf_ms:.1} ms"
+    );
+}
