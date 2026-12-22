@@ -1,6 +1,9 @@
 use super::harness::*;
 
-use crate::msg::{DocumentMsg, EditorMsg, MenuMsg, Msg, RecoveryMsg};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use crate::msg::{DocumentMsg, EditorMsg, MenuMsg, Msg, QuestMsg, RecoveryMsg, WatchMsg};
 use eostudio_core::edit::{Command, GfxSnapshot};
 use eostudio_core::map_model;
 use eostudio_core::project::{QuestDialect, QuestSource, blank_record};
@@ -807,7 +810,10 @@ fn recovery_restore_failure_keeps_folder_writes_fresh_snapshot_and_reports_plain
     // Old folder stays because one of its items failed; a fresh snapshot of
     // the restored state is written in the current session.
     wait_until(&mut h, "fresh snapshot written for restored item", |_| {
-        crate::recovery::session_dirs_for_test(&project_dir).len() >= 2
+        crate::recovery::session_dirs_for_test(&project_dir)
+            .iter()
+            .filter(|dir| *dir != &session)
+            .any(|dir| crate::recovery::newest_snapshot_dir_for_test(dir).is_some())
     });
     assert!(session.exists(), "failed item's session folder is kept");
     let current = crate::recovery::session_dirs_for_test(&project_dir)
@@ -967,6 +973,467 @@ fn recovery_after_save_with_unsaved_excluded_reschedules_snapshot() {
     drop(temp);
 }
 
+fn set_snapshot_hold(h: &mut Harness<App>, hold: Option<Arc<AtomicBool>>) {
+    h.send(Msg::Recovery(RecoveryMsg::SetSnapshotHoldForTest(hold)));
+    let _ = h.render();
+}
+
+#[test]
+fn recovery_restores_unencodable_quest_text_from_utf8_snapshot() {
+    let temp = TempDir::new("r2-recovery-utf8-quest");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::create_dir_all(&project_dir).expect("project dir");
+    {
+        let mut project = Project::from_preset("0.3.x", "Recovery UTF8").expect("preset");
+        project.insert_quest(
+            key("intro"),
+            QuestSource {
+                dialect: QuestDialect::Original,
+                text: "state Start\n{\n}\n".to_owned(),
+            },
+        );
+        project
+            .save(&NativeFs, &project_dir.to_string_lossy())
+            .expect("save");
+    }
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_until(&mut h, "open", |app| app.open.is_some());
+    let quest_key = key("intro");
+    let doc_key = DocKey::Quest(quest_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
+    let _ = h.render();
+    let unicode = "state Start\n{\n\t// arrow \u{2192} emoji \u{1F600}\n}\n";
+    h.send(Msg::Quest(QuestMsg::TextChanged {
+        doc: doc_key,
+        text: unicode.to_owned(),
+    }));
+    let _ = h.render();
+    crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
+    let session = crate::recovery::session_dirs_for_test(&project_dir)
+        .into_iter()
+        .next()
+        .expect("session");
+    let state = newest_state_text(&session);
+    assert!(state.contains("quests/intro.oqf"), "{state}");
+    assert!(state.contains("utf8 = true"), "{state}");
+    crash(&mut h);
+    drop(h);
+    drop(hooks);
+
+    let (mut h2, hooks2) = reopen(&config, &project_dir);
+    let _ = h2.render();
+    assert!(h2.app().recovery_has_offer());
+    h2.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h2.render();
+    wait_until(&mut h2, "utf-8 quest restored", |app| {
+        !app.recovery_has_offer()
+            && app.open.as_ref().is_some_and(|open| {
+                open.project
+                    .quests
+                    .get(&quest_key)
+                    .is_some_and(|quest| quest.text == unicode)
+            })
+    });
+    assert!(h2.app().open.as_ref().unwrap().project.is_dirty());
+    assert_eq!(
+        fs::read_to_string(project_dir.join("quests/intro.oqf")).unwrap(),
+        "state Start\n{\n}\n"
+    );
+    drop(hooks2);
+    drop(temp);
+}
+
+#[test]
+fn recovery_logs_unsafe_dirty_file_it_cannot_snapshot() {
+    let temp = TempDir::new("r2-recovery-warning");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::create_dir_all(&project_dir).expect("project dir");
+    write_small_project(&project_dir);
+    {
+        let mut project = Project::load(&NativeFs, &project_dir.to_string_lossy()).expect("load");
+        project.insert_client_file("help/guide.txt".to_owned(), b"guide".to_vec());
+        project
+            .save(&NativeFs, &project_dir.to_string_lossy())
+            .expect("save client");
+    }
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_until(&mut h, "open", |app| app.open.is_some());
+    let _ = h.render();
+    let doc = DocKey::Text("help/guide.txt".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc,
+        command: Command::SetClientFile {
+            path: "client/../escape.txt".to_owned(),
+            before: None,
+            after: Some(b"escaped".to_vec()),
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    assert!(h.app().has_unsaved_changes());
+    h.run_timers_after(Duration::from_millis(3100));
+    let _ = h.render();
+    wait_until(&mut h, "warning logged", |app| {
+        app.output_lines
+            .iter()
+            .any(|line| line.contains("Recovery snapshot skipped client/../escape.txt"))
+    });
+    let state = crate::recovery::session_dirs_for_test(&project_dir);
+    assert!(state.is_empty(), "unsafe item made no snapshot: {state:?}");
+    drop(hooks);
+    drop(temp);
+}
+
+#[test]
+fn recovery_partial_restore_keeps_only_failed_item_after_snapshot_and_save() {
+    let temp = TempDir::new("r2-recovery-partial-prune");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config");
+    fs::create_dir_all(&project_dir).expect("project");
+    write_two_item_project(
+        &project_dir,
+        &[("good", "Good Name"), ("bad", "Bad Name")],
+        false,
+        false,
+    );
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let hash = crate::recovery::project_recovery_dir_for_test(&project_dir).expect("recovery dir");
+    let canonical = settings::Settings::project_key(&project_dir);
+    let good_bytes = valid_item_bytes(&project_dir, "good", "Restored Good");
+    let good_base = eostudio_core::project::hash_bytes(
+        &fs::read(project_dir.join("items/good.toml")).expect("good disk"),
+    );
+    let bad_bytes = b"name = [broken toml\n".to_vec();
+    let session = hash.join("dead-partial-1");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    write_synthetic_snapshot(
+        &session,
+        "dead-partial-1",
+        &canonical,
+        999_999,
+        now.saturating_sub(90),
+        &[
+            (
+                "items/good.toml",
+                Some(&good_bytes),
+                false,
+                Some(&good_base),
+            ),
+            ("items/bad.toml", Some(&bad_bytes), false, None),
+        ],
+    );
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_until(&mut h, "open", |app| app.open.is_some());
+    let _ = h.render();
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    wait_until(&mut h, "fresh snapshot trims kept folder", |_| {
+        let state = newest_state_text(&session);
+        state.contains("items/bad.toml") && !state.contains("items/good.toml")
+    });
+    assert!(session.exists());
+    // Save the restored good item, then reopen: only the failed item is offered.
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    wait_until(&mut h, "save completes", |app| {
+        app.open
+            .as_ref()
+            .is_some_and(|open| !open.project.is_dirty())
+    });
+    assert!(
+        !crate::recovery::session_dirs_for_test(&project_dir)
+            .iter()
+            .any(|dir| dir != &session),
+        "current session snapshot cleared after save"
+    );
+    crash(&mut h);
+    drop(h);
+    drop(hooks);
+
+    let (mut h2, hooks2) = reopen(&config, &project_dir);
+    let _ = h2.render();
+    assert!(h2.app().recovery_has_offer());
+    let rows = h2.app().recovery_offer_rows();
+    assert_eq!(rows.len(), 1, "only the failed item is offered: {rows:?}");
+    assert!(
+        rows[0].0.to_ascii_lowercase().contains("bad"),
+        "failed item offered: {rows:?}"
+    );
+    drop(hooks2);
+    drop(temp);
+}
+
+#[test]
+fn recovery_save_before_snapshot_finishes_removes_restored_folder() {
+    let temp = TempDir::new("r2-recovery-save-first");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config");
+    fs::create_dir_all(&project_dir).expect("project");
+    write_two_item_project(&project_dir, &[("good", "Good Name")], false, false);
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let hash = crate::recovery::project_recovery_dir_for_test(&project_dir).expect("recovery dir");
+    let canonical = settings::Settings::project_key(&project_dir);
+    let good_bytes = valid_item_bytes(&project_dir, "good", "Restored Good");
+    let base = eostudio_core::project::hash_bytes(
+        &fs::read(project_dir.join("items/good.toml")).expect("good disk"),
+    );
+    let session = hash.join("dead-save-first-1");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    write_synthetic_snapshot(
+        &session,
+        "dead-save-first-1",
+        &canonical,
+        999_999,
+        now.saturating_sub(60),
+        &[("items/good.toml", Some(&good_bytes), false, Some(&base))],
+    );
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_until(&mut h, "open", |app| app.open.is_some());
+    let _ = h.render();
+    let hold = Arc::new(AtomicBool::new(true));
+    set_snapshot_hold(&mut h, Some(hold.clone()));
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    wait_until(&mut h, "item restored", |app| {
+        app.open.as_ref().is_some_and(|open| {
+            open.project
+                .tables
+                .get("items")
+                .and_then(|items| items.get(&key("good")))
+                .and_then(|record| record.get("name"))
+                == Some(&Value::Str("Restored Good".into()))
+        })
+    });
+    assert!(
+        session.exists(),
+        "old folder kept while snapshot is unfinished"
+    );
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    wait_until(&mut h, "complete save removes restored folder", |_| {
+        !session.exists()
+    });
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let _ = h.render();
+    drop(hooks);
+    drop(temp);
+}
+
+#[test]
+fn recovery_failed_save_keeps_restored_folder() {
+    let temp = TempDir::new("r2-recovery-failed-save");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config");
+    fs::create_dir_all(&project_dir).expect("project");
+    write_two_item_project(&project_dir, &[("good", "Good Name")], false, false);
+    {
+        let mut project = Project::load(&NativeFs, &project_dir.to_string_lossy()).expect("load");
+        project.insert_quest(
+            key("intro"),
+            QuestSource {
+                dialect: QuestDialect::Original,
+                text: "state Start\n{\n}\n".to_owned(),
+            },
+        );
+        project
+            .save(&NativeFs, &project_dir.to_string_lossy())
+            .expect("save quest");
+    }
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let hash = crate::recovery::project_recovery_dir_for_test(&project_dir).expect("recovery dir");
+    let canonical = settings::Settings::project_key(&project_dir);
+    let good_bytes = valid_item_bytes(&project_dir, "good", "Restored Good");
+    let base = eostudio_core::project::hash_bytes(
+        &fs::read(project_dir.join("items/good.toml")).expect("good disk"),
+    );
+    let session = hash.join("dead-failed-save-1");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    write_synthetic_snapshot(
+        &session,
+        "dead-failed-save-1",
+        &canonical,
+        999_999,
+        now.saturating_sub(60),
+        &[("items/good.toml", Some(&good_bytes), false, Some(&base))],
+    );
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_until(&mut h, "open", |app| app.open.is_some());
+    let _ = h.render();
+    let hold = Arc::new(AtomicBool::new(true));
+    set_snapshot_hold(&mut h, Some(hold.clone()));
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    wait_until(&mut h, "item restored", |app| {
+        app.open.as_ref().is_some_and(|open| {
+            open.project
+                .tables
+                .get("items")
+                .and_then(|items| items.get(&key("good")))
+                .and_then(|record| record.get("name"))
+                == Some(&Value::Str("Restored Good".into()))
+        })
+    });
+    let quest_key = key("intro");
+    let quest_doc = DocKey::Quest(quest_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Quest(QuestMsg::TextChanged {
+        doc: quest_doc,
+        text: "state Start\n{\n\t// arrow \u{2192}\n}\n".to_owned(),
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let output = h.app().output_lines.join("\n");
+    assert!(output.contains("Save failed"), "{output}");
+    assert!(
+        session.exists(),
+        "a failed save keeps the fully restored crash folder"
+    );
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    wait_until(&mut h, "deferred snapshot finishes cleanly", |_| {
+        !session.exists()
+    });
+    drop(hooks);
+    drop(temp);
+}
+
+#[test]
+fn recovery_cancelled_save_keeps_restored_folder() {
+    let temp = TempDir::new("r2-recovery-cancelled-save");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config");
+    fs::create_dir_all(&project_dir).expect("project");
+    write_two_item_project(&project_dir, &[("good", "Good Name")], false, false);
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let hash = crate::recovery::project_recovery_dir_for_test(&project_dir).expect("recovery dir");
+    let canonical = settings::Settings::project_key(&project_dir);
+    let good_bytes = valid_item_bytes(&project_dir, "good", "Restored Good");
+    let base = eostudio_core::project::hash_bytes(
+        &fs::read(project_dir.join("items/good.toml")).expect("good disk"),
+    );
+    let session = hash.join("dead-cancelled-save-1");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    write_synthetic_snapshot(
+        &session,
+        "dead-cancelled-save-1",
+        &canonical,
+        999_999,
+        now.saturating_sub(60),
+        &[("items/good.toml", Some(&good_bytes), false, Some(&base))],
+    );
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_until(&mut h, "open", |app| app.open.is_some());
+    let _ = h.render();
+    let hold = Arc::new(AtomicBool::new(true));
+    set_snapshot_hold(&mut h, Some(hold.clone()));
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    wait_until(&mut h, "item restored", |app| {
+        app.open.as_ref().is_some_and(|open| {
+            open.project
+                .tables
+                .get("items")
+                .and_then(|items| items.get(&key("good")))
+                .and_then(|record| record.get("name"))
+                == Some(&Value::Str("Restored Good".into()))
+        })
+    });
+    // Change the file on disk so Save opens the conflict dialog, then cancel.
+    let disk = fs::read_to_string(project_dir.join("items/good.toml")).expect("good disk");
+    fs::write(
+        project_dir.join("items/good.toml"),
+        format!("{disk}\n# edited elsewhere\n"),
+    )
+    .expect("write conflict");
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    h.send(Msg::Watch(WatchMsg::ChangedOnDiskCancel));
+    let _ = h.render();
+    assert!(
+        session.exists(),
+        "a cancelled save keeps the fully restored crash folder"
+    );
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    wait_until(&mut h, "deferred snapshot finishes cleanly", |_| {
+        !session.exists()
+    });
+    drop(hooks);
+    drop(temp);
+}
+
+#[test]
+fn recovery_removes_orphan_lock_files_without_session_folder() {
+    let temp = TempDir::new("r2-recovery-orphan-lock");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config");
+    fs::create_dir_all(&project_dir).expect("project");
+    write_small_project(&project_dir);
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let dir = crate::recovery::project_recovery_dir_for_test(&project_dir).expect("recovery dir");
+    fs::create_dir_all(&dir).expect("recovery dir");
+    let orphan = dir.join("dead-orphan.lock");
+    fs::write(&orphan, b"999999").expect("orphan lock");
+    let kept_session = dir.join("dead-with-folder");
+    fs::create_dir_all(&kept_session).expect("existing session folder");
+    let kept_lock = dir.join("dead-with-folder.lock");
+    fs::write(&kept_lock, b"999998").expect("session lock");
+    let live_lock = dir.join("live-window.lock");
+    fs::write(&live_lock, b"123").expect("live lock");
+    let live_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&live_lock)
+        .expect("open live lock");
+    #[allow(clippy::incompatible_msrv)]
+    {
+        live_file.try_lock().expect("hold live lock");
+    }
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_until(&mut h, "open", |app| app.open.is_some());
+    let _ = h.render();
+    assert!(
+        !orphan.exists(),
+        "orphan lock file with no session folder is removed"
+    );
+    assert!(
+        kept_lock.exists(),
+        "lock file with a session folder is kept"
+    );
+    assert!(
+        live_lock.exists(),
+        "lock file held by a live window is kept"
+    );
+    #[allow(clippy::incompatible_msrv)]
+    {
+        let _ = live_file.unlock();
+    }
+    drop(live_file);
+    drop(hooks);
+    drop(temp);
+}
+
 #[test]
 #[ignore = "perf: run on the Windows host with --ignored"]
 fn r2_recovery_perf_edit_during_snapshot_and_quest_keystroke() {
@@ -1001,10 +1468,25 @@ fn r2_recovery_perf_edit_during_snapshot_and_quest_keystroke() {
         table: "items".to_owned(),
         key: item_key,
     };
+    let quest_key = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .quests
+        .keys()
+        .next()
+        .cloned()
+        .expect("a quest");
+    let quest_doc = DocKey::Quest(quest_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
+    let _ = h.render();
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
     let _ = h.render();
     // Edit once to arm the debounce timer, then spawn a snapshot and measure
-    // the next edit while the snapshot thread is running.
+    // the next edit while the snapshot thread is running and a quest doc is
+    // open (its environment holds a weak project reference).
     h.send(Msg::Editor(EditorMsg::Str {
         doc: item_doc.clone(),
         path: FieldPath::new("name"),
@@ -1028,19 +1510,7 @@ fn r2_recovery_perf_edit_during_snapshot_and_quest_keystroke() {
     eprintln!("perf edit during recovery snapshot: {edit_ms:?} max {edit_max:.3} ms");
     perf_budget("edit during recovery snapshot", edit_max, 16.0, true);
 
-    // One keystroke in a quest editor.
-    let quest_key = h
-        .app()
-        .open
-        .as_ref()
-        .unwrap()
-        .project
-        .quests
-        .keys()
-        .next()
-        .cloned()
-        .expect("a quest");
-    let quest_doc = DocKey::Quest(quest_key.clone());
+    // One keystroke in the open quest editor.
     h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
     let _ = h.render();
     let base_text = h

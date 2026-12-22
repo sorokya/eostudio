@@ -60,7 +60,11 @@ pub enum RecoveryMsg {
     /// The debounce/cap timer fired; write a snapshot if there are unsaved edits.
     Timer,
     /// A background snapshot write finished.
-    SnapshotDone { token: u64, error: Option<String> },
+    SnapshotDone {
+        token: u64,
+        error: Option<String>,
+        warnings: Vec<String>,
+    },
     /// The restore dialog closed with Restore (Yes), Discard (No) or Decide Later (Cancel).
     Result(bevel::ModalResult),
     /// Test hook: simulate a crash by dropping the session lock and leaving
@@ -70,6 +74,9 @@ pub enum RecoveryMsg {
     /// Test hook: run the post-save recovery reschedule.
     #[cfg(test)]
     AfterSaveForTest,
+    /// Test hook: pause or release background snapshot writes.
+    #[cfg(test)]
+    SetSnapshotHoldForTest(Option<std::sync::Arc<std::sync::atomic::AtomicBool>>),
 }
 
 /// Events from the project folder watcher and the external-change notice bar (M10 C).

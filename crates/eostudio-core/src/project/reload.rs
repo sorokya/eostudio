@@ -30,8 +30,15 @@ use crate::text::decode_cp1252;
 use eostudio_quest::Catalog;
 
 /// One item in a recovery snapshot: project-relative path, bytes (`None` for a
-/// restored deletion) and the disk baseline hash when the snapshot was taken.
-pub type RecoveryRestoreItem = (String, Option<Vec<u8>>, Option<String>);
+/// restored deletion), the disk baseline hash when the snapshot was taken and
+/// whether the bytes are UTF-8 quest text that Windows-1252 could not encode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryRestoreItem {
+    pub path: String,
+    pub bytes: Option<Vec<u8>>,
+    pub base_hash: Option<String>,
+    pub utf8: bool,
+}
 
 /// One model entry reloaded from disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,8 +490,9 @@ impl Project {
     ) -> ReloadReport {
         let mut report = ReloadReport::default();
         let mut overlay: BTreeMap<String, Option<Vec<u8>>> = BTreeMap::new();
-        for (path, bytes, _base) in items {
-            let Some(relative) = normalize_relative(path) else {
+        let mut utf8_quests: Vec<(String, Key, QuestDialect, String)> = Vec::new();
+        for item in items {
+            let Some(relative) = normalize_relative(&item.path) else {
                 continue;
             };
             if let Some(rest) = relative.strip_prefix("gfx/")
@@ -494,7 +502,28 @@ impl Project {
             {
                 continue;
             }
-            overlay.insert(relative, bytes.clone());
+            if item.utf8
+                && let Some(bytes) = &item.bytes
+                && let Some(rest) = relative.strip_prefix(&format!("{QUESTS_DIR}/"))
+                && !rest.contains('/')
+                && let Some((stem, extension)) = rest.split_once('.')
+                && let (Ok(key), Some(dialect)) =
+                    (Key::new(stem), QuestDialect::from_extension(extension))
+            {
+                match String::from_utf8(bytes.clone()) {
+                    Ok(text) => {
+                        utf8_quests.push((relative, key, dialect, text));
+                    }
+                    Err(error) => {
+                        report.error(
+                            relative,
+                            format!("recovered quest text is not valid UTF-8: {error}"),
+                        );
+                    }
+                }
+                continue;
+            }
+            overlay.insert(relative, item.bytes.clone());
         }
         let paths: Vec<String> = overlay.keys().cloned().collect();
         let overlay_fs = RecoveryFs {
@@ -510,13 +539,28 @@ impl Project {
             report.lock_repaired |= result.lock_repaired;
             report.reloaded_paths.append(&mut result.reloaded_paths);
         }
+        for (relative, key, dialect, text) in utf8_quests {
+            let source = QuestSource { dialect, text };
+            let changed = self.quests.get(&key) != Some(&source);
+            self.broken_files.remove(&relative);
+            self.clear_quest_dirty(&key);
+            if changed {
+                self.quests.insert(key.clone(), source);
+                self.touch();
+                report.change(ReloadChange::Quest {
+                    key,
+                    removed: false,
+                });
+                report.reloaded_paths.push(relative);
+            }
+        }
         let failed: BTreeSet<String> = report
             .errors
             .iter()
             .map(|error| error.path.replace('\\', "/"))
             .collect();
-        for (path, bytes, _base) in items {
-            let Some(relative) = normalize_relative(path) else {
+        for item in items {
+            let Some(relative) = normalize_relative(&item.path) else {
                 continue;
             };
             if failed.contains(&relative) {
@@ -527,7 +571,7 @@ impl Project {
                 && let Some(stem) = leaf.strip_suffix(".png")
                 && let Ok(id) = stem.parse::<u32>()
             {
-                if let Some(bytes) = bytes {
+                if let Some(bytes) = &item.bytes {
                     self.gfx_insert_png(file, id, bytes.clone(), self.gfx_common_format(file));
                 } else {
                     self.graphics
@@ -540,12 +584,18 @@ impl Project {
                 }
                 continue;
             }
-            self.mark_restored_dirty(&relative, bytes.is_some());
+            self.mark_restored_dirty(&relative, item.bytes.is_some());
         }
-        for (path, _bytes, base) in items {
-            if let Some(relative) = normalize_relative(path) {
-                self.set_disk_baseline_hash(&relative, base.clone());
+        for item in items {
+            let Some(relative) = normalize_relative(&item.path) else {
+                continue;
+            };
+            // A failed item keeps its current disk baseline so Save still
+            // reports the disk version as it was instead of as the snapshot's.
+            if failed.contains(&relative) {
+                continue;
             }
+            self.set_disk_baseline_hash(&relative, item.base_hash.clone());
         }
         report
     }

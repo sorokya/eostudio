@@ -633,7 +633,12 @@ fn recovery_restore_applies_unsaved_edits_and_keeps_disk_conflict_baseline() {
     let report = reopened.restore_recovery(
         &fs,
         "proj",
-        &[("items/sword.toml".to_owned(), Some(bytes), base)],
+        &[crate::project::RecoveryRestoreItem {
+            path: "items/sword.toml".to_owned(),
+            bytes: Some(bytes),
+            base_hash: base,
+            utf8: false,
+        }],
     );
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert_eq!(
@@ -650,6 +655,108 @@ fn recovery_restore_applies_unsaved_edits_and_keeps_disk_conflict_baseline() {
         reopened.save_conflicts(&fs, "proj"),
         vec!["items/sword.toml".to_owned()]
     );
+}
+
+#[test]
+fn recovery_restore_keeps_disk_baseline_for_failed_items() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Recovery Baseline").unwrap();
+    let schema = project.schema("items").unwrap().clone();
+    for name in ["good", "bad"] {
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str(name.to_owned()));
+        project.insert_record("items", key(name), record);
+    }
+    project.save(&fs, "proj").unwrap();
+    let mut reopened = Project::load(&fs, "proj").unwrap();
+    let original_bad = reopened.disk_baseline_hash("items/bad.toml");
+    assert!(original_bad.is_some());
+
+    let good_bytes = fs.read("proj/items/good.toml").expect("good file bytes");
+    let good_text = String::from_utf8(good_bytes)
+        .unwrap()
+        .replace("name = \"good\"", "name = \"recovered\"");
+    let report = reopened.restore_recovery(
+        &fs,
+        "proj",
+        &[
+            crate::project::RecoveryRestoreItem {
+                path: "items/good.toml".to_owned(),
+                bytes: Some(good_text.into_bytes()),
+                base_hash: Some("recovered-good-base".to_owned()),
+                utf8: false,
+            },
+            crate::project::RecoveryRestoreItem {
+                path: "items/bad.toml".to_owned(),
+                bytes: Some(b"name = [broken\n".to_vec()),
+                base_hash: Some("recovered-bad-base".to_owned()),
+                utf8: false,
+            },
+        ],
+    );
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert_eq!(report.errors[0].path, "items/bad.toml");
+    assert_eq!(
+        reopened.disk_baseline_hash("items/good.toml").as_deref(),
+        Some("recovered-good-base")
+    );
+    assert_eq!(
+        reopened.disk_baseline_hash("items/bad.toml"),
+        original_bad,
+        "a failed restore leaves the disk baseline untouched"
+    );
+}
+
+#[test]
+fn recovery_keeps_and_restores_unencodable_quest_text_as_utf8() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Recovery Quest").unwrap();
+    let quest_key = key("intro");
+    project.insert_quest(
+        quest_key.clone(),
+        QuestSource {
+            dialect: QuestDialect::Original,
+            text: "state Start\n{\n}\n".to_owned(),
+        },
+    );
+    project.save(&fs, "proj").unwrap();
+    let mut live = Project::load(&fs, "proj").unwrap();
+    let unicode = "state Start\n{\n\taction ShowHint(\"arrow \u{2192} emoji \u{1F600}\")\n}\n";
+    live.insert_quest(
+        quest_key.clone(),
+        QuestSource {
+            dialect: QuestDialect::Original,
+            text: unicode.to_owned(),
+        },
+    );
+    // Save cannot encode the quest, but the snapshot keeps its UTF-8 text.
+    assert!(
+        live.save(&fs, "proj").is_err(),
+        "CP1252 cannot encode arrow or emoji"
+    );
+    let recovery = live.recovery_files();
+    assert!(recovery.warnings.is_empty(), "{:?}", recovery.warnings);
+    let item = recovery
+        .items
+        .iter()
+        .find(|item| item.path == "quests/intro.oqf")
+        .expect("quest item in recovery");
+    assert!(item.utf8, "quest text stored as UTF-8");
+    assert_eq!(item.bytes.as_deref(), Some(unicode.as_bytes()));
+
+    let mut reopened = Project::load(&fs, "proj").unwrap();
+    let report = reopened.restore_recovery(&fs, "proj", &recovery.items);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(reopened.quests[&quest_key].text, unicode);
+    assert!(reopened.has_unsaved_path("quests/intro.oqf"));
+    let restored = reopened.recovery_files();
+    let item = restored
+        .items
+        .iter()
+        .find(|item| item.path == "quests/intro.oqf")
+        .expect("restored quest still in recovery");
+    assert!(item.utf8);
+    assert_eq!(item.bytes.as_deref(), Some(unicode.as_bytes()));
 }
 
 #[test]
@@ -749,7 +856,7 @@ fn crash_during_save_leaves_partial_disk_but_recovery_restores_what_was_unsaved(
             .unwrap()
             .insert("name".into(), Value::Str(format!("{name} edited")));
     }
-    let recovery = project.recovery_files();
+    let recovery = project.recovery_files().items;
     assert_eq!(recovery.len(), 2, "{recovery:?}");
     // Fail on the second record write: alpha is written, beta is not.
     fs.fail_after(2);

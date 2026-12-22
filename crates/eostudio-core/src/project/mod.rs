@@ -371,6 +371,35 @@ fn strip_plain(message: &str) -> String {
         .join("; ")
 }
 
+/// Files produced for a recovery snapshot plus one-line warnings for anything
+/// dirty that could not be represented.
+#[derive(Debug, Clone, Default)]
+pub struct RecoveryFiles {
+    pub items: Vec<RecoveryRestoreItem>,
+    pub warnings: Vec<String>,
+}
+
+enum DirtyContent {
+    Write {
+        bytes: Vec<u8>,
+        utf8: bool,
+    },
+    Delete,
+    SaveError {
+        message: String,
+        recovery: Option<Vec<u8>>,
+        utf8: bool,
+    },
+    Unavailable {
+        message: String,
+    },
+}
+
+struct DirtyFile {
+    path: String,
+    content: DirtyContent,
+}
+
 #[derive(Debug, Clone, Default)]
 struct Dirty {
     schemas: BTreeSet<String>,
@@ -2325,261 +2354,45 @@ impl Project {
     }
 
     fn save_impl(&mut self, fs: &dyn Fs, root: &str, bulk: bool) -> Result<(), ProjectError> {
-        let dirty = self.dirty.clone();
+        let files = self.dirty_files();
+        let dirty_gfx_pngs: Vec<(String, u32)> = self.dirty.gfx_pngs.iter().cloned().collect();
         if !root.is_empty() {
             fs.create_dir_all(root)?;
         }
         let mut saved: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut failures: Vec<(String, String)> = Vec::new();
-
-        macro_rules! guarded {
-            ($relative:expr, $body:expr) => {{
-                let owned = ($relative).to_string();
-                let relative = owned.as_str();
-                if !self.broken_files.contains_key(relative) {
-                    match $body {
-                        Ok(()) => {}
-                        Err(error) => {
-                            let message = match &error {
-                                ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
-                                ProjectError::Fs(FsError::NotFound { .. }) => {
-                                    "file not found".to_owned()
-                                }
-                                other => other.to_string(),
-                            };
-                            failures.push((relative.to_owned(), message));
-                        }
+        for file in files {
+            match file.content {
+                DirtyContent::Write { bytes, .. } => {
+                    if let Err(error) = write_saved(fs, root, &file.path, &bytes, &mut saved, bulk)
+                    {
+                        let message = match &error {
+                            ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
+                            ProjectError::Fs(FsError::NotFound { .. }) => {
+                                "file not found".to_owned()
+                            }
+                            other => other.to_string(),
+                        };
+                        failures.push((file.path, message));
                     }
                 }
-            }};
-        }
-
-        for table in &dirty.schemas {
-            if let Some(bytes) = self.schema_files.get(table) {
-                let relative = format!("{SCHEMA_DIR}/{table}.toml");
-                guarded!(
-                    &relative,
-                    write_saved(fs, root, &relative, bytes, &mut saved, bulk)
-                );
-            }
-        }
-        for relative in &dirty.backups {
-            if let Some(bytes) = self.schema_backups.get(relative) {
-                let path_relative = format!("{BACKUP_DIR}/{relative}");
-                guarded!(
-                    &path_relative,
-                    write_saved(fs, root, &path_relative, bytes, &mut saved, bulk)
-                );
-            }
-        }
-        if dirty.manifest {
-            let text = self.manifest.to_toml();
-            guarded!(
-                MANIFEST_FILE,
-                write_saved(fs, root, MANIFEST_FILE, text.as_bytes(), &mut saved, bulk)
-            );
-        }
-        if dirty.lock {
-            let text = self.lock.to_toml();
-            guarded!(
-                LOCK_FILE,
-                write_saved(fs, root, LOCK_FILE, text.as_bytes(), &mut saved, bulk)
-            );
-        }
-        if dirty.formulas {
-            let text = self.formulas.to_toml();
-            guarded!(
-                FORMULAS_FILE,
-                write_saved(fs, root, FORMULAS_FILE, text.as_bytes(), &mut saved, bulk)
-            );
-        }
-
-        for (table, key) in &dirty.records {
-            if dirty
-                .deleted_records
-                .contains(&(table.clone(), key.clone()))
-            {
-                continue;
-            }
-            let Some(schema) = self.schemas.get(table) else {
-                continue;
-            };
-            let Some(record) = self.tables.get(table).and_then(|records| records.get(key)) else {
-                continue;
-            };
-            let bytes = if schema.attach_to.is_none() {
-                let attached_schemas = self.attached_schemas(table);
-                let attached_lists: Vec<(&Schema, &[Record])> = attached_schemas
-                    .iter()
-                    .map(|attached_schema| {
-                        let records = self
-                            .attached
-                            .get(&attached_schema.table)
-                            .and_then(|owners| owners.get(key))
-                            .map(Vec::as_slice)
-                            .unwrap_or(&[]);
-                        (*attached_schema, records)
-                    })
-                    .collect();
-                record_to_toml(schema, record, &attached_lists).into_bytes()
-            } else {
-                record_to_toml(schema, record, &[]).into_bytes()
-            };
-            let relative = format!("{table}/{key}.toml");
-            guarded!(
-                &relative,
-                write_saved(fs, root, &relative, &bytes, &mut saved, bulk)
-            );
-        }
-        for (table, key) in &dirty.deleted_records {
-            let relative = format!("{table}/{key}.toml");
-            guarded!(&relative, delete_saved(fs, root, &relative, &mut saved));
-        }
-
-        for key in &dirty.maps {
-            let Some(schema) = self.schemas.get("maps").cloned() else {
-                continue;
-            };
-            let Some(document) = self.map_documents.get(key) else {
-                continue;
-            };
-            let text = document.to_toml(&schema);
-            let relative = format!("{MAPS_DIR}/{key}.toml");
-            guarded!(
-                &relative,
-                write_saved(fs, root, &relative, text.as_bytes(), &mut saved, bulk)
-            );
-        }
-        for key in &dirty.deleted_maps {
-            let relative = format!("{MAPS_DIR}/{key}.toml");
-            guarded!(&relative, delete_saved(fs, root, &relative, &mut saved));
-        }
-
-        for key in &dirty.quests {
-            if let Some(source) = self.quests.get(key) {
-                let relative = format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension());
-                match crate::text::encode_cp1252(&source.text) {
-                    Ok(text) => {
-                        guarded!(
-                            &relative,
-                            write_saved(fs, root, &relative, &text, &mut saved, bulk)
-                        );
-                    }
-                    Err(error) => {
-                        failures.push((relative, format!("text can't be encoded: {error}")));
+                DirtyContent::Delete => {
+                    if let Err(error) = delete_saved(fs, root, &file.path, &mut saved) {
+                        let message = match &error {
+                            ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
+                            ProjectError::Fs(FsError::NotFound { .. }) => {
+                                "file not found".to_owned()
+                            }
+                            other => other.to_string(),
+                        };
+                        failures.push((file.path, message));
                     }
                 }
+                DirtyContent::SaveError { message, .. } => {
+                    failures.push((file.path, message));
+                }
+                DirtyContent::Unavailable { .. } => {}
             }
-        }
-        for key in &dirty.quest_meta {
-            let Some(meta) = self.quest_meta.get(key) else {
-                continue;
-            };
-            let Some(source) = self.quests.get(key) else {
-                continue;
-            };
-            let text = meta.to_toml(key, source.dialect);
-            let relative = format!("{QUESTS_DIR}/{key}.toml");
-            guarded!(
-                &relative,
-                write_saved(fs, root, &relative, text.as_bytes(), &mut saved, bulk)
-            );
-        }
-        for key in &dirty.quest_meta {
-            if self.quest_meta.contains_key(key) {
-                continue;
-            }
-            let relative = format!("{QUESTS_DIR}/{key}.toml");
-            guarded!(&relative, delete_saved(fs, root, &relative, &mut saved));
-        }
-        for relative in &dirty.deleted_quests {
-            guarded!(relative, delete_saved(fs, root, relative, &mut saved));
-        }
-        for relative in &dirty.deleted_quest_meta {
-            guarded!(relative, delete_saved(fs, root, relative, &mut saved));
-        }
-
-        for relative in &dirty.passthrough {
-            if let Some(bytes) = self.passthrough.get(relative) {
-                let path_relative = format!("{PASSTHROUGH_DIR}/{relative}");
-                guarded!(
-                    &path_relative,
-                    write_saved(fs, root, &path_relative, bytes, &mut saved, bulk)
-                );
-            }
-        }
-        for relative in &dirty.deleted_passthrough {
-            let path_relative = format!("{PASSTHROUGH_DIR}/{relative}");
-            guarded!(
-                &path_relative,
-                delete_saved(fs, root, &path_relative, &mut saved)
-            );
-        }
-
-        for relative in &dirty.client_files {
-            if let Some(bytes) = self.client_files.get(relative) {
-                let path_relative = format!("{CLIENT_DIR}/{relative}");
-                guarded!(
-                    &path_relative,
-                    write_saved(fs, root, &path_relative, bytes, &mut saved, bulk)
-                );
-            }
-        }
-        for relative in &dirty.deleted_client_files {
-            let path_relative = format!("{CLIENT_DIR}/{relative}");
-            guarded!(
-                &path_relative,
-                delete_saved(fs, root, &path_relative, &mut saved)
-            );
-        }
-
-        for file in &dirty.gfx_meta {
-            let Some(gfx) = self.graphics.files.get(file) else {
-                continue;
-            };
-            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
-            let path = join(root, &relative);
-            match graphics::gfx_meta_toml(gfx).map_err(|error| ProjectError::Parse {
-                path: path.clone(),
-                message: error.to_string(),
-            }) {
-                Ok(Some(text)) => guarded!(
-                    &relative,
-                    write_saved(fs, root, &relative, text.as_bytes(), &mut saved, bulk)
-                ),
-                Ok(None) => guarded!(&relative, delete_saved(fs, root, &relative, &mut saved)),
-                Err(error) => failures.push((relative, error.to_string())),
-            }
-        }
-        for file in &dirty.deleted_gfx_meta {
-            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
-            guarded!(&relative, delete_saved(fs, root, &relative, &mut saved));
-        }
-        for (file, id) in &dirty.gfx_pngs {
-            let relative = format!("{GFX_DIR}/{file}/{id}.png");
-            let Some(bitmap) = self
-                .graphics
-                .files
-                .get(file)
-                .and_then(|gfx| gfx.bitmaps.get(id))
-            else {
-                continue;
-            };
-            let Some(png) = &bitmap.pending_png else {
-                failures.push((
-                    relative,
-                    "dirty graphic has no pending PNG bytes".to_owned(),
-                ));
-                continue;
-            };
-            guarded!(
-                &relative,
-                write_saved(fs, root, &relative, png, &mut saved, bulk)
-            );
-        }
-        for (file, id) in &dirty.deleted_gfx_pngs {
-            let relative = format!("{GFX_DIR}/{file}/{id}.png");
-            guarded!(&relative, delete_saved(fs, root, &relative, &mut saved));
         }
 
         for (path, hash) in &saved {
@@ -2609,7 +2422,7 @@ impl Project {
         self.dirty
             .deleted_gfx_pngs
             .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
-        for (file, id) in &dirty.gfx_pngs {
+        for (file, id) in &dirty_gfx_pngs {
             let relative = format!("{GFX_DIR}/{file}/{id}.png");
             if saved.contains_key(&relative)
                 && let Some(gfx) = self.graphics.files.get_mut(file)
@@ -2627,43 +2440,130 @@ impl Project {
     }
 
     /// Serialises the currently dirty project files for a crash-recovery
-    /// snapshot without cloning the whole project: returns
-    /// `(relative path, Some(bytes) or None for deletion, disk baseline)`.
-    pub fn recovery_files(&self) -> Vec<RecoveryRestoreItem> {
-        let dirty = &self.dirty;
-        let mut out: Vec<RecoveryRestoreItem> = Vec::new();
-        let mut push = |path: String, bytes: Option<Vec<u8>>| {
-            if self.broken_files.contains_key(&path) {
-                return;
+    /// snapshot without cloning the whole project: returns the items and one
+    /// warning for every dirty item that could not be represented.
+    pub fn recovery_files(&self) -> RecoveryFiles {
+        let mut items = Vec::new();
+        let mut warnings = Vec::new();
+        for file in self.dirty_files() {
+            let base_hash = self.disk_baseline.get(&file.path).cloned();
+            match file.content {
+                DirtyContent::Write { bytes, utf8 } => {
+                    items.push(RecoveryRestoreItem {
+                        path: file.path,
+                        bytes: Some(bytes),
+                        base_hash,
+                        utf8,
+                    });
+                }
+                DirtyContent::Delete => {
+                    items.push(RecoveryRestoreItem {
+                        path: file.path,
+                        bytes: None,
+                        base_hash,
+                        utf8: false,
+                    });
+                }
+                DirtyContent::SaveError {
+                    recovery: Some(bytes),
+                    utf8,
+                    ..
+                } => {
+                    items.push(RecoveryRestoreItem {
+                        path: file.path,
+                        bytes: Some(bytes),
+                        base_hash,
+                        utf8,
+                    });
+                }
+                DirtyContent::SaveError {
+                    message,
+                    recovery: None,
+                    ..
+                }
+                | DirtyContent::Unavailable { message } => {
+                    warnings.push(format!(
+                        "Recovery snapshot skipped {}: {message}",
+                        file.path
+                    ));
+                }
             }
-            let base = self.disk_baseline.get(&path).cloned();
-            out.push((path, bytes, base));
-        };
+        }
+        RecoveryFiles { items, warnings }
+    }
+
+    /// Every dirty project file as the path and bytes Save would write (or
+    /// delete), shared by Save and crash-recovery snapshots so they cannot
+    /// drift apart. Items that cannot be written are reported explicitly;
+    /// Save fails on `SaveError` and ignores `Unavailable` like it always did.
+    fn dirty_files(&self) -> Vec<DirtyFile> {
+        let dirty = &self.dirty;
+        let broken = &self.broken_files;
+        let mut out: Vec<DirtyFile> = Vec::new();
+        macro_rules! push {
+            ($path:expr, $content:expr $(,)?) => {{
+                let path = $path;
+                if !broken.contains_key(&path) {
+                    out.push(DirtyFile {
+                        path,
+                        content: $content,
+                    });
+                }
+            }};
+        }
+        macro_rules! write {
+            ($path:expr, $bytes:expr $(,)?) => {
+                push!(
+                    $path,
+                    DirtyContent::Write {
+                        bytes: $bytes,
+                        utf8: false,
+                    }
+                )
+            };
+        }
         for table in &dirty.schemas {
+            let relative = format!("{SCHEMA_DIR}/{table}.toml");
             if let Some(bytes) = self.schema_files.get(table) {
-                push(format!("{SCHEMA_DIR}/{table}.toml"), Some(bytes.clone()));
+                write!(relative, bytes.clone());
+            } else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "schema file is missing".to_owned(),
+                    },
+                );
             }
         }
         for relative in &dirty.backups {
+            let path_relative = format!("{BACKUP_DIR}/{relative}");
             if let Some(bytes) = self.schema_backups.get(relative) {
-                push(format!("{BACKUP_DIR}/{relative}"), Some(bytes.clone()));
+                write!(path_relative, bytes.clone());
+            } else {
+                push!(
+                    path_relative,
+                    DirtyContent::Unavailable {
+                        message: "schema backup is missing".to_owned(),
+                    },
+                );
             }
         }
         if dirty.manifest {
-            push(
+            write!(
                 MANIFEST_FILE.to_owned(),
-                Some(self.manifest.to_toml().into_bytes()),
+                self.manifest.to_toml().into_bytes()
             );
         }
         if dirty.lock {
-            push(LOCK_FILE.to_owned(), Some(self.lock.to_toml().into_bytes()));
+            write!(LOCK_FILE.to_owned(), self.lock.to_toml().into_bytes());
         }
         if dirty.formulas {
-            push(
+            write!(
                 FORMULAS_FILE.to_owned(),
-                Some(self.formulas.to_toml().into_bytes()),
+                self.formulas.to_toml().into_bytes(),
             );
         }
+
         for (table, key) in &dirty.records {
             if dirty
                 .deleted_records
@@ -2671,10 +2571,23 @@ impl Project {
             {
                 continue;
             }
+            let relative = format!("{table}/{key}.toml");
             let Some(schema) = self.schemas.get(table) else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "record schema is missing".to_owned(),
+                    },
+                );
                 continue;
             };
             let Some(record) = self.tables.get(table).and_then(|records| records.get(key)) else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "record is missing".to_owned(),
+                    },
+                );
                 continue;
             };
             let bytes = if schema.attach_to.is_none() {
@@ -2695,95 +2608,178 @@ impl Project {
             } else {
                 record_to_toml(schema, record, &[]).into_bytes()
             };
-            push(format!("{table}/{key}.toml"), Some(bytes));
+            write!(relative, bytes);
         }
         for (table, key) in &dirty.deleted_records {
-            push(format!("{table}/{key}.toml"), None);
+            push!(format!("{table}/{key}.toml"), DirtyContent::Delete);
         }
+
         for key in &dirty.maps {
+            let relative = format!("{MAPS_DIR}/{key}.toml");
             let Some(schema) = self.schemas.get("maps") else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "map schema is missing".to_owned(),
+                    },
+                );
                 continue;
             };
             let Some(document) = self.map_documents.get(key) else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "map is missing".to_owned(),
+                    },
+                );
                 continue;
             };
-            push(
-                format!("{MAPS_DIR}/{key}.toml"),
-                Some(document.to_toml(schema).into_bytes()),
-            );
+            write!(relative, document.to_toml(schema).into_bytes());
         }
         for key in &dirty.deleted_maps {
-            push(format!("{MAPS_DIR}/{key}.toml"), None);
+            push!(format!("{MAPS_DIR}/{key}.toml"), DirtyContent::Delete);
         }
+
         for key in &dirty.quests {
-            if let Some(source) = self.quests.get(key)
-                && let Ok(bytes) = crate::text::encode_cp1252(&source.text)
-            {
-                push(
-                    format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()),
-                    Some(bytes),
+            let Some(source) = self.quests.get(key) else {
+                push!(
+                    format!("{QUESTS_DIR}/{key}"),
+                    DirtyContent::Unavailable {
+                        message: "quest source is missing".to_owned(),
+                    },
                 );
+                continue;
+            };
+            let relative = format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension());
+            match crate::text::encode_cp1252(&source.text) {
+                Ok(text) => write!(relative, text),
+                Err(error) => push!(
+                    relative,
+                    DirtyContent::SaveError {
+                        message: format!("text can't be encoded: {error}"),
+                        recovery: Some(source.text.as_bytes().to_vec()),
+                        utf8: true,
+                    },
+                ),
             }
         }
         for key in &dirty.quest_meta {
-            if let (Some(meta), Some(source)) = (self.quest_meta.get(key), self.quests.get(key)) {
-                push(
-                    format!("{QUESTS_DIR}/{key}.toml"),
-                    Some(meta.to_toml(key, source.dialect).into_bytes()),
-                );
-            } else if !self.quest_meta.contains_key(key) {
-                push(format!("{QUESTS_DIR}/{key}.toml"), None);
+            let relative = format!("{QUESTS_DIR}/{key}.toml");
+            match (self.quest_meta.get(key), self.quests.get(key)) {
+                (Some(meta), Some(source)) => {
+                    write!(relative, meta.to_toml(key, source.dialect).into_bytes());
+                }
+                (Some(_), None) => push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "quest source is missing for its metadata".to_owned(),
+                    },
+                ),
+                (None, _) => push!(relative, DirtyContent::Delete),
             }
         }
         for relative in &dirty.deleted_quests {
-            push(relative.clone(), None);
+            push!(relative.clone(), DirtyContent::Delete);
         }
         for relative in &dirty.deleted_quest_meta {
-            push(relative.clone(), None);
+            push!(relative.clone(), DirtyContent::Delete);
         }
+
         for relative in &dirty.passthrough {
+            let path_relative = format!("{PASSTHROUGH_DIR}/{relative}");
             if let Some(bytes) = self.passthrough.get(relative) {
-                push(format!("{PASSTHROUGH_DIR}/{relative}"), Some(bytes.clone()));
+                write!(path_relative, bytes.clone());
+            } else {
+                push!(
+                    path_relative,
+                    DirtyContent::Unavailable {
+                        message: "passthrough file is missing".to_owned(),
+                    },
+                );
             }
         }
         for relative in &dirty.deleted_passthrough {
-            push(format!("{PASSTHROUGH_DIR}/{relative}"), None);
+            push!(
+                format!("{PASSTHROUGH_DIR}/{relative}"),
+                DirtyContent::Delete,
+            );
         }
+
         for relative in &dirty.client_files {
+            let path_relative = format!("{CLIENT_DIR}/{relative}");
             if let Some(bytes) = self.client_files.get(relative) {
-                push(format!("{CLIENT_DIR}/{relative}"), Some(bytes.clone()));
+                write!(path_relative, bytes.clone());
+            } else {
+                push!(
+                    path_relative,
+                    DirtyContent::Unavailable {
+                        message: "client file is missing".to_owned(),
+                    },
+                );
             }
         }
         for relative in &dirty.deleted_client_files {
-            push(format!("{CLIENT_DIR}/{relative}"), None);
+            push!(format!("{CLIENT_DIR}/{relative}"), DirtyContent::Delete);
         }
+
         for file in &dirty.gfx_meta {
+            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
             let Some(gfx) = self.graphics.files.get(file) else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "graphics file is missing".to_owned(),
+                    },
+                );
                 continue;
             };
-            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
             match graphics::gfx_meta_toml(gfx) {
-                Ok(Some(text)) => push(relative, Some(text.into_bytes())),
-                Ok(None) => push(relative, None),
-                Err(_) => {}
+                Ok(Some(text)) => write!(relative, text.into_bytes()),
+                Ok(None) => push!(relative, DirtyContent::Delete),
+                Err(error) => push!(
+                    relative,
+                    DirtyContent::SaveError {
+                        message: error.to_string(),
+                        recovery: None,
+                        utf8: false,
+                    },
+                ),
             }
         }
         for file in &dirty.deleted_gfx_meta {
-            push(format!("{GFX_DIR}/{file}/_meta.toml"), None);
+            push!(format!("{GFX_DIR}/{file}/_meta.toml"), DirtyContent::Delete,);
         }
         for (file, id) in &dirty.gfx_pngs {
-            if let Some(png) = self
+            let relative = format!("{GFX_DIR}/{file}/{id}.png");
+            let Some(bitmap) = self
                 .graphics
                 .files
                 .get(file)
                 .and_then(|gfx| gfx.bitmaps.get(id))
-                .and_then(|bitmap| bitmap.pending_png.clone())
-            {
-                push(format!("{GFX_DIR}/{file}/{id}.png"), Some(png));
-            }
+            else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "graphics bitmap is missing".to_owned(),
+                    },
+                );
+                continue;
+            };
+            let Some(png) = &bitmap.pending_png else {
+                push!(
+                    relative,
+                    DirtyContent::SaveError {
+                        message: "dirty graphic has no pending PNG bytes".to_owned(),
+                        recovery: None,
+                        utf8: false,
+                    },
+                );
+                continue;
+            };
+            write!(relative, png.clone());
         }
         for (file, id) in &dirty.deleted_gfx_pngs {
-            push(format!("{GFX_DIR}/{file}/{id}.png"), None);
+            push!(format!("{GFX_DIR}/{file}/{id}.png"), DirtyContent::Delete);
         }
         out
     }

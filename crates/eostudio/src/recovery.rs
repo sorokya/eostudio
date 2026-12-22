@@ -11,7 +11,7 @@
 //! message and never blocks opening a project.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,7 +20,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevel::{Anchors, BorderStyle, Button, Column, FormId, Label, ListItem, ListView, Ui};
 use eostudio_core::index::RefIndex;
-use eostudio_core::project::{NativeFs, Project, hash_bytes, is_temp_file_name};
+use eostudio_core::project::{
+    NativeFs, Project, RecoveryRestoreItem, hash_bytes, is_temp_file_name,
+};
 use eostudio_core::validate;
 use serde::{Deserialize, Serialize};
 
@@ -61,11 +63,27 @@ pub(crate) struct RecoveryState {
     offer: Option<RestoreOffer>,
     /// Lock file held for the whole lifetime of this window's session.
     lock: Option<File>,
-    /// Old session folders to remove after the next fresh snapshot succeeds.
-    pending_cleanup: Vec<PathBuf>,
+    /// Crash folders from a restore: removed or trimmed to failed items once
+    /// the restored state is safely captured in a snapshot or saved.
+    restore_cleanup: RestoreCleanupPlan,
     /// Test hook: when false, recovery snapshots are not scheduled.
     #[cfg(test)]
     pub(crate) auto_snapshot: bool,
+    /// Test hook: while true, background snapshot writes wait before writing.
+    #[cfg(test)]
+    pub(crate) snapshot_hold: Option<Arc<AtomicBool>>,
+}
+
+#[derive(Default)]
+struct RestoreCleanupPlan {
+    remove: Vec<PathBuf>,
+    prune: Vec<PruneFolder>,
+}
+
+struct PruneFolder {
+    dir: PathBuf,
+    saved_at: u64,
+    items: Vec<RecoveryRestoreItem>,
 }
 
 #[derive(Clone)]
@@ -96,6 +114,9 @@ struct SnapshotItem {
     deleted: bool,
     #[serde(default)]
     size: u64,
+    /// Quest text that Windows-1252 could not encode, stored as UTF-8.
+    #[serde(default)]
+    utf8: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +124,12 @@ struct RecoveryItem {
     path: String,
     base_hash: Option<String>,
     bytes: Option<Vec<u8>>,
+    utf8: bool,
+}
+
+struct SnapshotOutcome {
+    result: Result<u64, String>,
+    warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -203,10 +230,11 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
     app.recovery.last_seen = None;
     app.recovery.writing = false;
     app.recovery.has_snapshot = false;
-    app.recovery.pending_cleanup.clear();
+    app.recovery.restore_cleanup = RestoreCleanupPlan::default();
     #[cfg(test)]
     {
         app.recovery.auto_snapshot = true;
+        app.recovery.snapshot_hold = None;
     }
 }
 
@@ -224,7 +252,7 @@ pub(crate) fn end_session(app: &mut App, ui: &mut Ui<Msg>) {
     app.recovery.writing = false;
     app.recovery.first_dirty = None;
     app.recovery.last_seen = None;
-    app.recovery.pending_cleanup.clear();
+    app.recovery.restore_cleanup = RestoreCleanupPlan::default();
     close_offer(app, ui);
     if let Some(session) = app.recovery.session.take() {
         // Drop the lock before removing the lock file.
@@ -250,7 +278,6 @@ pub(crate) fn clear_snapshot(app: &mut App, ui: &mut Ui<Msg>) {
     app.recovery.first_dirty = None;
     app.recovery.last_seen = None;
     app.recovery.has_snapshot = false;
-    app.recovery.pending_cleanup.clear();
     if let Some(session) = app.recovery.session.as_ref() {
         remove_dir_if_exists(&session.dir);
     }
@@ -260,6 +287,9 @@ pub(crate) fn clear_snapshot(app: &mut App, ui: &mut Ui<Msg>) {
 /// snapshot is scheduled immediately instead of leaving nothing on disk.
 pub(crate) fn after_save(app: &mut App, ui: &mut Ui<Msg>) {
     let unsaved = app.has_unsaved_changes();
+    if !unsaved {
+        apply_restore_cleanup(app, ui);
+    }
     clear_snapshot(app, ui);
     if unsaved {
         let now = Instant::now();
@@ -308,15 +338,20 @@ fn session_is_live(session_dir: &Path) -> bool {
     if !lock_path.exists() {
         return false;
     }
-    let Ok(file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
+    !lock_file_is_free(&lock_path)
+}
+
+/// Whether nobody holds a lock on `lock_path`.
+#[allow(clippy::incompatible_msrv)]
+fn lock_file_is_free(lock_path: &Path) -> bool {
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(lock_path) else {
         return false;
     };
     match file.try_lock() {
         Ok(()) => {
             let _ = file.unlock();
-            false
+            true
         }
-        Err(TryLockError::WouldBlock) => true,
         Err(_) => false,
     }
 }
@@ -383,6 +418,7 @@ fn load_snapshot(
             path,
             base_hash: item.base_hash.clone(),
             bytes,
+            utf8: item.utf8,
         });
     }
     if items.is_empty() {
@@ -459,6 +495,7 @@ fn scan_crashed_sessions(
         return Vec::new();
     };
     let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut lock_files: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.filter_map(Result::ok) {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -470,11 +507,32 @@ fn scan_crashed_sessions(
             }
             continue;
         }
-        if path.is_dir() && name != current.session_id {
-            dirs.push(path);
+        if path.is_dir() {
+            if name != current.session_id {
+                dirs.push(path);
+            }
+        } else if path.is_file() && name.ends_with(".lock") {
+            lock_files.push((name, path));
         }
     }
     dirs.sort();
+    let session_names: BTreeSet<String> = dirs
+        .iter()
+        .filter_map(|dir| dir.file_name().and_then(|name| name.to_str()))
+        .map(str::to_owned)
+        .collect();
+    for (name, path) in lock_files {
+        let Some(session_name) = name.strip_suffix(".lock") else {
+            continue;
+        };
+        if session_name == current.session_id || session_names.contains(session_name) {
+            continue;
+        }
+        // Orphan lock file with no session folder and no live holder.
+        if lock_file_is_free(&path) {
+            let _ = fs::remove_file(&path);
+        }
+    }
     let mut out = Vec::new();
     for dir in dirs {
         let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
@@ -639,24 +697,28 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: RecoveryM
                 }
             }
         }
-        RecoveryMsg::SnapshotDone { token, error } => {
+        RecoveryMsg::SnapshotDone {
+            token,
+            error,
+            warnings,
+        } => {
             if token != app.recovery.token {
                 return;
             }
             app.recovery.writing = false;
+            for warning in warnings {
+                app.log_output(ui, warning);
+            }
             match error {
                 Some(error) => {
-                    app.recovery.pending_cleanup.clear();
                     app.log_output(ui, format!("Recovery snapshot failed: {error}"));
                 }
                 None => {
                     app.recovery.has_snapshot = true;
                     // The fresh snapshot of the restored state is complete, so
-                    // the old crash folders it replaces are safe to remove.
-                    let cleanup = std::mem::take(&mut app.recovery.pending_cleanup);
-                    for dir in cleanup {
-                        remove_session_folder(&dir);
-                    }
+                    // the old crash folders it replaces can be removed or
+                    // trimmed to their failed items.
+                    apply_restore_cleanup(app, ui);
                 }
             }
         }
@@ -670,6 +732,10 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: RecoveryM
         #[cfg(test)]
         RecoveryMsg::AfterSaveForTest => {
             after_save(app, ui);
+        }
+        #[cfg(test)]
+        RecoveryMsg::SetSnapshotHoldForTest(hold) => {
+            app.recovery.snapshot_hold = hold;
         }
         RecoveryMsg::Result(result) => {
             let Some(offer) = app.recovery.offer.take() else {
@@ -712,19 +778,21 @@ fn restore_offer(app: &mut App, ui: &mut Ui<Msg>, offer: RestoreOffer) {
         return;
     };
     // Oldest snapshot first so a newer session's version of the same file wins.
-    let mut merged: BTreeMap<String, (Option<Vec<u8>>, Option<String>)> = BTreeMap::new();
+    let mut merged: BTreeMap<String, RecoveryRestoreItem> = BTreeMap::new();
     for candidate in &offer.candidates {
         for item in &candidate.items {
             merged.insert(
                 item.path.clone(),
-                (item.bytes.clone(), item.base_hash.clone()),
+                RecoveryRestoreItem {
+                    path: item.path.clone(),
+                    bytes: item.bytes.clone(),
+                    base_hash: item.base_hash.clone(),
+                    utf8: item.utf8,
+                },
             );
         }
     }
-    let items: Vec<(String, Option<Vec<u8>>, Option<String>)> = merged
-        .into_iter()
-        .map(|(path, (bytes, base))| (path, bytes, base))
-        .collect();
+    let items: Vec<RecoveryRestoreItem> = merged.into_values().collect();
     let report = app.edit_project(|project, refs| {
         let report = project.restore_recovery(&NativeFs, &root, &items);
         if report.has_model_changes() {
@@ -742,12 +810,12 @@ fn restore_offer(app: &mut App, ui: &mut Ui<Msg>, offer: RestoreOffer) {
         .collect();
     let restored = items
         .iter()
-        .filter(|(path, _, _)| !failed.contains(path))
+        .filter(|item| !failed.contains(&item.path))
         .count();
     let failed_paths: Vec<String> = items
         .iter()
-        .filter(|(path, _, _)| failed.contains(path))
-        .map(|(path, _, _)| path.clone())
+        .filter(|item| failed.contains(&item.path))
+        .map(|item| item.path.clone())
         .collect();
     let failed_names: Vec<String> = {
         let project = app.open.as_ref().map(|open| open.project.as_ref());
@@ -792,21 +860,41 @@ fn restore_offer(app: &mut App, ui: &mut Ui<Msg>, offer: RestoreOffer) {
     }
     app.log_output(ui, message.clone());
     status::set_message(ui, app.status, message);
-    // Keep any session folder that still has an item we failed to restore.
-    let mut cleanup = Vec::new();
+    // Keep any session folder that still has an item we failed to restore:
+    // fully restored folders are removed, partly failed ones are trimmed to
+    // only their failed items once the restored state is safely captured.
+    let mut plan = RestoreCleanupPlan::default();
     for candidate in &offer.candidates {
-        let any_failed = candidate
+        let failed_items: Vec<RecoveryRestoreItem> = candidate
             .items
             .iter()
-            .any(|item| failed.contains(&item.path));
-        if !any_failed {
-            cleanup.push(candidate.dir.clone());
+            .filter(|item| failed.contains(&item.path))
+            .map(|item| RecoveryRestoreItem {
+                path: item.path.clone(),
+                bytes: item.bytes.clone(),
+                base_hash: item.base_hash.clone(),
+                utf8: item.utf8,
+            })
+            .collect();
+        let has_restored = candidate
+            .items
+            .iter()
+            .any(|item| !failed.contains(&item.path));
+        if failed_items.is_empty() {
+            plan.remove.push(candidate.dir.clone());
+        } else if has_restored {
+            plan.prune.push(PruneFolder {
+                dir: candidate.dir.clone(),
+                saved_at: candidate.saved_at,
+                items: failed_items,
+            });
         }
     }
+    app.recovery.restore_cleanup = plan;
     if restored > 0 {
         // Write a fresh snapshot of the restored unsaved state first; the old
-        // folders are removed only once that snapshot is complete.
-        spawn_snapshot(app, ui, cleanup);
+        // folders are removed or trimmed only once that snapshot is complete.
+        spawn_snapshot(app, ui);
     }
     if !failed_names.is_empty() {
         let item_noun = if failed_names.len() == 1 {
@@ -878,10 +966,10 @@ pub(crate) fn on_app_update(app: &mut App, ui: &mut Ui<Msg>) {
 }
 
 fn take_snapshot(app: &mut App, ui: &mut Ui<Msg>) {
-    spawn_snapshot(app, ui, Vec::new());
+    spawn_snapshot(app, ui);
 }
 
-fn spawn_snapshot(app: &mut App, ui: &mut Ui<Msg>, cleanup: Vec<PathBuf>) {
+fn spawn_snapshot(app: &mut App, ui: &mut Ui<Msg>) {
     if let Some(timer) = app.recovery.timer.take() {
         ui.kill_timer(timer);
     }
@@ -899,16 +987,21 @@ fn spawn_snapshot(app: &mut App, ui: &mut Ui<Msg>, cleanup: Vec<PathBuf>) {
     let cancel = Arc::new(AtomicBool::new(false));
     app.recovery.cancel = Some(cancel.clone());
     app.recovery.writing = true;
-    app.recovery.pending_cleanup = cleanup;
+    #[cfg(test)]
+    let hold = app.recovery.snapshot_hold.clone();
     ui.spawn(async move {
-        let result = write_snapshot(project, session, cancel);
-        match result {
-            Ok(_) => Msg::Recovery(RecoveryMsg::SnapshotDone { token, error: None }),
-            Err(error) => Msg::Recovery(RecoveryMsg::SnapshotDone {
-                token,
-                error: Some(error),
-            }),
+        #[cfg(test)]
+        if let Some(hold) = hold {
+            while hold.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
+        let outcome = write_snapshot(project, session, cancel);
+        Msg::Recovery(RecoveryMsg::SnapshotDone {
+            token,
+            error: outcome.result.err(),
+            warnings: outcome.warnings,
+        })
     });
 }
 
@@ -929,57 +1022,141 @@ fn write_snapshot(
     project: Arc<Project>,
     session: RecoverySession,
     cancel: Arc<AtomicBool>,
-) -> Result<u64, String> {
+) -> SnapshotOutcome {
     // Serialise only the dirty items while briefly borrowing the project, then
     // drop the Arc before touching the disk so the next UI edit never has to
     // copy the project.
     let files = project.recovery_files();
     drop(project);
-    if files.is_empty() {
-        return Ok(unix_secs());
+    let mut warnings = files.warnings;
+    let result = write_snapshot_items(
+        &session.dir,
+        &session.project_path,
+        &session.session_id,
+        None,
+        &files.items,
+        cancel.as_ref(),
+        &mut warnings,
+    );
+    SnapshotOutcome { result, warnings }
+}
+
+/// Removes fully restored crash folders and trims partly failed ones to only
+/// their failed items, once the restored state is captured in a snapshot or
+/// saved.
+fn apply_restore_cleanup(app: &mut App, ui: &mut Ui<Msg>) {
+    let plan = std::mem::take(&mut app.recovery.restore_cleanup);
+    if plan.remove.is_empty() && plan.prune.is_empty() {
+        return;
     }
-    fs::create_dir_all(&session.dir).map_err(|error| error.to_string())?;
-    let tmp_dir = session
-        .dir
-        .join(format!(".tmp-{}-{}", std::process::id(), session_counter()));
+    let project_path = app
+        .recovery
+        .session
+        .as_ref()
+        .map(|session| session.project_path.clone())
+        .or_else(|| {
+            app.open
+                .as_ref()
+                .map(|open| canonical_project_path(&open.path))
+        });
+    for dir in plan.remove {
+        remove_session_folder(&dir);
+    }
+    let Some(project_path) = project_path else {
+        return;
+    };
+    let never = AtomicBool::new(false);
+    for target in plan.prune {
+        let Some(session_name) = target
+            .dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        let mut warnings = Vec::new();
+        let result = write_snapshot_items(
+            &target.dir,
+            &project_path,
+            &session_name,
+            Some(target.saved_at),
+            &target.items,
+            &never,
+            &mut warnings,
+        );
+        for warning in warnings {
+            app.log_output(ui, warning);
+        }
+        if let Err(error) = result {
+            app.log_output(ui, format!("Could not update kept recovery data: {error}"));
+        }
+    }
+}
+
+fn write_snapshot_items(
+    session_dir: &Path,
+    project_path: &str,
+    session_name: &str,
+    saved_at: Option<u64>,
+    source_items: &[RecoveryRestoreItem],
+    cancel: &AtomicBool,
+    warnings: &mut Vec<String>,
+) -> Result<u64, String> {
+    if source_items.is_empty() {
+        return Ok(saved_at.unwrap_or_else(unix_secs));
+    }
+    fs::create_dir_all(session_dir).map_err(|error| error.to_string())?;
+    let tmp_dir = session_dir.join(format!(".tmp-{}-{}", std::process::id(), session_counter()));
     let files_dir = tmp_dir.join("files");
     fs::create_dir_all(&files_dir).map_err(|error| error.to_string())?;
     let mut items = Vec::new();
-    for (path, bytes, base_hash) in &files {
+    for item in source_items {
         if cancel.load(Ordering::Relaxed) {
             let _ = fs::remove_dir_all(&tmp_dir);
             return Err("cancelled".to_owned());
         }
-        let Some(valid) = safe_relative_path(path) else {
+        let Some(valid) = safe_relative_path(&item.path) else {
+            warnings.push(format!(
+                "Recovery snapshot skipped {}: unsafe path",
+                item.path
+            ));
             continue;
         };
-        match bytes {
+        match &item.bytes {
             Some(bytes) => {
                 let index = items.len();
                 let payload = files_dir.join(format!("{index}.bin"));
                 write_synced(&payload, bytes)?;
                 items.push(SnapshotItem {
                     path: valid,
-                    base_hash: base_hash.clone(),
+                    base_hash: item.base_hash.clone(),
                     deleted: false,
                     size: bytes.len() as u64,
+                    utf8: item.utf8,
                 });
             }
             None => {
                 items.push(SnapshotItem {
                     path: valid,
-                    base_hash: base_hash.clone(),
+                    base_hash: item.base_hash.clone(),
                     deleted: true,
                     size: 0,
+                    utf8: false,
                 });
             }
         }
     }
-    let saved_at = unix_secs();
+    if items.is_empty() {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        let _ = fs::remove_dir(session_dir);
+        return Ok(saved_at.unwrap_or_else(unix_secs));
+    }
+    let saved_at = saved_at.unwrap_or_else(unix_secs);
     let state = SnapshotState {
         version: FORMAT_VERSION,
-        project: session.project_path.clone(),
-        session: session.session_id.clone(),
+        project: project_path.to_owned(),
+        session: session_name.to_owned(),
         pid: std::process::id(),
         saved_at,
         items,
@@ -992,7 +1169,7 @@ fn write_snapshot(
         return Err("cancelled".to_owned());
     }
     let final_name = format!("snap-{saved_at:020}-{:020}", session_counter());
-    let final_dir = session.dir.join(&final_name);
+    let final_dir = session_dir.join(&final_name);
     fs::rename(&tmp_dir, &final_dir).map_err(|error| {
         let _ = fs::remove_dir_all(&tmp_dir);
         error.to_string()
@@ -1002,7 +1179,7 @@ fn write_snapshot(
         return Err("cancelled".to_owned());
     }
     // The new snapshot is complete; now remove this session's older snapshots.
-    if let Ok(entries) = fs::read_dir(&session.dir) {
+    if let Ok(entries) = fs::read_dir(session_dir) {
         for entry in entries.filter_map(Result::ok) {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with("snap-") && name != final_name {
@@ -1033,7 +1210,7 @@ pub(crate) fn snapshot_now_for_test(app: &App) -> Result<(), String> {
         return Ok(());
     };
     let cancel = Arc::new(AtomicBool::new(false));
-    write_snapshot(project, session, cancel)?;
+    write_snapshot(project, session, cancel).result?;
     Ok(())
 }
 
@@ -1057,7 +1234,7 @@ pub(crate) fn simulate_crash(app: &mut App) {
     app.recovery.writing = false;
     app.recovery.first_dirty = None;
     app.recovery.last_seen = None;
-    app.recovery.pending_cleanup.clear();
+    app.recovery.restore_cleanup = RestoreCleanupPlan::default();
 }
 
 /// Test helper: newest complete snapshot folder inside a session folder.
