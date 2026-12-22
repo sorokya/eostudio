@@ -36,6 +36,7 @@ mod shops_inns;
 mod skill_masters;
 mod tooltips;
 mod tour;
+mod ux_edit;
 mod ux_layout;
 mod ux_maps;
 mod ux_polish;

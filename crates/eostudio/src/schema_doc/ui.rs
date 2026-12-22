@@ -1225,7 +1225,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             format_field_type(field)
         ));
         let help_value = field.hints.help.clone().unwrap_or_default();
-        if ui[state.detail_help].text() != help_value {
+        if ui[state.detail_help].text() != help_value && !ui.has_focus(state.detail_help) {
             ui[state.detail_help].set_text(help_value);
         }
         ui[state.detail_help].set_enabled(true);
@@ -1250,7 +1250,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         ];
         for (index, value) in values.into_iter().enumerate() {
             let edit = state.detail_edits[index];
-            if ui[edit].text() != value {
+            if ui[edit].text() != value && !ui.has_focus(edit) {
                 ui[edit].set_text(value.clone());
                 ui[edit].select(0, 0);
             }
@@ -1260,12 +1260,12 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         ui[state.detail_title].set_enabled(true);
     } else {
         ui[state.detail_title].set_caption("Select a field");
-        if !ui[state.detail_help].text().is_empty() {
+        if !ui[state.detail_help].text().is_empty() && !ui.has_focus(state.detail_help) {
             ui[state.detail_help].set_text("");
         }
         ui[state.detail_help].set_enabled(false);
         for edit in state.detail_edits {
-            if !ui[edit].text().is_empty() {
+            if !ui[edit].text().is_empty() && !ui.has_focus(edit) {
                 ui[edit].set_text("");
             }
             ui[edit].set_hint("");
@@ -1277,7 +1277,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         ui[label].set_enabled(field.is_some());
     }
     let description = schema.description.clone().unwrap_or_default();
-    if ui[state.description_edit].text() != description {
+    if ui[state.description_edit].text() != description && !ui.has_focus(state.description_edit) {
         ui[state.description_edit].set_text(description);
         ui[state.description_edit].select(0, 0);
     }
@@ -1392,7 +1392,7 @@ fn refresh_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             .get(state.selected_enum)
             .cloned()
             .unwrap_or_default();
-        if ui[state.enum_name_edit].text() != name {
+        if ui[state.enum_name_edit].text() != name && !ui.has_focus(state.enum_name_edit) {
             ui[state.enum_name_edit].set_text(name);
         }
         state.enum_name_text = state
@@ -1401,7 +1401,9 @@ fn refresh_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             .cloned()
             .unwrap_or_default();
     } else {
-        ui[state.enum_name_edit].set_text("");
+        if !ui[state.enum_name_edit].text().is_empty() && !ui.has_focus(state.enum_name_edit) {
+            ui[state.enum_name_edit].set_text("");
+        }
         state.enum_name_text.clear();
     }
     state.enum_values = enum_def
@@ -1557,14 +1559,20 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         state.layout_rows.clear();
         ui[state.layout_grid].set_cells(Vec::<Vec<String>>::new());
         ui[state.layout_summary].set_caption("No layouts");
-        ui[state.layout_header_magic_edit].set_text("");
+        if !ui[state.layout_header_magic_edit].text().is_empty()
+            && !ui.has_focus(state.layout_header_magic_edit)
+        {
+            ui[state.layout_header_magic_edit].set_text("");
+        }
         ui[state.layout_header_grid].set_cells(Vec::<Vec<String>>::new());
         ui[state.layout_header_add_btn].set_enabled(false);
         ui[state.layout_header_remove_btn].set_enabled(false);
         return;
     };
     let magic = layout.header.magic.clone().unwrap_or_default();
-    if ui[state.layout_header_magic_edit].text() != magic {
+    if ui[state.layout_header_magic_edit].text() != magic
+        && !ui.has_focus(state.layout_header_magic_edit)
+    {
         ui[state.layout_header_magic_edit].set_text(magic);
         ui[state.layout_header_magic_edit].select(0, 0);
     }

@@ -1250,6 +1250,7 @@ fn keep_mine_records_accepted_disk_version_and_save_rechecks_after_changes() {
 
 #[test]
 fn save_continuation_closes_tab_project_and_switches_after_resolving_conflict() {
+    crate::watch::set_watching_off_for_test(true);
     // Close tab after Save -> Keep Mine.
     let Some((mut h, _temp, _hooks)) =
         open_watch_fixture("r2-files-continue-tab", &[("sword", "Sword")])

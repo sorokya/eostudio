@@ -1183,7 +1183,11 @@ pub fn undo_redo(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, undo: bool) {
     status::set_message(
         ui,
         app.status,
-        if undo { "Undid edit" } else { "Redid edit" },
+        if undo {
+            "Undid: Quest edit"
+        } else {
+            "Redid: Quest edit"
+        },
     );
 }
 
