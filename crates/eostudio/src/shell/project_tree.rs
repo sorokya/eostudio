@@ -1473,7 +1473,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
         .collect();
     schema_rows.sort_by(|left, right| left.0.cmp(&right.0));
 
-    Model {
+    let mut model = Model {
         sections: vec![
             table_section("items", "Items", "items"),
             table_section("npcs", "NPCs", "npcs"),
@@ -1528,7 +1528,54 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             thumb: None,
             children: Vec::new(),
         }],
+    };
+    for broken in project.broken_files.values() {
+        let name = crate::display::changed_path_title(Some(project), &broken.path);
+        let caption = if broken.merge_conflict {
+            format!("{name} (has a merge conflict)")
+        } else {
+            format!("{name} (can't be read)")
+        };
+        let row = row_from(
+            format!("broken:{}", broken.path),
+            &caption,
+            &broken.path,
+            None,
+            None,
+        );
+        let section_id: Option<String> = if broken.path.starts_with("client/strings/") {
+            Some("strings".to_owned())
+        } else if broken.path.starts_with("client/help/") {
+            Some("help".to_owned())
+        } else if broken.path.starts_with("gfx/") {
+            Some("graphics".to_owned())
+        } else if broken.path.starts_with("schema/") {
+            Some("schemas".to_owned())
+        } else if let Some((table, _)) = broken.path.split_once('/') {
+            match table {
+                "maps" => Some("maps".to_owned()),
+                "quests" => Some("quests".to_owned()),
+                other => model
+                    .sections
+                    .iter()
+                    .find(|section| section.id == other)
+                    .map(|section| section.id.to_owned()),
+            }
+        } else {
+            None
+        };
+        if let Some(section_id) = section_id
+            && let Some(section) = model
+                .sections
+                .iter_mut()
+                .find(|section| section.id == section_id)
+        {
+            section.rows.push(row);
+        } else {
+            model.extra_roots.push(row);
+        }
     }
+    model
 }
 
 fn section_for_node_key(node_key: &str) -> Option<&str> {
@@ -1760,6 +1807,18 @@ impl App {
                         self.tree
                             .expand_section(ui, &mut self.project_tree, section);
                     }
+                } else if let Some(path) = key.strip_prefix("broken:") {
+                    let project = self.open.as_ref().map(|open| open.project.as_ref());
+                    let name = crate::display::changed_path_title(project, path);
+                    let reason = project
+                        .and_then(|project| project.broken_file(path))
+                        .map(|file| file.reason())
+                        .unwrap_or_else(|| "it can't be read".to_owned());
+                    status::set_message(
+                        ui,
+                        self.status,
+                        format!("{name}: {reason}. Fix it on disk and it reloads by itself."),
+                    );
                 } else if let Some(doc) = doc_key_for_node(&key) {
                     self.open_document(doc, ui);
                 }

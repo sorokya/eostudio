@@ -37,7 +37,7 @@ impl CommandAction {
         match self {
             Self::Menu(message) => Msg::Menu(message.clone()),
             Self::View(message) => Msg::View(*message),
-            Self::Help(message) => Msg::Help(*message),
+            Self::Help(message) => Msg::Help(message.clone()),
         }
     }
 }

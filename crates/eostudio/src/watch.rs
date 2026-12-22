@@ -135,6 +135,7 @@ fn relative_to_root(root: &Path, path: &Path) -> Option<String> {
         match part.as_ref() {
             "" | "." => {}
             ".git" | ".eostudio" => return None,
+            other if eostudio_core::project::is_temp_file_name(other) => return None,
             other => parts.push(other.to_owned()),
         }
     }
@@ -210,24 +211,6 @@ fn selected_index(app: &App) -> usize {
     app.changed_on_disk_dialog
         .as_ref()
         .map_or(0, |dialog| dialog.selected)
-}
-
-fn document_owns_path(key: &DocKey, path: &str) -> bool {
-    match key {
-        DocKey::Record { table, key } => path == format!("{table}/{key}.toml"),
-        DocKey::Map(key) => path == format!("maps/{key}.toml"),
-        DocKey::Quest(key) => {
-            let prefix = format!("quests/{key}.");
-            path.starts_with(&prefix) && (path.ends_with(".oqf") || path.ends_with(".eqf"))
-        }
-        DocKey::Text(file) => path == format!("client/{file}"),
-        DocKey::Schema(table) => path == format!("schema/{table}.toml"),
-        DocKey::Formulas => path == "formulas.toml",
-        DocKey::Gfx(file) | DocKey::GfxSheet { file, .. } | DocKey::GfxPaint { file, .. } => {
-            path.starts_with(&format!("gfx/{file}/"))
-        }
-        DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => false,
-    }
 }
 
 fn display_for_path(app: &App, path: &str) -> String {
@@ -312,9 +295,10 @@ fn add_external_conflicts(app: &mut App, ui: &mut Ui<Msg>, paths: Vec<String>) {
 }
 
 fn note_pending(app: &mut App, paths: &[String]) {
+    let project = app.open.as_ref().map(|open| open.project.as_ref());
     for path in paths {
         for document in &app.documents {
-            if document_owns_path(&document.key, path) {
+            if crate::shell::git_reload::document_owns_path(project, &document.key, path) {
                 let entry = app.watch.pending.entry(document.key.clone()).or_default();
                 if !entry.contains(path) {
                     entry.push(path.clone());
@@ -354,14 +338,18 @@ fn handle_changed(app: &mut App, ui: &mut Ui<Msg>, paths: Vec<String>) {
     let mut reload_paths = Vec::new();
     let mut conflicts = Vec::new();
     for path in paths {
+        let owns_dirty = {
+            let project = app.open.as_ref().map(|open| open.project.as_ref());
+            app.documents.iter().any(|document| {
+                document.dirty
+                    && crate::shell::git_reload::document_owns_path(project, &document.key, &path)
+            })
+        };
         let unsaved = app
             .open
             .as_ref()
             .is_some_and(|open| open.project.has_unsaved_path(&path))
-            || app
-                .documents
-                .iter()
-                .any(|document| document.dirty && document_owns_path(&document.key, &path));
+            || owns_dirty;
         if unsaved {
             conflicts.push(path);
         } else {
@@ -764,6 +752,11 @@ fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport) {
         return;
     }
     app.watch.reload_count += 1;
+    if let Some(open) = app.open.as_ref() {
+        let model =
+            crate::shell::project_tree::build_model_for_app(&open.project, app.bitmaps.as_ref());
+        app.tree.update_model(ui, &mut app.project_tree, model);
+    }
     if !report.changes.is_empty() {
         let message = format!(
             "Reloaded {} external change(s) from disk",
@@ -877,6 +870,7 @@ fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport) {
     }
     let query = app.find.query.clone();
     app.handle_find(ui, FindMsg::QueryChanged(query));
+    app.schedule_validation(ui, None, false);
 }
 
 /// Clears undo and unsaved marks only for documents owning a path that was
@@ -888,10 +882,9 @@ fn reset_documents_for_reload(app: &mut App, ui: &mut Ui<Msg>, paths: &[String])
     }
     let project = app.open.as_ref().map(|open| open.project.clone());
     for document in &mut app.documents {
-        if !paths
-            .iter()
-            .any(|path| document_owns_path(&document.key, path))
-        {
+        if !paths.iter().any(|path| {
+            crate::shell::git_reload::document_owns_path(project.as_deref(), &document.key, path)
+        }) {
             continue;
         }
         if let DocKey::Quest(key) = &document.key

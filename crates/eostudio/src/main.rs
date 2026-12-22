@@ -21,6 +21,7 @@ mod map_doc;
 mod map_edit;
 mod msg;
 mod quest_doc;
+mod recovery;
 mod schema_doc;
 mod settings;
 mod shell;

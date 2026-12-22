@@ -417,6 +417,16 @@ fn problem_group_key(project: Option<&Project>, problem: &Problem) -> String {
     format!("{}|{}|{message}", problem.code, identity)
 }
 
+/// Splits a problem file location `path:line` into the path and optional line.
+fn split_file_line(path: &str) -> (&str, Option<u32>) {
+    match path.rsplit_once(':') {
+        Some((file, line)) if line.chars().all(|ch| ch.is_ascii_digit()) => {
+            (file, line.parse::<u32>().ok())
+        }
+        _ => (path, None),
+    }
+}
+
 /// Display location of one grouped member (short coordinates for map lists).
 fn place_text(project: Option<&Project>, problem: &Problem) -> String {
     match &problem.location {
@@ -670,6 +680,30 @@ impl App {
                     ProblemAction::CopyMessage => {
                         ui.set_clipboard_text(entry.message.clone());
                         status::set_message(ui, self.status, "Copied problem message");
+                    }
+                    ProblemAction::OpenFile | ProblemAction::OpenFolder => {
+                        if let Location::File { path } = &entry.problem.location {
+                            let (file, _line) = split_file_line(path);
+                            let root = self
+                                .open
+                                .as_ref()
+                                .map(|open| open.path.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            let full = if root.is_empty() {
+                                file.to_owned()
+                            } else {
+                                format!("{root}/{file}")
+                            };
+                            if action == ProblemAction::OpenFile {
+                                self.open_external_path(ui, &full, true);
+                            } else {
+                                let folder = std::path::Path::new(&full)
+                                    .parent()
+                                    .map(|parent| parent.to_string_lossy().into_owned())
+                                    .unwrap_or(full);
+                                self.open_external_path(ui, &folder, false);
+                            }
+                        }
                     }
                 }
             }
@@ -1011,6 +1045,21 @@ impl App {
             }
             menu = menu.submenu(format!("Go to &Place ({})", entry.count), places);
         }
+        if matches!(entry.problem.location, Location::File { .. }) {
+            menu = menu
+                .item(MenuItem::new("Open &File").on_click(Msg::Problems(
+                    ProblemsMsg::ContextAction {
+                        row,
+                        action: ProblemAction::OpenFile,
+                    },
+                )))
+                .item(MenuItem::new("Open F&older").on_click(Msg::Problems(
+                    ProblemsMsg::ContextAction {
+                        row,
+                        action: ProblemAction::OpenFolder,
+                    },
+                )));
+        }
         menu = menu.item(MenuItem::new("&Copy message").on_click(Msg::Problems(
             ProblemsMsg::ContextAction {
                 row,
@@ -1074,12 +1123,40 @@ impl App {
                 self.reveal_map_at(ui, &key, tile, preview);
             }
             Location::File { path } => {
-                let (file_part, line) = match path.rsplit_once(':') {
-                    Some((file, line)) if line.chars().all(|ch| ch.is_ascii_digit()) => {
-                        (file, line.parse::<u32>().unwrap_or(1))
+                let (file_part, line) = split_file_line(path);
+                let line = line.unwrap_or(1);
+                let broken = self
+                    .open
+                    .as_ref()
+                    .and_then(|open| open.project.broken_file(file_part).cloned());
+                if let Some(broken) = broken {
+                    if broken.merge_conflict {
+                        ui.show_panel(self.git_panel);
+                        ui.activate_panel(self.git_panel);
+                        let name = crate::display::changed_path_title(
+                            self.open.as_ref().map(|open| open.project.as_ref()),
+                            file_part,
+                        );
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("{name} has a merge conflict; resolve it in the Git panel"),
+                        );
+                    } else {
+                        let name = crate::display::changed_path_title(
+                            self.open.as_ref().map(|open| open.project.as_ref()),
+                            file_part,
+                        );
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!(
+                                "{name} can't be read; fix the file on disk and it will reload"
+                            ),
+                        );
                     }
-                    _ => (path.as_str(), 1),
-                };
+                    return;
+                }
                 if let Some(relative) = file_part.strip_prefix("client/")
                     && self
                         .open
@@ -1098,7 +1175,11 @@ impl App {
                         self.open_quest_at(ui, &key, Some(line), None);
                     }
                 } else {
-                    status::set_message(ui, self.status, path.clone());
+                    let name = crate::display::changed_path_title(
+                        self.open.as_ref().map(|open| open.project.as_ref()),
+                        file_part,
+                    );
+                    status::set_message(ui, self.status, name);
                 }
             }
             Location::Record { table, key, path } => {

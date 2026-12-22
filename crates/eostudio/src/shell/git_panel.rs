@@ -1777,20 +1777,33 @@ fn commit_on_confirmed(app: &mut App, ui: &mut Ui<Msg>, save_first: bool, protec
                 paths.push(path);
             }
         }
-        if !app.save_project_excluding(ui, protected) {
+        app.save_project_excluding_after(
+            ui,
+            protected,
+            crate::app::PendingAfterSave::GitCommit { paths },
+        );
+        return;
+    }
+    commit_now(app, ui);
+}
+
+/// Continues a save-and-commit after the save (and any Changed on Disk dialog)
+/// finished: stages the saved paths, then commits.
+pub(crate) fn commit_after_save(app: &mut App, ui: &mut Ui<Msg>, paths: &[String]) {
+    if !paths.is_empty() {
+        let Some(outcome) = stage_paths(app, ui, paths) else {
             return;
-        }
-        if !paths.is_empty() {
-            let Some(outcome) = stage_paths(app, ui, &paths) else {
-                return;
-            };
-            if !outcome.refused_conflict_markers.is_empty() || !outcome.refused_conflicts.is_empty()
-            {
-                return;
-            }
+        };
+        if !outcome.refused_conflict_markers.is_empty() || !outcome.refused_conflicts.is_empty() {
+            return;
         }
     }
     commit_now(app, ui);
+}
+
+/// Continues a Git reloading action after its pre-action save finished.
+pub(crate) fn run_git_action_after_save(app: &mut App, ui: &mut Ui<Msg>, kind: &GitConfirmKind) {
+    run_reloading_action(app, ui, kind);
 }
 
 fn commit_now(app: &mut App, ui: &mut Ui<Msg>) {
@@ -2158,9 +2171,11 @@ fn finish_confirm(
     match dialog.purpose {
         GitConfirmPurpose::RunAction => match result {
             bevel::ModalResult::Yes => {
-                if app.save_project_excluding(ui, &dialog.protected_paths) {
-                    run_reloading_action(app, ui, &kind);
-                }
+                app.save_project_excluding_after(
+                    ui,
+                    &dialog.protected_paths,
+                    crate::app::PendingAfterSave::GitAction { kind: kind.clone() },
+                );
             }
             bevel::ModalResult::No
                 if crate::shell::git_reload::discard_unsaved_changes(app, ui) =>

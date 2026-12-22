@@ -1,7 +1,7 @@
 //! Build/Import/Export background jobs, progress in Output, validation
 //! override prompting and opening loss reports (M11 C, DESIGN.md §6.9).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,7 +10,7 @@ use std::time::Instant;
 use bevel::{MessageButtons, MessageIcon, ModalResult, Ui};
 use eostudio_core::index::RefIndex;
 use eostudio_core::project::{
-    DirEntry, Fs, FsError, Manifest, NativeFs, Project, Target, create_project_files,
+    DirEntry, Fs, FsError, Manifest, NativeFs, Project, Target, TargetFormat, create_project_files,
     ordered_target_names,
 };
 use eostudio_core::schema::presets;
@@ -463,6 +463,15 @@ fn outcome_cancelled(result: &Result<BuildJobOk, BuildJobFail>) -> bool {
     matches!(result, Err(BuildJobFail::Cancelled))
 }
 
+#[cfg(test)]
+static TEST_BUILD_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Test hook: delays background build jobs so tests can act while one runs.
+#[cfg(test)]
+pub(crate) fn set_test_build_delay_ms(ms: u64) {
+    TEST_BUILD_DELAY_MS.store(ms, Ordering::Relaxed);
+}
+
 fn run_build_job(
     mut project: Project,
     root: String,
@@ -472,6 +481,19 @@ fn run_build_job(
     token: u64,
     cancel: Arc<AtomicBool>,
 ) -> Result<BuildJobOk, BuildJobFail> {
+    #[cfg(test)]
+    {
+        let delay = TEST_BUILD_DELAY_MS.load(Ordering::Relaxed);
+        if delay > 0 {
+            let until = Instant::now() + std::time::Duration::from_millis(delay);
+            while Instant::now() < until {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(BuildJobFail::Cancelled);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
     let base_lock = project.lock.clone();
     let base_manifest_files = project.manifest.files.clone();
     let job_fs = JobFs::new(cancel.clone());
@@ -629,6 +651,60 @@ impl App {
             status::set_message(ui, self.status, "No project open");
             return None;
         };
+        let target_formats: Vec<TargetFormat> = match &request {
+            JobRequest::Targets(names) => names
+                .iter()
+                .filter_map(|name| open.project.manifest.targets.get(name).map(|t| t.format))
+                .collect(),
+            JobRequest::Export { target, .. } => vec![target.format],
+        };
+        let blocking: Vec<(String, String)> = {
+            let mut out = Vec::new();
+            let mut seen = BTreeSet::new();
+            for format in target_formats {
+                for file in open.project.broken_files_needed_for(format) {
+                    let name = crate::display::changed_path_title(Some(&open.project), &file.path);
+                    let reason = file.reason();
+                    if seen.insert((name.clone(), reason.clone())) {
+                        out.push((name, reason));
+                    }
+                }
+            }
+            out
+        };
+        if !blocking.is_empty() {
+            let names: Vec<String> = blocking
+                .iter()
+                .map(|(name, reason)| format!("{name} ({reason})"))
+                .collect();
+            let noun = if names.len() == 1 { "file" } else { "files" };
+            let message = format!(
+                "Can't build because {} project {noun} can't be read: {}",
+                names.len(),
+                names.join(", ")
+            );
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, "Build blocked by a broken file");
+            if is_export {
+                if let Some(dialog) = self.export_dialog.as_mut() {
+                    dialog.running = false;
+                    dialog.job_token = None;
+                    dialog.last_error = message.clone();
+                    ui[dialog.status_label].set_caption(message.clone());
+                    ui[dialog.ok].set_enabled(true);
+                }
+            } else {
+                ui.message_box(
+                    self.form,
+                    &message,
+                    "Build",
+                    MessageIcon::Error,
+                    MessageButtons::Ok,
+                    |_| Msg::Work(WorkMsg::BuildOverrideResult(ModalResult::Cancel)),
+                );
+            }
+            return None;
+        }
         let project = (*open.project).clone();
         let root = open.path.to_string_lossy().into_owned();
         let token = self.build_state.next_token;

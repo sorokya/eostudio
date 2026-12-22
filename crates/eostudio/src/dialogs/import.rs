@@ -506,6 +506,12 @@ fn scan_folder(
     };
     entries.sort();
     for path in entries {
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(".eostudio-tmp-"))
+        {
+            continue;
+        }
         let metadata = match std::fs::metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) => {
@@ -542,6 +548,12 @@ fn scan_folder(
 }
 
 fn scan_path(path: &Path, out: &mut Vec<InputFile>, errors: &mut Vec<String>) {
+    if path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with(".eostudio-tmp-"))
+    {
+        return;
+    }
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) => {

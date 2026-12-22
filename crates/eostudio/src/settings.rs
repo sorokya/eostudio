@@ -203,6 +203,11 @@ fn settings_path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join(SETTINGS_FILE))
 }
 
+/// Root folder for crash-recovery data, outside every project.
+pub(crate) fn recovery_root() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("recovery"))
+}
+
 fn config_dir() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(dir) = test_config_dir() {

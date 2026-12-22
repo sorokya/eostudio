@@ -10,6 +10,7 @@ pub mod handler;
 pub mod import;
 pub mod messages;
 pub mod new_project;
+pub mod open_error;
 pub mod schema_update;
 pub mod settings;
 pub mod targets;
