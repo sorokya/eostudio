@@ -1365,7 +1365,7 @@ impl<'a> Validator<'a> {
             };
             let indexed = match &raw.indexed {
                 Some(value) => *value.get_ref(),
-                None => layout == StringGroupLayout::Pairs,
+                None => false,
             };
             if raw.columns.is_empty() {
                 self.error(

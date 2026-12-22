@@ -3177,3 +3177,520 @@ fn r2_content_text_and_sheet_editor_screenshots() {
         }
     }
 }
+
+fn r2_strings_doc<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::strings_doc::StringsDoc {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.strings.as_ref())
+        .expect("strings document")
+}
+
+fn r2_undo_cursor(h: &Harness<App>, doc: &DocKey) -> usize {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .map(|document| document.undo.cursor())
+        .unwrap_or(0)
+}
+
+fn r2_choose_menu(h: &mut Harness<App>, needle: &str) {
+    let items = h.menu_items();
+    let index = items
+        .iter()
+        .position(|(caption, enabled)| *enabled && caption.replace('&', "").contains(needle))
+        .unwrap_or_else(|| panic!("menu item {needle} in {items:?}"));
+    for _ in 0..=index {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+    }
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+}
+
+#[test]
+fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-fix-group-paste") else {
+        eprintln!(
+            "skipping r2_group_paste_is_a_block_in_place_and_refuses_overflow: test data is missing"
+        );
+        return;
+    };
+    let files = [
+        "strings/dat005.toml",
+        "strings/dat007.toml",
+        "strings/dat009.toml",
+        "strings/dat011.toml",
+    ];
+    let baseline: Vec<Vec<String>> = files
+        .iter()
+        .map(|file| project_edf(&current_project(&h), file).lines)
+        .collect();
+    let doc = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let grid = r2_strings_doc(&h, &doc).grid;
+
+    // Copy dialog 1 (a full grid row) and paste it on dialog 5: every language
+    // column is overwritten in place, one undo step, no row count change.
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    assert!(h.clipboard().contains('\t'), "a copied row is tabbed");
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((4, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 4,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    for (file, before) in files.iter().zip(&baseline) {
+        let after = project_edf(&current_project(&h), file).lines;
+        assert_eq!(after.len(), before.len(), "{file}: paste adds no rows");
+        assert_eq!(
+            &after[8..10],
+            &before[..2],
+            "{file}: dialog 5 gets dialog 1"
+        );
+        for index in (0..before.len()).filter(|index| *index < 8 || *index > 9) {
+            assert_eq!(after[index], before[index], "{file}: line {}", index + 1);
+        }
+        assert!(
+            after.iter().all(|line| !line.contains(['\t', '\n', '\r'])),
+            "{file}: no tab or line break enters a line"
+        );
+    }
+    assert_eq!(
+        r2_undo_cursor(&h, &doc),
+        1,
+        "one undo step for a block paste"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    for (file, before) in files.iter().zip(&baseline) {
+        assert_eq!(&project_edf(&current_project(&h), file).lines, before);
+    }
+
+    // Plain text from another program splits on tabs and line breaks from the
+    // selected cell, and still changes the files in one undo step.
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((2, 3)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("Alpha\tBeta\nGamma\tDelta");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let dutch = project_edf(&current_project(&h), "strings/dat007.toml").lines;
+    assert_eq!(&dutch[4..8], &["Alpha", "Beta", "Gamma", "Delta"]);
+    assert_eq!(dutch.len(), baseline[1].len());
+    assert!(dutch.iter().all(|line| !line.contains(['\t', '\n', '\r'])));
+    assert_eq!(r2_undo_cursor(&h, &doc), 1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat007.toml").lines,
+        baseline[1]
+    );
+
+    // A block that runs past the last row or last column changes nothing.
+    let before = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open")
+        .project
+        .client_files
+        .clone();
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((137, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 137,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("X\nY");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    assert_eq!(
+        &h.app().open.as_ref().expect("open").project.client_files,
+        &before,
+        "vertical overflow changes nothing"
+    );
+    let status_handle = h.app().status;
+    let status = h.ui()[status_handle]
+        .text(0)
+        .unwrap_or("")
+        .to_owned()
+        .to_lowercase();
+    assert!(
+        status.contains("fit") && status.contains("changed"),
+        "status explains the refused block: {status:?}"
+    );
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((2, 2)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("A\tB\tC\tD\tE\tF\tG\tH\tI");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    assert_eq!(
+        &h.app().open.as_ref().expect("open").project.client_files,
+        &before,
+        "horizontal overflow changes nothing"
+    );
+
+    // A line break in the detail pane is refused and never shifts later rows.
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((0, 2)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::DetailChanged {
+        doc: doc.clone(),
+        text: "Line one\nLine two".to_owned(),
+    }));
+    let _ = h.render();
+    let detail_error = r2_strings_doc(&h, &doc).detail_error;
+    let error = h.ui()[detail_error].caption().to_owned();
+    assert!(
+        error.contains("line breaks"),
+        "detail pane refuses line breaks: {error:?}"
+    );
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat005.toml").lines,
+        baseline[0],
+        "the rejected detail edit leaves every dialog line in place"
+    );
+    assert_eq!(r2_undo_cursor(&h, &doc), 0);
+}
+
+#[test]
+fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-fix-keep-filter") else {
+        eprintln!(
+            "skipping r2_keep_filter_when_clearing_removing_or_moving_filtered_rows: test data is missing"
+        );
+        return;
+    };
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::Filter {
+        doc: dialog.clone(),
+        text: "Server".to_owned(),
+    }));
+    let _ = h.render();
+    let (grid, search, first_visible, before_visible) = {
+        let strings = r2_strings_doc(&h, &dialog);
+        (
+            strings.grid,
+            strings.search,
+            strings.visible[0],
+            strings.visible.len(),
+        )
+    };
+    assert!(before_visible >= 1);
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::Clear {
+        doc: dialog.clone(),
+    }));
+    let _ = h.render();
+    let (filter, visible, selected) = {
+        let strings = r2_strings_doc(&h, &dialog);
+        (
+            strings.filter.clone(),
+            strings.visible.clone(),
+            strings.selected,
+        )
+    };
+    assert_eq!(filter, "Server", "Clear keeps the active filter");
+    assert_eq!(h.ui()[search].text(), "Server");
+    assert!(
+        !visible.contains(&first_visible),
+        "the cleared row leaves the filter"
+    );
+    let expected_next = visible
+        .iter()
+        .copied()
+        .find(|index| *index >= first_visible)
+        .or_else(|| visible.last().copied());
+    assert_eq!(
+        selected, expected_next,
+        "selection moves to the nearest visible row"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Add at End while filtered still clears the filter to reveal the new row.
+    h.send(Msg::Strings(StringsMsg::AddLine {
+        doc: dialog.clone(),
+    }));
+    let _ = h.render();
+    assert_eq!(r2_strings_doc(&h, &dialog).filter, "");
+    let status_handle = h.app().status;
+    let status = h.ui()[status_handle]
+        .text(0)
+        .unwrap_or("")
+        .to_owned()
+        .to_lowercase();
+    assert!(
+        status.contains("filter") && status.contains("clear"),
+        "{status:?}"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Remove keeps the filter on a non-indexed list document.
+    let credits = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
+    let _ = h.render();
+    let credit_lines = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    let unique = credit_lines
+        .iter()
+        .enumerate()
+        .find_map(|(index, line)| {
+            let lower = line.to_lowercase();
+            (!lower.is_empty()
+                && credit_lines
+                    .iter()
+                    .enumerate()
+                    .all(|(other, text)| other == index || !text.to_lowercase().contains(&lower)))
+            .then_some((index, line.clone()))
+        })
+        .expect("a unique credit line");
+    let filter_text = unique.1.clone();
+    h.send(Msg::Strings(StringsMsg::Filter {
+        doc: credits.clone(),
+        text: filter_text.clone(),
+    }));
+    let _ = h.render();
+    let credit_grid = r2_strings_doc(&h, &credits).grid;
+    h.focus_widget(credit_grid);
+    h.ui()[credit_grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: credits.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::RemoveLine {
+        doc: credits.clone(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        r2_strings_doc(&h, &credits).filter,
+        filter_text,
+        "Remove keeps the filter"
+    );
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat001.toml")
+            .lines
+            .len(),
+        credit_lines.len() - 1
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Move keeps the filter when the moved row's new position is filtered out.
+    h.send(Msg::Strings(StringsMsg::Filter {
+        doc: credits.clone(),
+        text: "28".to_owned(),
+    }));
+    let _ = h.render();
+    let visible = r2_strings_doc(&h, &credits).visible.clone();
+    let moved_row = visible
+        .iter()
+        .position(|index| *index == 27)
+        .expect("the 28th line matches the line-number filter");
+    h.focus_widget(credit_grid);
+    h.ui()[credit_grid].select(Some((moved_row, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: credits.clone(),
+        row: moved_row,
+    }));
+    h.send(Msg::Strings(StringsMsg::MoveLine {
+        doc: credits.clone(),
+        delta: -1,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        r2_strings_doc(&h, &credits).filter,
+        "28",
+        "Move keeps the filter"
+    );
+    let moved = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    assert_eq!(moved[26], credit_lines[27]);
+    assert_eq!(moved[27], credit_lines[26]);
+    assert!(r2_strings_doc(&h, &credits).selected.is_some());
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+}
+
+#[test]
+fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-fix-multi-select") else {
+        eprintln!(
+            "skipping r2_clear_remove_and_row_menu_follow_multi_row_selection: test data is missing"
+        );
+        return;
+    };
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    let grid = r2_strings_doc(&h, &dialog).grid;
+    let select_rows = |h: &mut Harness<App>, from: usize, to: usize| {
+        let grid = r2_strings_doc(h, &dialog).grid;
+        h.focus_widget(grid);
+        h.ui()[grid].select(Some((from, 1)));
+        for _ in from..to {
+            h.press_key(InputKey::Down, Modifiers::SHIFT);
+        }
+        let _ = h.render();
+    };
+    select_rows(&mut h, 0, 2);
+    assert_eq!(
+        h.ui()[grid].selection(),
+        Some(((0, 1), (2, 1))),
+        "three rows selected"
+    );
+    let clear = button_with_caption(&mut h, "Clear").expect("Clear button");
+    h.click_widget(clear);
+    let _ = h.render();
+    for file in [
+        "strings/dat005.toml",
+        "strings/dat007.toml",
+        "strings/dat009.toml",
+        "strings/dat011.toml",
+    ] {
+        let lines = project_edf(&current_project(&h), file).lines;
+        assert_eq!(lines.len(), 276, "{file}: rows stay");
+        assert!(
+            lines[..6].iter().all(String::is_empty),
+            "{file}: rows 1-3 cleared"
+        );
+        assert!(
+            !lines[6].is_empty() && !lines[7].is_empty(),
+            "{file}: row 4 kept"
+        );
+    }
+    assert_eq!(
+        r2_undo_cursor(&h, &dialog),
+        1,
+        "clearing a selection is one undo"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Right-clicking inside the selection keeps it; the row menu clears all selected rows.
+    select_rows(&mut h, 0, 1);
+    h.send(Msg::Strings(StringsMsg::RowContext {
+        doc: dialog.clone(),
+        row: 1,
+        col: 1,
+        point: Point::new(40, 40),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[grid].selection(),
+        Some(((0, 1), (1, 1))),
+        "right-click inside a selection keeps it"
+    );
+    r2_choose_menu(&mut h, "Clear");
+    let lines = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert!(
+        lines[..4].iter().all(String::is_empty),
+        "row menu clears both selected dialogs"
+    );
+    assert!(!lines[4].is_empty(), "row 3 kept");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Right-clicking outside selects that row instead.
+    select_rows(&mut h, 0, 1);
+    h.send(Msg::Strings(StringsMsg::RowContext {
+        doc: dialog.clone(),
+        row: 4,
+        col: 1,
+        point: Point::new(40, 40),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[grid].selection(),
+        Some(((4, 1), (4, 1))),
+        "right-click outside collapses selection to the clicked row"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Remove does the same in a document that keeps Remove.
+    let credits = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
+    let _ = h.render();
+    let credit_grid = r2_strings_doc(&h, &credits).grid;
+    let credit_lines = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    h.focus_widget(credit_grid);
+    h.ui()[credit_grid].select(Some((1, 1)));
+    h.press_key(InputKey::Down, Modifiers::SHIFT);
+    h.press_key(InputKey::Down, Modifiers::SHIFT);
+    let _ = h.render();
+    assert_eq!(h.ui()[credit_grid].selection(), Some(((1, 1), (3, 1))));
+    let remove = button_with_caption(&mut h, "Remove").expect("Remove button");
+    h.click_widget(remove);
+    let _ = h.render();
+    let after = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    assert_eq!(
+        after.len(),
+        credit_lines.len() - 3,
+        "Remove button removes all selected rows"
+    );
+    assert_eq!(&after[..1], &credit_lines[..1]);
+    assert_eq!(&after[1..], &credit_lines[4..]);
+    assert_eq!(r2_undo_cursor(&h, &credits), 1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Row menu Remove keeps a multi-row selection inside it and removes the whole selection.
+    h.focus_widget(credit_grid);
+    h.ui()[credit_grid].select(Some((1, 1)));
+    h.press_key(InputKey::Down, Modifiers::SHIFT);
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::RowContext {
+        doc: credits.clone(),
+        row: 2,
+        col: 1,
+        point: Point::new(40, 40),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[credit_grid].selection(),
+        Some(((1, 1), (2, 1))),
+        "right-click inside the Remove selection keeps it"
+    );
+    r2_choose_menu(&mut h, "Remove");
+    let after = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    assert_eq!(after.len(), credit_lines.len() - 2);
+    assert_eq!(&after[..1], &credit_lines[..1]);
+    assert_eq!(&after[1..], &credit_lines[3..]);
+}

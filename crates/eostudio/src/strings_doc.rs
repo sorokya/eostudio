@@ -1493,6 +1493,28 @@ fn strings_row_word(mode: &StringsMode) -> &'static str {
     }
 }
 
+/// Actual row indices selected in the string grid: every row in a multi-row
+/// range selection, or the model's selected row for a single-cell selection.
+fn selected_string_rows(ui: &Ui<Msg>, strings: &StringsDoc) -> Vec<usize> {
+    if let Some(((r0, _), (r1, _))) = ui[strings.grid].selection() {
+        let lo = r0.min(r1);
+        let hi = r0.max(r1);
+        if hi > lo {
+            let rows: Vec<usize> = strings
+                .visible
+                .iter()
+                .skip(lo)
+                .take(hi - lo + 1)
+                .copied()
+                .collect();
+            if !rows.is_empty() {
+                return rows;
+            }
+        }
+    }
+    strings.selected.into_iter().collect()
+}
+
 fn show_strings_error(ui: &mut Ui<Msg>, doc: &StringsDoc, message: &str) {
     ui[doc.detail_error].set_caption(message.to_owned());
     ui[doc.detail_error].set_visible(true);
@@ -1562,15 +1584,23 @@ impl App {
                 self.apply_strings_cell(ui, doc, actual, col, text, true);
             }
             StringsMsg::Clear { doc } => {
-                let Some(index) = self.strings_selected(&doc) else {
-                    let label = self
-                        .strings_doc_state(&doc)
-                        .map(|strings| strings_row_word(&strings.mode))
-                        .unwrap_or("row");
+                let (rows, label) = {
+                    let Some(document) = self.documents.iter().find(|d| d.key == doc) else {
+                        return;
+                    };
+                    let Some(strings) = document.strings.as_ref() else {
+                        return;
+                    };
+                    (
+                        selected_string_rows(ui, strings),
+                        strings_row_word(&strings.mode),
+                    )
+                };
+                if rows.is_empty() {
                     status::set_message(ui, self.status, format!("Select a {label} to clear"));
                     return;
-                };
-                self.clear_strings_rows(ui, doc, vec![index]);
+                }
+                self.clear_strings_rows(ui, doc, rows);
             }
             StringsMsg::RowContext {
                 doc,
@@ -1588,15 +1618,25 @@ impl App {
                     let Some(actual) = strings.visible.get(row).copied() else {
                         return;
                     };
+                    let inside_selection =
+                        ui[strings.grid]
+                            .selection()
+                            .is_some_and(|((r0, _), (r1, _))| {
+                                let lo = r0.min(r1);
+                                let hi = r0.max(r1);
+                                row >= lo && row <= hi
+                            });
                     strings.selected = Some(actual);
                     if col > 0 {
                         let column_count = ui[strings.grid].columns().len();
                         strings.selected_col =
                             col.min(column_count.saturating_sub(1).max(1)).max(1);
                     }
-                    let grid_row = row;
-                    let grid_col = strings.selected_col;
-                    ui[strings.grid].select(Some((grid_row, grid_col)));
+                    if !inside_selection {
+                        let grid_row = row;
+                        let grid_col = strings.selected_col;
+                        ui[strings.grid].select(Some((grid_row, grid_col)));
+                    }
                     ui.focus(strings.grid);
                     clear_strings_error(ui, strings);
                     update_strings_hint(ui, strings);
@@ -1692,6 +1732,7 @@ impl App {
                     self.edit_strings_group_rows(
                         ui,
                         doc,
+                        true,
                         move |columns, layout| {
                             let parts = layout.lines_per_row();
                             let row_count = columns
@@ -1713,6 +1754,7 @@ impl App {
                     self.edit_strings_entries(
                         ui,
                         doc,
+                        true,
                         move |entries, _mode| {
                             entries.push(String::new());
                             let index = entries.len() - 1;
@@ -1746,6 +1788,7 @@ impl App {
                     self.edit_strings_group_rows(
                         ui,
                         doc,
+                        true,
                         move |columns, layout| {
                             let parts = layout.lines_per_row();
                             let row_count = columns
@@ -1771,6 +1814,7 @@ impl App {
                     self.edit_strings_entries(
                         ui,
                         doc,
+                        true,
                         move |entries, _mode| {
                             let at = selected.unwrap_or(entries.len()).min(entries.len());
                             entries.insert(at, String::new());
@@ -1792,21 +1836,25 @@ impl App {
                     );
                     return;
                 }
-                let Some(mode) = self
-                    .strings_doc_state(&doc)
-                    .map(|strings| strings.mode.clone())
-                else {
-                    return;
+                let (rows, mode) = {
+                    let Some(document) = self.documents.iter().find(|d| d.key == doc) else {
+                        return;
+                    };
+                    let Some(strings) = document.strings.as_ref() else {
+                        return;
+                    };
+                    (selected_string_rows(ui, strings), strings.mode.clone())
                 };
                 let label = strings_row_word(&mode);
-                let Some(index) = self.strings_selected(&doc) else {
+                if rows.is_empty() {
                     status::set_message(ui, self.status, format!("Select a {label} to remove"));
                     return;
-                };
+                }
                 if matches!(mode, StringsMode::Group { .. }) {
                     self.edit_strings_group_rows(
                         ui,
                         doc,
+                        false,
                         move |columns, layout| {
                             let parts = layout.lines_per_row();
                             let row_count = columns
@@ -1814,19 +1862,35 @@ impl App {
                                 .map(|lines| lines.len().div_ceil(parts))
                                 .max()
                                 .unwrap_or(0);
-                            if index >= row_count {
+                            let mut valid: Vec<usize> = rows
+                                .iter()
+                                .copied()
+                                .filter(|index| *index < row_count)
+                                .collect();
+                            valid.sort_unstable();
+                            valid.dedup();
+                            if valid.is_empty() {
                                 return Err(format!("Select a {label} to remove"));
                             }
-                            let start = index * parts;
-                            for lines in columns.iter_mut() {
-                                if start < lines.len() {
-                                    let end = (start + parts).min(lines.len());
-                                    lines.drain(start..end);
+                            let removed = valid.len();
+                            for &index in valid.iter().rev() {
+                                let start = index * parts;
+                                for lines in columns.iter_mut() {
+                                    if start < lines.len() {
+                                        let end = (start + parts).min(lines.len());
+                                        lines.drain(start..end);
+                                    }
                                 }
                             }
-                            let remaining = row_count.saturating_sub(1);
-                            let next = (remaining > 0).then(|| index.min(remaining - 1));
-                            Ok((next, format!("Removed {label} {}", index + 1)))
+                            let remaining = row_count.saturating_sub(removed);
+                            let first = *rows.iter().min().unwrap_or(&0);
+                            let next = (remaining > 0).then(|| first.min(remaining - 1));
+                            let message = if removed == 1 {
+                                format!("Removed {label} {}", first + 1)
+                            } else {
+                                format!("Removed {removed} {label}s")
+                            };
+                            Ok((next, message))
                         },
                         "Remove is not available for this document",
                     );
@@ -1834,14 +1898,31 @@ impl App {
                     self.edit_strings_entries(
                         ui,
                         doc,
+                        false,
                         move |entries, _mode| {
-                            if index >= entries.len() {
+                            let mut valid: Vec<usize> = rows
+                                .iter()
+                                .copied()
+                                .filter(|index| *index < entries.len())
+                                .collect();
+                            valid.sort_unstable();
+                            valid.dedup();
+                            if valid.is_empty() {
                                 return Err(format!("Select a {label} to remove"));
                             }
-                            entries.remove(index);
+                            let removed = valid.len();
+                            for &index in valid.iter().rev() {
+                                entries.remove(index);
+                            }
                             let remaining = entries.len();
-                            let next = (remaining > 0).then(|| index.min(remaining - 1));
-                            Ok((next, format!("Removed {label} {}", index + 1)))
+                            let first = *rows.iter().min().unwrap_or(&0);
+                            let next = (remaining > 0).then(|| first.min(remaining - 1));
+                            let message = if removed == 1 {
+                                format!("Removed {label} {}", first + 1)
+                            } else {
+                                format!("Removed {removed} {label}s")
+                            };
+                            Ok((next, message))
                         },
                         "Remove is not available for this document",
                     );
@@ -1874,6 +1955,7 @@ impl App {
                     self.edit_strings_group_rows(
                         ui,
                         doc,
+                        false,
                         move |columns, layout| {
                             let parts = layout.lines_per_row();
                             let row_count = columns
@@ -1905,6 +1987,7 @@ impl App {
                     self.edit_strings_entries(
                         ui,
                         doc,
+                        false,
                         move |entries, _mode| {
                             let target = index as i64 + i64::from(delta);
                             if target < 0 || target >= entries.len() as i64 {
@@ -1924,6 +2007,7 @@ impl App {
                 self.edit_strings_entries(
                     ui,
                     doc,
+                    false,
                     |entries, mode| {
                         if !matches!(mode, StringsMode::List { .. }) {
                             return Err("Sort is only available for the word filter".to_owned());
@@ -1992,6 +2076,7 @@ impl App {
             self.edit_strings_group_rows(
                 ui,
                 doc,
+                false,
                 move |columns, layout| {
                     let parts = layout.lines_per_row();
                     let mut changed = false;
@@ -2025,6 +2110,7 @@ impl App {
             self.edit_strings_entries(
                 ui,
                 doc,
+                false,
                 move |entries, _mode| {
                     let mut changed = false;
                     for &row in &rows_for_edit {
@@ -2048,6 +2134,196 @@ impl App {
                 "Clear is not available for this document",
             );
         }
+        true
+    }
+
+    /// Pastes a rectangular block of cells into a grouped dialog/UI table
+    /// starting at `(start_row, start_col)`, overwriting cells in place. The
+    /// whole block is validated first and applied as one undo step; it never
+    /// adds rows or columns and leaves every file untouched when it does not
+    /// fit.
+    pub(crate) fn paste_strings_group_block(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: DocKey,
+        start_row: usize,
+        start_col: usize,
+        block: Vec<Vec<String>>,
+    ) -> bool {
+        let prepared = {
+            let Some(open) = self.open.as_ref() else {
+                return false;
+            };
+            let Some(document) = self.documents.iter().find(|d| d.key == doc) else {
+                return false;
+            };
+            let Some(strings) = document.strings.as_ref() else {
+                return false;
+            };
+            if strings.read_only {
+                status::set_message(ui, self.status, "This generated file is read-only");
+                return true;
+            }
+            let StringsMode::Group {
+                layout, columns, ..
+            } = &strings.mode
+            else {
+                status::set_message(ui, self.status, "Paste is not available for this document");
+                return true;
+            };
+            if block.is_empty() {
+                return true;
+            }
+            let layout = *layout;
+            let parts = layout.lines_per_row();
+            let max_cols = block.iter().map(Vec::len).max().unwrap_or(0);
+            let row_count = strings.row_count();
+            let total_cols = 1 + columns.len() * parts;
+            if max_cols == 0
+                || start_col < 1
+                || start_col + max_cols > total_cols
+                || start_row + block.len() > row_count
+            {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "The pasted block does not fit in the table, so nothing was changed.",
+                );
+                return true;
+            }
+            for row in &block {
+                for cell in row {
+                    if cell.contains(['\t', '\r', '\n']) {
+                        status::set_message(
+                            ui,
+                            self.status,
+                            "Pasted cells can't contain tabs or line breaks.",
+                        );
+                        return true;
+                    }
+                    if let Err(error) = validate_strings_text(&strings.mode, cell) {
+                        status::set_message(ui, self.status, error);
+                        return true;
+                    }
+                }
+            }
+            let columns = columns.clone();
+            let mut metas = Vec::with_capacity(columns.len());
+            let mut edfs = Vec::with_capacity(columns.len());
+            for (_language, stem) in &columns {
+                let project_file = format!("strings/{stem}.toml");
+                let old_bytes = open.project.client_files.get(&project_file).cloned();
+                let encoding = open
+                    .project
+                    .string_schema
+                    .table(stem)
+                    .map_or(EdfEncoding::Plain, |table| table.encoding);
+                let edf = match old_bytes.as_deref() {
+                    Some(bytes) => match edf_project_from_toml(&project_file, bytes) {
+                        Ok(edf) => edf,
+                        Err(error) => {
+                            status::set_message(ui, self.status, error.to_string());
+                            return true;
+                        }
+                    },
+                    None => EdfFile {
+                        encoding,
+                        lines: Vec::new(),
+                        trailing_newline: true,
+                    },
+                };
+                metas.push((project_file, old_bytes));
+                edfs.push(edf);
+            }
+            let mut changed = false;
+            for (row_offset, row) in block.iter().enumerate() {
+                let actual_row = start_row + row_offset;
+                for (col_offset, text) in row.iter().enumerate() {
+                    let grid_col = start_col + col_offset;
+                    let content = grid_col - 1;
+                    let language = content / parts;
+                    let part = content % parts;
+                    let Some(edf) = edfs.get_mut(language) else {
+                        continue;
+                    };
+                    let line_index = actual_row * parts + part;
+                    if edf.lines.len() <= line_index {
+                        if text.is_empty() {
+                            continue;
+                        }
+                        edf.lines.resize(line_index + 1, String::new());
+                    }
+                    if edf.lines[line_index] != *text {
+                        edf.lines[line_index] = text.clone();
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "The pasted text is the same as the selected cells",
+                );
+                return true;
+            }
+            let mut commands = Vec::new();
+            for ((project_file, old_bytes), edf) in metas.into_iter().zip(edfs) {
+                if old_bytes.is_none() && edf.lines.is_empty() {
+                    continue;
+                }
+                let new_bytes = match edf_project_to_toml(&edf) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        status::set_message(ui, self.status, error.to_string());
+                        return true;
+                    }
+                };
+                if old_bytes.as_deref() == Some(new_bytes.as_slice()) {
+                    continue;
+                }
+                commands.push(Command::SetClientFile {
+                    path: format!("client/{project_file}"),
+                    before: old_bytes,
+                    after: Some(new_bytes),
+                });
+            }
+            if commands.is_empty() {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "The pasted text is the same as the selected cells",
+                );
+                return true;
+            }
+            let command = if commands.len() == 1 {
+                commands.pop().unwrap_or(Command::Composite(Vec::new()))
+            } else {
+                Command::Composite(commands)
+            };
+            let rows = block.len();
+            let cols = max_cols;
+            let message = if rows == 1 && cols == 1 {
+                "Pasted into the selected cell".to_owned()
+            } else {
+                format!("Pasted {rows} row{}", if rows == 1 { "" } else { "s" })
+            };
+            (command, message, start_col)
+        };
+        let (command, message, start_col) = prepared;
+        if let Err(error) = self.execute_command(ui, &doc, command, false) {
+            status::set_message(ui, self.status, error);
+            return false;
+        }
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return false;
+        };
+        if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+            && let Some(strings) = document.strings.as_mut()
+        {
+            strings.selected_col = start_col;
+        }
+        self.finish_strings_rows_change(ui, &doc, &project, Some(start_row), message, false);
         true
     }
 
@@ -2173,6 +2449,7 @@ impl App {
         &mut self,
         ui: &mut Ui<Msg>,
         doc: DocKey,
+        new_row: bool,
         mutate: impl FnOnce(
             &mut Vec<Vec<String>>,
             StringGroupLayout,
@@ -2281,13 +2558,14 @@ impl App {
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
-        self.finish_strings_rows_change(ui, &doc, &project, selected, message);
+        self.finish_strings_rows_change(ui, &doc, &project, selected, message, new_row);
     }
 
     pub(crate) fn edit_strings_entries(
         &mut self,
         ui: &mut Ui<Msg>,
         doc: DocKey,
+        new_row: bool,
         mutate: impl FnOnce(&mut Vec<String>, &StringsMode) -> Result<(Option<usize>, String), String>,
         unavailable: &str,
     ) {
@@ -2365,12 +2643,13 @@ impl App {
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
-        self.finish_strings_rows_change(ui, &doc, &project, selected, message);
+        self.finish_strings_rows_change(ui, &doc, &project, selected, message, new_row);
     }
 
-    /// Refreshes string documents after a row change, keeps the new row
-    /// selected and visible, clears a filter that would hide it, and focuses
-    /// the grid so the user can edit the row immediately.
+    /// Refreshes string documents after a row change, keeps the selected row
+    /// visible and focuses the grid. A newly added, inserted or pasted row
+    /// clears a filter that would hide it; other row changes keep the filter
+    /// and select the nearest visible row instead.
     fn finish_strings_rows_change(
         &mut self,
         ui: &mut Ui<Msg>,
@@ -2378,6 +2657,7 @@ impl App {
         project: &Project,
         selected: Option<usize>,
         message: String,
+        new_row: bool,
     ) {
         self.refresh_open_string_docs(ui, project);
         let mut final_message = message;
@@ -2389,7 +2669,7 @@ impl App {
             let hidden = strings.selected.is_some_and(|index| {
                 index < strings.row_count() && !strings.visible.contains(&index)
             });
-            if hidden {
+            if hidden && new_row {
                 strings.filter.clear();
                 if ui[strings.search].text() != strings.filter {
                     let filter = strings.filter.clone();
@@ -2397,6 +2677,16 @@ impl App {
                 }
                 refresh_strings_doc(ui, strings, project);
                 final_message = format!("{final_message}; filter cleared to show the selected row");
+            } else if hidden {
+                let target = strings.selected.unwrap_or(0);
+                let nearest = strings
+                    .visible
+                    .iter()
+                    .copied()
+                    .find(|index| *index >= target)
+                    .or_else(|| strings.visible.last().copied());
+                strings.selected = nearest;
+                refresh_strings_doc(ui, strings, project);
             }
             if let Some(index) = strings.selected
                 && let Some(row) = strings.visible.iter().position(|visible| *visible == index)

@@ -4406,6 +4406,7 @@ impl App {
         self.edit_strings_entries(
             ui,
             ctx.doc_key.clone(),
+            false,
             move |entries, mode| {
                 let label = if matches!(mode, crate::strings_doc::StringsMode::List { .. }) {
                     "word"
@@ -4481,6 +4482,7 @@ impl App {
             self.edit_strings_entries(
                 ui,
                 ctx.doc_key.clone(),
+                false,
                 move |entries, _mode| {
                     if actual_selected + count > entries.len() {
                         return Err(
@@ -4534,6 +4536,7 @@ impl App {
             self.edit_strings_entries(
                 ui,
                 ctx.doc_key.clone(),
+                true,
                 move |entries, mode| {
                     let label = if matches!(mode, crate::strings_doc::StringsMode::List { .. }) {
                         "word"
@@ -4558,26 +4561,48 @@ impl App {
             );
             return true;
         }
-        let Some(((row, col), _)) = ui[ctx.grid].selection() else {
-            return false;
+        let Some(((r0, c0), _)) = ui[ctx.grid].selection() else {
+            status::set_message(ui, self.status, "Select a cell first");
+            return true;
         };
-        let text = match &self.grid_clipboard {
-            Some(GridClipboard::StringRows { rows, text: copied }) if copied == &clipboard_text => {
-                rows.get(row)
-                    .and_then(|cells| cells.get(col).cloned())
-                    .unwrap_or(clipboard_text)
-            }
-            _ => clipboard_text,
+        let Some(start_row) = ctx.visible.get(r0).copied() else {
+            status::set_message(ui, self.status, "Select a cell first");
+            return true;
         };
-        self.handle_strings_message(
-            ui,
-            crate::msg::StringsMsg::EditCell {
-                doc: ctx.doc_key.clone(),
-                row,
-                col,
-                text,
-            },
+        let internal = matches!(
+            &self.grid_clipboard,
+            Some(GridClipboard::StringRows { text, .. }) if *text == clipboard_text
         );
+        let (start_col, block) = if internal {
+            let columns = ui[ctx.grid].columns().len();
+            let editable = columns.saturating_sub(1);
+            let rows = match &self.grid_clipboard {
+                Some(GridClipboard::StringRows { rows, .. }) => rows,
+                _ => unreachable!("checked internal clipboard"),
+            };
+            let block: Vec<Vec<String>> = rows
+                .iter()
+                .map(|row| {
+                    (1..=editable)
+                        .map(|col| row.get(col).cloned().unwrap_or_default())
+                        .collect()
+                })
+                .collect();
+            (1, block)
+        } else {
+            let block: Vec<Vec<String>> = clipboard_text
+                .split('\n')
+                .map(|line| {
+                    line.strip_suffix('\r')
+                        .unwrap_or(line)
+                        .split('\t')
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .collect();
+            (c0.max(1), block)
+        };
+        self.paste_strings_group_block(ui, ctx.doc_key.clone(), start_row, start_col, block);
         true
     }
 

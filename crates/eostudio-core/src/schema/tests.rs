@@ -3452,6 +3452,121 @@ fn preset_string_schemas_define_tables_layouts_and_groups() {
 }
 
 #[test]
+fn string_group_indexed_round_trips_all_layout_combinations_and_defaults_false() {
+    let source = r#"
+table = "strings"
+[[string_tables]]
+file = "dat005"
+title = "English"
+encoding = "line_scramble_7"
+layout = "lines"
+[[string_tables]]
+file = "dat006"
+title = "Dutch"
+encoding = "line_scramble_7"
+layout = "lines"
+[[string_tables]]
+file = "dat007"
+title = "Swedish"
+encoding = "line_scramble_7"
+layout = "lines"
+[[string_tables]]
+file = "dat008"
+title = "Portuguese"
+encoding = "line_scramble_7"
+layout = "lines"
+
+[[string_groups]]
+id = "lines_default"
+title = "Lines Default"
+layout = "lines"
+[[string_groups.columns]]
+language = "English"
+file = "dat005"
+
+[[string_groups]]
+id = "lines_true"
+title = "Lines True"
+layout = "lines"
+indexed = true
+[[string_groups.columns]]
+language = "English"
+file = "dat006"
+
+[[string_groups]]
+id = "pairs_default"
+title = "Pairs Default"
+layout = "pairs"
+[[string_groups.columns]]
+language = "English"
+file = "dat007"
+
+[[string_groups]]
+id = "pairs_true"
+title = "Pairs True"
+layout = "pairs"
+indexed = true
+[[string_groups.columns]]
+language = "English"
+file = "dat008"
+"#;
+    let schema = Schema::parse("schema/strings.toml", source, &[]).expect("four groups parse");
+    let strings = schema.strings.as_ref().expect("strings schema");
+    let indexed: Vec<(&str, bool)> = strings
+        .groups
+        .iter()
+        .map(|group| (group.id.as_str(), group.indexed))
+        .collect();
+    assert_eq!(
+        indexed,
+        vec![
+            ("lines_default", false),
+            ("lines_true", true),
+            ("pairs_default", false),
+            ("pairs_true", true),
+        ],
+        "indexed defaults to false for both layouts"
+    );
+    let written = schema.to_toml();
+    assert!(!written.contains("indexed = false"), "{written}");
+    assert_eq!(written.matches("indexed = true").count(), 2, "{written}");
+    let reparsed = Schema::parse("schema/strings.toml", &written, &[]).expect("rewritten parses");
+    assert_eq!(reparsed, schema, "all four combinations survive writing");
+    let extra = r#"
+table = "strings"
+[[string_tables]]
+file = "dat005"
+title = "English"
+encoding = "line_scramble_7"
+layout = "lines"
+[[string_groups]]
+id = "explicit_false"
+title = "Explicit False"
+layout = "pairs"
+indexed = false
+[[string_groups.columns]]
+language = "English"
+file = "dat005"
+"#;
+    let explicit = Schema::parse("schema/strings.toml", extra, &[]).expect("explicit false parses");
+    assert!(
+        !explicit
+            .strings
+            .as_ref()
+            .expect("strings")
+            .group("explicit_false")
+            .expect("group")
+            .indexed
+    );
+    let rewritten = explicit.to_toml();
+    let reread = Schema::parse("schema/strings.toml", &rewritten, &[]).expect("rewritten false");
+    assert_eq!(
+        reread, explicit,
+        "explicit false survives writing and reading"
+    );
+}
+
+#[test]
 fn string_schema_errors_report_file_and_path() {
     let bad = r#"
 table = "strings"

@@ -71,7 +71,6 @@ file = "dat001"
 title = "Credits"
 encoding = "plain"        # plain | line_scramble_N | whole_file_scramble_N
 layout = "lines"          # lines | list | derived
-indexed = true            # optional: client looks entries up by line number
 
 [[string_tables]]
 file = "dat002"
@@ -87,6 +86,13 @@ title = "Word Filter"
 encoding = "whole_file_scramble_26"
 layout = "list"
 delimiter = ":"
+
+[[string_tables]]
+file = "dat004"
+title = "Song Names"
+encoding = "line_scramble_7"
+layout = "lines"
+indexed = true            # optional: client looks entries up by line number
 
 [[string_groups]]
 id = "dialog"
@@ -123,8 +129,8 @@ file = "dat005"
   columns: the 0.3.29K client reads dialog `id` as title line `2*id-2` and
   message line `2*id-1` (`../eo-verity/client/game-0.3.29k/Stringunit.cpp:80-83`),
   and UI text `id` as line `id - 1` (`Stringunit.cpp:101`). Both preset groups
-  set `indexed = true` (also the default for `pairs`), so rows keep their line
-  positions: "Add at End" appends a blank row to every language file and
+  set `indexed = true` (`indexed` defaults to false for both layouts), so rows
+  keep their line positions: "Add at End" appends a blank row to every language file and
   "Clear" empties every language cell of the selected row in one undo step,
   leaving an empty line that exports and round-trips. Non-indexed groups would
   allow insert, move and remove across every language file in one undo step.
