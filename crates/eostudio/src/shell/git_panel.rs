@@ -1662,6 +1662,9 @@ fn request_reloading_action(
     kind: GitConfirmKind,
     extra_protected: Vec<String>,
 ) {
+    // A value still being typed counts as an unsaved edit; invalid text does too
+    // (`has_unsaved_changes`), so the prompt below covers both.
+    let _ = app.commit_focused_edit(ui);
     let protected = protected_for_kind(app, &kind, extra_protected);
     if !app.has_unsaved_changes() {
         run_reloading_action(app, ui, &kind);

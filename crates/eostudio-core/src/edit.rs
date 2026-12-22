@@ -7,6 +7,7 @@
 //! they are applied so the UI can refuse invalid input with a readable reason.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use eostudio_egf::bitmap::BitmapFormat;
 use thiserror::Error;
@@ -1220,6 +1221,73 @@ impl Command {
                     }
                 }
                 Ok(())
+            }
+        }
+    }
+
+    /// Reverts the command only where the current value still equals the value
+    /// this command wrote, so an older command can never overwrite a newer edit
+    /// of the same field. Composite sub-commands whose field has moved on are
+    /// skipped while the rest of the composite still reverts.
+    fn revert_guarded(
+        &self,
+        project: &mut Project,
+        refs: &mut RefIndex,
+    ) -> Result<bool, EditError> {
+        match self {
+            Self::Composite(commands) => {
+                let mut changed = false;
+                for command in commands.iter().rev() {
+                    changed |= command.revert_guarded(project, refs)?;
+                }
+                Ok(changed)
+            }
+            Self::SetValue {
+                target,
+                path,
+                old,
+                new,
+            } => {
+                if value_at(project, target, path).ok().as_ref() != Some(new) {
+                    return Ok(false);
+                }
+                mutate(project, refs, target, path, Mutation::Set(old))?;
+                Ok(true)
+            }
+            _ => {
+                self.revert(project, refs)?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// Reapplies the command only where the current value still equals the value
+    /// the command reverted to (a guarded redo mirrors guarded undo). Returns
+    /// whether anything was actually changed.
+    fn apply_guarded(&self, project: &mut Project, refs: &mut RefIndex) -> Result<bool, EditError> {
+        match self {
+            Self::Composite(commands) => {
+                let mut changed = false;
+                for command in commands {
+                    changed |= command.apply_guarded(project, refs)?;
+                }
+                Ok(changed)
+            }
+            Self::SetValue {
+                target,
+                path,
+                old,
+                new,
+            } => {
+                if value_at(project, target, path).ok().as_ref() != Some(old) {
+                    return Ok(false);
+                }
+                mutate(project, refs, target, path, Mutation::Set(new))?;
+                Ok(true)
+            }
+            _ => {
+                self.apply(project, refs)?;
+                Ok(true)
             }
         }
     }
@@ -3631,18 +3699,31 @@ pub fn polymorphic_dependent_changes(
     path: &FieldPath,
     new: &Value,
 ) -> Vec<(FieldPath, Value)> {
-    let text = path.as_str();
-    if text.contains('.') || text.contains('[') {
-        return Vec::new();
-    }
-    let Some(schema) = project.schema(&target.table) else {
-        return Vec::new();
-    };
     let Some(record) = project
         .tables
         .get(&target.table)
         .and_then(|records| records.get(&target.key))
     else {
+        return Vec::new();
+    };
+    polymorphic_dependent_changes_for(project, target, record, path, new)
+}
+
+/// [`polymorphic_dependent_changes`] evaluated against an in-memory record
+/// snapshot (used by bulk edits that apply several field changes per record in
+/// sequence without cloning the whole project for each step).
+pub fn polymorphic_dependent_changes_for(
+    project: &Project,
+    target: &RecordRef,
+    record: &Record,
+    path: &FieldPath,
+    new: &Value,
+) -> Vec<(FieldPath, Value)> {
+    let text = path.as_str();
+    if text.contains('.') || text.contains('[') {
+        return Vec::new();
+    }
+    let Some(schema) = project.schema(&target.table) else {
         return Vec::new();
     };
     let mut prospective = record.clone();
@@ -4180,23 +4261,48 @@ pub struct SavePoint {
 #[derive(Debug, Clone)]
 struct Entry {
     id: u64,
+    /// Global order across every undo stack in the process. Coalescing updates it
+    /// to the newest edit's sequence.
+    seq: u64,
     command: Command,
     coalesce: bool,
+    applied: bool,
+}
+
+static NEXT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+fn next_sequence() -> u64 {
+    NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
 }
 
 /// A per-document undo/redo history.
 /// Which quest metadata field a `SetQuestMeta` command changes (0 title).
 /// Kept as a field tag so future metadata fields join the coalescing rule.
+fn bump_entry(entry: &mut Entry, next_id: &mut u64) {
+    let id = *next_id;
+    *next_id += 1;
+    entry.id = id;
+    entry.seq = next_sequence();
+}
+
 fn meta_changed_field(old: &Option<QuestMeta>, new: &Option<QuestMeta>) -> Option<u8> {
     let old = old.clone().unwrap_or_default();
     let new = new.clone().unwrap_or_default();
     (old.title != new.title).then_some(0)
 }
 
+/// The result of a selective undo/redo search: the command that changed the
+/// project, if any, and the first guarded command that was skipped because a
+/// newer edit replaced its value.
+#[derive(Debug, Clone, Default)]
+pub struct UndoOutcome {
+    pub command: Option<(Command, u64)>,
+    pub skipped: Option<Command>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct UndoStack {
     entries: Vec<Entry>,
-    cursor: usize,
     next_id: u64,
 }
 
@@ -4208,7 +4314,7 @@ impl UndoStack {
     /// Ends the current coalescing run, so the next continuous edit starts a
     /// new undo step (for example after moving to another cell or field).
     pub fn seal(&mut self) {
-        if self.cursor == self.entries.len()
+        if self.entries.iter().all(|entry| entry.applied)
             && let Some(last) = self.entries.last_mut()
         {
             last.coalesce = false;
@@ -4221,9 +4327,8 @@ impl UndoStack {
     /// the same field (where the new edit starts from the previous value) merge
     /// into one undo step, as a typing burst should.
     pub fn push(&mut self, command: Command, coalesce: bool) {
-        if self.cursor < self.entries.len() {
-            self.entries.truncate(self.cursor);
-        }
+        // A new edit discards the redo branch.
+        self.entries.retain(|entry| entry.applied);
         if coalesce && self.try_coalesce(&command) {
             return;
         }
@@ -4231,20 +4336,18 @@ impl UndoStack {
         self.next_id += 1;
         self.entries.push(Entry {
             id,
+            seq: next_sequence(),
             command,
             coalesce,
+            applied: true,
         });
-        self.cursor = self.entries.len();
     }
 
     fn try_coalesce(&mut self, command: &Command) -> bool {
-        if self.cursor != self.entries.len() {
-            return false;
-        }
         let Some(last) = self.entries.last_mut() else {
             return false;
         };
-        if !last.coalesce {
+        if !last.applied || !last.coalesce {
             return false;
         }
         if let (
@@ -4261,14 +4364,10 @@ impl UndoStack {
             }
             if last_old == new {
                 self.entries.pop();
-                self.cursor = self.entries.len();
                 return true;
             }
             *last_new = new.clone();
-            let id = self.next_id;
-            self.next_id += 1;
-            last.id = id;
-            self.cursor = self.entries.len();
+            bump_entry(last, &mut self.next_id);
             return true;
         }
         if let (
@@ -4289,14 +4388,10 @@ impl UndoStack {
             }
             if last_before.as_ref() == next_after.as_ref() {
                 self.entries.pop();
-                self.cursor = self.entries.len();
                 return true;
             }
             *last_after = next_after.clone();
-            let id = self.next_id;
-            self.next_id += 1;
-            last.id = id;
-            self.cursor = self.entries.len();
+            bump_entry(last, &mut self.next_id);
             return true;
         }
         if let (
@@ -4324,14 +4419,10 @@ impl UndoStack {
             }
             if last_old == next_new {
                 self.entries.pop();
-                self.cursor = self.entries.len();
                 return true;
             }
             *last_new = next_new.clone();
-            let id = self.next_id;
-            self.next_id += 1;
-            last.id = id;
-            self.cursor = self.entries.len();
+            bump_entry(last, &mut self.next_id);
             return true;
         }
         if let (
@@ -4355,14 +4446,10 @@ impl UndoStack {
             }
             if last_old == next_new {
                 self.entries.pop();
-                self.cursor = self.entries.len();
                 return true;
             }
             *last_new = next_new.clone();
-            let id = self.next_id;
-            self.next_id += 1;
-            last.id = id;
-            self.cursor = self.entries.len();
+            bump_entry(last, &mut self.next_id);
             return true;
         }
         let (
@@ -4392,47 +4479,68 @@ impl UndoStack {
         }
         if last_old == next_new {
             self.entries.pop();
-            self.cursor = self.entries.len();
             return true;
         }
         *last_new = next_new.clone();
-        let id = self.next_id;
-        self.next_id += 1;
-        last.id = id;
-        self.cursor = self.entries.len();
+        bump_entry(last, &mut self.next_id);
         true
     }
 
     pub fn can_undo(&self) -> bool {
-        self.cursor > 0
+        self.entries.iter().any(|entry| entry.applied)
     }
 
     pub fn can_redo(&self) -> bool {
-        self.cursor < self.entries.len()
+        self.entries.iter().any(|entry| !entry.applied)
     }
 
     /// The command that [`Self::undo`] would revert, if any.
     pub fn undo_command(&self) -> Option<&Command> {
-        self.cursor
-            .checked_sub(1)
-            .and_then(|index| self.entries.get(index))
+        self.entries
+            .iter()
+            .filter(|entry| entry.applied)
+            .max_by_key(|entry| entry.seq)
             .map(|entry| &entry.command)
     }
 
     /// The command that [`Self::redo`] would reapply, if any.
     pub fn redo_command(&self) -> Option<&Command> {
-        self.entries.get(self.cursor).map(|entry| &entry.command)
+        self.entries
+            .iter()
+            .filter(|entry| !entry.applied)
+            .min_by_key(|entry| entry.seq)
+            .map(|entry| &entry.command)
     }
 
-    /// Reverts the most recent command. Returns whether an undo happened.
+    /// The newest applied command matching `predicate`, with its global sequence.
+    pub fn undo_candidate_matching<F>(&self, predicate: F) -> Option<(&Command, u64)>
+    where
+        F: Fn(&Command) -> bool,
+    {
+        self.entries
+            .iter()
+            .filter(|entry| entry.applied && predicate(&entry.command))
+            .max_by_key(|entry| entry.seq)
+            .map(|entry| (&entry.command, entry.seq))
+    }
+
+    /// The oldest undone command matching `predicate` (the next redo), with its
+    /// global sequence.
+    pub fn redo_candidate_matching<F>(&self, predicate: F) -> Option<(&Command, u64)>
+    where
+        F: Fn(&Command) -> bool,
+    {
+        self.entries
+            .iter()
+            .filter(|entry| !entry.applied && predicate(&entry.command))
+            .min_by_key(|entry| entry.seq)
+            .map(|entry| (&entry.command, entry.seq))
+    }
+
+    /// Reverts the most recent command. Returns whether an undo changed anything.
     pub fn undo(&mut self, project: &mut Project, refs: &mut RefIndex) -> Result<bool, EditError> {
-        let Some(index) = self.cursor.checked_sub(1) else {
-            return Ok(false);
-        };
-        self.entries[index].command.revert(project, refs)?;
-        self.cursor = index;
-        project.recompute_dirty();
-        Ok(true)
+        self.undo_matching(project, refs, |_| true)
+            .map(|outcome| outcome.command.is_some())
     }
 
     /// Reverts the most recent command and removes it from the history, as if
@@ -4444,30 +4552,118 @@ impl UndoStack {
         project: &mut Project,
         refs: &mut RefIndex,
     ) -> Result<bool, EditError> {
-        let Some(index) = self.cursor.checked_sub(1) else {
+        let Some(index) = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.applied)
+            .max_by_key(|(_, entry)| entry.seq)
+            .map(|(index, _)| index)
+        else {
             return Ok(false);
         };
         self.entries[index].command.revert(project, refs)?;
         self.entries.remove(index);
-        self.cursor = index;
         project.recompute_dirty();
         Ok(true)
     }
 
-    /// Reapplies the next reverted command. Returns whether a redo happened.
+    /// Reapplies the next reverted command. Returns whether a redo changed anything.
     pub fn redo(&mut self, project: &mut Project, refs: &mut RefIndex) -> Result<bool, EditError> {
-        let Some(entry) = self.entries.get(self.cursor) else {
-            return Ok(false);
-        };
-        entry.command.apply(project, refs)?;
-        self.cursor += 1;
-        project.recompute_dirty();
-        Ok(true)
+        self.redo_matching(project, refs, |_| true)
+            .map(|outcome| outcome.command.is_some())
+    }
+
+    /// Reverts the newest applied command matching `predicate`, leaving newer
+    /// applied commands for other documents in place. A guarded command whose
+    /// value was replaced by a newer edit is consumed and the search continues
+    /// with the next matching command; `skipped` keeps the first such command for
+    /// a "changed again later" status message.
+    pub fn undo_matching<F>(
+        &mut self,
+        project: &mut Project,
+        refs: &mut RefIndex,
+        predicate: F,
+    ) -> Result<UndoOutcome, EditError>
+    where
+        F: Fn(&Command) -> bool,
+    {
+        let mut skipped = None;
+        loop {
+            let Some((index, seq)) = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.applied && predicate(&entry.command))
+                .max_by_key(|(_, entry)| entry.seq)
+                .map(|(index, entry)| (index, entry.seq))
+            else {
+                return Ok(UndoOutcome {
+                    command: None,
+                    skipped,
+                });
+            };
+            let command = self.entries[index].command.clone();
+            let changed = command.revert_guarded(project, refs)?;
+            self.entries[index].applied = false;
+            project.recompute_dirty();
+            if changed {
+                return Ok(UndoOutcome {
+                    command: Some((command, seq)),
+                    skipped,
+                });
+            }
+            if skipped.is_none() {
+                skipped = Some(command);
+            }
+        }
+    }
+
+    /// Reapplies the next undone command matching `predicate`, skipping guarded
+    /// entries whose old value was replaced by a newer edit.
+    pub fn redo_matching<F>(
+        &mut self,
+        project: &mut Project,
+        refs: &mut RefIndex,
+        predicate: F,
+    ) -> Result<UndoOutcome, EditError>
+    where
+        F: Fn(&Command) -> bool,
+    {
+        let mut skipped = None;
+        loop {
+            let Some((index, seq)) = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| !entry.applied && predicate(&entry.command))
+                .min_by_key(|(_, entry)| entry.seq)
+                .map(|(index, entry)| (index, entry.seq))
+            else {
+                return Ok(UndoOutcome {
+                    command: None,
+                    skipped,
+                });
+            };
+            let command = self.entries[index].command.clone();
+            let changed = command.apply_guarded(project, refs)?;
+            self.entries[index].applied = true;
+            project.recompute_dirty();
+            if changed {
+                return Ok(UndoOutcome {
+                    command: Some((command, seq)),
+                    skipped,
+                });
+            }
+            if skipped.is_none() {
+                skipped = Some(command);
+            }
+        }
     }
 
     /// The number of undoable commands currently applied.
     pub fn cursor(&self) -> usize {
-        self.cursor
+        self.entries.iter().filter(|entry| entry.applied).count()
     }
 
     /// The total number of entries including redoable ones.
@@ -4482,19 +4678,19 @@ impl UndoStack {
     /// Captures the current position as a save point.
     pub fn save_point(&self) -> SavePoint {
         SavePoint {
-            cursor: self.cursor,
-            fingerprint: self.fingerprint(self.cursor),
+            cursor: self.cursor(),
+            fingerprint: self.fingerprint(),
         }
     }
 
     /// Whether the current state is the same history state as `point`.
     pub fn is_clean_at(&self, point: SavePoint) -> bool {
-        self.cursor == point.cursor && self.fingerprint(self.cursor) == point.fingerprint
+        self.cursor() == point.cursor && self.fingerprint() == point.fingerprint
     }
 
-    fn fingerprint(&self, count: usize) -> u64 {
+    fn fingerprint(&self) -> u64 {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for entry in &self.entries[..count.min(self.entries.len())] {
+        for entry in self.entries.iter().filter(|entry| entry.applied) {
             hash ^= entry.id;
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
@@ -4509,31 +4705,30 @@ impl UndoStack {
         }
     }
 
-    /// Drops history entries targeting a deleted record, adjusting the cursor
-    /// and saved position. Returns the number of entries dropped.
-    pub fn drop_record(
+    fn drop_matching(
         &mut self,
-        table: &str,
-        key: &Key,
+        predicate: impl Fn(&Command) -> bool,
         save_point: &mut SavePoint,
         save_cursor: &mut usize,
     ) -> usize {
-        let old_cursor = self.cursor;
         let old_save = *save_cursor;
         let mut kept = Vec::with_capacity(self.entries.len());
         let mut removed = 0usize;
-        let mut before_cursor = 0usize;
+        let mut applied_seen = 0usize;
         let mut before_save = 0usize;
-        for (index, entry) in self.entries.drain(..).enumerate() {
-            if command_targets_record(&entry.command, table, key) {
+        for entry in self.entries.drain(..) {
+            if predicate(&entry.command) {
                 removed += 1;
-                if index < old_cursor {
-                    before_cursor += 1;
-                }
-                if index < old_save {
-                    before_save += 1;
+                if entry.applied {
+                    if applied_seen < old_save {
+                        before_save += 1;
+                    }
+                    applied_seen += 1;
                 }
             } else {
+                if entry.applied {
+                    applied_seen += 1;
+                }
                 kept.push(entry);
             }
         }
@@ -4541,9 +4736,6 @@ impl UndoStack {
         if removed == 0 {
             return 0;
         }
-        self.cursor = old_cursor
-            .saturating_sub(before_cursor)
-            .min(self.entries.len());
         if before_save > 0 {
             *save_cursor = old_save.saturating_sub(before_save);
             *save_point = SavePoint {
@@ -4554,6 +4746,22 @@ impl UndoStack {
         removed
     }
 
+    /// Drops history entries targeting a deleted record, adjusting the cursor
+    /// and saved position. Returns the number of entries dropped.
+    pub fn drop_record(
+        &mut self,
+        table: &str,
+        key: &Key,
+        save_point: &mut SavePoint,
+        save_cursor: &mut usize,
+    ) -> usize {
+        self.drop_matching(
+            |command| command_targets_record(command, table, key),
+            save_point,
+            save_cursor,
+        )
+    }
+
     /// Drops history entries changing one quest's metadata after a reload.
     pub fn drop_quest_meta(
         &mut self,
@@ -4561,40 +4769,11 @@ impl UndoStack {
         save_point: &mut SavePoint,
         save_cursor: &mut usize,
     ) -> usize {
-        let old_cursor = self.cursor;
-        let old_save = *save_cursor;
-        let mut kept = Vec::with_capacity(self.entries.len());
-        let mut removed = 0usize;
-        let mut before_cursor = 0usize;
-        let mut before_save = 0usize;
-        for (index, entry) in self.entries.drain(..).enumerate() {
-            if command_targets_quest_meta(&entry.command, key) {
-                removed += 1;
-                if index < old_cursor {
-                    before_cursor += 1;
-                }
-                if index < old_save {
-                    before_save += 1;
-                }
-            } else {
-                kept.push(entry);
-            }
-        }
-        self.entries = kept;
-        if removed == 0 {
-            return 0;
-        }
-        self.cursor = old_cursor
-            .saturating_sub(before_cursor)
-            .min(self.entries.len());
-        if before_save > 0 {
-            *save_cursor = old_save.saturating_sub(before_save);
-            *save_point = SavePoint {
-                cursor: usize::MAX,
-                fingerprint: 0,
-            };
-        }
-        removed
+        self.drop_matching(
+            |command| command_targets_quest_meta(command, key),
+            save_point,
+            save_cursor,
+        )
     }
 
     /// Drops history entries targeting fields whose dotted schema path starts
@@ -4610,40 +4789,11 @@ impl UndoStack {
         if prefixes.is_empty() {
             return 0;
         }
-        let old_cursor = self.cursor;
-        let old_save = *save_cursor;
-        let mut kept = Vec::with_capacity(self.entries.len());
-        let mut removed = 0usize;
-        let mut before_cursor = 0usize;
-        let mut before_save = 0usize;
-        for (index, entry) in self.entries.drain(..).enumerate() {
-            if command_targets_schema_field(&entry.command, table, prefixes) {
-                removed += 1;
-                if index < old_cursor {
-                    before_cursor += 1;
-                }
-                if index < old_save {
-                    before_save += 1;
-                }
-            } else {
-                kept.push(entry);
-            }
-        }
-        self.entries = kept;
-        if removed == 0 {
-            return 0;
-        }
-        self.cursor = old_cursor
-            .saturating_sub(before_cursor)
-            .min(self.entries.len());
-        if before_save > 0 {
-            *save_cursor = old_save.saturating_sub(before_save);
-            *save_point = SavePoint {
-                cursor: usize::MAX,
-                fingerprint: 0,
-            };
-        }
-        removed
+        self.drop_matching(
+            |command| command_targets_schema_field(command, table, prefixes),
+            save_point,
+            save_cursor,
+        )
     }
 }
 

@@ -129,6 +129,7 @@ impl Drop for TestHooks {
     fn drop(&mut self) {
         settings::set_config_dir_for_test(None);
         set_startup_path_for_test(None);
+        crate::watch::set_watching_off_for_test(false);
     }
 }
 

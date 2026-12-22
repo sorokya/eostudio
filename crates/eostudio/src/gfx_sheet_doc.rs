@@ -1058,10 +1058,31 @@ pub fn build_gfx_sheet_document(
                 _ => None,
             })
             .on_key(move |event| {
-                Some(Msg::Gfx(GfxMsg::SheetKey {
-                    doc: key_key.clone(),
-                    event: event.clone(),
-                }))
+                if !event.pressed {
+                    return None;
+                }
+                let modifiers = event.modifiers;
+                if modifiers.alt || modifiers.logo {
+                    return None;
+                }
+                let handled = match event.key {
+                    bevel::Key::Left
+                    | bevel::Key::Right
+                    | bevel::Key::Up
+                    | bevel::Key::Down
+                    | bevel::Key::Home
+                    | bevel::Key::End
+                        if !modifiers.ctrl => true,
+                    bevel::Key::Space => true,
+                    bevel::Key::Char('a') if modifiers.ctrl => true,
+                    _ => false,
+                };
+                handled.then(|| {
+                    Msg::Gfx(GfxMsg::SheetKey {
+                        doc: key_key.clone(),
+                        event: event.clone(),
+                    })
+                })
             })
             .on_files_dropped_at(move |point, files| {
                 Some(Msg::Gfx(GfxMsg::SheetFilesDropped {

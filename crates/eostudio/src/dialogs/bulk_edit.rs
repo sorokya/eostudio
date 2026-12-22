@@ -9,7 +9,7 @@
 //! and are noted at the bottom of the field list.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevel::{
     BorderStyle, Button, CheckBox, CheckState, ColorRole, Column, ComboBox, ComboStyle, Edit,
@@ -19,7 +19,7 @@ use bevel::{
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
-use eostudio_core::record::{RefValue, Value};
+use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldRef, FieldType, Role, Schema};
 
 use crate::app::App;
@@ -1094,6 +1094,10 @@ fn apply_changes(app: &mut App, ui: &mut Ui<Msg>) {
     let mut commands = Vec::new();
     let mut applied_fields = 0usize;
     let mut changed_keys: BTreeSet<Key> = BTreeSet::new();
+    // Working record snapshots so several bulk rows on the same record see
+    // earlier changes (and their polymorphic dependents) in order, like the
+    // single-record editor.
+    let mut working: BTreeMap<Key, Record> = BTreeMap::new();
     let project = app.open.as_ref().map(|open| open.project.clone());
     let Some(project_arc) = project else {
         ui.close(dialog.form);
@@ -1121,27 +1125,49 @@ fn apply_changes(app: &mut App, ui: &mut Ui<Msg>) {
         let applicable = applicable_keys(project, &table, &row.field, &keys);
         let mut row_changed = false;
         for key in applicable {
-            let target = RecordRef::new(table.clone(), key.clone());
-            let old = match project
+            let Some(base) = project
                 .tables
                 .get(&table)
                 .and_then(|records| records.get(&key))
-                .and_then(|record| record.get(&row.field.name))
-            {
-                Some(value) => value.clone(),
-                None => continue,
+                .cloned()
+            else {
+                continue;
+            };
+            let record = working.entry(key.clone()).or_insert(base);
+            let Some(old) = record.get(&row.field.name).cloned() else {
+                continue;
             };
             if old == value {
                 continue;
             }
+            let target = RecordRef::new(table.clone(), key.clone());
+            let dependents = edit::polymorphic_dependent_changes_for(
+                project, &target, record, &row.path, &value,
+            );
             row_changed = true;
             changed_keys.insert(key);
+            record.insert(row.field.name.clone(), value.clone());
             commands.push(Command::SetValue {
-                target,
+                target: target.clone(),
                 path: row.path.clone(),
                 old,
                 new: value.clone(),
             });
+            for (dependent_path, dependent_new) in dependents {
+                let Some(dependent_old) = record.get(dependent_path.as_str()).cloned() else {
+                    continue;
+                };
+                if dependent_old == dependent_new {
+                    continue;
+                }
+                record.insert(dependent_path.as_str().to_owned(), dependent_new.clone());
+                commands.push(Command::SetValue {
+                    target: target.clone(),
+                    path: dependent_path,
+                    old: dependent_old,
+                    new: dependent_new,
+                });
+            }
         }
         if row_changed {
             applied_fields += 1;

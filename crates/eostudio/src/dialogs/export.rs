@@ -220,6 +220,10 @@ impl App {
         if self.export_dialog.is_some() {
             return;
         }
+        let committed = self.commit_focused_edit(ui);
+        if self.block_save_if_invalid(ui) || !committed {
+            return;
+        }
         let Some(open) = self.open.as_ref() else {
             status::set_message(ui, self.status, "No project open");
             return;
