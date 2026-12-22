@@ -4170,3 +4170,108 @@ fn ux_shell_maximised_window_fills_desktop_and_keeps_status_bar_inside() {
         );
     }
 }
+
+#[test]
+fn r2_find_search_best_matches_words_exact_name_and_loose_commands_last() {
+    let temp = TempDir::new("r2-search-rank");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let mut project = Project::from_preset("0.3.x", "Search Test").expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+    let name_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .expect("name role")
+        .name
+        .clone();
+    for (key_text, name) in [
+        ("wolf", "Wolf"),
+        ("cave_wolf", "Cave of the Wolf"),
+        ("wolf_fang", "Wolf Fang"),
+        ("cave_bear", "Cave Bear"),
+        ("openf", "Openf"),
+        ("open", "Open"),
+    ] {
+        let mut record = eostudio_core::project::blank_record(&schema);
+        record.insert(name_field.clone(), Value::Str(name.to_owned()));
+        project.insert_record("items", Key::new(key_text).expect("key"), record);
+    }
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+
+    let query = |h: &mut Harness<App>, text: &str| -> Vec<String> {
+        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        let _ = h.render();
+        h.type_text(text);
+        let _ = h.render();
+        let state = &h.app().search_state;
+        let titles: Vec<String> = state
+            .shown
+            .iter()
+            .map(|&index| state.entries[index].text.clone())
+            .collect();
+        assert!(
+            matches!(
+                state.rows.first(),
+                Some(crate::shell::search::SearchRow::Heading(title)) if title == "Best Matches"
+            ),
+            "query {text:?} starts with Best Matches: {:?}",
+            state.rows
+        );
+        titles
+    };
+
+    // Each word matches on its own in any order, and all words must match.
+    let titles = query(&mut h, "wolf cave");
+    assert!(
+        titles.iter().any(|title| title == "Cave of the Wolf"),
+        "words match in any order: {titles:?}"
+    );
+    assert!(
+        !titles.iter().any(|title| title == "Cave Bear"),
+        "every word must match: {titles:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // An exact name always comes first, even in palette mode where commands are first.
+    let titles = query(&mut h, "open");
+    assert_eq!(
+        titles.first().map(String::as_str),
+        Some("Open"),
+        "exact name comes first: {titles:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Loose command matches come after direct matches.
+    let titles = query(&mut h, "openf");
+    let direct = titles
+        .iter()
+        .position(|title| title == "Openf")
+        .expect("direct record match");
+    let loose = titles
+        .iter()
+        .position(|title| title == "Open Formulas")
+        .expect("loose command match");
+    assert!(
+        direct < loose,
+        "loose command comes last after direct matches: {titles:?}"
+    );
+    assert_eq!(
+        titles.last().map(String::as_str),
+        Some("Open Formulas"),
+        "the loose command is the last row: {titles:?}"
+    );
+}

@@ -149,6 +149,11 @@ pub(crate) struct FindState {
     pub(crate) timer: Option<TimerId>,
     focus_timer: Option<TimerId>,
     pub(crate) results: Vec<SearchMatch>,
+    /// Results being collected for an in-place refresh while the old rows stay shown.
+    next_results: Vec<SearchMatch>,
+    refreshing: bool,
+    anchor: Option<SearchMatch>,
+    log_summary: bool,
     /// Item row index (after grouping) to result index.
     pub(crate) view_rows: Vec<usize>,
     pub(crate) current: Option<usize>,
@@ -183,6 +188,10 @@ impl FindState {
             timer: None,
             focus_timer: None,
             results: Vec::new(),
+            next_results: Vec::new(),
+            refreshing: false,
+            anchor: None,
+            log_summary: true,
             view_rows: Vec::new(),
             current: None,
             finished: true,
@@ -230,6 +239,10 @@ impl FindState {
             ui.kill_timer(timer);
         }
         self.results.clear();
+        self.next_results.clear();
+        self.refreshing = false;
+        self.anchor = None;
+        self.log_summary = true;
         self.view_rows.clear();
         self.current = None;
         self.finished = true;
@@ -687,10 +700,12 @@ impl App {
         self.find.reset(ui, None);
     }
 
-    /// Re-runs Find when a project mutation changes names or records.
+    /// Refreshes Find in place when a project mutation changes names or records:
+    /// the old rows stay visible until the new results are ready, then the current
+    /// match is found again by its location.
     pub(crate) fn find_project_revision_changed(&mut self, ui: &mut Ui<Msg>) {
         if self.open.is_some() && !self.find.query.is_empty() {
-            self.restart_find(ui);
+            self.refresh_find_in_place(ui);
         }
     }
 
@@ -820,12 +835,7 @@ impl App {
         ui[query].select_all();
     }
 
-    fn restart_find(&mut self, ui: &mut Ui<Msg>) {
-        self.stop_find_timer(ui);
-        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
-            self.find.refresh_results(ui, None);
-            return;
-        };
+    fn find_query_for(&self, project: &Project) -> SearchQuery {
         let mut scope = SearchScope {
             tables: Default::default(),
             maps: self.find.include_maps,
@@ -836,13 +846,60 @@ impl App {
         if self.find.include_tables {
             scope.tables = project.schemas.keys().cloned().collect();
         }
-        let query = SearchQuery {
+        SearchQuery {
             text: self.find.query.clone(),
             match_case: self.find.match_case,
             whole_word: self.find.whole_word,
             scope,
+        }
+    }
+
+    fn refresh_find_in_place(&mut self, ui: &mut Ui<Msg>) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
         };
+        if self.find.query.is_empty() {
+            return;
+        }
+        if !self.find.refreshing {
+            self.find.anchor = self
+                .find
+                .current
+                .and_then(|row| self.find.view_rows.get(row).copied())
+                .and_then(|result_index| self.find.results.get(result_index))
+                .cloned();
+        }
+        self.stop_find_timer(ui);
+        let query = self.find_query_for(&project);
+        self.find.next_results.clear();
+        self.find.refreshing = true;
+        self.find.log_summary = false;
+        self.find.last_ms = 0;
+        self.find.finished = false;
+        self.find.search_started = Some(Instant::now());
+        self.find.searched_revision = project.revision();
+        if query.text.is_empty() || query.scope.is_empty() {
+            self.find.finished = true;
+            self.find.refreshing = false;
+        } else {
+            self.find.job = Some(SearchJob::new(&project, query));
+            self.find.timer = Some(ui.set_timer(FIND_TICK, Msg::Find(FindMsg::Slice)));
+        }
+        self.find.update_status(ui);
+    }
+
+    fn restart_find(&mut self, ui: &mut Ui<Msg>) {
+        self.stop_find_timer(ui);
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            self.find.refresh_results(ui, None);
+            return;
+        };
+        let query = self.find_query_for(&project);
         self.find.results.clear();
+        self.find.next_results.clear();
+        self.find.refreshing = false;
+        self.find.anchor = None;
+        self.find.log_summary = true;
         self.find.view_rows.clear();
         self.find.current = None;
         self.find.last_ms = 0;
@@ -864,45 +921,54 @@ impl App {
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             self.stop_find_timer(ui);
             self.find.finished = true;
+            self.find.refreshing = false;
             self.find.refresh_results(ui, None);
             return;
         };
         if self.find.searched_revision != 0 && project.revision() != self.find.searched_revision {
-            self.restart_find(ui);
+            self.refresh_find_in_place(ui);
             return;
         }
         let start = Instant::now();
         let mut done = false;
         let mut added = false;
+        let refreshing = self.find.refreshing;
         let mut job = self.find.job.take();
-        if let Some(job_ref) = job.as_mut() {
-            loop {
-                if job_ref.is_done() {
-                    done = true;
-                    break;
-                }
-                match job_ref.step(&project) {
-                    Some(matches) => {
-                        if !matches.is_empty() {
-                            added = true;
-                            self.find.results.extend(matches);
-                        }
-                    }
-                    None => {
+        {
+            let buffer = if refreshing {
+                &mut self.find.next_results
+            } else {
+                &mut self.find.results
+            };
+            if let Some(job_ref) = job.as_mut() {
+                loop {
+                    if job_ref.is_done() {
                         done = true;
                         break;
                     }
+                    match job_ref.step(&project) {
+                        Some(matches) => {
+                            if !matches.is_empty() {
+                                added = true;
+                                buffer.extend(matches);
+                            }
+                        }
+                        None => {
+                            done = true;
+                            break;
+                        }
+                    }
+                    if job_ref.is_done() {
+                        done = true;
+                        break;
+                    }
+                    if start.elapsed() >= FIND_SLICE_BUDGET {
+                        break;
+                    }
                 }
-                if job_ref.is_done() {
-                    done = true;
-                    break;
-                }
-                if start.elapsed() >= FIND_SLICE_BUDGET {
-                    break;
-                }
+            } else {
+                done = true;
             }
-        } else {
-            done = true;
         }
         if done {
             self.find.job = None;
@@ -910,23 +976,58 @@ impl App {
             self.find.last_ms = self.find.search_started.map_or(0, |started| {
                 started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
             });
+            let was_refreshing = self.find.refreshing;
+            self.find.refreshing = false;
             self.stop_find_timer(ui);
-            let total = self.find.results.len();
-            let groups: std::collections::HashSet<_> =
-                self.find.results.iter().map(SearchMatch::group).collect();
-            let summary = format!(
-                "Find: {total} result{} in {} group{} ({} ms)",
-                if total == 1 { "" } else { "s" },
-                groups.len(),
-                if groups.len() == 1 { "" } else { "s" },
-                self.find.last_ms
-            );
-            self.log_output(ui, summary);
+            if was_refreshing {
+                std::mem::swap(&mut self.find.results, &mut self.find.next_results);
+                self.find.next_results.clear();
+                let anchor = self.find.anchor.take();
+                self.find.current = None;
+                self.find.refresh_results(ui, Some(&project));
+                if let Some(anchor) = anchor
+                    && let Some(row) = self
+                        .find
+                        .view_rows
+                        .iter()
+                        .position(|&index| {
+                            self.find.results.get(index).is_some_and(|found| {
+                                found.location == anchor.location && found.text == anchor.text
+                            })
+                        })
+                        .or_else(|| {
+                            self.find.view_rows.iter().position(|&index| {
+                                self.find
+                                    .results
+                                    .get(index)
+                                    .is_some_and(|found| found.location == anchor.location)
+                            })
+                        })
+                {
+                    self.find.current = Some(row);
+                    let list = self.find.widgets.list;
+                    ui[list].select(Some(row));
+                }
+            } else {
+                let total = self.find.results.len();
+                let groups: std::collections::HashSet<_> =
+                    self.find.results.iter().map(SearchMatch::group).collect();
+                if self.find.log_summary {
+                    let summary = format!(
+                        "Find: {total} result{} in {} group{} ({} ms)",
+                        if total == 1 { "" } else { "s" },
+                        groups.len(),
+                        if groups.len() == 1 { "" } else { "s" },
+                        self.find.last_ms
+                    );
+                    self.log_output(ui, summary);
+                }
+                if added || done {
+                    self.find.refresh_results(ui, Some(&project));
+                }
+            }
         } else {
             self.find.job = job;
-        }
-        if added || done {
-            self.find.refresh_results(ui, Some(&project));
         }
     }
 
