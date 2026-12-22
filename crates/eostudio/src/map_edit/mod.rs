@@ -77,6 +77,14 @@ impl StampState {
     }
 }
 
+/// The previous single click's paint work, kept briefly so a double-click can
+/// take it back before opening the entity instead.
+#[derive(Debug, Clone)]
+pub struct LastClickPaint {
+    pub tile: (i32, i32),
+    pub undo_cursor_before: usize,
+}
+
 /// Live drag state for one brush/eraser/fill stroke.
 #[derive(Debug, Clone)]
 pub struct ActiveStroke {
@@ -104,6 +112,7 @@ pub struct EditState {
     /// Current stamp records per entity layer.
     pub stamps: HashMap<String, StampState>,
     pub active_stroke: Option<ActiveStroke>,
+    pub last_click_paint: Option<LastClickPaint>,
     /// Current iso selection (Select tool, M7 D32).
     pub selection: Option<select::Selection>,
     /// Live selection drag gesture while the mouse is held.
@@ -137,6 +146,7 @@ impl EditState {
             grid_selection: HashMap::new(),
             stamps: HashMap::new(),
             active_stroke: None,
+            last_click_paint: None,
             selection: None,
             selection_drag: None,
             paste_preview: None,
@@ -590,6 +600,75 @@ pub fn sign_update_message(record: &mut Record, message: &str) {
     );
 }
 
+fn reference_is_empty(value: Option<&Value>) -> bool {
+    matches!(
+        value,
+        None | Some(Value::Ref(RefValue::None)) | Some(Value::Int(0))
+    )
+}
+
+fn missing_reference_label(fields: &[Field], record: &Record) -> Option<String> {
+    for field in fields {
+        if field.reserved || !field.applies_to(record) {
+            continue;
+        }
+        let presentation = field.presentation_for(record);
+        let is_reference = presentation.reference.is_some()
+            || presentation
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Ref));
+        if let FieldType::Struct(subfields) = &field.ty {
+            let empty = Record::new();
+            let inner = match record.get(&field.name) {
+                Some(Value::Struct(inner)) => inner,
+                _ => &empty,
+            };
+            if let Some(label) = missing_reference_label(subfields, inner) {
+                return Some(label);
+            }
+            continue;
+        }
+        if is_reference && reference_is_empty(record.get(&field.name)) {
+            let label = presentation
+                .label
+                .clone()
+                .filter(|label| !label.trim().is_empty())
+                .unwrap_or_else(|| crate::display::field_label(field));
+            return Some(label);
+        }
+    }
+    None
+}
+
+/// Why the active paint tool cannot paint the current entity stamp, if its
+/// required reference (for example the NPC on an NPC spawn) is empty. The
+/// message names the field from the schema ("Choose an NPC first").
+pub(crate) fn paint_block_reason(schema: &Schema, edit: &EditState) -> Option<String> {
+    if !matches!(edit.tool, Tool::Brush | Tool::Fill) {
+        return None;
+    }
+    let LayerId::Entity(key) = &edit.active_layer else {
+        return None;
+    };
+    let def = schema.entity_layer(key)?;
+    let stamp = edit.stamp(key)?;
+    let empty = Record::new();
+    let mut records: Vec<&Record> = stamp.records.iter().collect();
+    if records.is_empty() {
+        records.push(&empty);
+    }
+    for record in records {
+        if let Some(label) = missing_reference_label(&def.fields, record) {
+            return Some(format!(
+                "Choose {} first",
+                crate::display::with_article(&label)
+            ));
+        }
+    }
+    None
+}
+
 /// Handles one palette/layer/tool message.
 pub fn handle_edit(
     app: &mut crate::app::App,
@@ -666,6 +745,15 @@ pub fn handle_edit(
             return;
         }
         _ => {}
+    }
+    if matches!(
+        &edit_msg,
+        MapEditMsg::SetTool(_) | MapEditMsg::SetActiveLayer(_) | MapEditMsg::CopyLayer { .. }
+    ) {
+        stroke::finalize_stroke(app, ui, index);
+        if let Some(doc) = app.documents[index].map.as_mut() {
+            doc.edit.last_click_paint = None;
+        }
     }
     let toggled_layer = matches!(&edit_msg, MapEditMsg::ToggleLayerVisibility { .. });
     let force = matches!(
@@ -1126,6 +1214,32 @@ pub fn handle_mouse(
     }
     if clipboard::handle_mouse(app, ui, doc_key, event) {
         return;
+    }
+    if matches!(
+        event.kind,
+        bevel::MouseKind::Down(bevel::MouseButton::Left) if event.clicks >= 2
+    ) && let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    {
+        let tile = app.documents[index]
+            .map
+            .as_ref()
+            .map(|doc| doc.tile_at_point((event.position.x, event.position.y)));
+        if let Some(tile) = tile
+            && stroke::has_activation_target(app, doc_key, tile)
+        {
+            let tool = app.documents[index].map.as_ref().map(|doc| doc.edit.tool);
+            match tool {
+                Some(tools::Tool::Select) => return,
+                Some(tools::Tool::Brush | tools::Tool::Eraser | tools::Tool::Fill) => {
+                    stroke::rollback_click_stroke(app, ui, index, tile);
+                    return;
+                }
+                _ => {}
+            }
+        }
     }
     if let Some(index) = app
         .documents
