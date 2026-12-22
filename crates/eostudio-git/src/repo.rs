@@ -49,6 +49,109 @@ pub enum StatusKind {
     TypeChanged,
 }
 
+#[cfg(test)]
+thread_local! {
+    static INDEX_SORTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_index_sorts_for_test() {
+    INDEX_SORTS.with(|sorts| sorts.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn index_sorts_for_test() -> usize {
+    INDEX_SORTS.with(|sorts| sorts.get())
+}
+
+fn sort_index_once(index: &mut gix::index::File) {
+    index.sort_entries();
+    #[cfg(test)]
+    INDEX_SORTS.with(|sorts| sorts.set(sorts.get() + 1));
+}
+
+/// The kind of merge conflict recorded in the index stages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictKind {
+    BothModified,
+    BothAdded,
+    DeletedByUs,
+    DeletedByThem,
+    BothDeleted,
+    AddedByUs,
+    AddedByThem,
+    Other,
+}
+
+/// Which side of a conflicted file to keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictSide {
+    Mine,
+    Theirs,
+}
+
+/// What a staging operation did, including conflicted files it refused because
+/// they still contain conflict markers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StageOutcome {
+    pub staged: Vec<String>,
+    pub refused_conflict_markers: Vec<String>,
+}
+
+impl StageOutcome {
+    pub fn is_empty(&self) -> bool {
+        self.staged.is_empty() && self.refused_conflict_markers.is_empty()
+    }
+}
+
+/// An operation in progress in the repository, read from its state files.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum RepoOperation {
+    #[default]
+    None,
+    Merge {
+        heads: Vec<String>,
+        message: String,
+    },
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+impl RepoOperation {
+    pub fn merge_in_progress(&self) -> bool {
+        matches!(self, Self::Merge { .. })
+    }
+
+    pub fn in_progress(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    /// Plain name for a commit-blocking operation, if any.
+    pub fn blocking_name(&self) -> Option<&'static str> {
+        match self {
+            Self::None | Self::Merge { .. } => None,
+            Self::Rebase => Some("rebase"),
+            Self::CherryPick => Some("cherry-pick"),
+            Self::Revert => Some("revert"),
+        }
+    }
+
+    pub fn merge_heads(&self) -> &[String] {
+        match self {
+            Self::Merge { heads, .. } => heads,
+            _ => &[],
+        }
+    }
+
+    pub fn merge_message(&self) -> Option<&str> {
+        match self {
+            Self::Merge { message, .. } if !message.is_empty() => Some(message),
+            _ => None,
+        }
+    }
+}
+
 /// A single path's git status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileStatus {
@@ -61,6 +164,10 @@ pub struct FileStatus {
     pub untracked: bool,
     /// The path has unresolved conflict stages in the index.
     pub conflicted: bool,
+    /// What kind of conflict the index stages describe, when conflicted.
+    pub conflict_kind: Option<ConflictKind>,
+    /// Whether a conflicted blob looks binary (contains NUL in its first bytes).
+    pub binary: bool,
 }
 
 impl FileStatus {
@@ -101,6 +208,13 @@ impl GitOutput {
         }
         out
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutoCrlf {
+    False,
+    True,
+    Input,
 }
 
 /// A git repository opened with `gix`.
@@ -278,24 +392,132 @@ impl GitRepo {
 
         // Make sure conflicted index stages are reported even if the status walker did not
         // emit them (for example a merge with no worktree change on our side).
+        let mut conflicts: BTreeMap<String, ConflictStages> = BTreeMap::new();
         if let Some(index) = self.repo.try_index()? {
             for entry in index.entries() {
                 if entry.stage() != Stage::Unconflicted {
                     let path = lossy(entry.path(&index));
-                    update_status(&mut entries, &path, |status| {
-                        status.conflicted = true;
-                    });
+                    let stages = conflicts.entry(path).or_default();
+                    match entry.stage() {
+                        Stage::Base => stages.base = Some(entry.id),
+                        Stage::Ours => stages.ours = Some(entry.id),
+                        Stage::Theirs => stages.theirs = Some(entry.id),
+                        Stage::Unconflicted => {}
+                    }
                 }
             }
+        }
+        for (path, stages) in conflicts {
+            let kind = stages.kind();
+            let binary = stages.ids().into_iter().any(|id| self.blob_is_binary(id));
+            update_status(&mut entries, &path, |status| {
+                status.conflicted = true;
+                status.conflict_kind = Some(kind);
+                status.binary = binary;
+                status.unstaged = None;
+            });
         }
 
         Ok(entries.into_values().collect())
     }
 
+    fn blob_is_binary(&self, id: gix::ObjectId) -> bool {
+        self.repo
+            .find_blob(id)
+            .map(|blob| looks_binary(&blob.data))
+            .unwrap_or(false)
+    }
+
+    fn auto_crlf(&self) -> AutoCrlf {
+        let config = self.repo.config_snapshot();
+        let Some(value) = config.string("core.autocrlf") else {
+            return if config.boolean("core.autocrlf") == Some(true) {
+                AutoCrlf::True
+            } else {
+                AutoCrlf::False
+            };
+        };
+        match value.to_str_lossy().trim().to_ascii_lowercase().as_str() {
+            "true" | "yes" | "on" | "1" => AutoCrlf::True,
+            "input" => AutoCrlf::Input,
+            _ => AutoCrlf::False,
+        }
+    }
+
+    /// Applies Git's clean conversion (worktree -> index) for `core.autocrlf`.
+    fn clean_bytes(&self, bytes: &[u8], mode: Mode) -> Vec<u8> {
+        if mode.contains(Mode::SYMLINK) || looks_binary(bytes) {
+            return bytes.to_vec();
+        }
+        match self.auto_crlf() {
+            AutoCrlf::True | AutoCrlf::Input => convert_crlf_to_lf(bytes),
+            AutoCrlf::False => bytes.to_vec(),
+        }
+    }
+
+    /// Applies Git's smudge conversion (index -> worktree) for `core.autocrlf`.
+    fn smudge_bytes(&self, bytes: &[u8], mode: Mode) -> Vec<u8> {
+        if mode.contains(Mode::SYMLINK) || looks_binary(bytes) {
+            return bytes.to_vec();
+        }
+        match self.auto_crlf() {
+            AutoCrlf::True => convert_lf_to_crlf(bytes),
+            AutoCrlf::False | AutoCrlf::Input => bytes.to_vec(),
+        }
+    }
+
+    /// Reads the repository state files to detect a merge, rebase, cherry-pick or revert.
+    pub fn operation_state(&self) -> Result<RepoOperation> {
+        let git_dir = self.git_dir();
+        if git_dir.join("rebase-merge").is_dir() || git_dir.join("rebase-apply").is_dir() {
+            return Ok(RepoOperation::Rebase);
+        }
+        if git_dir.join("CHERRY_PICK_HEAD").is_file() {
+            return Ok(RepoOperation::CherryPick);
+        }
+        if git_dir.join("REVERT_HEAD").is_file() {
+            return Ok(RepoOperation::Revert);
+        }
+        let merge_head = git_dir.join("MERGE_HEAD");
+        if merge_head.is_file() {
+            let text = std::fs::read_to_string(&merge_head)?;
+            let heads: Vec<String> = text
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let message = std::fs::read_to_string(git_dir.join("MERGE_MSG"))
+                .unwrap_or_default()
+                .trim_end()
+                .to_owned();
+            return Ok(RepoOperation::Merge { heads, message });
+        }
+        Ok(RepoOperation::None)
+    }
+
     /// Stages one or more paths (files or directories) from the working tree.
+    ///
+    /// Conflicted files that still contain conflict markers are refused with
+    /// [`GitError::ConflictMarkers`] after any other paths in the batch have
+    /// been staged. Call [`Self::stage_checked`] to inspect a partial outcome.
     pub fn stage(&self, paths: &[&str]) -> Result<()> {
+        let outcome = self.stage_checked(paths)?;
+        if !outcome.refused_conflict_markers.is_empty() {
+            return Err(GitError::ConflictMarkers {
+                paths: outcome.refused_conflict_markers,
+            });
+        }
+        Ok(())
+    }
+
+    /// Stages one or more paths, returning which paths were staged and which
+    /// conflicted files were refused because they still contain conflict
+    /// markers. The index is read and sorted once per call.
+    pub fn stage_checked(&self, paths: &[&str]) -> Result<StageOutcome> {
+        let mut outcome = StageOutcome::default();
         if paths.is_empty() {
-            return Ok(());
+            return Ok(outcome);
         }
         let mut files = BTreeSet::new();
         for path in paths {
@@ -317,34 +539,67 @@ impl GitRepo {
         }
 
         let mut index = self.index_for_update()?;
+        let conflicted: BTreeSet<String> = index
+            .entries()
+            .iter()
+            .filter(|entry| entry.stage() != Stage::Unconflicted)
+            .map(|entry| lossy(entry.path(&index)))
+            .collect();
+        let mut refused = BTreeSet::new();
+        let mut to_stage = BTreeSet::new();
         for path in files {
+            if conflicted.contains(&path) {
+                let full = self.root.join(&path);
+                if let Ok(meta) = std::fs::symlink_metadata(&full)
+                    && meta.is_file()
+                    && std::fs::read(&full)
+                        .map(|bytes| has_conflict_markers(&bytes))
+                        .unwrap_or(false)
+                {
+                    refused.insert(path);
+                    continue;
+                }
+            }
+            to_stage.insert(path);
+        }
+        outcome.refused_conflict_markers = refused.into_iter().collect();
+        if to_stage.is_empty() {
+            return Ok(outcome);
+        }
+
+        // Remove every replaced path in one pass over the index.
+        index.remove_entries(|_, current, _| {
+            std::str::from_utf8(current).is_ok_and(|path| to_stage.contains(path))
+        });
+        for path in to_stage {
             let full = self.root.join(&path);
             let meta = match std::fs::symlink_metadata(&full) {
                 Ok(meta) => Some(meta),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error.into()),
             };
-            let path_bstr = BStr::new(path.as_bytes());
-            index.remove_entries(|_, current, _| current == path_bstr);
             if let Some(meta) = meta {
                 if meta.is_dir() {
                     continue;
                 }
+                let mode = file_mode(&meta);
                 let bytes = if meta.file_type().is_symlink() {
                     let target = std::fs::read_link(&full)?;
                     target.as_os_str().as_encoded_bytes().to_vec()
                 } else {
-                    std::fs::read(&full)?
+                    let raw = std::fs::read(&full)?;
+                    self.clean_bytes(&raw, mode)
                 };
                 let blob = self.repo.write_blob(&bytes)?.detach();
                 let stat = git_stat(&full)?;
-                let mode = file_mode(&meta);
+                let path_bstr = BStr::new(path.as_bytes());
                 index.dangerously_push_entry(stat, blob, Flags::empty(), mode, path_bstr);
             }
-            index.sort_entries();
+            outcome.staged.push(path);
         }
+        sort_index_once(&mut index);
         write_index(&mut index)?;
-        Ok(())
+        Ok(outcome)
     }
 
     /// Unstages paths, resetting index entries to `HEAD` (or removing them for a new repo).
@@ -370,27 +625,16 @@ impl GitRepo {
                 .iter()
                 .any(|matcher| path == matcher || path.starts_with(&format!("{matcher}/")))
         };
-        let mut entries: Vec<String> = index
-            .entries()
-            .iter()
-            .map(|entry| lossy(entry.path(&index)))
-            .filter(|path| matches_path(path))
-            .collect();
+        index.remove_entries(|_, current, _| std::str::from_utf8(current).is_ok_and(matches_path));
         if let Some(tree) = &head_tree {
             let mut head_blobs = BTreeMap::new();
             collect_tree_blobs(&self.repo, tree, "", &mut head_blobs)?;
-            entries.extend(head_blobs.keys().filter(|path| matches_path(path)).cloned());
-        }
-        entries.sort();
-        entries.dedup();
-
-        for path in entries {
-            let path_bstr = BStr::new(path.as_bytes());
-            index.remove_entries(|_, current, _| current == path_bstr);
-            if let Some(tree) = &head_tree
-                && let Some(entry) = tree.lookup_entry_by_path(&path)?
-            {
+            for path in head_blobs.keys().filter(|path| matches_path(path)) {
+                let Some(entry) = tree.lookup_entry_by_path(path)? else {
+                    continue;
+                };
                 let mode = index_mode(entry.mode().kind());
+                let path_bstr = BStr::new(path.as_bytes());
                 index.dangerously_push_entry(
                     Stat::default(),
                     entry.object_id(),
@@ -399,9 +643,295 @@ impl GitRepo {
                     path_bstr,
                 );
             }
-            index.sort_entries();
         }
+        sort_index_once(&mut index);
         write_index(&mut index)?;
+        Ok(())
+    }
+
+    /// Resolves one conflicted path by keeping `side`, writing that version to the
+    /// working tree (or deleting the file when that side deleted it) and staging it.
+    pub fn resolve_conflict(&self, path: &str, side: ConflictSide) -> Result<()> {
+        let path = normalize_repo_path(path);
+        self.resolve_conflicts(&[(path, side)])
+    }
+
+    /// Resolves every conflicted path by keeping `side`. Returns the resolved paths.
+    pub fn resolve_all_conflicts(&self, side: ConflictSide) -> Result<Vec<String>> {
+        let index = self.open_index()?;
+        let paths: Vec<String> = conflicted_paths(&index);
+        let choices: Vec<(String, ConflictSide)> =
+            paths.iter().map(|path| (path.clone(), side)).collect();
+        self.resolve_conflicts(&choices)?;
+        Ok(paths)
+    }
+
+    fn resolve_conflicts(&self, choices: &[(String, ConflictSide)]) -> Result<()> {
+        if choices.is_empty() {
+            return Ok(());
+        }
+        let mut index = self.index_for_update()?;
+        let mut selected: Vec<(String, Option<(gix::ObjectId, Mode)>)> = Vec::new();
+        for (path, side) in choices {
+            let path = normalize_repo_path(path);
+            let path_bstr = BStr::new(path.as_bytes());
+            let wanted_stage = match side {
+                ConflictSide::Mine => Stage::Ours,
+                ConflictSide::Theirs => Stage::Theirs,
+            };
+            let mut chosen = None;
+            let mut conflicted = false;
+            for entry in index.entries() {
+                if entry.path(&index) != path_bstr {
+                    continue;
+                }
+                if entry.stage() != Stage::Unconflicted {
+                    conflicted = true;
+                }
+                if entry.stage() == wanted_stage {
+                    chosen = Some((entry.id, entry.mode));
+                }
+            }
+            if !conflicted {
+                return Err(GitError::InvalidInput(format!(
+                    "path `{path}` is not in conflict"
+                )));
+            }
+            selected.push((path, chosen));
+        }
+        let paths: BTreeSet<String> = selected.iter().map(|(path, _)| path.clone()).collect();
+        index.remove_entries(|_, current, _| {
+            std::str::from_utf8(current).is_ok_and(|path| paths.contains(path))
+        });
+        for (path, chosen) in selected {
+            let full = self.root.join(&path);
+            match chosen {
+                Some((id, mode)) => {
+                    let blob = self.repo.find_blob(id)?;
+                    let bytes = self.smudge_bytes(&blob.data, mode);
+                    write_worktree_file(&full, &bytes, mode)?;
+                    let stat = git_stat(&full)?;
+                    let path_bstr = BStr::new(path.as_bytes());
+                    index.dangerously_push_entry(stat, id, Flags::empty(), mode, path_bstr);
+                }
+                None => match std::fs::remove_file(&full) {
+                    Ok(()) => prune_empty_parents(&self.root, &full),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                },
+            }
+        }
+        sort_index_once(&mut index);
+        write_index(&mut index)?;
+        Ok(())
+    }
+
+    /// Puts paths back to their state in the last commit, deleting untracked files.
+    pub fn discard(&self, paths: &[&str]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let head_tree = match self.repo.head()? {
+            head if head.is_unborn() => None,
+            head => {
+                let commit_id = head.id().ok_or(GitError::NoHead)?.detach();
+                let commit = self.repo.find_commit(commit_id)?;
+                Some(commit.tree()?)
+            }
+        };
+        let mut index = self.index_for_update()?;
+        let paths: BTreeSet<String> = paths.iter().map(|path| normalize_repo_path(path)).collect();
+        index.remove_entries(|_, current, _| {
+            std::str::from_utf8(current).is_ok_and(|path| paths.contains(path))
+        });
+        for path in &paths {
+            let full = self.root.join(path);
+            let head_entry = match &head_tree {
+                Some(tree) => tree.lookup_entry_by_path(path)?,
+                None => None,
+            };
+            match head_entry {
+                Some(entry) if entry.mode().is_blob() => {
+                    let blob = self.repo.find_blob(entry.object_id())?;
+                    let mode = index_mode(entry.mode().kind());
+                    let bytes = self.smudge_bytes(&blob.data, mode);
+                    write_worktree_file(&full, &bytes, mode)?;
+                    let stat = git_stat(&full)?;
+                    let path_bstr = BStr::new(path.as_bytes());
+                    index.dangerously_push_entry(
+                        stat,
+                        entry.object_id(),
+                        Flags::empty(),
+                        mode,
+                        path_bstr,
+                    );
+                }
+                _ => {
+                    remove_worktree_path(&self.root, &full)?;
+                }
+            }
+        }
+        sort_index_once(&mut index);
+        write_index(&mut index)?;
+        Ok(())
+    }
+
+    /// Restores the repository to the state before a conflicted merge started.
+    ///
+    /// Untracked files and unrelated local edits are left alone. If a file that
+    /// the merge touched has local edits that aborting would destroy, the abort is
+    /// refused before anything is changed.
+    pub fn abort_merge(&self) -> Result<()> {
+        let operation = self.operation_state()?;
+        let RepoOperation::Merge { .. } = operation else {
+            return Err(GitError::InvalidInput("no merge is in progress".to_owned()));
+        };
+        let head_commit_id = self.repo.head()?.id().ok_or(GitError::NoHead)?.detach();
+        let head_commit = self.repo.find_commit(head_commit_id)?;
+        let head_tree = head_commit.tree()?;
+        let head_tree_id = head_commit.tree_id()?.detach();
+        let mut head_blobs = BTreeMap::new();
+        collect_tree_blobs(&self.repo, &head_tree, "", &mut head_blobs)?;
+
+        let index = self.open_index()?;
+        let mut conflict_stages: BTreeMap<String, ConflictStages> = BTreeMap::new();
+        let mut index_ids: BTreeMap<String, gix::ObjectId> = BTreeMap::new();
+        for entry in index.entries() {
+            let path = lossy(entry.path(&index));
+            match entry.stage() {
+                Stage::Unconflicted => {
+                    index_ids.insert(path, entry.id);
+                }
+                Stage::Base => conflict_stages.entry(path).or_default().base = Some(entry.id),
+                Stage::Ours => conflict_stages.entry(path).or_default().ours = Some(entry.id),
+                Stage::Theirs => conflict_stages.entry(path).or_default().theirs = Some(entry.id),
+            }
+        }
+        let mut affected = BTreeSet::new();
+        for (path, id) in &index_ids {
+            if head_blobs.get(path) != Some(id) {
+                affected.insert(path.clone());
+            }
+        }
+        for path in head_blobs.keys() {
+            if !index_ids.contains_key(path) {
+                affected.insert(path.clone());
+            }
+        }
+        for path in conflict_stages.keys() {
+            affected.insert(path.clone());
+        }
+
+        let statuses = self.status()?;
+        let untracked: BTreeSet<String> = statuses
+            .iter()
+            .filter(|entry| entry.untracked)
+            .map(|entry| entry.path.clone())
+            .collect();
+        let merge_head_time = std::fs::metadata(self.git_dir().join("MERGE_HEAD"))
+            .and_then(|meta| meta.modified())
+            .ok();
+        let mut refused = Vec::new();
+        for path in &affected {
+            if untracked.contains(path) {
+                continue;
+            }
+            let full = self.root.join(path);
+            let disk = match std::fs::read(&full) {
+                Ok(bytes) => Some(bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) if error.kind() == std::io::ErrorKind::IsADirectory => None,
+                Err(error) => return Err(error.into()),
+            };
+            let head_bytes = match head_blobs.get(path) {
+                Some(id) => Some(self.repo.find_blob(*id)?.data.clone()),
+                None => None,
+            };
+            if conflict_stages.contains_key(path) {
+                if disk == head_bytes {
+                    continue;
+                }
+                let stages = &conflict_stages[path];
+                let mut matches_stage = false;
+                if let Some(disk) = &disk {
+                    for id in stages.ids() {
+                        if self.repo.find_blob(id).is_ok_and(|blob| &blob.data == disk) {
+                            matches_stage = true;
+                            break;
+                        }
+                    }
+                }
+                let has_markers = disk
+                    .as_ref()
+                    .is_some_and(|bytes| has_conflict_markers(bytes));
+                let edited_after_merge = merge_head_time.is_some_and(|merge_time| {
+                    std::fs::metadata(&full)
+                        .and_then(|meta| meta.modified())
+                        .is_ok_and(|worktree_time| worktree_time > merge_time)
+                });
+                let expected_deletion =
+                    disk.is_none() && stages.ours.is_none() && stages.theirs.is_none();
+                if (!matches_stage && !has_markers && !expected_deletion)
+                    || (has_markers && !matches_stage && edited_after_merge)
+                {
+                    refused.push(path.clone());
+                }
+            } else {
+                // A non-conflicted path the merge changed or added. Its working
+                // copy must still equal the staged merge result.
+                let expected = match index_ids.get(path) {
+                    Some(id) => Some(self.repo.find_blob(*id)?.data.clone()),
+                    None => None,
+                };
+                if disk != expected {
+                    refused.push(path.clone());
+                }
+            }
+        }
+        if !refused.is_empty() {
+            return Err(GitError::AbortWouldLoseChanges { paths: refused });
+        }
+
+        for path in &affected {
+            if untracked.contains(path) {
+                continue;
+            }
+            let full = self.root.join(path);
+            match head_blobs.get(path) {
+                Some(id) => {
+                    let blob = self.repo.find_blob(*id)?;
+                    let mode = head_tree
+                        .lookup_entry_by_path(path)?
+                        .map(|entry| index_mode(entry.mode().kind()))
+                        .unwrap_or(Mode::FILE);
+                    let bytes = self.smudge_bytes(&blob.data, mode);
+                    write_worktree_file(&full, &bytes, mode)?;
+                }
+                None => remove_worktree_path(&self.root, &full)?,
+            }
+        }
+        let mut restored_index = self.repo.index_from_tree(&head_tree_id)?;
+        sort_index_once(&mut restored_index);
+        write_index(&mut restored_index)?;
+        self.clear_merge_state()?;
+        Ok(())
+    }
+
+    fn clear_merge_state(&self) -> Result<()> {
+        for name in [
+            "MERGE_HEAD",
+            "MERGE_MSG",
+            "MERGE_MODE",
+            "MERGE_RR",
+            "AUTO_MERGE",
+            "SQUASH_MSG",
+        ] {
+            match std::fs::remove_file(self.git_dir().join(name)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         Ok(())
     }
 
@@ -411,6 +941,12 @@ impl GitRepo {
             return Err(GitError::InvalidInput(
                 "commit message must not be empty".to_owned(),
             ));
+        }
+        let operation = self.operation_state()?;
+        if let Some(name) = operation.blocking_name() {
+            return Err(GitError::OperationInProgress {
+                operation: name.to_owned(),
+            });
         }
         let index = self.open_index()?;
         if index
@@ -423,14 +959,26 @@ impl GitRepo {
             ));
         }
         let tree_id = self.write_tree_from_index(&index)?;
-        let parents: Vec<gix::ObjectId> = match self.repo.head()?.id() {
+        let mut parents: Vec<gix::ObjectId> = match self.repo.head()?.id() {
             Some(id) => vec![id.detach()],
             None => Vec::new(),
         };
+        let merging = operation.merge_in_progress();
+        if merging {
+            for head in operation.merge_heads() {
+                let id = self.repo.rev_parse_single(head.as_str())?.detach();
+                if !parents.contains(&id) {
+                    parents.push(id);
+                }
+            }
+        }
         let commit_id = self
             .repo
             .commit("HEAD", message, tree_id, parents)?
             .detach();
+        if merging {
+            self.clear_merge_state()?;
+        }
         let commit = self.repo.find_commit(commit_id)?;
         commit_info(&commit)
     }
@@ -815,6 +1363,146 @@ impl GitRepo {
     }
 }
 
+#[derive(Debug, Default)]
+struct ConflictStages {
+    base: Option<gix::ObjectId>,
+    ours: Option<gix::ObjectId>,
+    theirs: Option<gix::ObjectId>,
+}
+
+impl ConflictStages {
+    fn ids(&self) -> Vec<gix::ObjectId> {
+        [self.base, self.ours, self.theirs]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    fn kind(&self) -> ConflictKind {
+        match (self.ours.is_some(), self.theirs.is_some()) {
+            (true, true) => {
+                if self.base.is_some() {
+                    ConflictKind::BothModified
+                } else {
+                    ConflictKind::BothAdded
+                }
+            }
+            (false, true) => ConflictKind::DeletedByUs,
+            (true, false) => ConflictKind::DeletedByThem,
+            (false, false) => ConflictKind::BothDeleted,
+        }
+    }
+}
+
+fn conflicted_paths(index: &gix::index::State) -> Vec<String> {
+    let mut paths: BTreeSet<String> = BTreeSet::new();
+    for entry in index.entries() {
+        if entry.stage() != Stage::Unconflicted {
+            paths.insert(lossy(entry.path(index)));
+        }
+    }
+    paths.into_iter().collect()
+}
+
+fn looks_binary(bytes: &[u8]) -> bool {
+    bytes.iter().take(8000).any(|&byte| byte == 0)
+}
+
+fn convert_crlf_to_lf(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\r' && index + 1 < bytes.len() && bytes[index + 1] == b'\n' {
+            out.push(b'\n');
+            index += 2;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    out
+}
+
+fn convert_lf_to_crlf(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 8);
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == b'\n' && (index == 0 || bytes[index - 1] != b'\r') {
+            out.push(b'\r');
+        }
+        out.push(byte);
+    }
+    out
+}
+
+/// True when a file's bytes still carry Git conflict markers. Binary files
+/// (those with a NUL in the first 8000 bytes) are not text and never match.
+fn has_conflict_markers(bytes: &[u8]) -> bool {
+    if looks_binary(bytes) {
+        return false;
+    }
+    for line in bytes.split(|&byte| byte == b'\n') {
+        let line = std::str::from_utf8(line)
+            .ok()
+            .map(|line| line.strip_suffix('\r').unwrap_or(line))
+            .unwrap_or("");
+        if line == "=======" {
+            return true;
+        }
+        for marker in ["<<<<<<<", ">>>>>>>", "|||||||"] {
+            if let Some(rest) = line.strip_prefix(marker)
+                && (rest.is_empty() || rest.starts_with([' ', '\t']))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if mode.contains(Mode::SYMLINK) {
+        let _ = std::fs::remove_file(path);
+        #[cfg(unix)]
+        {
+            let target = std::str::from_utf8(bytes).map_err(|_| {
+                GitError::InvalidInput("symlink target is not valid UTF-8".to_owned())
+            })?;
+            std::os::unix::fs::symlink(target, path)?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(path, bytes)?;
+        }
+        return Ok(());
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => {}
+    }
+    std::fs::write(path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let executable = mode.contains(Mode::FILE_EXECUTABLE);
+        let permissions = if executable { 0o755 } else { 0o644 };
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(permissions));
+    }
+    Ok(())
+}
+
+fn remove_worktree_path(root: &Path, full: &Path) -> Result<()> {
+    match std::fs::remove_file(full) {
+        Ok(()) => prune_empty_parents(root, full),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
 fn update_status(
     entries: &mut BTreeMap<String, FileStatus>,
     path: &str,
@@ -828,6 +1516,8 @@ fn update_status(
             unstaged: None,
             untracked: false,
             conflicted: false,
+            conflict_kind: None,
+            binary: false,
         });
     update(entry);
 }

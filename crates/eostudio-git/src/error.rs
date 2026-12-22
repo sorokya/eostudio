@@ -21,6 +21,12 @@ pub enum GitError {
     Parse { path: String, message: String },
     #[error("uncommitted changes prevent switching branches:\n{}", .paths.join("\n"))]
     Dirty { paths: Vec<String> },
+    #[error("merge conflict markers are still present in:\n{}", .paths.join("\n"))]
+    ConflictMarkers { paths: Vec<String> },
+    #[error("a {operation} is in progress; finish it in another Git tool before committing")]
+    OperationInProgress { operation: String },
+    #[error("cannot abort the merge because local changes would be lost in:\n{}", .paths.join("\n"))]
+    AbortWouldLoseChanges { paths: Vec<String> },
     #[error("branch `{name}` already exists")]
     BranchExists { name: String },
     #[error("branch `{name}` does not exist")]

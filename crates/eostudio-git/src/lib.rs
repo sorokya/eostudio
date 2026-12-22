@@ -20,7 +20,10 @@ pub use map_diff::{
     MapDiff, MapEntityChange, MapEntityKind, MapFieldChange, MapTileChange, diff_maps,
 };
 pub use project::{PathKind, ProjectPath, display_name, map_path, readable_name};
-pub use repo::{BranchInfo, BranchList, CommitInfo, FileStatus, GitOutput, GitRepo, StatusKind};
+pub use repo::{
+    BranchInfo, BranchList, CommitInfo, ConflictKind, ConflictSide, FileStatus, GitOutput, GitRepo,
+    RepoOperation, StageOutcome, StatusKind,
+};
 
 #[cfg(test)]
 mod tests;
