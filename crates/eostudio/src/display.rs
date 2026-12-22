@@ -2174,15 +2174,21 @@ pub fn shortened_path(path: &str, max_chars: usize) -> String {
         let tail_keep = max_chars - prefix_len - 1;
         if chars.len() > tail_keep {
             let mut tail_start = chars.len() - tail_keep;
-            // Prefer dropping a whole leading folder instead of cutting its name in half.
-            if tail_start > 0
-                && !matches!(chars[tail_start - 1], '/' | '\\')
-                && let Some(separator) = chars[tail_start..]
+            // If the whole last folder fits, start at its separator instead of
+            // cutting its name in half; otherwise keep more of the leaf path.
+            if tail_start > 0 && !matches!(chars[tail_start - 1], '/' | '\\') {
+                let component_start = chars[..tail_start]
                     .iter()
-                    .position(|ch| matches!(ch, '/' | '\\'))
-            {
-                let separator = tail_start + separator;
-                if separator >= prefix_len && separator + 1 < chars.len() {
+                    .rposition(|ch| matches!(ch, '/' | '\\'))
+                    .map(|index| index + 1)
+                    .unwrap_or(0);
+                if component_start > prefix_len
+                    && let Some(separator) = chars[..component_start]
+                        .iter()
+                        .rposition(|ch| matches!(ch, '/' | '\\'))
+                    && separator >= prefix_len
+                    && chars.len() - separator <= tail_keep
+                {
                     tail_start = separator;
                 }
             }
