@@ -16,7 +16,7 @@ use eostudio_core::text::decode_cp1252;
 use crate::error::{GitError, Result};
 use crate::map_diff::{MapDiff, diff_maps};
 use crate::project::{PathKind, ProjectPath, map_path};
-use crate::repo::GitRepo;
+use crate::repo::{GitRepo, clean_through_pipeline};
 
 /// What happened to a project item between two snapshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,10 +125,16 @@ impl SemanticDiff {
     }
 }
 
+struct WorktreeFilter<'a> {
+    pipeline: gix::filter::Pipeline<'a>,
+    index: gix::worktree::IndexPersistedOrInMemory,
+}
+
 struct Snapshot<'a> {
     repo: &'a gix::Repository,
     root: PathBuf,
     tree: Option<BTreeMap<String, gix::ObjectId>>,
+    filter: Option<WorktreeFilter<'a>>,
 }
 
 impl<'a> Snapshot<'a> {
@@ -144,13 +150,21 @@ impl<'a> Snapshot<'a> {
                     repo,
                     root,
                     tree: Some(blobs),
+                    filter: None,
                 })
             }
-            DiffSide::WorkingTree => Ok(Self {
-                repo,
-                root,
-                tree: None,
-            }),
+            DiffSide::WorkingTree => {
+                // Build the filter pipeline once per snapshot; it loads the
+                // index and attribute stack, so per-file construction is very
+                // slow for large diffs.
+                let (pipeline, index) = repo.filter_pipeline(None)?;
+                Ok(Self {
+                    repo,
+                    root,
+                    tree: None,
+                    filter: Some(WorktreeFilter { pipeline, index }),
+                })
+            }
         }
     }
 
@@ -165,7 +179,7 @@ impl<'a> Snapshot<'a> {
         }
     }
 
-    fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+    fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
         match &self.tree {
             Some(tree) => {
                 let Some(id) = tree.get(path) else {
@@ -177,7 +191,21 @@ impl<'a> Snapshot<'a> {
             None => {
                 let full = self.root.join(path);
                 match std::fs::read(&full) {
-                    Ok(bytes) => Ok(Some(bytes)),
+                    Ok(bytes) => {
+                        // Compare the cleaned (repository-form) working bytes, as
+                        // Git status does, so a CRLF checkout (core.autocrlf) is
+                        // not reported as a semantic change.
+                        let Some(filter) = self.filter.as_mut() else {
+                            return Ok(Some(bytes));
+                        };
+                        let filter_state: &gix::index::State = &filter.index;
+                        Ok(Some(clean_through_pipeline(
+                            &mut filter.pipeline,
+                            filter_state,
+                            path,
+                            &bytes,
+                        )?))
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
                     Err(error) => Err(error.into()),
                 }
@@ -243,7 +271,7 @@ fn collect_worktree_paths(root: &PathBuf, prefix: &str, out: &mut BTreeSet<Strin
     Ok(())
 }
 
-fn load_schemas(snapshot: &Snapshot<'_>) -> Result<BTreeMap<String, Schema>> {
+fn load_schemas(snapshot: &mut Snapshot<'_>) -> Result<BTreeMap<String, Schema>> {
     let mut sources: Vec<(String, String)> = Vec::new();
     for path in snapshot.paths()? {
         let Some(rest) = path.strip_prefix("schema/") else {
@@ -305,11 +333,11 @@ pub(crate) fn semantic_diff(
     from: DiffSide<'_>,
     to: DiffSide<'_>,
 ) -> Result<SemanticDiff> {
-    let from_snapshot = Snapshot::from_repo(git.gix(), git.root().to_path_buf(), from)?;
-    let to_snapshot = Snapshot::from_repo(git.gix(), git.root().to_path_buf(), to)?;
+    let mut from_snapshot = Snapshot::from_repo(git.gix(), git.root().to_path_buf(), from)?;
+    let mut to_snapshot = Snapshot::from_repo(git.gix(), git.root().to_path_buf(), to)?;
 
-    let mut schemas = load_schemas(&from_snapshot)?;
-    for (table, schema) in load_schemas(&to_snapshot)? {
+    let mut schemas = load_schemas(&mut from_snapshot)?;
+    for (table, schema) in load_schemas(&mut to_snapshot)? {
         schemas.entry(table).or_insert(schema);
     }
 

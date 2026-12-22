@@ -875,7 +875,7 @@ pub fn document_spec(key: &DocKey, title: &str) -> CommandSpec {
 /// A recent-project command.
 pub fn recent_spec(entry: &str) -> CommandSpec {
     spec(
-        &esc(entry),
+        &esc(&crate::display::recent_project_caption_short(entry)),
         None,
         None,
         None,

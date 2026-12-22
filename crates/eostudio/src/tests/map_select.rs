@@ -128,6 +128,42 @@ fn focus_view(h: &mut Harness<App>, doc: &DocKey) {
     h.render();
 }
 
+/// Sends the app the same double-click mouse event the viewport would produce
+/// for `tile`, without relying on wall-clock timing between the harness's two
+/// synthetic clicks (under load they can be more than bevel's 500 ms double
+/// click window apart).
+fn double_click_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
+    let position = {
+        let map = map_doc_at(h, doc);
+        let (sx, sy) = map.tile_screen_point(tile);
+        Point::new(sx, sy)
+    };
+    h.send(Msg::Map(MapMsg::Mouse {
+        doc: doc.clone(),
+        event: bevel::MouseEvent {
+            kind: bevel::MouseKind::Down(MouseButton::Left),
+            position,
+            buttons: bevel::MouseButtons {
+                left: true,
+                ..bevel::MouseButtons::default()
+            },
+            modifiers: Modifiers::NONE,
+            clicks: 2,
+        },
+    }));
+    h.send(Msg::Map(MapMsg::Mouse {
+        doc: doc.clone(),
+        event: bevel::MouseEvent {
+            kind: bevel::MouseKind::Up(MouseButton::Left),
+            position,
+            buttons: bevel::MouseButtons::default(),
+            modifiers: Modifiers::NONE,
+            clicks: 1,
+        },
+    }));
+    h.render();
+}
+
 fn setup_map_content(
     h: &mut Harness<App>,
     doc: &DocKey,
@@ -592,7 +628,7 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     let (warp_point, rect) = tile_point(&h, &source_doc, warp_tile);
     assert!(rect.width > 0);
     h.pointer_move(warp_point);
-    h.double_click(warp_point);
+    double_click_tile(&mut h, &source_doc, warp_tile);
     h.render();
     let dest_doc = DocKey::Map(dest_key.clone());
     assert_eq!(
@@ -869,7 +905,7 @@ fn fb4_warp_follow_carries_view_and_active_layer_and_history_restores_each_view(
     }
     let (warp_point, _) = tile_point(&h, &source_doc, warp_tile);
     h.pointer_move(warp_point);
-    h.double_click(warp_point);
+    double_click_tile(&mut h, &source_doc, warp_tile);
     h.render();
     let dest_doc = DocKey::Map(dest_key.clone());
     {

@@ -33,7 +33,10 @@ Then make sure the repository's `.gitattributes` contains:
 ids.lock.toml merge=eostudio-ids
 ```
 
-New projects created with `eostudio-cli new` get both for you (D12).
+New projects created with `eostudio-cli new` get both for you (D12), together
+with LF line-ending rules for canonical project text (`* text=auto eol=lf`) and
+verbatim handling for quest sources and passthrough files. Existing projects
+are not changed when opened.
 
 ## What the driver does
 

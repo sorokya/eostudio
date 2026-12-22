@@ -1096,6 +1096,32 @@ fn crlf_conflict_markers_are_detected_and_resolution_preserves_crlf() {
 }
 
 #[test]
+fn crlf_checkout_is_clean_in_status_and_semantic_diff() {
+    let temp = TempDir::new("crlf-status");
+    let root = temp.path();
+    init_repo(root);
+    git_ok(Some(root), &["config", "core.autocrlf", "true"]);
+    write_file(root, "client/help/index.txt", "Hello\nWorld\n");
+    git_add_all_commit(root, "base");
+    // Git for Windows with core.autocrlf=true checks text files out with CRLF.
+    std::fs::write(root.join("client/help/index.txt"), b"Hello\r\nWorld\r\n").unwrap();
+
+    let repo = GitRepo::open(root).expect("open repo");
+    let statuses = repo.status().expect("status");
+    assert!(
+        statuses.iter().all(|entry| !entry.is_dirty()),
+        "a CRLF checkout must not show as modified: {statuses:?}"
+    );
+    let diff = repo
+        .semantic_diff(DiffSide::Revision("HEAD"), DiffSide::WorkingTree)
+        .expect("semantic diff");
+    assert!(
+        diff.is_empty(),
+        "a CRLF checkout must have no semantic diff: {diff:?}"
+    );
+}
+
+#[test]
 fn abort_merge_restores_premerge_state_keeps_untracked_and_refuses_local_edits() {
     let (_temp, root, repo) = setup_conflict_repo("abort-merge");
     write_file(&root, "keep.txt", "untracked\n");
@@ -1682,5 +1708,131 @@ fn unconfigured_lfs_never_replaces_a_real_png_with_a_pointer() {
     assert_eq!(
         std::fs::read(root.join("gfx/gfx001/5.png")).unwrap(),
         FAKE_BASE_PNG
+    );
+}
+
+#[test]
+fn worktree_file_writes_update_regular_files_in_place_and_replace_symlinks() {
+    let temp = TempDir::new("in-place");
+    let root = temp.path();
+    let file = root.join("file.txt");
+    std::fs::write(&file, b"one").expect("write initial file");
+    #[cfg(unix)]
+    let before_inode = {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(&file).expect("metadata").ino()
+    };
+    crate::repo::write_worktree_file(&file, b"two", gix::index::entry::Mode::FILE)
+        .expect("update file");
+    assert_eq!(std::fs::read(&file).expect("read file"), b"two");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            std::fs::metadata(&file).expect("metadata").ino(),
+            before_inode,
+            "an existing regular file is overwritten in place, not replaced"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        let target = root.join("target.txt");
+        std::fs::write(&target, b"keep").expect("write target");
+        let link = root.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        crate::repo::write_worktree_file(&link, b"replaced", gix::index::entry::Mode::FILE)
+            .expect("replace symlink");
+        assert_eq!(
+            std::fs::read(&target).expect("read target"),
+            b"keep",
+            "writing must not follow an existing symlink"
+        );
+        assert!(
+            !std::fs::symlink_metadata(&link)
+                .expect("metadata")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(&link).expect("read link path"), b"replaced");
+    }
+}
+
+#[test]
+#[ignore = "perf: run with cargo test -p eostudio-git --release -- --ignored --nocapture"]
+fn perf_status_and_semantic_diff_5000_toml_files() {
+    use std::time::Instant;
+
+    let temp = TempDir::new("perf-5000");
+    let root = temp.path();
+    init_repo(root);
+    let mut project = base_project();
+    for index in 0..5000u32 {
+        add_item(
+            &mut project,
+            &format!("item_{index:05}"),
+            &format!("Item {index}"),
+            i64::from(index),
+        );
+    }
+    save_project(&mut project, root);
+    git_add_all_commit(root, "5000 items");
+    let repo = GitRepo::open(root).expect("open repo");
+
+    // (a) 1,000 files really changed.
+    for index in 0..1000u32 {
+        let path = root.join(format!("items/item_{index:05}.toml"));
+        let text = std::fs::read_to_string(&path).expect("read item");
+        std::fs::write(
+            &path,
+            text.replace(
+                &format!("name = \"Item {index}\""),
+                &format!("name = \"Changed {index}\""),
+            ),
+        )
+        .expect("write changed item");
+    }
+    let start = Instant::now();
+    let statuses = repo.status().expect("status changed files");
+    let status_changed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let changed = statuses
+        .iter()
+        .filter(|entry| entry.unstaged == Some(StatusKind::Modified))
+        .count();
+    assert_eq!(changed, 1000, "status reports 1,000 changed files");
+    let start = Instant::now();
+    let diff = repo
+        .semantic_diff(DiffSide::Revision("HEAD"), DiffSide::WorkingTree)
+        .expect("semantic diff changed files");
+    let diff_changed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(diff.files.len(), 1000, "semantic diff has 1,000 files");
+    println!(
+        "perf 5000 toml, 1000 changed: status {status_changed_ms:.1} ms, semantic diff {diff_changed_ms:.1} ms"
+    );
+
+    // (b) All 5,000 records checked out as CRLF with core.autocrlf=true.
+    git_ok(Some(root), &["checkout", "--", "items"]);
+    git_ok(Some(root), &["config", "core.autocrlf", "true"]);
+    for index in 0..5000u32 {
+        let path = root.join(format!("items/item_{index:05}.toml"));
+        let text = std::fs::read_to_string(&path).expect("read item");
+        std::fs::write(&path, text.replace('\n', "\r\n")).expect("write CRLF item");
+    }
+    let repo = GitRepo::open(root).expect("reopen repo with autocrlf");
+    let start = Instant::now();
+    let statuses = repo.status().expect("status CRLF checkout");
+    let status_crlf_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(
+        statuses.iter().all(|entry| !entry.is_dirty()),
+        "CRLF checkout is clean: {statuses:?}"
+    );
+    let start = Instant::now();
+    let diff = repo
+        .semantic_diff(DiffSide::Revision("HEAD"), DiffSide::WorkingTree)
+        .expect("semantic diff CRLF checkout");
+    let diff_crlf_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(diff.is_empty(), "CRLF checkout has no semantic diff");
+    println!(
+        "perf 5000 toml, 5000 CRLF (core.autocrlf=true): status {status_crlf_ms:.1} ms, semantic diff {diff_crlf_ms:.1} ms"
     );
 }

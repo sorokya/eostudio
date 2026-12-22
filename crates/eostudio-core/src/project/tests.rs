@@ -46,6 +46,103 @@ fn fresh_project_round_trips_through_memory_fs_and_second_save_writes_nothing() 
 }
 
 #[test]
+fn crlf_checkout_loads_clean_keeps_quest_text_and_rewrites_nothing() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "CRLF Checkout").unwrap();
+    let items_schema = project.schema("items").unwrap().clone();
+    let mut item = blank_record(&items_schema);
+    item.insert("name".into(), Value::Str("Wooden Sword".into()));
+    project.insert_record("items", key("wooden_sword"), item);
+    project
+        .lock
+        .insert_if_missing("items", key("wooden_sword"), 1)
+        .unwrap();
+    project.mark_lock_dirty();
+    let map_schema = project.map_schema().unwrap().clone();
+    project.insert_map_document(
+        key("test_map"),
+        crate::map_model::MapDocument::empty(&map_schema),
+    );
+    project.insert_quest(
+        key("intro"),
+        QuestSource {
+            dialect: QuestDialect::Original,
+            text: "state Start\r\n{\r\n}\r\n".to_owned(),
+        },
+    );
+    project.insert_quest(
+        key("intro2"),
+        QuestSource {
+            dialect: QuestDialect::Original,
+            text: "state Start\n{\n}\n".to_owned(),
+        },
+    );
+    project.insert_client_file("help/index.txt".to_owned(), b"Hello\r\nWorld\r\n".to_vec());
+    project.insert_client_file(
+        "help/_meta.toml".to_owned(),
+        b"files.\"index.ehf\".encoding = \"cp1252\"\n".to_vec(),
+    );
+    project.save(&fs, "proj").unwrap();
+
+    // Simulate a Git for Windows checkout with core.autocrlf=true: every text
+    // file in the working tree has CRLF line endings.
+    for (path, bytes) in fs.snapshot() {
+        if path.ends_with(".png") {
+            continue;
+        }
+        let text_file = path.ends_with(".toml")
+            || path.ends_with(".txt")
+            || path.ends_with(".oqf")
+            || path.ends_with(".eqf");
+        if !text_file {
+            continue;
+        }
+        let text = String::from_utf8(bytes).expect("text project file");
+        if !text.contains("\r\n") {
+            fs.write(&path, text.replace('\n', "\r\n").as_bytes())
+                .unwrap();
+        }
+    }
+
+    let writes = fs.write_count();
+    let mut loaded = Project::load(&fs, "proj").unwrap();
+    assert!(!loaded.is_dirty(), "a CRLF checkout opens clean");
+    assert_eq!(
+        loaded.tables["items"][&key("wooden_sword")]["name"],
+        Value::Str("Wooden Sword".into())
+    );
+    assert!(loaded.map_documents.contains_key(&key("test_map")));
+    assert_eq!(loaded.manifest, project.manifest);
+    assert_eq!(loaded.lock, project.lock);
+    assert_eq!(loaded.formulas, project.formulas);
+    assert_eq!(
+        loaded.quests[&key("intro")].text,
+        "state Start\r\n{\r\n}\r\n",
+        "a quest source keeps its CRLF bytes"
+    );
+    assert_eq!(
+        loaded.quests[&key("intro2")].text,
+        "state Start\r\n{\r\n}\r\n",
+        "a CRLF-converted quest loads unchanged"
+    );
+    loaded.save(&fs, "proj").unwrap();
+    assert_eq!(
+        fs.write_count(),
+        writes,
+        "load -> save of a CRLF checkout rewrites no file"
+    );
+
+    // Opening an existing project must not add a .gitattributes file.
+    assert!(!fs.exists("proj/.gitattributes").unwrap());
+    let writes = fs.write_count();
+    let mut old = Project::load(&fs, "proj").unwrap();
+    assert!(!old.is_dirty());
+    old.save(&fs, "proj").unwrap();
+    assert_eq!(fs.write_count(), writes);
+    assert!(!fs.exists("proj/.gitattributes").unwrap());
+}
+
+#[test]
 fn formulas_toml_is_created_with_defaults_canonical_and_set_formula_undoes() {
     let fs = MemoryFs::new();
     let mut project = Project::from_preset("0.3.x", "Formula Project").unwrap();

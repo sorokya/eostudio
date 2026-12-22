@@ -1,5 +1,19 @@
 use super::harness::*;
 
+/// Writes a per-user settings file with `recent` projects through the TOML
+/// serializer, so Windows backslashes in paths are escaped correctly.
+fn seed_recent_settings(config: &Path, recent: &[String]) {
+    let settings = Settings {
+        recent_projects: recent.to_vec(),
+        ..Settings::default()
+    };
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&settings).expect("serialise settings"),
+    )
+    .expect("seed settings");
+}
+
 #[test]
 fn opens_imported_project_lists_problems_and_opens_document() {
     let Some(server) = eostudio_testdata::server() else {
@@ -1885,15 +1899,13 @@ fn ux_shell_review_layouts_and_screenshots() {
     let project = import_test_project_with_client(&server, &client_dir, &project_dir);
     let item_key = first_record_with_name(&project).1;
     let missing = temp.path.join("missing_project");
-    fs::write(
-        config.join("settings.toml"),
-        format!(
-            "recent_projects = [\"{}\", \"{}\"]\n",
-            project_dir.to_string_lossy(),
-            missing.to_string_lossy()
-        ),
-    )
-    .expect("seed recent projects");
+    seed_recent_settings(
+        &config,
+        &[
+            project_dir.to_string_lossy().into_owned(),
+            missing.to_string_lossy().into_owned(),
+        ],
+    );
 
     // Welcome start page at the review sizes.
     for (width, height) in [(1024, 768), (1366, 768), (1920, 1080)] {
@@ -1912,14 +1924,7 @@ fn ux_shell_review_layouts_and_screenshots() {
     for (width, height) in [(1024, 768), (1366, 768), (1920, 1080)] {
         let size_config = temp.path.join(format!("config-{width}"));
         fs::create_dir_all(&size_config).expect("create size config dir");
-        fs::write(
-            size_config.join("settings.toml"),
-            format!(
-                "recent_projects = [\"{}\"]\n",
-                project_dir.to_string_lossy()
-            ),
-        )
-        .expect("seed size recent projects");
+        seed_recent_settings(&size_config, &[project_dir.to_string_lossy().into_owned()]);
         let hooks = TestHooks::set(Some(size_config), Some(project_dir.clone()));
         let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
         let deadline = Instant::now() + Duration::from_secs(60);
@@ -2204,15 +2209,13 @@ fn ux_shell_welcome_actions_missing_recent_remove_and_placeholder() {
         .save(&NativeFs, &project_dir.to_string_lossy())
         .expect("save project");
     let missing = temp.path.join("gone_project");
-    fs::write(
-        config.join("settings.toml"),
-        format!(
-            "recent_projects = [\"{}\", \"{}\"]\n",
-            missing.to_string_lossy(),
-            project_dir.to_string_lossy()
-        ),
-    )
-    .expect("seed settings");
+    seed_recent_settings(
+        &config,
+        &[
+            missing.to_string_lossy().into_owned(),
+            project_dir.to_string_lossy().into_owned(),
+        ],
+    );
     let _hooks = TestHooks::set(Some(config.clone()), None);
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     let form = h.app().form;
@@ -2312,6 +2315,124 @@ fn ux_shell_welcome_actions_missing_recent_remove_and_placeholder() {
     assert!(
         h.app().empty_panel.is_some(),
         "placeholder shows with no documents"
+    );
+}
+
+#[test]
+fn recent_projects_use_windows_paths_and_deduplicate_case_and_slashes() {
+    // Verbatim prefixes, UNC paths and mixed separators display cleanly.
+    assert_eq!(
+        crate::display::display_path(r"\\?\C:\Users\Ana\harbor_project"),
+        r"C:\Users\Ana\harbor_project"
+    );
+    assert_eq!(
+        crate::display::display_path(r"\\?\C:\Users\Ana\harbor_project\"),
+        r"C:\Users\Ana\harbor_project"
+    );
+    assert_eq!(
+        crate::display::display_path(r"\\?\UNC\fileserver\share\harbor_project"),
+        r"\\fileserver\share\harbor_project"
+    );
+    assert_eq!(
+        crate::display::display_path(r"C:/Users/Ana/harbor_project"),
+        r"C:\Users\Ana\harbor_project"
+    );
+    assert_eq!(
+        crate::display::recent_project_name(r"C:\Users\Ana\harbor_project\"),
+        "harbor_project"
+    );
+    let missing = crate::display::recent_project_caption(r"\\?\C:\Users\Ana\gone_project");
+    assert!(missing.contains("gone_project"), "{missing}");
+    assert!(missing.contains("(missing)"), "{missing}");
+    assert!(!missing.contains(r"\\?\"), "{missing}");
+    assert_eq!(
+        crate::display::recent_project_tooltip(r"\\?\C:\Users\Ana\gone_project"),
+        "C:\\Users\\Ana\\gone_project \u{2014} not found"
+    );
+    let long = format!(
+        r"C:\Users\Ana\{}\harbor_project",
+        "very_long_folder_name_".repeat(4)
+    );
+    let shortened = crate::display::recent_project_caption(&long);
+    assert!(shortened.contains("harbor_project"), "{shortened}");
+    assert!(
+        shortened.contains(r"C:\"),
+        "keeps the drive root: {shortened}"
+    );
+    assert!(shortened.contains('\u{2026}'), "{shortened}");
+
+    // Windows comparison ignores letter case and separator style.
+    assert_eq!(
+        Settings::recent_key(r"C:\Users\Ana\Harbor"),
+        Settings::recent_key(r"c:/users/ana/harbor/")
+    );
+    let mut settings = Settings::default();
+    settings.add_recent(r"C:\Users\Ana\Harbor");
+    settings.add_recent(r"c:/users/ana/harbor/");
+    assert_eq!(settings.recent_projects.len(), 1);
+    assert_eq!(
+        Settings::recent_key(&settings.recent_projects[0]),
+        Settings::recent_key(r"C:\Users\Ana\Harbor")
+    );
+
+    // Existing settings duplicates collapse on load, and removing by any
+    // spelling drops every equivalent entry.
+    let temp = TempDir::new("recent-windows");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let seeded = Settings {
+        recent_projects: vec![
+            r"C:\Users\Ana\Harbor".to_owned(),
+            "c:/users/ana/harbor/".to_owned(),
+            r"C:\Users\Ana\Gone\".to_owned(),
+            "c:/users/ana/gone".to_owned(),
+        ],
+        ..Settings::default()
+    };
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&seeded).expect("serialise settings"),
+    )
+    .expect("seed settings");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut loaded = Settings::load();
+    assert_eq!(
+        loaded.recent_projects.len(),
+        2,
+        "{:?}",
+        loaded.recent_projects
+    );
+    assert!(loaded.remove_recent(r"c:\users\ana\GONE\"));
+    assert_eq!(
+        loaded.recent_projects,
+        vec![r"C:\Users\Ana\Harbor".to_owned()]
+    );
+    assert!(loaded.remove_recent(r"C:/USERS/ANA/HARBOR"));
+    assert!(loaded.recent_projects.is_empty());
+
+    // Real project folders deduplicate trailing separators and `.` spellings
+    // and show the manifest name and path in the caption and tooltip.
+    let project_dir = temp.path.join("Harbor World");
+    fs::create_dir_all(&project_dir).expect("project dir");
+    fs::write(
+        project_dir.join("eostudio.toml"),
+        "name = \"Harbor World\"\n",
+    )
+    .expect("manifest");
+    let project_path = project_dir.to_string_lossy().into_owned();
+    let mut settings = Settings::default();
+    settings.add_recent(&project_path);
+    settings.add_recent(&format!("{project_path}/."));
+    assert_eq!(settings.recent_projects.len(), 1);
+    assert_eq!(
+        Settings::recent_key(&settings.recent_projects[0]),
+        Settings::recent_key(&project_path)
+    );
+    let caption = crate::display::recent_project_caption(&project_path);
+    assert!(caption.contains("Harbor World"), "{caption}");
+    assert_eq!(
+        crate::display::recent_project_tooltip(&project_path),
+        crate::display::display_path(&project_path)
     );
 }
 

@@ -425,6 +425,96 @@ impl GitRepo {
             });
         }
 
+        // gix's fast status path marks a file modified on a size mismatch without
+        // running the clean filter. A CRLF checkout under core.autocrlf (or an
+        // LFS/attribute filter) can change the size while the repository blob is
+        // identical. Re-check those paths through the clean filter.
+        let modified_paths: Vec<String> = entries
+            .values()
+            .filter(|status| status.unstaged == Some(StatusKind::Modified) && !status.conflicted)
+            .map(|status| status.path.clone())
+            .collect();
+        if !modified_paths.is_empty() {
+            let index = self.open_index()?;
+            let state: &gix::index::State = &index;
+            let auto_crlf = auto_crlf_enabled(&self.repo);
+            let has_attributes =
+                repo_has_attribute_rules(&self.repo, &self.root, state, &modified_paths);
+            if auto_crlf || has_attributes {
+                let mut index_entries: BTreeMap<String, (gix::ObjectId, Mode)> = BTreeMap::new();
+                for entry in state
+                    .entries()
+                    .iter()
+                    .filter(|entry| entry.stage() == Stage::Unconflicted)
+                {
+                    index_entries.insert(lossy(entry.path(state)), (entry.id, entry.mode));
+                }
+                let (mut pipeline, filter_index) = self.repo.filter_pipeline(None)?;
+                let filter_state: &gix::index::State = &filter_index;
+                let mut attributes = if has_attributes {
+                    Some(self.repo.attributes_only(
+                        &index,
+                        gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+                    )?)
+                } else {
+                    None
+                };
+                let mut attr_outcome = gix::attrs::search::Outcome::default();
+                attr_outcome.initialize_with_selection(
+                    &Default::default(),
+                    [
+                        "crlf",
+                        "ident",
+                        "filter",
+                        "eol",
+                        "text",
+                        "working-tree-encoding",
+                    ],
+                );
+                for path in modified_paths {
+                    let Some(&(id, mode)) = index_entries.get(&path) else {
+                        continue;
+                    };
+                    if mode.contains(Mode::SYMLINK) {
+                        continue;
+                    }
+                    if let Some(attributes) = attributes.as_mut()
+                        && !clean_filter_might_change_bytes(
+                            attributes,
+                            &mut attr_outcome,
+                            &path,
+                            mode,
+                            auto_crlf,
+                        )
+                    {
+                        continue;
+                    }
+                    let Ok(raw) = std::fs::read(self.root.join(&path)) else {
+                        continue;
+                    };
+                    let Ok(cleaned) =
+                        clean_through_pipeline(&mut pipeline, filter_state, &path, &raw)
+                    else {
+                        continue;
+                    };
+                    let Ok(blob) = self.repo.find_blob(id) else {
+                        continue;
+                    };
+                    if cleaned.as_slice() == blob.data.as_slice()
+                        && let Some(entry) = entries.get_mut(&path)
+                    {
+                        entry.unstaged = None;
+                    }
+                }
+                entries.retain(|_, status| {
+                    status.staged.is_some()
+                        || status.unstaged.is_some()
+                        || status.conflicted
+                        || status.untracked
+                });
+            }
+        }
+
         Ok(entries.into_values().collect())
     }
 
@@ -1517,7 +1607,119 @@ fn is_lfs_pointer(bytes: &[u8]) -> bool {
     bytes.starts_with(b"version https://git-lfs.github.com/spec/v1")
 }
 
-fn clean_through_pipeline(
+/// Whether any attribute rules can apply to the modified paths: `.gitattributes`
+/// anywhere in the repository or index, `.git/info/attributes`, configured or
+/// user-global attributes. The built-in `binary` macro alone has no path rules.
+fn repo_has_attribute_rules(
+    repo: &gix::Repository,
+    root: &Path,
+    index: &gix::index::State,
+    modified_paths: &[String],
+) -> bool {
+    if repo.common_dir().join("info").join("attributes").is_file() {
+        return true;
+    }
+    if repo
+        .config_snapshot()
+        .string("core.attributesFile")
+        .is_some()
+    {
+        return true;
+    }
+    let xdg_config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(|home| std::path::PathBuf::from(home).join(".config"))
+        });
+    if xdg_config.is_some_and(|dir| dir.join("git").join("attributes").is_file()) {
+        return true;
+    }
+    if index.entries().iter().any(|entry| {
+        entry.stage() == Stage::Unconflicted && {
+            let path = lossy(entry.path(index));
+            path == ".gitattributes" || path.ends_with("/.gitattributes")
+        }
+    }) {
+        return true;
+    }
+    let mut dirs = BTreeSet::new();
+    dirs.insert(String::new());
+    for path in modified_paths {
+        let mut dir = path.as_str();
+        while let Some((head, _)) = dir.rsplit_once('/') {
+            dirs.insert(head.to_owned());
+            dir = head;
+        }
+    }
+    dirs.iter()
+        .any(|dir| root.join(dir).join(".gitattributes").is_file())
+}
+
+fn auto_crlf_enabled(repo: &gix::Repository) -> bool {
+    repo.config_snapshot()
+        .string("core.autocrlf")
+        .is_some_and(|value| {
+            let lower = value.to_string().to_ascii_lowercase();
+            !matches!(lower.as_str(), "" | "0" | "false" | "no" | "off")
+        })
+}
+
+/// Whether the clean filter for `path` could change its bytes: an active
+/// text/eol conversion (attribute or core.autocrlf), an ident filter, a
+/// working-tree encoding, or an external filter driver attribute.
+fn clean_filter_might_change_bytes(
+    attributes: &mut gix::AttributeStack<'_>,
+    outcome: &mut gix::attrs::search::Outcome,
+    path: &str,
+    mode: Mode,
+    auto_crlf: bool,
+) -> bool {
+    use gix::attrs::StateRef;
+    let Ok(platform) = attributes.at_entry(path, Some(mode)) else {
+        return true;
+    };
+    platform.matching_attributes(outcome);
+    let mut text_mode: Option<bool> = None;
+    let mut could_convert = auto_crlf;
+    for attr in outcome.iter_selected() {
+        match attr.assignment.name.as_str() {
+            "filter" => match attr.assignment.state {
+                StateRef::Set | StateRef::Value(_) => return true,
+                StateRef::Unset | StateRef::Unspecified => {}
+            },
+            "ident" => {
+                if matches!(attr.assignment.state, StateRef::Set) {
+                    return true;
+                }
+            }
+            "working-tree-encoding" => {
+                if matches!(attr.assignment.state, StateRef::Value(_)) {
+                    return true;
+                }
+            }
+            "text" | "crlf" => match attr.assignment.state {
+                StateRef::Set | StateRef::Value(_) => text_mode = Some(true),
+                StateRef::Unset => text_mode = Some(false),
+                StateRef::Unspecified => {}
+            },
+            "eol" => {
+                if matches!(attr.assignment.state, StateRef::Value(_)) {
+                    could_convert = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    if text_mode == Some(false) {
+        return false;
+    }
+    text_mode == Some(true) || could_convert
+}
+
+pub(crate) fn clean_through_pipeline(
     pipeline: &mut gix::filter::Pipeline<'_>,
     index: &gix::index::State,
     path: &str,
@@ -1588,7 +1790,7 @@ fn has_conflict_markers(bytes: &[u8]) -> bool {
     false
 }
 
-fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Result<()> {
+pub(crate) fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -1607,10 +1809,17 @@ fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Result<()> {
         }
         return Ok(());
     }
-    match std::fs::remove_file(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => {}
+    // Replace a symlink with a regular file (never write through it), but
+    // overwrite an existing regular file in place so another program holding
+    // it open on Windows does not turn this into a delete/create failure.
+    let existing_is_symlink =
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink());
+    if existing_is_symlink {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     std::fs::write(path, bytes)?;
     #[cfg(unix)]
