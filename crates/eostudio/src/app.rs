@@ -4462,48 +4462,55 @@ impl App {
                         .map(|row| row.get(1).cloned().unwrap_or_default())
                         .collect()
                 }
-                _ => clipboard_text
-                    .split('\n')
-                    .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
-                    .collect(),
+                _ => external_clipboard_lines(&clipboard_text),
             };
             if lines.is_empty() {
                 return true;
             }
-            let Some(actual_selected) = self
-                .strings_grid_selected_visual(ui, ctx)
-                .and_then(|(r0, _)| ctx.visible.get(r0).copied())
-            else {
+            let Some((start_visual, _)) = self.strings_grid_selected_visual(ui, ctx) else {
                 status::set_message(ui, self.status, "Select a line first");
                 return true;
             };
             let count = lines.len();
+            let target_rows: Vec<usize> = ctx
+                .visible
+                .iter()
+                .skip(start_visual)
+                .take(count)
+                .copied()
+                .collect();
+            if target_rows.len() < count {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "The pasted block does not fit: it would add lines and shift the line numbers. Use Add at End instead. Nothing was changed.",
+                );
+                return true;
+            }
             let noun = if count == 1 { "" } else { "s" };
+            let first_row = target_rows[0];
             self.edit_strings_entries(
                 ui,
                 ctx.doc_key.clone(),
                 false,
                 move |entries, _mode| {
-                    if actual_selected + count > entries.len() {
-                        return Err(
-                            "Paste would add lines and shift the line numbers. Use Add at End instead."
-                                .to_owned(),
-                        );
-                    }
                     let mut changed = false;
-                    for (offset, line) in lines.iter().enumerate() {
-                        if entries[actual_selected + offset] != *line {
-                            entries[actual_selected + offset] = line.clone();
+                    for (row_index, line) in target_rows.iter().zip(lines.iter()) {
+                        let Some(slot) = entries.get_mut(*row_index) else {
+                            return Err(
+                                "The pasted block does not fit in the table, so nothing was changed."
+                                    .to_owned(),
+                            );
+                        };
+                        if *slot != *line {
+                            *slot = line.clone();
                             changed = true;
                         }
                     }
                     if !changed {
                         return Err("The pasted text is the same as the selected lines".to_owned());
                     }
-                    Ok((
-                        Some(actual_selected),
-                        format!("Pasted {count} line{noun}"),
-                    ))
+                    Ok((Some(first_row), format!("Pasted {count} line{noun}")))
                 },
                 "Paste is not available for this document",
             );
@@ -4521,10 +4528,7 @@ impl App {
                         .map(|row| row.get(1).cloned().unwrap_or_default())
                         .collect()
                 }
-                _ => clipboard_text
-                    .split('\n')
-                    .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
-                    .collect(),
+                _ => external_clipboard_lines(&clipboard_text),
             };
             if lines.is_empty() {
                 return false;
@@ -4561,11 +4565,11 @@ impl App {
             );
             return true;
         }
-        let Some(((r0, c0), _)) = ui[ctx.grid].selection() else {
+        let Some(((_, c0), _)) = ui[ctx.grid].selection() else {
             status::set_message(ui, self.status, "Select a cell first");
             return true;
         };
-        let Some(start_row) = ctx.visible.get(r0).copied() else {
+        let Some((start_visual, _)) = self.strings_grid_selected_visual(ui, ctx) else {
             status::set_message(ui, self.status, "Select a cell first");
             return true;
         };
@@ -4590,19 +4594,28 @@ impl App {
                 .collect();
             (1, block)
         } else {
-            let block: Vec<Vec<String>> = clipboard_text
-                .split('\n')
-                .map(|line| {
-                    line.strip_suffix('\r')
-                        .unwrap_or(line)
-                        .split('\t')
-                        .map(str::to_owned)
-                        .collect()
-                })
+            let block: Vec<Vec<String>> = external_clipboard_lines(&clipboard_text)
+                .into_iter()
+                .map(|line| line.split('\t').map(str::to_owned).collect())
                 .collect();
             (c0.max(1), block)
         };
-        self.paste_strings_group_block(ui, ctx.doc_key.clone(), start_row, start_col, block);
+        let target_rows: Vec<usize> = ctx
+            .visible
+            .iter()
+            .skip(start_visual)
+            .take(block.len())
+            .copied()
+            .collect();
+        if target_rows.len() < block.len() {
+            status::set_message(
+                ui,
+                self.status,
+                "The pasted block does not fit in the table, so nothing was changed.",
+            );
+            return true;
+        }
+        self.paste_strings_group_block(ui, ctx.doc_key.clone(), target_rows, start_col, block);
         true
     }
 
@@ -8424,6 +8437,26 @@ fn record_target_for(key: &DocKey) -> Option<RecordRef> {
         DocKey::Record { table, key } => Some(RecordRef::new(table.clone(), key.clone())),
         _ => None,
     }
+}
+
+/// Drops exactly one trailing line break (`\n` or `\r\n`) from text pasted
+/// from another program. Empty lines in the middle are kept.
+fn strip_one_trailing_line_break(text: &str) -> &str {
+    if let Some(stripped) = text.strip_suffix("\r\n") {
+        stripped
+    } else if let Some(stripped) = text.strip_suffix('\n') {
+        stripped
+    } else {
+        text
+    }
+}
+
+/// Splits external clipboard text into lines, ignoring one trailing line break.
+fn external_clipboard_lines(text: &str) -> Vec<String> {
+    strip_one_trailing_line_break(text)
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+        .collect()
 }
 
 fn parse_cell_value(spec: &GridColumnSpec, text: &str) -> Result<Value, String> {

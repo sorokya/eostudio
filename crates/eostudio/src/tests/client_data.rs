@@ -3694,3 +3694,361 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
     assert_eq!(&after[..1], &credit_lines[..1]);
     assert_eq!(&after[1..], &credit_lines[3..]);
 }
+
+#[test]
+fn r2_group_and_song_paste_under_filter_use_visible_rows() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-fix2-filter-paste") else {
+        eprintln!(
+            "skipping r2_group_and_song_paste_under_filter_use_visible_rows: test data is missing"
+        );
+        return;
+    };
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    let dialog_files = [
+        "strings/dat005.toml",
+        "strings/dat007.toml",
+        "strings/dat009.toml",
+        "strings/dat011.toml",
+    ];
+    let dialog_baseline: Vec<Vec<String>> = dialog_files
+        .iter()
+        .map(|file| project_edf(&current_project(&h), file).lines)
+        .collect();
+    let mut found = None;
+    for needle in [
+        "Server",
+        "Wrong",
+        "Password",
+        "Account",
+        "Connection",
+        "Login",
+        "a",
+        "e",
+    ] {
+        h.send(Msg::Strings(StringsMsg::Filter {
+            doc: dialog.clone(),
+            text: needle.to_owned(),
+        }));
+        let _ = h.render();
+        let visible = r2_strings_doc(&h, &dialog).visible.clone();
+        if visible.len() >= 2 && visible[1] > visible[0] + 1 {
+            found = Some((needle.to_owned(), visible));
+            break;
+        }
+    }
+    let (needle, visible) = found.expect("a filter matching non-adjacent dialogs");
+    let (first, second) = (visible[0], visible[1]);
+    let hidden = first + 1;
+    assert!(
+        hidden < second,
+        "there is a hidden row between the visible targets"
+    );
+    let grid = r2_strings_doc(&h, &dialog).grid;
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("FOne\tFTwo\nGOne\tGTwo");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert_eq!(
+        (&english[first * 2], &english[first * 2 + 1]),
+        (&"FOne".to_owned(), &"FTwo".to_owned()),
+        "first visible row receives the first pasted row"
+    );
+    assert_eq!(
+        (&english[second * 2], &english[second * 2 + 1]),
+        (&"GOne".to_owned(), &"GTwo".to_owned()),
+        "second visible row receives the second pasted row"
+    );
+    assert_eq!(
+        &english[hidden * 2..hidden * 2 + 2],
+        &dialog_baseline[0][hidden * 2..hidden * 2 + 2],
+        "the hidden row between them is not overwritten"
+    );
+    for (file, baseline) in dialog_files.iter().zip(&dialog_baseline).skip(1) {
+        assert_eq!(
+            &project_edf(&current_project(&h), file).lines,
+            baseline,
+            "{file}: other languages are untouched"
+        );
+    }
+    assert_eq!(
+        r2_strings_doc(&h, &dialog).filter,
+        needle,
+        "filter stays on"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat005.toml").lines,
+        dialog_baseline[0]
+    );
+
+    // More pasted rows than visible rows below refuses the whole block.
+    let before = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open")
+        .project
+        .client_files
+        .clone();
+    let last_visual = visible.len() - 1;
+    h.focus_widget(grid);
+    h.ui()[grid].select(Some((last_visual, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: last_visual,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("OverOne\nOverTwo");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    assert_eq!(
+        &h.app().open.as_ref().expect("open").project.client_files,
+        &before,
+        "overflow against visible rows changes nothing"
+    );
+    let status_handle = h.app().status;
+    let status = h.ui()[status_handle]
+        .text(0)
+        .unwrap_or("")
+        .to_owned()
+        .to_lowercase();
+    assert!(
+        status.contains("fit") && status.contains("changed"),
+        "{status:?}"
+    );
+
+    // Song Names (fixed line table) does the same under a filter.
+    let songs = DocKey::Text("strings/dat004.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(songs.clone())));
+    let _ = h.render();
+    let song_baseline = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    let mut song_match = None;
+    for needle in ["e", "a", "i", "o", "n", "s", "t", "r"] {
+        h.send(Msg::Strings(StringsMsg::Filter {
+            doc: songs.clone(),
+            text: needle.to_owned(),
+        }));
+        let _ = h.render();
+        let visible = r2_strings_doc(&h, &songs).visible.clone();
+        if visible.len() >= 2 && visible[1] > visible[0] + 1 {
+            song_match = Some((needle.to_owned(), visible));
+            break;
+        }
+    }
+    let (song_needle, song_visible) =
+        song_match.expect("a filter matching non-adjacent song names");
+    let (sfirst, ssecond) = (song_visible[0], song_visible[1]);
+    let song_grid = r2_strings_doc(&h, &songs).grid;
+    h.focus_widget(song_grid);
+    h.ui()[song_grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: songs.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("SongOne\nSongTwo");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let after = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    assert_eq!(after.len(), song_baseline.len());
+    assert_eq!(after[sfirst], "SongOne");
+    assert_eq!(after[ssecond], "SongTwo");
+    assert_eq!(
+        after[sfirst + 1],
+        song_baseline[sfirst + 1],
+        "the hidden song name between them is untouched"
+    );
+    assert_eq!(r2_strings_doc(&h, &songs).filter, song_needle);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat004.toml").lines,
+        song_baseline
+    );
+}
+
+#[test]
+fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r2-fix2-trailing-break") else {
+        eprintln!(
+            "skipping r2_paste_ignores_one_trailing_line_break_from_other_programs: test data is missing"
+        );
+        return;
+    };
+    let dialog = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
+    let _ = h.render();
+    let english_baseline = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    let grid = r2_strings_doc(&h, &dialog).grid;
+    let paste_at = |h: &mut Harness<App>, row: usize, col: usize, text: &str| {
+        let grid = r2_strings_doc(h, &dialog).grid;
+        h.focus_widget(grid);
+        h.ui()[grid].select(Some((row, col)));
+        h.send(Msg::Strings(StringsMsg::SelectLine {
+            doc: dialog.clone(),
+            row,
+        }));
+        let _ = h.render();
+        h.ui().set_clipboard_text(text);
+        h.send(Msg::Menu(MenuMsg::Paste));
+        let _ = h.render();
+    };
+    paste_at(&mut h, 2, 1, "TitleOne\tMsgOne\n");
+    let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert_eq!(&english[4..6], &["TitleOne", "MsgOne"]);
+    assert_eq!(
+        &english[6..8],
+        &english_baseline[6..8],
+        "one trailing LF does not blank the next dialog row"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    paste_at(&mut h, 2, 1, "CrlfTitle\tCrlfMsg\r\n");
+    let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert_eq!(&english[4..6], &["CrlfTitle", "CrlfMsg"]);
+    assert_eq!(
+        &english[6..8],
+        &english_baseline[6..8],
+        "one trailing CRLF does not blank the next dialog row"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat005.toml").lines,
+        english_baseline
+    );
+
+    // Empty lines in the middle still paste as empty rows.
+    paste_at(&mut h, 2, 1, "KeepOne\tKeepA\n\nKeepThree\tKeepC\n");
+    let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
+    assert_eq!(&english[4..6], &["KeepOne", "KeepA"]);
+    assert_eq!(&english[6..8], &["", ""]);
+    assert_eq!(&english[8..10], &["KeepThree", "KeepC"]);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Song Names overwrite paste ignores one trailing line break too.
+    let songs = DocKey::Text("strings/dat004.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(songs.clone())));
+    let _ = h.render();
+    let song_baseline = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    let song_grid = r2_strings_doc(&h, &songs).grid;
+    h.focus_widget(song_grid);
+    h.ui()[song_grid].select(Some((2, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: songs.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("TrailingSong\n");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let songs_after = project_edf(&current_project(&h), "strings/dat004.toml").lines;
+    assert_eq!(songs_after[2], "TrailingSong");
+    assert_eq!(
+        songs_after[3], song_baseline[3],
+        "one trailing LF does not blank the next song name"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Insert-type paste on Credits adds exactly one line.
+    let credits = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
+    let _ = h.render();
+    let credit_baseline = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    let credit_grid = r2_strings_doc(&h, &credits).grid;
+    h.focus_widget(credit_grid);
+    h.ui()[credit_grid].select(Some((1, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: credits.clone(),
+        row: 1,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("OneCredit\n");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let credits_after = project_edf(&current_project(&h), "strings/dat001.toml").lines;
+    let mut expected_credits = credit_baseline.clone();
+    expected_credits.insert(2, "OneCredit".to_owned());
+    assert_eq!(credits_after, expected_credits);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Insert-type paste on the Word Filter adds exactly one word.
+    let filter = DocKey::Text("strings/dat003.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(filter.clone())));
+    let _ = h.render();
+    let word_list = |h: &Harness<App>| -> Vec<String> {
+        let edf = project_edf(&current_project(h), "strings/dat003.toml");
+        let line = edf.lines.first().cloned().unwrap_or_default();
+        let mut words: Vec<String> = line.split(':').map(str::to_owned).collect();
+        if line.ends_with(':') {
+            words.pop();
+        }
+        words
+    };
+    let words_before = word_list(&h);
+    let filter_grid = r2_strings_doc(&h, &filter).grid;
+    h.focus_widget(filter_grid);
+    h.ui()[filter_grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: filter.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.ui().set_clipboard_text("onewordonly\n");
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let mut expected_words = words_before;
+    expected_words.insert(1, "onewordonly".to_owned());
+    assert_eq!(word_list(&h), expected_words);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Rows copied inside EO Studio keep an empty last row exactly as copied.
+    let dialog_grid = r2_strings_doc(&h, &dialog).grid;
+    h.send(Msg::Document(DocumentMsg::Activate(dialog.clone())));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::EditCell {
+        doc: dialog.clone(),
+        row: 2,
+        col: 8,
+        text: String::new(),
+    }));
+    let _ = h.render();
+    h.focus_widget(dialog_grid);
+    h.ui()[dialog_grid].select(Some((2, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Copy));
+    let _ = h.render();
+    h.ui()[dialog_grid].select(Some((5, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: dialog.clone(),
+        row: 5,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Paste));
+    let _ = h.render();
+    let portuguese = project_edf(&current_project(&h), "strings/dat011.toml").lines;
+    assert_eq!(
+        portuguese[5 * 2 + 1],
+        "",
+        "an empty last cell copied inside EO Studio stays empty"
+    );
+    let _ = grid;
+}

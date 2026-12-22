@@ -2138,17 +2138,17 @@ impl App {
     }
 
     /// Pastes a rectangular block of cells into a grouped dialog/UI table
-    /// starting at `(start_row, start_col)`, overwriting cells in place. The
-    /// whole block is validated first and applied as one undo step; it never
-    /// adds rows or columns and leaves every file untouched when it does not
-    /// fit.
+    /// over `target_rows` starting at `start_col`, overwriting cells in place.
+    /// The whole block is validated first and applied as one undo step; it
+    /// never adds rows or columns and leaves every file untouched when it does
+    /// not fit.
     pub(crate) fn paste_strings_group_block(
         &mut self,
         ui: &mut Ui<Msg>,
         doc: DocKey,
-        start_row: usize,
+        target_rows: Vec<usize>,
         start_col: usize,
-        block: Vec<Vec<String>>,
+        mut block: Vec<Vec<String>>,
     ) -> bool {
         let prepared = {
             let Some(open) = self.open.as_ref() else {
@@ -2182,7 +2182,8 @@ impl App {
             if max_cols == 0
                 || start_col < 1
                 || start_col + max_cols > total_cols
-                || start_row + block.len() > row_count
+                || target_rows.len() != block.len()
+                || target_rows.iter().any(|row| *row >= row_count)
             {
                 status::set_message(
                     ui,
@@ -2190,6 +2191,9 @@ impl App {
                     "The pasted block does not fit in the table, so nothing was changed.",
                 );
                 return true;
+            }
+            for row in &mut block {
+                row.resize(max_cols, String::new());
             }
             for row in &block {
                 for cell in row {
@@ -2237,7 +2241,7 @@ impl App {
             }
             let mut changed = false;
             for (row_offset, row) in block.iter().enumerate() {
-                let actual_row = start_row + row_offset;
+                let actual_row = target_rows[row_offset];
                 for (col_offset, text) in row.iter().enumerate() {
                     let grid_col = start_col + col_offset;
                     let content = grid_col - 1;
@@ -2308,9 +2312,10 @@ impl App {
             } else {
                 format!("Pasted {rows} row{}", if rows == 1 { "" } else { "s" })
             };
-            (command, message, start_col)
+            let first_row = target_rows.first().copied().unwrap_or(0);
+            (command, message, start_col, first_row)
         };
-        let (command, message, start_col) = prepared;
+        let (command, message, start_col, first_row) = prepared;
         if let Err(error) = self.execute_command(ui, &doc, command, false) {
             status::set_message(ui, self.status, error);
             return false;
@@ -2323,7 +2328,7 @@ impl App {
         {
             strings.selected_col = start_col;
         }
-        self.finish_strings_rows_change(ui, &doc, &project, Some(start_row), message, false);
+        self.finish_strings_rows_change(ui, &doc, &project, Some(first_row), message, false);
         true
     }
 
