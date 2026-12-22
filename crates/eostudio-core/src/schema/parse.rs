@@ -69,6 +69,8 @@ struct RawStringTable {
     derived: Option<Spanned<String>>,
     #[serde(default)]
     source: Option<Spanned<String>>,
+    #[serde(default)]
+    indexed: Option<Spanned<bool>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,6 +80,8 @@ struct RawStringGroup {
     title: Spanned<String>,
     #[serde(default)]
     layout: Option<Spanned<String>>,
+    #[serde(default)]
+    indexed: Option<Spanned<bool>>,
     #[serde(default)]
     columns: Vec<Spanned<RawStringGroupColumn>>,
 }
@@ -1258,11 +1262,28 @@ impl<'a> Validator<'a> {
                     continue;
                 }
             };
+            let indexed = match &raw.indexed {
+                Some(value) => *value.get_ref(),
+                None => false,
+            };
+            if indexed && !matches!(&layout, StringLayout::Lines) {
+                self.error(
+                    raw.indexed
+                        .as_ref()
+                        .map_or_else(|| raw.layout.span(), |value| value.span()),
+                    format!("{base}.indexed"),
+                    SchemaErrorKind::InvalidStringsSchema {
+                        message: "only line tables can be indexed by line number".to_owned(),
+                    },
+                );
+            }
+            let indexed = indexed && matches!(&layout, StringLayout::Lines);
             tables.push(StringTableDef {
                 file,
                 title,
                 encoding,
                 layout,
+                indexed,
             });
         }
         for (index, table) in tables.iter().enumerate() {
@@ -1342,6 +1363,10 @@ impl<'a> Validator<'a> {
                     }
                 },
             };
+            let indexed = match &raw.indexed {
+                Some(value) => *value.get_ref(),
+                None => false,
+            };
             if raw.columns.is_empty() {
                 self.error(
                     spanned.span(),
@@ -1418,6 +1443,7 @@ impl<'a> Validator<'a> {
                 id,
                 title,
                 layout,
+                indexed,
                 columns,
             });
         }

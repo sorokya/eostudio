@@ -130,6 +130,7 @@ struct StringsGridContext {
     mode: crate::strings_doc::StringsMode,
     visible: Vec<usize>,
     read_only: bool,
+    indexed: bool,
 }
 
 /// An action waiting for a save (possibly after resolving Changed on Disk
@@ -4232,6 +4233,7 @@ impl App {
                 mode: strings.mode.clone(),
                 visible: strings.visible.clone(),
                 read_only: strings.read_only,
+                indexed: strings.indexed,
             });
         }
         None
@@ -4524,13 +4526,7 @@ impl App {
         r0: usize,
         r1: usize,
     ) -> bool {
-        if ctx.read_only
-            || !matches!(
-                ctx.mode,
-                crate::strings_doc::StringsMode::Lines
-                    | crate::strings_doc::StringsMode::List { .. }
-            )
-        {
+        if ctx.read_only {
             status::set_message(ui, self.status, "Delete is not available for this document");
             return false;
         }
@@ -4542,9 +4538,21 @@ impl App {
         }
         actual.sort_unstable();
         actual.dedup();
+        if ctx.indexed {
+            self.clear_strings_rows(ui, ctx.doc_key.clone(), actual);
+            return true;
+        }
+        if !matches!(
+            ctx.mode,
+            crate::strings_doc::StringsMode::Lines | crate::strings_doc::StringsMode::List { .. }
+        ) {
+            status::set_message(ui, self.status, "Delete is not available for this document");
+            return false;
+        }
         self.edit_strings_entries(
             ui,
             ctx.doc_key.clone(),
+            false,
             move |entries, mode| {
                 let label = if matches!(mode, crate::strings_doc::StringsMode::List { .. }) {
                     "word"
@@ -4591,6 +4599,69 @@ impl App {
         if clipboard_text.is_empty() {
             return false;
         }
+        if ctx.indexed && matches!(ctx.mode, crate::strings_doc::StringsMode::Lines) {
+            let lines: Vec<String> = match &self.grid_clipboard {
+                Some(GridClipboard::StringRows { rows, text: copied })
+                    if copied == &clipboard_text =>
+                {
+                    rows.iter()
+                        .map(|row| row.get(1).cloned().unwrap_or_default())
+                        .collect()
+                }
+                _ => external_clipboard_lines(&clipboard_text),
+            };
+            if lines.is_empty() {
+                return true;
+            }
+            let Some((start_visual, _)) = self.strings_grid_selected_visual(ui, ctx) else {
+                status::set_message(ui, self.status, "Select a line first");
+                return true;
+            };
+            let count = lines.len();
+            let target_rows: Vec<usize> = ctx
+                .visible
+                .iter()
+                .skip(start_visual)
+                .take(count)
+                .copied()
+                .collect();
+            if target_rows.len() < count {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "The pasted block does not fit: it would add lines and shift the line numbers. Use Add at End instead. Nothing was changed.",
+                );
+                return true;
+            }
+            let noun = if count == 1 { "" } else { "s" };
+            let first_row = target_rows[0];
+            self.edit_strings_entries(
+                ui,
+                ctx.doc_key.clone(),
+                false,
+                move |entries, _mode| {
+                    let mut changed = false;
+                    for (row_index, line) in target_rows.iter().zip(lines.iter()) {
+                        let Some(slot) = entries.get_mut(*row_index) else {
+                            return Err(
+                                "The pasted block does not fit in the table, so nothing was changed."
+                                    .to_owned(),
+                            );
+                        };
+                        if *slot != *line {
+                            *slot = line.clone();
+                            changed = true;
+                        }
+                    }
+                    if !changed {
+                        return Err("The pasted text is the same as the selected lines".to_owned());
+                    }
+                    Ok((Some(first_row), format!("Pasted {count} line{noun}")))
+                },
+                "Paste is not available for this document",
+            );
+            return true;
+        }
         if matches!(
             ctx.mode,
             crate::strings_doc::StringsMode::Lines | crate::strings_doc::StringsMode::List { .. }
@@ -4603,10 +4674,7 @@ impl App {
                         .map(|row| row.get(1).cloned().unwrap_or_default())
                         .collect()
                 }
-                _ => clipboard_text
-                    .split('\n')
-                    .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
-                    .collect(),
+                _ => external_clipboard_lines(&clipboard_text),
             };
             if lines.is_empty() {
                 return false;
@@ -4618,6 +4686,7 @@ impl App {
             self.edit_strings_entries(
                 ui,
                 ctx.doc_key.clone(),
+                true,
                 move |entries, mode| {
                     let label = if matches!(mode, crate::strings_doc::StringsMode::List { .. }) {
                         "word"
@@ -4642,26 +4711,57 @@ impl App {
             );
             return true;
         }
-        let Some(((row, col), _)) = ui[ctx.grid].selection() else {
-            return false;
+        let Some(((_, c0), _)) = ui[ctx.grid].selection() else {
+            status::set_message(ui, self.status, "Select a cell first");
+            return true;
         };
-        let text = match &self.grid_clipboard {
-            Some(GridClipboard::StringRows { rows, text: copied }) if copied == &clipboard_text => {
-                rows.get(row)
-                    .and_then(|cells| cells.get(col).cloned())
-                    .unwrap_or(clipboard_text)
-            }
-            _ => clipboard_text,
+        let Some((start_visual, _)) = self.strings_grid_selected_visual(ui, ctx) else {
+            status::set_message(ui, self.status, "Select a cell first");
+            return true;
         };
-        self.handle_strings_message(
-            ui,
-            crate::msg::StringsMsg::EditCell {
-                doc: ctx.doc_key.clone(),
-                row,
-                col,
-                text,
-            },
+        let internal = matches!(
+            &self.grid_clipboard,
+            Some(GridClipboard::StringRows { text, .. }) if *text == clipboard_text
         );
+        let (start_col, block) = if internal {
+            let columns = ui[ctx.grid].columns().len();
+            let editable = columns.saturating_sub(1);
+            let rows = match &self.grid_clipboard {
+                Some(GridClipboard::StringRows { rows, .. }) => rows,
+                _ => unreachable!("checked internal clipboard"),
+            };
+            let block: Vec<Vec<String>> = rows
+                .iter()
+                .map(|row| {
+                    (1..=editable)
+                        .map(|col| row.get(col).cloned().unwrap_or_default())
+                        .collect()
+                })
+                .collect();
+            (1, block)
+        } else {
+            let block: Vec<Vec<String>> = external_clipboard_lines(&clipboard_text)
+                .into_iter()
+                .map(|line| line.split('\t').map(str::to_owned).collect())
+                .collect();
+            (c0.max(1), block)
+        };
+        let target_rows: Vec<usize> = ctx
+            .visible
+            .iter()
+            .skip(start_visual)
+            .take(block.len())
+            .copied()
+            .collect();
+        if target_rows.len() < block.len() {
+            status::set_message(
+                ui,
+                self.status,
+                "The pasted block does not fit in the table, so nothing was changed.",
+            );
+            return true;
+        }
+        self.paste_strings_group_block(ui, ctx.doc_key.clone(), target_rows, start_col, block);
         true
     }
 
@@ -8307,11 +8407,12 @@ impl App {
         } else if let Some(ctx) = self.focused_strings_grid(ui) {
             let selected = self.strings_grid_selected_visual(ui, &ctx);
             let editable = !ctx.read_only
-                && matches!(
-                    ctx.mode,
-                    crate::strings_doc::StringsMode::Lines
-                        | crate::strings_doc::StringsMode::List { .. }
-                );
+                && (ctx.indexed
+                    || matches!(
+                        ctx.mode,
+                        crate::strings_doc::StringsMode::Lines
+                            | crate::strings_doc::StringsMode::List { .. }
+                    ));
             if selected.is_some() {
                 can_copy = true;
                 can_select_none = true;
@@ -8525,6 +8626,26 @@ fn record_target_for(key: &DocKey) -> Option<RecordRef> {
         DocKey::Record { table, key } => Some(RecordRef::new(table.clone(), key.clone())),
         _ => None,
     }
+}
+
+/// Drops exactly one trailing line break (`\n` or `\r\n`) from text pasted
+/// from another program. Empty lines in the middle are kept.
+fn strip_one_trailing_line_break(text: &str) -> &str {
+    if let Some(stripped) = text.strip_suffix("\r\n") {
+        stripped
+    } else if let Some(stripped) = text.strip_suffix('\n') {
+        stripped
+    } else {
+        text
+    }
+}
+
+/// Splits external clipboard text into lines, ignoring one trailing line break.
+fn external_clipboard_lines(text: &str) -> Vec<String> {
+    strip_one_trailing_line_break(text)
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+        .collect()
 }
 
 fn parse_cell_value(spec: &GridColumnSpec, text: &str) -> Result<Value, String> {

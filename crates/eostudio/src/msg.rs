@@ -548,8 +548,6 @@ pub enum GfxSheetAction {
     Clear,
     MoveLeft,
     MoveRight,
-    AddFrame,
-    RemoveFrame,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -1380,6 +1378,17 @@ pub enum StringsMsg {
     DetailChanged {
         doc: DocKey,
         text: String,
+    },
+    /// Clear the selected row's text across every language, keeping the row.
+    Clear {
+        doc: DocKey,
+    },
+    /// The string grid was right-clicked on a row.
+    RowContext {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        point: Point,
     },
     AddLine {
         doc: DocKey,
