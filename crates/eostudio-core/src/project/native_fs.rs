@@ -84,18 +84,42 @@ fn replace_with_retries(temp: &Path, target: &Path, target_label: &str) -> Resul
     Err(FsError::other(target_label, message))
 }
 
-fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), FsError> {
-    let target = Path::new(path);
+/// Resolves a symbolic link to the file it points at, so replacing a linked
+/// project file updates the target and keeps the link.
+fn resolve_write_target(path: &Path) -> PathBuf {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return path.to_path_buf();
+    };
+    if !metadata.file_type().is_symlink() {
+        return path.to_path_buf();
+    }
+    if let Ok(resolved) = std::fs::canonicalize(path) {
+        return resolved;
+    }
+    match std::fs::read_link(path) {
+        Ok(link) if link.is_absolute() => link,
+        Ok(link) => path
+            .parent()
+            .map_or(link.clone(), |parent| parent.join(&link)),
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+fn write_atomic(path: &str, bytes: &[u8], sync: bool) -> Result<(), FsError> {
+    let resolved = resolve_write_target(Path::new(path));
+    let target = resolved.as_path();
     let temp = temp_path(target);
     let write_result = (|| -> std::io::Result<()> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         let mut file: File = options.open(&temp)?;
         file.write_all(bytes)?;
-        // Flush user-space buffers and ask the OS to commit the bytes before
-        // the rename makes the new file visible.
         file.flush()?;
-        file.sync_all()?;
+        // Normal saves ask the OS to commit the bytes before the rename makes
+        // the new file visible. Bulk writes skip the per-file fsync.
+        if sync {
+            file.sync_all()?;
+        }
         Ok(())
     })();
     if let Err(error) = write_result {
@@ -124,7 +148,25 @@ impl Fs for NativeFs {
     }
 
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FsError> {
-        write_atomic(path, bytes)
+        write_atomic(path, bytes, true)
+    }
+
+    fn write_bulk(&self, path: &str, bytes: &[u8]) -> Result<(), FsError> {
+        // Fresh imports and build output mostly create brand-new files. Write
+        // those directly (create_new, no per-file sync): a crash can leave a
+        // partial new file, but the new project or build output is incomplete
+        // and is thrown away and redone. Existing files still take the atomic
+        // temp-file replace path.
+        match OpenOptions::new().write(true).create_new(true).open(path) {
+            Ok(mut file) => file
+                .write_all(bytes)
+                .and_then(|()| file.flush())
+                .map_err(|error| map_error(path, error)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                write_atomic(path, bytes, false)
+            }
+            Err(error) => Err(map_error(path, error)),
+        }
     }
 
     fn create_dir_all(&self, path: &str) -> Result<(), FsError> {
@@ -161,5 +203,31 @@ impl Fs for NativeFs {
 
     fn remove_file(&self, path: &str) -> Result<(), FsError> {
         std::fs::remove_file(Path::new(path)).map_err(|error| map_error(path, error))
+    }
+
+    fn remove_temp_if_stale(
+        &self,
+        path: &str,
+        max_age: std::time::Duration,
+    ) -> Result<bool, FsError> {
+        let target = Path::new(path);
+        let Ok(metadata) = std::fs::metadata(target) else {
+            return Ok(false);
+        };
+        let Ok(modified) = metadata.modified() else {
+            return Ok(false);
+        };
+        let stale = std::time::SystemTime::now()
+            .duration_since(modified)
+            .is_ok_and(|age| age > max_age);
+        if stale {
+            match std::fs::remove_file(target) {
+                Ok(()) => Ok(true),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(map_error(path, error)),
+            }
+        } else {
+            Ok(false)
+        }
     }
 }

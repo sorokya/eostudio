@@ -730,3 +730,111 @@ fn broken_lock_and_graphics_meta_do_not_block_open_or_get_overwritten() {
         b"this is not meta = ="
     );
 }
+
+#[test]
+fn crash_during_save_leaves_partial_disk_but_recovery_restores_what_was_unsaved() {
+    let fs = FailingFs::new();
+    let mut project = Project::from_preset("0.3.x", "Crash Save").unwrap();
+    let schema = project.schema("items").unwrap().clone();
+    for name in ["alpha", "beta"] {
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str(name.to_owned()));
+        project.insert_record("items", key(name), record);
+    }
+    project.save(&fs, "proj").unwrap();
+    let mut project = Project::load(&fs, "proj").unwrap();
+    for name in ["alpha", "beta"] {
+        project
+            .record_mut("items", &key(name))
+            .unwrap()
+            .insert("name".into(), Value::Str(format!("{name} edited")));
+    }
+    let recovery = project.recovery_files();
+    assert_eq!(recovery.len(), 2, "{recovery:?}");
+    // Fail on the second record write: alpha is written, beta is not.
+    fs.fail_after(2);
+    project
+        .save(&fs, "proj")
+        .expect_err("save stops on the failing write");
+    fs.stop_failing();
+
+    // The project still opens after the crash, and the recovery snapshot puts
+    // both unsaved edits back (alpha as unsaved again, beta never reached disk).
+    let mut reopened = Project::load(&fs, "proj").expect("opens after failed save");
+    let report = reopened.restore_recovery(&fs, "proj", &recovery);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(
+        reopened.tables["items"][&key("alpha")]["name"],
+        Value::Str("alpha edited".into())
+    );
+    assert_eq!(
+        reopened.tables["items"][&key("beta")]["name"],
+        Value::Str("beta edited".into())
+    );
+    assert!(reopened.has_unsaved_path("items/alpha.toml"));
+    assert!(reopened.has_unsaved_path("items/beta.toml"));
+    let beta_disk = String::from_utf8(fs.read("proj/items/beta.toml").unwrap()).unwrap();
+    assert!(beta_disk.contains("name = \"beta\""), "{beta_disk}");
+}
+
+#[test]
+fn native_fs_only_removes_stale_temp_files_and_bulk_writes_atomically() {
+    let dir = std::env::temp_dir().join(format!(
+        "eostudio-core-native-temp-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let temp = dir.join(".eostudio-tmp-fresh");
+    let temp_text = temp.to_string_lossy().into_owned();
+    std::fs::write(&temp, b"partial").expect("temp file");
+    assert!(
+        !NativeFs
+            .remove_temp_if_stale(&temp_text, crate::project::STALE_TEMP_AGE)
+            .unwrap(),
+        "fresh temporary file from another window is left alone"
+    );
+    assert!(temp.exists());
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert!(
+        NativeFs
+            .remove_temp_if_stale(&temp_text, std::time::Duration::from_millis(1))
+            .unwrap(),
+        "old temporary file is cleaned"
+    );
+    assert!(!temp.exists());
+
+    let bulk = dir.join("bulk.bin");
+    let bulk_text = bulk.to_string_lossy().into_owned();
+    NativeFs
+        .write_bulk(&bulk_text, b"first")
+        .expect("bulk write");
+    NativeFs
+        .write_bulk(&bulk_text, b"second")
+        .expect("bulk replace");
+    assert_eq!(std::fs::read(&bulk).unwrap(), b"second");
+
+    #[cfg(unix)]
+    {
+        let target = dir.join("target.toml");
+        std::fs::write(&target, b"old").expect("target");
+        let link = dir.join("link.toml");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        let link_text = link.to_string_lossy().into_owned();
+        NativeFs
+            .write(&link_text, b"new")
+            .expect("write through link");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link stays a link"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read(&link).unwrap(), b"new");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

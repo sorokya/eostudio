@@ -51,7 +51,7 @@ use crate::text::decode_cp1252;
 use eostudio_quest::Catalog;
 
 pub use build_merge::BuildMergeReport;
-pub use fs::{DirEntry, Fs, FsError, MemoryFs, is_temp_file_name, is_temp_path};
+pub use fs::{DirEntry, Fs, FsError, MemoryFs, STALE_TEMP_AGE, is_temp_file_name, is_temp_path};
 pub use graphics::{GfxBitmap, GfxFile, GraphicsStore};
 pub use manifest::{
     BinaryFileMeta, MANIFEST_FORMAT_VERSION, Manifest, ManifestError, ServerSchema, SqlEngine,
@@ -1548,7 +1548,21 @@ impl Project {
     /// stopping the load; only a broken `eostudio.toml` or schema is fatal.
     pub fn load(fs: &dyn Fs, root: &str) -> Result<Self, ProjectError> {
         let mut temp_removed = 0usize;
-        cleanup_crash_temp_files(fs, root, &mut temp_removed);
+        // Only clean stale temporary files while listing folders the load
+        // already visits; never walk the tree a second time and never touch a
+        // recent temp file another window may still be writing.
+        if let Ok(entries) = fs.list_dir(root) {
+            for entry in entries {
+                if !entry.is_dir
+                    && is_temp_file_name(&entry.name)
+                    && fs
+                        .remove_temp_if_stale(&join(root, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                {
+                    temp_removed += 1;
+                }
+            }
+        }
         let manifest_path = join(root, MANIFEST_FILE);
         let manifest_bytes = fs.read(&manifest_path)?;
         let mut disk_baseline = BTreeMap::new();
@@ -1562,6 +1576,15 @@ impl Project {
         let mut strings_schema_path: Option<String> = None;
         if fs.exists(&schema_dir)? {
             for entry in fs.list_dir(&schema_dir)? {
+                if !entry.is_dir && is_temp_file_name(&entry.name) {
+                    if fs
+                        .remove_temp_if_stale(&join(&schema_dir, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                    {
+                        temp_removed += 1;
+                    }
+                    continue;
+                }
                 if entry.is_dir || !entry.name.ends_with(".toml") {
                     continue;
                 }
@@ -1794,6 +1817,15 @@ impl Project {
                 continue;
             }
             for entry in fs.list_dir(&dir)? {
+                if !entry.is_dir && is_temp_file_name(&entry.name) {
+                    if fs
+                        .remove_temp_if_stale(&join(&dir, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                    {
+                        temp_removed += 1;
+                    }
+                    continue;
+                }
                 if entry.is_dir || !entry.name.ends_with(".toml") {
                     continue;
                 }
@@ -1831,6 +1863,15 @@ impl Project {
                 continue;
             }
             for entry in fs.list_dir(&dir)? {
+                if !entry.is_dir && is_temp_file_name(&entry.name) {
+                    if fs
+                        .remove_temp_if_stale(&join(&dir, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                    {
+                        temp_removed += 1;
+                    }
+                    continue;
+                }
                 if entry.is_dir || !entry.name.ends_with(".toml") {
                     continue;
                 }
@@ -1862,6 +1903,15 @@ impl Project {
         let maps_dir = join(root, MAPS_DIR);
         if fs.exists(&maps_dir)? {
             for entry in fs.list_dir(&maps_dir)? {
+                if !entry.is_dir && is_temp_file_name(&entry.name) {
+                    if fs
+                        .remove_temp_if_stale(&join(&maps_dir, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                    {
+                        temp_removed += 1;
+                    }
+                    continue;
+                }
                 if entry.is_dir || !entry.name.ends_with(".toml") {
                     continue;
                 }
@@ -1890,6 +1940,15 @@ impl Project {
         let quests_dir = join(root, QUESTS_DIR);
         if fs.exists(&quests_dir)? {
             for entry in fs.list_dir(&quests_dir)? {
+                if !entry.is_dir && is_temp_file_name(&entry.name) {
+                    if fs
+                        .remove_temp_if_stale(&join(&quests_dir, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                    {
+                        temp_removed += 1;
+                    }
+                    continue;
+                }
                 if entry.is_dir {
                     continue;
                 }
@@ -1929,7 +1988,13 @@ impl Project {
         // Passthrough tree.
         let passthrough_dir = join(root, PASSTHROUGH_DIR);
         let mut passthrough_jobs = Vec::new();
-        collect_passthrough(fs, &passthrough_dir, "", &mut passthrough_jobs)?;
+        collect_passthrough(
+            fs,
+            &passthrough_dir,
+            "",
+            &mut passthrough_jobs,
+            &mut temp_removed,
+        )?;
         for (relative, path) in passthrough_jobs {
             jobs.push(Job {
                 kind: JobKind::Passthrough { relative },
@@ -1939,7 +2004,7 @@ impl Project {
         // Canonical client text/data tree (small files; no PNGs here).
         let client_dir = join(root, CLIENT_DIR);
         let mut client_jobs = Vec::new();
-        collect_passthrough(fs, &client_dir, "", &mut client_jobs)?;
+        collect_passthrough(fs, &client_dir, "", &mut client_jobs, &mut temp_removed)?;
         for (relative, path) in client_jobs {
             jobs.push(Job {
                 kind: JobKind::ClientFile { relative },
@@ -2022,7 +2087,9 @@ impl Project {
                 }
             }
         }
-        let (graphics, gfx_meta_files, gfx_broken) = graphics::load_graphics(fs, root)?;
+        let (graphics, gfx_meta_files, gfx_broken, gfx_temp_removed) =
+            graphics::load_graphics(fs, root)?;
+        temp_removed += gfx_temp_removed;
         for (file, bytes) in &gfx_meta_files {
             disk_baseline.insert(format!("{GFX_DIR}/{file}/_meta.toml"), hash_bytes(bytes));
         }
@@ -2247,6 +2314,17 @@ impl Project {
     /// generation so the file watcher can ignore events caused by this save
     /// even if the model later changes (for example an undo).
     pub fn save(&mut self, fs: &dyn Fs, root: &str) -> Result<(), ProjectError> {
+        self.save_impl(fs, root, false)
+    }
+
+    /// Bulk save for a fresh import: same atomic per-file replacement but
+    /// without the per-file sync, because a failed or interrupted import into
+    /// a new project is thrown away and re-imported.
+    pub fn save_bulk(&mut self, fs: &dyn Fs, root: &str) -> Result<(), ProjectError> {
+        self.save_impl(fs, root, true)
+    }
+
+    fn save_impl(&mut self, fs: &dyn Fs, root: &str, bulk: bool) -> Result<(), ProjectError> {
         let dirty = self.dirty.clone();
         if !root.is_empty() {
             fs.create_dir_all(root)?;
@@ -2281,7 +2359,7 @@ impl Project {
                 let relative = format!("{SCHEMA_DIR}/{table}.toml");
                 guarded!(
                     &relative,
-                    write_saved(fs, root, &relative, bytes, &mut saved)
+                    write_saved(fs, root, &relative, bytes, &mut saved, bulk)
                 );
             }
         }
@@ -2290,7 +2368,7 @@ impl Project {
                 let path_relative = format!("{BACKUP_DIR}/{relative}");
                 guarded!(
                     &path_relative,
-                    write_saved(fs, root, &path_relative, bytes, &mut saved)
+                    write_saved(fs, root, &path_relative, bytes, &mut saved, bulk)
                 );
             }
         }
@@ -2298,21 +2376,21 @@ impl Project {
             let text = self.manifest.to_toml();
             guarded!(
                 MANIFEST_FILE,
-                write_saved(fs, root, MANIFEST_FILE, text.as_bytes(), &mut saved)
+                write_saved(fs, root, MANIFEST_FILE, text.as_bytes(), &mut saved, bulk)
             );
         }
         if dirty.lock {
             let text = self.lock.to_toml();
             guarded!(
                 LOCK_FILE,
-                write_saved(fs, root, LOCK_FILE, text.as_bytes(), &mut saved)
+                write_saved(fs, root, LOCK_FILE, text.as_bytes(), &mut saved, bulk)
             );
         }
         if dirty.formulas {
             let text = self.formulas.to_toml();
             guarded!(
                 FORMULAS_FILE,
-                write_saved(fs, root, FORMULAS_FILE, text.as_bytes(), &mut saved)
+                write_saved(fs, root, FORMULAS_FILE, text.as_bytes(), &mut saved, bulk)
             );
         }
 
@@ -2350,7 +2428,7 @@ impl Project {
             let relative = format!("{table}/{key}.toml");
             guarded!(
                 &relative,
-                write_saved(fs, root, &relative, &bytes, &mut saved)
+                write_saved(fs, root, &relative, &bytes, &mut saved, bulk)
             );
         }
         for (table, key) in &dirty.deleted_records {
@@ -2369,7 +2447,7 @@ impl Project {
             let relative = format!("{MAPS_DIR}/{key}.toml");
             guarded!(
                 &relative,
-                write_saved(fs, root, &relative, text.as_bytes(), &mut saved)
+                write_saved(fs, root, &relative, text.as_bytes(), &mut saved, bulk)
             );
         }
         for key in &dirty.deleted_maps {
@@ -2384,7 +2462,7 @@ impl Project {
                     Ok(text) => {
                         guarded!(
                             &relative,
-                            write_saved(fs, root, &relative, &text, &mut saved)
+                            write_saved(fs, root, &relative, &text, &mut saved, bulk)
                         );
                     }
                     Err(error) => {
@@ -2404,7 +2482,7 @@ impl Project {
             let relative = format!("{QUESTS_DIR}/{key}.toml");
             guarded!(
                 &relative,
-                write_saved(fs, root, &relative, text.as_bytes(), &mut saved)
+                write_saved(fs, root, &relative, text.as_bytes(), &mut saved, bulk)
             );
         }
         for key in &dirty.quest_meta {
@@ -2426,7 +2504,7 @@ impl Project {
                 let path_relative = format!("{PASSTHROUGH_DIR}/{relative}");
                 guarded!(
                     &path_relative,
-                    write_saved(fs, root, &path_relative, bytes, &mut saved)
+                    write_saved(fs, root, &path_relative, bytes, &mut saved, bulk)
                 );
             }
         }
@@ -2443,7 +2521,7 @@ impl Project {
                 let path_relative = format!("{CLIENT_DIR}/{relative}");
                 guarded!(
                     &path_relative,
-                    write_saved(fs, root, &path_relative, bytes, &mut saved)
+                    write_saved(fs, root, &path_relative, bytes, &mut saved, bulk)
                 );
             }
         }
@@ -2467,7 +2545,7 @@ impl Project {
             }) {
                 Ok(Some(text)) => guarded!(
                     &relative,
-                    write_saved(fs, root, &relative, text.as_bytes(), &mut saved)
+                    write_saved(fs, root, &relative, text.as_bytes(), &mut saved, bulk)
                 ),
                 Ok(None) => guarded!(&relative, delete_saved(fs, root, &relative, &mut saved)),
                 Err(error) => failures.push((relative, error.to_string())),
@@ -2494,7 +2572,10 @@ impl Project {
                 ));
                 continue;
             };
-            guarded!(&relative, write_saved(fs, root, &relative, png, &mut saved));
+            guarded!(
+                &relative,
+                write_saved(fs, root, &relative, png, &mut saved, bulk)
+            );
         }
         for (file, id) in &dirty.deleted_gfx_pngs {
             let relative = format!("{GFX_DIR}/{file}/{id}.png");
@@ -2543,6 +2624,168 @@ impl Project {
             return Err(ProjectError::Save { path, message });
         }
         Ok(())
+    }
+
+    /// Serialises the currently dirty project files for a crash-recovery
+    /// snapshot without cloning the whole project: returns
+    /// `(relative path, Some(bytes) or None for deletion, disk baseline)`.
+    pub fn recovery_files(&self) -> Vec<RecoveryRestoreItem> {
+        let dirty = &self.dirty;
+        let mut out: Vec<RecoveryRestoreItem> = Vec::new();
+        let mut push = |path: String, bytes: Option<Vec<u8>>| {
+            if self.broken_files.contains_key(&path) {
+                return;
+            }
+            let base = self.disk_baseline.get(&path).cloned();
+            out.push((path, bytes, base));
+        };
+        for table in &dirty.schemas {
+            if let Some(bytes) = self.schema_files.get(table) {
+                push(format!("{SCHEMA_DIR}/{table}.toml"), Some(bytes.clone()));
+            }
+        }
+        for relative in &dirty.backups {
+            if let Some(bytes) = self.schema_backups.get(relative) {
+                push(format!("{BACKUP_DIR}/{relative}"), Some(bytes.clone()));
+            }
+        }
+        if dirty.manifest {
+            push(
+                MANIFEST_FILE.to_owned(),
+                Some(self.manifest.to_toml().into_bytes()),
+            );
+        }
+        if dirty.lock {
+            push(LOCK_FILE.to_owned(), Some(self.lock.to_toml().into_bytes()));
+        }
+        if dirty.formulas {
+            push(
+                FORMULAS_FILE.to_owned(),
+                Some(self.formulas.to_toml().into_bytes()),
+            );
+        }
+        for (table, key) in &dirty.records {
+            if dirty
+                .deleted_records
+                .contains(&(table.clone(), key.clone()))
+            {
+                continue;
+            }
+            let Some(schema) = self.schemas.get(table) else {
+                continue;
+            };
+            let Some(record) = self.tables.get(table).and_then(|records| records.get(key)) else {
+                continue;
+            };
+            let bytes = if schema.attach_to.is_none() {
+                let attached_schemas = self.attached_schemas(table);
+                let attached_lists: Vec<(&Schema, &[Record])> = attached_schemas
+                    .iter()
+                    .map(|attached_schema| {
+                        let records = self
+                            .attached
+                            .get(&attached_schema.table)
+                            .and_then(|owners| owners.get(key))
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        (*attached_schema, records)
+                    })
+                    .collect();
+                record_to_toml(schema, record, &attached_lists).into_bytes()
+            } else {
+                record_to_toml(schema, record, &[]).into_bytes()
+            };
+            push(format!("{table}/{key}.toml"), Some(bytes));
+        }
+        for (table, key) in &dirty.deleted_records {
+            push(format!("{table}/{key}.toml"), None);
+        }
+        for key in &dirty.maps {
+            let Some(schema) = self.schemas.get("maps") else {
+                continue;
+            };
+            let Some(document) = self.map_documents.get(key) else {
+                continue;
+            };
+            push(
+                format!("{MAPS_DIR}/{key}.toml"),
+                Some(document.to_toml(schema).into_bytes()),
+            );
+        }
+        for key in &dirty.deleted_maps {
+            push(format!("{MAPS_DIR}/{key}.toml"), None);
+        }
+        for key in &dirty.quests {
+            if let Some(source) = self.quests.get(key)
+                && let Ok(bytes) = crate::text::encode_cp1252(&source.text)
+            {
+                push(
+                    format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()),
+                    Some(bytes),
+                );
+            }
+        }
+        for key in &dirty.quest_meta {
+            if let (Some(meta), Some(source)) = (self.quest_meta.get(key), self.quests.get(key)) {
+                push(
+                    format!("{QUESTS_DIR}/{key}.toml"),
+                    Some(meta.to_toml(key, source.dialect).into_bytes()),
+                );
+            } else if !self.quest_meta.contains_key(key) {
+                push(format!("{QUESTS_DIR}/{key}.toml"), None);
+            }
+        }
+        for relative in &dirty.deleted_quests {
+            push(relative.clone(), None);
+        }
+        for relative in &dirty.deleted_quest_meta {
+            push(relative.clone(), None);
+        }
+        for relative in &dirty.passthrough {
+            if let Some(bytes) = self.passthrough.get(relative) {
+                push(format!("{PASSTHROUGH_DIR}/{relative}"), Some(bytes.clone()));
+            }
+        }
+        for relative in &dirty.deleted_passthrough {
+            push(format!("{PASSTHROUGH_DIR}/{relative}"), None);
+        }
+        for relative in &dirty.client_files {
+            if let Some(bytes) = self.client_files.get(relative) {
+                push(format!("{CLIENT_DIR}/{relative}"), Some(bytes.clone()));
+            }
+        }
+        for relative in &dirty.deleted_client_files {
+            push(format!("{CLIENT_DIR}/{relative}"), None);
+        }
+        for file in &dirty.gfx_meta {
+            let Some(gfx) = self.graphics.files.get(file) else {
+                continue;
+            };
+            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
+            match graphics::gfx_meta_toml(gfx) {
+                Ok(Some(text)) => push(relative, Some(text.into_bytes())),
+                Ok(None) => push(relative, None),
+                Err(_) => {}
+            }
+        }
+        for file in &dirty.deleted_gfx_meta {
+            push(format!("{GFX_DIR}/{file}/_meta.toml"), None);
+        }
+        for (file, id) in &dirty.gfx_pngs {
+            if let Some(png) = self
+                .graphics
+                .files
+                .get(file)
+                .and_then(|gfx| gfx.bitmaps.get(id))
+                .and_then(|bitmap| bitmap.pending_png.clone())
+            {
+                push(format!("{GFX_DIR}/{file}/{id}.png"), Some(png));
+            }
+        }
+        for (file, id) in &dirty.deleted_gfx_pngs {
+            push(format!("{GFX_DIR}/{file}/{id}.png"), None);
+        }
+        out
     }
 
     /// Canonical content hashes of every serialisable project file, keyed by
@@ -2763,25 +3006,6 @@ pub(crate) fn broken_from_message(relative: &str, text: &str, message: &str) -> 
     }
 }
 
-/// Removes temporary files left in the project tree by a crash during a
-/// previous save. Returns how many were removed through `removed`.
-fn cleanup_crash_temp_files(fs: &dyn Fs, dir: &str, removed: &mut usize) {
-    let Ok(entries) = fs.list_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        if entry.name == ".git" {
-            continue;
-        }
-        let child = join(dir, &entry.name);
-        if entry.is_dir {
-            cleanup_crash_temp_files(fs, &child, removed);
-        } else if is_temp_file_name(&entry.name) && fs.remove_file(&child).is_ok() {
-            *removed += 1;
-        }
-    }
-}
-
 fn join(root: &str, relative: &str) -> String {
     if root.is_empty() {
         relative.to_owned()
@@ -2798,13 +3022,26 @@ fn utf8(path: &str, bytes: &[u8]) -> Result<String, ProjectError> {
 }
 
 fn write_if_changed(fs: &dyn Fs, path: &str, bytes: &[u8]) -> Result<(), ProjectError> {
+    write_if_changed_mode(fs, path, bytes, false)
+}
+
+fn write_if_changed_mode(
+    fs: &dyn Fs,
+    path: &str,
+    bytes: &[u8],
+    bulk: bool,
+) -> Result<(), ProjectError> {
     if fs.exists(path)? && fs.read(path)? == bytes {
         return Ok(());
     }
     if let Some(parent) = fs::parent_dir(path) {
         fs.create_dir_all(parent)?;
     }
-    fs.write(path, bytes)?;
+    if bulk {
+        fs.write_bulk(path, bytes)?;
+    } else {
+        fs.write(path, bytes)?;
+    }
     Ok(())
 }
 
@@ -2821,8 +3058,9 @@ fn write_saved(
     relative: &str,
     bytes: &[u8],
     saved: &mut BTreeMap<String, Option<String>>,
+    bulk: bool,
 ) -> Result<(), ProjectError> {
-    write_if_changed(fs, &join(root, relative), bytes)?;
+    write_if_changed_mode(fs, &join(root, relative), bytes, bulk)?;
     saved.insert(relative.to_owned(), Some(hash_bytes(bytes)));
     Ok(())
 }
@@ -2843,6 +3081,7 @@ fn collect_passthrough(
     dir: &str,
     relative: &str,
     out: &mut Vec<(String, String)>,
+    temp_removed: &mut usize,
 ) -> Result<(), ProjectError> {
     if !fs.exists(dir)? {
         return Ok(());
@@ -2854,8 +3093,15 @@ fn collect_passthrough(
         } else {
             format!("{relative}/{}", entry.name)
         };
-        if entry.is_dir {
-            collect_passthrough(fs, &child_path, &child_relative, out)?;
+        if !entry.is_dir && is_temp_file_name(&entry.name) {
+            if fs
+                .remove_temp_if_stale(&child_path, STALE_TEMP_AGE)
+                .unwrap_or(false)
+            {
+                *temp_removed += 1;
+            }
+        } else if entry.is_dir {
+            collect_passthrough(fs, &child_path, &child_relative, out, temp_removed)?;
         } else {
             out.push((child_relative, child_path));
         }

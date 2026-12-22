@@ -217,6 +217,7 @@ pub(crate) type LoadedGraphics = (
     GraphicsStore,
     std::collections::BTreeMap<String, Vec<u8>>,
     Vec<(String, String)>,
+    usize,
 );
 
 pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<LoadedGraphics, ProjectError> {
@@ -224,13 +225,24 @@ pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<LoadedGraphics, P
     let mut store = GraphicsStore::default();
     let mut meta_files = std::collections::BTreeMap::new();
     let mut broken: Vec<(String, String)> = Vec::new();
+    let mut temp_removed = 0usize;
     if !fs.exists(&gfx_dir)? {
-        return Ok((store, meta_files, broken));
+        return Ok((store, meta_files, broken, temp_removed));
     }
     let mut entries = fs.list_dir(&gfx_dir)?;
     entries.sort_by(|left, right| left.name.cmp(&right.name));
     for entry in entries {
-        if !entry.is_dir || is_temp_file_name(&entry.name) {
+        if !entry.is_dir {
+            if is_temp_file_name(&entry.name)
+                && fs
+                    .remove_temp_if_stale(&join(&gfx_dir, &entry.name), super::STALE_TEMP_AGE)
+                    .unwrap_or(false)
+            {
+                temp_removed += 1;
+            }
+            continue;
+        }
+        if is_temp_file_name(&entry.name) {
             continue;
         }
         let file = entry.name;
@@ -248,7 +260,16 @@ pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<LoadedGraphics, P
         let mut ids = Vec::new();
         let mut bad_name = false;
         for child in children {
-            if child.is_dir || is_temp_file_name(&child.name) {
+            if !child.is_dir && is_temp_file_name(&child.name) {
+                if fs
+                    .remove_temp_if_stale(&join(&dir_path, &child.name), super::STALE_TEMP_AGE)
+                    .unwrap_or(false)
+                {
+                    temp_removed += 1;
+                }
+                continue;
+            }
+            if child.is_dir {
                 continue;
             }
             if !child.name.ends_with(".png") {
@@ -328,7 +349,7 @@ pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<LoadedGraphics, P
         }
         store.files.insert(file, GfxFile { bitmaps });
     }
-    Ok((store, meta_files, broken))
+    Ok((store, meta_files, broken, temp_removed))
 }
 
 impl Project {

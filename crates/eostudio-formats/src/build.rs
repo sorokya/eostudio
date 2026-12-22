@@ -363,7 +363,7 @@ pub fn run_export(
         {
             options.fs.create_dir_all(parent)?;
         }
-        options.fs.write(&path, &file.bytes)?;
+        options.fs.write_bulk(&path, &file.bytes)?;
     }
 
     Ok(BuildResult {
