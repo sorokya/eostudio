@@ -1112,6 +1112,7 @@ impl App {
             status::set_message(ui, self.status, "Outside the map");
             return;
         }
+        let map_name = map_display_name(&picker.map_key, map, schema);
         let doc = picker.doc.clone();
         self.last_picked_map = Some(picker.map_key.clone());
         match &picker.purpose {
@@ -1148,7 +1149,7 @@ impl App {
                         status::set_message(
                             ui,
                             self.status,
-                            format!("Picked tile ({}, {}) on {}", tile.0, tile.1, picker.map_key),
+                            format!("Picked tile ({}, {}) on {map_name}", tile.0, tile.1),
                         );
                     }
                     return;
@@ -1166,7 +1167,7 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    format!("Picked tile ({}, {}) on {}", tile.0, tile.1, picker.map_key),
+                    format!("Picked tile ({}, {}) on {map_name}", tile.0, tile.1),
                 );
                 return;
             }
@@ -1188,7 +1189,7 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    format!("Picked tile ({}, {}) on {}", tile.0, tile.1, picker.map_key),
+                    format!("Picked tile ({}, {}) on {map_name}", tile.0, tile.1),
                 );
             }
             Err(message) => status::set_message(ui, self.status, message),

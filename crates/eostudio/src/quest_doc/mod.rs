@@ -1982,15 +1982,15 @@ pub fn finish_coord_picker(
         }
     }
     apply_programmatic_change(app, ui, key, new_text, Some(caret));
+    let map_name = app
+        .open
+        .as_ref()
+        .map(|open| crate::display::map_name(&open.project, map_key))
+        .unwrap_or_else(|| map_key.as_str().to_owned());
     status::set_message(
         ui,
         app.status,
-        format!(
-            "Picked tile ({}, {}) on {}",
-            tile.0,
-            tile.1,
-            map_key.as_str()
-        ),
+        format!("Picked tile ({}, {}) on {map_name}", tile.0, tile.1),
     );
 }
 

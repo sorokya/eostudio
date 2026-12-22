@@ -5659,24 +5659,30 @@ fn r2_mb_return_warp_context_menu_conflict_kind_and_one_undo() {
         before_b,
         "undo removes the return warp"
     );
+    let status = h.app().status;
+    assert_eq!(
+        h.ui()[status].text(0),
+        Some("Undid: Create return warp"),
+        "undo menu names the return warp action"
+    );
 
-    // If the return tile already has content, ask before writing.
-    let mut sign = map_model::entity_record(&schema, &sign_def.key, &[]);
-    map_model::set_entity_coord(&sign_def, &mut sign, 3, 4);
-    sign.insert("string_data".into(), Value::Str("KeepRightHere".into()));
-    sign.insert("title_length".into(), Value::Int(4));
-    r2_mb_apply(
-        &mut h,
-        &doc_b,
-        Command::SetMapEntities {
+    // If every return candidate tile already has content, ask before writing.
+    let mut sign_commands = Vec::new();
+    for tile in [(3, 4), (4, 3), (3, 2), (2, 3)] {
+        let mut sign = map_model::entity_record(&schema, &sign_def.key, &[]);
+        map_model::set_entity_coord(&sign_def, &mut sign, tile.0, tile.1);
+        sign.insert("string_data".into(), Value::Str("KeepRightHere".into()));
+        sign.insert("title_length".into(), Value::Int(4));
+        sign_commands.push(Command::SetMapEntities {
             key: key_b.clone(),
             layer: sign_def.key.clone(),
-            x: 3,
-            y: 4,
+            x: tile.0,
+            y: tile.1,
             old: Vec::new(),
             new: vec![(0, sign)],
-        },
-    );
+        });
+    }
+    r2_mb_apply(&mut h, &doc_b, Command::Composite(sign_commands));
     let before_b = project_map(&h, &key_b);
     h.send(Msg::Map(MapMsg::CreateReturnWarp {
         doc: doc_a.clone(),
@@ -5689,6 +5695,14 @@ fn r2_mb_return_warp_context_menu_conflict_kind_and_one_undo() {
         .as_ref()
         .map(|pending| pending.form)
         .expect("occupied return tile asks first");
+    assert!(
+        h.widgets::<bevel::Label>().into_iter().any(|label| {
+            h.ui()[label]
+                .caption()
+                .contains("Its warp will be replaced; other things on the tile stay")
+        }),
+        "the conflict prompt says what happens to the tile"
+    );
     assert_eq!(
         project_map(&h, &key_b),
         before_b,
@@ -6034,4 +6048,746 @@ fn r2_mb_picker_cancel_and_only_this_warp_options() {
         Some(Value::Int(3)),
         "the editing form follows undo"
     );
+}
+
+// ---------------------------------------------------------------------------
+// r2-mapbuild review fixes: multi-entity edits, coalescing, return offsets
+// ---------------------------------------------------------------------------
+
+#[test]
+fn r2_mb_editing_second_entity_on_a_tile_preserves_the_first() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mb-multi-entity-edit") else {
+        eprintln!("skipping multi-entity edit test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let schema = project.map_schema().unwrap().clone();
+    let sign_def = entity_layer_by_role(&schema, "sign").unwrap().clone();
+    let make_sign = |title: &str| {
+        let mut record = map_model::entity_record(&schema, &sign_def.key, &[]);
+        map_model::set_entity_coord(&sign_def, &mut record, 2, 2);
+        record.insert("string_data".into(), Value::Str(format!("{title}Message")));
+        record.insert(
+            "title_length".into(),
+            Value::Int(i64::try_from(title.chars().count()).unwrap_or(0)),
+        );
+        record
+    };
+    r2_mb_apply(
+        &mut h,
+        &doc,
+        Command::SetMapEntities {
+            key: key.clone(),
+            layer: sign_def.key.clone(),
+            x: 2,
+            y: 2,
+            old: Vec::new(),
+            new: vec![(0, make_sign("First")), (1, make_sign("Second"))],
+        },
+    );
+    center_tile(&mut h, &doc, (2, 2));
+    send_tool(&mut h, &doc, Tool::Select);
+    let (point, _) = center_tile(&mut h, &doc, (2, 2));
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(h.app().map_edit_choices.len(), 2, "both signs are offered");
+    h.send(Msg::Map(MapMsg::PickActivation(1)));
+    let _ = h.render();
+    let selected = map_doc_at(&h, &doc)
+        .edit
+        .editing
+        .as_ref()
+        .expect("second sign editing");
+    assert_eq!(selected.stamp.selected, 1);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampSignTitle {
+            layer: sign_def.key.clone(),
+            text: "Edited".into(),
+        },
+    );
+    let edited = project_map(&h, &key);
+    let records = map_model::entity_cell_records(&edited, &sign_def, 2, 2);
+    assert_eq!(records.len(), 2, "editing one sign keeps its neighbour");
+    let titles: Vec<String> = records
+        .iter()
+        .map(|record| map_model::sign_text(record).title)
+        .collect();
+    assert_eq!(titles, vec!["First".to_owned(), "Edited".to_owned()]);
+    r2_mb_focus_view(&mut h, &doc);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let restored = project_map(&h, &key);
+    let titles: Vec<String> = map_model::entity_cell_records(&restored, &sign_def, 2, 2)
+        .iter()
+        .map(|record| map_model::sign_text(record).title)
+        .collect();
+    assert_eq!(titles, vec!["First".to_owned(), "Second".to_owned()]);
+    let status = h.app().status;
+    assert_eq!(
+        h.ui()[status].text(0),
+        Some("Undid: Edit sign"),
+        "editing a sign names the undo entry"
+    );
+}
+
+#[test]
+fn r2_mb_sign_title_typing_coalesces_and_keeps_focus_and_ctrl_a_selects_text() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mb-sign-typing") else {
+        eprintln!("skipping sign typing test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let schema = project.map_schema().unwrap().clone();
+    let sign_def = entity_layer_by_role(&schema, "sign").unwrap().clone();
+    let mut sign = map_model::entity_record(&schema, &sign_def.key, &[]);
+    map_model::set_entity_coord(&sign_def, &mut sign, 2, 2);
+    sign.insert("string_data".into(), Value::Str("OldMessage".into()));
+    sign.insert("title_length".into(), Value::Int(3));
+    r2_mb_apply(
+        &mut h,
+        &doc,
+        Command::SetMapEntities {
+            key: key.clone(),
+            layer: sign_def.key.clone(),
+            x: 2,
+            y: 2,
+            old: Vec::new(),
+            new: vec![(0, sign)],
+        },
+    );
+    center_tile(&mut h, &doc, (2, 2));
+    send_tool(&mut h, &doc, Tool::Select);
+    let (point, _) = center_tile(&mut h, &doc, (2, 2));
+    h.click(point);
+    let _ = h.render();
+    let title = h
+        .find::<bevel::Edit<Msg>>("Title")
+        .expect("sign Title edit");
+    h.focus_widget(title);
+    let _ = h.render();
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.cursor();
+    h.press_key(BevelKey::Char('a'), Modifiers::CTRL);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.selection,
+        Some(crate::map_edit::select::Selection::single((2, 2))),
+        "Ctrl+A in the title text does not select the whole map"
+    );
+    h.type_text("Hello");
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[title].text(),
+        "Hello",
+        "Ctrl+A selected the title text before typing"
+    );
+    assert!(h.has_focus(title), "the title keeps focus while typing");
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.cursor(),
+        undo_before + 1,
+        "typing Hello is one coalesced undo step"
+    );
+    let map = project_map(&h, &key);
+    let record = &map_model::entity_cell_records(&map, &sign_def, 2, 2)[0];
+    assert_eq!(map_model::sign_text(record).title, "Hello");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let map = project_map(&h, &key);
+    let record = &map_model::entity_cell_records(&map, &sign_def, 2, 2)[0];
+    assert_eq!(
+        map_model::sign_text(record).title,
+        "Old",
+        "one undo restores the title before the typing burst"
+    );
+    let restored_title = h
+        .find::<bevel::Edit<Msg>>("Title")
+        .expect("sign Title edit after undo");
+    assert_eq!(h.ui()[restored_title].text(), "Old");
+    let status = h.app().status;
+    assert_eq!(h.ui()[status].text(0), Some("Undid: Edit sign"));
+}
+
+#[test]
+fn r2_mb_return_warp_offset_prefers_standable_landing_and_empty_return_tile() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mb-return-offset") else {
+        eprintln!("skipping return offset test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key_a = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc_a = DocKey::Map(key_a.clone());
+    let key_b = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc_b = DocKey::Map(key_b.clone());
+    r2_mb_activate(&mut h, &doc_a);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let schema = project.map_schema().unwrap().clone();
+    let warp_def = entity_layer_by_role(&schema, "warp").unwrap().clone();
+    let sign_def = entity_layer_by_role(&schema, "sign").unwrap().clone();
+    let grid_key = schema.map.as_ref().unwrap().grid_layers[0].key.clone();
+    let source_warp = r2_mb_warp_record(&schema, &warp_def.key, (2, 2), &key_b, (3, 3), 1, 0);
+    let blocker_warp = r2_mb_warp_record(&schema, &warp_def.key, (2, 1), &key_b, (4, 4), 1, 0);
+    let mut sign = map_model::entity_record(&schema, &sign_def.key, &[]);
+    map_model::set_entity_coord(&sign_def, &mut sign, 4, 3);
+    sign.insert("string_data".into(), Value::Str("Blocked".into()));
+    sign.insert("title_length".into(), Value::Int(7));
+    let commands = vec![
+        Command::SetMapGridTile {
+            key: key_a.clone(),
+            layer: grid_key.clone(),
+            x: 2,
+            y: 3,
+            old: None,
+            new: Some(Value::Enum("wall".into())),
+        },
+        Command::SetMapEntities {
+            key: key_a.clone(),
+            layer: warp_def.key.clone(),
+            x: 2,
+            y: 2,
+            old: Vec::new(),
+            new: vec![(0, source_warp)],
+        },
+        Command::SetMapEntities {
+            key: key_a.clone(),
+            layer: warp_def.key.clone(),
+            x: 2,
+            y: 1,
+            old: Vec::new(),
+            new: vec![(0, blocker_warp)],
+        },
+        Command::SetMapEntities {
+            key: key_b.clone(),
+            layer: sign_def.key.clone(),
+            x: 4,
+            y: 3,
+            old: Vec::new(),
+            new: vec![(0, sign)],
+        },
+    ];
+    let _ = doc_b;
+    r2_mb_apply(&mut h, &doc_a, Command::Composite(commands));
+    h.send(Msg::Map(MapMsg::CreateReturnWarp {
+        doc: doc_a.clone(),
+        tile: (2, 2),
+    }));
+    let _ = h.render();
+    let returned = project_map(&h, &key_b);
+    let back = map_model::entity_layer_records(&returned, &warp_def.key)
+        .iter()
+        .find(|record| map_model::entity_coord(&warp_def.fields, record) == Some((2, 3)))
+        .expect("the offset skips the wall, occupied return tile and source warp");
+    assert_eq!(
+        crate::map_edit::record_value_path(back, "to.map"),
+        Some(&Value::Ref(RefValue::Key(key_a.clone())))
+    );
+    assert_eq!(
+        crate::map_edit::record_value_path(back, "to.x"),
+        Some(&Value::Int(1))
+    );
+    assert_eq!(
+        crate::map_edit::record_value_path(back, "to.y"),
+        Some(&Value::Int(2))
+    );
+}
+
+#[test]
+fn r2_mb_picker_does_not_ask_when_a_return_warp_already_lands_near_source() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mb-existing-return") else {
+        eprintln!("skipping existing return warp test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key_a = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc_a = DocKey::Map(key_a.clone());
+    let key_b = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc_b = DocKey::Map(key_b.clone());
+    r2_mb_activate(&mut h, &doc_a);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let schema = project.map_schema().unwrap().clone();
+    let warp_def = entity_layer_by_role(&schema, "warp").unwrap().clone();
+    let source_warp = r2_mb_warp_record(&schema, &warp_def.key, (1, 1), &key_b, (3, 3), 1, 0);
+    let existing_back = r2_mb_warp_record(&schema, &warp_def.key, (4, 3), &key_a, (2, 1), 1, 0);
+    r2_mb_apply(
+        &mut h,
+        &doc_a,
+        Command::SetMapEntities {
+            key: key_a.clone(),
+            layer: warp_def.key.clone(),
+            x: 1,
+            y: 1,
+            old: Vec::new(),
+            new: vec![(0, source_warp)],
+        },
+    );
+    r2_mb_apply(
+        &mut h,
+        &doc_b,
+        Command::SetMapEntities {
+            key: key_b.clone(),
+            layer: warp_def.key.clone(),
+            x: 4,
+            y: 3,
+            old: Vec::new(),
+            new: vec![(0, existing_back)],
+        },
+    );
+    let _ = doc_b;
+    send_tool(&mut h, &doc_a, Tool::Select);
+    let (point, _) = center_tile(&mut h, &doc_a, (1, 1));
+    h.click(point);
+    let _ = h.render();
+    assert!(map_doc_at(&h, &doc_a).edit.editing.is_some());
+    let pick_button = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        palette.stamp_coord_pick.expect("coord pick button")
+    };
+    h.click_widget(pick_button);
+    let _ = h.render();
+    h.send(Msg::CoordPicker(crate::msg::CoordPickerMsg::CenterOn {
+        tile: Some((4, 4)),
+    }));
+    let _ = h.render();
+    let click_point = {
+        let picker = h.app().coord_picker.as_ref().expect("picker");
+        let rect = h
+            .widget_rect(picker.map_view.viewport)
+            .expect("picker viewport");
+        let (sx, sy) = picker.map_view.tile_screen_point((4, 4));
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    h.click(click_point);
+    let _ = h.render();
+    assert!(
+        h.app().pending_return_warp.is_none(),
+        "an existing return warp near the source skips the question"
+    );
+    let after_a = project_map(&h, &key_a);
+    let changed = &map_model::entity_layer_records(&after_a, &warp_def.key)[0];
+    assert_eq!(
+        crate::map_edit::record_value_path(changed, "to.x"),
+        Some(&Value::Int(4))
+    );
+    assert_eq!(
+        crate::map_edit::record_value_path(changed, "to.y"),
+        Some(&Value::Int(4))
+    );
+    let after_b = project_map(&h, &key_b);
+    assert_eq!(
+        map_model::entity_layer_records(&after_b, &warp_def.key).len(),
+        1,
+        "no duplicate return warp is created"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// r2-mapbuild review screenshots (1024x768 and 1920x1080)
+// ---------------------------------------------------------------------------
+
+fn r2_mb_shot_fixture(
+    width: u32,
+    height: u32,
+    label: &str,
+) -> Option<(TempDir, TestHooks, Harness<App>, Project)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create screenshot config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, width as i32, height as i32);
+    let _ = h.render();
+    Some((temp, hooks, h, project))
+}
+
+#[test]
+#[ignore = "r2-mapbuild review screenshots; writes r2-mapbuild-*.png to target/review"]
+fn r2_mapbuild_review_screenshots() {
+    for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
+        let Some((_temp, _hooks, mut h, project)) =
+            r2_mb_shot_fixture(width, height, &format!("r2-mapbuild-shots-{suffix}"))
+        else {
+            eprintln!("skipping r2_mapbuild_review_screenshots: test data missing");
+            return;
+        };
+        let schema = project.map_schema().unwrap().clone();
+        let map_key = find_town_map(&project)
+            .or_else(|| find_map_with_ground(&project))
+            .expect("a map");
+        let doc = m47_v1_open_map(&mut h, &map_key);
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let map_dir = project.map_documents.get(&map_key).unwrap();
+        let ground_key = schema.map.as_ref().unwrap().graphic_layers[0].key.clone();
+        let sign_def = entity_layer_by_role(&schema, "sign").unwrap().clone();
+        let warp_def = entity_layer_by_role(&schema, "warp").unwrap().clone();
+        let view = map_doc_at(&h, &doc);
+        let center = view.center;
+        let tile = (center.0 - 6..=center.0 + 6)
+            .flat_map(|x| (center.1 - 6..=center.1 + 6).map(move |y| (x, y)))
+            .filter(|tile| {
+                schema
+                    .map
+                    .as_ref()
+                    .unwrap()
+                    .entity_layers
+                    .iter()
+                    .all(|layer| {
+                        map_model::entity_cell_records(map_dir, layer, tile.0, tile.1).is_empty()
+                    })
+            })
+            .find(|tile| map_model::graphic_cell(map_dir, &ground_key, tile.0, tile.1).is_some())
+            .unwrap_or(center);
+        let make_sign = |title: &str, message: &str| {
+            let mut record = map_model::entity_record(&schema, &sign_def.key, &[]);
+            map_model::set_entity_coord(&sign_def, &mut record, tile.0, tile.1);
+            record.insert(
+                "string_data".into(),
+                Value::Str(format!("{title}{message}")),
+            );
+            record.insert(
+                "title_length".into(),
+                Value::Int(i64::try_from(title.chars().count()).unwrap_or(0)),
+            );
+            record
+        };
+        let sign = make_sign("Welcome", "Welcome to the town.");
+        r2_mb_apply(
+            &mut h,
+            &doc,
+            Command::SetMapEntities {
+                key: map_key.clone(),
+                layer: sign_def.key.clone(),
+                x: tile.0,
+                y: tile.1,
+                old: Vec::new(),
+                new: vec![(0, sign.clone())],
+            },
+        );
+        center_tile(&mut h, &doc, tile);
+        send_tool(&mut h, &doc, Tool::Select);
+        let (point, _) = center_tile(&mut h, &doc, tile);
+        h.click(point);
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-mapbuild-edit-sign-{suffix}.png"));
+
+        // Chooser with two signs on the same tile.
+        r2_mb_apply(
+            &mut h,
+            &doc,
+            Command::SetMapEntities {
+                key: map_key.clone(),
+                layer: sign_def.key.clone(),
+                x: tile.0,
+                y: tile.1,
+                old: vec![(0, sign)],
+                new: vec![
+                    (0, make_sign("Welcome", "Welcome to the town.")),
+                    (1, make_sign("Notice", "Second sign on this tile.")),
+                ],
+            },
+        );
+        let (point, _) = center_tile(&mut h, &doc, tile);
+        h.click(point);
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-mapbuild-chooser-{suffix}.png"));
+        h.send(Msg::Map(MapMsg::PickCancel));
+        let _ = h.render();
+
+        // Return warp question: block every return candidate on the destination.
+        let dest_key = project
+            .map_documents
+            .keys()
+            .find(|key| **key != map_key)
+            .cloned()
+            .expect("a second map");
+        let dest_doc = m47_v1_open_map(&mut h, &dest_key);
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let dest_center = map_doc_at(&h, &dest_doc).center;
+        let mut dest_signs = Vec::new();
+        for (index, (dx, dy)) in [(0, 1), (1, 0), (0, -1), (-1, 0)].into_iter().enumerate() {
+            let mut record = map_model::entity_record(&schema, &sign_def.key, &[]);
+            map_model::set_entity_coord(
+                &sign_def,
+                &mut record,
+                dest_center.0 + dx,
+                dest_center.1 + dy,
+            );
+            record.insert("string_data".into(), Value::Str(format!("Blocked{index}")));
+            record.insert("title_length".into(), Value::Int(7));
+            dest_signs.push(Command::SetMapEntities {
+                key: dest_key.clone(),
+                layer: sign_def.key.clone(),
+                x: dest_center.0 + dx,
+                y: dest_center.1 + dy,
+                old: Vec::new(),
+                new: vec![(0, record)],
+            });
+        }
+        r2_mb_apply(&mut h, &dest_doc, Command::Composite(dest_signs));
+        r2_mb_activate(&mut h, &doc);
+        let warp = r2_mb_warp_record(&schema, &warp_def.key, tile, &dest_key, dest_center, 0, 0);
+        r2_mb_apply(
+            &mut h,
+            &doc,
+            Command::SetMapEntities {
+                key: map_key.clone(),
+                layer: warp_def.key.clone(),
+                x: tile.0,
+                y: tile.1,
+                old: Vec::new(),
+                new: vec![(0, warp)],
+            },
+        );
+        h.send(Msg::Map(MapMsg::CreateReturnWarp {
+            doc: doc.clone(),
+            tile,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-mapbuild-return-warp-{suffix}.png"));
+        h.send(Msg::Map(MapMsg::ReturnWarpResult {
+            result: bevel::ModalResult::Cancel,
+        }));
+        let _ = h.render();
+
+        // Leads Here: the destination map has the warp lead from this map.
+        let dest_doc = m47_v1_open_map(&mut h, &dest_key);
+        let _ = h.render();
+        let props_panel = h
+            .app()
+            .properties_dock
+            .as_ref()
+            .expect("Properties dock")
+            .panel;
+        h.ui().activate_panel(props_panel);
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-mapbuild-leads-here-{suffix}.png"));
+
+        // Empty Entity List for a newly created empty map.
+        r2_mb_activate(&mut h, &doc);
+        let empty_key = create_small_map(&mut h, &doc, 6, 6);
+        let empty_doc = DocKey::Map(empty_key);
+        let _ = h.render();
+        let entity_panel = h
+            .app()
+            .entity_list_dock
+            .as_ref()
+            .expect("Entity List dock")
+            .panel;
+        h.ui().activate_panel(entity_panel);
+        let _ = h.render();
+        let _ = h.render();
+        let empty_label = h
+            .app()
+            .entity_list_dock
+            .as_ref()
+            .expect("Entity List dock")
+            .empty;
+        let empty_caption = h.ui()[empty_label].caption().to_owned();
+        let empty_visible = h.ui()[empty_label].is_visible();
+        let empty_rect = h.widget_rect(empty_label);
+        assert_eq!(empty_caption, "This map has no entities");
+        assert!(empty_visible);
+        assert!(empty_rect.is_some_and(|rect| rect.width > 0 && rect.height > 0));
+        save_app_screenshot(
+            &mut h,
+            &format!("r2-mapbuild-empty-entity-list-{suffix}.png"),
+        );
+        let _ = dest_doc;
+        let _ = empty_doc;
+
+        // Move in progress: selection with a live paste preview of its contents.
+        r2_mb_activate(&mut h, &doc);
+        center_tile(&mut h, &doc, tile);
+        send_edit(&mut h, &doc, MapEditMsg::ClearSelection);
+        send_tool(&mut h, &doc, Tool::Select);
+        drag_tiles_for_shot(
+            &mut h,
+            &doc,
+            (tile.0 - 1, tile.1 - 1),
+            (tile.0 + 1, tile.1 + 1),
+        );
+        let (from, _) = m47_v1_map_tile_point(&h, &doc, tile).expect("tile visible");
+        let (to, _) =
+            m47_v1_map_tile_point(&h, &doc, (tile.0 + 2, tile.1 + 2)).expect("target visible");
+        h.pointer_move(from);
+        h.mouse_button(MouseButton::Left, true);
+        h.pointer_move(to);
+        let _ = h.render();
+        save_app_screenshot(
+            &mut h,
+            &format!("r2-mapbuild-move-in-progress-{suffix}.png"),
+        );
+        h.press_key(BevelKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        h.mouse_button(MouseButton::Left, false);
+        let _ = h.render();
+
+        // Real room with walls, mirrored top-bottom: before and after.
+        let (down_wall, right_wall) =
+            crate::map_edit::mirror::wall_layers(&schema).expect("wall layers");
+        let width_tiles = map_model::map_width(map_dir, &schema);
+        let height_tiles = map_model::map_height(map_dir, &schema);
+        let mut wall_tiles = Vec::new();
+        for y in 0..=height_tiles {
+            for x in 0..=width_tiles {
+                let has = [&down_wall, &right_wall].into_iter().any(|layer| {
+                    map_model::graphic_cell(map_dir, layer.as_str(), x, y)
+                        .is_some_and(|value| value > 0)
+                });
+                if has {
+                    wall_tiles.push((x, y));
+                }
+            }
+        }
+        let room_center = wall_tiles
+            .iter()
+            .max_by_key(|tile| {
+                wall_tiles
+                    .iter()
+                    .filter(|other| (other.0 - tile.0).abs() <= 6 && (other.1 - tile.1).abs() <= 5)
+                    .count()
+            })
+            .copied()
+            .unwrap_or(center);
+        let room = crate::map_edit::select::Selection {
+            x0: (room_center.0 - 3).clamp(0, width_tiles),
+            y0: (room_center.1 - 2).clamp(0, height_tiles),
+            x1: (room_center.0 + 3).clamp(0, width_tiles),
+            y1: (room_center.1 + 2).clamp(0, height_tiles),
+        };
+        center_tile(
+            &mut h,
+            &doc,
+            ((room.x0 + room.x1) / 2, (room.y0 + room.y1) / 2),
+        );
+        send_edit(&mut h, &doc, MapEditMsg::ClearSelection);
+        drag_tiles_for_shot(&mut h, &doc, (room.x0, room.y0), (room.x1, room.y1));
+        let _ = h.render();
+        save_app_screenshot(
+            &mut h,
+            &format!("r2-mapbuild-mirror-room-before-{suffix}.png"),
+        );
+        send_edit(&mut h, &doc, MapEditMsg::MirrorTopBottom);
+        let _ = h.render();
+        save_app_screenshot(
+            &mut h,
+            &format!("r2-mapbuild-mirror-room-after-{suffix}.png"),
+        );
+    }
+}
+
+fn drag_tiles_for_shot(h: &mut Harness<App>, doc: &DocKey, from: (i32, i32), to: (i32, i32)) {
+    let mid = ((from.0 + to.0) / 2, (from.1 + to.1) / 2);
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(mid),
+    }));
+    let _ = h.render();
+    let (p1, _) = m47_v1_map_tile_point(h, doc, from).expect("from visible");
+    let (p2, _) = m47_v1_map_tile_point(h, doc, to).expect("to visible");
+    h.pointer_move(p1);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(p2);
+    h.mouse_button(MouseButton::Left, false);
+    let _ = h.render();
+}
+
+#[test]
+fn r2_mb_multiple_warps_edit_chosen_record_and_find_the_valid_warp() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mb-multi-warp") else {
+        eprintln!("skipping multiple warps test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key_a = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc_a = DocKey::Map(key_a.clone());
+    let key_b = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc_b = DocKey::Map(key_b.clone());
+    r2_mb_activate(&mut h, &doc_a);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let schema = project.map_schema().unwrap().clone();
+    let warp_def = entity_layer_by_role(&schema, "warp").unwrap().clone();
+    let missing = Key::new("missing_map").unwrap();
+    let invalid = r2_mb_warp_record(&schema, &warp_def.key, (2, 2), &missing, (0, 0), 0, 0);
+    let valid = r2_mb_warp_record(&schema, &warp_def.key, (2, 2), &key_b, (3, 3), 1, 0);
+    r2_mb_apply(
+        &mut h,
+        &doc_a,
+        Command::SetMapEntities {
+            key: key_a.clone(),
+            layer: warp_def.key.clone(),
+            x: 2,
+            y: 2,
+            old: Vec::new(),
+            new: vec![(0, invalid), (1, valid)],
+        },
+    );
+    // Context return warp skips the first invalid record and uses the valid one.
+    h.send(Msg::Map(MapMsg::CreateReturnWarp {
+        doc: doc_a.clone(),
+        tile: (2, 2),
+    }));
+    let _ = h.render();
+    let b_map = project_map(&h, &key_b);
+    assert_eq!(
+        map_model::entity_layer_records(&b_map, &warp_def.key).len(),
+        1,
+        "warp_at finds the valid second warp record"
+    );
+    r2_mb_focus_view(&mut h, &doc_a);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(map_model::entity_layer_records(&project_map(&h, &key_b), &warp_def.key).is_empty());
+
+    // Choosing the second warp and picking a new destination updates only it,
+    // keeping its neighbour intact.
+    send_tool(&mut h, &doc_a, Tool::Select);
+    let (point, _) = center_tile(&mut h, &doc_a, (2, 2));
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(h.app().map_edit_choices.len(), 2);
+    h.send(Msg::Map(MapMsg::PickActivation(1)));
+    let _ = h.render();
+    let form = r2_mb_pick_warp_destination(&mut h, (5, 5));
+    r2_mb_click_form_button(&mut h, form, "Only This Warp");
+    let a_map = project_map(&h, &key_a);
+    let records = map_model::entity_cell_records(&a_map, &warp_def, 2, 2);
+    assert_eq!(records.len(), 2, "the neighbouring warp is kept");
+    assert_eq!(
+        crate::map_edit::record_value_path(&records[0], "to.map"),
+        Some(&Value::Ref(RefValue::Key(missing))),
+        "the first warp is untouched"
+    );
+    assert_eq!(
+        crate::map_edit::record_value_path(&records[1], "to.map"),
+        Some(&Value::Ref(RefValue::Key(key_b.clone())))
+    );
+    assert_eq!(
+        crate::map_edit::record_value_path(&records[1], "to.x"),
+        Some(&Value::Int(5))
+    );
+    assert_eq!(
+        crate::map_edit::record_value_path(&records[1], "to.y"),
+        Some(&Value::Int(5))
+    );
+    let _ = doc_b;
 }

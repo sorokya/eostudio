@@ -168,18 +168,6 @@ pub fn build_dock(
                 })
             }),
     );
-    let empty = ui.add(
-        body,
-        Label::new("")
-            .show_accel_char(false)
-            .alignment(Alignment::Center)
-            .word_wrap(true)
-            .auto_size(false)
-            .text_color(ColorRole::GrayText)
-            .bounds(12, 24, 0, 0)
-            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
-            .visible(false),
-    );
     let tree = ui.add(
         body,
         TreeView::new()
@@ -233,6 +221,19 @@ pub fn build_dock(
                     })
                 }
             }),
+    );
+    // Added after the tree so the empty-state message paints over the blank tree area.
+    let empty = ui.add(
+        body,
+        Label::new("")
+            .show_accel_char(false)
+            .alignment(Alignment::Center)
+            .word_wrap(true)
+            .auto_size(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(12, 32, 220, 48)
+            .anchors(Anchors::LEFT | Anchors::TOP)
+            .visible(false),
     );
     let mut state = EntityListDock {
         panel,
@@ -532,12 +533,10 @@ fn entity_open_target(
         let RefValue::Key(key) = reference.value else {
             continue;
         };
-        if reference.table == "npcs" || reference.table == "items" {
-            return Some(EntityOpenTarget::Record {
-                table: reference.table,
-                key: key.clone(),
-            });
-        }
+        return Some(EntityOpenTarget::Record {
+            table: reference.table,
+            key: key.clone(),
+        });
     }
     None
 }

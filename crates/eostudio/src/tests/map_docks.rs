@@ -2238,6 +2238,24 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     item.insert("spec3".into(), Value::Int(4));
     project.insert_record("items", item_key.clone(), item);
 
+    let inn_key = Key::new("test_inn").unwrap();
+    let inn_schema = project.schema("inns").unwrap().clone();
+    let mut inn = eostudio_core::project::blank_record(&inn_schema);
+    inn.insert("name".into(), Value::Str("Test Inn".into()));
+    inn.insert(
+        "spawn_map".into(),
+        Value::Ref(RefValue::Key(dest_key.clone())),
+    );
+    inn.insert("spawn_x".into(), Value::Int(1));
+    inn.insert("spawn_y".into(), Value::Int(2));
+    inn.insert(
+        "sleep_map".into(),
+        Value::Ref(RefValue::Key(dest_key.clone())),
+    );
+    inn.insert("sleep_x".into(), Value::Int(3));
+    inn.insert("sleep_y".into(), Value::Int(4));
+    project.insert_record("inns", inn_key.clone(), inn);
+
     let dest_map = r2_mb_entity_list_map(&schema, "Dest Map", None, None, None);
     let source_map = r2_mb_entity_list_map(
         &schema,
@@ -2256,7 +2274,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
         quest_key.clone(),
         eostudio_core::project::QuestSource {
             dialect: eostudio_core::project::QuestDialect::Original,
-            text: "questname \"Visit Dest\"\nstate Begin\n{\n\trule EnterMap( @map:dest_map ) goto End\n}\nstate End\n{\n}\n"
+            text: "questname \"Visit Dest\"\nstate Begin\n{\n\trule EnterMap( @map:dest_map ) goto End\n}\nstate Extra\n{\n\trule EnterMap( @map:dest_map ) goto End\n}\nstate End\n{\n}\n"
                 .to_owned(),
         },
     );
@@ -2278,7 +2296,47 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
         "",
         "populated map has no empty message"
     );
-    // Clicking an Entity List row edits in place and shows the form label.
+    // Ctrl+A in the Entity List filter selects its text, not the whole map.
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    h.ui()[filter].set_text("Guide");
+    let _ = h.render();
+    h.focus_widget(filter);
+    let _ = h.render();
+    h.press_key(BevelKey::Char('a'), Modifiers::CTRL);
+    let _ = h.render();
+    h.type_text("x");
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[filter].text(),
+        "x",
+        "Ctrl+A selected the filter text before typing"
+    );
+    assert_ne!(
+        m47_v1_map_doc(&h, &source_doc)
+            .expect("source map")
+            .edit
+            .selection,
+        Some(crate::map_edit::select::Selection {
+            x0: 0,
+            y0: 0,
+            x1: 5,
+            y1: 5
+        }),
+        "Ctrl+A in the filter did not select the whole map"
+    );
+    h.send(Msg::Map(MapMsg::EntityFilter {
+        doc: source_doc.clone(),
+        text: String::new(),
+    }));
+    let _ = h.render();
+    // Clicking an Entity List row edits in place and switches to Select even
+    // when another tool was active.
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: source_doc.clone(),
+        edit: crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
+    }));
+    let _ = h.render();
     let warp_row = entity_list::collect_entities(
         &h.app().open.as_ref().unwrap().project,
         &h.app().open.as_ref().unwrap().project.map_documents[&source_key],
@@ -2301,6 +2359,11 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
         .expect("row click edits the entity in place")
         .clone();
     assert_eq!(editing.tile, (1, 1));
+    assert_eq!(
+        m47_v1_map_doc(&h, &source_doc).unwrap().edit.tool,
+        crate::map_edit::tools::Tool::Select,
+        "choosing an Entity List row switches to Select instead of painting with Brush"
+    );
     let editing_title = {
         let palette = h.app().palette_dock.as_ref().expect("palette");
         palette
@@ -2435,12 +2498,48 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
         .position(|lead| lead.kind == "Warp" && lead.name == "Source Map")
         .expect("warp lead");
     assert_eq!(leads[warp_lead].tile, Some((1, 1)));
+    let quest_leads: Vec<&crate::map_edit::properties::LeadEntry> =
+        leads.iter().filter(|lead| lead.kind == "Quest").collect();
+    assert_eq!(quest_leads.len(), 1, "a quest is listed once");
     let quest_lead = leads
         .iter()
         .position(|lead| lead.kind == "Quest")
         .expect("quest lead");
     assert!(leads[quest_lead].name.contains("Visit Dest"));
+    assert!(
+        leads[quest_lead].name.contains("Begin") || leads[quest_lead].name.contains("Extra"),
+        "the quest lead names its state: {}",
+        leads[quest_lead].name
+    );
+    let inn_spawn = leads
+        .iter()
+        .position(|lead| {
+            lead.kind == "Inns" && lead.name == "Test Inn" && lead.tile == Some((1, 2))
+        })
+        .expect("inn spawn coordinate is a lead");
+    assert!(
+        leads.iter().any(|lead| lead.kind == "Inns"
+            && lead.name == "Test Inn"
+            && lead.tile == Some((3, 4))),
+        "the inn's sleep coordinate is listed under the table's own label"
+    );
+    let inn_row = leads
+        .iter()
+        .position(|lead| {
+            lead.kind == "Inns"
+                && lead.target
+                    == crate::map_edit::properties::LeadTarget::Record {
+                        table: "inns".to_owned(),
+                        key: inn_key.clone(),
+                    }
+        })
+        .expect("inn lead record target");
     assert_eq!(h.ui()[leads_list].len(), leads.len());
+    let inn_text = h.ui()[leads_list].item(inn_spawn).text(0).to_owned();
+    assert!(
+        inn_text.contains("Inns: Test Inn"),
+        "inn row shows its table label: {inn_text:?}"
+    );
     // Row 0's Name and Tile columns show the name and tile.
     let warp_first = leads.iter().position(|lead| lead.kind == "Warp").unwrap();
     let text = h.ui()[leads_list].item(warp_first).text(0).to_owned();
@@ -2468,6 +2567,26 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
         source_view.center,
         (1, 1),
         "lead click centres the warp tile"
+    );
+    // Clicking an inn lead opens the inn record.
+    h.send(Msg::Document(DocumentMsg::Activate(dest_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::LeadActivate {
+        doc: dest_doc.clone(),
+        row: inn_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "inns".to_owned(),
+                    key: inn_key.clone(),
+                }
+        }),
+        "clicking an inn lead opens the inn record"
     );
     let _ = filter;
     let _ = item_key;
@@ -2536,7 +2655,7 @@ fn r2_mb_leads_here_lists_and_opens_teleport_item() {
     let item_row = leads
         .iter()
         .position(|lead| {
-            lead.kind == "Item"
+            lead.kind == "Items"
                 && lead.target
                     == crate::map_edit::properties::LeadTarget::Record {
                         table: "items".to_owned(),
@@ -2583,7 +2702,7 @@ fn r2_mb_leads_here_lists_and_opens_teleport_item() {
     };
     let item_row = leads
         .iter()
-        .position(|lead| lead.kind == "Item" && lead.name == renamed)
+        .position(|lead| lead.kind == "Items" && lead.name == renamed)
         .expect("Leads Here refreshes after the item is renamed");
     let _ = (panel, leads_list);
 

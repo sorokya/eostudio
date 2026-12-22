@@ -7,9 +7,11 @@
 //! The map renderer draws the two wall layers on the two halves of each tile:
 //! `down_wall` at `screen_x` and `right_wall` at `screen_x + 32`
 //! (`docs/rendering/map.md` §3.4, §3.5; eo-verity
-//! `client/game-0.3.29k/TMainForm.cpp:2253-2288`). A left-right mirror therefore
-//! swaps the two wall layers; a top-bottom mirror keeps them. The graphics
-//! themselves are not flipped because the map format cannot flip a stored tile.
+//! `client/game-0.3.29k/TMainForm.cpp:2253-2288`). Both mirrors swap the tile
+//! axes, so a wall along x becomes a wall along y in both directions: the two
+//! wall layers swap on the same tile for left-right and top-bottom. The
+//! graphics themselves are not flipped because the map format cannot flip a
+//! stored tile.
 //! Tile-spec chairs turn with their facing (`TileSpec_Chair*` /
 //! `MapTileSpec_Chair*`, eo-verity `server/src/game/Packets.cpp:8997-9050`) and an
 //! entity direction field turns by its tile-axis facing
@@ -19,8 +21,7 @@
 use eostudio_core::edit::Command;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
-    MapDocument as CoreMapDocument, entity_cell_records, entity_coord, enum_value_i32,
-    graphic_cell, grid_cell, map_height, map_width, set_entity_coord,
+    MapDocument as CoreMapDocument, enum_value_i32, map_height, map_width,
 };
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::{
@@ -28,7 +29,7 @@ use eostudio_core::schema::{
 };
 use eostudio_render::map::{ChairFacing, SpecGlyph, spec_style};
 
-use crate::map_edit::clipboard::{ClipboardLayer, MapClipboard};
+use crate::map_edit::clipboard::{self, ClipboardLayer, ClipboardScope, MapClipboard};
 use crate::map_edit::select::Selection;
 
 /// The two wall graphic layers (down_wall, right_wall), in schema order.
@@ -168,8 +169,8 @@ fn mirror_record(
 }
 
 /// Mirrors every layer of the clipboard. The grabbed tile rectangle swaps its
-/// tile-axis dimensions because a screen mirror swaps the tile axes. A
-/// left-right mirror swaps the two wall layers too.
+/// tile-axis dimensions because a screen mirror swaps the tile axes. Both
+/// mirrors swap the two wall layers on the same tile.
 pub fn mirror_clipboard(
     schema: &Schema,
     clipboard: &MapClipboard,
@@ -182,11 +183,20 @@ pub fn mirror_clipboard(
     }
     let new_w = h;
     let new_h = w;
-    let walls = if left_right {
-        wall_layers(schema)
-    } else {
-        None
-    };
+    // Both mirrors swap the tile axes, so a wall along x becomes a wall
+    // along y in both directions: the two wall layers swap on the same tile.
+    // Only swap when both wall layers are part of the scoped clipboard, so a
+    // hidden or unselected wall layer is never modified (or cleared) through
+    // its empty partner layer.
+    let walls = wall_layers(schema).filter(|(a, b)| {
+        let has = |wanted: &str| {
+            clipboard
+                .layers
+                .iter()
+                .any(|layer| matches!(layer, ClipboardLayer::Graphic { key, .. } if key == wanted))
+        };
+        has(a) && has(b)
+    });
     let mut layers = Vec::with_capacity(clipboard.layers.len());
     for layer in &clipboard.layers {
         match layer {
@@ -275,172 +285,74 @@ pub fn mirror_clipboard(
 }
 
 /// Builds the one-step command that mirrors the selected region in place,
-/// plus the selection rectangle of the mirrored region.
+/// plus the selection rectangle of the mirrored region. It uses the current
+/// clipboard scope and refuses when the turned area does not fit the map.
+#[allow(clippy::too_many_arguments)]
 pub fn mirror_selection_command(
     project: &eostudio_core::project::Project,
     schema: &Schema,
     map_key: &Key,
     map: &CoreMapDocument,
+    view: &crate::map_doc::MapDocument,
     selection: Selection,
+    scope: ClipboardScope,
     left_right: bool,
-) -> (Option<Command>, Selection) {
+) -> Result<(Option<Command>, Selection), String> {
     let width = map_width(map, schema);
     let height = map_height(map, schema);
     let Some(selection) = selection.clamp_to(width, height) else {
-        return (None, selection);
+        return Err("Nothing selected".to_owned());
     };
     let Selection { x0, y0, x1, y1 } = selection;
     // Choose the reflection axis nearest the selection centre that keeps the
-    // mirrored rectangle inside the map.
-    type TileTransform = Box<dyn Fn((i32, i32)) -> (i32, i32)>;
-    let transform: TileTransform = if left_right {
+    // turned rectangle inside the map; refuse if no such axis exists.
+    let (a, m) = if left_right {
         let low = (-y0).max(x1 - height);
         let high = x0.min(width - y1);
+        if low > high {
+            return Err("The mirrored area does not fit in the map".to_owned());
+        }
         let ideal = (x0 + x1 - y0 - y1).div_euclid(2);
-        let a = if low <= high {
-            ideal.clamp(low, high)
-        } else {
-            ideal
-        };
-        Box::new(move |tile: (i32, i32)| (tile.1 + a, tile.0 - a))
+        (ideal.clamp(low, high), 0)
     } else {
         let low = y1.max(x1);
         let high = (width + y0).min(height + x0);
+        if low > high {
+            return Err("The mirrored area does not fit in the map".to_owned());
+        }
         let ideal = (x0 + x1 + y0 + y1).div_euclid(2);
-        let m = if low <= high {
-            ideal.clamp(low, high)
+        (0, ideal.clamp(low, high))
+    };
+    let transform = move |tile: (i32, i32)| -> (i32, i32) {
+        if left_right {
+            (tile.1 + a, tile.0 - a)
         } else {
-            ideal
-        };
-        Box::new(move |tile: (i32, i32)| (m - tile.1, m - tile.0))
+            (m - tile.1, m - tile.0)
+        }
     };
     let new_selection = Selection::from_corners(transform((x0, y0)), transform((x1, y1)));
-    let new_selection = new_selection
-        .clamp_to(width, height)
-        .unwrap_or(new_selection);
-    let Some(map_schema) = schema.map.as_ref() else {
-        return (None, new_selection);
-    };
-    // Both the source and the destination cells are inside the map.
-    let walls = if left_right {
-        wall_layers(schema)
-    } else {
-        None
-    };
-    let mut commands: Vec<Command> = Vec::new();
-    let source_rect = selection;
-
-    for def in &map_schema.graphic_layers {
-        let source_key = match &walls {
-            Some((a, b)) if &def.key == a => b.as_str(),
-            Some((a, b)) if &def.key == b => a.as_str(),
-            _ => def.key.as_str(),
-        };
-        for y in new_selection.y0..=new_selection.y1 {
-            for x in new_selection.x0..=new_selection.x1 {
-                let src = transform((x, y));
-                if !source_rect.contains(src) {
-                    continue;
-                }
-                let old = graphic_cell(map, &def.key, x, y);
-                let new = graphic_cell(map, source_key, src.0, src.1);
-                if old != new {
-                    commands.push(Command::SetMapGraphicTile {
-                        key: map_key.clone(),
-                        layer: def.key.clone(),
-                        x,
-                        y,
-                        old,
-                        new,
-                    });
-                }
-            }
-        }
+    if new_selection.x0 < 0
+        || new_selection.y0 < 0
+        || new_selection.x1 > width
+        || new_selection.y1 > height
+    {
+        return Err("The mirrored area does not fit in the map".to_owned());
     }
-    for def in &map_schema.grid_layers {
-        for y in new_selection.y0..=new_selection.y1 {
-            for x in new_selection.x0..=new_selection.x1 {
-                let src = transform((x, y));
-                if !source_rect.contains(src) {
-                    continue;
-                }
-                let old = grid_cell(map, &def.key, x, y);
-                let new = grid_cell(map, &def.key, src.0, src.1)
-                    .map(|value| turn_grid_value(schema, def, &value, left_right));
-                if old != new {
-                    commands.push(Command::SetMapGridTile {
-                        key: map_key.clone(),
-                        layer: def.key.clone(),
-                        x,
-                        y,
-                        old,
-                        new,
-                    });
-                }
-            }
-        }
-    }
-    let _ = project;
-    for def in &map_schema.entity_layers {
-        let list = map
-            .entity_layers
-            .get(&def.key)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        for y in new_selection.y0..=new_selection.y1 {
-            for x in new_selection.x0..=new_selection.x1 {
-                let src = transform((x, y));
-                if !source_rect.contains(src) {
-                    continue;
-                }
-                let old: Vec<(usize, Record)> = list
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, record)| entity_coord(&def.fields, record) == Some((x, y)))
-                    .map(|(index, record)| (index, record.clone()))
-                    .collect();
-                let mut new_records: Vec<Record> = entity_cell_records(map, def, src.0, src.1)
-                    .iter()
-                    .map(|record| {
-                        let mut record = mirror_record(schema, def, record, left_right);
-                        set_entity_coord(def, &mut record, x, y);
-                        record
-                    })
-                    .collect();
-                if !def.stack && new_records.len() > 1 {
-                    new_records.truncate(1);
-                }
-                let same = old.len() == new_records.len()
-                    && old
-                        .iter()
-                        .zip(new_records.iter())
-                        .all(|((_, left), right)| left == right);
-                if same {
-                    continue;
-                }
-                let start = old.first().map(|(index, _)| *index).unwrap_or(list.len());
-                let new: Vec<(usize, Record)> = new_records
-                    .into_iter()
-                    .enumerate()
-                    .map(|(offset, record)| (start + offset, record))
-                    .collect();
-                commands.push(Command::SetMapEntities {
-                    key: map_key.clone(),
-                    layer: def.key.clone(),
-                    x,
-                    y,
-                    old,
-                    new,
-                });
-            }
-        }
-    }
-    let command = if commands.is_empty() {
-        None
-    } else if commands.len() == 1 {
-        commands.pop()
-    } else {
-        Some(Command::Composite(commands))
+    let Some((clipboard, _)) =
+        clipboard::extract_clipboard_scoped(view, schema, map, selection, scope)
+    else {
+        return Ok((None, new_selection));
     };
-    (command, new_selection)
+    let mirrored = mirror_clipboard(schema, &clipboard, left_right);
+    let outcome = clipboard::build_paste_command_final(
+        project,
+        map_key,
+        schema,
+        map,
+        &mirrored,
+        (new_selection.x0, new_selection.y0),
+        true,
+        Some(selection),
+    );
+    Ok((outcome.command, new_selection))
 }

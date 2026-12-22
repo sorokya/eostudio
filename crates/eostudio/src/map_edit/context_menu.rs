@@ -121,9 +121,6 @@ struct ContextTarget {
 /// Opens the tile context menu when `point` (form client coordinates) lies
 /// inside an open map document's viewport. Returns whether a menu was shown.
 pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
-    if std::mem::take(&mut app.suppress_context_menu) {
-        return true;
-    }
     let Some(origin) = ui.form_client_origin(app.form) else {
         return false;
     };
@@ -224,11 +221,25 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
             .item(
                 MenuItem::new("Mirror Left-Right")
                     .image(icon::SELECT)
+                    .shortcut(Shortcut::new(
+                        BevelKey::Char('h'),
+                        Modifiers {
+                            shift: true,
+                            ..Modifiers::CTRL
+                        },
+                    ))
                     .on_click(edit(MapEditMsg::MirrorLeftRight)),
             )
             .item(
                 MenuItem::new("Mirror Top-Bottom")
                     .image(icon::SELECT)
+                    .shortcut(Shortcut::new(
+                        BevelKey::Char('j'),
+                        Modifiers {
+                            shift: true,
+                            ..Modifiers::CTRL
+                        },
+                    ))
                     .on_click(edit(MapEditMsg::MirrorTopBottom)),
             )
             .item(MenuItem::new("Clipboard Layers").enabled(false))

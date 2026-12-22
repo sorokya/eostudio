@@ -269,6 +269,12 @@ pub enum Command {
     Schema(Box<SchemaCommand>),
     /// A group of commands applied in order and reverted in reverse.
     Composite(Vec<Command>),
+    /// Wrap an edit with a user-facing undo label while keeping the inner
+    /// command's apply, revert and validation behaviour.
+    WithLabel {
+        label: String,
+        command: Box<Command>,
+    },
 }
 
 impl Command {
@@ -308,6 +314,7 @@ impl Command {
             | Self::SetQuestMeta { .. }
             | Self::Schema(_) => None,
             Self::Composite(commands) => commands.iter().find_map(Self::target),
+            Self::WithLabel { command, .. } => command.target(),
         }
     }
 
@@ -320,6 +327,7 @@ impl Command {
             | Self::InsertMapEntity { map, .. }
             | Self::RemoveMapEntity { map, .. } => Some(map),
             Self::Composite(commands) => commands.iter().find_map(Self::map_target),
+            Self::WithLabel { command, .. } => command.map_target(),
             _ => None,
         }
     }
@@ -407,6 +415,7 @@ impl Command {
             Self::SetQuestSource { key, .. } => format!("Translate quest {key}"),
             Self::SetQuestMeta { key, .. } => format!("Edit quest metadata {key}"),
             Self::Schema(command) => command.label(),
+            Self::WithLabel { label, .. } => label.clone(),
             Self::Composite(commands) => commands
                 .first()
                 .map(Self::label)
@@ -681,6 +690,7 @@ impl Command {
                 }
             }
             Self::Schema(_) => Ok(()),
+            Self::WithLabel { command, .. } => command.validate(project),
             Self::Composite(commands) => {
                 for command in commands {
                     command.validate(project)?;
@@ -939,6 +949,7 @@ impl Command {
                 .apply(project, refs)
                 .map(|_| ())
                 .map_err(|error| EditError::Schema(error.to_string())),
+            Self::WithLabel { command, .. } => command.apply(project, refs),
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().enumerate() {
                     if let Err(error) = command.apply(project, refs) {
@@ -1209,6 +1220,7 @@ impl Command {
             Self::Schema(command) => command
                 .revert(project, refs)
                 .map_err(|error| EditError::Schema(error.to_string())),
+            Self::WithLabel { command, .. } => command.revert(project, refs),
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().rev().enumerate() {
                     if let Err(error) = command.revert(project, refs) {
@@ -1235,6 +1247,7 @@ impl Command {
         refs: &mut RefIndex,
     ) -> Result<bool, EditError> {
         match self {
+            Self::WithLabel { command, .. } => command.revert_guarded(project, refs),
             Self::Composite(commands) => {
                 let mut changed = false;
                 for command in commands.iter().rev() {
@@ -1266,6 +1279,7 @@ impl Command {
     /// whether anything was actually changed.
     fn apply_guarded(&self, project: &mut Project, refs: &mut RefIndex) -> Result<bool, EditError> {
         match self {
+            Self::WithLabel { command, .. } => command.apply_guarded(project, refs),
             Self::Composite(commands) => {
                 let mut changed = false;
                 for command in commands {
@@ -4300,6 +4314,65 @@ pub struct UndoOutcome {
     pub skipped: Option<Command>,
 }
 
+enum Coalesce {
+    None,
+    Merged,
+    Popped,
+}
+
+fn coalesce_labeled(last: &mut Command, next: &Command) -> Coalesce {
+    let (
+        Command::WithLabel {
+            label: last_label,
+            command: last_inner,
+        },
+        Command::WithLabel {
+            label: next_label,
+            command: next_inner,
+        },
+    ) = (last, next)
+    else {
+        return Coalesce::None;
+    };
+    if last_label != next_label {
+        return Coalesce::None;
+    }
+    let (
+        Command::SetMapEntities {
+            key: last_key,
+            layer: last_layer,
+            x: last_x,
+            y: last_y,
+            old: last_old,
+            new: last_new,
+        },
+        Command::SetMapEntities {
+            key: next_key,
+            layer: next_layer,
+            x: next_x,
+            y: next_y,
+            old: next_old,
+            new: next_new,
+        },
+    ) = (last_inner.as_mut(), next_inner.as_ref())
+    else {
+        return Coalesce::None;
+    };
+    if last_key != next_key
+        || last_layer != next_layer
+        || last_x != next_x
+        || last_y != next_y
+        || *last_new != *next_old
+    {
+        return Coalesce::None;
+    }
+    if *last_old == *next_new {
+        return Coalesce::Popped;
+    }
+    *last_new = next_new.clone();
+    Coalesce::Merged
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct UndoStack {
     entries: Vec<Entry>,
@@ -4329,6 +4402,29 @@ impl UndoStack {
     pub fn push(&mut self, command: Command, coalesce: bool) {
         // A new edit discards the redo branch.
         self.entries.retain(|entry| entry.applied);
+        if coalesce {
+            let labeled = match self
+                .entries
+                .last_mut()
+                .filter(|entry| entry.applied && entry.coalesce)
+            {
+                Some(last) => coalesce_labeled(&mut last.command, &command),
+                None => Coalesce::None,
+            };
+            match labeled {
+                Coalesce::Merged => {
+                    if let Some(last) = self.entries.last_mut() {
+                        bump_entry(last, &mut self.next_id);
+                    }
+                    return;
+                }
+                Coalesce::Popped => {
+                    self.entries.pop();
+                    return;
+                }
+                Coalesce::None => {}
+            }
+        }
         if coalesce && self.try_coalesce(&command) {
             return;
         }

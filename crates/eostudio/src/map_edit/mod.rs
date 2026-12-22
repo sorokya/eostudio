@@ -22,6 +22,7 @@ use std::collections::HashMap;
 
 use bevel::Ui;
 
+use eostudio_core::edit::Command;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::entity_record;
 use eostudio_core::project::Project;
@@ -861,6 +862,12 @@ pub fn handle_edit(
     });
     let stamp_edit_layer =
         editing_layer.filter(|layer| entity_edit::is_stamp_mutation(&edit_msg, layer));
+    let stamp_coalesce = if let Some(layer) = stamp_edit_layer.as_deref() {
+        let field = entity_edit::stamp_edit_field(&edit_msg, layer);
+        entity_edit::prepare_stamp_step(app, index, field)
+    } else {
+        false
+    };
     // A form value change on an entity being edited in place writes to the map.
     let toggled_layer = matches!(&edit_msg, MapEditMsg::ToggleLayerVisibility { .. });
     let force = matches!(
@@ -1277,7 +1284,7 @@ pub fn handle_edit(
         | MapEditMsg::ScrollPalette { .. } => return,
     }
     if let Some(layer) = stamp_edit_layer {
-        entity_edit::commit_stamp_to_map(app, ui, index, &layer);
+        entity_edit::commit_stamp_to_map(app, ui, index, &layer, stamp_coalesce);
     }
     if toggled_layer
         && let Some(view) = app
@@ -1339,18 +1346,40 @@ fn mirror_current(
         let Some(map) = open.project.map_documents.get(map_key) else {
             return;
         };
-        mirror::mirror_selection_command(&open.project, schema, map_key, map, selection, left_right)
+        let Some(view) = app.documents[index].map.as_ref() else {
+            return;
+        };
+        mirror::mirror_selection_command(
+            &open.project,
+            schema,
+            map_key,
+            map,
+            view,
+            selection,
+            app.clipboard_scope,
+            left_right,
+        )
     };
-    let (command, new_selection) = prepared;
+    let (command, new_selection) = match prepared {
+        Ok(prepared) => prepared,
+        Err(message) => {
+            crate::shell::status::set_message(ui, app.status, message);
+            return;
+        }
+    };
     if let Some(doc) = app.documents[index].map.as_mut() {
         doc.edit.selection = Some(new_selection);
         doc.edit.selection_drag = None;
     }
-    if let Some(command) = command
-        && let Err(error) = app.execute_command(ui, &doc_key, command, false)
-    {
-        crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
-        return;
+    if let Some(command) = command {
+        let command = Command::WithLabel {
+            label: "Mirror selection".to_owned(),
+            command: Box::new(command),
+        };
+        if let Err(error) = app.execute_command(ui, &doc_key, command, false) {
+            crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
+            return;
+        }
     }
     crate::map_edit::refresh_overlay_at(app, ui, index);
     crate::shell::status::set_message(
@@ -1457,6 +1486,15 @@ pub fn handle_key(
     doc_key: &crate::documents::DocKey,
     event: &bevel::KeyEvent,
 ) -> bool {
+    if event.pressed
+        && event.key == bevel::Key::Escape
+        && !event.modifiers.ctrl
+        && !event.modifiers.alt
+        && !event.modifiers.logo
+        && select::cancel_drag(app, ui, doc_key)
+    {
+        return true;
+    }
     clipboard::handle_key(app, ui, doc_key, event)
 }
 

@@ -330,9 +330,6 @@ pub struct App {
     pub(crate) clipboard_scope: crate::map_edit::clipboard::ClipboardScope,
     /// Whether pasting replaces empty cells too (Exact Replace).
     pub(crate) paste_exact_replace: bool,
-    /// Set when a right-click cancelled a floating paste, so that click does
-    /// not also open the tile context menu.
-    pub(crate) suppress_context_menu: bool,
     /// Choices shown by the shared chooser when several entities share a tile.
     pub(crate) map_edit_choices: Vec<crate::map_edit::entity_edit::EditChoice>,
     /// The pending Create Return Warp prompt/conflict dialog.
@@ -546,7 +543,6 @@ impl Application for App {
             grid_clipboard: None,
             clipboard_scope: crate::map_edit::clipboard::ClipboardScope::default(),
             paste_exact_replace: false,
-            suppress_context_menu: false,
             map_edit_choices: Vec::new(),
             pending_return_warp: None,
             last_picked_map: None,
@@ -5402,6 +5398,10 @@ impl App {
             self.refresh_commands(ui);
             return;
         }
+        if action == EditAction::SelectAll && ui.focused_has_caret() {
+            self.refresh_commands(ui);
+            return;
+        }
         if let Some(ctx) = self.focused_record_grid(ui) {
             if ui[ctx.grid].editing().is_some() {
                 // Editing keys belong to the open cell editor; never run a
@@ -6777,7 +6777,12 @@ impl App {
             }
             EditorMsg::FocusChanged { new } => {
                 for document in &mut self.documents {
-                    if document.editor.is_some() {
+                    if document.editor.is_some()
+                        || document
+                            .map
+                            .as_ref()
+                            .is_some_and(|map| map.edit.editing.is_some())
+                    {
                         document.undo.seal();
                     }
                 }
@@ -7513,7 +7518,6 @@ impl App {
                 event.kind,
                 bevel::MouseKind::Down(
                     bevel::MouseButton::Left
-                        | bevel::MouseButton::Right
                         | bevel::MouseButton::Back
                         | bevel::MouseButton::Forward
                 ) | bevel::MouseKind::Move
@@ -9136,6 +9140,9 @@ impl App {
         let has_selection = active_document
             .and_then(|document| document.map.as_ref())
             .is_some_and(|map| map.edit.selection.is_some());
+        let has_map_paste = active_document
+            .and_then(|document| document.map.as_ref())
+            .is_some_and(|map| map.edit.paste_preview.is_some());
         let mut can_cut = ui.edit_action_enabled(EditAction::Cut);
         let mut can_copy = ui.edit_action_enabled(EditAction::Copy);
         let mut can_paste = ui.edit_action_enabled(EditAction::Paste);
@@ -9207,6 +9214,7 @@ impl App {
             can_redo: redo.is_some(),
             active_map: has_map,
             has_map_selection: has_selection,
+            has_map_paste,
             has_clipboard: self.clipboard.is_some(),
             can_cut,
             can_copy,
@@ -9255,6 +9263,7 @@ impl App {
             availability.can_delete,
             availability.can_select_none,
             availability.active_map,
+            availability.has_map_selection || availability.has_map_paste,
         );
         menus::set_navigation_commands(
             ui,
@@ -9537,6 +9546,7 @@ fn project_command_touches_doc(command: &Command, document: &DocKey) -> bool {
         Command::Composite(commands) => commands
             .iter()
             .any(|command| project_command_touches_doc(command, document)),
+        Command::WithLabel { command, .. } => project_command_touches_doc(command, document),
         _ => false,
     }
 }
@@ -9569,6 +9579,9 @@ fn project_command_creates_doc(command: &Command, document: &DocKey) -> bool {
                     } if changed == &path
                 )
             })
+        }
+        (Command::WithLabel { command, .. }, document) => {
+            project_command_creates_doc(command, document)
         }
         _ => false,
     }
@@ -9775,6 +9788,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
             format!("Edit quest metadata for {}", record_name("quests", key))
         }
         Command::Schema(command) => command.label(),
+        Command::WithLabel { label, .. } => label.clone(),
         Command::Composite(commands) => {
             if let Some(Command::SetValue { target, path, .. }) = commands.first()
                 && commands
@@ -9844,6 +9858,7 @@ fn undo_action_subject(project: Option<&Project>, command: &Command) -> String {
 
 fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
     match command {
+        Command::WithLabel { command, .. } => command_effects(command, applying),
         Command::CreateRecord { table, key, .. } => {
             if applying {
                 Vec::new()

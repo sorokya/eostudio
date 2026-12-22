@@ -428,7 +428,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             let mut s = spec(
                 "Mirror &Top-Bottom",
                 Some(Shortcut::new(
-                    bevel::Key::Char('t'),
+                    bevel::Key::Char('j'),
                     bevel::Modifiers {
                         shift: true,
                         ..bevel::Modifiers::CTRL
@@ -951,6 +951,8 @@ pub struct CommandAvailability {
     #[allow(dead_code)]
     pub has_map_selection: bool,
     #[allow(dead_code)]
+    pub has_map_paste: bool,
+    #[allow(dead_code)]
     pub has_clipboard: bool,
     pub can_cut: bool,
     pub can_copy: bool,
@@ -1011,8 +1013,9 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         CommandId::Copy => a.can_copy,
         CommandId::Delete => a.can_delete,
         CommandId::SelectNone => a.can_select_none,
-        CommandId::SelectAll | CommandId::MirrorLeftRight | CommandId::MirrorTopBottom => {
-            a.active_map
+        CommandId::SelectAll => a.active_map,
+        CommandId::MirrorLeftRight | CommandId::MirrorTopBottom => {
+            a.has_map_selection || a.has_map_paste
         }
         CommandId::Paste => a.can_paste,
         CommandId::Back => a.can_back,

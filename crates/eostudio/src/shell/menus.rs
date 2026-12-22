@@ -559,6 +559,7 @@ pub fn set_edit_selection_commands(
     delete: bool,
     select_none: bool,
     select_all: bool,
+    mirror: bool,
 ) {
     if let Some(items) = ui
         .menu_mut(form)
@@ -572,8 +573,8 @@ pub fn set_edit_selection_commands(
             (edit::DELETE, delete),
             (edit::SELECT_NONE, select_none),
             (edit::SELECT_ALL, select_all),
-            (edit::MIRROR_LEFT_RIGHT, select_all),
-            (edit::MIRROR_TOP_BOTTOM, select_all),
+            (edit::MIRROR_LEFT_RIGHT, mirror),
+            (edit::MIRROR_TOP_BOTTOM, mirror),
         ] {
             if let Some(item) = items.items_mut().get_mut(index) {
                 item.set_enabled(enabled);

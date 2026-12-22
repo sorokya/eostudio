@@ -17,7 +17,7 @@ use eostudio_core::edit::Command;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
     MapDocument as CoreMapDocument, entity_cell_records, entity_coord, entity_coord_triples,
-    entity_layer_by_role, map_height, map_width, set_entity_coord,
+    entity_layer_by_role, grid_cell, map_height, map_width, set_entity_coord,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
@@ -46,6 +46,7 @@ const OFFSETS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
 pub struct ReturnPlan {
     pub source_map: Key,
     pub source_layer: String,
+    pub source_tile: (i32, i32),
     pub dest_map: Key,
     pub return_tile: (i32, i32),
     pub return_destination: (i32, i32),
@@ -83,25 +84,28 @@ pub fn warp_at(
     tile: (i32, i32),
 ) -> Option<WarpAt> {
     let def = entity_layer_by_role(schema, "warp")?;
-    let record = entity_cell_records(map, def, tile.0, tile.1)
-        .into_iter()
-        .next()?;
-    let triple = entity_coord_triples(def, &record)
-        .into_iter()
-        .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())?;
-    let RefValue::Key(dest_map) = &triple.map else {
-        return None;
-    };
-    if !project.map_documents.contains_key(dest_map) {
-        return None;
+    for record in entity_cell_records(map, def, tile.0, tile.1) {
+        let Some(triple) = entity_coord_triples(def, &record)
+            .into_iter()
+            .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
+        else {
+            continue;
+        };
+        let RefValue::Key(dest_map) = &triple.map else {
+            continue;
+        };
+        if !project.map_documents.contains_key(dest_map) {
+            continue;
+        }
+        return Some(WarpAt {
+            layer: def.key.clone(),
+            tile,
+            dest_map: dest_map.clone(),
+            dest_tile: (triple.x, triple.y),
+            record,
+        });
     }
-    Some(WarpAt {
-        layer: def.key.clone(),
-        tile,
-        dest_map: dest_map.clone(),
-        dest_tile: (triple.x, triple.y),
-        record,
-    })
+    None
 }
 
 fn field_is_maps(field: &Field) -> bool {
@@ -204,6 +208,70 @@ fn has_entity_at(project: &Project, schema: &Schema, map_key: &Key, tile: (i32, 
     })
 }
 
+fn has_warp_at(map: &CoreMapDocument, schema: &Schema, tile: (i32, i32)) -> bool {
+    let Some(def) = entity_layer_by_role(schema, "warp") else {
+        return false;
+    };
+    !entity_cell_records(map, def, tile.0, tile.1).is_empty()
+}
+
+fn tile_blocked(map: &CoreMapDocument, schema: &Schema, tile: (i32, i32)) -> bool {
+    schema
+        .map
+        .as_ref()
+        .and_then(|map_schema| {
+            map_schema.grid_layers.iter().find(|layer| {
+                layer.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC)
+            })
+        })
+        .is_some_and(|layer| grid_cell(map, &layer.key, tile.0, tile.1).is_some())
+}
+
+/// Whether `dest_map` already has a warp back to within two tiles of
+/// `source_tile` on `source_map`.
+fn has_return_warp_near(
+    project: &Project,
+    schema: &Schema,
+    dest_map: &Key,
+    source_map: &Key,
+    source_tile: (i32, i32),
+) -> bool {
+    let Some(def) = entity_layer_by_role(schema, "warp") else {
+        return false;
+    };
+    let Some(map) = project.map_documents.get(dest_map) else {
+        return false;
+    };
+    let Some(map_schema) = schema.map.as_ref() else {
+        return false;
+    };
+    let layer = map_schema
+        .entity_layers
+        .iter()
+        .find(|layer| layer.key == def.key);
+    let Some(layer) = layer else {
+        return false;
+    };
+    for record in map.entity_layers.get(&def.key).into_iter().flatten() {
+        let Some(triple) = entity_coord_triples(layer, record)
+            .into_iter()
+            .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
+        else {
+            continue;
+        };
+        let RefValue::Key(target) = &triple.map else {
+            continue;
+        };
+        if target == source_map
+            && (triple.x - source_tile.0).abs() <= 2
+            && (triple.y - source_tile.1).abs() <= 2
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Plans a return warp from a warp on `source_map` at `source_tile` with the
 /// given kind-defining record and destination.
 #[allow(clippy::too_many_arguments)]
@@ -225,11 +293,22 @@ pub fn plan_return_warp(
     let dest_h = map_height(dest, schema);
     let in_map =
         |tile: (i32, i32), w: i32, h: i32| tile.0 >= 0 && tile.1 >= 0 && tile.0 <= w && tile.1 <= h;
-    let (dx, dy) = OFFSETS.into_iter().find(|(dx, dy)| {
+    let candidates: Vec<(i32, i32)> = OFFSETS
+        .into_iter()
+        .filter(|(dx, dy)| {
+            let back = (source_tile.0 + dx, source_tile.1 + dy);
+            let there = (dest_tile.0 + dx, dest_tile.1 + dy);
+            in_map(back, source_w, source_h) && in_map(there, dest_w, dest_h)
+        })
+        .collect();
+    let preferred = candidates.iter().copied().find(|(dx, dy)| {
         let back = (source_tile.0 + dx, source_tile.1 + dy);
         let there = (dest_tile.0 + dx, dest_tile.1 + dy);
-        in_map(back, source_w, source_h) && in_map(there, dest_w, dest_h)
-    })?;
+        !tile_blocked(source, schema, back)
+            && !has_warp_at(source, schema, back)
+            && !has_entity_at(project, schema, dest_map, there)
+    });
+    let (dx, dy) = preferred.or_else(|| candidates.first().copied())?;
     let return_tile = (dest_tile.0 + dx, dest_tile.1 + dy);
     let return_destination = (source_tile.0 + dx, source_tile.1 + dy);
     let layer = schema.entity_layer(source_layer)?;
@@ -247,6 +326,7 @@ pub fn plan_return_warp(
     Some(ReturnPlan {
         source_map: source_map.clone(),
         source_layer: source_layer.to_owned(),
+        source_tile,
         dest_map: dest_map.clone(),
         return_tile,
         return_destination,
@@ -370,6 +450,10 @@ pub fn apply_return_warp(
         1 => commands.remove(0),
         _ => Command::Composite(commands),
     };
+    let command = Command::WithLabel {
+        label: "Create return warp".to_owned(),
+        command: Box::new(command),
+    };
     if let Err(error) = app.execute_command(ui, active_doc, command, false) {
         crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
         return false;
@@ -397,21 +481,18 @@ fn source_edit_from_map(
     map_key: &Key,
     layer: &str,
     tile: (i32, i32),
+    selected: usize,
     new_record: Record,
 ) -> Option<SourceEdit> {
     let open = app.open.as_ref()?;
     let schema = open.project.map_schema()?;
     let def = schema.entity_layer(layer)?;
     let map = open.project.map_documents.get(map_key)?;
-    let records = entity_cell_records(map, def, tile.0, tile.1);
-    if records.is_empty() {
+    let mut records = entity_cell_records(map, def, tile.0, tile.1);
+    if selected >= records.len() {
         return None;
     }
-    let mut records = records;
-    if records.len() > 1 {
-        records.truncate(1);
-    }
-    records[0] = new_record;
+    records[selected] = new_record;
     Some(SourceEdit {
         map_key: map_key.clone(),
         layer: layer.to_owned(),
@@ -446,7 +527,7 @@ fn show_return_prompt(
     ));
     if conflict {
         lines.push(format!(
-            "The tile ({}, {}) on {dest_name} already has something on it.",
+            "The tile ({}, {}) on {dest_name} already has something on it. Its warp will be replaced; other things on the tile stay.",
             plan.return_tile.0, plan.return_tile.1
         ));
     }
@@ -565,13 +646,13 @@ pub fn destination_picked(
     else {
         return false;
     };
-    let source_tile = app.documents[index]
+    let source_selection = app.documents[index]
         .map
         .as_ref()
         .and_then(|doc| doc.edit.editing.as_ref())
         .filter(|editing| editing.layer == layer_key)
-        .map(|editing| editing.tile);
-    let Some(source_tile) = source_tile else {
+        .map(|editing| (editing.tile, editing.stamp.selected));
+    let Some((source_tile, selected)) = source_selection else {
         return false;
     };
     let plan = (|| {
@@ -606,11 +687,17 @@ pub fn destination_picked(
             y_path,
             Value::Int(i64::from(dest_tile.1)),
         );
-        let source =
-            source_edit_from_map(app, source_map, layer_key, source_tile, new_record.clone());
+        let source = source_edit_from_map(
+            app,
+            source_map,
+            layer_key,
+            source_tile,
+            selected,
+            new_record.clone(),
+        );
         let kind_record = entity_cell_records(map, layer, source_tile.0, source_tile.1)
-            .into_iter()
-            .next()
+            .get(selected)
+            .cloned()
             .unwrap_or(new_record);
         let plan = plan_return_warp(
             &open.project,
@@ -629,6 +716,20 @@ pub fn destination_picked(
     };
     match plan {
         Some(plan) => {
+            let existing_back = app.open.as_ref().is_some_and(|open| {
+                open.project.map_schema().is_some_and(|schema| {
+                    has_return_warp_near(
+                        &open.project,
+                        schema,
+                        &plan.dest_map,
+                        &plan.source_map,
+                        plan.source_tile,
+                    )
+                })
+            });
+            if existing_back {
+                return apply_source_edit(app, ui, index, source.as_ref());
+            }
             if plan.dest_has_content || source.is_some() {
                 show_return_prompt(app, ui, doc_key, plan, source);
                 true
@@ -636,32 +737,41 @@ pub fn destination_picked(
                 false
             }
         }
-        None => {
-            if let Some(source) = source {
-                let active = doc_key.clone();
-                let mut applied = false;
-                if let Some(open) = app.open.as_ref()
-                    && let Some(command) = replace_records_command(
-                        &open.project,
-                        &source.map_key,
-                        &source.layer,
-                        source.tile,
-                        source.records.clone(),
-                    )
-                {
-                    let _ = open;
-                    applied = app.execute_command(ui, &active, command, false).is_ok();
-                }
-                if applied {
-                    crate::map_edit::entity_edit::sync_from_map(app, index);
-                    crate::map_edit::refresh_document_editor(app, ui, index, true);
-                }
-                applied
-            } else {
-                false
-            }
-        }
+        None => apply_source_edit(app, ui, index, source.as_ref()),
     }
+}
+
+fn apply_source_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    index: usize,
+    source: Option<&SourceEdit>,
+) -> bool {
+    let Some(source) = source else {
+        return false;
+    };
+    let doc_key = app.documents[index].key.clone();
+    let Some(command) = app.open.as_ref().and_then(|open| {
+        replace_records_command(
+            &open.project,
+            &source.map_key,
+            &source.layer,
+            source.tile,
+            source.records.clone(),
+        )
+    }) else {
+        return false;
+    };
+    let command = Command::WithLabel {
+        label: format!("Edit {}", source.layer),
+        command: Box::new(command),
+    };
+    let applied = app.execute_command(ui, &doc_key, command, false).is_ok();
+    if applied {
+        crate::map_edit::entity_edit::sync_from_map(app, index);
+        crate::map_edit::refresh_document_editor(app, ui, index, true);
+    }
+    applied
 }
 
 /// Answers the pending return-warp prompt.
@@ -669,6 +779,7 @@ pub fn handle_prompt_result(app: &mut App, ui: &mut Ui<Msg>, result: ModalResult
     let Some(pending) = app.pending_return_warp.take() else {
         return false;
     };
+    ui.close(pending.form);
     match result {
         ModalResult::Ok => {
             let ok = apply_return_warp(

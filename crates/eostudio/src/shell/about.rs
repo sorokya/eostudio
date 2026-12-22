@@ -145,7 +145,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous document"),
         ("F6 / Shift+F6", "Next / previous pane"),
         (
-            "Ctrl+A / Ctrl+Shift+H / Ctrl+Shift+T",
+            "Ctrl+A / Ctrl+Shift+H / Ctrl+Shift+J",
             "Select all map tiles / mirror selection left-right or top-bottom (graphics stay unflipped)",
         ),
     ];

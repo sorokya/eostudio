@@ -6,11 +6,13 @@
 //! their coordinates rewritten only when pasted. Cut, paste and delete are one
 //! `Command::Composite` undo step on the map document's undo stack.
 
+use std::collections::{HashMap, HashSet};
+
 use bevel::{Key as BevelKey, MouseButton, MouseEvent, MouseKind, Ui};
 use eostudio_core::edit::Command;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
-    MapDocument as CoreMapDocument, entity_cell_records, entity_coord, entity_layer_by_role,
+    MapDocument as CoreMapDocument, entity_coord, entity_layer_by_role, entity_layer_records,
     enum_value_i32, graphic_cell, grid_cell, map_height, map_width, set_entity_coord,
 };
 use eostudio_core::project::Project;
@@ -274,8 +276,9 @@ pub struct PasteOutcome {
     /// Layer cells skipped because their destination tile is outside the map.
     pub clipped: usize,
     /// Layer cells that landed inside the map.
-    #[allow(dead_code)]
     pub placed: usize,
+    /// Empty source cells left untouched because Exact Replace was off.
+    pub skipped_empty: usize,
 }
 
 /// Extracts `selection` from the layers chosen by `scope`.
@@ -329,10 +332,18 @@ pub fn extract_clipboard_scoped(
                 let Some(def) = schema.entity_layer(key) else {
                     continue;
                 };
+                // Index the whole layer once by tile instead of scanning it for
+                // every copied tile (large selections and large entity lists).
+                let mut by_tile: HashMap<(i32, i32), Vec<Record>> = HashMap::new();
+                for record in entity_layer_records(map, key) {
+                    if let Some(tile) = entity_coord(&def.fields, record) {
+                        by_tile.entry(tile).or_default().push(record.clone());
+                    }
+                }
                 let mut cells = Vec::with_capacity((w * h).max(0) as usize);
                 for y in selection.y0..=selection.y1 {
                     for x in selection.x0..=selection.x1 {
-                        cells.push(entity_cell_records(map, def, x, y));
+                        cells.push(by_tile.get(&(x, y)).cloned().unwrap_or_default());
                     }
                 }
                 layers_out.push(ClipboardLayer::Entity {
@@ -353,8 +364,8 @@ pub fn extract_clipboard_scoped(
 }
 
 /// Builds the one-step clear command for `clear_selection` on the selected
-/// layers. Empty cells produce no commands.
-fn build_clear_command(
+/// layers, using one batch command per layer.
+pub(crate) fn build_clear_command(
     project: &Project,
     map_key: &Key,
     view: &ViewDocument,
@@ -370,76 +381,77 @@ fn build_clear_command(
     for id in scoped_layers(view, schema, scope).included {
         match id {
             LayerId::Graphic(key) => {
+                if schema.graphic_layer(&key).is_none() {
+                    continue;
+                }
+                let mut changes = Vec::new();
                 for y in selection.y0..=selection.y1 {
                     for x in selection.x0..=selection.x1 {
-                        let Some(old) = graphic_cell(map, &key, x, y) else {
-                            continue;
-                        };
-                        commands.push(Command::SetMapGraphicTile {
-                            key: map_key.clone(),
-                            layer: key.clone(),
-                            x,
-                            y,
-                            old: Some(old),
-                            new: None,
-                        });
+                        if let Some(old) = graphic_cell(map, &key, x, y) {
+                            changes.push((x, y, Some(old), None));
+                        }
                     }
+                }
+                if !changes.is_empty() {
+                    commands.push(Command::SetMapGraphicTiles {
+                        key: map_key.clone(),
+                        layer: key,
+                        changes,
+                    });
                 }
             }
             LayerId::Grid(key) => {
+                if schema.grid_layer(&key).is_none() {
+                    continue;
+                }
+                let mut changes = Vec::new();
                 for y in selection.y0..=selection.y1 {
                     for x in selection.x0..=selection.x1 {
-                        let Some(old) = grid_cell(map, &key, x, y) else {
-                            continue;
-                        };
-                        commands.push(Command::SetMapGridTile {
-                            key: map_key.clone(),
-                            layer: key.clone(),
-                            x,
-                            y,
-                            old: Some(old),
-                            new: None,
-                        });
+                        if let Some(old) = grid_cell(map, &key, x, y) {
+                            changes.push((x, y, Some(old), None));
+                        }
                     }
+                }
+                if !changes.is_empty() {
+                    commands.push(Command::SetMapGridTiles {
+                        key: map_key.clone(),
+                        layer: key,
+                        changes,
+                    });
                 }
             }
             LayerId::Entity(key) => {
                 let Some(def) = schema.entity_layer(&key) else {
                     continue;
                 };
-                let list = map
-                    .entity_layers
-                    .get(&key)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                for y in selection.y0..=selection.y1 {
-                    for x in selection.x0..=selection.x1 {
-                        let old: Vec<(usize, Record)> = list
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, record)| entity_coord(&def.fields, record) == Some((x, y)))
-                            .map(|(index, record)| (index, record.clone()))
-                            .collect();
-                        if old.is_empty() {
-                            continue;
-                        }
-                        commands.push(Command::SetMapEntities {
-                            key: map_key.clone(),
-                            layer: key.clone(),
-                            x,
-                            y,
-                            old,
-                            new: Vec::new(),
-                        });
-                    }
+                let original = map.entity_layers.get(&key).cloned().unwrap_or_default();
+                let new: Vec<Record> = original
+                    .iter()
+                    .filter(|record| {
+                        !entity_coord(&def.fields, record)
+                            .is_some_and(|tile| selection.contains(tile))
+                    })
+                    .cloned()
+                    .collect();
+                if new != original {
+                    commands.push(Command::SetMapEntityTiles {
+                        key: map_key.clone(),
+                        layer: key,
+                        old: original,
+                        new,
+                    });
                 }
             }
         }
     }
-    if commands.is_empty() {
-        None
-    } else {
-        Some(Command::Composite(commands))
+    combine_commands(commands)
+}
+
+fn combine_commands(mut commands: Vec<Command>) -> Option<Command> {
+    match commands.len() {
+        0 => None,
+        1 => commands.pop(),
+        _ => Some(Command::Composite(commands)),
     }
 }
 
@@ -457,8 +469,8 @@ pub fn build_paste_command(
     build_paste_command_exact(project, map_key, clipboard, destination, false)
 }
 
-/// Builds the paste command with the Exact Replace option: empty source cells
-/// clear the destination cells instead of leaving them untouched.
+/// Builds the one-step paste command with the Exact Replace option: empty
+/// source cells clear the destination cells instead of leaving them untouched.
 pub fn build_paste_command_exact(
     project: &Project,
     map_key: &Key,
@@ -472,150 +484,231 @@ pub fn build_paste_command_exact(
     let Some(map) = project.map_documents.get(map_key) else {
         return PasteOutcome::default();
     };
+    build_paste_command_final(
+        project,
+        map_key,
+        schema,
+        map,
+        clipboard,
+        destination,
+        exact_replace,
+        None,
+    )
+}
+
+/// Builds a paste (or a move when `clear_source` is set) from the real old
+/// state to the final state of every touched cell, once per changed cell and
+/// with one batch command per layer.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_paste_command_final(
+    _project: &Project,
+    map_key: &Key,
+    schema: &Schema,
+    map: &CoreMapDocument,
+    clipboard: &MapClipboard,
+    destination: (i32, i32),
+    exact_replace: bool,
+    clear_source: Option<Selection>,
+) -> PasteOutcome {
     let width = map_width(map, schema);
     let height = map_height(map, schema);
-    let mut commands: Vec<Command> = Vec::new();
-    let mut clipped = 0usize;
-    let mut placed = 0usize;
+    let clear_source = clear_source.and_then(|selection| selection.clamp_to(width, height));
     let w = clipboard.width.max(0);
     let h = clipboard.height.max(0);
+    let mut commands: Vec<Command> = Vec::new();
+    let mut stats = PasteOutcome::default();
     for layer in &clipboard.layers {
         match layer {
             ClipboardLayer::Graphic { key, cells } => {
                 if schema.graphic_layer(key).is_none() {
                     continue;
                 }
+                let mut touched: HashMap<(i32, i32), Option<i32>> = HashMap::new();
+                if let Some(source) = clear_source {
+                    for y in source.y0..=source.y1 {
+                        for x in source.x0..=source.x1 {
+                            if graphic_cell(map, key, x, y).is_some() {
+                                touched.insert((x, y), None);
+                            }
+                        }
+                    }
+                }
                 for sy in 0..h {
                     for sx in 0..w {
                         let tx = destination.0 + sx;
                         let ty = destination.1 + sy;
                         if tx < 0 || ty < 0 || tx > width || ty > height {
-                            clipped += 1;
+                            stats.clipped += 1;
                             continue;
                         }
-                        let idx = (sy * w + sx) as usize;
-                        let cell = cells.get(idx).copied().flatten();
+                        let cell = cells.get((sy * w + sx) as usize).copied().flatten();
                         if cell.is_none() && !exact_replace {
+                            stats.skipped_empty += 1;
                             continue;
                         }
-                        placed += 1;
-                        let new = cell;
-                        let old = graphic_cell(map, key, tx, ty);
-                        if old != new {
-                            commands.push(Command::SetMapGraphicTile {
-                                key: map_key.clone(),
-                                layer: key.clone(),
-                                x: tx,
-                                y: ty,
-                                old,
-                                new,
-                            });
-                        }
+                        stats.placed += 1;
+                        touched.insert((tx, ty), cell);
                     }
+                }
+                let mut changes = Vec::new();
+                for ((x, y), new) in touched {
+                    let old = graphic_cell(map, key, x, y);
+                    if old != new {
+                        changes.push((x, y, old, new));
+                    }
+                }
+                changes.sort_by_key(|(x, y, _, _)| (*y, *x));
+                if !changes.is_empty() {
+                    commands.push(Command::SetMapGraphicTiles {
+                        key: map_key.clone(),
+                        layer: key.clone(),
+                        changes,
+                    });
                 }
             }
             ClipboardLayer::Grid { key, cells } => {
                 if schema.grid_layer(key).is_none() {
                     continue;
                 }
+                let mut touched: HashMap<(i32, i32), Option<Value>> = HashMap::new();
+                if let Some(source) = clear_source {
+                    for y in source.y0..=source.y1 {
+                        for x in source.x0..=source.x1 {
+                            if grid_cell(map, key, x, y).is_some() {
+                                touched.insert((x, y), None);
+                            }
+                        }
+                    }
+                }
                 for sy in 0..h {
                     for sx in 0..w {
                         let tx = destination.0 + sx;
                         let ty = destination.1 + sy;
                         if tx < 0 || ty < 0 || tx > width || ty > height {
-                            clipped += 1;
+                            stats.clipped += 1;
                             continue;
                         }
-                        let idx = (sy * w + sx) as usize;
-                        let cell = cells.get(idx).cloned().flatten();
+                        let cell = cells.get((sy * w + sx) as usize).cloned().flatten();
                         if cell.is_none() && !exact_replace {
+                            stats.skipped_empty += 1;
                             continue;
                         }
-                        placed += 1;
-                        let new = cell;
-                        let old = grid_cell(map, key, tx, ty);
-                        if old != new {
-                            commands.push(Command::SetMapGridTile {
-                                key: map_key.clone(),
-                                layer: key.clone(),
-                                x: tx,
-                                y: ty,
-                                old,
-                                new,
-                            });
-                        }
+                        stats.placed += 1;
+                        touched.insert((tx, ty), cell);
                     }
+                }
+                let mut changes = Vec::new();
+                for ((x, y), new) in touched {
+                    let old = grid_cell(map, key, x, y);
+                    if old != new {
+                        changes.push((x, y, old, new));
+                    }
+                }
+                changes.sort_by_key(|(x, y, _, _)| (*y, *x));
+                if !changes.is_empty() {
+                    commands.push(Command::SetMapGridTiles {
+                        key: map_key.clone(),
+                        layer: key.clone(),
+                        changes,
+                    });
                 }
             }
             ClipboardLayer::Entity { key, cells } => {
                 let Some(def) = schema.entity_layer(key) else {
                     continue;
                 };
-                let list = map.entity_layers.get(key).map(Vec::as_slice).unwrap_or(&[]);
+                let original = map.entity_layers.get(key).cloned().unwrap_or_default();
+                let original_tiles: HashSet<(i32, i32)> = original
+                    .iter()
+                    .filter_map(|record| entity_coord(&def.fields, record))
+                    .collect();
+                let clipboard_has_records = cells.iter().any(|cell| !cell.is_empty());
+                if !clipboard_has_records && original.is_empty() {
+                    continue;
+                }
+                let mut tiles: HashMap<(i32, i32), Vec<Record>> = HashMap::new();
+                if let Some(source) = clear_source {
+                    for tile in &original_tiles {
+                        if source.contains(*tile) {
+                            tiles.insert(*tile, Vec::new());
+                        }
+                    }
+                }
                 for sy in 0..h {
                     for sx in 0..w {
                         let tx = destination.0 + sx;
                         let ty = destination.1 + sy;
                         if tx < 0 || ty < 0 || tx > width || ty > height {
-                            clipped += 1;
+                            stats.clipped += 1;
                             continue;
                         }
-                        let idx = (sy * w + sx) as usize;
-                        let cell = cells.get(idx).cloned().unwrap_or_default();
+                        let cell = cells
+                            .get((sy * w + sx) as usize)
+                            .cloned()
+                            .unwrap_or_default();
                         if cell.is_empty() && !exact_replace {
+                            stats.skipped_empty += 1;
                             continue;
                         }
-                        placed += 1;
-                        let mut new_records: Vec<Record> = cell
-                            .into_iter()
-                            .map(|mut record| {
-                                set_entity_coord(def, &mut record, tx, ty);
-                                record
-                            })
-                            .collect();
-                        if !def.stack && new_records.len() > 1 {
-                            new_records.truncate(1);
-                        }
-                        let old: Vec<(usize, Record)> = list
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, record)| {
-                                entity_coord(&def.fields, record) == Some((tx, ty))
-                            })
-                            .map(|(index, record)| (index, record.clone()))
-                            .collect();
-                        let same = old.len() == new_records.len()
-                            && old
-                                .iter()
-                                .zip(new_records.iter())
-                                .all(|((_, left), right)| left == right);
-                        if same {
+                        stats.placed += 1;
+                        if cell.is_empty() {
+                            // Exact Replace only needs an empty destination
+                            // entry when that tile actually holds records now.
+                            if original_tiles.contains(&(tx, ty)) {
+                                tiles.insert((tx, ty), Vec::new());
+                            }
                             continue;
                         }
-                        let start = old.first().map(|(index, _)| *index).unwrap_or(list.len());
-                        let new: Vec<(usize, Record)> = new_records
-                            .into_iter()
-                            .enumerate()
-                            .map(|(offset, record)| (start + offset, record))
-                            .collect();
-                        commands.push(Command::SetMapEntities {
-                            key: map_key.clone(),
-                            layer: key.clone(),
-                            x: tx,
-                            y: ty,
-                            old,
-                            new,
-                        });
+                        let mut records = cell;
+                        for record in &mut records {
+                            set_entity_coord(def, record, tx, ty);
+                        }
+                        tiles.insert((tx, ty), records);
                     }
+                }
+                if tiles.is_empty() {
+                    continue;
+                }
+                let mut placed_tiles: HashSet<(i32, i32)> = HashSet::new();
+                let mut final_records = Vec::with_capacity(original.len());
+                for record in &original {
+                    let tile = entity_coord(&def.fields, record);
+                    if let Some(tile) = tile
+                        && tiles.contains_key(&tile)
+                    {
+                        if placed_tiles.insert(tile)
+                            && let Some(records) = tiles.get(&tile)
+                        {
+                            final_records.extend(records.iter().cloned());
+                        }
+                    } else {
+                        final_records.push(record.clone());
+                    }
+                }
+                let mut new_tiles: Vec<((i32, i32), Vec<Record>)> = tiles
+                    .into_iter()
+                    .filter(|(tile, records)| !placed_tiles.contains(tile) && !records.is_empty())
+                    .collect();
+                new_tiles.sort_by_key(|((x, y), _)| (*y, *x));
+                for (tile, mut records) in new_tiles {
+                    for record in &mut records {
+                        set_entity_coord(def, record, tile.0, tile.1);
+                    }
+                    final_records.extend(records);
+                }
+                if final_records != original {
+                    commands.push(Command::SetMapEntityTiles {
+                        key: map_key.clone(),
+                        layer: key.clone(),
+                        old: original,
+                        new: final_records,
+                    });
                 }
             }
         }
     }
-    PasteOutcome {
-        command: (!commands.is_empty()).then(|| Command::Composite(commands)),
-        clipped,
-        placed,
-    }
+    stats.command = combine_commands(commands);
+    stats
 }
 
 /// Copies the current selection to the application clipboard; `cut` also
@@ -962,7 +1055,7 @@ fn commit_paste(
             outcome.clipped
         ));
     }
-    if !exact {
+    if !exact && outcome.skipped_empty > 0 {
         message.push_str(" · skipped empty cells");
     }
     message.push_str(&scope_note(&schema, scope, &picked));
@@ -1023,25 +1116,24 @@ pub fn move_selection_contents(
         let Some(target_selection) = target.clamp_to(map_w, map_h) else {
             return false;
         };
-        let paste =
-            build_paste_command_exact(&open.project, &map_key, &clipboard, destination, true);
-        let clear = if copy {
-            None
-        } else {
-            build_clear_command(&open.project, &map_key, view, from, scope)
-        };
-        let mut commands = Vec::new();
-        if let Some(clear) = clear {
-            commands.push(clear);
-        }
-        if let Some(paste) = paste.command {
-            commands.push(paste);
-        }
-        let command = match commands.len() {
-            0 => None,
-            1 => commands.pop(),
-            _ => Some(Command::Composite(commands)),
-        };
+        let outcome = build_paste_command_final(
+            &open.project,
+            &map_key,
+            schema,
+            map,
+            &clipboard,
+            destination,
+            app.paste_exact_replace,
+            (!copy).then_some(from),
+        );
+        let command = outcome.command.map(|command| Command::WithLabel {
+            label: if copy {
+                "Copy selection".to_owned()
+            } else {
+                "Move selection".to_owned()
+            },
+            command: Box::new(command),
+        });
         (
             command,
             schema.clone(),
@@ -1150,12 +1242,6 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
         }
         MouseKind::Down(MouseButton::Left) => {
             commit_paste(app, ui, doc_key, tile, event.modifiers.shift)
-        }
-        MouseKind::Down(MouseButton::Right) => {
-            // Right-click cancels a floating paste without opening the tile menu.
-            app.suppress_context_menu = true;
-            cancel_paste_preview(app, ui, doc_key);
-            true
         }
         _ => false,
     }

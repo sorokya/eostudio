@@ -61,7 +61,7 @@ impl Tool {
                 "Eye Dropper: pick the tile's palette entry or entity properties (I)"
             }
             Self::Select => {
-                "Select: drag or click tiles for copy, cut, paste and mirror (S). Mirror turns tiles and directions; graphics are not flipped."
+                "Select: drag or click tiles for copy, cut, paste and mirror (S). Mirror: Ctrl+Shift+H/J; graphics are not flipped."
             }
         }
     }

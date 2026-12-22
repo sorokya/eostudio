@@ -153,29 +153,60 @@ fn view_to_screen_point(doc: &MapDocument, view: (i32, i32)) -> (i32, i32) {
     )
 }
 
-/// The eight resize handle positions in view-space coordinates.
-pub fn handle_view_positions(selection: Selection) -> [(Handle, (i32, i32)); 8] {
+fn selection_screen_center(selection: Selection, doc: &MapDocument) -> (i32, i32) {
+    let c = selection.iso_corners();
+    let cx = (c[0].0 + c[1].0 + c[2].0 + c[3].0) / 4;
+    let cy = (c[0].1 + c[1].1 + c[2].1 + c[3].1) / 4;
+    view_to_screen_point(doc, (cx, cy))
+}
+
+/// Resize handle positions in view-space coordinates. Middle handles on an
+/// edge shorter than about 40 screen pixels are left out so small selections
+/// keep a clear interior to drag.
+pub fn handle_view_positions(selection: Selection, zoom: u16) -> Vec<(Handle, (i32, i32))> {
     let c = selection.iso_corners();
     let mid = |a: (i32, i32), b: (i32, i32)| ((a.0 + b.0) / 2, (a.1 + b.1) / 2);
-    [
+    let zoom_factor = f64::from(zoom.max(1)) / 100.0;
+    let edge_len = |a: (i32, i32), b: (i32, i32)| {
+        let dx = f64::from(a.0 - b.0) * zoom_factor;
+        let dy = f64::from(a.1 - b.1) * zoom_factor;
+        (dx * dx + dy * dy).sqrt()
+    };
+    let mut out = vec![
         (Handle::TopLeft, c[0]),
         (Handle::TopRight, c[1]),
         (Handle::BottomRight, c[2]),
         (Handle::BottomLeft, c[3]),
-        (Handle::Top, mid(c[0], c[1])),
-        (Handle::Right, mid(c[1], c[2])),
-        (Handle::Bottom, mid(c[2], c[3])),
-        (Handle::Left, mid(c[3], c[0])),
-    ]
+    ];
+    let middle = [
+        (Handle::Top, 0, c[0], c[1]),
+        (Handle::Right, 1, c[1], c[2]),
+        (Handle::Bottom, 2, c[2], c[3]),
+        (Handle::Left, 3, c[3], c[0]),
+    ];
+    for (handle, _, a, b) in middle {
+        if edge_len(a, b) >= 40.0 {
+            out.push((handle, mid(a, b)));
+        }
+    }
+    out
 }
 
-/// The eight resize handle positions in viewport pixels.
+/// The visible resize handle positions in viewport pixels.
 #[allow(dead_code)]
 pub fn handle_screen_positions(
     selection: Selection,
     doc: &MapDocument,
-) -> [(Handle, (i32, i32)); 8] {
-    handle_view_positions(selection).map(|(handle, view)| (handle, view_to_screen_point(doc, view)))
+) -> Vec<(Handle, (i32, i32))> {
+    handle_view_positions(selection, doc.zoom)
+        .into_iter()
+        .map(|(handle, view)| (handle, view_to_screen_point(doc, view)))
+        .collect()
+}
+
+fn handle_hit_radius(doc: &MapDocument) -> i32 {
+    let zoom = f64::from(doc.zoom.max(1)) / 100.0;
+    ((f64::from(HANDLE_RADIUS) * zoom).round() as i32).max(3)
 }
 
 /// Which handle is under `point` (viewport pixels), if any.
@@ -184,9 +215,10 @@ pub fn handle_at_point(
     point: (i32, i32),
     doc: &MapDocument,
 ) -> Option<Handle> {
-    for (handle, view) in handle_view_positions(selection) {
+    let radius = handle_hit_radius(doc);
+    for (handle, view) in handle_view_positions(selection, doc.zoom) {
         let (sx, sy) = view_to_screen_point(doc, view);
-        if (point.0 - sx).abs() <= HANDLE_RADIUS && (point.1 - sy).abs() <= HANDLE_RADIUS {
+        if (point.0 - sx).abs() <= radius && (point.1 - sy).abs() <= radius {
             return Some(handle);
         }
     }
@@ -205,7 +237,9 @@ pub fn drag_mode_for_point(
     copy: bool,
 ) -> SelectionDrag {
     if let Some(sel) = existing {
-        if let Some(handle) = handle_at_point(sel, point, doc) {
+        let center = selection_screen_center(sel, doc);
+        let center_hit = (point.0 - center.0).abs() <= 2 && (point.1 - center.1).abs() <= 2;
+        if !center_hit && let Some(handle) = handle_at_point(sel, point, doc) {
             return SelectionDrag {
                 mode: DragMode::Resize {
                     handle,
@@ -359,6 +393,92 @@ pub fn cursor_for(doc: &MapDocument) -> Cursor {
     }
 }
 
+fn sync_move_drag_preview(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    index: usize,
+    original: Selection,
+    destination: (i32, i32),
+) {
+    let Some((clipboard, scope, exact)) = (|| {
+        let doc = app.documents.get(index)?.map.as_ref()?;
+        if let Some(clipboard) = doc.edit.paste_clipboard.clone() {
+            return Some((
+                clipboard,
+                doc.edit.paste_scope,
+                doc.edit.paste_exact_replace,
+            ));
+        }
+        let open = app.open.as_ref()?;
+        let schema = open.project.map_schema()?;
+        let map_key = match &app.documents.get(index)?.key {
+            crate::documents::DocKey::Map(key) => key,
+            _ => return None,
+        };
+        let map = open.project.map_documents.get(map_key)?;
+        let (clipboard, _) = crate::map_edit::clipboard::extract_clipboard_scoped(
+            doc,
+            schema,
+            map,
+            original,
+            app.clipboard_scope,
+        )?;
+        let scope = app.clipboard_scope;
+        let exact = app.paste_exact_replace;
+        Some((clipboard, scope, exact))
+    })() else {
+        return;
+    };
+    if let Some(doc) = app.documents[index].map.as_mut() {
+        doc.edit.paste_preview = Some(crate::map_edit::clipboard::PastePreview {
+            width: clipboard.width,
+            height: clipboard.height,
+            tile: Some(destination),
+        });
+        doc.edit.paste_clipboard = Some(clipboard);
+        doc.edit.paste_scope = scope;
+        doc.edit.paste_exact_replace = exact;
+    }
+    crate::map_edit::refresh_overlay_at(app, ui, index);
+}
+
+/// Cancels a selection drag on Esc, restoring the selection it started from.
+pub fn cancel_drag(app: &mut App, ui: &mut Ui<Msg>, doc_key: &crate::documents::DocKey) -> bool {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return false;
+    };
+    let restored = {
+        let Some(doc) = app.documents[index].map.as_mut() else {
+            return false;
+        };
+        let Some(drag) = doc.edit.selection_drag.take() else {
+            return false;
+        };
+        let restored = match drag.mode {
+            DragMode::MoveContents { original, .. } | DragMode::Resize { original, .. } => {
+                Some(original)
+            }
+            DragMode::New { .. } => None,
+        };
+        if let Some(original) = restored {
+            doc.edit.selection = Some(original);
+        } else {
+            doc.edit.selection = None;
+        }
+        doc.edit.paste_preview = None;
+        doc.edit.paste_clipboard = None;
+        true
+    };
+    if restored {
+        crate::map_edit::refresh_overlay_at(app, ui, index);
+    }
+    restored
+}
+
 /// Handles left-button selection gestures while the Select tool is active.
 /// Returns whether the event belonged to the Select tool.
 pub fn handle_mouse(
@@ -430,7 +550,13 @@ pub fn handle_mouse(
                     doc.edit.selection = Some(selection);
                 }
             }
-            crate::map_edit::refresh_overlay_at(app, ui, index);
+            if let DragMode::MoveContents { original, .. } = drag.mode
+                && let Some(selection) = selection
+            {
+                sync_move_drag_preview(app, ui, index, original, (selection.x0, selection.y0));
+            } else {
+                crate::map_edit::refresh_overlay_at(app, ui, index);
+            }
         }
         MouseKind::Up(MouseButton::Left) => {
             let Some(drag) = app.documents[index]
@@ -446,6 +572,10 @@ pub fn handle_mouse(
                     original,
                     copy,
                 } => {
+                    if let Some(doc) = app.documents[index].map.as_mut() {
+                        doc.edit.paste_preview = None;
+                        doc.edit.paste_clipboard = None;
+                    }
                     let moved = drag.moved || tile != start;
                     if moved {
                         let destination = app.documents[index]
@@ -476,6 +606,10 @@ pub fn handle_mouse(
                     }
                 }
                 DragMode::New { .. } => {
+                    if let Some(doc) = app.documents[index].map.as_mut() {
+                        doc.edit.paste_preview = None;
+                        doc.edit.paste_clipboard = None;
+                    }
                     if !drag.moved {
                         let selection = Selection::single(tile);
                         if let Some(doc) = app.documents[index].map.as_mut() {
@@ -488,6 +622,10 @@ pub fn handle_mouse(
                     }
                 }
                 DragMode::Resize { .. } => {
+                    if let Some(doc) = app.documents[index].map.as_mut() {
+                        doc.edit.paste_preview = None;
+                        doc.edit.paste_clipboard = None;
+                    }
                     crate::map_edit::refresh_overlay_at(app, ui, index);
                 }
             }
@@ -525,7 +663,7 @@ pub fn append_selection_overlay(
     let half = ((f64::from(HANDLE_PIXELS) / 2.0) / zoom_factor)
         .round()
         .max(2.0) as i32;
-    for (_, (x, y)) in handle_view_positions(selection) {
+    for (_, (x, y)) in handle_view_positions(selection, zoom) {
         for dy in -half..=half {
             scene.lines.push(Line::new(
                 (x - half, y + dy),

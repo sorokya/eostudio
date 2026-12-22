@@ -287,7 +287,7 @@ pub fn graphic_header_field(schema: &Schema, field_name: &str) -> Option<Graphic
 /// One warp, quest or item that leads to this map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeadEntry {
-    pub kind: &'static str,
+    pub kind: String,
     pub name: String,
     pub tile: Option<(i32, i32)>,
     pub target: LeadTarget,
@@ -300,9 +300,11 @@ pub enum LeadTarget {
     Quest { key: Key, state: String },
 }
 
-/// Collects every warp, quest and item that leads to `map_key` from the
-/// incremental project reference index (so this runs only when the project
-/// revision changes, never per redraw).
+/// Collects every warp, quest and coordinate-bearing record that leads to
+/// `map_key`. Warps and quests come from the incremental project reference
+/// index; tables use their schema's coordinate roles and the lock when a map
+/// is stored as a numeric id. This runs only when the project revision
+/// changes, never per redraw.
 pub fn collect_leads(
     project: &Project,
     refs: &RefIndex,
@@ -310,8 +312,8 @@ pub fn collect_leads(
     map_key: &Key,
 ) -> Vec<LeadEntry> {
     let mut warps = Vec::new();
-    let mut quests = Vec::new();
-    let mut items = Vec::new();
+    let mut quest_states: std::collections::BTreeMap<Key, String> =
+        std::collections::BTreeMap::new();
     for site in refs.refs_to("maps", map_key) {
         match &site.source {
             Source::Map {
@@ -335,7 +337,7 @@ pub fn collect_leads(
                     continue;
                 };
                 warps.push(LeadEntry {
-                    kind: "Warp",
+                    kind: "Warp".to_owned(),
                     name: crate::display::map_name(project, source_map_key),
                     tile: Some(tile),
                     target: LeadTarget::Map {
@@ -345,59 +347,82 @@ pub fn collect_leads(
                 });
             }
             Source::Quest { key } => {
-                let name = crate::display::quest_name(project, key);
-                quests.push(LeadEntry {
-                    kind: "Quest",
-                    name,
-                    tile: None,
-                    target: LeadTarget::Quest {
-                        key: key.clone(),
-                        state: site.path.as_str().to_owned(),
-                    },
-                });
+                let state = site.path.as_str().to_owned();
+                quest_states
+                    .entry(key.clone())
+                    .and_modify(|existing| {
+                        if existing.trim().is_empty() && !state.trim().is_empty() {
+                            *existing = state.clone();
+                        }
+                    })
+                    .or_insert(state);
             }
             _ => {}
         }
     }
-    // Teleport scrolls store their destination map as a numeric id in the
-    // imported game data until the record is edited, so resolve the schema's
-    // coordinate triple through the lock as well as through direct key refs.
-    if let Some(item_schema) = project.schema("items")
-        && let Some(records) = project.tables.get("items")
-    {
-        for (key, record) in records {
-            let mut tile = None;
-            let mut leads_to_map = false;
-            for triple in item_schema.coord_triples(record) {
+    let mut quests: Vec<LeadEntry> = quest_states
+        .into_iter()
+        .map(|(key, state)| {
+            let mut name = crate::display::quest_name(project, &key);
+            if !state.trim().is_empty() {
+                name.push_str(&format!(" ({state})"));
+            }
+            LeadEntry {
+                kind: "Quest".to_owned(),
+                name,
+                tile: None,
+                target: LeadTarget::Quest { key, state },
+            }
+        })
+        .collect();
+    let mut records = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (table, entries) in &project.tables {
+        if table == "maps" {
+            continue;
+        }
+        let Some(table_schema) = project.schema(table) else {
+            continue;
+        };
+        for (key, record) in entries {
+            let mut found = Vec::new();
+            for triple in table_schema.coord_triples(record) {
                 let Some(map_value) = record.get(&triple.map.name) else {
                     continue;
                 };
                 if resolve_map_ref(project, map_value).as_ref() != Some(map_key) {
                     continue;
                 }
-                leads_to_map = true;
-                tile = record_i32(record, &triple.x.name).zip(record_i32(record, &triple.y.name));
-                break;
+                let tile =
+                    record_i32(record, &triple.x.name).zip(record_i32(record, &triple.y.name));
+                found.push(tile);
             }
-            if !leads_to_map {
-                continue;
+            for tile in found {
+                if !seen.insert((table.clone(), key.clone(), tile)) {
+                    continue;
+                }
+                records.push(LeadEntry {
+                    kind: crate::display::table_title(table),
+                    name: crate::display::record_name_opt(Some(project), table, key),
+                    tile,
+                    target: LeadTarget::Record {
+                        table: table.clone(),
+                        key: key.clone(),
+                    },
+                });
             }
-            items.push(LeadEntry {
-                kind: "Item",
-                name: crate::display::record_name_opt(Some(project), "items", key),
-                tile,
-                target: LeadTarget::Record {
-                    table: "items".to_owned(),
-                    key: key.clone(),
-                },
-            });
         }
     }
     warps.sort_by(|a, b| a.name.cmp(&b.name).then(a.tile.cmp(&b.tile)));
     quests.sort_by(|a, b| a.name.cmp(&b.name));
-    items.sort_by(|a, b| a.name.cmp(&b.name).then(a.tile.cmp(&b.tile)));
+    records.sort_by(|a, b| {
+        a.kind
+            .cmp(&b.kind)
+            .then(a.name.cmp(&b.name))
+            .then(a.tile.cmp(&b.tile))
+    });
     warps.extend(quests);
-    warps.extend(items);
+    warps.extend(records);
     warps
 }
 

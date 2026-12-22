@@ -26,6 +26,9 @@ pub struct EditingEntity {
     pub tile: (i32, i32),
     /// The active form records for this entity (one, or a stack's records).
     pub stamp: StampState,
+    /// Field tag of the last form edit, used to merge a typing burst into one
+    /// undo step; focus changes and field/entity changes end the burst.
+    pub last_edit_field: Option<String>,
 }
 
 /// One choice in the chooser when several entities share a tile.
@@ -111,13 +114,16 @@ pub fn begin_edit(
     })() else {
         return false;
     };
+    app.documents[index].undo.seal();
     if let Some(doc) = app.documents[index].map.as_mut() {
         doc.edit.editing = Some(EditingEntity {
             layer: layer_label_name.clone(),
             tile,
             stamp: StampState { records, selected },
+            last_edit_field: None,
         });
         doc.edit.active_layer = LayerId::Entity(layer_label_name);
+        doc.edit.tool = crate::map_edit::tools::Tool::Select;
         doc.edit.paste_preview = None;
         doc.edit.paste_clipboard = None;
     }
@@ -286,7 +292,13 @@ pub fn sync_from_map(app: &mut App, index: usize) -> bool {
 
 /// Writes the active editing stamp back to the map entity at its tile as one
 /// undo command. Returns whether a command was applied.
-pub fn commit_stamp_to_map(app: &mut App, ui: &mut Ui<Msg>, index: usize, layer_key: &str) -> bool {
+pub fn commit_stamp_to_map(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    index: usize,
+    layer_key: &str,
+    coalesce: bool,
+) -> bool {
     let Some(doc_key) = app.documents.get(index).map(|doc| doc.key.clone()) else {
         return false;
     };
@@ -302,7 +314,7 @@ pub fn commit_stamp_to_map(app: &mut App, ui: &mut Ui<Msg>, index: usize, layer_
     let DocKey::Map(map_key) = doc_key.clone() else {
         return false;
     };
-    let Some(command) = (|| {
+    let Some((command, label)) = (|| {
         let open = app.open.as_ref()?;
         let schema = open.project.map_schema()?;
         let def = schema.entity_layer(layer_key)?;
@@ -318,16 +330,13 @@ pub fn commit_stamp_to_map(app: &mut App, ui: &mut Ui<Msg>, index: usize, layer_
             .filter(|(_, record)| entity_coord(&def.fields, record) == Some(tile))
             .map(|(index, record)| (index, record.clone()))
             .collect();
-        let mut new_records: Vec<Record> = records
+        let new_records: Vec<Record> = records
             .into_iter()
             .map(|mut record| {
                 set_entity_coord(def, &mut record, tile.0, tile.1);
                 record
             })
             .collect();
-        if !def.stack && new_records.len() > 1 {
-            new_records.truncate(1);
-        }
         if old.len() == new_records.len()
             && old
                 .iter()
@@ -342,21 +351,89 @@ pub fn commit_stamp_to_map(app: &mut App, ui: &mut Ui<Msg>, index: usize, layer_
             .enumerate()
             .map(|(offset, record)| (start + offset, record))
             .collect();
-        Some(Command::SetMapEntities {
-            key: map_key.clone(),
-            layer: layer_key.to_owned(),
-            x: tile.0,
-            y: tile.1,
-            old,
-            new,
-        })
+        Some((
+            Command::SetMapEntities {
+                key: map_key.clone(),
+                layer: layer_key.to_owned(),
+                x: tile.0,
+                y: tile.1,
+                old,
+                new,
+            },
+            format!("Edit {}", singular_layer_name(def)),
+        ))
     })() else {
         return false;
     };
-    if let Err(error) = app.execute_command(ui, &doc_key, command, false) {
+    let command = Command::WithLabel {
+        label,
+        command: Box::new(command),
+    };
+    if let Err(error) = app.execute_command(ui, &doc_key, command, coalesce) {
         crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
         sync_from_map(app, index);
         return false;
+    }
+    true
+}
+
+/// Field identity of a stamp form edit for undo coalescing. `None` means an
+/// action that should always stand alone (add/remove stack entries).
+pub fn stamp_edit_field(msg: &crate::map_edit::MapEditMsg, layer: &str) -> Option<String> {
+    use crate::map_edit::MapEditMsg;
+    match msg {
+        MapEditMsg::StampInt { layer: l, path, .. }
+        | MapEditMsg::StampText { layer: l, path, .. }
+        | MapEditMsg::StampBool { layer: l, path, .. }
+        | MapEditMsg::StampEnum { layer: l, path, .. }
+        | MapEditMsg::StampRefSet { layer: l, path, .. }
+        | MapEditMsg::StampLookup { layer: l, path, .. }
+        | MapEditMsg::StampLookupAll { layer: l, path, .. }
+        | MapEditMsg::StampDoorState { layer: l, path, .. }
+        | MapEditMsg::StampDoorKey { layer: l, path, .. }
+            if l == layer =>
+        {
+            Some(path.clone())
+        }
+        MapEditMsg::StampIntAt {
+            layer: l,
+            path,
+            index,
+            ..
+        } if l == layer => Some(format!("{path}[{index}]")),
+        MapEditMsg::StampCoordSet {
+            layer: l,
+            map_path,
+            x_path,
+            y_path,
+            ..
+        } if l == layer => Some(format!("{map_path}|{x_path}|{y_path}")),
+        MapEditMsg::StampSignTitle { layer: l, .. } if l == layer => Some("sign_title".to_owned()),
+        MapEditMsg::StampSignMessage { layer: l, .. } if l == layer => {
+            Some("sign_message".to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// Marks the current form edit field and returns whether the undo stack may
+/// coalesce this edit with the preceding one. Changing field or entity seals
+/// the previous undo step.
+pub fn prepare_stamp_step(app: &mut App, index: usize, field: Option<String>) -> bool {
+    let Some(doc) = app.documents.get_mut(index) else {
+        return false;
+    };
+    let Some(editing) = doc.map.as_mut().and_then(|map| map.edit.editing.as_mut()) else {
+        return false;
+    };
+    let Some(field) = field else {
+        doc.undo.seal();
+        editing.last_edit_field = None;
+        return false;
+    };
+    if editing.last_edit_field.as_deref() != Some(field.as_str()) {
+        doc.undo.seal();
+        editing.last_edit_field = Some(field);
     }
     true
 }
