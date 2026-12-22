@@ -96,6 +96,11 @@ struct GraphicGridState {
     mix: Vec<i32>,
     /// Number of cells using each value on the current map.
     uses: HashMap<i32, usize>,
+    /// Full-size preview images for the hovered tile, keyed by palette value.
+    previews: HashMap<i32, Option<Image>>,
+    /// Source and layer geometry used to decode full-size graphic previews.
+    preview_source: Option<AppBitmapSource>,
+    preview_gfx: Option<(String, i32)>,
 }
 
 impl PaletteUi {
@@ -120,6 +125,18 @@ impl PaletteUi {
             .unwrap_or_default()
     }
 
+    /// Full-size hover preview dimensions for the currently hovered value (tests).
+    #[cfg(test)]
+    pub fn hover_preview_size(&self) -> Option<(u32, u32)> {
+        let value = self.hovered?;
+        let grid = self.grid.as_ref()?;
+        let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
+        let image = state
+            .preview_image(value)
+            .or_else(|| state.image(value).cloned())?;
+        Some((image.width(), image.height()))
+    }
+
     /// Number of animation frame thumbnails currently cached (tests).
     #[cfg(test)]
     pub fn animated_frame_count(&self) -> usize {
@@ -136,6 +153,23 @@ impl PaletteUi {
 }
 
 impl GraphicGridState {
+    fn preview_image(&mut self, value: i32) -> Option<Image> {
+        if let Some(cached) = self.previews.get(&value) {
+            return cached.clone();
+        }
+        let computed = (|| {
+            let (gfx_file, offset) = self.preview_gfx.as_ref()?;
+            let source = self.preview_source.as_ref()?;
+            let gfx = gfx_file.strip_prefix("gfx")?.parse::<u16>().ok()?;
+            let resource = i64::from(value)
+                .checked_add(i64::from(*offset))
+                .and_then(|resource| u32::try_from(resource).ok())?;
+            crate::gfx_preview::bitmap_thumbnail(source, BitmapRef::new(gfx, resource), None, None)
+        })();
+        self.previews.insert(value, computed.clone());
+        computed
+    }
+
     fn image(&self, graphic: i32) -> Option<&Image> {
         if self.animated && self.animation_frames > 1 {
             let frame = self.frame % self.animation_frames;
@@ -457,7 +491,7 @@ fn rebuild_content(
                 return;
             };
             build_graphic_palette(
-                ui, palette, content, doc_key, &def, edit, clock, project, thumbs,
+                ui, palette, content, doc_key, &def, edit, clock, project, source, thumbs,
             );
         }
         LayerId::Grid(key) => {
@@ -933,6 +967,7 @@ fn build_graphic_palette(
     edit: &EditState,
     clock: &eostudio_render::Clock,
     project: &Project,
+    source: &AppBitmapSource,
     thumbs: Option<&ThumbService>,
 ) {
     let graphics = graphic_palette_graphics(project, def);
@@ -979,6 +1014,9 @@ fn build_graphic_palette(
             .unwrap_or_default(),
         mix: edit.graphic_mix(&def.key).to_vec(),
         uses: palette.uses.clone(),
+        previews: HashMap::new(),
+        preview_source: Some(source.clone()),
+        preview_gfx: Some((def.gfx.clone(), def.resource_offset)),
     }));
 
     palette.grid_label = def.label.clone();
@@ -1285,6 +1323,9 @@ fn build_grid_palette(
         recent: edit.grid_recent.get(&def.key).cloned().unwrap_or_default(),
         mix: edit.grid_mix(&def.key).to_vec(),
         uses: palette.uses.clone(),
+        previews: HashMap::new(),
+        preview_source: None,
+        preview_gfx: None,
     }));
     palette.grid_label = def.label.clone();
     build_recent_canvas(
@@ -1620,9 +1661,16 @@ fn draw_selection_info(ui: &mut Ui<Msg>, palette: &PaletteUi) {
     let target = hovered.or(Some(palette.grid_selected));
     let (image, blank, uses) = match (&palette.grid, target) {
         (Some(grid), Some(value)) => {
-            let state = grid.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
+            let preview = if value == 0 {
+                None
+            } else {
+                state
+                    .preview_image(value)
+                    .or_else(|| state.image(value).cloned())
+            };
             (
-                state.image(value).cloned(),
+                preview,
                 value == 0,
                 state.uses.get(&value).copied().unwrap_or(0),
             )
@@ -1649,7 +1697,7 @@ fn draw_selection_info(ui: &mut Ui<Msg>, palette: &PaletteUi) {
     } else {
         String::new()
     };
-    let max_chars = (((width - 78).max(48)) / 6) as usize;
+    let max_chars = (((width - 84).max(48)) / 6) as usize;
     let title = ellipsize_chars(&title, max_chars);
     let detail = ellipsize_chars(&detail, max_chars);
     let face = bevel::Color::rgb(0xd4d0c8);
@@ -1659,7 +1707,7 @@ fn draw_selection_info(ui: &mut Ui<Msg>, palette: &PaletteUi) {
     ui[info].draw(move |d| {
         d.fill_rect(Rect::new(0, 0, width, SELECTION_INFO_HEIGHT), face);
         d.line(Point::new(0, 0), Point::new(width, 0), line);
-        let preview = Rect::new(6, (SELECTION_INFO_HEIGHT - 40) / 2, 48, 40);
+        let preview = Rect::new(6, (SELECTION_INFO_HEIGHT - 48) / 2, 56, 48);
         if blank {
             draw_blank_tile_rect(
                 d,
@@ -1668,11 +1716,22 @@ fn draw_selection_info(ui: &mut Ui<Msg>, palette: &PaletteUi) {
                 bevel::Color::rgb(0xd8d8d8),
             );
         } else if let Some(image) = &image {
-            d.image_stretched(preview, image);
+            let iw = f64::from(image.width().max(1));
+            let ih = f64::from(image.height().max(1));
+            let scale = (f64::from(preview.width) / iw).min(f64::from(preview.height) / ih);
+            let w = ((iw * scale).round() as i32).clamp(1, preview.width);
+            let h = ((ih * scale).round() as i32).clamp(1, preview.height);
+            let dest = Rect::new(
+                preview.x + (preview.width - w) / 2,
+                preview.y + (preview.height - h) / 2,
+                w,
+                h,
+            );
+            d.image_stretched(dest, image);
         }
-        d.text(Point::new(64, 10), title, text_color);
+        d.text(Point::new(70, 10), title, text_color);
         if !detail.is_empty() {
-            d.text(Point::new(64, 28), detail, detail_color);
+            d.text(Point::new(70, 28), detail, detail_color);
         }
     });
 }

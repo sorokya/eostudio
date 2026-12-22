@@ -23,7 +23,7 @@ use eostudio_core::schema::{GraphicLayerDef, Schema};
 use eostudio_egf::png::decode_png;
 use eostudio_render::map::{
     BLANK_PREVIEW_MARKER, EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE,
-    STACK_BADGE_BASE, WALKABILITY_BLOCKED_MARKER, WALKABILITY_NPC_ONLY_MARKER,
+    STACK_BADGE_BASE, WALKABILITY_BLOCKED_MARKER, WALKABILITY_NPCS_BLOCKED_MARKER,
     WALKABILITY_UNREACHABLE_MARKER,
 };
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
@@ -69,7 +69,7 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
             }
             for (id, color) in [
                 (WALKABILITY_BLOCKED_MARKER, [0xd8, 0x3a, 0x3a]),
-                (WALKABILITY_NPC_ONLY_MARKER, [0xe6, 0xa0, 0x20]),
+                (WALKABILITY_NPCS_BLOCKED_MARKER, [0xe6, 0xa0, 0x20]),
                 (WALKABILITY_UNREACHABLE_MARKER, [0x3a, 0x78, 0xe0]),
             ] {
                 map.insert(id, Arc::new(walkability_art(color)));
@@ -677,6 +677,33 @@ impl AppBitmapSource {
                 shared,
                 workers: Mutex::new(handles),
             }),
+        }
+    }
+
+    /// Peeks at an already decoded bitmap without waiting for a worker.
+    /// `None` means the bitmap is not ready yet; `Some(None)` means decoding
+    /// failed earlier and is cached as absent.
+    pub fn cached_pixels(&self, r: BitmapRef) -> Option<Option<Arc<Rgba8>>> {
+        if r.gfx == EDITOR_MARKER_GFX {
+            let schema = lock(&self.inner.shared.map_schema).clone();
+            return Some(synthetic_bitmap_with_schema(r, schema.as_ref()));
+        }
+        if let Some(draft) = lock(&self.inner.shared.drafts).get(&r).cloned() {
+            return Some(Some(draft));
+        }
+        lock(&self.inner.shared.state).cache.get(&r)
+    }
+
+    /// Waits until background bitmap decodes have finished (tests).
+    #[cfg(test)]
+    pub fn wait_idle(&self) {
+        let shared = &self.inner.shared;
+        let mut state = lock(&shared.state);
+        while !state.pending.is_empty() && !state.shutdown {
+            state = shared
+                .result_ready
+                .wait(state)
+                .unwrap_or_else(|error| error.into_inner());
         }
     }
 

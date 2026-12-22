@@ -104,7 +104,7 @@ pub fn stack_badge_ref(count: usize) -> BitmapRef {
 pub const WALKABILITY_MARKER_BASE: u32 = 3000;
 /// Synthetic resource ids for the three walkability overlay categories.
 pub const WALKABILITY_BLOCKED_MARKER: u32 = WALKABILITY_MARKER_BASE;
-pub const WALKABILITY_NPC_ONLY_MARKER: u32 = WALKABILITY_MARKER_BASE + 1;
+pub const WALKABILITY_NPCS_BLOCKED_MARKER: u32 = WALKABILITY_MARKER_BASE + 1;
 pub const WALKABILITY_UNREACHABLE_MARKER: u32 = WALKABILITY_MARKER_BASE + 2;
 /// Alpha of the walkability tint overlay (keeps the map readable).
 pub const WALKABILITY_OVERLAY_ALPHA: u8 = 112;
@@ -113,21 +113,21 @@ pub const WALKABILITY_OVERLAY_ALPHA: u8 = 112;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WalkabilityKind {
     Blocked,
-    NpcOnly,
+    NpcsBlocked,
     Unreachable,
 }
 
 impl WalkabilityKind {
     pub const ALL: [WalkabilityKind; 3] = [
         WalkabilityKind::Blocked,
-        WalkabilityKind::NpcOnly,
+        WalkabilityKind::NpcsBlocked,
         WalkabilityKind::Unreachable,
     ];
 
     pub const fn marker_ref(self) -> BitmapRef {
         let id = match self {
             Self::Blocked => WALKABILITY_BLOCKED_MARKER,
-            Self::NpcOnly => WALKABILITY_NPC_ONLY_MARKER,
+            Self::NpcsBlocked => WALKABILITY_NPCS_BLOCKED_MARKER,
             Self::Unreachable => WALKABILITY_UNREACHABLE_MARKER,
         };
         BitmapRef::new(EDITOR_MARKER_GFX, id)
@@ -136,7 +136,7 @@ impl WalkabilityKind {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Blocked => "Blocked",
-            Self::NpcOnly => "NPC only",
+            Self::NpcsBlocked => "NPCs blocked",
             Self::Unreachable => "Unreachable",
         }
     }
@@ -144,7 +144,7 @@ impl WalkabilityKind {
     pub const fn color(self) -> [u8; 3] {
         match self {
             Self::Blocked => [0xd8, 0x3a, 0x3a],
-            Self::NpcOnly => [0xe6, 0xa0, 0x20],
+            Self::NpcsBlocked => [0xe6, 0xa0, 0x20],
             Self::Unreachable => [0x3a, 0x78, 0xe0],
         }
     }
@@ -309,7 +309,7 @@ pub struct MapRenderOptions {
     /// omits their records instead of cloning the whole map.
     pub hidden_entity_layers: Vec<String>,
     /// Walkability tint overlay, when the View toggle is on.
-    pub walkability: Option<WalkabilityOverlay>,
+    pub walkability: Option<std::sync::Arc<WalkabilityOverlay>>,
 }
 
 impl Default for MapRenderOptions {
@@ -387,7 +387,7 @@ impl MapRenderOptions {
         self
     }
 
-    pub fn with_walkability(mut self, overlay: Option<WalkabilityOverlay>) -> Self {
+    pub fn with_walkability(mut self, overlay: Option<std::sync::Arc<WalkabilityOverlay>>) -> Self {
         self.walkability = overlay;
         self
     }

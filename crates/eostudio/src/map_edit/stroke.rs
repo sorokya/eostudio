@@ -688,6 +688,7 @@ fn fill_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
         return;
     };
     if selection.is_some_and(|selection| !selection.contains(tile)) {
+        crate::shell::status::set_message(ui, app.status, "Fill only works inside the selection");
         return;
     }
     let mut cells = flood_cells(map, schema, &spec, tile, selection);

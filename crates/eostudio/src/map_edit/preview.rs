@@ -18,10 +18,12 @@ use eostudio_render::map::{
 
 use crate::map_doc;
 use crate::map_edit::EditState;
+
 use crate::map_edit::layers::LayerId;
 use crate::map_edit::tools::Tool;
 
 /// Builds the cursor preview for `hover_tile` at the default alpha.
+#[cfg(test)]
 pub fn build_preview(
     project: &Project,
     map: &CoreMapDocument,
@@ -43,8 +45,60 @@ pub fn build_preview(
     )
 }
 
+/// Cache key for the Fill hover flood: only map content changes can change
+/// the connected area, along with the active layer and selection bounds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FillPreviewCacheKey {
+    revision: u64,
+    layer: LayerId,
+    selection: Option<crate::map_edit::select::Selection>,
+}
+
+/// Cached Fill hover area reused while the pointer stays inside it.
+#[derive(Debug, Clone)]
+pub(crate) struct FillPreviewCache {
+    key: FillPreviewCacheKey,
+    cells: Vec<(i32, i32)>,
+    /// Number of flood searches made for this document's Fill preview.
+    pub(crate) computed: u64,
+}
+
+impl FillPreviewCache {
+    #[cfg(test)]
+    pub(crate) fn cells_len(&self) -> usize {
+        self.cells.len()
+    }
+}
+
+/// Builds the cursor preview, reusing the Fill flood result while the pointer
+/// stays in the same connected area.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_preview_cached(
+    project: &Project,
+    map: &CoreMapDocument,
+    schema: &Schema,
+    edit: &EditState,
+    hover_tile: Option<(i32, i32)>,
+    show_npcs: bool,
+    show_items: bool,
+    cache: &mut Option<FillPreviewCache>,
+) -> Option<MapPreview> {
+    build_preview_inner(
+        project,
+        map,
+        schema,
+        edit,
+        hover_tile,
+        show_npcs,
+        show_items,
+        PREVIEW_ALPHA,
+        Some(cache),
+    )
+}
+
 /// Builds the cursor preview with an explicit alpha. `255` renders exactly
 /// like the placed result (used by the pixel-alignment tests).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn build_preview_with_alpha(
     project: &Project,
@@ -55,6 +109,23 @@ pub fn build_preview_with_alpha(
     show_npcs: bool,
     show_items: bool,
     alpha: u8,
+) -> Option<MapPreview> {
+    build_preview_inner(
+        project, map, schema, edit, hover_tile, show_npcs, show_items, alpha, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_preview_inner(
+    project: &Project,
+    map: &CoreMapDocument,
+    schema: &Schema,
+    edit: &EditState,
+    hover_tile: Option<(i32, i32)>,
+    show_npcs: bool,
+    show_items: bool,
+    alpha: u8,
+    cache: Option<&mut Option<FillPreviewCache>>,
 ) -> Option<MapPreview> {
     let hover = hover_tile?;
     if crate::map_edit::paint_block_reason(schema, edit).is_some() {
@@ -82,8 +153,30 @@ pub fn build_preview_with_alpha(
         {
             return None;
         }
-        cells = crate::map_edit::stroke::flood_cells(map, schema, &spec, hover, edit.selection);
-        cells.sort_by_key(|&(x, y)| (y, x));
+        let key = FillPreviewCacheKey {
+            revision: project.revision(),
+            layer: edit.active_layer.clone(),
+            selection: edit.selection,
+        };
+        let reused = cache
+            .as_deref()
+            .and_then(|cache| cache.as_ref())
+            .filter(|cached| cached.key == key && cached.cells.contains(&hover))
+            .map(|cached| cached.cells.clone());
+        if let Some(reused) = reused {
+            cells = reused;
+        } else {
+            cells = crate::map_edit::stroke::flood_cells(map, schema, &spec, hover, edit.selection);
+            cells.sort_by_key(|&(x, y)| (y, x));
+            if let Some(slot) = cache {
+                let computed = slot.as_ref().map_or(1, |cache| cache.computed + 1);
+                *slot = Some(FillPreviewCache {
+                    key,
+                    cells: cells.clone(),
+                    computed,
+                });
+            }
+        }
     } else {
         let anchors: Vec<(i32, i32)> = if edit.shift_held
             && let Some(from) = edit.last_painted_tile

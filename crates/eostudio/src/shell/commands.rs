@@ -556,7 +556,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             let mut s = spec(
                 "&Walkability",
                 None,
-                Some(icon::MAPS),
+                Some(icon::WALKABILITY),
                 Some(false),
                 View(ViewMsg::ToggleMapWalkability),
             );

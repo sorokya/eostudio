@@ -17,10 +17,13 @@ use bevel::{
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{MapDocument, graphic_cell, layer_fill_tile, map_height, map_width};
 use eostudio_core::schema::Schema;
+#[cfg(test)]
+use eostudio_render::BitmapSource;
 use eostudio_render::map::view_to_tile;
-use eostudio_render::{BitmapRef, BitmapSource};
+use eostudio_render::{BitmapRef, Rgba8};
 
 use crate::app::App;
+use crate::bitmap_source::AppBitmapSource;
 use crate::map_doc::{self, MapDocument as ViewDocument};
 use crate::msg::{MapMsg, Msg};
 
@@ -28,6 +31,11 @@ use crate::msg::{MapMsg, Msg};
 pub const MINIMAP_PANEL_ID: &str = "map-minimap";
 /// Minimum time between minimap base-image redraws after rapid edits.
 pub const REFRESH_INTERVAL: Duration = Duration::from_millis(60);
+/// Retry interval while ground bitmap colours are still decoding.
+pub const COLOR_RETRY_INTERVAL: Duration = Duration::from_millis(20);
+/// Base-image chunks stay small enough to pack into bevel's shared image atlas.
+const CHUNK_WIDTH: i32 = 64;
+const CHUNK_HEIGHT: i32 = 32;
 /// Accessible name of the minimap canvas.
 pub const MINIMAP_ACCESSIBLE_NAME: &str = "Map Minimap";
 /// Tooltip and accessible description of the minimap canvas.
@@ -197,14 +205,7 @@ pub fn viewport_rect(
     Some(geometry.tile_rect(x0, y0, x1, y1))
 }
 
-/// Average opaque/non-keyed RGB colour of one tile bitmap.
-pub fn average_bitmap_color(
-    source: &dyn BitmapSource,
-    gfx_file: &str,
-    resource: u32,
-) -> Option<[u8; 3]> {
-    let gfx = gfx_file.strip_prefix("gfx")?.parse::<u16>().ok()?;
-    let image = source.pixels(BitmapRef::new(gfx, resource))?;
+fn average_rgba_color(image: &Rgba8) -> Option<[u8; 3]> {
     let mut sum = [0u64; 3];
     let mut count = 0u64;
     for pixel in image.pixels.as_chunks::<4>().0 {
@@ -229,8 +230,35 @@ pub fn average_bitmap_color(
     ])
 }
 
+/// Average opaque/non-keyed RGB colour of one tile bitmap (waits for decode;
+/// used by tests and callers outside the live minimap draw).
+#[cfg(test)]
+pub fn average_bitmap_color(
+    source: &dyn BitmapSource,
+    gfx_file: &str,
+    resource: u32,
+) -> Option<[u8; 3]> {
+    let gfx = gfx_file.strip_prefix("gfx")?.parse::<u16>().ok()?;
+    let image = source.pixels(BitmapRef::new(gfx, resource))?;
+    average_rgba_color(&image)
+}
+
+/// Peeks at a decoded tile bitmap without blocking: `None` when it is still
+/// decoding, `Some(None)` when it is absent and `Some(Some(rgb))` when ready.
+fn average_bitmap_color_cached(
+    source: &AppBitmapSource,
+    gfx_file: &str,
+    resource: u32,
+) -> Option<Option<[u8; 3]>> {
+    let gfx = gfx_file.strip_prefix("gfx")?.parse::<u16>().ok()?;
+    source
+        .cached_pixels(BitmapRef::new(gfx, resource))
+        .map(|image| image.and_then(|image| average_rgba_color(&image)))
+}
+
 /// Average colour of the tile's effective ground graphic, including the map's
 /// fill tile. Explicit blank Ground tiles (stored 0) stay background-coloured.
+#[cfg(test)]
 pub fn tile_color(
     map: &MapDocument,
     schema: &Schema,
@@ -258,8 +286,55 @@ pub fn tile_color(
     Some(Color::new(color[0], color[1], color[2], 255))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn tile_color_cached(
+    map: &MapDocument,
+    schema: &Schema,
+    tile: (i32, i32),
+    source: &AppBitmapSource,
+    colors: &mut HashMap<(String, u32), Option<[u8; 3]>>,
+    pending: &mut std::collections::HashSet<(String, u32)>,
+) -> Option<Color> {
+    let def = schema.map.as_ref()?.graphic_layers.first()?;
+    let value =
+        graphic_cell(map, &def.key, tile.0, tile.1).unwrap_or_else(|| layer_fill_tile(map, def));
+    if value <= 0 {
+        return None;
+    }
+    let resource = value
+        .checked_add(def.resource_offset)
+        .and_then(|resource| u32::try_from(resource).ok())?;
+    let key = (def.gfx.clone(), resource);
+    if let Some(cached) = colors.get(&key) {
+        return cached.map(|color| Color::new(color[0], color[1], color[2], 255));
+    }
+    if pending.contains(&key) {
+        return None;
+    }
+    match average_bitmap_color_cached(source, &def.gfx, resource) {
+        Some(computed) => {
+            let color = computed.map(|color| Color::new(color[0], color[1], color[2], 255));
+            colors.insert(key, computed);
+            color
+        }
+        None => {
+            if let Some(gfx) = def
+                .gfx
+                .strip_prefix("gfx")
+                .and_then(|g| g.parse::<u16>().ok())
+            {
+                source.prefetch([BitmapRef::new(gfx, resource)]);
+            }
+            pending.insert(key);
+            None
+        }
+    }
+}
+
 /// Key of the cached minimap base image: map, revision and canvas size.
 type MinimapBaseCacheKey = (Key, u64, (i32, i32));
+/// Packed base-image chunks with their canvas offsets.
+type MinimapBaseChunks = Vec<(Point, Image)>;
 
 /// State and widgets of the Minimap dock.
 #[derive(Debug)]
@@ -274,8 +349,10 @@ pub struct MinimapDock {
     pub timer: Option<TimerId>,
     /// Number of completed draws (tests and timing).
     pub draw_count: u64,
+    /// Whether some ground colours are still decoding in the background.
+    pub pending_colors: bool,
     colors: HashMap<(String, u32), Option<[u8; 3]>>,
-    base_cache: Option<(MinimapBaseCacheKey, Image)>,
+    base_cache: Option<(MinimapBaseCacheKey, MinimapBaseChunks)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,6 +404,7 @@ pub fn build_dock(ui: &mut Ui<Msg>, dock: Handle<DockHost<Msg>>, map_key: &Key) 
         pending_signature: None,
         timer: None,
         draw_count: 0,
+        pending_colors: false,
         colors: HashMap::new(),
         base_cache: None,
     }
@@ -354,9 +432,9 @@ fn build_base_image(
     map: &MapDocument,
     schema: &Schema,
     size: (i32, i32),
-    source: &dyn BitmapSource,
+    source: &AppBitmapSource,
     colors: &mut HashMap<(String, u32), Option<[u8; 3]>>,
-) -> Option<Image> {
+) -> Option<(MinimapBaseChunks, bool)> {
     let width = size.0.max(1);
     let height = size.1.max(1);
     let mut buffer = vec![0u8; (width as usize) * (height as usize) * 4];
@@ -365,10 +443,9 @@ fn build_base_image(
     }
     let map_w = map_width(map, schema);
     let map_h = map_height(map, schema);
+    let mut pending = std::collections::HashSet::new();
     if let Some(geometry) = geometry(size, map_w, map_h) {
         let (dx, dy) = geometry.half_step();
-        let units = geometry.units();
-        let _ = units;
         let set_pixel = |buffer: &mut [u8], x: i32, y: i32, color: Color| {
             if x < 0 || y < 0 || x >= width || y >= height {
                 return;
@@ -381,7 +458,9 @@ fn build_base_image(
         };
         for y in 0..=map_h {
             for x in 0..=map_w {
-                let Some(color) = tile_color(map, schema, (x, y), source, colors) else {
+                let Some(color) =
+                    tile_color_cached(map, schema, (x, y), source, colors, &mut pending)
+                else {
                     continue;
                 };
                 let center_x = f64::from(geometry.x) + f64::from(x - y + geometry.cells_y) * dx;
@@ -411,12 +490,27 @@ fn build_base_image(
             }
         }
     }
-    Image::from_rgba(
-        u32::try_from(width).ok()?,
-        u32::try_from(height).ok()?,
-        buffer,
-    )
-    .ok()
+    let mut chunks = Vec::new();
+    for top in (0..height).step_by(CHUNK_HEIGHT as usize) {
+        let chunk_height = CHUNK_HEIGHT.min(height - top);
+        for left in (0..width).step_by(CHUNK_WIDTH as usize) {
+            let chunk_width = CHUNK_WIDTH.min(width - left);
+            let mut rgba = Vec::with_capacity((chunk_width * chunk_height * 4) as usize);
+            for row in 0..chunk_height {
+                let start = (((top + row) * width + left) * 4) as usize;
+                let end = start + (chunk_width * 4) as usize;
+                rgba.extend_from_slice(&buffer[start..end]);
+            }
+            let image = Image::from_rgba(
+                u32::try_from(chunk_width).ok()?,
+                u32::try_from(chunk_height).ok()?,
+                rgba,
+            )
+            .ok()?;
+            chunks.push((Point::new(left, top), image));
+        }
+    }
+    Some((chunks, !pending.is_empty()))
 }
 
 /// Draws the minimap for one map view, reusing the cached base image when the
@@ -430,25 +524,38 @@ pub fn draw(
     schema: &Schema,
     doc: &ViewDocument,
     revision: u64,
-    source: &dyn BitmapSource,
+    source: &AppBitmapSource,
 ) {
     let size = (dock.size.0.max(1), dock.size.1.max(1));
     let width = map_width(map, schema);
     let height = map_height(map, schema);
     let base_key = (map_key.clone(), revision, size);
-    let image = match &dock.base_cache {
-        Some((key, image)) if *key == base_key => image.clone(),
+    let chunks = match &dock.base_cache {
+        Some((key, chunks)) if *key == base_key && !dock.pending_colors => chunks.clone(),
         _ => {
-            let Some(image) = build_base_image(map, schema, size, source, &mut dock.colors) else {
+            let Some((chunks, pending)) =
+                build_base_image(map, schema, size, source, &mut dock.colors)
+            else {
                 return;
             };
-            dock.base_cache = Some((base_key, image.clone()));
-            image
+            dock.pending_colors = pending;
+            dock.base_cache = Some((base_key, chunks.clone()));
+            if pending {
+                if dock.timer.is_none() {
+                    dock.timer =
+                        Some(ui.set_timer(COLOR_RETRY_INTERVAL, Msg::Map(MapMsg::MinimapTick)));
+                }
+            } else if let Some(timer) = dock.timer.take() {
+                ui.kill_timer(timer);
+            }
+            chunks
         }
     };
     let viewport = viewport_rect(size, width, height, doc);
     ui[dock.canvas].draw(move |d| {
-        d.image(Point::new(0, 0), &image);
+        for (at, image) in &chunks {
+            d.image(*at, image);
+        }
         if let Some(view) = viewport {
             d.frame_rect(view, Color::rgb(0xffffff));
             d.frame_rect(
@@ -479,11 +586,12 @@ pub fn request_refresh(
     schema: &Schema,
     doc: &ViewDocument,
     revision: u64,
-    source: &dyn BitmapSource,
+    source: &AppBitmapSource,
 ) {
     let sig = signature(map_key, revision, map, schema, doc);
-    if dock.last_signature.as_ref() == Some(&sig)
-        || (dock.pending_signature.as_ref() == Some(&sig) && dock.timer.is_some())
+    if !dock.pending_colors
+        && (dock.last_signature.as_ref() == Some(&sig)
+            || (dock.pending_signature.as_ref() == Some(&sig) && dock.timer.is_some()))
     {
         return;
     }
@@ -492,18 +600,20 @@ pub fn request_refresh(
         revision,
         (dock.size.0.max(1), dock.size.1.max(1)),
     );
-    let frame_only = dock
-        .base_cache
-        .as_ref()
-        .is_some_and(|(key, _)| *key == base_key);
+    let frame_only = !dock.pending_colors
+        && dock
+            .base_cache
+            .as_ref()
+            .is_some_and(|(key, _)| *key == base_key);
     if frame_only {
         draw(ui, dock, map_key, map, schema, doc, revision, source);
         return;
     }
     let now = Instant::now();
-    let due = dock
-        .last_draw
-        .is_none_or(|last| now.duration_since(last) >= REFRESH_INTERVAL);
+    let due = dock.pending_colors
+        || dock
+            .last_draw
+            .is_none_or(|last| now.duration_since(last) >= REFRESH_INTERVAL);
     if due {
         draw(ui, dock, map_key, map, schema, doc, revision, source);
     } else {
@@ -519,6 +629,21 @@ pub fn request_refresh(
             dock.timer = Some(ui.set_timer(remaining, Msg::Map(MapMsg::MinimapTick)));
         }
     }
+}
+
+/// Times one cold base-image build for the minimap perf test.
+#[cfg(test)]
+pub(crate) fn timed_base_image_build(
+    map: &MapDocument,
+    schema: &Schema,
+    size: (i32, i32),
+    source: &AppBitmapSource,
+) -> (f64, bool) {
+    let mut colors = HashMap::new();
+    let started = Instant::now();
+    let result = build_base_image(map, schema, size, source, &mut colors);
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    (ms, result.is_some_and(|(_, pending)| pending))
 }
 
 /// Handles click/drag on the minimap canvas: centres the map view on the tile

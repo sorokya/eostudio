@@ -463,8 +463,10 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         open.project.map_documents[&map_key].clone()
     };
     let expected_clipped = properties::clipped_entities(&old_map, &schema, new_width, new_height);
+    let open = h.app().open.as_ref().expect("open project");
     let plan = edit::plan_map_resize(
-        &h.app().open.as_ref().expect("open project").project,
+        &open.project,
+        &open.refs,
         &map_key,
         new_width,
         new_height,
@@ -2291,4 +2293,101 @@ fn r2_mappaint_minimap_average_fill_colors_diamond_and_frame_follows_pan() {
     );
     h.mouse_button(MouseButton::Right, false);
     let _ = h.render();
+}
+
+#[test]
+fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2 minimap 1920 test: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r2 minimap 1920 test: client data missing");
+        return;
+    };
+    let temp = TempDir::new("r2-mappaint-minimap-1920");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_map_with_ground(&project)
+        .or_else(|| find_town_map(&project))
+        .expect("a map");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1920, 1080);
+    wait_project_open(&mut h);
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let pending = h
+            .app()
+            .minimap_dock
+            .as_ref()
+            .is_some_and(|dock| dock.pending_colors);
+        if !pending {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "minimap colours did not finish decoding"
+        );
+        source.wait_idle();
+        h.run_timers_after(crate::map_edit::minimap::COLOR_RETRY_INTERVAL);
+        let _ = h.render();
+    }
+    assert!(
+        !h.app()
+            .minimap_dock
+            .as_ref()
+            .expect("minimap dock")
+            .pending_colors,
+        "minimap colours are complete"
+    );
+    let canvas = h.app().minimap_dock.as_ref().expect("minimap dock").canvas;
+    let rect = h.widget_rect(canvas).expect("minimap canvas visible");
+    let image = h.render();
+    let mut colored = 0usize;
+    for y in rect.y.max(0)..rect.bottom().min(image.height as i32) {
+        for x in rect.x.max(0)..rect.right().min(image.width as i32) {
+            let pixel = image.pixel(x as u32, y as u32);
+            let rgb = [pixel[0], pixel[1], pixel[2]];
+            if rgb != [0x18, 0x1c, 0x20] && rgb != [0xff, 0xff, 0xff] && rgb != [0x20, 0xa0, 0xff] {
+                colored += 1;
+            }
+        }
+    }
+    assert!(
+        colored > 300,
+        "the 1920x1080 minimap draws the map's tile colours, not a blank image: {colored} colored pixels"
+    );
+    save_app_screenshot(&mut h, "r2-mappaint-minimap-1920x1080.png");
+
+    // A cold base-image build must not synchronously decode ground bitmaps.
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map = project.map_documents.get(&map_key).expect("map");
+    let root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open")
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let cold = crate::bitmap_source::AppBitmapSource::new(std::sync::Arc::new(NativeFs), root);
+    let (ms, pending) =
+        crate::map_edit::minimap::timed_base_image_build(map, &schema, (276, 224), &cold);
+    eprintln!("cold minimap build on {map_key}: {ms:.3} ms, pending={pending}");
+    assert!(
+        pending,
+        "a cold first minimap draw leaves missing bitmaps for background decoding"
+    );
+    cold.wait_idle();
+    let _ = doc;
+    drop(h);
 }

@@ -289,6 +289,10 @@ pub fn graphic_header_field(schema: &Schema, field_name: &str) -> Option<Graphic
 #[derive(Debug)]
 pub struct PropertiesDock {
     pub panel: Handle<DockPanel>,
+    #[allow(dead_code)]
+    pub scroll: Handle<ScrollBox>,
+    #[allow(dead_code)]
+    pub body: Handle<Panel>,
     pub map_key: Key,
     pub widgets: Vec<HeaderWidget>,
     pub size: Option<SizeWidgets>,
@@ -298,7 +302,7 @@ pub struct PropertiesDock {
     pub anchor: MapResizeAnchor,
 }
 
-const DOCK_WIDTH: i32 = crate::map_edit::palette::PALETTE_WIDTH - 20;
+const DOCK_WIDTH: i32 = crate::map_edit::palette::PALETTE_WIDTH - 28;
 const MARGIN: i32 = 8;
 const LABEL_WIDTH: i32 = 82;
 const CONTROL_X: i32 = 88;
@@ -351,6 +355,8 @@ pub fn build_dock(
     let mut widgets = Vec::new();
     let mut size: Option<SizeWidgets> = None;
     let mut music: Option<MusicWidgets> = None;
+    let clipped_now =
+        clipped_entities(map, schema, map_width(map, schema), map_height(map, schema)) > 0;
 
     let size_fields = size_fields(schema);
     let mut built_size = false;
@@ -459,7 +465,7 @@ pub fn build_dock(
                     body,
                     Label::new("")
                         .show_accel_char(false)
-                        .visible(false)
+                        .visible(clipped_now)
                         .text_color(ColorRole::GrayText)
                         .bounds(MARGIN, y + 68, DOCK_WIDTH - 2 * MARGIN, 14)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
@@ -471,7 +477,7 @@ pub fn build_dock(
                     resize,
                     clipped,
                 });
-                y += 86;
+                y += if clipped_now { 86 } else { 68 };
             }
             continue;
         }
@@ -815,6 +821,8 @@ pub fn build_dock(
 
     let mut dock = PropertiesDock {
         panel,
+        scroll,
+        body,
         map_key: map_key.clone(),
         widgets,
         size,

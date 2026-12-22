@@ -116,6 +116,7 @@ pub enum Icon {
     Formulas = 60,
     Default = 61,
     DropArrow = 62,
+    Walkability = 63,
 }
 
 impl Icon {
@@ -184,6 +185,7 @@ impl Icon {
         Icon::Formulas,
         Icon::Default,
         Icon::DropArrow,
+        Icon::Walkability,
     ];
 
     /// The image-list index of this icon.
@@ -257,6 +259,7 @@ impl Icon {
             Icon::Formulas => "Formulas",
             Icon::Default => "Document",
             Icon::DropArrow => "Drop Arrow",
+            Icon::Walkability => "Walkability",
         }
     }
 
@@ -326,6 +329,7 @@ impl Icon {
             Icon::Formulas => "formulas",
             Icon::Default => "default",
             Icon::DropArrow => "drop_arrow",
+            Icon::Walkability => "walkability",
         }
     }
 }
@@ -1527,8 +1531,27 @@ const ICON_DROP_ARROW: [&str; 16] = [
     "................",
 ];
 
+const ICON_WALKABILITY: [&str; 16] = [
+    "................",
+    "....######......",
+    "...#GGGGGG#.....",
+    "..#GGG##GGG#....",
+    ".#GGG#RR#GGG#...",
+    ".#GG#RRRR#GG#...",
+    ".#GG#RRRR#GG#...",
+    ".#GGG#RR#GGG#...",
+    "..#GGG##GGG#....",
+    "...#GGGGGG#.....",
+    "....######......",
+    "......##........",
+    ".....####.......",
+    "....GGGGGG......",
+    "...GGGGGGGG.....",
+    "................",
+];
+
 /// The character grids in [`Icon`] order.
-const ART: [&[&str; 16]; 63] = [
+const ART: [&[&str; 16]; 64] = [
     &ICON_NEW,
     &ICON_OPEN,
     &ICON_SAVE,
@@ -1592,6 +1615,7 @@ const ART: [&[&str; 16]; 63] = [
     &ICON_FORMULAS,
     &ICON_DEFAULT,
     &ICON_DROP_ARROW,
+    &ICON_WALKABILITY,
 ];
 
 fn render(icon: Icon) -> Image {

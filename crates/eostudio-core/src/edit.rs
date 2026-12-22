@@ -6,7 +6,7 @@
 //! the owning record dirty. New values are checked against the schema before
 //! they are applied so the UI can refuse invalid input with a readable reason.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -692,8 +692,39 @@ impl Command {
         }
     }
 
+    /// Whether this command can change tile specs, warps, relog positions or
+    /// the map list used by the walkability overlay.
+    fn affects_walkability(&self) -> bool {
+        match self {
+            Self::CreateMap { .. }
+            | Self::DuplicateMap { .. }
+            | Self::DeleteMap { .. }
+            | Self::RenameMapKey { .. }
+            | Self::SetMapGridTile { .. }
+            | Self::SetMapGridTiles { .. }
+            | Self::SetMapEntity { .. }
+            | Self::SetMapEntityTiles { .. }
+            | Self::SetMapEntities { .. }
+            | Self::SetMapHeader { .. }
+            | Self::InsertMapEntity { .. }
+            | Self::RemoveMapEntity { .. }
+            | Self::Schema(_) => true,
+            Self::Composite(commands) => commands.iter().any(Self::affects_walkability),
+            _ => false,
+        }
+    }
+
     /// Applies the command to `project`, updating `refs` incrementally.
     pub fn apply(&self, project: &mut Project, refs: &mut RefIndex) -> Result<(), EditError> {
+        let walkability = self.affects_walkability();
+        let result = self.apply_inner(project, refs);
+        if result.is_ok() && walkability {
+            project.touch_walkability();
+        }
+        result
+    }
+
+    fn apply_inner(&self, project: &mut Project, refs: &mut RefIndex) -> Result<(), EditError> {
         match self {
             Self::SetValue {
                 target, path, new, ..
@@ -957,6 +988,15 @@ impl Command {
 
     /// Reverts the command on `project`, updating `refs` incrementally.
     pub fn revert(&self, project: &mut Project, refs: &mut RefIndex) -> Result<(), EditError> {
+        let walkability = self.affects_walkability();
+        let result = self.revert_inner(project, refs);
+        if result.is_ok() && walkability {
+            project.touch_walkability();
+        }
+        result
+    }
+
+    fn revert_inner(&self, project: &mut Project, refs: &mut RefIndex) -> Result<(), EditError> {
         match self {
             Self::SetValue {
                 target,
@@ -1809,6 +1849,8 @@ impl MapResizeSummary {
 pub struct MapResizePlan {
     pub command: Option<Command>,
     pub summary: MapResizeSummary,
+    /// Tile offset applied to the old content by the chosen anchor.
+    pub shift: (i32, i32),
 }
 
 impl MapResizePlan {
@@ -1817,13 +1859,15 @@ impl MapResizePlan {
     }
 }
 
-/// Builds the one-step anchored map resize command. Tiles and entities on this
-/// map shift by the anchor offset; warp destination coordinates on every map
-/// that lead here shift by the same offset. Anything still outside the new
-/// inclusive bounds `0..=width, 0..=height` is removed. One undo restores all
-/// maps.
+/// Builds the one-step anchored map resize command. Tiles, entities and the
+/// relog position on this map shift by the anchor offset; every coordinate
+/// group elsewhere that points here (warps, inn spawns, Teleport items and so
+/// on) shifts by the same offset using the reference index. Anything still
+/// outside the new inclusive bounds `0..=width, 0..=height` is removed. One
+/// undo restores everything.
 pub fn plan_map_resize(
     project: &Project,
+    refs: &RefIndex,
     map_key: &Key,
     width: i32,
     height: i32,
@@ -1868,9 +1912,14 @@ pub fn plan_map_resize(
     let old_height = map_header_value_at(project, map_key, &height_path)?;
     let old_width_i = value_i32(&old_width).unwrap_or(0);
     let old_height_i = value_i32(&old_height).unwrap_or(0);
+    let target_map_id = project
+        .lock
+        .table("maps")
+        .and_then(|lock| lock.id_of(map_key));
     let (dx, dy) = anchor.offset((old_width_i + 1, old_height_i + 1), (width + 1, height + 1));
     let new_width = Value::Int(i64::from(width));
     let new_height = Value::Int(i64::from(height));
+    let in_bounds = |x: i32, y: i32| x >= 0 && y >= 0 && x <= width && y <= height;
     let mut commands = Vec::new();
     if old_width != new_width {
         commands.push(Command::SetMapHeader {
@@ -1888,7 +1937,37 @@ pub fn plan_map_resize(
             new: new_height,
         });
     }
-    let in_bounds = |x: i32, y: i32| x >= 0 && y >= 0 && x <= width && y <= height;
+
+    // The map's relog position follows the content when it is set.
+    if let Some((relog_x, relog_y)) = crate::map_model::map_relog_position(map, schema) {
+        let nx = relog_x + dx;
+        let ny = relog_y + dy;
+        let (nx, ny) = if in_bounds(nx, ny) { (nx, ny) } else { (0, 0) };
+        for (role, value) in [(Role::MapRelogX, nx), (Role::MapRelogY, ny)] {
+            let Some(field) = schema
+                .fields
+                .iter()
+                .find(|field| !field.reserved && field.role(&role))
+            else {
+                continue;
+            };
+            let old = map
+                .header
+                .get(&field.name)
+                .cloned()
+                .unwrap_or_else(|| Value::Int(0));
+            let new = Value::Int(i64::from(value));
+            if old != new {
+                commands.push(Command::SetMapHeader {
+                    map: map_key.clone(),
+                    path: FieldPath::new(&field.name),
+                    old,
+                    new,
+                });
+            }
+        }
+    }
+
     let mut summary = MapResizeSummary::default();
     let mut moved = map.clone();
 
@@ -1914,7 +1993,7 @@ pub fn plan_map_resize(
                 }
             }
         }
-        let keys: std::collections::BTreeSet<(i32, i32)> =
+        let keys: BTreeSet<(i32, i32)> =
             old_cells.keys().chain(new_cells.keys()).copied().collect();
         let mut changes = Vec::new();
         for &(x, y) in &keys {
@@ -1971,7 +2050,7 @@ pub fn plan_map_resize(
                 }
             }
         }
-        let keys: std::collections::BTreeSet<(i32, i32)> =
+        let keys: BTreeSet<(i32, i32)> =
             old_cells.keys().chain(new_cells.keys()).copied().collect();
         let mut changes = Vec::new();
         for &(x, y) in &keys {
@@ -2007,7 +2086,8 @@ pub fn plan_map_resize(
     }
 
     // Entity layers on this map: shift their tile coordinates (or remove the
-    // record when the shifted tile falls outside the new bounds).
+    // record when the shifted tile falls outside the new bounds), then shift
+    // any coordinate groups inside those records that point back here.
     for layer_def in &map_schema.entity_layers {
         let old_records = map
             .entity_layers
@@ -2017,19 +2097,26 @@ pub fn plan_map_resize(
         let mut new_records = Vec::with_capacity(old_records.len());
         let mut removed = 0usize;
         for record in &old_records {
-            let Some((x, y)) = entity_coord(&layer_def.fields, record) else {
-                new_records.push(record.clone());
-                continue;
-            };
-            let nx = x + dx;
-            let ny = y + dy;
-            if in_bounds(nx, ny) {
-                let mut moved_record = record.clone();
-                set_entity_coord(layer_def, &mut moved_record, nx, ny);
-                new_records.push(moved_record);
-            } else {
-                removed += 1;
+            let mut candidate = record.clone();
+            if let Some((x, y)) = entity_coord(&layer_def.fields, record) {
+                let nx = x + dx;
+                let ny = y + dy;
+                if in_bounds(nx, ny) {
+                    set_entity_coord(layer_def, &mut candidate, nx, ny);
+                } else {
+                    removed += 1;
+                    continue;
+                }
             }
+            shift_coordinate_groups(
+                &layer_def.fields,
+                &mut candidate,
+                map_key,
+                target_map_id,
+                dx,
+                dy,
+            );
+            new_records.push(candidate);
         }
         if removed > 0 {
             summary.entities.push((layer_def.key.clone(), removed));
@@ -2039,100 +2126,212 @@ pub fn plan_map_resize(
             .insert(layer_def.key.clone(), new_records);
     }
 
-    // Inbound warps: every warp on any map whose destination is this map moves
-    // its landing coordinate by the same offset.
-    if let Some(warp_def) = crate::map_model::entity_layer_by_role(schema, "warp") {
-        if let Some(records) = moved.entity_layers.get_mut(&warp_def.key) {
-            for record in records.iter_mut() {
-                shift_inbound_warp_destinations(&warp_def.fields, record, map_key, dx, dy);
-            }
-        }
-        let mut other_keys: Vec<Key> = project
-            .map_documents
-            .keys()
-            .filter(|key| *key != map_key)
+    // Target map entity layer commands.
+    for layer_def in &map_schema.entity_layers {
+        let old = map
+            .entity_layers
+            .get(&layer_def.key)
             .cloned()
-            .collect();
-        other_keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
-        let mut changed_others: Vec<(Key, crate::map_model::MapDocument)> = Vec::new();
-        for key in other_keys {
-            let Some(other_map) = project.map_documents.get(&key) else {
-                continue;
-            };
-            let mut candidate = other_map.clone();
-            let mut changed = false;
-            if let Some(records) = candidate.entity_layers.get_mut(&warp_def.key) {
-                for record in records.iter_mut() {
-                    changed |=
-                        shift_inbound_warp_destinations(&warp_def.fields, record, map_key, dx, dy);
+            .unwrap_or_default();
+        let new = moved
+            .entity_layers
+            .get(&layer_def.key)
+            .cloned()
+            .unwrap_or_default();
+        if old != new {
+            commands.push(Command::SetMapEntityTiles {
+                key: map_key.clone(),
+                layer: layer_def.key.clone(),
+                old,
+                new,
+            });
+        }
+    }
+
+    // Other records that point at this map through coordinate groups.
+    let mut seen_sources: BTreeSet<Source> = BTreeSet::new();
+    let mut other_map_keys: BTreeSet<Key> = BTreeSet::new();
+    let mut coordinate_commands = Vec::new();
+    for site in refs.refs_to("maps", map_key) {
+        let source = &site.source;
+        match source {
+            Source::Record { table, key } => {
+                if !seen_sources.insert(source.clone()) {
+                    continue;
+                }
+                let Some(schema) = project.schema(table) else {
+                    continue;
+                };
+                let Some(record) = project
+                    .tables
+                    .get(table)
+                    .and_then(|records| records.get(key))
+                else {
+                    continue;
+                };
+                let mut changed = record.clone();
+                if !shift_coordinate_groups(
+                    &schema.fields,
+                    &mut changed,
+                    map_key,
+                    target_map_id,
+                    dx,
+                    dy,
+                ) {
+                    continue;
+                }
+                let target = RecordRef::new(table.clone(), key.clone());
+                for field in &schema.fields {
+                    let old = record.get(&field.name);
+                    let new = changed.get(&field.name);
+                    if old != new
+                        && let (Some(old), Some(new)) = (old, new)
+                    {
+                        coordinate_commands.push(Command::SetValue {
+                            target: target.clone(),
+                            path: FieldPath::new(&field.name),
+                            old: old.clone(),
+                            new: new.clone(),
+                        });
+                    }
                 }
             }
-            if changed {
-                changed_others.push((key, candidate));
+            Source::Attached {
+                owner_table,
+                owner_key,
+                table,
+                index,
+            } => {
+                if !seen_sources.insert(source.clone()) {
+                    continue;
+                }
+                let Some(schema) = project.schema(table) else {
+                    continue;
+                };
+                let Some(old_record) = project
+                    .attached
+                    .get(table)
+                    .and_then(|owners| owners.get(owner_key))
+                    .and_then(|records| records.get(*index))
+                else {
+                    continue;
+                };
+                let mut changed = old_record.clone();
+                if !shift_coordinate_groups(
+                    &schema.fields,
+                    &mut changed,
+                    map_key,
+                    target_map_id,
+                    dx,
+                    dy,
+                ) {
+                    continue;
+                }
+                let target = RecordRef::new(owner_table.clone(), owner_key.clone());
+                for field in &schema.fields {
+                    let old = old_record.get(&field.name);
+                    let new = changed.get(&field.name);
+                    if old != new
+                        && let (Some(old), Some(new)) = (old, new)
+                    {
+                        coordinate_commands.push(Command::SetValue {
+                            target: target.clone(),
+                            path: FieldPath::new(format!("{table}[{index}].{}", field.name)),
+                            old: old.clone(),
+                            new: new.clone(),
+                        });
+                    }
+                }
             }
-        }
-        let mut entity_commands = Vec::new();
-        for layer_def in &map_schema.entity_layers {
-            let old = map
-                .entity_layers
-                .get(&layer_def.key)
-                .cloned()
-                .unwrap_or_default();
-            let new = moved
-                .entity_layers
-                .get(&layer_def.key)
-                .cloned()
-                .unwrap_or_default();
-            if old != new {
-                entity_commands.push(Command::SetMapEntityTiles {
-                    key: map_key.clone(),
-                    layer: layer_def.key.clone(),
-                    old,
-                    new,
-                });
+            Source::Map { key, .. } => {
+                if key != map_key {
+                    other_map_keys.insert(key.clone());
+                }
             }
+            Source::Quest { .. } => {}
         }
-        for (key, other_map) in changed_others {
-            let Some(original) = project.map_documents.get(&key) else {
-                continue;
+    }
+    // Coordinate groups whose map value is still a numeric map id (for
+    // example a Teleport item's spec1) are not key refs in the index, so scan
+    // only tables that actually declare coordinate-map roles.
+    let coord_tables: Vec<&String> = project
+        .tables
+        .keys()
+        .filter(|table| project.schema(table).is_some_and(schema_may_have_coord_map))
+        .collect();
+    for table in coord_tables {
+        let Some(schema) = project.schema(table) else {
+            continue;
+        };
+        let Some(records) = project.tables.get(table) else {
+            continue;
+        };
+        for (key, record) in records {
+            let source = Source::Record {
+                table: table.clone(),
+                key: key.clone(),
             };
-            for layer_def in &map_schema.entity_layers {
-                let old = original
-                    .entity_layers
-                    .get(&layer_def.key)
-                    .cloned()
-                    .unwrap_or_default();
-                let new = other_map
-                    .entity_layers
-                    .get(&layer_def.key)
-                    .cloned()
-                    .unwrap_or_default();
-                if old != new {
-                    entity_commands.push(Command::SetMapEntityTiles {
-                        key: key.clone(),
-                        layer: layer_def.key.clone(),
-                        old,
-                        new,
+            if seen_sources.contains(&source) {
+                continue;
+            }
+            let mut changed = record.clone();
+            if !shift_coordinate_groups(
+                &schema.fields,
+                &mut changed,
+                map_key,
+                target_map_id,
+                dx,
+                dy,
+            ) {
+                continue;
+            }
+            let target = RecordRef::new(table.clone(), key.clone());
+            for field in &schema.fields {
+                let old = record.get(&field.name);
+                let new = changed.get(&field.name);
+                if old != new
+                    && let (Some(old), Some(new)) = (old, new)
+                {
+                    coordinate_commands.push(Command::SetValue {
+                        target: target.clone(),
+                        path: FieldPath::new(&field.name),
+                        old: old.clone(),
+                        new: new.clone(),
                     });
                 }
             }
         }
-        commands.extend(entity_commands);
-    } else {
+    }
+    commands.extend(coordinate_commands);
+
+    // Other maps that have entity fields pointing at this map (warps and any
+    // other map entity coordinate groups). Only maps named by the index are
+    // copied, never every map in the project.
+    for key in other_map_keys {
+        let Some(original) = project.map_documents.get(&key) else {
+            continue;
+        };
         for layer_def in &map_schema.entity_layers {
-            let old = map
+            let old = original
                 .entity_layers
                 .get(&layer_def.key)
                 .cloned()
                 .unwrap_or_default();
-            let new = moved
-                .entity_layers
-                .get(&layer_def.key)
-                .cloned()
-                .unwrap_or_default();
-            if old != new {
+            let mut new = old.clone();
+            let mut changed = false;
+            for record in &mut new {
+                changed |= shift_coordinate_groups(
+                    &layer_def.fields,
+                    record,
+                    map_key,
+                    target_map_id,
+                    dx,
+                    dy,
+                );
+            }
+            if changed && old != new {
                 commands.push(Command::SetMapEntityTiles {
-                    key: map_key.clone(),
+                    key: key.clone(),
                     layer: layer_def.key.clone(),
                     old,
                     new,
@@ -2149,13 +2348,44 @@ pub fn plan_map_resize(
     if let Some(command) = &command {
         command.validate(project)?;
     }
-    Ok(MapResizePlan { command, summary })
+    Ok(MapResizePlan {
+        command,
+        summary,
+        shift: (dx, dy),
+    })
 }
 
-fn shift_inbound_warp_destinations(
+fn field_may_have_coord_map(field: &Field) -> bool {
+    let has_role = |roles: &[Role]| roles.iter().any(|role| matches!(role, Role::CoordMap(_)));
+    if has_role(&field.roles)
+        || field
+            .hints
+            .cases
+            .iter()
+            .any(|case| case.roles.as_deref().is_some_and(has_role))
+    {
+        return true;
+    }
+    type_may_have_coord_map(&field.ty)
+}
+
+fn type_may_have_coord_map(ty: &FieldType) -> bool {
+    match ty {
+        FieldType::Struct(subfields) => subfields.iter().any(field_may_have_coord_map),
+        FieldType::List { item, .. } => type_may_have_coord_map(item),
+        _ => false,
+    }
+}
+
+fn schema_may_have_coord_map(schema: &Schema) -> bool {
+    schema.fields.iter().any(field_may_have_coord_map)
+}
+
+fn shift_coordinate_groups(
     fields: &[Field],
     record: &mut Record,
     target_map: &Key,
+    target_map_id: Option<u32>,
     dx: i32,
     dy: i32,
 ) -> bool {
@@ -2192,10 +2422,12 @@ fn shift_inbound_warp_destinations(
         let (Some(map_field), Some(x_field), Some(y_field)) = (map_field, x_field, y_field) else {
             continue;
         };
-        let is_target = matches!(
-            record.get(&map_field),
-            Some(Value::Ref(RefValue::Key(key))) if key == target_map
-        );
+        let is_target = match record.get(&map_field) {
+            Some(Value::Ref(RefValue::Key(key))) => key == target_map,
+            Some(Value::Ref(RefValue::Dangling(id))) => target_map_id == Some(*id),
+            Some(Value::Int(id)) => target_map_id.is_some_and(|target| i64::from(target) == *id),
+            _ => false,
+        };
         if !is_target {
             continue;
         }
@@ -2213,10 +2445,38 @@ fn shift_inbound_warp_destinations(
         }
     }
     for field in fields {
-        if let FieldType::Struct(subfields) = &field.ty
-            && let Some(Value::Struct(inner)) = record.get_mut(&field.name)
-        {
-            changed |= shift_inbound_warp_destinations(subfields, inner, target_map, dx, dy);
+        match &field.ty {
+            FieldType::Struct(subfields) => {
+                if let Some(Value::Struct(inner)) = record.get_mut(&field.name) {
+                    changed |= shift_coordinate_groups(
+                        subfields,
+                        inner,
+                        target_map,
+                        target_map_id,
+                        dx,
+                        dy,
+                    );
+                }
+            }
+            FieldType::List { item, .. } => {
+                if let (FieldType::Struct(subfields), Some(Value::List(values))) =
+                    (item.as_ref(), record.get_mut(&field.name))
+                {
+                    for value in values {
+                        if let Value::Struct(inner) = value {
+                            changed |= shift_coordinate_groups(
+                                subfields,
+                                inner,
+                                target_map,
+                                target_map_id,
+                                dx,
+                                dy,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
     changed
@@ -5010,6 +5270,15 @@ impl UndoStack {
         }
     }
 
+    /// Sequence number of the newest applied command, if any.
+    pub fn latest_applied_seq(&self) -> Option<u64> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.applied)
+            .max_by_key(|entry| entry.seq)
+            .map(|entry| entry.seq)
+    }
+
     /// The number of undoable commands currently applied.
     pub fn cursor(&self) -> usize {
         self.entries.iter().filter(|entry| entry.applied).count()
@@ -6580,5 +6849,86 @@ mod tests {
                 && site.path == FieldPath::new("Begin")
         }));
         assert_eq!(refs, RefIndex::build(&project));
+    }
+
+    #[test]
+    fn anchored_resize_moves_relog_and_numeric_teleport_coordinates() {
+        let mut project = Project::from_preset("0.3.x", "Resize Refs").unwrap();
+        let schema = project.map_schema().unwrap().clone();
+        let Command::CreateMap { key: map_key, map } = create_map_command(&project, 3, 3).unwrap()
+        else {
+            panic!("create_map_command returns CreateMap");
+        };
+        project.insert_map_document(map_key.clone(), map.clone());
+        project.lock.assign("maps", std::slice::from_ref(&map_key));
+        let map_id = project
+            .lock
+            .table("maps")
+            .and_then(|lock| lock.id_of(&map_key))
+            .expect("new map lock id");
+        // Set a relog position on the target map.
+        let relog_x = schema
+            .fields
+            .iter()
+            .find(|field| field.role(&Role::MapRelogX))
+            .unwrap()
+            .name
+            .clone();
+        let relog_y = schema
+            .fields
+            .iter()
+            .find(|field| field.role(&Role::MapRelogY))
+            .unwrap()
+            .name
+            .clone();
+        if let Some(map) = project.map_document_mut(&map_key) {
+            map.header.insert(relog_x, Value::Int(1));
+            map.header.insert(relog_y, Value::Int(1));
+        }
+        // Teleport item stores its map as a numeric id and its case roles point
+        // spec2/spec3 at X/Y.
+        let item_key = key("town_scroll");
+        let item_schema = project.schema("items").unwrap();
+        let mut item = default_record(item_schema);
+        item.insert("type".to_owned(), Value::Enum("Teleport".to_owned()));
+        item.insert("spec1".to_owned(), Value::Int(i64::from(map_id)));
+        item.insert("spec2".to_owned(), Value::Int(1));
+        item.insert("spec3".to_owned(), Value::Int(1));
+        project.insert_record("items", item_key.clone(), item);
+        let refs = RefIndex::build(&project);
+        let plan = plan_map_resize(
+            &project,
+            &refs,
+            &map_key,
+            4,
+            3,
+            MapResizeAnchor::BottomRight,
+        )
+        .unwrap();
+        let mut moved = project.clone();
+        let mut refs_after = refs.clone();
+        plan.command
+            .as_ref()
+            .expect("resize command")
+            .apply(&mut moved, &mut refs_after)
+            .unwrap();
+        let changed = &moved.tables["items"][&item_key];
+        assert_eq!(changed.get("spec1"), Some(&Value::Int(i64::from(map_id))));
+        assert_eq!(changed.get("spec2"), Some(&Value::Int(2)));
+        assert_eq!(changed.get("spec3"), Some(&Value::Int(1)));
+        let header = &moved.map_documents[&map_key].header;
+        assert_eq!(header.get("relog_x"), Some(&Value::Int(2)));
+        assert_eq!(header.get("relog_y"), Some(&Value::Int(1)));
+        plan.command
+            .as_ref()
+            .unwrap()
+            .revert(&mut moved, &mut refs_after)
+            .unwrap();
+        let restored = &moved.tables["items"][&item_key];
+        assert_eq!(restored.get("spec2"), Some(&Value::Int(1)));
+        assert_eq!(restored.get("spec3"), Some(&Value::Int(1)));
+        let header = &moved.map_documents[&map_key].header;
+        assert_eq!(header.get("relog_x"), Some(&Value::Int(1)));
+        assert_eq!(header.get("relog_y"), Some(&Value::Int(1)));
     }
 }

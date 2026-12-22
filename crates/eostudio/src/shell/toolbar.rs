@@ -231,8 +231,8 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
         )
         .button(
             ToolButton::check("Walkability")
-                .image(icon::MAPS)
-                .hint("Walkability: tint blocked, NPC-only and unreachable tiles")
+                .image(icon::WALKABILITY)
+                .hint("Walkability: tint blocked, NPCs-blocked and unreachable tiles")
                 .on_click(|| Msg::View(ViewMsg::ToggleMapWalkability)),
         )
         .button(ToolButton::separator())

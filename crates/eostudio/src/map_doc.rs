@@ -244,8 +244,13 @@ pub struct MapDocument {
     pub show_walkability: bool,
     /// Legend strip shown while the walkability overlay is on.
     pub walkability_legend: Option<Handle<Canvas<Msg>>>,
-    /// Cached walkability overlay for `(project revision, map)`.
-    walkability_cache: Option<(u64, Key, WalkabilityOverlay)>,
+    /// Cached walkability overlay for `(walkability revision, map)`.
+    walkability_cache: Option<(u64, Key, std::sync::Arc<WalkabilityOverlay>)>,
+    /// Cached Fill hover flood for the current map revision and layer.
+    pub(crate) fill_preview_cache: Option<crate::map_edit::preview::FillPreviewCache>,
+    /// Tile offsets of resize commands by undo sequence number, so undo/redo
+    /// can keep the view on the same content and move remembered tiles.
+    pub resize_shifts: HashMap<u64, (i32, i32)>,
     /// Accumulated smooth-scroll pixels towards the next zoom ladder step.
     wheel_accum: f64,
     pub clock: Clock,
@@ -680,6 +685,8 @@ impl MapDocument {
         self.animate = old.animate;
         self.show_walkability = old.show_walkability;
         self.walkability_cache = None;
+        self.fill_preview_cache = None;
+        self.resize_shifts = old.resize_shifts.clone();
         self.wheel_accum = old.wheel_accum;
         self.clock = old.clock;
         self.highlight = old.highlight;
@@ -1631,19 +1638,21 @@ fn rebuild_scene(
     if doc.show_walkability
         && let Some(schema) = schema_for_preview
     {
-        let revision = project.revision();
+        let revision = project.walkability_revision();
         let stale = doc
             .walkability_cache
             .as_ref()
             .is_none_or(|(cached, key, _)| *cached != revision || key != &doc.key);
         if stale {
-            let overlay = crate::map_edit::walkability::compute(project, &doc.key, schema);
+            let overlay = std::sync::Arc::new(crate::map_edit::walkability::compute(
+                project, &doc.key, schema,
+            ));
             doc.walkability_cache = Some((revision, doc.key.clone(), overlay));
         }
         options.walkability = doc
             .walkability_cache
             .as_ref()
-            .map(|(_, _, overlay)| overlay.clone());
+            .map(|(_, _, overlay)| std::sync::Arc::clone(overlay));
     } else {
         options.walkability = None;
     }
@@ -1662,7 +1671,7 @@ fn rebuild_scene(
                     doc.edit.paste_scope,
                 );
             }
-            crate::map_edit::preview::build_preview(
+            crate::map_edit::preview::build_preview_cached(
                 project,
                 map,
                 schema,
@@ -1670,6 +1679,7 @@ fn rebuild_scene(
                 doc.hover_tile,
                 options.show_npcs,
                 options.show_items,
+                &mut doc.fill_preview_cache,
             )
         })
     } else {
@@ -1729,7 +1739,7 @@ fn build_walkability_legend(
             .align(Align::Bottom)
             .visible(visible)
             .accessible_name("Walkability legend")
-            .hint("Blocked tiles cannot be walked on; NPC only tiles are blocked for players but open to NPCs; Unreachable open tiles cannot be reached from a warp landing tile or the relog position.")
+            .hint("Blocked tiles cannot be walked on; NPCs blocked tiles can be walked on by players but block NPCs; Unreachable open tiles cannot be reached from a warp landing tile or the relog position.")
             .bounds(0, 0, 320, 24),
     )
 }
@@ -2722,7 +2732,8 @@ pub(crate) fn build_map_view_inner(
                     let editing_key = editing
                         && matches!(
                             event.key,
-                            BevelKey::Escape
+                            BevelKey::Shift
+                                | BevelKey::Escape
                                 | BevelKey::Delete
                                 | BevelKey::Char('s' | 'S' | 'c' | 'C' | 'x' | 'X' | 'v' | 'V')
                         );
@@ -2770,6 +2781,8 @@ pub(crate) fn build_map_view_inner(
         show_walkability: view.show_walkability,
         walkability_legend,
         walkability_cache: None,
+        fill_preview_cache: None,
+        resize_shifts: HashMap::new(),
         wheel_accum: 0.0,
         clock: Clock::default(),
         highlight,
@@ -2907,6 +2920,58 @@ pub fn apply_view_state(
     }
     sync_controls(ui, doc);
     rebuild_scene(ui, doc, map, project, source);
+}
+
+/// Shifts the view and every remembered tile after a map resize that moved
+/// content by `shift`. Tiles that no longer fit are cleared.
+pub fn shift_remembered_tiles(doc: &mut MapDocument, shift: (i32, i32), width: i32, height: i32) {
+    let inside = |(x, y): (i32, i32)| x >= 0 && y >= 0 && x <= width && y <= height;
+    let from = tile_to_view((0, 0), (0, 0));
+    let to = tile_to_view((0, 0), shift);
+    doc.camera.0 += f64::from(to.0 - from.0);
+    doc.camera.1 += f64::from(to.1 - from.1);
+    doc.sync_center();
+    let moved = |tile: Option<(i32, i32)>| {
+        tile.map(|(x, y)| (x + shift.0, y + shift.1))
+            .filter(|tile| inside(*tile))
+    };
+    doc.hover_tile = moved(doc.hover_tile);
+    doc.selected_tile = moved(doc.selected_tile);
+    doc.highlight = moved(doc.highlight);
+    doc.last_pointer = None;
+    doc.hover_detail = None;
+    doc.activation_entry = None;
+    doc.drag = None;
+    doc.edit.last_painted_tile = moved(doc.edit.last_painted_tile);
+    doc.edit.last_click_paint = None;
+    doc.edit.selection_drag = None;
+    if let Some(selection) = doc.edit.selection {
+        let shifted = map_edit::select::Selection {
+            x0: selection.x0 + shift.0,
+            y0: selection.y0 + shift.1,
+            x1: selection.x1 + shift.0,
+            y1: selection.y1 + shift.1,
+        };
+        doc.edit.selection = (shifted.clamp_to(width, height) == Some(shifted)).then_some(shifted);
+    }
+    let mut clear_paste = false;
+    if let Some(preview) = doc.edit.paste_preview.as_mut()
+        && let Some(tile) = preview.tile
+    {
+        let next = (tile.0 + shift.0, tile.1 + shift.1);
+        if inside(next) {
+            preview.tile = Some(next);
+        } else {
+            clear_paste = true;
+        }
+    }
+    if clear_paste {
+        doc.edit.paste_preview = None;
+        doc.edit.paste_clipboard = None;
+    }
+    if let Some(stroke) = doc.edit.active_stroke.as_mut() {
+        stroke.last_tile = moved(stroke.last_tile);
+    }
 }
 
 /// Sets or clears the brief destination-tile highlight, managing its one-shot timer.
@@ -3419,6 +3484,14 @@ pub fn handle_key(
     source: &AppBitmapSource,
     event: &KeyEvent,
 ) -> Option<(i32, i32)> {
+    if event.key == BevelKey::Shift {
+        let held = event.pressed;
+        if doc.edit.shift_held != held {
+            doc.edit.shift_held = held;
+            update_hover_inner(ui, doc, map, project, source, true);
+        }
+        return None;
+    }
     if !event.pressed {
         return None;
     }

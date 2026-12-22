@@ -328,20 +328,37 @@ impl EditState {
     }
 
     /// Toggles one palette graphic in `layer`'s random mix (Ctrl+click).
+    /// The first Ctrl+click keeps the already selected tile, and a mix that
+    /// shrinks to one tile becomes a plain selection again.
     pub fn toggle_graphic_mix(&mut self, layer: &str, graphic: i32) {
-        let mix = self.graphic_mix.entry(layer.to_owned()).or_default();
-        if let Some(index) = mix.iter().position(|value| *value == graphic) {
-            mix.remove(index);
-        } else {
-            mix.push(graphic);
-            mix.sort_unstable();
+        if self.graphic_mix.contains_key(layer) {
+            let mut remaining = None;
+            if let Some(mix) = self.graphic_mix.get_mut(layer) {
+                if let Some(index) = mix.iter().position(|value| *value == graphic) {
+                    mix.remove(index);
+                } else {
+                    mix.push(graphic);
+                    mix.sort_unstable();
+                }
+                if mix.len() <= 1 {
+                    remaining = mix.first().copied();
+                }
+            }
+            if remaining.is_some() || self.graphic_mix.get(layer).is_none_or(Vec::is_empty) {
+                self.graphic_mix.remove(layer);
+                if let Some(value) = remaining {
+                    self.graphic_selection.insert(layer.to_owned(), value);
+                }
+            }
+            return;
         }
-        if mix.is_empty() {
-            self.graphic_mix.remove(layer);
-        } else {
-            self.graphic_selection
-                .insert(layer.to_owned(), mix.first().copied().unwrap_or(graphic));
+        let current = self.graphic_selected(layer);
+        if graphic == current {
+            return;
         }
+        let mut mix = vec![current, graphic];
+        mix.sort_unstable();
+        self.graphic_mix.insert(layer.to_owned(), mix);
     }
 
     /// Selects a palette graphic for `layer`. Layers sharing the same graphics
@@ -388,21 +405,38 @@ impl EditState {
         self.grid_mix.get(layer).map_or(&[], Vec::as_slice)
     }
 
-    /// Toggles one spec value in `layer`'s random mix (Ctrl+click).
+    /// Toggles one spec value in `layer`'s random mix (Ctrl+click), keeping
+    /// the selected spec on the first Ctrl+click and collapsing a one-item mix
+    /// back to a plain selection.
     pub fn toggle_grid_mix(&mut self, layer: &str, value: i32) {
-        let mix = self.grid_mix.entry(layer.to_owned()).or_default();
-        if let Some(index) = mix.iter().position(|item| *item == value) {
-            mix.remove(index);
-        } else {
-            mix.push(value);
-            mix.sort_unstable();
+        if self.grid_mix.contains_key(layer) {
+            let mut remaining = None;
+            if let Some(mix) = self.grid_mix.get_mut(layer) {
+                if let Some(index) = mix.iter().position(|item| *item == value) {
+                    mix.remove(index);
+                } else {
+                    mix.push(value);
+                    mix.sort_unstable();
+                }
+                if mix.len() <= 1 {
+                    remaining = mix.first().copied();
+                }
+            }
+            if remaining.is_some() || self.grid_mix.get(layer).is_none_or(Vec::is_empty) {
+                self.grid_mix.remove(layer);
+                if let Some(value) = remaining {
+                    self.grid_selection.insert(layer.to_owned(), value);
+                }
+            }
+            return;
         }
-        if mix.is_empty() {
-            self.grid_mix.remove(layer);
-        } else {
-            self.grid_selection
-                .insert(layer.to_owned(), mix.first().copied().unwrap_or(value));
+        let current = self.grid_selected(layer);
+        if value == current {
+            return;
         }
+        let mut mix = vec![current, value];
+        mix.sort_unstable();
+        self.grid_mix.insert(layer.to_owned(), mix);
     }
 
     /// Selects one grid palette value and leaves the random mix.
@@ -435,19 +469,64 @@ impl EditState {
         }
     }
 
-    /// Copies the shared editing choices (tool, brush shape, selected tiles,
-    /// random mixes and entity stamps) from another map document so they carry
-    /// over between maps.
-    pub fn inherit_shared_from(&mut self, other: &EditState) {
-        self.tool = other.tool;
-        self.shape = other.shape.clone();
-        self.graphic_selection = other.graphic_selection.clone();
-        self.graphic_mix = other.graphic_mix.clone();
-        self.grid_selection = other.grid_selection.clone();
-        self.grid_mix = other.grid_mix.clone();
-        self.graphic_recent = other.graphic_recent.clone();
-        self.grid_recent = other.grid_recent.clone();
-        self.stamps = other.stamps.clone();
+    /// Captures the editing choices shared between maps.
+    pub fn shared_state(&self) -> SharedEditState {
+        SharedEditState {
+            tool: self.tool,
+            shape: self.shape.clone(),
+            graphic_selection: self.graphic_selection.clone(),
+            graphic_mix: self.graphic_mix.clone(),
+            grid_selection: self.grid_selection.clone(),
+            grid_mix: self.grid_mix.clone(),
+            graphic_recent: self.graphic_recent.clone(),
+            grid_recent: self.grid_recent.clone(),
+            stamps: self.stamps.clone(),
+        }
+    }
+
+    /// Applies one shared editing-choice snapshot, leaving map-specific
+    /// active layer, visibility and selection alone.
+    pub fn apply_shared(&mut self, shared: &SharedEditState) {
+        self.tool = shared.tool;
+        self.shape = shared.shape.clone();
+        self.graphic_selection = shared.graphic_selection.clone();
+        self.graphic_mix = shared.graphic_mix.clone();
+        self.grid_selection = shared.grid_selection.clone();
+        self.grid_mix = shared.grid_mix.clone();
+        self.graphic_recent = shared.graphic_recent.clone();
+        self.grid_recent = shared.grid_recent.clone();
+        self.stamps = shared.stamps.clone();
+    }
+}
+
+/// Editing choices shared across map documents by the app: tool, brush
+/// shape, palette tile/random mix, recent rows and entity stamps.
+#[derive(Debug, Clone)]
+pub struct SharedEditState {
+    pub tool: Tool,
+    pub shape: BrushShape,
+    pub graphic_selection: HashMap<String, i32>,
+    pub graphic_mix: HashMap<String, Vec<i32>>,
+    pub grid_selection: HashMap<String, i32>,
+    pub grid_mix: HashMap<String, Vec<i32>>,
+    pub graphic_recent: HashMap<String, Vec<i32>>,
+    pub grid_recent: HashMap<String, Vec<i32>>,
+    pub stamps: HashMap<String, StampState>,
+}
+
+impl Default for SharedEditState {
+    fn default() -> Self {
+        Self {
+            tool: Tool::Brush,
+            shape: BrushShape::default(),
+            graphic_selection: HashMap::new(),
+            graphic_mix: HashMap::new(),
+            grid_selection: HashMap::new(),
+            grid_mix: HashMap::new(),
+            graphic_recent: HashMap::new(),
+            grid_recent: HashMap::new(),
+            stamps: HashMap::new(),
+        }
     }
 }
 
