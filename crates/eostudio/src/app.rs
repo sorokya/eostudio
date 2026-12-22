@@ -1390,9 +1390,7 @@ impl App {
     /// Removes a recent project entry from the settings and the start page/File menu.
     fn remove_recent_project(&mut self, ui: &mut Ui<Msg>, path: &Path) {
         let key = path.to_string_lossy().into_owned();
-        let before = self.settings.recent_projects.len();
-        self.settings.recent_projects.retain(|entry| entry != &key);
-        if self.settings.recent_projects.len() == before {
+        if !self.settings.remove_recent(&key) {
             return;
         }
         self.save_settings(ui);
@@ -1401,10 +1399,11 @@ impl App {
             self.close_welcome(ui);
             self.show_welcome(ui);
         }
+        let shown = crate::display::display_path(&key);
         status::set_message(
             ui,
             self.status,
-            format!("Removed {key} from recent projects"),
+            format!("Removed {shown} from recent projects"),
         );
     }
 
