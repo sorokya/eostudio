@@ -753,8 +753,16 @@ impl Command {
                 Ok(())
             }
             Self::SetGfxBitmap {
-                file, id, after, ..
+                file,
+                id,
+                before,
+                after,
             } => {
+                project.note_gfx_png_baseline(
+                    file,
+                    *id,
+                    before.as_ref().map(|snapshot| snapshot.png.as_slice()),
+                );
                 set_gfx_snapshot(project, file, *id, after.as_ref());
                 Ok(())
             }
@@ -4729,6 +4737,20 @@ impl UndoStack {
         )
     }
 
+    /// Drops history entries changing one quest's metadata after a reload.
+    pub fn drop_quest_meta(
+        &mut self,
+        key: &Key,
+        save_point: &mut SavePoint,
+        save_cursor: &mut usize,
+    ) -> usize {
+        self.drop_matching(
+            |command| command_targets_quest_meta(command, key),
+            save_point,
+            save_cursor,
+        )
+    }
+
     /// Drops history entries targeting fields whose dotted schema path starts
     /// with one of `prefixes` in `table`. Used when a schema edit changes the
     /// affected fields and open record editors are rebuilt.
@@ -4776,6 +4798,16 @@ fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key
             }
         }
         _ => {}
+    }
+}
+
+fn command_targets_quest_meta(command: &Command, key: &Key) -> bool {
+    match command {
+        Command::SetQuestMeta { key: target, .. } => target == key,
+        Command::Composite(commands) => commands
+            .iter()
+            .any(|command| command_targets_quest_meta(command, key)),
+        _ => false,
     }
 }
 

@@ -167,6 +167,17 @@ struct StringsGridContext {
     read_only: bool,
 }
 
+/// An action waiting for a save (possibly after resolving Changed on Disk
+/// conflicts) before continuing.
+#[derive(Debug, Clone)]
+pub(crate) enum PendingAfterSave {
+    CloseDocument(DocKey),
+    CloseProject,
+    Exit,
+    Switch(PendingSwitch),
+    Import(Box<crate::shell::build::ImportRequest>),
+}
+
 /// A project switch waiting for the Save / Don't Save / Cancel prompt.
 #[derive(Debug, Clone)]
 pub(crate) enum PendingSwitch {
@@ -236,6 +247,11 @@ pub struct App {
     pub(crate) folder_pick: Option<dialogs::folder::FolderPick>,
     pub(crate) loss_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) build_state: crate::shell::build::BuildState,
+    /// The one Changed on Disk dialog for external changes and save conflicts.
+    pub(crate) changed_on_disk_dialog: Option<dialogs::changed_on_disk::ChangedOnDiskDialog>,
+    /// Incremented whenever the open project session changes; background
+    /// builds tied to an older session drop their result.
+    pub(crate) open_generation: u64,
     pub(crate) pending_loss_after_open: Option<crate::dialogs::messages::LossContent>,
     pub(crate) ref_ui: RefUi,
     /// Shared renderer bitmap source for the open project.
@@ -248,6 +264,8 @@ pub struct App {
     lock_repair_prompt: Option<FormId>,
     /// Opening or creating another project waiting for the save-changes prompt.
     pending_switch: Option<PendingSwitch>,
+    /// Action to continue after a save triggered by closing/exiting/switching/importing.
+    pending_after_save: Option<PendingAfterSave>,
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
@@ -445,6 +463,8 @@ impl Application for App {
             folder_pick: None,
             loss_file_dialog: None,
             build_state: crate::shell::build::BuildState::new(),
+            changed_on_disk_dialog: None,
+            open_generation: 0,
             pending_loss_after_open: None,
             ref_ui: RefUi::new(ref_picker),
             bitmaps: None,
@@ -452,6 +472,7 @@ impl Application for App {
             pending_app_close: None,
             lock_repair_prompt: None,
             pending_switch: None,
+            pending_after_save: None,
             map_pick,
             map_pick_targets: Vec::new(),
             map_pick_from: None,
@@ -878,8 +899,8 @@ impl App {
                     .is_some_and(record_editor::has_invalid_input);
                 if invalid {
                     self.focus_document_invalid(ui, &key);
-                } else if self.save_project(ui) {
-                    self.close_document_now(ui, &key);
+                } else {
+                    self.save_project_for(ui, PendingAfterSave::CloseDocument(key));
                 }
             }
             ModalResult::No => {
@@ -1001,18 +1022,14 @@ impl App {
         match action {
             PendingAppClose::Project => match result {
                 ModalResult::Yes => {
-                    if self.save_project(ui) {
-                        self.close_project_now(ui);
-                    }
+                    self.save_project_for(ui, PendingAfterSave::CloseProject);
                 }
                 ModalResult::No => self.close_project_now(ui),
                 _ => {}
             },
             PendingAppClose::Exit => match result {
                 ModalResult::Yes => {
-                    if self.save_project(ui) {
-                        self.exit_now(ui);
-                    }
+                    self.save_project_for(ui, PendingAfterSave::Exit);
                 }
                 ModalResult::No => self.exit_now(ui),
                 _ => {}
@@ -1737,9 +1754,7 @@ impl App {
         };
         match result {
             ModalResult::Yes => {
-                if self.save_project(ui) {
-                    self.complete_project_switch(ui, target);
-                }
+                self.save_project_for(ui, PendingAfterSave::Switch(target));
             }
             ModalResult::No => self.complete_project_switch(ui, target),
             _ => {}
@@ -1759,6 +1774,8 @@ impl App {
     }
 
     pub(crate) fn open_project(&mut self, ui: &mut Ui<Msg>, path: PathBuf) {
+        self.open_generation = self.open_generation.wrapping_add(1);
+        self.build_state.project_changed();
         let path = if path.is_absolute() {
             path
         } else if let Ok(cwd) = std::env::current_dir() {
@@ -1811,6 +1828,12 @@ impl App {
     }
 
     pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
+        self.open_generation = self.open_generation.wrapping_add(1);
+        self.build_state.project_changed();
+        self.pending_after_save = None;
+        if let Some(dialog) = self.changed_on_disk_dialog.take() {
+            ui.close(dialog.form);
+        }
         self.capture_workspace(ui);
         self.close_welcome(ui);
         self.watch.detach();
@@ -1947,17 +1970,107 @@ impl App {
         );
     }
 
+    /// The first step of every save: applies the value still being typed, stops
+    /// on invalid input (no root is returned), then lists the files that are
+    /// newer on disk, so the last typed value is part of that check.
+    fn open_save_conflicts(&mut self, ui: &mut Ui<Msg>) -> (Option<String>, Vec<String>) {
+        let committed = self.commit_focused_edit(ui);
+        if self.block_save_if_invalid(ui) || !committed {
+            return (None, Vec::new());
+        }
+        let Some(root) = self
+            .open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned())
+        else {
+            return (None, Vec::new());
+        };
+        let conflicts = self
+            .open
+            .as_ref()
+            .map(|open| open.project.save_conflicts(&NativeFs, &root))
+            .unwrap_or_default();
+        (Some(root), conflicts)
+    }
+
     pub(crate) fn save_project(&mut self, ui: &mut Ui<Msg>) -> bool {
-        self.save_project_excluding(ui, &[])
+        let (Some(_root), conflicts) = self.open_save_conflicts(ui) else {
+            return false;
+        };
+        if !conflicts.is_empty() {
+            crate::watch::show_save_conflicts(self, ui, &conflicts);
+            return false;
+        }
+        if self.save_project_now(ui) {
+            if let Some(action) = self.pending_after_save.take() {
+                self.run_after_save(ui, action);
+            }
+            true
+        } else {
+            self.pending_after_save = None;
+            false
+        }
+    }
+
+    /// Saves then performs `action`, or keeps it pending behind the Changed on
+    /// Disk dialog when the save must ask first.
+    pub(crate) fn save_project_for(&mut self, ui: &mut Ui<Msg>, action: PendingAfterSave) -> bool {
+        let (Some(_root), conflicts) = self.open_save_conflicts(ui) else {
+            return false;
+        };
+        if !conflicts.is_empty() {
+            self.pending_after_save = Some(action);
+            crate::watch::show_save_conflicts(self, ui, &conflicts);
+            return false;
+        }
+        if self.save_project_now(ui) {
+            self.run_after_save(ui, action);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn cancel_after_save(&mut self) {
+        self.pending_after_save = None;
+    }
+
+    fn run_after_save(&mut self, ui: &mut Ui<Msg>, action: PendingAfterSave) {
+        match action {
+            PendingAfterSave::CloseDocument(key) => self.close_document_now(ui, &key),
+            PendingAfterSave::CloseProject => self.close_project_now(ui),
+            PendingAfterSave::Exit => self.exit_now(ui),
+            PendingAfterSave::Switch(target) => self.complete_project_switch(ui, target),
+            PendingAfterSave::Import(request) => self.launch_import_request(ui, *request),
+        }
     }
 
     /// Saves the project, keeping dirty files in `excluded` off disk and still
     /// dirty in memory (used before Git actions that replace conflicted files).
+    /// Other files that are newer on disk still open the Changed on Disk dialog.
     pub(crate) fn save_project_excluding(
         &mut self,
         ui: &mut Ui<Msg>,
         excluded_paths: &[String],
     ) -> bool {
+        let (Some(_root), mut conflicts) = self.open_save_conflicts(ui) else {
+            return false;
+        };
+        conflicts.retain(|path| !excluded_paths.contains(path));
+        if !conflicts.is_empty() {
+            crate::watch::show_save_conflicts(self, ui, &conflicts);
+            return false;
+        }
+        self.save_now_excluding(ui, excluded_paths)
+    }
+
+    /// Performs the save after any Changed on Disk conflicts were resolved
+    /// (or when Save was chosen as Keep Mine).
+    pub(crate) fn save_project_now(&mut self, ui: &mut Ui<Msg>) -> bool {
+        self.save_now_excluding(ui, &[])
+    }
+
+    fn save_now_excluding(&mut self, ui: &mut Ui<Msg>, excluded_paths: &[String]) -> bool {
         let Some(root) = self
             .open
             .as_ref()
@@ -2021,6 +2134,12 @@ impl App {
     }
 
     fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
+        self.open_generation = self.open_generation.wrapping_add(1);
+        self.build_state.project_changed();
+        self.pending_after_save = None;
+        if let Some(dialog) = self.changed_on_disk_dialog.take() {
+            ui.close(dialog.form);
+        }
         self.pending_app_close = None;
         self.save_panel_columns(ui);
         self.capture_workspace(ui);
@@ -5206,19 +5325,36 @@ impl App {
     ) -> Option<String> {
         let mut changed_gfx_files: Vec<String> = Vec::new();
         for effect in effects {
-            if let ProjectEffect::GfxChanged { file, changes } = effect {
-                for (id, png) in changes {
-                    if let Some(source) = self.bitmaps.as_ref() {
-                        source.set_png_bytes(file, *id, png.clone());
+            match effect {
+                ProjectEffect::GfxChanged { file, changes } => {
+                    for (id, png) in changes {
+                        if let Some(source) = self.bitmaps.as_ref() {
+                            source.set_png_bytes(file, *id, png.clone());
+                        }
+                        if let Some(thumbs) = self.ref_ui.service() {
+                            thumbs.set_bitmap(file, *id, png.clone());
+                        }
+                        self.tree.set_gfx_bitmap(file, *id, png.clone());
                     }
-                    if let Some(thumbs) = self.ref_ui.service() {
-                        thumbs.set_bitmap(file, *id, png.clone());
+                    if !changed_gfx_files.contains(file) {
+                        changed_gfx_files.push(file.clone());
                     }
-                    self.tree.set_gfx_bitmap(file, *id, png.clone());
                 }
-                if !changed_gfx_files.contains(file) {
-                    changed_gfx_files.push(file.clone());
+                ProjectEffect::GfxReloaded { file, ids } => {
+                    for id in ids {
+                        if let Some(source) = self.bitmaps.as_ref() {
+                            source.clear_png_bytes(file, *id);
+                        }
+                        if let Some(thumbs) = self.ref_ui.service() {
+                            thumbs.clear_bitmap(file, *id);
+                        }
+                        self.tree.clear_gfx_bitmap(file, *id);
+                    }
+                    if !changed_gfx_files.contains(file) {
+                        changed_gfx_files.push(file.clone());
+                    }
                 }
+                _ => {}
             }
         }
         if let Some(open) = self.open.as_ref() {
@@ -5259,6 +5395,20 @@ impl App {
                             thumbs.set_bitmap(file, *id, png.clone());
                         }
                         self.tree.set_gfx_bitmap(file, *id, png.clone());
+                    }
+                    if !changed_gfx_files.contains(file) {
+                        changed_gfx_files.push(file.clone());
+                    }
+                }
+                ProjectEffect::GfxReloaded { file, ids } => {
+                    for id in ids {
+                        if let Some(source) = self.bitmaps.as_ref() {
+                            source.clear_png_bytes(file, *id);
+                        }
+                        if let Some(thumbs) = self.ref_ui.service() {
+                            thumbs.clear_bitmap(file, *id);
+                        }
+                        self.tree.clear_gfx_bitmap(file, *id);
                     }
                     if !changed_gfx_files.contains(file) {
                         changed_gfx_files.push(file.clone());
@@ -8826,6 +8976,11 @@ pub(crate) enum ProjectEffect {
     GfxChanged {
         file: String,
         changes: Vec<(u32, Option<Vec<u8>>)>,
+    },
+    /// External disk reload: clear overrides and caches, then refresh docs.
+    GfxReloaded {
+        file: String,
+        ids: Vec<u32>,
     },
     ClientFilesChanged {
         deleted: Vec<String>,

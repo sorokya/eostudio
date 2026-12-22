@@ -1166,6 +1166,28 @@ pub fn undo_label(doc: &QuestDoc, undo: bool) -> Option<&'static str> {
     }
 }
 
+/// Discards unsaved edits on one quest document because its source was
+/// reloaded from disk. Leaves `snapshot_revision` stale so the normal project
+/// refresh updates completion environment, graph and header.
+pub(crate) fn reset_for_reload(
+    ui: &mut Ui<Msg>,
+    quest: &mut QuestDoc,
+    project: &Project,
+    key: &Key,
+) {
+    let Some(source) = project.quests.get(key) else {
+        return;
+    };
+    let dialect = env::dialect_of(source);
+    quest.current = source.text.clone();
+    quest.saved = source.text.clone();
+    quest.saved_dialect = dialect;
+    quest.dialect = dialect;
+    quest.undo.clear();
+    quest.redo.clear();
+    ui[quest.memo].set_text(source.text.clone());
+}
+
 /// Updates quest saved points except for quests whose files were kept dirty.
 pub fn mark_saved_except(app: &mut App, excluded: &std::collections::BTreeSet<String>) {
     for document in &mut app.documents {
