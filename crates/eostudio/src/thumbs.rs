@@ -156,7 +156,7 @@ impl GfxFsSource {
     /// Creates a source rooted at `root` (the project directory, or `""`).
     pub fn new(fs: Arc<dyn Fs>, root: impl Into<String>) -> Self {
         let root = root.into();
-        let root = root.trim_end_matches('/').to_owned();
+        let root = root.trim_end_matches(['/', '\\']).to_owned();
         Self { fs, root }
     }
 
@@ -1768,5 +1768,12 @@ mod tests {
         );
         let image = service.get(&key).expect("refreshed thumbnail");
         assert_eq!(&image.rgba()[centre..centre + 4], &[0, 255, 0, 255]);
+    }
+    #[test]
+    fn gfx_fs_source_trims_a_windows_trailing_backslash_from_the_root() {
+        let source = GfxFsSource::new(Arc::new(MemoryFs::new()), r"C:\project\");
+        assert_eq!(source.png_path("gfx001", 5), "C:\\project/gfx/gfx001/5.png");
+        let source = GfxFsSource::new(Arc::new(MemoryFs::new()), "project/");
+        assert_eq!(source.png_path("gfx001", 5), "project/gfx/gfx001/5.png");
     }
 }
