@@ -480,8 +480,6 @@ pub enum GfxSheetAction {
     Clear,
     MoveLeft,
     MoveRight,
-    AddFrame,
-    RemoveFrame,
     ZoomIn,
     ZoomOut,
     ZoomFit,
