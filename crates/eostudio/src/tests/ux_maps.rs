@@ -1541,6 +1541,26 @@ fn r2_maps_review_screenshots() {
             },
         );
 
+        // Active Specs layer with its eye off stays drawn lightly.
+        if let Some(grid_layer) = schema.map.as_ref().and_then(|map| map.grid_layers.first()) {
+            let specs_key = grid_layer.key.clone();
+            ux_send_map_edit(
+                h,
+                &doc,
+                MapEditMsg::SetActiveLayer(LayerId::Grid(specs_key.clone())),
+            );
+            ux_send_map_edit(
+                h,
+                &doc,
+                MapEditMsg::ToggleLayerVisibility {
+                    layer: LayerId::Grid(specs_key),
+                    visible: false,
+                },
+            );
+            let _ = h.render();
+            save_app_screenshot(h, &format!("r2-maps-{prefix}-specs-active-{suffix}.png"));
+        }
+
         // Item 6: NPC spawns with no NPC chosen.
         if let Some(npc_layer) = entity_layer_by_role(&schema, "npc_spawn") {
             let layer_key = npc_layer.key.clone();

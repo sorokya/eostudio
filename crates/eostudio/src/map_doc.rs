@@ -101,7 +101,7 @@ impl Default for MapViewState {
             grid_layers: Vec::new(),
             entity_layers: Vec::new(),
             show_editor_overlays: true,
-            show_specs: true,
+            show_specs: false,
             show_iso_grid: false,
             show_npcs: true,
             show_items: true,

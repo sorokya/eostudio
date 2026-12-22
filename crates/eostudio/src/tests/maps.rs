@@ -1070,6 +1070,8 @@ fn f2_map_view_fixes_and_screenshots() {
     let specs_doc = DocKey::Map(specs_key);
     h.send(Msg::Document(DocumentMsg::Open(specs_doc.clone())));
     h.render();
+    click_toolbar_button(&mut h, crate::shell::toolbar::SPECS);
+    h.render();
     let specs_viewport = {
         let mapdoc = h.app().documents[doc_index(&h, &specs_doc)]
             .map
@@ -1234,6 +1236,7 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
     h.render();
     let source_index = doc_index(&h, &source_doc);
     click_toolbar_button(&mut h, crate::shell::toolbar::GRID);
+    click_toolbar_button(&mut h, crate::shell::toolbar::SPECS);
     h.render();
     {
         let map = h.app().documents[source_index]
@@ -1241,7 +1244,7 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
             .as_ref()
             .expect("source map state");
         assert!(map.show_iso_grid, "grid toggle enabled");
-        assert!(map.show_specs, "specs shown by default");
+        assert!(map.show_specs, "specs toggle enabled");
     }
     let saved = Settings::load();
     assert!(

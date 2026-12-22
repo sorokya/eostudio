@@ -522,11 +522,6 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     // 2. Aeven stacked spawns at 100% and 200% with the tooltip.
     m47_v1_close_all_docs(&mut h);
     let map_doc = m47_v1_open_map(&mut h, &stack_key);
-    h.send(Msg::Map(MapMsg::ToggleSpecs {
-        doc: map_doc.clone(),
-        visible: false,
-    }));
-    let _ = h.render();
     for zoom in [100u16, 200] {
         h.send(Msg::Map(MapMsg::SetZoom {
             doc: map_doc.clone(),

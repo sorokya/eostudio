@@ -4713,7 +4713,7 @@ fn r2_maps_live_strokes_finalize_on_every_interruption() {
 }
 
 #[test]
-fn r2_maps_active_layer_is_always_drawn_and_specs_default_light() {
+fn r2_maps_active_layer_is_always_drawn_and_specs_overlay_light() {
     let Some((_temp, _hooks, mut h, map_key, project)) = open_town_fixture("r2-active") else {
         eprintln!("skipping r2 active layer test: test data missing");
         return;
@@ -4731,8 +4731,8 @@ fn r2_maps_active_layer_is_always_drawn_and_specs_default_light() {
     let specs_key = map_schema.grid_layers[0].key.clone();
     let viewport = map_doc_at(&h, &doc).viewport;
     assert!(
-        map_doc_at(&h, &doc).show_specs,
-        "Specs is shown by default in a newly opened map"
+        !map_doc_at(&h, &doc).show_specs,
+        "Specs stays hidden by default in a newly opened map"
     );
     let _ = h.render();
     let spec_sprite = |h: &mut Harness<App>| {
@@ -4749,7 +4749,21 @@ fn r2_maps_active_layer_is_always_drawn_and_specs_default_light() {
             })
             .count()
     };
-    assert!(spec_sprite(&mut h) > 0, "default Specs draws spec glyphs");
+    assert_eq!(
+        spec_sprite(&mut h),
+        0,
+        "hidden Specs draws no spec glyphs by default"
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Grid(specs_key.clone()),
+            visible: true,
+        },
+    );
+    let _ = h.render();
+    assert!(spec_sprite(&mut h) > 0, "shown Specs draws spec glyphs");
     let spec_alpha = h.ui()[viewport]
         .renderer()
         .scene()
@@ -4768,7 +4782,7 @@ fn r2_maps_active_layer_is_always_drawn_and_specs_default_light() {
         .expect("spec glyph uses alpha blend");
     assert!(
         spec_alpha <= 110,
-        "default Specs overlay stays light enough to read the map: alpha {spec_alpha}"
+        "Specs overlay stays light enough to read the map: alpha {spec_alpha}"
     );
 
     // Active graphic layer stays drawn when its eye is off.
