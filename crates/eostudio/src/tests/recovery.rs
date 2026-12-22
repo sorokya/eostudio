@@ -75,6 +75,14 @@ fn newest_state_text(session_dir: &Path) -> String {
     fs::read_to_string(snapshot.join("state.toml")).expect("snapshot state")
 }
 
+/// True once a session folder holds a complete snapshot. The session folder
+/// itself appears earlier, while the snapshot is still being written.
+fn has_complete_snapshot(project_dir: &Path) -> bool {
+    crate::recovery::session_dirs_for_test(project_dir)
+        .iter()
+        .any(|dir| crate::recovery::newest_snapshot_dir_for_test(dir).is_some())
+}
+
 fn open_item(h: &mut Harness<App>, name: &str) {
     let doc = DocKey::Record {
         table: "items".to_owned(),
@@ -122,7 +130,7 @@ fn recovery_timer_writes_snapshot_and_restore_puts_back_unsaved_edits() {
     h.run_timers_after(Duration::from_millis(3100));
     let _ = h.render();
     wait_until(&mut h, "recovery snapshot after edit", |_| {
-        !crate::recovery::session_dirs_for_test(&project_dir).is_empty()
+        has_complete_snapshot(&project_dir)
     });
     let sessions = crate::recovery::session_dirs_for_test(&project_dir);
     assert_eq!(sessions.len(), 1);
@@ -206,9 +214,7 @@ fn recovery_decide_later_keeps_data_and_discard_removes_it() {
     open_item(&mut h, "Later Sword");
     h.run_timers_after(Duration::from_millis(3100));
     let _ = h.render();
-    wait_until(&mut h, "snapshot", |_| {
-        !crate::recovery::session_dirs_for_test(&project_dir).is_empty()
-    });
+    wait_until(&mut h, "snapshot", |_| has_complete_snapshot(&project_dir));
     crash(&mut h);
     drop(h);
     drop(hooks);
@@ -304,7 +310,7 @@ fn recovery_ignores_damaged_data_unsafe_paths_and_other_live_windows() {
     let (mut app1, _hooks1) = reopen(&config, &project_dir);
     open_item(&mut app1, "Window One");
     wait_until(&mut app1, "snapshot", |_| {
-        !crate::recovery::session_dirs_for_test(&project_dir).is_empty()
+        has_complete_snapshot(&project_dir)
     });
     let before = crate::recovery::session_dirs_for_test(&project_dir);
     let (mut app2, hooks2) = reopen(&config, &project_dir);
@@ -953,7 +959,7 @@ fn recovery_after_save_with_unsaved_excluded_reschedules_snapshot() {
     h.run_timers_after(Duration::from_millis(3100));
     let _ = h.render();
     wait_until(&mut h, "rescheduled snapshot exists", |_| {
-        !crate::recovery::session_dirs_for_test(&project_dir).is_empty()
+        has_complete_snapshot(&project_dir)
     });
     let session = crate::recovery::session_dirs_for_test(&project_dir)
         .into_iter()
