@@ -525,6 +525,75 @@ impl Project {
         !self.dirty.is_empty()
     }
 
+    /// Project-relative paths that the next save would write or delete.
+    /// Deleted entries are included so callers can stage the deletion.
+    pub fn dirty_paths(&self) -> Vec<String> {
+        let mut paths = BTreeSet::new();
+        for table in &self.dirty.schemas {
+            paths.insert(format!("{SCHEMA_DIR}/{table}.toml"));
+        }
+        for relative in &self.dirty.backups {
+            paths.insert(format!("{BACKUP_DIR}/{relative}"));
+        }
+        for (table, key) in self
+            .dirty
+            .records
+            .iter()
+            .chain(self.dirty.deleted_records.iter())
+        {
+            paths.insert(format!("{table}/{key}.toml"));
+        }
+        for key in self.dirty.maps.iter().chain(self.dirty.deleted_maps.iter()) {
+            paths.insert(format!("{MAPS_DIR}/{key}.toml"));
+        }
+        for key in &self.dirty.quests {
+            if let Some(source) = self.quests.get(key) {
+                paths.insert(format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()));
+            }
+        }
+        paths.extend(self.dirty.deleted_quests.iter().cloned());
+        for key in &self.dirty.quest_meta {
+            if self.quest_meta.contains_key(key) {
+                paths.insert(format!("{QUESTS_DIR}/{key}.toml"));
+            }
+        }
+        paths.extend(self.dirty.deleted_quest_meta.iter().cloned());
+        for relative in &self.dirty.passthrough {
+            paths.insert(format!("{PASSTHROUGH_DIR}/{relative}"));
+        }
+        for relative in &self.dirty.deleted_passthrough {
+            paths.insert(format!("{PASSTHROUGH_DIR}/{relative}"));
+        }
+        for relative in &self.dirty.client_files {
+            paths.insert(format!("{CLIENT_DIR}/{relative}"));
+        }
+        for relative in &self.dirty.deleted_client_files {
+            paths.insert(format!("{CLIENT_DIR}/{relative}"));
+        }
+        for file in &self.dirty.gfx_meta {
+            paths.insert(format!("{GFX_DIR}/{file}/_meta.toml"));
+        }
+        for file in &self.dirty.deleted_gfx_meta {
+            paths.insert(format!("{GFX_DIR}/{file}/_meta.toml"));
+        }
+        for (file, id) in &self.dirty.gfx_pngs {
+            paths.insert(format!("{GFX_DIR}/{file}/{id}.png"));
+        }
+        for (file, id) in &self.dirty.deleted_gfx_pngs {
+            paths.insert(format!("{GFX_DIR}/{file}/{id}.png"));
+        }
+        if self.dirty.lock {
+            paths.insert(LOCK_FILE.to_owned());
+        }
+        if self.dirty.manifest {
+            paths.insert(MANIFEST_FILE.to_owned());
+        }
+        if self.dirty.formulas {
+            paths.insert(FORMULAS_FILE.to_owned());
+        }
+        paths.into_iter().collect()
+    }
+
     /// Monotonic revision changed by every model mutation.
     pub fn revision(&self) -> u64 {
         self.revision

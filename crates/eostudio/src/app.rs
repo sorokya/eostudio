@@ -574,7 +574,8 @@ impl App {
                     {
                         self.handle_problems(ui, crate::msg::ProblemsMsg::PlacesMenu { row });
                     }
-                } else if !crate::map_edit::context_menu::map_context_menu(self, ui, point)
+                } else if !git_panel::list_keyboard_context_menu(self, ui, point)
+                    && !crate::map_edit::context_menu::map_context_menu(self, ui, point)
                     && !git_panel::editor_context_menu(self, ui, point)
                 {
                     self.handle_tree_message(ui, TreeMsg::ContextMenu(point));
@@ -833,7 +834,7 @@ impl App {
     }
 
     /// Whether closing the project or exiting would lose unsaved edits.
-    fn has_unsaved_changes(&self) -> bool {
+    pub(crate) fn has_unsaved_changes(&self) -> bool {
         self.open
             .as_ref()
             .is_some_and(|open| open.project.is_dirty())
