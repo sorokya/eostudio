@@ -45,6 +45,18 @@ pub enum ReloadChange {
         key: Key,
         removed: bool,
     },
+    QuestMeta {
+        key: Key,
+        removed: bool,
+    },
+    GfxBitmap {
+        file: String,
+        id: u32,
+        removed: bool,
+    },
+    GfxMeta {
+        file: String,
+    },
     ClientFile {
         relative: String,
         removed: bool,
@@ -69,6 +81,8 @@ impl ReloadChange {
             Self::Record { removed: true, .. }
                 | Self::Map { removed: true, .. }
                 | Self::Quest { removed: true, .. }
+                | Self::QuestMeta { removed: true, .. }
+                | Self::GfxBitmap { removed: true, .. }
                 | Self::ClientFile { removed: true, .. }
                 | Self::Passthrough { removed: true, .. }
         )
@@ -93,6 +107,15 @@ impl ReloadChange {
                 "{} quest {key}",
                 if *removed { "Removed" } else { "Reloaded" }
             ),
+            Self::QuestMeta { key, removed } => format!(
+                "{} quest metadata {key}",
+                if *removed { "Removed" } else { "Reloaded" }
+            ),
+            Self::GfxBitmap { file, id, removed } => format!(
+                "{} graphics bitmap {file}/{id}",
+                if *removed { "Removed" } else { "Reloaded" }
+            ),
+            Self::GfxMeta { file } => format!("Reloaded graphics metadata {file}"),
             Self::ClientFile { relative, removed } => format!(
                 "{} client file {relative}",
                 if *removed { "Removed" } else { "Reloaded" }
@@ -126,6 +149,9 @@ pub struct ReloadReport {
     pub errors: Vec<ReloadError>,
     /// Whether a conflicted `ids.lock.toml` was repaired (the lock is marked dirty).
     pub lock_repaired: bool,
+    /// Paths whose disk content was actually loaded into the model. Used to
+    /// clear document undo/unsaved state only when something really reloaded.
+    pub reloaded_paths: Vec<String>,
 }
 
 impl ReloadReport {
@@ -349,11 +375,25 @@ impl Project {
             .iter()
             .filter_map(|path| normalize_relative(path))
             .collect();
+        let mut any_changes = false;
         for relative in unique {
             if ignore_own_saves && self.matches_saved_content_normalized(fs, root, &relative) {
                 continue;
             }
+            let changes_before = report.changes.len();
+            let errors_before = report.errors.len();
+            let repaired_before = report.lock_repaired;
             self.reload_one(fs, root, &relative, &mut report);
+            if report.errors.len() == errors_before
+                && (report.changes.len() > changes_before
+                    || (report.lock_repaired && !repaired_before))
+            {
+                report.reloaded_paths.push(relative);
+                any_changes = true;
+            }
+        }
+        if any_changes {
+            self.refresh_clean_after_reload(fs, root, &report.reloaded_paths);
         }
         report
     }
@@ -390,6 +430,12 @@ impl Project {
                 if let Some(rest) = relative.strip_prefix(&format!("{QUESTS_DIR}/"))
                     && !rest.contains('/')
                 {
+                    if let Some(stem) = rest.strip_suffix(".toml") {
+                        if let Ok(key) = Key::new(stem) {
+                            self.reload_quest_meta(fs, &full, relative, key, report);
+                        }
+                        return;
+                    }
                     if let Some((stem, extension)) = rest.split_once('.')
                         && let (Ok(key), Some(dialect)) =
                             (Key::new(stem), QuestDialect::from_extension(extension))
@@ -406,8 +452,31 @@ impl Project {
                     self.reload_passthrough(fs, &full, rest, report);
                     return;
                 }
-                if relative.starts_with("gfx/") {
-                    // Graphics PNGs and metadata are outside the M10 C reload scope.
+                if let Some(rest) = relative.strip_prefix("gfx/")
+                    && let Some((file, leaf)) = rest.split_once('/')
+                    && !leaf.contains('/')
+                {
+                    if leaf == "_meta.toml" {
+                        match super::graphics::reload_gfx_meta(self, fs, root, file) {
+                            Ok(true) => report.change(ReloadChange::GfxMeta {
+                                file: file.to_owned(),
+                            }),
+                            Ok(false) => {}
+                            Err(error) => report.error(relative, error.to_string()),
+                        }
+                    } else if let Some(stem) = leaf.strip_suffix(".png")
+                        && let Ok(id) = stem.parse::<u32>()
+                    {
+                        match super::graphics::reload_gfx_bitmap(self, fs, root, file, id) {
+                            Ok((true, removed)) => report.change(ReloadChange::GfxBitmap {
+                                file: file.to_owned(),
+                                id,
+                                removed,
+                            }),
+                            Ok((false, _)) => {}
+                            Err(error) => report.error(relative, error.to_string()),
+                        }
+                    }
                     return;
                 }
                 if let Some((table, rest)) = relative.split_once('/')
@@ -872,6 +941,62 @@ impl Project {
         }
     }
 
+    fn reload_quest_meta(
+        &mut self,
+        fs: &dyn super::Fs,
+        path: &str,
+        relative: &str,
+        key: Key,
+        report: &mut ReloadReport,
+    ) {
+        let dirty_had = self.dirty.quest_meta.contains(&key)
+            || self.dirty.deleted_quest_meta.contains(relative);
+        if !fs.exists(path).unwrap_or(false) {
+            let existed = self.quest_meta.shift_remove(&key).is_some();
+            self.dirty.quest_meta.remove(&key);
+            self.dirty.deleted_quest_meta.remove(relative);
+            if existed || dirty_had {
+                self.touch();
+                report.change(ReloadChange::QuestMeta { key, removed: true });
+            }
+            return;
+        }
+        let text = match read_utf8(fs, path) {
+            Ok(text) => text,
+            Err(error) => {
+                report.error(relative, error);
+                return;
+            }
+        };
+        let meta = match super::QuestMeta::from_toml(&key, &text) {
+            Ok(meta) => meta,
+            Err(error) => {
+                report.error(relative, error);
+                return;
+            }
+        };
+        let next = if meta.is_empty() { None } else { Some(meta) };
+        let previous = self.quest_meta.get(&key).cloned();
+        let changed = previous != next;
+        self.dirty.quest_meta.remove(&key);
+        self.dirty.deleted_quest_meta.remove(relative);
+        match next {
+            Some(meta) => {
+                self.quest_meta.insert(key.clone(), meta);
+            }
+            None => {
+                self.quest_meta.shift_remove(&key);
+            }
+        }
+        if changed || dirty_had {
+            self.touch();
+            report.change(ReloadChange::QuestMeta {
+                key: key.clone(),
+                removed: !self.quest_meta.contains_key(&key),
+            });
+        }
+    }
+
     fn reload_quest(
         &mut self,
         fs: &dyn super::Fs,
@@ -1243,5 +1368,129 @@ _high_water = 2
         let text = String::from_utf8(fs.read(&path("ids.lock.toml")).unwrap()).unwrap();
         assert!(!idlock::has_conflict_markers(&text));
         assert_eq!(text, project.lock.to_toml());
+    }
+
+    #[test]
+    fn external_gfx_png_meta_and_quest_meta_reload_and_clear_baselines() {
+        use crate::project::QuestMeta;
+        use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image};
+        use eostudio_egf::png::encode_png;
+
+        let fs = MemoryFs::new();
+        let mut project = Project::from_preset("0.3.x", "Gfx Reload").unwrap();
+        let quest_key = key("intro");
+        project.insert_quest(
+            quest_key.clone(),
+            QuestSource {
+                dialect: QuestDialect::Original,
+                text: "state Start\n{\n}\n".to_owned(),
+            },
+        );
+        project.set_quest_meta(
+            quest_key.clone(),
+            Some(QuestMeta {
+                title: "Old Title".to_owned(),
+            }),
+        );
+        let first = Rgba8Image::new(2, 2, [255, 0, 0, 255].repeat(4)).unwrap();
+        let second = Rgba8Image::new(2, 2, [0, 255, 0, 255].repeat(4)).unwrap();
+        let first_png = encode_png(&first).unwrap();
+        let second_png = encode_png(&second).unwrap();
+        let format = BitmapFormat::default_new();
+        project.gfx_insert_png("gfx003", 7, first_png.clone(), format.clone());
+        project.save(&fs, "proj").unwrap();
+        let mut project = Project::load(&fs, "proj").unwrap();
+
+        // External PNG bytes change: reload reports it, clears dirty, and
+        // updates the clean baseline so a later save is not a conflict.
+        fs.write(&path("gfx/gfx003/7.png"), &second_png).unwrap();
+        let report = project.reload_changed(&fs, "proj", &["gfx/gfx003/7.png".to_owned()]);
+        assert_eq!(report.errors, Vec::new());
+        assert_eq!(
+            report.changes,
+            vec![ReloadChange::GfxBitmap {
+                file: "gfx003".to_owned(),
+                id: 7,
+                removed: false,
+            }]
+        );
+        assert_eq!(report.reloaded_paths, vec!["gfx/gfx003/7.png".to_owned()]);
+        assert_eq!(
+            project.gfx_png_bytes(&fs, "proj", "gfx003", 7).unwrap(),
+            second_png
+        );
+        assert!(project.save_conflicts(&fs, "proj").is_empty());
+
+        // External _meta.toml change reloads metadata and is reported.
+        let meta_path = path("gfx/gfx003/_meta.toml");
+        let mut meta_text = String::from_utf8(fs.read(&meta_path).unwrap()).unwrap();
+        meta_text.push_str("\n# external\n");
+        fs.write(&meta_path, meta_text.as_bytes()).unwrap();
+        let report = project.reload_changed(&fs, "proj", &["gfx/gfx003/_meta.toml".to_owned()]);
+        assert_eq!(
+            report.changes,
+            vec![ReloadChange::GfxMeta {
+                file: "gfx003".to_owned()
+            }]
+        );
+
+        // External quest metadata .toml reloads the title instead of being skipped.
+        let quest_meta_text = fs.read(&path("quests/intro.toml")).unwrap();
+        let edited = String::from_utf8(quest_meta_text)
+            .unwrap()
+            .replace("Old Title", "New Title");
+        fs.write(&path("quests/intro.toml"), edited.as_bytes())
+            .unwrap();
+        let report = project.reload_changed(&fs, "proj", &["quests/intro.toml".to_owned()]);
+        assert_eq!(
+            report.changes,
+            vec![ReloadChange::QuestMeta {
+                key: quest_key.clone(),
+                removed: false
+            }]
+        );
+        assert_eq!(project.quest_meta[&quest_key].title, "New Title");
+        assert!(!project.is_dirty());
+        assert!(project.save_conflicts(&fs, "proj").is_empty());
+    }
+
+    #[test]
+    fn external_record_reload_refreshes_clean_baseline_and_detects_save_conflict() {
+        let fs = MemoryFs::new();
+        let mut project = Project::from_preset("0.3.x", "Conflicts").unwrap();
+        let schema = project.schema("items").unwrap().clone();
+        let sword = key("sword");
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str("Sword".to_owned()));
+        project.insert_record("items", sword.clone(), record);
+        project.save(&fs, "proj").unwrap();
+        let mut project = Project::load(&fs, "proj").unwrap();
+
+        // Dirty studio edit with the same disk content is not a conflict.
+        project
+            .record_mut("items", &sword)
+            .unwrap()
+            .insert("name".into(), Value::Str("Mine".to_owned()));
+        assert!(project.save_conflicts(&fs, "proj").is_empty());
+
+        // A newer disk version conflicts with the unsaved edit.
+        let disk_text = String::from_utf8(fs.read(&path("items/sword.toml")).unwrap())
+            .unwrap()
+            .replace("Sword", "Disk");
+        fs.write(&path("items/sword.toml"), disk_text.as_bytes())
+            .unwrap();
+        assert_eq!(
+            project.save_conflicts(&fs, "proj"),
+            vec!["items/sword.toml".to_owned()]
+        );
+
+        // Reloading the disk version clears the conflict baseline.
+        let report = project.reload_changed_forced(&fs, "proj", &["items/sword.toml".to_owned()]);
+        assert_eq!(report.changes.len(), 1);
+        assert_eq!(
+            project.tables["items"][&sword].get("name"),
+            Some(&Value::Str("Disk".to_owned()))
+        );
+        assert!(project.save_conflicts(&fs, "proj").is_empty());
     }
 }

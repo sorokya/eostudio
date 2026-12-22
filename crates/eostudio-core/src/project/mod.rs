@@ -20,6 +20,7 @@
 //! items marked dirty, compares bytes before writing, and deletes files of
 //! removed items.
 
+pub mod build_merge;
 pub mod fs;
 pub mod graphics;
 pub mod manifest;
@@ -49,6 +50,7 @@ use crate::schema::{ClientStringSchema, EnumAttrValue, PreviewPane, Role, Schema
 use crate::text::decode_cp1252;
 use eostudio_quest::Catalog;
 
+pub use build_merge::BuildMergeReport;
 pub use fs::{DirEntry, Fs, FsError, MemoryFs};
 pub use graphics::{GfxBitmap, GfxFile, GraphicsStore};
 pub use manifest::{
@@ -314,6 +316,9 @@ pub struct Project {
     /// Canonical content hashes of the project files at load/save, used to clear
     /// dirty markers when undo returns an item to its saved content.
     clean_content: BTreeMap<String, String>,
+    /// Hashes of the actual bytes read from / written to disk at load, save or
+    /// external reload, used to detect a newer disk version before saving.
+    disk_baseline: BTreeMap<String, String>,
     /// Incremented after every successful studio save.
     save_generation: u64,
     dirty: Dirty,
@@ -393,6 +398,7 @@ impl Project {
             revision: 0,
             saved_content: BTreeMap::new(),
             clean_content: BTreeMap::new(),
+            disk_baseline: BTreeMap::new(),
             save_generation: 0,
             dirty,
         })
@@ -969,10 +975,171 @@ impl Project {
         removed
     }
 
+    /// Project-relative paths that [`Self::save`] would write or delete right
+    /// now. Mirrors the dirty-set traversal in `save` without serialising.
+    pub fn pending_save_paths(&self) -> Vec<String> {
+        let mut paths: BTreeSet<String> = BTreeSet::new();
+        for table in &self.dirty.schemas {
+            if self.schema_files.contains_key(table) {
+                paths.insert(format!("{SCHEMA_DIR}/{table}.toml"));
+            }
+        }
+        for relative in &self.dirty.backups {
+            paths.insert(format!("{BACKUP_DIR}/{relative}"));
+        }
+        if self.dirty.manifest {
+            paths.insert(MANIFEST_FILE.to_owned());
+        }
+        if self.dirty.lock {
+            paths.insert(LOCK_FILE.to_owned());
+        }
+        if self.dirty.formulas {
+            paths.insert(FORMULAS_FILE.to_owned());
+        }
+        for (table, key) in &self.dirty.records {
+            if self
+                .dirty
+                .deleted_records
+                .contains(&(table.clone(), key.clone()))
+            {
+                continue;
+            }
+            if self
+                .tables
+                .get(table)
+                .is_some_and(|records| records.contains_key(key))
+            {
+                paths.insert(format!("{table}/{key}.toml"));
+            }
+        }
+        for (table, key) in &self.dirty.deleted_records {
+            paths.insert(format!("{table}/{key}.toml"));
+        }
+        for key in &self.dirty.maps {
+            if self.map_documents.contains_key(key) {
+                paths.insert(format!("{MAPS_DIR}/{key}.toml"));
+            }
+        }
+        for key in &self.dirty.deleted_maps {
+            paths.insert(format!("{MAPS_DIR}/{key}.toml"));
+        }
+        for key in &self.dirty.quests {
+            if let Some(source) = self.quests.get(key) {
+                paths.insert(format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()));
+            }
+        }
+        for key in &self.dirty.quest_meta {
+            if !self.quest_meta.contains_key(key) || self.quests.contains_key(key) {
+                paths.insert(format!("{QUESTS_DIR}/{key}.toml"));
+            }
+        }
+        for relative in &self.dirty.deleted_quests {
+            paths.insert(relative.clone());
+        }
+        for relative in &self.dirty.deleted_quest_meta {
+            paths.insert(relative.clone());
+        }
+        for relative in &self.dirty.passthrough {
+            if self.passthrough.contains_key(relative) {
+                paths.insert(format!("{PASSTHROUGH_DIR}/{relative}"));
+            }
+        }
+        for relative in &self.dirty.deleted_passthrough {
+            paths.insert(format!("{PASSTHROUGH_DIR}/{relative}"));
+        }
+        for relative in &self.dirty.client_files {
+            if self.client_files.contains_key(relative) {
+                paths.insert(format!("{CLIENT_DIR}/{relative}"));
+            }
+        }
+        for relative in &self.dirty.deleted_client_files {
+            paths.insert(format!("{CLIENT_DIR}/{relative}"));
+        }
+        for file in &self.dirty.gfx_meta {
+            if self.graphics.files.contains_key(file) {
+                paths.insert(format!("{GFX_DIR}/{file}/_meta.toml"));
+            }
+        }
+        for file in &self.dirty.deleted_gfx_meta {
+            paths.insert(format!("{GFX_DIR}/{file}/_meta.toml"));
+        }
+        for (file, id) in &self.dirty.gfx_pngs {
+            if self
+                .graphics
+                .files
+                .get(file)
+                .is_some_and(|gfx| gfx.bitmaps.contains_key(id))
+            {
+                paths.insert(format!("{GFX_DIR}/{file}/{id}.png"));
+            }
+        }
+        for (file, id) in &self.dirty.deleted_gfx_pngs {
+            paths.insert(format!("{GFX_DIR}/{file}/{id}.png"));
+        }
+        paths.into_iter().collect()
+    }
+
+    /// Dirty paths whose on-disk content no longer matches the version this
+    /// project loaded or last saved. A save would overwrite those newer disk
+    /// versions, so the app asks the user first.
+    pub fn save_conflicts(&self, fs: &dyn Fs, root: &str) -> Vec<String> {
+        let mut conflicts = Vec::new();
+        for relative in self.pending_save_paths() {
+            let full = join(root, &relative);
+            let unchanged = match self.disk_baseline.get(&relative) {
+                Some(hash) => fs
+                    .read(&full)
+                    .is_ok_and(|bytes| hash_bytes(&bytes) == *hash),
+                None => matches!(fs.exists(&full), Ok(false)),
+            };
+            if !unchanged {
+                conflicts.push(relative);
+            }
+        }
+        conflicts
+    }
+
+    /// Refreshes the canonical clean-content hashes for non-dirty files after
+    /// an external reload. Dirty paths keep their loaded/saved baseline so a
+    /// later save can still detect a newer disk version on them.
+    fn refresh_clean_after_reload(&mut self, fs: &dyn Fs, root: &str, reloaded_paths: &[String]) {
+        for relative in reloaded_paths {
+            let full = join(root, relative);
+            match fs.read(&full) {
+                Ok(bytes) => {
+                    self.disk_baseline
+                        .insert(relative.clone(), hash_bytes(&bytes));
+                }
+                Err(_) => {
+                    self.disk_baseline.remove(relative);
+                }
+            }
+        }
+        let snapshot = self.canonical_snapshot();
+        let old: Vec<String> = self
+            .clean_content
+            .keys()
+            .filter(|path| !path.starts_with("gfx/"))
+            .cloned()
+            .collect();
+        for path in old {
+            if !self.has_unsaved_path(&path) {
+                self.clean_content.remove(&path);
+            }
+        }
+        for (path, hash) in snapshot {
+            if !self.has_unsaved_path(&path) {
+                self.clean_content.insert(path, hash);
+            }
+        }
+    }
+
     /// Loads a project from `root` through `fs`.
     pub fn load(fs: &dyn Fs, root: &str) -> Result<Self, ProjectError> {
         let manifest_path = join(root, MANIFEST_FILE);
         let manifest_bytes = fs.read(&manifest_path)?;
+        let mut disk_baseline = BTreeMap::new();
+        disk_baseline.insert(MANIFEST_FILE.to_owned(), hash_bytes(&manifest_bytes));
         let manifest_text = utf8(&manifest_path, &manifest_bytes)?;
         let manifest = Manifest::from_toml(&manifest_text)?;
 
@@ -1030,6 +1197,7 @@ impl Project {
         let mut sources = IndexMap::new();
         for (table, path) in schema_entries {
             let bytes = fs.read(&path)?;
+            disk_baseline.insert(format!("{SCHEMA_DIR}/{table}.toml"), hash_bytes(&bytes));
             let source = utf8(&path, &bytes)?;
             sources.insert(table.clone(), source.clone());
             pending.push((table, path, source));
@@ -1100,6 +1268,10 @@ impl Project {
         let mut string_schema = ClientStringSchema::default();
         if let Some(path) = strings_schema_path {
             let bytes = fs.read(&path)?;
+            disk_baseline.insert(
+                format!("{SCHEMA_DIR}/{STRINGS_SCHEMA_TABLE}.toml"),
+                hash_bytes(&bytes),
+            );
             let source = utf8(&path, &bytes)?;
             let parsed = Schema::parse(&path, &source, &known_refs).map_err(|errors| {
                 ProjectError::Schema {
@@ -1116,6 +1288,7 @@ impl Project {
         let mut lock_repaired = false;
         let lock = if fs.exists(&lock_path)? {
             let bytes = fs.read(&lock_path)?;
+            disk_baseline.insert(LOCK_FILE.to_owned(), hash_bytes(&bytes));
             let text = utf8(&lock_path, &bytes)?;
             if idlock::has_conflict_markers(&text) {
                 let repair = idlock::repair_conflicted_lock(&text)?;
@@ -1280,10 +1453,19 @@ impl Project {
         let mut passthrough = IndexMap::new();
         let mut client_files = IndexMap::new();
         for (job, result) in jobs.iter().zip(results) {
-            let parsed = result.map_err(|message| ProjectError::Parse {
+            let (parsed, disk_hash) = result.map_err(|message| ProjectError::Parse {
                 path: job.path.clone(),
                 message,
             })?;
+            let relative = if root.is_empty() {
+                job.path.clone()
+            } else {
+                job.path
+                    .strip_prefix(&format!("{root}/"))
+                    .unwrap_or(&job.path)
+                    .to_owned()
+            };
+            disk_baseline.insert(relative, disk_hash);
             match parsed {
                 ParsedJob::Record {
                     table,
@@ -1326,7 +1508,10 @@ impl Project {
                 }
             }
         }
-        let graphics = graphics::load_graphics(fs, root)?;
+        let (graphics, gfx_meta_files) = graphics::load_graphics(fs, root)?;
+        for (file, bytes) in &gfx_meta_files {
+            disk_baseline.insert(format!("{GFX_DIR}/{file}/_meta.toml"), hash_bytes(bytes));
+        }
 
         let mut dirty = Dirty::default();
         if lock_repaired {
@@ -1334,6 +1519,7 @@ impl Project {
         }
         let formulas_path = join(root, FORMULAS_FILE);
         let bytes = fs.read(&formulas_path)?;
+        disk_baseline.insert(FORMULAS_FILE.to_owned(), hash_bytes(&bytes));
         let text = utf8(&formulas_path, &bytes)?;
         let formulas = Formulas::from_toml(&text)?;
         let mut load_notes = Vec::new();
@@ -1347,6 +1533,7 @@ impl Project {
         let (quest_catalog, quest_catalog_override) = match quest_catalog_path {
             Some(path) => {
                 let bytes = fs.read(&path)?;
+                disk_baseline.insert(format!("{SCHEMA_DIR}/quests.toml"), hash_bytes(&bytes));
                 let text = utf8(&path, &bytes)?;
                 let catalog = Catalog::with_override(Some(&text)).map_err(|error| {
                     ProjectError::QuestCatalog {
@@ -1380,10 +1567,16 @@ impl Project {
             revision: 0,
             saved_content: BTreeMap::new(),
             clean_content: BTreeMap::new(),
+            disk_baseline,
             save_generation: 0,
             dirty,
         };
         project.clean_content = project.canonical_snapshot();
+        for (file, bytes) in gfx_meta_files {
+            project
+                .clean_content
+                .insert(format!("{GFX_DIR}/{file}/_meta.toml"), hash_bytes(&bytes));
+        }
         // A repaired conflicted lock differs from the file still on disk until saved.
         if project.dirty.lock {
             project.clean_content.remove(LOCK_FILE);
@@ -1596,9 +1789,11 @@ impl Project {
             match hash {
                 Some(hash) => {
                     self.clean_content.insert(path.clone(), hash.clone());
+                    self.disk_baseline.insert(path.clone(), hash.clone());
                 }
                 None => {
                     self.clean_content.remove(path);
+                    self.disk_baseline.remove(path);
                 }
             }
         }
@@ -1943,17 +2138,23 @@ enum ParsedJob {
     },
 }
 
+fn read_job_bytes(fs: &dyn Fs, path: &str) -> Result<(Vec<u8>, String), String> {
+    let bytes = fs.read(path).map_err(|error| error.to_string())?;
+    let hash = hash_bytes(&bytes);
+    Ok((bytes, hash))
+}
+
 fn parse_job(
     fs: &dyn Fs,
     schemas: &IndexMap<String, Schema>,
     job: &Job,
-) -> Result<ParsedJob, String> {
+) -> Result<(ParsedJob, String), String> {
     match &job.kind {
         JobKind::Record { table, key } => {
             let schema = schemas
                 .get(table)
                 .ok_or_else(|| format!("unknown schema table `{table}`"))?;
-            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            let (bytes, hash) = read_job_bytes(fs, &job.path)?;
             let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
             let attached_schemas: Vec<&Schema> = schemas
                 .values()
@@ -1967,80 +2168,99 @@ fn parse_job(
             let (record, attached, _warnings) =
                 record_from_toml_with_owner_and_warnings(schema, key, &text, &attached_schemas)
                     .map_err(|error| error.to_string())?;
-            Ok(ParsedJob::Record {
-                table: table.clone(),
-                key: key.clone(),
-                record,
-                attached_records: attached,
-            })
+            Ok((
+                ParsedJob::Record {
+                    table: table.clone(),
+                    key: key.clone(),
+                    record,
+                    attached_records: attached,
+                },
+                hash,
+            ))
         }
         JobKind::OrphanRecord { table, key } => {
             let schema = schemas
                 .get(table)
                 .ok_or_else(|| format!("unknown schema table `{table}`"))?;
-            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            let (bytes, hash) = read_job_bytes(fs, &job.path)?;
             let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
             let (record, _attached, _warnings) = record_from_toml_with_warnings(schema, &text, &[])
                 .map_err(|error| error.to_string())?;
-            Ok(ParsedJob::OrphanRecord {
-                table: table.clone(),
-                key: key.clone(),
-                record,
-            })
+            Ok((
+                ParsedJob::OrphanRecord {
+                    table: table.clone(),
+                    key: key.clone(),
+                    record,
+                },
+                hash,
+            ))
         }
         JobKind::Map { key } => {
-            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            let (bytes, hash) = read_job_bytes(fs, &job.path)?;
             let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
             let schema = schemas
                 .get("maps")
                 .ok_or_else(|| "missing schema table `maps`".to_owned())?;
             let map = MapDocument::from_toml(schema, &text).map_err(|error| error.to_string())?;
-            Ok(ParsedJob::Map {
-                key: key.clone(),
-                map: Box::new(map),
-            })
+            Ok((
+                ParsedJob::Map {
+                    key: key.clone(),
+                    map: Box::new(map),
+                },
+                hash,
+            ))
         }
         JobKind::Quest { key, dialect } => {
-            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
-            Ok(ParsedJob::Quest {
-                key: key.clone(),
-                source: QuestSource {
-                    dialect: *dialect,
-                    text: decode_cp1252(&bytes),
+            let (bytes, hash) = read_job_bytes(fs, &job.path)?;
+            Ok((
+                ParsedJob::Quest {
+                    key: key.clone(),
+                    source: QuestSource {
+                        dialect: *dialect,
+                        text: decode_cp1252(&bytes),
+                    },
                 },
-            })
+                hash,
+            ))
         }
         JobKind::QuestMeta { key } => {
-            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            let (bytes, hash) = read_job_bytes(fs, &job.path)?;
             let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
             let meta = QuestMeta::from_toml(key, &text)?;
-            Ok(ParsedJob::QuestMeta {
-                key: key.clone(),
-                meta,
-            })
+            Ok((
+                ParsedJob::QuestMeta {
+                    key: key.clone(),
+                    meta,
+                },
+                hash,
+            ))
         }
         JobKind::Passthrough { relative } => {
-            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
-            Ok(ParsedJob::Passthrough {
-                relative: relative.clone(),
-                bytes,
-            })
+            let (bytes, hash) = read_job_bytes(fs, &job.path)?;
+            Ok((
+                ParsedJob::Passthrough {
+                    relative: relative.clone(),
+                    bytes,
+                },
+                hash,
+            ))
         }
         JobKind::ClientFile { relative } => {
-            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
-            Ok(ParsedJob::ClientFile {
-                relative: relative.clone(),
-                bytes,
-            })
+            let (bytes, hash) = read_job_bytes(fs, &job.path)?;
+            Ok((
+                ParsedJob::ClientFile {
+                    relative: relative.clone(),
+                    bytes,
+                },
+                hash,
+            ))
         }
     }
 }
 
-fn run_jobs(
-    fs: &dyn Fs,
-    schemas: &IndexMap<String, Schema>,
-    jobs: &[Job],
-) -> Vec<Result<ParsedJob, String>> {
+type ParsedJobResult = Result<(ParsedJob, String), String>;
+
+fn run_jobs(fs: &dyn Fs, schemas: &IndexMap<String, Schema>, jobs: &[Job]) -> Vec<ParsedJobResult> {
     #[cfg(target_arch = "wasm32")]
     {
         jobs.iter().map(|job| parse_job(fs, schemas, job)).collect()
@@ -2058,7 +2278,7 @@ fn run_jobs(
             .unwrap_or(1)
             .min(jobs.len());
         let next = AtomicUsize::new(0);
-        let slots: Vec<Mutex<Option<Result<ParsedJob, String>>>> =
+        let slots: Vec<Mutex<Option<ParsedJobResult>>> =
             jobs.iter().map(|_| Mutex::new(None)).collect();
         std::thread::scope(|scope| {
             for _ in 0..threads {

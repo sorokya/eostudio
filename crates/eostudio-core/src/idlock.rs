@@ -401,6 +401,122 @@ impl IdLock {
         Assignment { ids, export }
     }
 
+    /// Merges the lock changes a background build made (`base` -> `built`)
+    /// back onto this live lock without dropping edits made while it ran.
+    ///
+    /// `contains` reports whether a key still exists in the live project for
+    /// that table (so keys deleted during the build are not resurrected, and a
+    /// key renamed during the build receives the build's new id under its new
+    /// name). Ids assigned or changed by the build are applied to the matching
+    /// live keys; all other live mappings are preserved. Duplicate ids keep the
+    /// build-changed key and give the other a fresh id above the high water
+    /// mark. Returns whether the live lock changed.
+    pub(crate) fn merge_build(
+        &mut self,
+        base: &IdLock,
+        built: &IdLock,
+        contains: &dyn Fn(&str, &Key) -> bool,
+    ) -> bool {
+        let mut result = self.clone();
+        let mut any_changed = false;
+        for (table_name, built_table) in &built.tables {
+            let base_table = base.tables.get(table_name);
+            let live_table = self.tables.get(table_name).cloned().unwrap_or_default();
+            let base_changed = match base_table {
+                Some(base_table) => {
+                    base_table.by_key != built_table.by_key
+                        || base_table.high_water != built_table.high_water
+                }
+                None => !built_table.by_key.is_empty() || built_table.high_water != 0,
+            };
+            if !base_changed {
+                continue;
+            }
+            let base_by_key = base_table.map(|table| &table.by_key);
+            let mut desired = live_table.by_key.clone();
+            desired.retain(|key, _| contains(table_name, key));
+            let mut touched: BTreeSet<Key> = BTreeSet::new();
+            for (key, &built_id) in &built_table.by_key {
+                let base_id = base_by_key.and_then(|map| map.get(key).copied());
+                if base_id == Some(built_id) {
+                    continue;
+                }
+                let target = if contains(table_name, key) {
+                    Some(key.clone())
+                } else if let Some(old_id) = base_id {
+                    live_table
+                        .by_id
+                        .get(&old_id)
+                        .filter(|renamed| {
+                            !base_by_key.is_some_and(|map| map.contains_key(*renamed))
+                                && !built_table.by_key.contains_key(*renamed)
+                                && contains(table_name, renamed)
+                        })
+                        .cloned()
+                } else {
+                    None
+                };
+                if let Some(target) = target {
+                    desired.insert(target.clone(), built_id);
+                    touched.insert(target);
+                }
+            }
+            let mut groups: BTreeMap<u32, Vec<Key>> = BTreeMap::new();
+            for (key, id) in &desired {
+                groups.entry(*id).or_default().push(key.clone());
+            }
+            let mut high_water = built_table
+                .high_water
+                .max(desired.values().copied().max().unwrap_or(0));
+            let mut final_map: BTreeMap<Key, u32> = BTreeMap::new();
+            let mut fresh: Vec<Key> = Vec::new();
+            for (id, mut keys) in groups {
+                keys.sort_by(|left, right| {
+                    let rank = |key: &Key| {
+                        (
+                            !touched.contains(key),
+                            base_by_key.is_some_and(|map| !map.contains_key(key)),
+                            key.clone(),
+                        )
+                    };
+                    rank(left).cmp(&rank(right))
+                });
+                let winner = keys.remove(0);
+                final_map.insert(winner, id);
+                fresh.extend(keys);
+            }
+            for key in fresh {
+                high_water = high_water.checked_add(1).unwrap_or(high_water);
+                while final_map.values().any(|id| *id == high_water) {
+                    high_water = high_water.checked_add(1).unwrap_or(high_water);
+                }
+                final_map.insert(key, high_water);
+            }
+            if let Some(&max_id) = final_map.values().max() {
+                high_water = high_water.max(max_id);
+            }
+            let mut by_key = BTreeMap::new();
+            let mut by_id = BTreeMap::new();
+            for (key, id) in final_map {
+                by_id.insert(id, key.clone());
+                by_key.insert(key, id);
+            }
+            let merged = TableLock {
+                by_key,
+                by_id,
+                high_water,
+            };
+            if merged != live_table {
+                result.tables.insert(table_name.clone(), merged);
+                any_changed = true;
+            }
+        }
+        if any_changed {
+            *self = result;
+        }
+        any_changed
+    }
+
     /// Moves the locked id from `old` to `new` in `table`, keeping the id and
     /// high water mark. Returns whether an entry was renamed (false when `old`
     /// had no id or `new` already has one).

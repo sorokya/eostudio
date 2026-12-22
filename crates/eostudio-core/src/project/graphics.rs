@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 use serde::Deserialize;
 
 use super::fs::Fs;
-use super::{GFX_DIR, Project, ProjectError, join};
+use super::{GFX_DIR, Project, ProjectError, hash_bytes, join};
 
 /// One bitmap in a gfx file: its DIB format and, if added/replaced in memory,
 /// the pending encoded PNG bytes waiting to be saved.
@@ -211,11 +211,17 @@ fn parse_gfx_meta(
 }
 
 /// Loads all gfx metadata under `<root>/gfx` without reading any PNG file.
-pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<GraphicsStore, ProjectError> {
+/// Returns the store plus the raw `_meta.toml` bytes keyed by graphics file,
+/// used as the save-conflict baseline for graphics metadata.
+pub(crate) fn load_graphics(
+    fs: &dyn Fs,
+    root: &str,
+) -> Result<(GraphicsStore, std::collections::BTreeMap<String, Vec<u8>>), ProjectError> {
     let gfx_dir = join(root, GFX_DIR);
     let mut store = GraphicsStore::default();
+    let mut meta_files = std::collections::BTreeMap::new();
     if !fs.exists(&gfx_dir)? {
-        return Ok(store);
+        return Ok((store, meta_files));
     }
     let mut entries = fs.list_dir(&gfx_dir)?;
     entries.sort_by(|left, right| left.name.cmp(&right.name));
@@ -253,6 +259,7 @@ pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<GraphicsStore, Pr
             });
         }
         let meta_bytes = fs.read(&meta_path)?;
+        meta_files.insert(file.clone(), meta_bytes.clone());
         let (default, overrides) = parse_gfx_meta(&meta_path, &meta_bytes)?;
         let mut bitmaps = BTreeMap::new();
         for id in ids {
@@ -270,7 +277,7 @@ pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<GraphicsStore, Pr
         }
         store.files.insert(file, GfxFile { bitmaps });
     }
-    Ok(store)
+    Ok((store, meta_files))
 }
 
 impl Project {
@@ -502,9 +509,180 @@ impl Project {
     }
 }
 
+/// Reloads one graphics PNG from disk into the project model, returning
+/// `(changed, removed)`. Cache invalidation and document refresh happen in
+/// the application layer from the reload report.
+pub(crate) fn reload_gfx_bitmap(
+    project: &mut Project,
+    fs: &dyn Fs,
+    root: &str,
+    file: &str,
+    id: u32,
+) -> Result<(bool, bool), ProjectError> {
+    let relative = format!("{GFX_DIR}/{file}/{id}.png");
+    let full = join(root, &relative);
+    let key = (file.to_owned(), id);
+    let dirty_had =
+        project.dirty.gfx_pngs.contains(&key) || project.dirty.deleted_gfx_pngs.contains(&key);
+    let exists = fs.exists(&full)?;
+    if !exists {
+        let existed = project
+            .graphics
+            .files
+            .get_mut(file)
+            .and_then(|gfx| gfx.bitmaps.remove(&id))
+            .is_some();
+        if project
+            .graphics
+            .files
+            .get(file)
+            .is_some_and(|gfx| gfx.bitmaps.is_empty())
+        {
+            project.graphics.files.shift_remove(file);
+        }
+        project.dirty.gfx_pngs.remove(&key);
+        project.dirty.deleted_gfx_pngs.remove(&key);
+        let baseline_changed = project.clean_content.remove(&relative).is_some();
+        if existed || dirty_had || baseline_changed {
+            project.touch();
+        }
+        return Ok((existed || dirty_had || baseline_changed, true));
+    }
+    let bytes = fs.read(&full)?;
+    let format = reload_format_for(fs, root, file, id)?
+        .or_else(|| {
+            project
+                .graphics
+                .files
+                .get(file)
+                .and_then(|gfx| gfx.bitmaps.get(&id))
+                .map(|bitmap| bitmap.format.clone())
+        })
+        .unwrap_or_else(BitmapFormat::default_new);
+    let hash = hash_bytes(&bytes);
+    let changed = project.clean_content.get(&relative) != Some(&hash) || dirty_had;
+    let gfx = project.graphics.files.entry(file.to_owned()).or_default();
+    gfx.bitmaps.insert(
+        id,
+        GfxBitmap {
+            format,
+            pending_png: None,
+        },
+    );
+    project.dirty.gfx_pngs.remove(&key);
+    project.dirty.deleted_gfx_pngs.remove(&key);
+    // Discard a pending `_meta.toml` change only when the reloaded library's
+    // canonical metadata now matches the clean baseline (other unsaved bitmap
+    // formats in the same library keep the metadata dirty).
+    let meta_relative = format!("{GFX_DIR}/{file}/_meta.toml");
+    if let Some(gfx) = project.graphics.files.get(file)
+        && let Ok(Some(text)) = gfx_meta_toml(gfx)
+        && project
+            .clean_content
+            .get(&meta_relative)
+            .is_some_and(|hash| *hash == hash_bytes(text.as_bytes()))
+    {
+        project.dirty.gfx_meta.remove(file);
+        project.dirty.deleted_gfx_meta.remove(file);
+    }
+    project.clean_content.insert(relative, hash);
+    if changed {
+        project.touch();
+    }
+    Ok((changed, false))
+}
+
+/// Reloads one graphics library's `_meta.toml` from disk, applying format
+/// overrides to its bitmaps.
+pub(crate) fn reload_gfx_meta(
+    project: &mut Project,
+    fs: &dyn Fs,
+    root: &str,
+    file: &str,
+) -> Result<bool, ProjectError> {
+    let relative = format!("{GFX_DIR}/{file}/_meta.toml");
+    let full = join(root, &relative);
+    let dirty_had =
+        project.dirty.gfx_meta.contains(file) || project.dirty.deleted_gfx_meta.contains(file);
+    if !fs.exists(&full)? {
+        if project
+            .graphics
+            .files
+            .get(file)
+            .is_some_and(|gfx| !gfx.bitmaps.is_empty())
+        {
+            return Err(ProjectError::Parse {
+                path: relative,
+                message: "file was removed externally".to_owned(),
+            });
+        }
+        let baseline_changed = project.clean_content.remove(&relative).is_some();
+        project.dirty.gfx_meta.remove(file);
+        project.dirty.deleted_gfx_meta.remove(file);
+        if dirty_had || baseline_changed {
+            project.touch();
+        }
+        return Ok(dirty_had || baseline_changed);
+    }
+    let bytes = fs.read(&full)?;
+    let (default, overrides) = parse_gfx_meta(&full, &bytes)?;
+    let hash = hash_bytes(&bytes);
+    let mut changed = project.clean_content.get(&relative) != Some(&hash) || dirty_had;
+    if let Some(gfx) = project.graphics.files.get_mut(file) {
+        for (id, bitmap) in &mut gfx.bitmaps {
+            let format = overrides
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| default.clone());
+            if bitmap.format != format {
+                bitmap.format = format;
+                changed = true;
+            }
+        }
+    }
+    project.dirty.gfx_meta.remove(file);
+    project.dirty.deleted_gfx_meta.remove(file);
+    project.clean_content.insert(relative, hash);
+    if changed {
+        project.touch();
+    }
+    Ok(changed)
+}
+
+fn reload_format_for(
+    fs: &dyn Fs,
+    root: &str,
+    file: &str,
+    id: u32,
+) -> Result<Option<BitmapFormat>, ProjectError> {
+    let meta_path = join(root, &format!("{GFX_DIR}/{file}/_meta.toml"));
+    if !fs.exists(&meta_path)? {
+        return Ok(None);
+    }
+    let bytes = fs.read(&meta_path)?;
+    let (default, overrides) = parse_gfx_meta(&meta_path, &bytes)?;
+    Ok(Some(overrides.get(&id).cloned().unwrap_or(default)))
+}
+
 fn graphics_error(path: &str, error: BitmapError) -> ProjectError {
     ProjectError::Parse {
         path: path.to_owned(),
         message: error.to_string(),
+    }
+}
+
+impl Project {
+    /// Records the on-disk content hash a graphics bitmap edit started from so
+    /// Save can tell whether the file changed on disk since it was loaded.
+    pub fn note_gfx_png_baseline(&mut self, file: &str, id: u32, before_png: Option<&[u8]>) {
+        let relative = format!("{GFX_DIR}/{file}/{id}.png");
+        if self.clean_content.contains_key(&relative) {
+            return;
+        }
+        if let Some(bytes) = before_png {
+            let hash = hash_bytes(bytes);
+            self.clean_content.insert(relative.clone(), hash.clone());
+            self.disk_baseline.insert(relative, hash);
+        }
     }
 }
