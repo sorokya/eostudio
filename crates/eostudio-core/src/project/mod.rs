@@ -1079,6 +1079,19 @@ impl Project {
         paths.into_iter().collect()
     }
 
+    /// Records the disk-version hash the user accepted with Keep Mine for a
+    /// path, so the next save only asks again if the file changes after that.
+    pub fn accept_disk_version(&mut self, relative: &str, hash: Option<String>) {
+        match hash {
+            Some(hash) => {
+                self.disk_baseline.insert(relative.to_owned(), hash);
+            }
+            None => {
+                self.disk_baseline.remove(relative);
+            }
+        }
+    }
+
     /// Dirty paths whose on-disk content no longer matches the version this
     /// project loaded or last saved. A save would overwrite those newer disk
     /// versions, so the app asks the user first.
@@ -1099,11 +1112,104 @@ impl Project {
         conflicts
     }
 
-    /// Refreshes the canonical clean-content hashes for non-dirty files after
-    /// an external reload. Dirty paths keep their loaded/saved baseline so a
-    /// later save can still detect a newer disk version on them.
-    fn refresh_clean_after_reload(&mut self, fs: &dyn Fs, root: &str, reloaded_paths: &[String]) {
-        for relative in reloaded_paths {
+    /// Canonical content hash for one project-relative file, without
+    /// serialising the rest of the project (used by incremental reload).
+    fn canonical_file_hash(&self, relative: &str) -> Option<String> {
+        let hash_text = |text: &str| Some(hash_bytes(text.as_bytes()));
+        match relative {
+            MANIFEST_FILE => return hash_text(&self.manifest.to_toml()),
+            LOCK_FILE => return hash_text(&self.lock.to_toml()),
+            FORMULAS_FILE => return hash_text(&self.formulas.to_toml()),
+            "schema/quests.toml" => {
+                return self.quest_catalog_override.as_deref().and_then(hash_text);
+            }
+            _ => {}
+        }
+        if let Some(rest) = relative.strip_prefix(&format!("{SCHEMA_DIR}/"))
+            && !rest.contains('/')
+            && let Some(table) = rest.strip_suffix(".toml")
+        {
+            return self.schema_files.get(table).map(|bytes| hash_bytes(bytes));
+        }
+        if let Some(rest) = relative.strip_prefix(&format!("{CLIENT_DIR}/")) {
+            return self.client_files.get(rest).map(|bytes| hash_bytes(bytes));
+        }
+        if let Some(rest) = relative.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
+            return self.passthrough.get(rest).map(|bytes| hash_bytes(bytes));
+        }
+        if let Some(rest) = relative.strip_prefix(&format!("{MAPS_DIR}/"))
+            && !rest.contains('/')
+            && let Some(stem) = rest.strip_suffix(".toml")
+            && let Ok(key) = Key::new(stem)
+            && let Some(schema) = self.schema("maps")
+            && let Some(document) = self.map_documents.get(&key)
+        {
+            return hash_text(&document.to_toml(schema));
+        }
+        if let Some(rest) = relative.strip_prefix(&format!("{QUESTS_DIR}/"))
+            && !rest.contains('/')
+        {
+            if let Some(stem) = rest.strip_suffix(".toml")
+                && let Ok(key) = Key::new(stem)
+                && let (Some(meta), Some(source)) =
+                    (self.quest_meta.get(&key), self.quests.get(&key))
+            {
+                return hash_text(&meta.to_toml(&key, source.dialect));
+            }
+            if let Some((stem, extension)) = rest.split_once('.')
+                && let (Ok(key), Some(dialect)) =
+                    (Key::new(stem), QuestDialect::from_extension(extension))
+                && let Some(source) = self.quests.get(&key)
+                && source.dialect == dialect
+            {
+                return crate::text::encode_cp1252(&source.text)
+                    .ok()
+                    .map(|bytes| hash_bytes(&bytes));
+            }
+            return None;
+        }
+        if let Some((table, rest)) = relative.split_once('/')
+            && !rest.contains('/')
+            && let Some(stem) = rest.strip_suffix(".toml")
+            && let Ok(key) = Key::new(stem)
+            && let Some(schema) = self.schemas.get(table)
+            && let Some(record) = self.tables.get(table).and_then(|records| records.get(&key))
+        {
+            let bytes = if schema.attach_to.is_none() {
+                let attached_schemas = self.attached_schemas(table);
+                let attached_lists: Vec<(&Schema, &[Record])> = attached_schemas
+                    .iter()
+                    .map(|attached_schema| {
+                        let records = self
+                            .attached
+                            .get(&attached_schema.table)
+                            .and_then(|owners| owners.get(&key))
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        (*attached_schema, records)
+                    })
+                    .collect();
+                record_to_toml(schema, record, &attached_lists).into_bytes()
+            } else {
+                record_to_toml(schema, record, &[]).into_bytes()
+            };
+            return Some(hash_bytes(&bytes));
+        }
+        None
+    }
+
+    /// Updates canonical hashes and disk baselines only for the paths touched
+    /// by a reload, never serialising the whole project on the UI thread.
+    fn refresh_clean_after_reload(
+        &mut self,
+        fs: &dyn Fs,
+        root: &str,
+        report: &crate::project::ReloadReport,
+    ) {
+        for relative in &report.reloaded_paths {
+            if relative.starts_with("gfx/") {
+                continue;
+            }
             let full = join(root, relative);
             match fs.read(&full) {
                 Ok(bytes) => {
@@ -1115,21 +1221,59 @@ impl Project {
                 }
             }
         }
-        let snapshot = self.canonical_snapshot();
-        let old: Vec<String> = self
-            .clean_content
-            .keys()
-            .filter(|path| !path.starts_with("gfx/"))
-            .cloned()
-            .collect();
-        for path in old {
-            if !self.has_unsaved_path(&path) {
-                self.clean_content.remove(&path);
+        let mut touched: BTreeSet<String> = report.reloaded_paths.iter().cloned().collect();
+        for change in &report.changes {
+            match change {
+                crate::project::ReloadChange::Record { table, key, .. } => {
+                    touched.insert(format!("{table}/{key}.toml"));
+                }
+                crate::project::ReloadChange::Map { key, .. } => {
+                    touched.insert(format!("{MAPS_DIR}/{key}.toml"));
+                }
+                crate::project::ReloadChange::ClientFile { relative, .. } => {
+                    touched.insert(format!("{CLIENT_DIR}/{relative}"));
+                }
+                crate::project::ReloadChange::Passthrough { relative, .. } => {
+                    touched.insert(format!("{PASSTHROUGH_DIR}/{relative}"));
+                }
+                crate::project::ReloadChange::QuestMeta { key, .. } => {
+                    touched.insert(format!("{QUESTS_DIR}/{key}.toml"));
+                }
+                crate::project::ReloadChange::Manifest => {
+                    touched.insert(MANIFEST_FILE.to_owned());
+                }
+                crate::project::ReloadChange::Lock => {
+                    touched.insert(LOCK_FILE.to_owned());
+                }
+                crate::project::ReloadChange::Formulas => {
+                    touched.insert(FORMULAS_FILE.to_owned());
+                }
+                crate::project::ReloadChange::Schema { table } => {
+                    touched.insert(format!("{SCHEMA_DIR}/{table}.toml"));
+                }
+                crate::project::ReloadChange::Quest { key, .. } => {
+                    let prefix = format!("{QUESTS_DIR}/{key}.");
+                    for path in &report.reloaded_paths {
+                        if path.starts_with(&prefix) {
+                            touched.insert(path.clone());
+                        }
+                    }
+                }
+                crate::project::ReloadChange::GfxBitmap { .. }
+                | crate::project::ReloadChange::GfxMeta { .. } => {}
             }
         }
-        for (path, hash) in snapshot {
-            if !self.has_unsaved_path(&path) {
-                self.clean_content.insert(path, hash);
+        for relative in touched {
+            if relative.starts_with("gfx/") || self.has_unsaved_path(&relative) {
+                continue;
+            }
+            match self.canonical_file_hash(&relative) {
+                Some(hash) => {
+                    self.clean_content.insert(relative, hash);
+                }
+                None => {
+                    self.clean_content.remove(&relative);
+                }
             }
         }
     }

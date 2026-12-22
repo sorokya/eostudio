@@ -132,6 +132,17 @@ struct StringsGridContext {
     read_only: bool,
 }
 
+/// An action waiting for a save (possibly after resolving Changed on Disk
+/// conflicts) before continuing.
+#[derive(Debug, Clone)]
+pub(crate) enum PendingAfterSave {
+    CloseDocument(DocKey),
+    CloseProject,
+    Exit,
+    Switch(PendingSwitch),
+    Import(Box<crate::shell::build::ImportRequest>),
+}
+
 /// A project switch waiting for the Save / Don't Save / Cancel prompt.
 #[derive(Debug, Clone)]
 pub(crate) enum PendingSwitch {
@@ -218,6 +229,8 @@ pub struct App {
     lock_repair_prompt: Option<FormId>,
     /// Opening or creating another project waiting for the save-changes prompt.
     pending_switch: Option<PendingSwitch>,
+    /// Action to continue after a save triggered by closing/exiting/switching/importing.
+    pending_after_save: Option<PendingAfterSave>,
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
@@ -424,6 +437,7 @@ impl Application for App {
             pending_app_close: None,
             lock_repair_prompt: None,
             pending_switch: None,
+            pending_after_save: None,
             map_pick,
             map_pick_targets: Vec::new(),
             map_pick_from: None,
@@ -827,9 +841,7 @@ impl App {
         };
         match result {
             ModalResult::Yes => {
-                if self.save_project(ui) {
-                    self.close_document_now(ui, &key);
-                }
+                self.save_project_for(ui, PendingAfterSave::CloseDocument(key));
             }
             ModalResult::No => {
                 self.revert_document(ui, &key);
@@ -904,18 +916,14 @@ impl App {
         match action {
             PendingAppClose::Project => match result {
                 ModalResult::Yes => {
-                    if self.save_project(ui) {
-                        self.close_project_now(ui);
-                    }
+                    self.save_project_for(ui, PendingAfterSave::CloseProject);
                 }
                 ModalResult::No => self.close_project_now(ui),
                 _ => {}
             },
             PendingAppClose::Exit => match result {
                 ModalResult::Yes => {
-                    if self.save_project(ui) {
-                        self.exit_now(ui);
-                    }
+                    self.save_project_for(ui, PendingAfterSave::Exit);
                 }
                 ModalResult::No => self.exit_now(ui),
                 _ => {}
@@ -1639,9 +1647,7 @@ impl App {
         };
         match result {
             ModalResult::Yes => {
-                if self.save_project(ui) {
-                    self.complete_project_switch(ui, target);
-                }
+                self.save_project_for(ui, PendingAfterSave::Switch(target));
             }
             ModalResult::No => self.complete_project_switch(ui, target),
             _ => {}
@@ -1717,6 +1723,7 @@ impl App {
     pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        self.pending_after_save = None;
         if let Some(dialog) = self.changed_on_disk_dialog.take() {
             ui.close(dialog.form);
         }
@@ -1855,24 +1862,72 @@ impl App {
         );
     }
 
-    pub(crate) fn save_project(&mut self, ui: &mut Ui<Msg>) -> bool {
+    fn open_save_conflicts(&self) -> (Option<String>, Vec<String>) {
         let Some(root) = self
             .open
             .as_ref()
             .map(|open| open.path.to_string_lossy().into_owned())
         else {
-            return false;
+            return (None, Vec::new());
         };
         let conflicts = self
             .open
             .as_ref()
             .map(|open| open.project.save_conflicts(&NativeFs, &root))
             .unwrap_or_default();
+        (Some(root), conflicts)
+    }
+
+    pub(crate) fn save_project(&mut self, ui: &mut Ui<Msg>) -> bool {
+        let (Some(_root), conflicts) = self.open_save_conflicts() else {
+            return false;
+        };
         if !conflicts.is_empty() {
             crate::watch::show_save_conflicts(self, ui, &conflicts);
             return false;
         }
-        self.save_project_now(ui)
+        if self.save_project_now(ui) {
+            if let Some(action) = self.pending_after_save.take() {
+                self.run_after_save(ui, action);
+            }
+            true
+        } else {
+            self.pending_after_save = None;
+            false
+        }
+    }
+
+    /// Saves then performs `action`, or keeps it pending behind the Changed on
+    /// Disk dialog when the save must ask first.
+    pub(crate) fn save_project_for(&mut self, ui: &mut Ui<Msg>, action: PendingAfterSave) -> bool {
+        let (Some(_root), conflicts) = self.open_save_conflicts() else {
+            return false;
+        };
+        if !conflicts.is_empty() {
+            self.pending_after_save = Some(action);
+            crate::watch::show_save_conflicts(self, ui, &conflicts);
+            return false;
+        }
+        if self.save_project_now(ui) {
+            self.run_after_save(ui, action);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn cancel_after_save(&mut self) {
+        self.pending_after_save = None;
+    }
+
+    fn run_after_save(&mut self, ui: &mut Ui<Msg>, action: PendingAfterSave) {
+        match action {
+            PendingAfterSave::CloseDocument(key) => self.close_document_now(ui, &key),
+            PendingAfterSave::CloseProject => self.close_project_now(ui),
+            PendingAfterSave::Exit => self.exit_now(ui),
+            PendingAfterSave::Switch(target) => self.complete_project_switch(ui, target),
+            PendingAfterSave::Import(request) => self.launch_import_request(ui, *request),
+        }
     }
 
     /// Performs the save after any Changed on Disk conflicts were resolved
@@ -1931,6 +1986,7 @@ impl App {
     fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        self.pending_after_save = None;
         if let Some(dialog) = self.changed_on_disk_dialog.take() {
             ui.close(dialog.form);
         }

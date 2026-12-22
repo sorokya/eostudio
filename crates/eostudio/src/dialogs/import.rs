@@ -1134,9 +1134,6 @@ impl App {
             .iter()
             .filter(|row| row.info.skipped_reason.is_some())
             .count();
-        if project_open && !self.save_project(ui) {
-            return;
-        }
         let target = if project_open {
             let Some(open) = self.open.as_ref() else {
                 return;
@@ -1154,6 +1151,14 @@ impl App {
             applied_to_open: project_open,
             skipped,
         };
+        if project_open {
+            self.save_project_for(ui, crate::app::PendingAfterSave::Import(Box::new(request)));
+            return;
+        }
+        self.launch_import_request(ui, request);
+    }
+
+    pub(crate) fn launch_import_request(&mut self, ui: &mut Ui<Msg>, request: ImportRequest) {
         let Some(token) = self.start_import_job(ui, request) else {
             return;
         };

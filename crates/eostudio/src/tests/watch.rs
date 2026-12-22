@@ -1,5 +1,6 @@
 use super::harness::*;
 
+use crate::dialogs::messages::WorkMsg;
 use crate::msg::WatchMsg;
 use eostudio_core::project::{QuestDialect, QuestSource, blank_record};
 
@@ -128,6 +129,32 @@ fn wait_dialog_button(h: &mut Harness<App>, caption: &str) -> Handle<Button<Msg>
     }
 }
 
+fn changed_on_disk_cancel(h: &mut Harness<App>) -> Handle<Button<Msg>> {
+    let form = h
+        .app()
+        .changed_on_disk_dialog
+        .as_ref()
+        .expect("Changed on Disk dialog")
+        .form;
+    let form_rect = h.form_rect(form).expect("Changed on Disk dialog rect");
+    let handles = h.widgets::<Button<Msg>>();
+    for handle in handles {
+        let caption = h.ui()[handle].caption().replace('&', "");
+        let rect = h.widget_rect(handle);
+        if caption == "Cancel"
+            && rect.is_some_and(|rect| {
+                rect.x >= form_rect.x
+                    && rect.y >= form_rect.y
+                    && rect.x + rect.width <= form_rect.x + form_rect.width
+                    && rect.y + rect.height <= form_rect.y + form_rect.height
+            })
+        {
+            return handle;
+        }
+    }
+    panic!("Changed on Disk Cancel button");
+}
+
 fn wait_for_conflict(h: &mut Harness<App>, path: &str) -> Vec<String> {
     assert!(
         wait_until(h, Duration::from_secs(10), |app| {
@@ -228,8 +255,8 @@ fn external_record_edit_reloads_and_deletes_close_clean_document() {
         "clean document stays open and clean"
     );
     assert!(
-        h.app().watch.pending.is_empty() && h.app().watch.notices.is_empty(),
-        "no notice for a clean document"
+        h.app().watch.pending.is_empty(),
+        "no pending conflict for a clean document"
     );
     assert!(h.app().watch.reload_count >= 1);
 
@@ -325,7 +352,6 @@ fn studio_own_saves_are_ignored_by_the_watcher() {
         "own save does not reload or refresh"
     );
     assert!(h.app().watch.pending.is_empty());
-    assert!(h.app().watch.notices.is_empty());
     assert!(
         h.app()
             .output_lines
@@ -409,7 +435,6 @@ fn delayed_own_save_events_after_undo_do_not_reload() {
         "own-save event does not reload"
     );
     assert!(h.app().watch.pending.is_empty());
-    assert!(h.app().watch.notices.is_empty());
     assert!(
         h.app()
             .documents
@@ -623,19 +648,49 @@ fn save_with_newer_disk_version_asks_keep_use_or_show_diff() {
                 let show = wait_dialog_button(&mut h, "Show Diff");
                 h.click_widget(show);
                 let _ = h.render();
-                let (showing_diff, diff_handle) = {
+                let (showing_diff, diff_list, diff_memo) = {
                     let dialog = h
                         .app()
                         .changed_on_disk_dialog
                         .as_ref()
                         .expect("dialog stays open after Show Diff");
-                    (dialog.showing_diff, dialog.diff)
+                    (dialog.showing_diff, dialog.diff_list, dialog.diff)
                 };
+                let columns: Vec<String> = h.ui()[diff_list]
+                    .columns()
+                    .iter()
+                    .map(|column| column.caption().to_owned())
+                    .collect();
+                let rows: Vec<Vec<String>> = (0..h.ui()[diff_list].len())
+                    .map(|row| {
+                        let item = h.ui()[diff_list].item(row);
+                        (0..columns.len())
+                            .map(|col| match col {
+                                0 => item.caption().to_owned(),
+                                col => item.text(col).to_owned(),
+                            })
+                            .collect()
+                    })
+                    .collect();
                 assert!(showing_diff);
-                let text = h.ui()[diff_handle].text().to_owned();
+                assert_eq!(columns, vec!["Field", "Mine", "On Disk"]);
+                assert!(h.ui()[diff_list].is_visible());
+                assert!(!h.ui()[diff_memo].is_visible());
+                let all_text: String = rows
+                    .iter()
+                    .flatten()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 assert!(
-                    text.contains("Disk Sword") && text.contains("Mine Sword"),
-                    "diff shows both versions: {text}"
+                    all_text.contains("Disk Sword") && all_text.contains("Mine Sword"),
+                    "diff shows both versions: {rows:?}"
+                );
+                assert!(
+                    all_text.contains("Name")
+                        && !all_text.contains("graphic_id")
+                        && !all_text.contains("name ="),
+                    "diff uses schema field labels, not raw TOML keys: {rows:?}"
                 );
                 let cancel = dialog_button(&mut h, "Cancel").expect("Cancel button");
                 h.click_widget(cancel);
@@ -738,6 +793,26 @@ fn external_png_change_then_use_disk_reloads_bitmap_undo_and_caches() {
     assert!(
         displays.iter().all(|display| !display.contains("gfx024")),
         "graphics item uses a display name: {displays:?}"
+    );
+    let show = wait_dialog_button(&mut h, "Show Diff");
+    h.click_widget(show);
+    let _ = h.render();
+    let diff_handle = h
+        .app()
+        .changed_on_disk_dialog
+        .as_ref()
+        .expect("dialog stays open after Show Diff")
+        .diff;
+    let diff_text = h.ui()[diff_handle].text().to_owned();
+    assert!(
+        diff_text.contains("Mine:")
+            && diff_text.contains("On Disk:")
+            && diff_text.contains("\u{00d7}"),
+        "PNG Show Diff explains both images with dimensions and size: {diff_text}"
+    );
+    assert!(
+        diff_text.contains("bytes") && diff_text.contains(&disk_png.len().to_string()),
+        "PNG Show Diff includes the on-disk file size: {diff_text}"
     );
     let use_disk = wait_dialog_button(&mut h, "Use Disk");
     h.click_widget(use_disk);
@@ -968,7 +1043,7 @@ fn changed_on_disk_dialog_lists_all_conflicts_and_use_all_disk() {
         "neither conflict reloaded silently"
     );
     assert_eq!(item_name(&h, "shield").as_deref(), Some("Mine Shield"));
-    let use_all = wait_dialog_button(&mut h, "Use All Disk");
+    let use_all = wait_dialog_button(&mut h, "Use Disk for All");
     h.click_widget(use_all);
     assert!(
         wait_until(&mut h, Duration::from_secs(10), |app| {
@@ -1015,6 +1090,41 @@ fn changed_on_disk_dialog_keyboard_and_screenshots_both_sizes() {
         replace_record_name(&path, "Sword", "Disk Sword");
         let _ = wait_for_conflict(&mut h, "items/sword.toml");
         let _ = h.render();
+        let cancel = changed_on_disk_cancel(&mut h);
+        let dialog = h.app().changed_on_disk_dialog.as_ref().unwrap();
+        let form = dialog.form;
+        let cancel_rect = h.widget_rect(cancel).expect("Cancel is laid out");
+        let client = h.form_client_rect(form).expect("dialog client rect");
+        assert!(
+            cancel_rect.y + cancel_rect.height <= client.y + client.height
+                && cancel_rect.x + cancel_rect.width <= client.x + client.width,
+            "Cancel fits inside dialog client at {label}: {cancel_rect:?} in {client:?}"
+        );
+        let buttons = [
+            (dialog.keep, "Keep Mine"),
+            (dialog.use_disk, "Use Disk"),
+            (dialog.show_diff, "Show Diff"),
+            (dialog.keep_all, "Keep Mine for All"),
+            (dialog.use_all, "Use Disk for All"),
+            (cancel, "Cancel"),
+        ];
+        let mut accelerators = std::collections::BTreeSet::new();
+        for (handle, expected) in buttons {
+            let caption = h.ui()[handle].caption().to_owned();
+            assert!(
+                caption.replace('&', "") == expected,
+                "button caption {caption:?} reads {expected:?}"
+            );
+            let accel = caption
+                .chars()
+                .skip_while(|ch| *ch != '&')
+                .nth(1)
+                .unwrap_or_else(|| panic!("{expected} has an accelerator: {caption:?}"));
+            assert!(
+                accelerators.insert(accel.to_ascii_lowercase()),
+                "accelerators are distinct: {caption:?}"
+            );
+        }
         save_app_screenshot(&mut h, &format!("r2-files-changed-on-disk-{label}.png"));
 
         // Keyboard alone: Tab from the item list reaches the item actions; Space
@@ -1072,4 +1182,366 @@ fn changed_on_disk_dialog_keyboard_and_screenshots_both_sizes() {
         );
         assert_eq!(item_name(&h, "sword").as_deref(), Some("Studio Sword"));
     }
+}
+
+#[test]
+fn keep_mine_records_accepted_disk_version_and_save_rechecks_after_changes() {
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("r2-files-keep-baseline", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let doc = open_record(&mut h, "sword");
+    make_studio_edit(&mut h, &doc, "Mine Sword");
+    let path = project_path(&h, "items/sword.toml");
+    replace_record_name(&path, "Sword", "Disk One");
+    let _ = wait_for_conflict(&mut h, "items/sword.toml");
+    let keep = wait_dialog_button(&mut h, "Keep Mine");
+    h.click_widget(keep);
+    let _ = h.render();
+    assert!(h.app().changed_on_disk_dialog.is_none());
+    assert_eq!(item_name(&h, "sword").as_deref(), Some("Mine Sword"));
+
+    // The next Ctrl+S does not ask again for the version already kept.
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(
+        h.app().changed_on_disk_dialog.is_none(),
+        "Keep Mine accepted that disk version and Ctrl+S saves it"
+    );
+    assert!(
+        fs::read_to_string(&path)
+            .expect("disk record")
+            .contains("Mine Sword")
+    );
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+
+    // Save mode: if the file changes again while the dialog is open, Keep
+    // Mine goes through the checked save and asks about the newer version.
+    make_studio_edit(&mut h, &doc, "Mine Two");
+    replace_record_name(&path, "Mine Sword", "Disk Two");
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(h.app().changed_on_disk_dialog.is_some());
+    replace_record_name(&path, "Disk Two", "Disk Three");
+    let keep = wait_dialog_button(&mut h, "Keep Mine");
+    h.click_widget(keep);
+    let _ = h.render();
+    assert!(
+        h.app().changed_on_disk_dialog.is_some(),
+        "a disk change while the dialog was open is caught again"
+    );
+    assert!(
+        fs::read_to_string(&path)
+            .expect("disk record")
+            .contains("Disk Three"),
+        "nothing was overwritten before the newer version was decided"
+    );
+    let keep = wait_dialog_button(&mut h, "Keep Mine");
+    h.click_widget(keep);
+    let _ = h.render();
+    assert!(h.app().changed_on_disk_dialog.is_none());
+    assert!(
+        fs::read_to_string(&path)
+            .expect("disk record")
+            .contains("Mine Two")
+    );
+}
+
+#[test]
+fn save_continuation_closes_tab_project_and_switches_after_resolving_conflict() {
+    // Close tab after Save -> Keep Mine.
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("r2-files-continue-tab", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let doc = open_record(&mut h, "sword");
+    make_studio_edit(&mut h, &doc, "Mine Sword");
+    let path = project_path(&h, "items/sword.toml");
+    replace_record_name(&path, "Sword", "Disk Sword");
+    h.send(Msg::Menu(MenuMsg::CloseDocument));
+    let _ = h.render();
+    let save = wait_dialog_button(&mut h, "Save");
+    h.click_widget(save);
+    let _ = h.render();
+    assert!(h.app().changed_on_disk_dialog.is_some());
+    let keep = wait_dialog_button(&mut h, "Keep Mine");
+    h.click_widget(keep);
+    let _ = h.render();
+    assert!(
+        !h.app().documents.iter().any(|document| document.key == doc),
+        "the tab closes after the save resolves"
+    );
+    assert!(
+        fs::read_to_string(&path)
+            .expect("disk record")
+            .contains("Mine Sword")
+    );
+
+    // Cancel during Close Project leaves the project open and nothing saved.
+    let doc = open_record(&mut h, "sword");
+    make_studio_edit(&mut h, &doc, "Mine Again");
+    replace_record_name(&path, "Mine Sword", "Disk Again");
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    let save = wait_dialog_button(&mut h, "Save");
+    h.click_widget(save);
+    let _ = h.render();
+    let cancel = wait_dialog_button(&mut h, "Cancel");
+    h.click_widget(cancel);
+    let _ = h.render();
+    assert!(h.app().open.is_some(), "Cancel keeps the project open");
+    assert_eq!(item_name(&h, "sword").as_deref(), Some("Mine Again"));
+    assert!(
+        fs::read_to_string(&path)
+            .expect("disk record")
+            .contains("Disk Again"),
+        "nothing saved on Cancel"
+    );
+
+    // Close Project after Save -> Use Disk completes the close.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    let save = wait_dialog_button(&mut h, "Save");
+    h.click_widget(save);
+    let _ = h.render();
+    let use_disk = wait_dialog_button(&mut h, "Use Disk");
+    h.click_widget(use_disk);
+    let _ = h.render();
+    assert!(
+        h.app().open.is_none(),
+        "the requested Close Project continues after the save/conflict finishes"
+    );
+
+    // Switch project after Save -> Keep Mine still opens the requested project.
+    let Some((mut h, temp2, _hooks2)) =
+        open_watch_fixture("r2-files-continue-switch", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let other = temp2.path.join("other_project");
+    {
+        let mut project = Project::from_preset("0.3.x", "Other Project").unwrap();
+        project
+            .save(&NativeFs, &other.to_string_lossy())
+            .expect("save other");
+    }
+    let doc = open_record(&mut h, "sword");
+    make_studio_edit(&mut h, &doc, "Mine Switch");
+    let path = project_path(&h, "items/sword.toml");
+    replace_record_name(&path, "Sword", "Disk Switch");
+    h.send(Msg::Menu(MenuMsg::OpenRecent(other.clone())));
+    let _ = h.render();
+    let save = wait_dialog_button(&mut h, "Save");
+    h.click_widget(save);
+    let _ = h.render();
+    let keep = wait_dialog_button(&mut h, "Keep Mine");
+    h.click_widget(keep);
+    let _ = h.render();
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            app.open.as_ref().is_some_and(|open| open.path == other)
+        }),
+        "the requested project switch continues after the save resolves"
+    );
+}
+
+#[test]
+fn save_continuation_import_runs_after_conflict_resolution_and_cancel_drops_it() {
+    let Some(server) = eostudio_testdata::server() else {
+        return;
+    };
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("r2-files-continue-import", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let doc = open_record(&mut h, "sword");
+    make_studio_edit(&mut h, &doc, "Mine Sword");
+    let path = project_path(&h, "items/sword.toml");
+    replace_record_name(&path, "Sword", "Disk Sword");
+
+    h.send(Msg::Menu(MenuMsg::ImportProject));
+    let _ = h.render();
+    h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![
+        server.join("pub/dat001.eif"),
+    ])));
+    let _ = h.render();
+    let row_index = h
+        .app()
+        .import_dialog
+        .as_ref()
+        .expect("Import dialog open")
+        .rows
+        .iter()
+        .position(|row| row.info.label == "Items")
+        .expect("Items row");
+    h.send(Msg::Work(WorkMsg::ImportSelect(Some(row_index))));
+    let _ = h.render();
+    h.send(Msg::Work(WorkMsg::ImportExisting(true)));
+    let _ = h.render();
+    h.send(Msg::Work(WorkMsg::ImportStart));
+    let _ = h.render();
+    assert!(
+        h.app().changed_on_disk_dialog.is_some(),
+        "starting an import with a newer disk version asks first"
+    );
+
+    // Cancel at the disk conflict drops the pending import; nothing is saved
+    // and the import dialog stays open without starting a job.
+    let cancel = changed_on_disk_cancel(&mut h);
+    h.click_widget(cancel);
+    let _ = h.render();
+    assert!(h.app().changed_on_disk_dialog.is_none());
+    assert!(h.app().import_dialog.is_some());
+    assert_eq!(item_name(&h, "sword").as_deref(), Some("Mine Sword"));
+    assert!(
+        fs::read_to_string(&path)
+            .expect("disk record")
+            .contains("Disk Sword"),
+        "Cancel saves nothing"
+    );
+    assert!(h.app().build_state.active_token.is_none());
+
+    // Resolving the conflict lets the requested import continue.
+    h.send(Msg::Work(WorkMsg::ImportStart));
+    let _ = h.render();
+    let keep = wait_dialog_button(&mut h, "Keep Mine");
+    h.click_widget(keep);
+    let _ = h.render();
+    assert!(
+        wait_until(&mut h, Duration::from_secs(120), |app| {
+            app.import_dialog.is_none()
+                && app.build_state.active_token.is_none()
+                && app
+                    .open
+                    .as_ref()
+                    .and_then(|open| open.project.tables.get("items"))
+                    .is_some_and(|items| items.len() >= 490)
+        }),
+        "the requested import continues after the conflict is resolved"
+    );
+}
+
+#[test]
+fn save_continuation_exit_is_dropped_on_cancel_and_exits_after_keep_mine() {
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("r2-files-continue-exit", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let main_form = h.app().form;
+    let doc = open_record(&mut h, "sword");
+    make_studio_edit(&mut h, &doc, "Mine Sword");
+    let path = project_path(&h, "items/sword.toml");
+    replace_record_name(&path, "Sword", "Disk Sword");
+
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    let save = wait_dialog_button(&mut h, "Save");
+    h.click_widget(save);
+    let _ = h.render();
+    let cancel = wait_dialog_button(&mut h, "Cancel");
+    h.click_widget(cancel);
+    let _ = h.render();
+    assert!(h.app().open.is_some(), "Cancel keeps the app open");
+    assert_eq!(item_name(&h, "sword").as_deref(), Some("Mine Sword"));
+    assert!(
+        fs::read_to_string(&path)
+            .expect("disk record")
+            .contains("Disk Sword"),
+        "Cancel saves nothing"
+    );
+
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    let save = wait_dialog_button(&mut h, "Save");
+    h.click_widget(save);
+    let _ = h.render();
+    let keep = wait_dialog_button(&mut h, "Keep Mine");
+    h.click_widget(keep);
+    let _ = h.render();
+    assert_eq!(
+        h.form_state(main_form),
+        None,
+        "the requested exit continues after the save resolves"
+    );
+    assert!(
+        fs::read_to_string(&path)
+            .expect("disk record")
+            .contains("Mine Sword"),
+        "the save completed before exiting"
+    );
+}
+
+#[test]
+#[ignore = "perf: run on the Windows host with --ignored"]
+fn r2_files_perf_external_reload_one_record_and_thousand_pngs() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2_files_perf_external_reload: server data is missing");
+        return;
+    };
+    let Some(client) = eostudio_testdata::client() else {
+        eprintln!("skipping r2_files_perf_external_reload: client data is missing");
+        return;
+    };
+    let temp = TempDir::new("r2-files-perf-reload");
+    let project_dir = temp.path.join("project");
+    import_test_project_with_client(&server, &client, &project_dir);
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut loaded = Project::load(&NativeFs, &root).expect("load project");
+    let (table, key, _) = first_record_with_name(&loaded);
+    let record_relative = format!("{table}/{key}.toml");
+    let record_path = project_dir.join(&record_relative);
+    let old_text = fs::read_to_string(&record_path).expect("record");
+    let edited = old_text.replace("\"Sword\"", "\"Perf Sword\"");
+    let edited = if edited != old_text {
+        edited
+    } else {
+        old_text.replacen("name = \"", "name = \"Perf ", 1)
+    };
+    fs::write(&record_path, edited).expect("write changed record");
+    let started = Instant::now();
+    let report = loaded.reload_changed(&NativeFs, &root, &[record_relative]);
+    let record_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(!report.changes.is_empty());
+    eprintln!("perf external one-record reload: {record_ms:.3} ms");
+    perf_budget("external one-record reload", record_ms, 16.0, true);
+
+    // Prepare 1,000 changed PNG files in one library (a real library if big
+    // enough, otherwise the library with most resources plus new ids).
+    let library = loaded
+        .gfx_file_names()
+        .into_iter()
+        .max_by_key(|file| loaded.gfx_ids(file).len())
+        .expect("a graphics library")
+        .to_owned();
+    let existing = loaded.gfx_ids(&library);
+    let base_id = existing.iter().copied().max().unwrap_or(0) + 1;
+    let template_id = existing.first().copied().unwrap_or(1);
+    let template_png = loaded
+        .gfx_png_bytes(&NativeFs, &root, &library, template_id)
+        .expect("template PNG");
+    let gfx_dir = project_dir.join("gfx").join(&library);
+    fs::create_dir_all(&gfx_dir).expect("gfx dir");
+    let mut paths = Vec::with_capacity(1000);
+    for offset in 0..1000u32 {
+        let id = base_id + offset;
+        fs::write(gfx_dir.join(format!("{id}.png")), &template_png).expect("write png");
+        paths.push(format!("gfx/{library}/{id}.png"));
+    }
+    let started = Instant::now();
+    let report = loaded.reload_changed(&NativeFs, &root, &paths);
+    let png_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.changes.len(), 1000);
+    eprintln!("perf 1,000 external PNG reload in one library: {png_ms:.3} ms");
+    perf_budget(
+        "1,000 external PNGs reload in one library",
+        png_ms,
+        1000.0,
+        true,
+    );
 }

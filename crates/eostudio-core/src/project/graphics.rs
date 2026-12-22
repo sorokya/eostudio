@@ -509,47 +509,90 @@ impl Project {
     }
 }
 
+/// Parsed `_meta.toml` metadata and raw content hash for one graphics library.
+#[derive(Debug, Clone)]
+pub(crate) struct GfxMetaFile {
+    pub default: BitmapFormat,
+    pub overrides: BTreeMap<u32, BitmapFormat>,
+    pub hash: String,
+}
+
+impl GfxMetaFile {
+    pub fn format_for(&self, id: u32) -> BitmapFormat {
+        self.overrides
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| self.default.clone())
+    }
+}
+
+/// Reads and parses one library's `_meta.toml`, returning `None` when absent.
+pub(crate) fn load_gfx_meta_file(
+    fs: &dyn Fs,
+    root: &str,
+    file: &str,
+) -> Result<Option<GfxMetaFile>, ProjectError> {
+    let meta_path = join(root, &format!("{GFX_DIR}/{file}/_meta.toml"));
+    let bytes = match fs.read(&meta_path) {
+        Ok(bytes) => bytes,
+        Err(super::FsError::NotFound { .. }) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let hash = hash_bytes(&bytes);
+    let (default, overrides) = parse_gfx_meta(&meta_path, &bytes)?;
+    Ok(Some(GfxMetaFile {
+        default,
+        overrides,
+        hash,
+    }))
+}
+
 /// Reloads one graphics PNG from disk into the project model, returning
-/// `(changed, removed)`. Cache invalidation and document refresh happen in
-/// the application layer from the reload report.
+/// `(changed, removed)`. `meta` is the library's pre-parsed `_meta.toml` (if
+/// any) so a batch of PNGs in one library parses metadata only once.
 pub(crate) fn reload_gfx_bitmap(
     project: &mut Project,
     fs: &dyn Fs,
     root: &str,
     file: &str,
     id: u32,
+    meta: Option<&GfxMetaFile>,
 ) -> Result<(bool, bool), ProjectError> {
     let relative = format!("{GFX_DIR}/{file}/{id}.png");
     let full = join(root, &relative);
     let key = (file.to_owned(), id);
     let dirty_had =
         project.dirty.gfx_pngs.contains(&key) || project.dirty.deleted_gfx_pngs.contains(&key);
-    let exists = fs.exists(&full)?;
-    if !exists {
-        let existed = project
-            .graphics
-            .files
-            .get_mut(file)
-            .and_then(|gfx| gfx.bitmaps.remove(&id))
-            .is_some();
-        if project
-            .graphics
-            .files
-            .get(file)
-            .is_some_and(|gfx| gfx.bitmaps.is_empty())
-        {
-            project.graphics.files.shift_remove(file);
+    let bytes = match fs.read(&full) {
+        Ok(bytes) => bytes,
+        Err(super::FsError::NotFound { .. }) => {
+            let existed = project
+                .graphics
+                .files
+                .get_mut(file)
+                .and_then(|gfx| gfx.bitmaps.remove(&id))
+                .is_some();
+            if project
+                .graphics
+                .files
+                .get(file)
+                .is_some_and(|gfx| gfx.bitmaps.is_empty())
+            {
+                project.graphics.files.shift_remove(file);
+            }
+            project.dirty.gfx_pngs.remove(&key);
+            project.dirty.deleted_gfx_pngs.remove(&key);
+            let baseline_changed = project.clean_content.remove(&relative).is_some();
+            project.disk_baseline.remove(&relative);
+            if existed || dirty_had || baseline_changed {
+                project.touch();
+            }
+            return Ok((existed || dirty_had || baseline_changed, true));
         }
-        project.dirty.gfx_pngs.remove(&key);
-        project.dirty.deleted_gfx_pngs.remove(&key);
-        let baseline_changed = project.clean_content.remove(&relative).is_some();
-        if existed || dirty_had || baseline_changed {
-            project.touch();
-        }
-        return Ok((existed || dirty_had || baseline_changed, true));
-    }
-    let bytes = fs.read(&full)?;
-    let format = reload_format_for(fs, root, file, id)?
+        Err(error) => return Err(error.into()),
+    };
+    let format = meta
+        .map(|meta| meta.format_for(id))
         .or_else(|| {
             project
                 .graphics
@@ -574,18 +617,21 @@ pub(crate) fn reload_gfx_bitmap(
     // Discard a pending `_meta.toml` change only when the reloaded library's
     // canonical metadata now matches the clean baseline (other unsaved bitmap
     // formats in the same library keep the metadata dirty).
-    let meta_relative = format!("{GFX_DIR}/{file}/_meta.toml");
-    if let Some(gfx) = project.graphics.files.get(file)
-        && let Ok(Some(text)) = gfx_meta_toml(gfx)
-        && project
-            .clean_content
-            .get(&meta_relative)
-            .is_some_and(|hash| *hash == hash_bytes(text.as_bytes()))
-    {
-        project.dirty.gfx_meta.remove(file);
-        project.dirty.deleted_gfx_meta.remove(file);
+    if project.dirty.gfx_meta.contains(file) || project.dirty.deleted_gfx_meta.contains(file) {
+        let meta_relative = format!("{GFX_DIR}/{file}/_meta.toml");
+        if let Some(gfx) = project.graphics.files.get(file)
+            && let Ok(Some(text)) = gfx_meta_toml(gfx)
+            && project
+                .clean_content
+                .get(&meta_relative)
+                .is_some_and(|hash| *hash == hash_bytes(text.as_bytes()))
+        {
+            project.dirty.gfx_meta.remove(file);
+            project.dirty.deleted_gfx_meta.remove(file);
+        }
     }
-    project.clean_content.insert(relative, hash);
+    project.clean_content.insert(relative.clone(), hash.clone());
+    project.disk_baseline.insert(relative, hash);
     if changed {
         project.touch();
     }
@@ -601,10 +647,10 @@ pub(crate) fn reload_gfx_meta(
     file: &str,
 ) -> Result<bool, ProjectError> {
     let relative = format!("{GFX_DIR}/{file}/_meta.toml");
-    let full = join(root, &relative);
     let dirty_had =
         project.dirty.gfx_meta.contains(file) || project.dirty.deleted_gfx_meta.contains(file);
-    if !fs.exists(&full)? {
+    let loaded = load_gfx_meta_file(fs, root, file)?;
+    let Some(meta) = loaded else {
         if project
             .graphics
             .files
@@ -617,23 +663,18 @@ pub(crate) fn reload_gfx_meta(
             });
         }
         let baseline_changed = project.clean_content.remove(&relative).is_some();
+        project.disk_baseline.remove(&relative);
         project.dirty.gfx_meta.remove(file);
         project.dirty.deleted_gfx_meta.remove(file);
         if dirty_had || baseline_changed {
             project.touch();
         }
         return Ok(dirty_had || baseline_changed);
-    }
-    let bytes = fs.read(&full)?;
-    let (default, overrides) = parse_gfx_meta(&full, &bytes)?;
-    let hash = hash_bytes(&bytes);
-    let mut changed = project.clean_content.get(&relative) != Some(&hash) || dirty_had;
+    };
+    let mut changed = project.clean_content.get(&relative) != Some(&meta.hash) || dirty_had;
     if let Some(gfx) = project.graphics.files.get_mut(file) {
         for (id, bitmap) in &mut gfx.bitmaps {
-            let format = overrides
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| default.clone());
+            let format = meta.format_for(*id);
             if bitmap.format != format {
                 bitmap.format = format;
                 changed = true;
@@ -642,26 +683,14 @@ pub(crate) fn reload_gfx_meta(
     }
     project.dirty.gfx_meta.remove(file);
     project.dirty.deleted_gfx_meta.remove(file);
-    project.clean_content.insert(relative, hash);
+    project
+        .clean_content
+        .insert(relative.clone(), meta.hash.clone());
+    project.disk_baseline.insert(relative, meta.hash);
     if changed {
         project.touch();
     }
     Ok(changed)
-}
-
-fn reload_format_for(
-    fs: &dyn Fs,
-    root: &str,
-    file: &str,
-    id: u32,
-) -> Result<Option<BitmapFormat>, ProjectError> {
-    let meta_path = join(root, &format!("{GFX_DIR}/{file}/_meta.toml"));
-    if !fs.exists(&meta_path)? {
-        return Ok(None);
-    }
-    let bytes = fs.read(&meta_path)?;
-    let (default, overrides) = parse_gfx_meta(&meta_path, &bytes)?;
-    Ok(Some(overrides.get(&id).cloned().unwrap_or(default)))
 }
 
 fn graphics_error(path: &str, error: BitmapError) -> ProjectError {

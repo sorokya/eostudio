@@ -22,16 +22,16 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender as ChannelSender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use bevel::{Button, Handle, Label, Panel, Sender, Ui};
+use bevel::{Sender, Ui};
 use eostudio_core::edit::UndoStack;
 use eostudio_core::index::RefIndex;
-use eostudio_core::project::{Fs, NativeFs, ReloadChange, ReloadReport};
+use eostudio_core::project::{Fs, NativeFs, ReloadChange, ReloadReport, hash_bytes};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::app::{App, ProjectEffect};
 use crate::dialogs::changed_on_disk::{
-    ChangedOnDiskDialog, ChangedOnDiskItem, ChangedOnDiskMode, refresh_changed_on_disk_dialog,
-    show_changed_on_disk_dialog,
+    ChangedOnDiskDialog, ChangedOnDiskItem, ChangedOnDiskMode, DiffContent,
+    refresh_changed_on_disk_dialog, show_changed_on_disk_dialog,
 };
 use crate::documents::DocKey;
 use crate::msg::{FindMsg, Msg, WatchMsg};
@@ -141,25 +141,12 @@ fn relative_to_root(root: &Path, path: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// Handles to one document's changed-on-disk notice bar (legacy kept empty;
-/// conflicts now use the Changed on Disk dialog).
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(crate) struct NoticeBar {
-    pub(crate) panel: Handle<Panel>,
-    pub(crate) label: Handle<Label>,
-    pub(crate) reload: Handle<Button<Msg>>,
-    pub(crate) keep: Handle<Button<Msg>>,
-}
-
 /// App-side watcher state.
 #[derive(Default)]
 pub(crate) struct WatchState {
     watcher: Option<ProjectWatcher>,
     /// External changed paths held for each dirty open document.
     pub(crate) pending: HashMap<DocKey, Vec<String>>,
-    /// Kept for existing diagnostics; the Changed on Disk dialog owns UI now.
-    pub(crate) notices: HashMap<DocKey, NoticeBar>,
     /// Number of watcher batches that changed the model (own saves do not count).
     pub(crate) reload_count: u64,
     /// Number of debounced watcher batches delivered to the app.
@@ -185,23 +172,20 @@ impl WatchState {
         }
     }
 
-    /// Stops watching (when the project closes) and forgets pending notices.
+    /// Stops watching (when the project closes) and forgets pending paths.
     pub(crate) fn detach(&mut self) {
         self.watcher = None;
         self.pending.clear();
-        self.notices.clear();
     }
 
     /// Drops pending state for a closed document.
     pub(crate) fn document_closed(&mut self, key: &DocKey) {
         self.pending.remove(key);
-        self.notices.remove(key);
     }
 
     /// The studio saved the project, overwriting any pending external versions.
     pub(crate) fn on_project_saved(&mut self, _ui: &mut Ui<Msg>) {
         self.pending.clear();
-        self.notices.clear();
     }
 }
 
@@ -251,6 +235,14 @@ fn display_for_path(app: &App, path: &str) -> String {
     crate::display::changed_path_title(project, path)
 }
 
+fn disk_hash_for(app: &App, path: &str) -> Option<String> {
+    let root = app.open.as_ref()?.path.to_string_lossy().into_owned();
+    NativeFs
+        .read(&format!("{root}/{path}"))
+        .ok()
+        .map(|bytes| hash_bytes(&bytes))
+}
+
 fn conflict_item(app: &App, path: &str, save: bool) -> ChangedOnDiskItem {
     ChangedOnDiskItem {
         path: path.to_owned(),
@@ -260,6 +252,7 @@ fn conflict_item(app: &App, path: &str, save: bool) -> ChangedOnDiskItem {
         } else {
             "Changed on disk while you have unsaved edits.".to_owned()
         },
+        disk_hash: disk_hash_for(app, path),
     }
 }
 
@@ -385,7 +378,7 @@ fn handle_changed(app: &mut App, ui: &mut Ui<Msg>, paths: Vec<String>) {
         }) else {
             return;
         };
-        apply_report(app, ui, report, &root);
+        apply_report(app, ui, report);
     }
     if !conflicts.is_empty() {
         note_pending(app, &conflicts);
@@ -407,9 +400,9 @@ fn select_conflict(app: &mut App, ui: &mut Ui<Msg>, row: usize) {
             .then(|| dialog.items[dialog.selected].path.clone())
     };
     if let Some(path) = show_diff_path {
-        let diff = conflict_diff(app, &path);
+        let diff = conflict_diff_content(app, &path);
         if let Some(dialog) = app.changed_on_disk_dialog.as_mut() {
-            dialog.diff_text = diff;
+            dialog.diff_content = diff;
         }
     }
     if let Some(dialog) = app.changed_on_disk_dialog.as_mut() {
@@ -428,9 +421,9 @@ fn show_conflict_diff(app: &mut App, ui: &mut Ui<Msg>) {
         dialog.showing_diff = true;
         item.path.clone()
     };
-    let diff = conflict_diff(app, &path);
+    let diff = conflict_diff_content(app, &path);
     if let Some(dialog) = app.changed_on_disk_dialog.as_mut() {
-        dialog.diff_text = diff;
+        dialog.diff_content = diff;
         refresh_changed_on_disk_dialog(ui, dialog);
     }
 }
@@ -443,6 +436,7 @@ fn cancel_dialog(app: &mut App, ui: &mut Ui<Msg>) {
     forget_pending(app, &paths);
     ui.close(dialog.form);
     if dialog.is_save() {
+        app.cancel_after_save();
         status::set_message(ui, app.status, "Save cancelled");
     } else {
         status::set_message(ui, app.status, "Kept your version");
@@ -454,7 +448,7 @@ fn finish_dialog(app: &mut App, ui: &mut Ui<Msg>, dialog: ChangedOnDiskDialog) {
     let save = dialog.is_save();
     ui.close(dialog.form);
     if save {
-        if !app.save_project_now(ui) {
+        if !app.save_project(ui) {
             app.refresh_commands(ui);
         }
     } else {
@@ -474,12 +468,21 @@ fn keep_conflicts(app: &mut App, ui: &mut Ui<Msg>, only: Option<usize>) {
     };
     let mut kept = Vec::new();
     let mut removed_paths = Vec::new();
+    let mut accepted: Vec<(String, Option<String>)> = Vec::new();
     for (index, item) in dialog.items.drain(..).enumerate() {
         if chosen.contains(&index) {
             removed_paths.push(item.path.clone());
+            accepted.push((item.path, item.disk_hash));
         } else {
             kept.push(item);
         }
+    }
+    if !accepted.is_empty() {
+        app.edit_project(|project, _| {
+            for (path, hash) in accepted {
+                project.accept_disk_version(&path, hash);
+            }
+        });
     }
     forget_pending(app, &removed_paths);
     dialog.items = kept;
@@ -542,7 +545,7 @@ fn use_disk_conflicts(app: &mut App, ui: &mut Ui<Msg>, only: Option<usize>) {
         .filter(|path| failed.contains(path.as_str()))
         .cloned()
         .collect();
-    apply_report(app, ui, report, &root);
+    apply_report(app, ui, report);
     forget_pending(app, &resolved_paths);
     if let Some(error) = failed_paths.first() {
         let name = dialog
@@ -574,13 +577,11 @@ fn use_disk_conflicts(app: &mut App, ui: &mut Ui<Msg>, only: Option<usize>) {
     }
 }
 
-/// Readable diff of the project's unsaved version against the disk version,
-/// used by Show Diff. The existing Git diff view compares commits/working tree
-/// and is not tied to an arbitrary disk snapshot, so this small preview shows
-/// the same before/after lines without requiring a repository.
-fn conflict_diff(app: &App, path: &str) -> String {
+/// Semantic diff preview for Show Diff: same Git semantic diff functions and
+/// schema field labels/reference names, with Mine and On Disk as the columns.
+fn conflict_diff_content(app: &App, path: &str) -> DiffContent {
     let Some(open) = app.open.as_ref() else {
-        return "No project open.".to_owned();
+        return DiffContent::Text("No project open.".to_owned());
     };
     let root = open.path.to_string_lossy().into_owned();
     let disk = NativeFs.read(&format!("{root}/{path}")).ok();
@@ -592,65 +593,164 @@ fn conflict_diff(app: &App, path: &str) -> String {
             .ok()
             .and_then(|_| mem.snapshot().get(path).cloned())
     };
-    diff_text(disk.as_deref(), mine.as_deref())
+    if path.ends_with(".png") {
+        return DiffContent::Text(image_diff_text(disk.as_deref(), mine.as_deref()));
+    }
+    match eostudio_git::semantic_file_diff(&open.project, path, mine.as_deref(), disk.as_deref()) {
+        Ok(Some(file)) => match file.change {
+            eostudio_git::FileChange::Record(diff) => {
+                let Some(source) = app.bitmaps.as_ref() else {
+                    return DiffContent::Text("No graphics source is loaded.".to_owned());
+                };
+                let rows = crate::git_diff_doc::record_diff_rows_for_bytes(
+                    &open.project,
+                    source,
+                    &diff,
+                    mine.as_deref(),
+                    disk.as_deref(),
+                );
+                DiffContent::Table(
+                    rows.into_iter()
+                        .map(|row| {
+                            let side = |cell: Option<crate::git_diff_doc::DiffCell>,
+                                        missing: &str| {
+                                match cell {
+                                    Some(cell) if cell.image.is_some() => {
+                                        format!("{} {}", row.label, cell.text)
+                                    }
+                                    Some(cell) => cell.text,
+                                    None => missing.to_owned(),
+                                }
+                            };
+                            (
+                                row.label.clone(),
+                                side(row.before, "(missing)"),
+                                side(row.after, "(missing)"),
+                            )
+                        })
+                        .collect(),
+                )
+            }
+            eostudio_git::FileChange::Map(diff) => {
+                DiffContent::Table(map_diff_rows(open.project.map_schema(), &diff))
+            }
+            eostudio_git::FileChange::Text(diff) => DiffContent::Text(format_text_diff(&diff)),
+        },
+        Ok(None) => DiffContent::Text("The versions are identical.".to_owned()),
+        Err(error) => DiffContent::Text(format!("Could not compare the versions: {error}")),
+    }
 }
 
-fn diff_text(disk: Option<&[u8]>, mine: Option<&[u8]>) -> String {
-    if disk == mine {
-        return "The versions are identical.".to_owned();
+fn map_diff_rows(
+    schema: Option<&eostudio_core::schema::Schema>,
+    diff: &eostudio_git::MapDiff,
+) -> Vec<(String, String, String)> {
+    let mut rows = Vec::new();
+    for change in &diff.header {
+        rows.push((
+            change.label.clone(),
+            change.before.clone(),
+            change.after.clone(),
+        ));
     }
-    let binary = |bytes: Option<&[u8]>| {
-        bytes.is_some_and(|bytes| bytes.contains(&0) || std::str::from_utf8(bytes).is_err())
-    };
-    if binary(disk) || binary(mine) {
-        let size = |bytes: Option<&[u8]>| {
-            bytes.map_or("missing".to_owned(), |b| format!("{} bytes", b.len()))
+    let layer_label = |key: &str| {
+        let Some(map) = schema.and_then(|schema| schema.map.as_ref()) else {
+            return key.to_owned();
         };
-        return format!(
-            "The binary file differs.\nMine: {}\nOn Disk: {}",
-            size(mine),
-            size(disk)
-        );
+        if let Some(layer) = map.graphic_layers.iter().find(|layer| layer.key == key) {
+            return layer.label.clone();
+        }
+        if let Some(layer) = map.grid_layers.iter().find(|layer| layer.key == key) {
+            return layer.label.clone();
+        }
+        key.to_owned()
+    };
+    for change in &diff.tiles {
+        let value =
+            |tile: Option<i32>| tile.map_or_else(|| "(empty)".to_owned(), |tile| tile.to_string());
+        rows.push((
+            format!(
+                "{} ({}, {})",
+                layer_label(&change.layer),
+                change.x,
+                change.y
+            ),
+            value(change.before),
+            value(change.after),
+        ));
     }
-    let old = String::from_utf8_lossy(disk.unwrap_or_default());
-    let new = String::from_utf8_lossy(mine.unwrap_or_default());
-    let old_lines: Vec<&str> = old.lines().collect();
-    let new_lines: Vec<&str> = new.lines().collect();
-    let prefix = old_lines
-        .iter()
-        .zip(new_lines.iter())
-        .take_while(|(left, right)| left == right)
-        .count();
-    let max_suffix = old_lines.len().min(new_lines.len()).saturating_sub(prefix);
-    let suffix = old_lines
-        .iter()
-        .rev()
-        .zip(new_lines.iter().rev())
-        .take(max_suffix)
-        .take_while(|(left, right)| left == right)
-        .count();
-    let mut out = String::new();
-    let context_start = prefix.saturating_sub(2);
-    for line in &old_lines[context_start..prefix] {
-        out.push_str(&format!("  {line}\n"));
+    for change in &diff.entities {
+        let kind = match &change.kind {
+            eostudio_git::MapEntityKind::Spawn => "NPC spawn",
+            eostudio_git::MapEntityKind::Item => "Item spawn",
+            eostudio_git::MapEntityKind::Warp => "Warp",
+            eostudio_git::MapEntityKind::Door => "Door",
+            eostudio_git::MapEntityKind::Sign => "Sign",
+            eostudio_git::MapEntityKind::Custom(_) => "Entity",
+        };
+        rows.push((
+            format!("{kind} ({}, {})", change.x, change.y),
+            change.before.clone().unwrap_or_else(|| "(none)".to_owned()),
+            change.after.clone().unwrap_or_else(|| "(none)".to_owned()),
+        ));
     }
-    for line in &old_lines[prefix..old_lines.len() - suffix] {
-        out.push_str(&format!("- {line}\n"));
+    if rows.is_empty() {
+        rows.push((
+            "Map".to_owned(),
+            "Same content".to_owned(),
+            "Same content".to_owned(),
+        ));
     }
-    for line in &new_lines[prefix..new_lines.len() - suffix] {
-        out.push_str(&format!("+ {line}\n"));
+    rows
+}
+
+fn format_text_diff(diff: &eostudio_git::TextDiff) -> String {
+    let mut out = String::from("Mine is your version; On Disk is the file on disk.\n\n");
+    if diff.hunks.is_empty() {
+        out.push_str("No changed lines.");
+        return out;
     }
-    let old_tail_start = old_lines.len() - suffix;
-    let tail_context = suffix.min(2);
-    for line in &old_lines[old_tail_start..old_tail_start + tail_context] {
-        out.push_str(&format!("  {line}\n"));
+    for hunk in &diff.hunks {
+        for line in &hunk.lines {
+            match line.kind {
+                eostudio_git::TextLineKind::Context => {
+                    out.push_str(&format!("Both: {}\n", line.text));
+                }
+                eostudio_git::TextLineKind::Removed => {
+                    out.push_str(&format!("Mine: {}\n", line.text));
+                }
+                eostudio_git::TextLineKind::Added => {
+                    out.push_str(&format!("On Disk: {}\n", line.text));
+                }
+            }
+        }
     }
     out
 }
 
+fn image_diff_text(disk: Option<&[u8]>, mine: Option<&[u8]>) -> String {
+    let describe = |label: &str, bytes: Option<&[u8]>| match bytes {
+        None => format!("{label}: missing"),
+        Some(bytes) => match eostudio_egf::png::decode_png(bytes) {
+            Ok(image) => format!(
+                "{label}: {} \u{00d7} {}, {} bytes",
+                image.width,
+                image.height,
+                bytes.len()
+            ),
+            Err(_) => format!("{label}: {} bytes (not a readable PNG)", bytes.len()),
+        },
+    };
+    format!(
+        "The images differ.\n{}\n{}",
+        describe("Mine", mine),
+        describe("On Disk", disk)
+    )
+}
+
 /// Applies a reload report: logs, clears undo only for documents whose content
 /// really reloaded, updates caches and derived UI.
-fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport, root: &str) {
+fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport) {
     for note in &report.notes {
         app.log_output(ui, note.clone());
     }
@@ -777,7 +877,6 @@ fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport, root: &st
     }
     let query = app.find.query.clone();
     app.handle_find(ui, FindMsg::QueryChanged(query));
-    let _ = root;
 }
 
 /// Clears undo and unsaved marks only for documents owning a path that was

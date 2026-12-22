@@ -10,13 +10,13 @@
 //! Reloading does not mark anything dirty except a repaired conflicted id lock, which is marked
 //! dirty so the next save writes the canonical merged lock.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
 
 use super::{
-    CLIENT_DIR, LOCK_FILE, MANIFEST_FILE, MAPS_DIR, PASSTHROUGH_DIR, Project, QUESTS_DIR,
-    QuestDialect, QuestSource, SCHEMA_DIR, join,
+    CLIENT_DIR, LOCK_FILE, MANIFEST_FILE, MAPS_DIR, PASSTHROUGH_DIR, Project, ProjectError,
+    QUESTS_DIR, QuestDialect, QuestSource, SCHEMA_DIR, join,
 };
 use crate::formulas::{FORMULAS_FILE, Formulas};
 use crate::idlock::{self, IdLock};
@@ -376,6 +376,10 @@ impl Project {
             .filter_map(|path| normalize_relative(path))
             .collect();
         let mut any_changes = false;
+        let mut gfx_meta_cache: BTreeMap<
+            String,
+            Result<Option<super::graphics::GfxMetaFile>, ProjectError>,
+        > = BTreeMap::new();
         for relative in unique {
             if ignore_own_saves && self.matches_saved_content_normalized(fs, root, &relative) {
                 continue;
@@ -383,7 +387,7 @@ impl Project {
             let changes_before = report.changes.len();
             let errors_before = report.errors.len();
             let repaired_before = report.lock_repaired;
-            self.reload_one(fs, root, &relative, &mut report);
+            self.reload_one(fs, root, &relative, &mut report, &mut gfx_meta_cache);
             if report.errors.len() == errors_before
                 && (report.changes.len() > changes_before
                     || (report.lock_repaired && !repaired_before))
@@ -393,7 +397,7 @@ impl Project {
             }
         }
         if any_changes {
-            self.refresh_clean_after_reload(fs, root, &report.reloaded_paths);
+            self.refresh_clean_after_reload(fs, root, &report);
         }
         report
     }
@@ -404,6 +408,10 @@ impl Project {
         root: &str,
         relative: &str,
         report: &mut ReloadReport,
+        gfx_meta_cache: &mut BTreeMap<
+            String,
+            Result<Option<super::graphics::GfxMetaFile>, ProjectError>,
+        >,
     ) {
         let full = join(root, relative);
         match relative {
@@ -467,14 +475,27 @@ impl Project {
                     } else if let Some(stem) = leaf.strip_suffix(".png")
                         && let Ok(id) = stem.parse::<u32>()
                     {
-                        match super::graphics::reload_gfx_bitmap(self, fs, root, file, id) {
-                            Ok((true, removed)) => report.change(ReloadChange::GfxBitmap {
-                                file: file.to_owned(),
-                                id,
-                                removed,
-                            }),
-                            Ok((false, _)) => {}
+                        let meta = gfx_meta_cache
+                            .entry(file.to_owned())
+                            .or_insert_with(|| super::graphics::load_gfx_meta_file(fs, root, file));
+                        match meta {
                             Err(error) => report.error(relative, error.to_string()),
+                            Ok(meta) => match super::graphics::reload_gfx_bitmap(
+                                self,
+                                fs,
+                                root,
+                                file,
+                                id,
+                                meta.as_ref(),
+                            ) {
+                                Ok((true, removed)) => report.change(ReloadChange::GfxBitmap {
+                                    file: file.to_owned(),
+                                    id,
+                                    removed,
+                                }),
+                                Ok((false, _)) => {}
+                                Err(error) => report.error(relative, error.to_string()),
+                            },
                         }
                     }
                     return;

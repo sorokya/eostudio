@@ -3,7 +3,8 @@
 //! offers Keep Mine, Use Disk and Show Diff for the selected item and for all.
 
 use bevel::{
-    BorderStyle, Button, Column, FormId, Handle, Label, ListItem, ListView, Memo, ScrollBars, Ui,
+    Anchors, BorderStyle, Button, Column, FormId, Handle, Label, ListItem, ListView, Memo,
+    ScrollBars, Ui,
 };
 
 use crate::msg::{Msg, WatchMsg};
@@ -23,6 +24,24 @@ pub struct ChangedOnDiskItem {
     pub path: String,
     pub display: String,
     pub reason: String,
+    /// Hash of the disk bytes when the conflict was shown, accepted as the
+    /// baseline if the user chooses Keep Mine.
+    pub disk_hash: Option<String>,
+}
+
+/// Content of the Show Diff preview.
+#[derive(Debug, Clone)]
+pub enum DiffContent {
+    /// Plain text lines or a short binary/size explanation.
+    Text(String),
+    /// Field rows: `(label, Mine, On Disk)`.
+    Table(Vec<(String, String, String)>),
+}
+
+impl Default for DiffContent {
+    fn default() -> Self {
+        Self::Text("Choose Show Diff to compare your version with the version on disk.".to_owned())
+    }
 }
 
 /// State and widget handles of the Changed on Disk dialog.
@@ -35,23 +54,17 @@ pub struct ChangedOnDiskDialog {
     pub show_diff: Handle<Button<Msg>>,
     pub keep_all: Handle<Button<Msg>>,
     pub use_all: Handle<Button<Msg>>,
-    pub cancel: Handle<Button<Msg>>,
-    pub heading: Handle<Label>,
     pub status: Handle<Label>,
     pub diff: Handle<Memo<Msg>>,
+    pub diff_list: Handle<ListView<Msg>>,
     pub items: Vec<ChangedOnDiskItem>,
     pub selected: usize,
     pub mode: ChangedOnDiskMode,
     pub showing_diff: bool,
-    pub diff_text: String,
+    pub diff_content: DiffContent,
 }
 
 impl ChangedOnDiskDialog {
-    #[allow(dead_code)]
-    pub fn selected_item(&self) -> Option<&ChangedOnDiskItem> {
-        self.items.get(self.selected)
-    }
-
     pub fn is_save(&self) -> bool {
         self.mode == ChangedOnDiskMode::Save
     }
@@ -66,6 +79,16 @@ pub(crate) fn show_changed_on_disk_dialog(
 ) -> ChangedOnDiskDialog {
     let width = 640;
     let height = 540;
+    let metrics = ui.theme_metrics();
+    let border = metrics.fixed_border_width.max(0);
+    let caption_height = if metrics.fixed_caption_height > 0 {
+        metrics.fixed_caption_height
+    } else {
+        metrics.caption_height
+    };
+    let client_height = (height - (2 * border + caption_height + 1)).max(260);
+    let list_width = width - 24;
+    let usable = list_width - 4;
     let mut form = ui
         .form()
         .caption("Changed on Disk")
@@ -73,11 +96,8 @@ pub(crate) fn show_changed_on_disk_dialog(
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
-        .on_result(|result| {
-            let _ = result;
-            Msg::Watch(WatchMsg::ChangedOnDiskClosed)
-        });
-    let heading_label = form.add(
+        .on_result(|_| Msg::Watch(WatchMsg::ChangedOnDiskClosed));
+    form.add(
         Label::new(heading)
             .show_accel_char(false)
             .word_wrap(true)
@@ -89,8 +109,8 @@ pub(crate) fn show_changed_on_disk_dialog(
             .accessible_name("Changed items")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Item").width(width - 48))
-            .bounds(12, 54, width - 24, 132)
+            .column(Column::new("Item").width(usable))
+            .bounds(12, 54, list_width, 132)
             .on_change(|row| Msg::Watch(WatchMsg::ChangedOnDiskSelect(row.unwrap_or(0)))),
     );
     let status = form.add(
@@ -100,48 +120,66 @@ pub(crate) fn show_changed_on_disk_dialog(
             .bounds(14, 192, width - 28, 32),
     );
     let keep = form.add(
-        Button::new("Keep Mine")
+        Button::new("&Keep Mine")
+            .default(true)
             .accessible_name("Keep Mine")
             .bounds(14, 232, 108, 23)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskKeep)),
     );
     let use_disk = form.add(
-        Button::new("Use Disk")
+        Button::new("&Use Disk")
             .accessible_name("Use Disk")
             .bounds(130, 232, 108, 23)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskUse)),
     );
     let show_diff = form.add(
-        Button::new("Show Diff")
+        Button::new("Show &Diff")
             .accessible_name("Show Diff")
             .bounds(246, 232, 108, 23)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskShowDiff)),
     );
     let keep_all = form.add(
-        Button::new("Keep All Mine")
-            .accessible_name("Keep All Mine")
-            .bounds(14, 264, 132, 23)
+        Button::new("Keep Mine for &All")
+            .accessible_name("Keep Mine for All")
+            .bounds(14, 264, 150, 23)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskKeepAll)),
     );
     let use_all = form.add(
-        Button::new("Use All Disk")
-            .accessible_name("Use All Disk")
-            .bounds(154, 264, 132, 23)
+        Button::new("Use Disk for A&ll")
+            .accessible_name("Use Disk for All")
+            .bounds(172, 264, 150, 23)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskUseAll)),
     );
+    let cancel_y = client_height - 12 - 23;
+    let diff_y = 298;
+    let diff_height = (cancel_y - 10 - diff_y).max(40);
     let diff = form.add(
-        Memo::new("Choose Show Diff to compare your version with the version on disk.")
+        Memo::new("")
             .read_only(true)
             .word_wrap(false)
             .scroll_bars(ScrollBars::Both)
-            .accessible_name("Differences")
-            .bounds(12, 302, width - 24, 190),
+            .accessible_name("Difference lines")
+            .bounds(12, diff_y, list_width, diff_height),
     );
-    let cancel = form.add(
-        Button::new("Cancel")
+    let field_width = 160;
+    let value_width = (usable - field_width) / 2;
+    let diff_list = form.add(
+        ListView::new()
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .accessible_name("Differences")
+            .show_header(true)
+            .visible(false)
+            .column(Column::new("Field").width(field_width))
+            .column(Column::new("Mine").width(value_width))
+            .column(Column::new("On Disk").width(usable - field_width - value_width))
+            .bounds(12, diff_y, list_width, diff_height),
+    );
+    form.add(
+        Button::new("&Cancel")
             .accessible_name("Cancel")
             .cancel(true)
-            .bounds(width - 14 - 84, height - 40, 84, 23)
+            .bounds(width - 14 - 84, cancel_y, 84, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskCancel)),
     );
     let mut dialog = ChangedOnDiskDialog {
@@ -152,15 +190,14 @@ pub(crate) fn show_changed_on_disk_dialog(
         show_diff,
         keep_all,
         use_all,
-        cancel,
-        heading: heading_label,
         status,
         diff,
+        diff_list,
         items,
         selected: 0,
         mode,
         showing_diff: false,
-        diff_text: "Choose Show Diff to compare your version with the version on disk.".to_owned(),
+        diff_content: DiffContent::default(),
     };
     refresh_changed_on_disk_dialog(ui, &mut dialog);
     dialog
@@ -201,7 +238,24 @@ pub(crate) fn refresh_changed_on_disk_dialog(ui: &mut Ui<Msg>, dialog: &mut Chan
     ] {
         ui[button].set_enabled(enabled);
     }
-    ui[dialog.diff].set_text(dialog.diff_text.clone());
-    let _ = dialog.heading;
-    let _ = dialog.cancel;
+    match &dialog.diff_content {
+        DiffContent::Text(text) => {
+            ui[dialog.diff].set_visible(true);
+            ui[dialog.diff].set_text(text.clone());
+            ui[dialog.diff_list].set_visible(false);
+        }
+        DiffContent::Table(rows) => {
+            ui[dialog.diff].set_visible(false);
+            ui[dialog.diff_list].set_visible(true);
+            let items: Vec<ListItem> = rows
+                .iter()
+                .map(|(field, mine, disk)| {
+                    ListItem::new(field.clone())
+                        .subitem(mine.clone())
+                        .subitem(disk.clone())
+                })
+                .collect();
+            ui[dialog.diff_list].set_items(items);
+        }
+    }
 }
