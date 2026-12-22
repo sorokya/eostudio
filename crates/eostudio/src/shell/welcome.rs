@@ -144,7 +144,7 @@ pub fn show_welcome(
                     root,
                     LinkLabel::new(caption)
                         .bounds(0, 0, CONTENT_WIDTH, RECENT_ROW_HEIGHT)
-                        .hint(path.clone())
+                        .hint(crate::display::recent_project_tooltip(path))
                         .on_click(Msg::Menu(MenuMsg::OpenRecent(file))),
                 );
                 rows.push(WelcomeRecentRow { link, remove: None });

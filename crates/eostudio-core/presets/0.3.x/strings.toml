@@ -7,6 +7,14 @@
 # dialog/UI texts: client/game/Stringunit.cpp:38-120 (per-line scramble 7;
 # dat005/007/009/011 dialog texts, dat006/008/010/012 UI texts; English,
 # Dutch, Swedish and Portuguese).
+#
+# `indexed = true` marks tables the client reads by line number: song names at
+# `Strings[song_id - 1]` (Stringunit.cpp:119), UI texts at
+# `Strings[text_id - 1]` (:101) and dialog title/body at `2*dialog_id - 2`
+# and `2*dialog_id - 1` (:80-83). Their rows keep their positions in EO Studio
+# (only Add at End and Clear). Credits are read sequentially as they scroll
+# (Animationprotector.cpp:293-306) and the word filter is a token list
+# (Packetcontrols.cpp:52-82), so those keep insert, move and remove.
 table = "strings"
 description = "Client string tables (data/datNNN.edf) and the grouped dialog and UI texts."
 
@@ -36,54 +44,63 @@ file = "dat004"
 title = "Song Names"
 encoding = "line_scramble_7"
 layout = "lines"
+indexed = true
 
 [[string_tables]]
 file = "dat005"
 title = "English Dialog Texts"
 encoding = "line_scramble_7"
 layout = "lines"
+indexed = true
 
 [[string_tables]]
 file = "dat006"
 title = "English UI Texts"
 encoding = "line_scramble_7"
 layout = "lines"
+indexed = true
 
 [[string_tables]]
 file = "dat007"
 title = "Dutch Dialog Texts"
 encoding = "line_scramble_7"
 layout = "lines"
+indexed = true
 
 [[string_tables]]
 file = "dat008"
 title = "Dutch UI Texts"
 encoding = "line_scramble_7"
 layout = "lines"
+indexed = true
 
 [[string_tables]]
 file = "dat009"
 title = "Swedish Dialog Texts"
 encoding = "line_scramble_7"
 layout = "lines"
+indexed = true
 
 [[string_tables]]
 file = "dat010"
 title = "Swedish UI Texts"
 encoding = "line_scramble_7"
 layout = "lines"
+indexed = true
 
 [[string_tables]]
 file = "dat011"
 title = "Portuguese Dialog Texts"
 encoding = "line_scramble_7"
 layout = "lines"
+indexed = true
 
 [[string_tables]]
 file = "dat012"
 title = "Portuguese UI Texts"
 encoding = "line_scramble_7"
 layout = "lines"
+indexed = true
 
 [[string_groups]]
 id = "dialog"
@@ -91,6 +108,7 @@ title = "Dialog Texts"
 # eo-verity client/game-0.3.29k/Stringunit.cpp:68-83 reads dialog texts in
 # pairs: title at line 2*id-2, message at line 2*id-1.
 layout = "pairs"
+indexed = true
 
 [[string_groups.columns]]
 language = "English"
@@ -111,6 +129,7 @@ file = "dat011"
 [[string_groups]]
 id = "ui"
 title = "UI Texts"
+indexed = true
 
 [[string_groups.columns]]
 language = "English"

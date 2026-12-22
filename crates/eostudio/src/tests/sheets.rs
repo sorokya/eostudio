@@ -501,7 +501,7 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
     assert!(sheet_dir.join("gfx021-101.png").exists());
     assert!(sheet_dir.join("gfx021-118.png").exists());
 
-    // 7. Zoom changes the grid and fixed-frame Add/Remove stay disabled.
+    // 7. Zoom changes the grid; the dead Add Frame / Remove Frame buttons are gone.
     h.send(Msg::Gfx(GfxMsg::SheetAction {
         doc: doc.clone(),
         action: crate::msg::GfxSheetAction::ZoomIn,
@@ -514,12 +514,13 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
     }));
     let _ = h.render();
     assert_eq!(sheet_doc(&h, &doc).zoom, 100);
-    let (add_frame, remove_frame) = {
-        let buttons = &sheet_doc(&h, &doc).buttons;
-        (buttons.add_frame, buttons.remove_frame)
-    };
-    assert!(!h.ui()[add_frame].is_enabled());
-    assert!(!h.ui()[remove_frame].is_enabled());
+    for button in h.widgets::<Button<Msg>>() {
+        let caption = h.ui()[button].caption().replace('&', "");
+        assert!(
+            caption != "Add Frame" && caption != "Remove Frame",
+            "dead sheet button {caption:?} is removed"
+        );
+    }
 }
 
 #[test]
@@ -1227,5 +1228,347 @@ fn w7_sheet_undo_history_is_isolated_and_survives_other_tabs() {
         load_resource_image(&h, "gfx021", a_resource),
         a_after,
         "record undo never touches the sheet document's edits"
+    );
+}
+
+fn sheet_frame_images(h: &Harness<App>, doc: &DocKey) -> Vec<Rgba8Image> {
+    let sheet = sheet_doc(h, doc);
+    let file = sheet.file.clone();
+    let frames = sheet.frames.clone();
+    let open = h.app().open.as_ref().expect("project open");
+    let root = open.path.to_string_lossy().into_owned();
+    frames
+        .iter()
+        .map(|frame| {
+            let resource = open
+                .project
+                .gfx_load_image(&NativeFs, &root, &file, frame.resource)
+                .expect("sheet resource image");
+            gfx_sheet::slice_image(&resource, frame.rect).expect("frame slice")
+        })
+        .collect()
+}
+
+fn sorted_frame_pixels(images: &[Rgba8Image]) -> Vec<(u32, u32, Vec<u8>)> {
+    let mut out: Vec<(u32, u32, Vec<u8>)> = images
+        .iter()
+        .map(|image| (image.width, image.height, image.pixels.clone()))
+        .collect();
+    out.sort();
+    out
+}
+
+fn sheet_error_message(h: &Harness<App>) -> Option<String> {
+    match h.app().gfx_dialog.as_ref() {
+        Some(crate::dialogs::GfxDialog::Error(dialog)) => Some(dialog.message.clone()),
+        _ => None,
+    }
+}
+
+fn dismiss_sheet_error(h: &mut Harness<App>) {
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+}
+
+#[test]
+fn r2_content_sheet_moves_reorder_exactly_at_both_ends_and_undo_redo() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r2-content-moves") else {
+        eprintln!("skipping r2_content_sheet_moves_reorder_exactly...: test data is missing");
+        return;
+    };
+    let doc = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: 1,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let original = sheet_frame_images(&h, &doc);
+    let count = original.len();
+    assert_eq!(count, 18);
+    let original_set = sorted_frame_pixels(&original);
+    let undo_len = |h: &Harness<App>| h.app().documents[doc_index(h, &doc)].undo.len();
+    let move_frame = |h: &mut Harness<App>, selected: &[usize], left: bool, first: usize| {
+        click_sheet_frame(h, &doc, first, false, false);
+        for &index in &selected[1..] {
+            click_sheet_frame(h, &doc, index, false, true);
+        }
+        h.send(Msg::Gfx(GfxMsg::SheetAction {
+            doc: doc.clone(),
+            action: if left {
+                crate::msg::GfxSheetAction::MoveLeft
+            } else {
+                crate::msg::GfxSheetAction::MoveRight
+            },
+        }));
+        let _ = h.render();
+    };
+
+    // Single frame right in the middle, then undo and redo identical pixels.
+    move_frame(&mut h, &[4], false, 4);
+    let moved = sheet_frame_images(&h, &doc);
+    assert_eq!(moved[4], original[5]);
+    assert_eq!(moved[5], original[4]);
+    for index in (0..count).filter(|index| *index != 4 && *index != 5) {
+        assert_eq!(moved[index], original[index], "frame {index} unchanged");
+    }
+    assert_eq!(sorted_frame_pixels(&moved), original_set);
+    assert_eq!(undo_len(&h), 1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(sheet_frame_images(&h, &doc), original);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    assert_eq!(sheet_frame_images(&h, &doc), moved);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Single frame left at the end.
+    let last = count - 1;
+    move_frame(&mut h, &[last], true, last);
+    let moved = sheet_frame_images(&h, &doc);
+    assert_eq!(moved[last - 1], original[last]);
+    assert_eq!(moved[last], original[last - 1]);
+    assert_eq!(sorted_frame_pixels(&moved), original_set);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(sheet_frame_images(&h, &doc), original);
+
+    // Range right at the start.
+    move_frame(&mut h, &[0, 1], false, 0);
+    let moved = sheet_frame_images(&h, &doc);
+    assert_eq!(moved[0], original[2]);
+    assert_eq!(moved[1], original[0]);
+    assert_eq!(moved[2], original[1]);
+    for index in 3..count {
+        assert_eq!(moved[index], original[index], "frame {index} unchanged");
+    }
+    assert_eq!(sorted_frame_pixels(&moved), original_set);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(sheet_frame_images(&h, &doc), original);
+
+    // Range left at the end.
+    move_frame(&mut h, &[last - 1, last], true, last - 1);
+    let moved = sheet_frame_images(&h, &doc);
+    assert_eq!(moved[last - 2], original[last - 1]);
+    assert_eq!(moved[last - 1], original[last]);
+    assert_eq!(moved[last], original[last - 2]);
+    assert_eq!(sorted_frame_pixels(&moved), original_set);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(sheet_frame_images(&h, &doc), original);
+
+    // Moving past either end changes nothing and adds no undo step.
+    let before_undo = undo_len(&h);
+    move_frame(&mut h, &[0], true, 0);
+    assert_eq!(sheet_frame_images(&h, &doc), original);
+    assert_eq!(undo_len(&h), before_undo);
+    move_frame(&mut h, &[last], false, last);
+    assert_eq!(sheet_frame_images(&h, &doc), original);
+    assert_eq!(undo_len(&h), before_undo);
+    move_frame(&mut h, &[0, 1], true, 0);
+    assert_eq!(sheet_frame_images(&h, &doc), original);
+    assert_eq!(undo_len(&h), before_undo);
+    move_frame(&mut h, &[last - 1, last], false, last - 1);
+    assert_eq!(sheet_frame_images(&h, &doc), original);
+    assert_eq!(undo_len(&h), before_undo);
+}
+
+#[test]
+fn r2_content_sheet_move_refuses_unreadable_frame_and_changes_nothing() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r2-content-badmove") else {
+        eprintln!("skipping r2_content_sheet_move_refuses...: test data is missing");
+        return;
+    };
+    let doc = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: 1,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let frames = sheet_doc(&h, &doc).frames.clone();
+    let corrupt_index = 5;
+    let corrupt = frames[corrupt_index].clone();
+    let root = h.app().open.as_ref().expect("open").path.to_path_buf();
+    let before_pngs: Vec<(u32, Vec<u8>)> = frames
+        .iter()
+        .map(|frame| {
+            (
+                frame.resource,
+                load_resource_png(&h, "gfx021", frame.resource),
+            )
+        })
+        .collect();
+    let bad_path = root
+        .join("gfx")
+        .join("gfx021")
+        .join(format!("{}.png", corrupt.resource));
+    fs::write(&bad_path, b"not a png image").expect("corrupt sheet resource");
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
+    click_sheet_frame(&mut h, &doc, corrupt_index, false, false);
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: doc.clone(),
+        action: crate::msg::GfxSheetAction::MoveRight,
+    }));
+    let _ = h.render();
+    let message = sheet_error_message(&h).expect("move shows a plain error");
+    assert!(
+        message.contains(&corrupt.caption),
+        "the error names the frame: {message:?}"
+    );
+    assert!(
+        message.to_lowercase().contains("could not be read")
+            || message.to_lowercase().contains("nothing was moved"),
+        "the error says why and that nothing changed: {message:?}"
+    );
+    assert!(
+        !message.contains(&root.to_string_lossy().into_owned()),
+        "the error has no raw project path: {message:?}"
+    );
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_before,
+        "no undo step is added"
+    );
+    for (resource, png) in before_pngs {
+        if resource == corrupt.resource {
+            continue;
+        }
+        assert_eq!(
+            load_resource_png(&h, "gfx021", resource),
+            png,
+            "resource {resource} is unchanged"
+        );
+    }
+    assert_eq!(
+        fs::read(&bad_path).expect("corrupt file stays"),
+        b"not a png image"
+    );
+}
+
+#[test]
+fn r2_content_sheet_frame_edits_are_all_or_nothing() {
+    let Some((mut h, temp, _hooks, _project)) = g1_import_project("r2-content-atomic") else {
+        eprintln!("skipping r2_content_sheet_frame_edits_are_all_or_nothing: test data is missing");
+        return;
+    };
+    let doc = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: 1,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let frames = sheet_doc(&h, &doc).frames.clone();
+    let boundary = (1..frames.len())
+        .find(|index| frames[*index].resource != frames[*index - 1].resource)
+        .expect("two resources in the sheet");
+    let first = frames[boundary - 1].clone();
+    let second = frames[boundary].clone();
+    let before_first = load_resource_png(&h, "gfx021", first.resource);
+    let root = h.app().open.as_ref().expect("open").path.to_path_buf();
+    let bad_path = root
+        .join("gfx")
+        .join("gfx021")
+        .join(format!("{}.png", second.resource));
+    fs::write(&bad_path, b"not a png image").expect("corrupt second resource");
+    let undo_len = |h: &Harness<App>| h.app().documents[doc_index(h, &doc)].undo.len();
+    let select_both = |h: &mut Harness<App>| {
+        click_sheet_frame(h, &doc, boundary - 1, false, false);
+        click_sheet_frame(h, &doc, boundary, false, true);
+    };
+    let undo_before = undo_len(&h);
+
+    // Clear spans both resources; the second fails after the first was prepared.
+    select_both(&mut h);
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: doc.clone(),
+        action: crate::msg::GfxSheetAction::Clear,
+    }));
+    let _ = h.render();
+    let message = sheet_error_message(&h).expect("clear shows a plain error");
+    assert!(
+        message.contains(&second.caption)
+            && !message.contains(&root.to_string_lossy().into_owned()),
+        "clear names the frame without a raw path: {message:?}"
+    );
+    assert_eq!(undo_len(&h), undo_before, "failed clear adds no undo step");
+    assert_eq!(
+        load_resource_png(&h, "gfx021", first.resource),
+        before_first,
+        "first resource is unchanged after the second fails"
+    );
+    dismiss_sheet_error(&mut h);
+
+    // Replace (import) a strip covering the same two resources behaves the same.
+    let strip = temp.path.join("atomic-strip.png");
+    fs::write(
+        &strip,
+        make_png(first.rect.width * 2, first.rect.height, |_, _| {
+            [40, 200, 90, 255]
+        }),
+    )
+    .expect("write strip");
+    select_both(&mut h);
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: doc.clone(),
+        action: crate::msg::GfxSheetAction::Replace,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Open {
+            path: strip.to_string_lossy().into_owned(),
+            filter: 0,
+            read_only: false,
+        },
+    )));
+    let _ = h.render();
+    let message = sheet_error_message(&h).expect("replace shows a plain error");
+    assert!(
+        message.contains(&second.caption)
+            && !message.contains(&root.to_string_lossy().into_owned()),
+        "replace names the frame without a raw path: {message:?}"
+    );
+    assert_eq!(
+        undo_len(&h),
+        undo_before,
+        "failed replace adds no undo step"
+    );
+    assert_eq!(
+        load_resource_png(&h, "gfx021", first.resource),
+        before_first,
+        "first resource is unchanged after replace fails"
+    );
+}
+
+#[test]
+fn r2_content_sheet_toolbar_has_no_dead_frame_buttons_and_closes_the_gap() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r2-content-toolbar") else {
+        eprintln!("skipping r2_content_sheet_toolbar...: test data is missing");
+        return;
+    };
+    let doc = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: 1,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    for button in h.widgets::<Button<Msg>>() {
+        let caption = h.ui()[button].caption().replace('&', "");
+        assert!(
+            caption != "Add Frame" && caption != "Remove Frame",
+            "dead sheet button {caption:?} is removed"
+        );
+    }
+    let (move_right, animate) = {
+        let buttons = &sheet_doc(&h, &doc).buttons;
+        (buttons.move_right, buttons.animate)
+    };
+    let right_rect = h.widget_rect(move_right).expect("Move Right");
+    let animate_rect = h.widget_rect(animate).expect("Animate");
+    assert!(
+        (animate_rect.x - right_rect.right()).abs() <= 8,
+        "Animate closes the gap left by the removed buttons: right edge {}, Animate x {}",
+        right_rect.right(),
+        animate_rect.x
     );
 }

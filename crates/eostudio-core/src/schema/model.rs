@@ -370,6 +370,11 @@ pub struct StringTableDef {
     pub encoding: StringEncoding,
     /// How the decoded lines map to entries.
     pub layout: StringLayout,
+    /// Whether the client looks the table's entries up by line number
+    /// (song names at `id - 1`, eo-verity client/game-0.3.29k/Stringunit.cpp:119).
+    /// Indexed tables keep their line positions: the editor offers only
+    /// adding at the end and clearing a line.
+    pub indexed: bool,
 }
 
 impl StringTableDef {
@@ -504,6 +509,11 @@ pub struct StringGroupDef {
     pub title: String,
     /// How each language file's lines map to rows.
     pub layout: StringGroupLayout,
+    /// Whether the client looks rows up by line number (`Stringunit.cpp:80-83`
+    /// for dialog pairs, `:101` for UI text `id - 1`). Indexed groups keep
+    /// their row positions: the editor offers only adding at the end and
+    /// clearing a row.
+    pub indexed: bool,
     /// Language columns in display order.
     pub columns: Vec<StringGroupColumn>,
 }

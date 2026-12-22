@@ -15,7 +15,7 @@ use bevel::{
 use eostudio_core::edit::GfxSnapshot;
 use eostudio_core::gfx_lib::{self, GfxEntry, SheetKind};
 use eostudio_core::gfx_sheet::{self, FrameFit, SheetFrame, SheetRect, SheetRole, slice_frames};
-use eostudio_core::project::Project;
+use eostudio_core::project::{FsError, Project, ProjectError};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
@@ -35,6 +35,19 @@ use crate::gfx_doc::GfxDocKind;
 use crate::gfx_preview;
 use crate::msg::{GfxMsg, GfxSheetAction, Msg};
 use crate::shell::status;
+
+/// Plain-language reason an unreadable sheet bitmap could not be loaded.
+fn gfx_read_reason(error: &ProjectError) -> &'static str {
+    match error {
+        ProjectError::Fs(FsError::NotFound { .. }) => "the image file is missing",
+        ProjectError::Fs(_) => "the image file could not be opened",
+        ProjectError::Parse { message, .. } if message.contains("unknown graphics bitmap") => {
+            "the sheet image is missing from the project"
+        }
+        ProjectError::Parse { .. } => "the image is damaged or not a valid PNG image",
+        _ => "the image could not be read",
+    }
+}
 
 pub const SHEET_SIDEBAR_WIDTH: i32 = 236;
 pub const SHEET_PREVIEW_SIZE: (i32, i32) = (220, 200);
@@ -91,8 +104,6 @@ pub struct SheetButtons {
     pub clear: Handle<Button<Msg>>,
     pub move_left: Handle<Button<Msg>>,
     pub move_right: Handle<Button<Msg>>,
-    pub add_frame: Handle<Button<Msg>>,
-    pub remove_frame: Handle<Button<Msg>>,
     pub animate: Handle<Button<Msg>>,
     pub zoom_in: Handle<Button<Msg>>,
     pub zoom_out: Handle<Button<Msg>>,
@@ -435,8 +446,6 @@ fn update_buttons(ui: &mut Ui<Msg>, doc: &GfxSheetDocument) {
     ui[buttons.clear].set_enabled(has_selection);
     ui[buttons.move_left].set_enabled(has_selection);
     ui[buttons.move_right].set_enabled(has_selection);
-    ui[buttons.add_frame].set_enabled(false);
-    ui[buttons.remove_frame].set_enabled(false);
     if ui[buttons.animate].is_checked() != doc.animate {
         ui[buttons.animate].set_checked(doc.animate);
     }
@@ -867,7 +876,7 @@ pub fn build_gfx_sheet_document(
             .bounds(8, 5, 400, 15),
     );
     let mut buttons = Vec::new();
-    let button_specs: [(&str, &str, i32, i32, i32, GfxSheetAction); 14] = [
+    let button_specs: [(&str, &str, i32, i32, i32, GfxSheetAction); 12] = [
         (
             "Replace\u{2026}",
             "Replace the selected frame(s) from a PNG or BMP image",
@@ -925,25 +934,9 @@ pub fn build_gfx_sheet_document(
             GfxSheetAction::MoveRight,
         ),
         (
-            "Add Frame",
-            "Add a frame (this sheet type has a fixed client frame count)",
-            182,
-            52,
-            84,
-            GfxSheetAction::AddFrame,
-        ),
-        (
-            "Remove Frame",
-            "Remove a frame (this sheet type has a fixed client frame count)",
-            270,
-            52,
-            98,
-            GfxSheetAction::RemoveFrame,
-        ),
-        (
             "Animate",
             "Play or pause the in-game animation preview",
-            372,
+            182,
             52,
             80,
             GfxSheetAction::ToggleAnimate,
@@ -1001,11 +994,9 @@ pub fn build_gfx_sheet_document(
         clear: buttons[3],
         move_left: buttons[5],
         move_right: buttons[6],
-        add_frame: buttons[7],
-        remove_frame: buttons[8],
-        animate: buttons[9],
-        zoom_in: buttons[10],
-        zoom_out: buttons[11],
+        animate: buttons[7],
+        zoom_in: buttons[8],
+        zoom_out: buttons[9],
     };
     let body = ui.add(
         content,
@@ -1270,18 +1261,30 @@ fn apply_frame_edits(
     let file = doc.file.clone();
     let entry_id = doc.entry_id;
     edits.sort_by_key(|(index, _)| *index);
-    let mut by_resource: BTreeMap<u32, Vec<(usize, SheetRect, Rgba8Image)>> = BTreeMap::new();
+    let mut by_resource: BTreeMap<u32, Vec<(usize, String, SheetRect, Rgba8Image)>> =
+        BTreeMap::new();
     for (index, image) in edits {
         let Some(frame) = doc.frames.get(index).cloned() else {
-            continue;
+            app.show_gfx_error(
+                ui,
+                "Graphics Error",
+                "That frame is no longer in this sheet, so nothing was changed.",
+            );
+            return false;
         };
-        by_resource
-            .entry(frame.resource)
-            .or_default()
-            .push((frame.slice, frame.rect, image));
+        by_resource.entry(frame.resource).or_default().push((
+            frame.slice,
+            frame.caption,
+            frame.rect,
+            image,
+        ));
     }
     let mut commands = Vec::new();
     for (resource, edits) in by_resource {
+        let caption = edits
+            .first()
+            .map(|edit| edit.1.clone())
+            .unwrap_or_else(|| "Frame".to_owned());
         let before_png = match project.gfx_png_bytes(
             &eostudio_core::project::NativeFs,
             &root,
@@ -1293,7 +1296,10 @@ fn apply_frame_edits(
                 app.show_gfx_error(
                     ui,
                     "Graphics Error",
-                    &format!("Could not read sheet bitmap: {error}"),
+                    &format!(
+                        "Frame \"{caption}\" could not be read, so nothing was changed: {}.",
+                        gfx_read_reason(&error)
+                    ),
                 );
                 return false;
             }
@@ -1302,7 +1308,9 @@ fn apply_frame_edits(
             app.show_gfx_error(
                 ui,
                 "Graphics Error",
-                "The sheet bitmap has no stored format.",
+                &format!(
+                    "Frame \"{caption}\" could not be saved, so nothing was changed: the sheet image has no stored format."
+                ),
             );
             return false;
         };
@@ -1314,7 +1322,10 @@ fn apply_frame_edits(
                     app.show_gfx_error(
                         ui,
                         "Graphics Error",
-                        &format!("Could not decode sheet bitmap: {error}"),
+                        &format!(
+                            "Frame \"{caption}\" could not be read, so nothing was changed: {}.",
+                            gfx_read_reason(&error)
+                        ),
                     );
                     return false;
                 }
@@ -1325,17 +1336,19 @@ fn apply_frame_edits(
             app.show_gfx_error(
                 ui,
                 "Graphics Error",
-                "The sheet bitmap does not match its frame layout.",
+                &format!(
+                    "Frame \"{caption}\" could not be read, so nothing was changed: the sheet image does not match its frame layout."
+                ),
             );
             return false;
         };
-        for (slice, rect, mut image) in edits {
+        for (slice, edit_caption, rect, mut image) in edits {
             if image.width != rect.width || image.height != rect.height {
                 app.show_gfx_error(
                     ui,
                     "Graphics Error",
                     &format!(
-                        "Frame image is {} \u{00d7} {}, expected {} \u{00d7} {}.",
+                        "Frame \"{edit_caption}\" could not be replaced, so nothing was changed: the image is {} \u{00d7} {}, expected {} \u{00d7} {}.",
                         image.width, image.height, rect.width, rect.height
                     ),
                 );
@@ -1344,7 +1357,13 @@ fn apply_frame_edits(
             let original_frame = frames.get(slice);
             normalize_replacement(&file, &mut image, original_frame);
             let Some(target) = frames.get_mut(slice) else {
-                app.show_gfx_error(ui, "Graphics Error", "Frame index is out of range.");
+                app.show_gfx_error(
+                    ui,
+                    "Graphics Error",
+                    &format!(
+                        "Frame \"{edit_caption}\" could not be replaced, so nothing was changed: its place in the sheet is out of date."
+                    ),
+                );
                 return false;
             };
             *target = image;
@@ -1352,7 +1371,13 @@ fn apply_frame_edits(
         let rebuilt = match gfx_sheet::rebuild_resource(&original, &layout, &frames) {
             Ok(image) => image,
             Err(error) => {
-                app.show_gfx_error(ui, "Graphics Error", &error);
+                app.show_gfx_error(
+                    ui,
+                    "Graphics Error",
+                    &format!(
+                        "Frame \"{caption}\" could not be saved, so nothing was changed: {error}"
+                    ),
+                );
                 return false;
             }
         };
@@ -1365,7 +1390,9 @@ fn apply_frame_edits(
                 app.show_gfx_error(
                     ui,
                     "Graphics Error",
-                    &format!("Could not encode PNG: {error}"),
+                    &format!(
+                        "Frame \"{caption}\" could not be saved, so nothing was changed: could not encode the image ({error})."
+                    ),
                 );
                 return false;
             }
@@ -1391,7 +1418,11 @@ fn apply_frame_edits(
             true
         }
         Err(error) => {
-            app.show_gfx_error(ui, "Graphics Error", &error);
+            app.show_gfx_error(
+                ui,
+                "Graphics Error",
+                &format!("Nothing was changed: {error}"),
+            );
             false
         }
     }
@@ -1824,13 +1855,6 @@ impl App {
             GfxSheetAction::MoveLeft | GfxSheetAction::MoveRight => {
                 self.move_sheet_frames(ui, doc, action == GfxSheetAction::MoveLeft);
             }
-            GfxSheetAction::AddFrame | GfxSheetAction::RemoveFrame => {
-                status::set_message(
-                    ui,
-                    self.status,
-                    "The client fixes the frame count for this sheet type",
-                );
-            }
             GfxSheetAction::ZoomIn
             | GfxSheetAction::ZoomOut
             | GfxSheetAction::ZoomFit
@@ -1874,74 +1898,102 @@ impl App {
             .as_ref()
             .map(|open| open.path.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let Some(sheet_doc) = sheet_doc_ref(self, doc) else {
-            return;
+        let (selected, a, b, involved, file, frames_info) = {
+            let Some(sheet_doc) = sheet_doc_ref(self, doc) else {
+                return;
+            };
+            let selected = selected_indices(sheet_doc);
+            if selected.is_empty() {
+                status::set_message(ui, self.status, "Select a frame first");
+                return;
+            }
+            let contiguous = selected.windows(2).all(|pair| pair[1] == pair[0] + 1);
+            if !contiguous {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "Select one frame or a contiguous range to move",
+                );
+                return;
+            }
+            let a = selected[0];
+            let b = *selected.last().unwrap_or(&a);
+            let len = sheet_doc.frames.len();
+            if left && a == 0 {
+                status::set_message(ui, self.status, "Already at the start of the sheet");
+                return;
+            }
+            if !left && b + 1 >= len {
+                status::set_message(ui, self.status, "Already at the end of the sheet");
+                return;
+            }
+            // Check all involved frames have the same pixel dimensions.
+            let involved: Vec<usize> = if left {
+                (a - 1..=b).collect()
+            } else {
+                (a..=b + 1).collect()
+            };
+            let Some(first_rect) = involved.first().map(|index| sheet_doc.frames[*index].rect)
+            else {
+                return;
+            };
+            if involved.iter().any(|index| {
+                sheet_doc.frames[*index].rect.width != first_rect.width
+                    || sheet_doc.frames[*index].rect.height != first_rect.height
+            }) {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "Frames have different sizes and cannot be moved",
+                );
+                return;
+            }
+            let frames_info: Vec<(usize, String, u32, SheetRect)> = involved
+                .iter()
+                .map(|index| {
+                    let frame = &sheet_doc.frames[*index];
+                    (*index, frame.caption.clone(), frame.resource, frame.rect)
+                })
+                .collect();
+            (
+                selected,
+                a,
+                b,
+                involved,
+                sheet_doc.file.clone(),
+                frames_info,
+            )
         };
-        let selected = selected_indices(sheet_doc);
-        if selected.is_empty() {
-            status::set_message(ui, self.status, "Select a frame first");
+        // Read every involved frame first: if any one cannot be read, the whole
+        // move is refused before any pixels or undo entry are touched.
+        let mut loaded: Vec<Rgba8Image> = Vec::with_capacity(frames_info.len());
+        for (index, caption, resource, rect) in &frames_info {
+            let message = match project.gfx_load_image(
+                &eostudio_core::project::NativeFs,
+                &root,
+                &file,
+                *resource,
+            ) {
+                Ok(resource) => match gfx_sheet::slice_image(&resource, *rect) {
+                    Some(image) => {
+                        loaded.push(image);
+                        continue;
+                    }
+                    None => format!(
+                        "Frame \"{caption}\" (frame {}) could not be read, so nothing was moved: the frame does not fit in its sheet image.",
+                        index + 1
+                    ),
+                },
+                Err(error) => format!(
+                    "Frame \"{caption}\" (frame {}) could not be read, so nothing was moved: {}.",
+                    index + 1,
+                    gfx_read_reason(&error)
+                ),
+            };
+            status::set_message(ui, self.status, message.clone());
+            self.show_sheet_error(ui, &message);
             return;
         }
-        let contiguous = selected.windows(2).all(|pair| pair[1] == pair[0] + 1);
-        if !contiguous {
-            status::set_message(
-                ui,
-                self.status,
-                "Select one frame or a contiguous range to move",
-            );
-            return;
-        }
-        let a = selected[0];
-        let b = *selected.last().unwrap_or(&a);
-        let len = sheet_doc.frames.len();
-        if left && a == 0 {
-            status::set_message(ui, self.status, "Already at the start of the sheet");
-            return;
-        }
-        if !left && b + 1 >= len {
-            status::set_message(ui, self.status, "Already at the end of the sheet");
-            return;
-        }
-        // Check all involved frames have the same pixel dimensions.
-        let involved: Vec<usize> = if left {
-            (a - 1..=b).collect()
-        } else {
-            (a..=b + 1).collect()
-        };
-        let first_rect = sheet_doc.frames[involved[0]].rect;
-        if involved.iter().any(|index| {
-            sheet_doc.frames[*index].rect.width != first_rect.width
-                || sheet_doc.frames[*index].rect.height != first_rect.height
-        }) {
-            status::set_message(
-                ui,
-                self.status,
-                "Frames have different sizes and cannot be moved",
-            );
-            return;
-        }
-        let file = sheet_doc.file.clone();
-        let entry_id = sheet_doc.entry_id;
-        let gfx = gfx_lib::library_number(&file).and_then(|n| u16::try_from(n).ok());
-        let Some(gfx) = gfx else {
-            return;
-        };
-        // Load source pixels for every involved frame.
-        let mut loaded: Vec<Option<Rgba8Image>> = Vec::with_capacity(involved.len());
-        for index in &involved {
-            let frame = &sheet_doc.frames[*index];
-            let image = project
-                .gfx_load_image(
-                    &eostudio_core::project::NativeFs,
-                    &root,
-                    &file,
-                    frame.resource,
-                )
-                .ok()
-                .and_then(|resource| gfx_sheet::slice_image(&resource, frame.rect));
-            loaded.push(image);
-        }
-        let _ = gfx;
         // Each pair is `(new frame index, offset into loaded)`.
         let new_positions: Vec<(usize, usize)> = if left {
             // old a-1 -> b; old a..=b -> a-1..=b-1.
@@ -1966,16 +2018,10 @@ impl App {
                 })
                 .collect()
         };
-        let _ = entry_id;
-        let mut edits = Vec::new();
-        for (new_index, old_position) in new_positions {
-            if let Some(Some(image)) = loaded.get(old_position).cloned() {
-                edits.push((new_index, image));
-            }
-        }
-        if edits.is_empty() {
-            return;
-        }
+        let edits: Vec<(usize, Rgba8Image)> = new_positions
+            .into_iter()
+            .map(|(new_index, old_position)| (new_index, loaded[old_position].clone()))
+            .collect();
         let moved_left = left;
         let source_for_refresh = self.bitmaps.clone();
         if apply_frame_edits(

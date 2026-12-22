@@ -611,7 +611,7 @@ impl AppBitmapSource {
         workers: usize,
     ) -> Self {
         let root = root.into();
-        let root = root.trim_end_matches('/').to_owned();
+        let root = root.trim_end_matches(['/', '\\']).to_owned();
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 cache: Cache::new(budget_bytes.max(1)),

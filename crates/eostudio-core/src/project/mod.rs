@@ -2584,10 +2584,21 @@ pub fn project_gitignore() -> &'static str {
     ".DS_Store\nThumbs.db\n*.swp\n*~\n"
 }
 
-/// The `.gitattributes` written into a new project (D12): the id-lock merge
-/// driver plus Git LFS for the project's PNG graphics.
+/// The `.gitattributes` written into a new project (D12): LF line endings for
+/// canonical project text (so Git for Windows with `core.autocrlf=true` does
+/// not turn checkouts into CRLF), verbatim quest/passthrough bytes, the
+/// id-lock merge driver and Git LFS for the project's PNG graphics.
 pub fn project_gitattributes() -> String {
-    let mut out = format!("{}\n", idlock::gitattributes_line());
+    let mut out = String::new();
+    out.push_str("# Canonical project text is stored with LF line endings on every platform.\n");
+    out.push_str("* text=auto eol=lf\n");
+    out.push_str("# Quest sources keep the line endings of the server files they came from.\n");
+    out.push_str("quests/*.oqf -text\n");
+    out.push_str("quests/*.eqf -text\n");
+    out.push_str("# Passthrough files and PNG bitmaps are kept byte for byte.\n");
+    out.push_str("passthrough/** binary\n");
+    out.push_str("*.png binary\n");
+    out.push_str(&format!("{}\n", idlock::gitattributes_line()));
     out.push_str("gfx/**/*.png filter=lfs diff=lfs merge=lfs -text\n");
     out
 }

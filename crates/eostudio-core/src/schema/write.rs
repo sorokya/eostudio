@@ -168,6 +168,9 @@ pub(super) fn schema_to_toml(schema: &Schema) -> String {
                     key_value(&mut out, "source", &string(source));
                 }
             }
+            if table.indexed {
+                key_value(&mut out, "indexed", "true");
+            }
         }
         for group in &strings.groups {
             out.push('\n');
@@ -176,6 +179,9 @@ pub(super) fn schema_to_toml(schema: &Schema) -> String {
             key_value(&mut out, "title", &string(&group.title));
             if group.layout != crate::schema::StringGroupLayout::Lines {
                 key_value(&mut out, "layout", &string(group.layout.name()));
+            }
+            if group.indexed {
+                key_value(&mut out, "indexed", "true");
             }
             for column in &group.columns {
                 out.push('\n');
