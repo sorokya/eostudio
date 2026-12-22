@@ -16,11 +16,12 @@ use eostudio_core::schema::{
 use eostudio_core::schema_update::{SchemaUpdateItem, SchemaUpdateOp};
 use eostudio_core::search::{SearchLocation, SearchMatch};
 use eostudio_core::validate::{
-    BEHAVIOR_TARGET_MISSING, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF, ENTITY_REQUIRES,
-    HELP_BROKEN_LINK, HELP_ENCODING, HELP_UNKNOWN_TAG, LEVEL_ABOVE_CAP, LIST_SIZE, Location,
-    MISSING_GRAPHIC, MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP,
-    STRING_ENCODING, TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, VALUE_OUT_OF_BOUNDS,
-    VALUE_OUT_OF_RANGE, WARP_OFF_MAP, WARP_TARGET_OFF_MAP, WORD_FILTER_DELIMITER,
+    BEHAVIOR_TARGET_MISSING, BROKEN_FILE, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF,
+    ENTITY_REQUIRES, HELP_BROKEN_LINK, HELP_ENCODING, HELP_UNKNOWN_TAG, LEVEL_ABOVE_CAP, LIST_SIZE,
+    Location, MERGE_CONFLICT, MISSING_GRAPHIC, MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP,
+    SPAWN_OFF_MAP, STRING_ENCODING, TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP,
+    UNREADABLE_REF, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE, WARP_OFF_MAP, WARP_TARGET_OFF_MAP,
+    WORD_FILTER_DELIMITER,
 };
 use eostudio_formats::loss::{LossAction, LossEntry};
 
@@ -1619,6 +1620,8 @@ fn role_label(role: &Role) -> String {
 pub fn problem_category(code: &str) -> String {
     let category = match code {
         DANGLING_REF | MISSING_REF => "Missing reference",
+        UNREADABLE_REF | BROKEN_FILE => "File can't be read",
+        MERGE_CONFLICT => "Merge conflict",
         VALUE_OUT_OF_BOUNDS => "Value out of bounds",
         VALUE_OUT_OF_RANGE => "Value out of range",
         UNKNOWN_ENUM_VALUE => "Unknown option",
@@ -1689,6 +1692,15 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
             Err(_) => humanize_slug(stem),
         };
         return format!("{title}{}", line_suffix.unwrap_or_default());
+    }
+    if let Some(project) = project
+        && project.broken_file(file).is_some()
+    {
+        return format!(
+            "{}{}",
+            changed_path_title(Some(project), file),
+            line_suffix.unwrap_or_default()
+        );
     }
     match (project, line) {
         (Some(_), Some(_)) => format!("{file}{}", line_suffix.unwrap_or_default()),

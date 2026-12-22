@@ -178,15 +178,22 @@ fn formulas_toml_is_created_with_defaults_canonical_and_set_formula_undoes() {
     command.revert(&mut loaded, &mut refs).unwrap();
     assert_eq!(loaded.formulas.get(&field), Some(old.as_str()));
 
-    // A project missing formulas.toml is rejected.
+    // A missing formulas.toml no longer blocks the project: it is reported as
+    // a broken file and is never written over until fixed.
     fs.remove_file(path).unwrap();
-    let error = Project::load(&fs, "proj").expect_err("missing formulas.toml is rejected");
-    assert!(error.to_string().contains("formulas.toml"), "{error}");
+    let broken = Project::load(&fs, "proj").expect("broken formulas.toml does not block open");
+    assert!(
+        broken.broken_file("formulas.toml").is_some(),
+        "missing formulas.toml is listed as broken"
+    );
+    assert!(!broken.is_dirty());
     fs.write(path, Formulas::defaults().to_toml().as_bytes())
         .unwrap();
-    let again = Project::load(&fs, "proj").unwrap();
+    let mut again = Project::load(&fs, "proj").unwrap();
     assert!(!again.is_dirty());
+    assert!(again.broken_file("formulas.toml").is_none());
     assert_eq!(again.formulas, Formulas::defaults());
+    again.recompute_dirty();
 
     // Unknown formula fields are rejected by command validation.
     let bad = Command::SetFormula {
@@ -499,4 +506,539 @@ params = [{ name = "amount", type = "int" }]
         .unwrap();
     let error = Project::load(&fs, "proj").expect_err("invalid override fails");
     assert!(error.to_string().contains("schema/quests.toml"), "{error}");
+}
+
+struct FailingFs {
+    inner: MemoryFs,
+    fail_at: std::sync::Mutex<u64>,
+    writes: std::sync::Mutex<u64>,
+}
+
+impl FailingFs {
+    fn new() -> Self {
+        Self {
+            inner: MemoryFs::new(),
+            fail_at: std::sync::Mutex::new(u64::MAX),
+            writes: std::sync::Mutex::new(0),
+        }
+    }
+    fn fail_after(&self, extra: u64) {
+        let writes = self.writes.lock().unwrap_or_else(|e| e.into_inner());
+        *self.fail_at.lock().unwrap_or_else(|e| e.into_inner()) = *writes + extra;
+    }
+    fn stop_failing(&self) {
+        *self.fail_at.lock().unwrap_or_else(|e| e.into_inner()) = u64::MAX;
+    }
+}
+
+impl Fs for FailingFs {
+    fn read(&self, path: &str) -> Result<Vec<u8>, FsError> {
+        self.inner.read(path)
+    }
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FsError> {
+        let mut writes = self.writes.lock().unwrap_or_else(|e| e.into_inner());
+        *writes += 1;
+        if *writes == *self.fail_at.lock().unwrap_or_else(|e| e.into_inner()) {
+            return Err(FsError::other(path, "disk full"));
+        }
+        self.inner.write(path, bytes)
+    }
+    fn create_dir_all(&self, path: &str) -> Result<(), FsError> {
+        self.inner.create_dir_all(path)
+    }
+    fn list_dir(&self, path: &str) -> Result<Vec<DirEntry>, FsError> {
+        self.inner.list_dir(path)
+    }
+    fn exists(&self, path: &str) -> Result<bool, FsError> {
+        self.inner.exists(path)
+    }
+    fn remove_file(&self, path: &str) -> Result<(), FsError> {
+        self.inner.remove_file(path)
+    }
+}
+
+#[test]
+fn save_failure_writes_earlier_files_keeps_failed_and_later_items_dirty() {
+    let fs = FailingFs::new();
+    let mut project = Project::from_preset("0.3.x", "Save Failure").unwrap();
+    let schema = project.schema("items").unwrap().clone();
+    for name in ["alpha", "beta"] {
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str(name.to_owned()));
+        project.insert_record("items", key(name), record);
+    }
+    project.save(&fs, "proj").unwrap();
+    let mut project = Project::load(&fs, "proj").unwrap();
+    for name in ["alpha", "beta"] {
+        project
+            .record_mut("items", &key(name))
+            .unwrap()
+            .insert("name".into(), Value::Str(format!("{name} edited")));
+    }
+    // The first dirty record writes, the second fails.
+    fs.fail_after(2);
+    let error = project.save(&fs, "proj").expect_err("second write fails");
+    let message = error.to_string();
+    assert!(message.contains("items/beta.toml"), "{message}");
+    assert!(message.contains("disk full"), "{message}");
+    let on_disk = String::from_utf8(fs.read("proj/items/alpha.toml").unwrap()).unwrap();
+    assert!(on_disk.contains("alpha edited"), "{on_disk}");
+    assert_eq!(
+        project.tables["items"][&key("alpha")]["name"],
+        Value::Str("alpha edited".into())
+    );
+    // The file that failed stays unsaved; the one written does not.
+    assert!(!project.has_unsaved_path("items/alpha.toml"));
+    assert!(project.has_unsaved_path("items/beta.toml"));
+    assert!(project.is_dirty());
+    let beta_on_disk = String::from_utf8(fs.read("proj/items/beta.toml").unwrap()).unwrap();
+    assert!(beta_on_disk.contains("name = \"beta\""), "{beta_on_disk}");
+
+    // Without the failure, the remaining item saves.
+    fs.stop_failing();
+    project.save(&fs, "proj").unwrap();
+    assert!(!project.is_dirty());
+    let beta_on_disk = String::from_utf8(fs.read("proj/items/beta.toml").unwrap()).unwrap();
+    assert!(beta_on_disk.contains("beta edited"), "{beta_on_disk}");
+}
+
+#[test]
+fn open_removes_temporary_files_left_by_a_crash() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Temp Cleanup").unwrap();
+    project.save(&fs, "proj").unwrap();
+    fs.write("proj/.eostudio-tmp-123-0", b"partial").unwrap();
+    fs.write("proj/items/.eostudio-tmp-99-4", b"partial")
+        .unwrap();
+    fs.write("proj/schema/.eostudio-tmp-7-2", b"partial")
+        .unwrap();
+    // Nothing in .git is touched.
+    fs.write("proj/.git/.eostudio-tmp-keep", b"keep").unwrap();
+    let loaded = Project::load(&fs, "proj").unwrap();
+    assert!(!fs.exists("proj/.eostudio-tmp-123-0").unwrap());
+    assert!(!fs.exists("proj/items/.eostudio-tmp-99-4").unwrap());
+    assert!(!fs.exists("proj/schema/.eostudio-tmp-7-2").unwrap());
+    assert!(fs.exists("proj/.git/.eostudio-tmp-keep").unwrap());
+    assert!(
+        loaded
+            .load_notes
+            .iter()
+            .any(|note| note.contains("Removed 3 temporary file")),
+        "{:?}",
+        loaded.load_notes
+    );
+    assert!(
+        crate::project::project_gitignore().contains(".eostudio-tmp-*"),
+        "new projects ignore temporary save files"
+    );
+}
+
+#[test]
+fn broken_record_loads_without_blocking_and_is_never_saved_or_deleted() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Broken File").unwrap();
+    let schema = project.schema("items").unwrap().clone();
+    for name in ["good", "bad"] {
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str(name.to_owned()));
+        project.insert_record("items", key(name), record);
+    }
+    project.save(&fs, "proj").unwrap();
+    let conflict = "<<<<<<< HEAD\nname = \"a\"\n=======\nname = \"b\"\n>>>>>>> other\n";
+    fs.write("proj/items/bad.toml", b"this is not toml = = =\n")
+        .unwrap();
+    let mut loaded = Project::load(&fs, "proj").unwrap();
+    assert!(loaded.tables["items"].contains_key(&key("good")));
+    assert!(!loaded.tables["items"].contains_key(&key("bad")));
+    let broken = loaded.broken_file("items/bad.toml").expect("broken listed");
+    assert!(!broken.merge_conflict);
+    assert!(broken.message.contains("TOML") || !broken.message.is_empty());
+    assert!(
+        !loaded
+            .pending_save_paths()
+            .iter()
+            .any(|p| p == "items/bad.toml")
+    );
+
+    // Editing and removing other records never touches the broken file.
+    loaded
+        .record_mut("items", &key("good"))
+        .unwrap()
+        .insert("name".into(), Value::Str("Updated".into()));
+    loaded.remove_record("items", &key("good"));
+    loaded.save(&fs, "proj").unwrap();
+    assert_eq!(
+        fs.read("proj/items/bad.toml").unwrap(),
+        b"this is not toml = = =\n"
+    );
+    assert!(!fs.exists("proj/items/good.toml").unwrap());
+
+    // Conflict markers are reported as a merge conflict.
+    fs.write("proj/items/bad.toml", conflict.as_bytes())
+        .unwrap();
+    let loaded = Project::load(&fs, "proj").unwrap();
+    let broken = loaded.broken_file("items/bad.toml").expect("broken listed");
+    assert!(broken.merge_conflict);
+    assert_eq!(broken.reason(), "has a merge conflict");
+
+    // Fixing the file reloads it and clears the broken entry.
+    let fixed = String::from_utf8({
+        let mut clean = Project::from_preset("0.3.x", "Clean").unwrap();
+        let schema = clean.schema("items").unwrap().clone();
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str("Bad".into()));
+        clean.insert_record("items", key("bad"), record);
+        clean.save(&fs, "clean").unwrap();
+        fs.read("clean/items/bad.toml").unwrap()
+    })
+    .unwrap();
+    fs.write("proj/items/bad.toml", fixed.as_bytes()).unwrap();
+    let mut loaded = loaded;
+    let report = loaded.reload_changed(&fs, "proj", &["items/bad.toml".to_owned()]);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(loaded.broken_file("items/bad.toml").is_none());
+    assert!(loaded.tables["items"].contains_key(&key("bad")));
+}
+
+#[test]
+fn recovery_restore_applies_unsaved_edits_and_keeps_disk_conflict_baseline() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Recovery").unwrap();
+    let schema = project.schema("items").unwrap().clone();
+    let mut record = blank_record(&schema);
+    record.insert("name".into(), Value::Str("Saved".into()));
+    project.insert_record("items", key("sword"), record);
+    project.save(&fs, "proj").unwrap();
+    let mut live = Project::load(&fs, "proj").unwrap();
+    live.record_mut("items", &key("sword"))
+        .unwrap()
+        .insert("name".into(), Value::Str("Unsaved".into()));
+    let mem = MemoryFs::new();
+    let mut scratch = live.clone();
+    scratch.save(&mem, "").unwrap();
+    let bytes = mem.snapshot().get("items/sword.toml").cloned().unwrap();
+    let base = live.disk_baseline_hash("items/sword.toml");
+
+    // Disk changed since the snapshot was taken.
+    let disk_changed = String::from_utf8(fs.read("proj/items/sword.toml").unwrap())
+        .unwrap()
+        .replace("Saved", "Disk Changed");
+    fs.write("proj/items/sword.toml", disk_changed.as_bytes())
+        .unwrap();
+
+    let mut reopened = Project::load(&fs, "proj").unwrap();
+    let report = reopened.restore_recovery(
+        &fs,
+        "proj",
+        &[crate::project::RecoveryRestoreItem {
+            path: "items/sword.toml".to_owned(),
+            bytes: Some(bytes),
+            base_hash: base,
+            utf8: false,
+        }],
+    );
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(
+        reopened.tables["items"][&key("sword")]["name"],
+        Value::Str("Unsaved".into())
+    );
+    assert!(reopened.is_dirty());
+    assert!(reopened.has_unsaved_path("items/sword.toml"));
+    // Nothing was written to disk by the restore.
+    let disk = String::from_utf8(fs.read("proj/items/sword.toml").unwrap()).unwrap();
+    assert!(disk.contains("Disk Changed"), "{disk}");
+    // Saving asks first because the disk version changed since recovery.
+    assert_eq!(
+        reopened.save_conflicts(&fs, "proj"),
+        vec!["items/sword.toml".to_owned()]
+    );
+}
+
+#[test]
+fn recovery_restore_keeps_disk_baseline_for_failed_items() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Recovery Baseline").unwrap();
+    let schema = project.schema("items").unwrap().clone();
+    for name in ["good", "bad"] {
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str(name.to_owned()));
+        project.insert_record("items", key(name), record);
+    }
+    project.save(&fs, "proj").unwrap();
+    let mut reopened = Project::load(&fs, "proj").unwrap();
+    let original_bad = reopened.disk_baseline_hash("items/bad.toml");
+    assert!(original_bad.is_some());
+
+    let good_bytes = fs.read("proj/items/good.toml").expect("good file bytes");
+    let good_text = String::from_utf8(good_bytes)
+        .unwrap()
+        .replace("name = \"good\"", "name = \"recovered\"");
+    let report = reopened.restore_recovery(
+        &fs,
+        "proj",
+        &[
+            crate::project::RecoveryRestoreItem {
+                path: "items/good.toml".to_owned(),
+                bytes: Some(good_text.into_bytes()),
+                base_hash: Some("recovered-good-base".to_owned()),
+                utf8: false,
+            },
+            crate::project::RecoveryRestoreItem {
+                path: "items/bad.toml".to_owned(),
+                bytes: Some(b"name = [broken\n".to_vec()),
+                base_hash: Some("recovered-bad-base".to_owned()),
+                utf8: false,
+            },
+        ],
+    );
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert_eq!(report.errors[0].path, "items/bad.toml");
+    assert_eq!(
+        reopened.disk_baseline_hash("items/good.toml").as_deref(),
+        Some("recovered-good-base")
+    );
+    assert_eq!(
+        reopened.disk_baseline_hash("items/bad.toml"),
+        original_bad,
+        "a failed restore leaves the disk baseline untouched"
+    );
+}
+
+#[test]
+fn recovery_keeps_and_restores_unencodable_quest_text_as_utf8() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Recovery Quest").unwrap();
+    let quest_key = key("intro");
+    project.insert_quest(
+        quest_key.clone(),
+        QuestSource {
+            dialect: QuestDialect::Original,
+            text: "state Start\n{\n}\n".to_owned(),
+        },
+    );
+    project.save(&fs, "proj").unwrap();
+    let mut live = Project::load(&fs, "proj").unwrap();
+    let unicode = "state Start\n{\n\taction ShowHint(\"arrow \u{2192} emoji \u{1F600}\")\n}\n";
+    live.insert_quest(
+        quest_key.clone(),
+        QuestSource {
+            dialect: QuestDialect::Original,
+            text: unicode.to_owned(),
+        },
+    );
+    // Save cannot encode the quest, but the snapshot keeps its UTF-8 text.
+    assert!(
+        live.save(&fs, "proj").is_err(),
+        "CP1252 cannot encode arrow or emoji"
+    );
+    let recovery = live.recovery_files();
+    assert!(recovery.warnings.is_empty(), "{:?}", recovery.warnings);
+    let item = recovery
+        .items
+        .iter()
+        .find(|item| item.path == "quests/intro.oqf")
+        .expect("quest item in recovery");
+    assert!(item.utf8, "quest text stored as UTF-8");
+    assert_eq!(item.bytes.as_deref(), Some(unicode.as_bytes()));
+
+    let mut reopened = Project::load(&fs, "proj").unwrap();
+    let report = reopened.restore_recovery(&fs, "proj", &recovery.items);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(reopened.quests[&quest_key].text, unicode);
+    assert!(reopened.has_unsaved_path("quests/intro.oqf"));
+    let restored = reopened.recovery_files();
+    let item = restored
+        .items
+        .iter()
+        .find(|item| item.path == "quests/intro.oqf")
+        .expect("restored quest still in recovery");
+    assert!(item.utf8);
+    assert_eq!(item.bytes.as_deref(), Some(unicode.as_bytes()));
+}
+
+#[test]
+fn native_fs_write_is_atomic_and_keeps_permissions() {
+    let dir = std::env::temp_dir().join(format!(
+        "eostudio-core-native-fs-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("record.toml");
+    let target = path.to_string_lossy().into_owned();
+    NativeFs.write(&target, b"old").expect("first write");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("set mode");
+    }
+    NativeFs.write(&target, b"new").expect("replace");
+    assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "existing permissions are preserved");
+    }
+    let leftovers: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| crate::project::is_temp_file_name(name))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "temporary files cleaned up: {leftovers:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn broken_lock_and_graphics_meta_do_not_block_open_or_get_overwritten() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Broken Others").unwrap();
+    let schema = project.schema("items").unwrap().clone();
+    let mut record = blank_record(&schema);
+    record.insert("name".into(), Value::Str("Sword".into()));
+    project.insert_record("items", key("sword"), record);
+    project
+        .lock
+        .insert_if_missing("items", key("sword"), 1)
+        .unwrap();
+    project.mark_lock_dirty();
+    project.save(&fs, "proj").unwrap();
+    fs.write("proj/ids.lock.toml", b"[items]\nsword = \"not a number\"\n")
+        .unwrap();
+    fs.write("proj/gfx/gfx001/1.png", b"not a real png yet")
+        .unwrap();
+    fs.write("proj/gfx/gfx001/_meta.toml", b"this is not meta = =")
+        .unwrap();
+    let mut loaded = Project::load(&fs, "proj").unwrap();
+    assert!(loaded.tables["items"].contains_key(&key("sword")));
+    assert!(loaded.broken_file("ids.lock.toml").is_some());
+    assert!(loaded.broken_file("gfx/gfx001/_meta.toml").is_some());
+    assert!(loaded.lock.is_empty());
+    loaded
+        .record_mut("items", &key("sword"))
+        .unwrap()
+        .insert("name".into(), Value::Str("Changed".into()));
+    loaded.save(&fs, "proj").unwrap();
+    assert_eq!(
+        fs.read("proj/ids.lock.toml").unwrap(),
+        b"[items]\nsword = \"not a number\"\n"
+    );
+    assert_eq!(
+        fs.read("proj/gfx/gfx001/_meta.toml").unwrap(),
+        b"this is not meta = ="
+    );
+}
+
+#[test]
+fn crash_during_save_leaves_partial_disk_but_recovery_restores_what_was_unsaved() {
+    let fs = FailingFs::new();
+    let mut project = Project::from_preset("0.3.x", "Crash Save").unwrap();
+    let schema = project.schema("items").unwrap().clone();
+    for name in ["alpha", "beta"] {
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str(name.to_owned()));
+        project.insert_record("items", key(name), record);
+    }
+    project.save(&fs, "proj").unwrap();
+    let mut project = Project::load(&fs, "proj").unwrap();
+    for name in ["alpha", "beta"] {
+        project
+            .record_mut("items", &key(name))
+            .unwrap()
+            .insert("name".into(), Value::Str(format!("{name} edited")));
+    }
+    let recovery = project.recovery_files().items;
+    assert_eq!(recovery.len(), 2, "{recovery:?}");
+    // Fail on the second record write: alpha is written, beta is not.
+    fs.fail_after(2);
+    project
+        .save(&fs, "proj")
+        .expect_err("save stops on the failing write");
+    fs.stop_failing();
+
+    // The project still opens after the crash, and the recovery snapshot puts
+    // both unsaved edits back (alpha as unsaved again, beta never reached disk).
+    let mut reopened = Project::load(&fs, "proj").expect("opens after failed save");
+    let report = reopened.restore_recovery(&fs, "proj", &recovery);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(
+        reopened.tables["items"][&key("alpha")]["name"],
+        Value::Str("alpha edited".into())
+    );
+    assert_eq!(
+        reopened.tables["items"][&key("beta")]["name"],
+        Value::Str("beta edited".into())
+    );
+    assert!(reopened.has_unsaved_path("items/alpha.toml"));
+    assert!(reopened.has_unsaved_path("items/beta.toml"));
+    let beta_disk = String::from_utf8(fs.read("proj/items/beta.toml").unwrap()).unwrap();
+    assert!(beta_disk.contains("name = \"beta\""), "{beta_disk}");
+}
+
+#[test]
+fn native_fs_only_removes_stale_temp_files_and_bulk_writes_atomically() {
+    let dir = std::env::temp_dir().join(format!(
+        "eostudio-core-native-temp-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let temp = dir.join(".eostudio-tmp-fresh");
+    let temp_text = temp.to_string_lossy().into_owned();
+    std::fs::write(&temp, b"partial").expect("temp file");
+    assert!(
+        !NativeFs
+            .remove_temp_if_stale(&temp_text, crate::project::STALE_TEMP_AGE)
+            .unwrap(),
+        "fresh temporary file from another window is left alone"
+    );
+    assert!(temp.exists());
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert!(
+        NativeFs
+            .remove_temp_if_stale(&temp_text, std::time::Duration::from_millis(1))
+            .unwrap(),
+        "old temporary file is cleaned"
+    );
+    assert!(!temp.exists());
+
+    let bulk = dir.join("bulk.bin");
+    let bulk_text = bulk.to_string_lossy().into_owned();
+    NativeFs
+        .write_bulk(&bulk_text, b"first")
+        .expect("bulk write");
+    NativeFs
+        .write_bulk(&bulk_text, b"second")
+        .expect("bulk replace");
+    assert_eq!(std::fs::read(&bulk).unwrap(), b"second");
+
+    #[cfg(unix)]
+    {
+        let target = dir.join("target.toml");
+        std::fs::write(&target, b"old").expect("target");
+        let link = dir.join("link.toml");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        let link_text = link.to_string_lossy().into_owned();
+        NativeFs
+            .write(&link_text, b"new")
+            .expect("write through link");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link stays a link"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read(&link).unwrap(), b"new");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

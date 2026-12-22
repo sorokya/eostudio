@@ -28,7 +28,7 @@ pub mod manifest;
 pub mod native_fs;
 pub mod reload;
 
-pub use reload::{ReloadChange, ReloadError, ReloadReport};
+pub use reload::{RecoveryRestoreItem, ReloadChange, ReloadError, ReloadReport};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -51,7 +51,7 @@ use crate::text::decode_cp1252;
 use eostudio_quest::Catalog;
 
 pub use build_merge::BuildMergeReport;
-pub use fs::{DirEntry, Fs, FsError, MemoryFs};
+pub use fs::{DirEntry, Fs, FsError, MemoryFs, STALE_TEMP_AGE, is_temp_file_name, is_temp_path};
 pub use graphics::{GfxBitmap, GfxFile, GraphicsStore};
 pub use manifest::{
     BinaryFileMeta, MANIFEST_FORMAT_VERSION, Manifest, ManifestError, ServerSchema, SqlEngine,
@@ -194,6 +194,40 @@ fn toml_string(value: &str) -> String {
     out
 }
 
+/// A project file that could not be parsed or read on open or reload.
+///
+/// Broken files are left out of the model (so they can't be edited) but do not
+/// stop the project from opening; they are reported in Problems and protected
+/// from saving, deleting, renaming and ID assignment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokenFile {
+    /// Project-relative, slash-separated path.
+    pub path: String,
+    /// Plain reason (the parser message, without the path prefix).
+    pub message: String,
+    /// Best-known line number inside the file, when the parser reported one.
+    pub line: Option<u32>,
+    /// True when the file still contains Git conflict markers.
+    pub merge_conflict: bool,
+}
+
+impl BrokenFile {
+    /// Whether this file holds a merge conflict, which Problems links to the
+    /// Git panel's actions.
+    pub fn is_merge_conflict(&self) -> bool {
+        self.merge_conflict
+    }
+
+    /// The plain reason shown in Problems and dialogs.
+    pub fn reason(&self) -> String {
+        if self.merge_conflict {
+            "has a merge conflict".to_owned()
+        } else {
+            format!("couldn't be read: {}", self.message.trim())
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum ProjectError {
     #[error("{0}")]
@@ -212,8 +246,158 @@ pub enum ProjectError {
     Schema { path: String, message: String },
     #[error("{path}: {message}")]
     Parse { path: String, message: String },
+    #[error("could not save {path}: {message}")]
+    Save { path: String, message: String },
     #[error("unknown schema preset `{preset}`")]
     UnknownPreset { preset: String },
+}
+
+impl ProjectError {
+    /// The file, line and plain reason for an error that stopped a project
+    /// opening (broken eostudio.toml or schema). Other errors keep their text.
+    pub fn open_error_details(&self) -> (String, Option<u32>, String) {
+        let (path, line_hint, message) = match self {
+            Self::Manifest(error) => {
+                let message = error.to_string();
+                (
+                    MANIFEST_FILE.to_owned(),
+                    parse_line(&message),
+                    plain_reason(&message),
+                )
+            }
+            Self::Schema { path, message } => {
+                let relative = path
+                    .rsplit_once('/')
+                    .map_or(path.clone(), |(_, tail)| format!("{SCHEMA_DIR}/{tail}"));
+                (
+                    relative,
+                    parse_line(message).or_else(|| parse_colon_line(message)),
+                    strip_plain(message),
+                )
+            }
+            Self::Utf8 { path, message } => (
+                relative_error_path(path),
+                parse_line(message),
+                strip_plain(message),
+            ),
+            Self::Fs(error) => {
+                let path = error.path();
+                if path.ends_with(MANIFEST_FILE) {
+                    let reason = match error {
+                        FsError::NotFound { .. } => "the file was not found".to_owned(),
+                        FsError::Other { message, .. } => message.clone(),
+                    };
+                    (MANIFEST_FILE.to_owned(), None, reason)
+                } else {
+                    (relative_error_path(path), None, error.to_string())
+                }
+            }
+            other => (String::new(), None, other.to_string()),
+        };
+        (path, line_hint.or_else(|| parse_line(&message)), message)
+    }
+}
+
+fn relative_error_path(path: &str) -> String {
+    if let Some((_, tail)) = path.rsplit_once(&format!("/{SCHEMA_DIR}/")) {
+        return format!("{SCHEMA_DIR}/{tail}");
+    }
+    if path.rsplit_once(&format!("/{MANIFEST_FILE}")).is_some() {
+        return MANIFEST_FILE.to_owned();
+    }
+    path.rsplit_once('/')
+        .map_or(path, |(_, tail)| tail)
+        .to_owned()
+}
+
+/// Extracts `:line:column` from a schema-style error message.
+fn parse_colon_line(message: &str) -> Option<u32> {
+    let mut rest = message;
+    while let Some(index) = rest.find(':') {
+        let after = &rest[index + 1..];
+        let digits: String = after.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        if !digits.is_empty()
+            && after[digits.len()..].starts_with(':')
+            && let Ok(line) = digits.parse::<u32>()
+        {
+            return Some(line);
+        }
+        rest = after;
+    }
+    None
+}
+
+/// Extracts a `line N` or `at line N` number from a parser message.
+pub fn parse_line(message: &str) -> Option<u32> {
+    let lower = message.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(index) = rest.find("line ") {
+        let after = &rest[index + 5..];
+        let digits: String = after.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        if let Ok(line) = digits.parse::<u32>() {
+            return Some(line);
+        }
+        rest = after;
+    }
+    None
+}
+
+/// Reduces a multi-line parser error to its plain final explanation line.
+fn plain_reason(message: &str) -> String {
+    if let Some(rest) = message.strip_prefix("invalid eostudio.toml: ") {
+        let lines: Vec<&str> = rest
+            .lines()
+            .map(str::trim)
+            .filter(|line| {
+                !line.is_empty()
+                    && !line.starts_with('|')
+                    && !line.chars().all(|ch| ch.is_ascii_digit() || ch == ' ')
+                    && !line.contains("TOML parse error")
+            })
+            .collect();
+        if let Some(last) = lines.last() {
+            return (*last).to_owned();
+        }
+    }
+    message.trim().to_owned()
+}
+
+fn strip_plain(message: &str) -> String {
+    message
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Files produced for a recovery snapshot plus one-line warnings for anything
+/// dirty that could not be represented.
+#[derive(Debug, Clone, Default)]
+pub struct RecoveryFiles {
+    pub items: Vec<RecoveryRestoreItem>,
+    pub warnings: Vec<String>,
+}
+
+enum DirtyContent {
+    Write {
+        bytes: Vec<u8>,
+        utf8: bool,
+    },
+    Delete,
+    SaveError {
+        message: String,
+        recovery: Option<Vec<u8>>,
+        utf8: bool,
+    },
+    Unavailable {
+        message: String,
+    },
+}
+
+struct DirtyFile {
+    path: String,
+    content: DirtyContent,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -401,6 +585,9 @@ pub struct Project {
     /// Notes from `Project::load` for the Output pane (for example a repaired
     /// conflicted id lock or schema warnings).
     pub load_notes: Vec<String>,
+    /// Project files that could not be read or parsed, keyed by project-relative
+    /// path. They are never written, deleted, renamed or given an id.
+    pub broken_files: BTreeMap<String, BrokenFile>,
     /// Client string table definitions (`schema/strings.toml`).
     pub string_schema: ClientStringSchema,
     /// Raw schema source bytes, keyed by table name.
@@ -495,6 +682,7 @@ impl Project {
             quest_catalog: Catalog::default_catalog(),
             quest_catalog_override: None,
             load_notes: Vec::new(),
+            broken_files: BTreeMap::new(),
             string_schema,
             schema_files,
             schema_backups: IndexMap::new(),
@@ -1179,6 +1367,7 @@ impl Project {
         for (file, id) in &self.dirty.deleted_gfx_pngs {
             paths.insert(format!("{GFX_DIR}/{file}/{id}.png"));
         }
+        paths.retain(|path| !self.broken_files.contains_key(path));
         paths.into_iter().collect()
     }
 
@@ -1382,7 +1571,27 @@ impl Project {
     }
 
     /// Loads a project from `root` through `fs`.
+    ///
+    /// Broken record, map, quest, client, graphics metadata, id-lock and
+    /// formula files are collected in [`Project::broken_files`] instead of
+    /// stopping the load; only a broken `eostudio.toml` or schema is fatal.
     pub fn load(fs: &dyn Fs, root: &str) -> Result<Self, ProjectError> {
+        let mut temp_removed = 0usize;
+        // Only clean stale temporary files while listing folders the load
+        // already visits; never walk the tree a second time and never touch a
+        // recent temp file another window may still be writing.
+        if let Ok(entries) = fs.list_dir(root) {
+            for entry in entries {
+                if !entry.is_dir
+                    && is_temp_file_name(&entry.name)
+                    && fs
+                        .remove_temp_if_stale(&join(root, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                {
+                    temp_removed += 1;
+                }
+            }
+        }
         let manifest_path = join(root, MANIFEST_FILE);
         let manifest_bytes = fs.read(&manifest_path)?;
         let mut disk_baseline = BTreeMap::new();
@@ -1396,6 +1605,15 @@ impl Project {
         let mut strings_schema_path: Option<String> = None;
         if fs.exists(&schema_dir)? {
             for entry in fs.list_dir(&schema_dir)? {
+                if !entry.is_dir && is_temp_file_name(&entry.name) {
+                    if fs
+                        .remove_temp_if_stale(&join(&schema_dir, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                    {
+                        temp_removed += 1;
+                    }
+                    continue;
+                }
                 if entry.is_dir || !entry.name.ends_with(".toml") {
                     continue;
                 }
@@ -1533,20 +1751,72 @@ impl Project {
         let lock_path = join(root, LOCK_FILE);
         let mut lock_repair_notes = Vec::new();
         let mut lock_repaired = false;
+        let mut broken_files: BTreeMap<String, BrokenFile> = BTreeMap::new();
         let lock = if fs.exists(&lock_path)? {
-            let bytes = fs.read(&lock_path)?;
-            disk_baseline.insert(LOCK_FILE.to_owned(), hash_bytes(&bytes));
-            let text = utf8(&lock_path, &bytes)?;
-            if idlock::has_conflict_markers(&text) {
-                let repair = idlock::repair_conflicted_lock(&text)?;
-                lock_repaired = true;
-                lock_repair_notes.push("Repaired conflicted ids.lock.toml".to_owned());
-                for note in repair.notes {
-                    lock_repair_notes.push(note.to_string());
+            match fs.read(&lock_path) {
+                Ok(bytes) => {
+                    disk_baseline.insert(LOCK_FILE.to_owned(), hash_bytes(&bytes));
+                    match String::from_utf8(bytes) {
+                        Ok(text) if idlock::has_conflict_markers(&text) => {
+                            match idlock::repair_conflicted_lock(&text) {
+                                Ok(repair) => {
+                                    lock_repaired = true;
+                                    lock_repair_notes
+                                        .push("Repaired conflicted ids.lock.toml".to_owned());
+                                    for note in repair.notes {
+                                        lock_repair_notes.push(note.to_string());
+                                    }
+                                    repair.lock
+                                }
+                                Err(error) => {
+                                    broken_files.insert(
+                                        LOCK_FILE.to_owned(),
+                                        broken_from_message(
+                                            LOCK_FILE,
+                                            text.as_str(),
+                                            &error.to_string(),
+                                        ),
+                                    );
+                                    IdLock::new()
+                                }
+                            }
+                        }
+                        Ok(text) => match IdLock::from_toml(&text) {
+                            Ok(lock) => lock,
+                            Err(error) => {
+                                broken_files.insert(
+                                    LOCK_FILE.to_owned(),
+                                    broken_from_message(LOCK_FILE, &text, &error.to_string()),
+                                );
+                                IdLock::new()
+                            }
+                        },
+                        Err(error) => {
+                            broken_files.insert(
+                                LOCK_FILE.to_owned(),
+                                BrokenFile {
+                                    path: LOCK_FILE.to_owned(),
+                                    message: error.to_string(),
+                                    line: None,
+                                    merge_conflict: false,
+                                },
+                            );
+                            IdLock::new()
+                        }
+                    }
                 }
-                repair.lock
-            } else {
-                IdLock::from_toml(&text)?
+                Err(error) => {
+                    broken_files.insert(
+                        LOCK_FILE.to_owned(),
+                        BrokenFile {
+                            path: LOCK_FILE.to_owned(),
+                            message: error.to_string(),
+                            line: None,
+                            merge_conflict: false,
+                        },
+                    );
+                    IdLock::new()
+                }
             }
         } else {
             IdLock::new()
@@ -1576,15 +1846,33 @@ impl Project {
                 continue;
             }
             for entry in fs.list_dir(&dir)? {
+                if !entry.is_dir && is_temp_file_name(&entry.name) {
+                    if fs
+                        .remove_temp_if_stale(&join(&dir, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                    {
+                        temp_removed += 1;
+                    }
+                    continue;
+                }
                 if entry.is_dir || !entry.name.ends_with(".toml") {
                     continue;
                 }
                 let stem = entry.name.trim_end_matches(".toml");
-                let key = Key::new(stem).map_err(|error| ProjectError::Parse {
-                    path: join(&dir, &entry.name),
-                    message: format!("invalid record key: {error}"),
-                })?;
                 let path = join(&dir, &entry.name);
+                let Ok(key) = Key::new(stem) else {
+                    let relative = format!("{}/{}.toml", schema.table, stem);
+                    broken_files.insert(
+                        relative.clone(),
+                        BrokenFile {
+                            path: relative,
+                            message: "the file name is not a valid record name".to_owned(),
+                            line: None,
+                            merge_conflict: false,
+                        },
+                    );
+                    continue;
+                };
                 jobs.push(Job {
                     kind: JobKind::Record {
                         table: schema.table.clone(),
@@ -1604,15 +1892,33 @@ impl Project {
                 continue;
             }
             for entry in fs.list_dir(&dir)? {
+                if !entry.is_dir && is_temp_file_name(&entry.name) {
+                    if fs
+                        .remove_temp_if_stale(&join(&dir, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                    {
+                        temp_removed += 1;
+                    }
+                    continue;
+                }
                 if entry.is_dir || !entry.name.ends_with(".toml") {
                     continue;
                 }
                 let stem = entry.name.trim_end_matches(".toml");
-                let key = Key::new(stem).map_err(|error| ProjectError::Parse {
-                    path: join(&dir, &entry.name),
-                    message: format!("invalid record key: {error}"),
-                })?;
                 let path = join(&dir, &entry.name);
+                let Ok(key) = Key::new(stem) else {
+                    let relative = format!("{}/{}.toml", schema.table, stem);
+                    broken_files.insert(
+                        relative.clone(),
+                        BrokenFile {
+                            path: relative,
+                            message: "the file name is not a valid record name".to_owned(),
+                            line: None,
+                            merge_conflict: false,
+                        },
+                    );
+                    continue;
+                };
                 jobs.push(Job {
                     kind: JobKind::OrphanRecord {
                         table: schema.table.clone(),
@@ -1626,17 +1932,36 @@ impl Project {
         let maps_dir = join(root, MAPS_DIR);
         if fs.exists(&maps_dir)? {
             for entry in fs.list_dir(&maps_dir)? {
+                if !entry.is_dir && is_temp_file_name(&entry.name) {
+                    if fs
+                        .remove_temp_if_stale(&join(&maps_dir, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                    {
+                        temp_removed += 1;
+                    }
+                    continue;
+                }
                 if entry.is_dir || !entry.name.ends_with(".toml") {
                     continue;
                 }
                 let stem = entry.name.trim_end_matches(".toml");
-                let key = Key::new(stem).map_err(|error| ProjectError::Parse {
-                    path: join(&maps_dir, &entry.name),
-                    message: format!("invalid map key: {error}"),
-                })?;
+                let path = join(&maps_dir, &entry.name);
+                let Ok(key) = Key::new(stem) else {
+                    let relative = format!("{MAPS_DIR}/{stem}.toml");
+                    broken_files.insert(
+                        relative.clone(),
+                        BrokenFile {
+                            path: relative,
+                            message: "the file name is not a valid map name".to_owned(),
+                            line: None,
+                            merge_conflict: false,
+                        },
+                    );
+                    continue;
+                };
                 jobs.push(Job {
                     kind: JobKind::Map { key },
-                    path: join(&maps_dir, &entry.name),
+                    path,
                 });
             }
         }
@@ -1644,6 +1969,15 @@ impl Project {
         let quests_dir = join(root, QUESTS_DIR);
         if fs.exists(&quests_dir)? {
             for entry in fs.list_dir(&quests_dir)? {
+                if !entry.is_dir && is_temp_file_name(&entry.name) {
+                    if fs
+                        .remove_temp_if_stale(&join(&quests_dir, &entry.name), STALE_TEMP_AGE)
+                        .unwrap_or(false)
+                    {
+                        temp_removed += 1;
+                    }
+                    continue;
+                }
                 if entry.is_dir {
                     continue;
                 }
@@ -1651,10 +1985,19 @@ impl Project {
                 let Some((stem, extension)) = entry.name.rsplit_once('.') else {
                     continue;
                 };
-                let key = Key::new(stem).map_err(|error| ProjectError::Parse {
-                    path: path.clone(),
-                    message: format!("invalid quest key: {error}"),
-                })?;
+                let Ok(key) = Key::new(stem) else {
+                    let relative = format!("{QUESTS_DIR}/{}", entry.name);
+                    broken_files.insert(
+                        relative.clone(),
+                        BrokenFile {
+                            path: relative,
+                            message: "the file name is not a valid quest name".to_owned(),
+                            line: None,
+                            merge_conflict: false,
+                        },
+                    );
+                    continue;
+                };
                 if extension == "toml" {
                     jobs.push(Job {
                         kind: JobKind::QuestMeta { key },
@@ -1674,7 +2017,13 @@ impl Project {
         // Passthrough tree.
         let passthrough_dir = join(root, PASSTHROUGH_DIR);
         let mut passthrough_jobs = Vec::new();
-        collect_passthrough(fs, &passthrough_dir, "", &mut passthrough_jobs)?;
+        collect_passthrough(
+            fs,
+            &passthrough_dir,
+            "",
+            &mut passthrough_jobs,
+            &mut temp_removed,
+        )?;
         for (relative, path) in passthrough_jobs {
             jobs.push(Job {
                 kind: JobKind::Passthrough { relative },
@@ -1684,7 +2033,7 @@ impl Project {
         // Canonical client text/data tree (small files; no PNGs here).
         let client_dir = join(root, CLIENT_DIR);
         let mut client_jobs = Vec::new();
-        collect_passthrough(fs, &client_dir, "", &mut client_jobs)?;
+        collect_passthrough(fs, &client_dir, "", &mut client_jobs, &mut temp_removed)?;
         for (relative, path) in client_jobs {
             jobs.push(Job {
                 kind: JobKind::ClientFile { relative },
@@ -1700,10 +2049,6 @@ impl Project {
         let mut passthrough = IndexMap::new();
         let mut client_files = IndexMap::new();
         for (job, result) in jobs.iter().zip(results) {
-            let (parsed, disk_hash) = result.map_err(|message| ProjectError::Parse {
-                path: job.path.clone(),
-                message,
-            })?;
             let relative = if root.is_empty() {
                 job.path.clone()
             } else {
@@ -1711,6 +2056,22 @@ impl Project {
                     .strip_prefix(&format!("{root}/"))
                     .unwrap_or(&job.path)
                     .to_owned()
+            };
+            let (parsed, disk_hash) = match result {
+                Ok(parsed) => parsed,
+                Err(message) => {
+                    let text = fs
+                        .read(&job.path)
+                        .ok()
+                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+                    let broken =
+                        broken_from_message(&relative, text.as_deref().unwrap_or(""), &message);
+                    if let Ok(bytes) = fs.read(&job.path) {
+                        disk_baseline.insert(relative.clone(), hash_bytes(&bytes));
+                    }
+                    broken_files.insert(relative, broken);
+                    continue;
+                }
             };
             disk_baseline.insert(relative, disk_hash);
             match parsed {
@@ -1755,9 +2116,17 @@ impl Project {
                 }
             }
         }
-        let (graphics, gfx_meta_files) = graphics::load_graphics(fs, root)?;
+        let (graphics, gfx_meta_files, gfx_broken, gfx_temp_removed) =
+            graphics::load_graphics(fs, root)?;
+        temp_removed += gfx_temp_removed;
         for (file, bytes) in &gfx_meta_files {
             disk_baseline.insert(format!("{GFX_DIR}/{file}/_meta.toml"), hash_bytes(bytes));
+        }
+        for (relative, message) in gfx_broken {
+            broken_files.insert(
+                relative.clone(),
+                broken_from_message(&relative, "", &message),
+            );
         }
 
         let mut dirty = Dirty::default();
@@ -1765,11 +2134,54 @@ impl Project {
             dirty.lock = true;
         }
         let formulas_path = join(root, FORMULAS_FILE);
-        let bytes = fs.read(&formulas_path)?;
-        disk_baseline.insert(FORMULAS_FILE.to_owned(), hash_bytes(&bytes));
-        let text = utf8(&formulas_path, &bytes)?;
-        let formulas = Formulas::from_toml(&text)?;
+        let formulas = match fs.read(&formulas_path) {
+            Ok(bytes) => {
+                disk_baseline.insert(FORMULAS_FILE.to_owned(), hash_bytes(&bytes));
+                match String::from_utf8(bytes) {
+                    Ok(text) => match Formulas::from_toml(&text) {
+                        Ok(formulas) => formulas,
+                        Err(error) => {
+                            broken_files.insert(
+                                FORMULAS_FILE.to_owned(),
+                                broken_from_message(FORMULAS_FILE, &text, &error.to_string()),
+                            );
+                            Formulas::defaults()
+                        }
+                    },
+                    Err(error) => {
+                        broken_files.insert(
+                            FORMULAS_FILE.to_owned(),
+                            BrokenFile {
+                                path: FORMULAS_FILE.to_owned(),
+                                message: error.to_string(),
+                                line: None,
+                                merge_conflict: false,
+                            },
+                        );
+                        Formulas::defaults()
+                    }
+                }
+            }
+            Err(error) => {
+                broken_files.insert(
+                    FORMULAS_FILE.to_owned(),
+                    BrokenFile {
+                        path: FORMULAS_FILE.to_owned(),
+                        message: error.to_string(),
+                        line: None,
+                        merge_conflict: false,
+                    },
+                );
+                Formulas::defaults()
+            }
+        };
         let mut load_notes = Vec::new();
+        if temp_removed > 0 {
+            let plural = if temp_removed == 1 { "" } else { "s" };
+            load_notes.push(format!(
+                "Removed {temp_removed} temporary file{plural} left by an earlier session"
+            ));
+        }
         load_notes.extend(lock_repair_notes);
         for schema in schemas.values() {
             for warning in &schema.warnings {
@@ -1808,6 +2220,7 @@ impl Project {
             quest_catalog,
             quest_catalog_override,
             load_notes,
+            broken_files,
             string_schema,
             schema_files,
             schema_backups: IndexMap::new(),
@@ -1855,42 +2268,300 @@ impl Project {
         result
     }
 
+    /// Whether `relative` is one of the broken project files collected at open
+    /// or reload. Broken files are never written, deleted or renamed.
+    pub fn is_broken_path(&self, relative: &str) -> bool {
+        self.broken_files.contains_key(relative)
+    }
+
+    /// The broken-file record for one project-relative path.
+    pub fn broken_file(&self, relative: &str) -> Option<&BrokenFile> {
+        self.broken_files.get(relative)
+    }
+
+    /// The broken file holding a record, map or quest when its path is broken.
+    pub fn broken_record_file(&self, table: &str, key: &Key) -> Option<&BrokenFile> {
+        let relative = if table == "maps" {
+            format!("{MAPS_DIR}/{key}.toml")
+        } else {
+            format!("{table}/{key}.toml")
+        };
+        self.broken_files.get(&relative)
+    }
+
+    /// Broken files that block a build/export to `format`. Client-only files
+    /// (client data, graphics, client passthrough) don't block server targets;
+    /// server passthrough doesn't block the client target. Everything else
+    /// (records, maps, quests, the id lock and formulas) is needed by every
+    /// target.
+    pub fn broken_files_needed_for(&self, format: TargetFormat) -> Vec<&BrokenFile> {
+        self.broken_files
+            .values()
+            .filter(|file| {
+                let client_only = file.path.starts_with(&format!("{CLIENT_DIR}/"))
+                    || file.path.starts_with(&format!("{GFX_DIR}/"))
+                    || file.path.starts_with(&format!("{PASSTHROUGH_DIR}/client/"));
+                let server_only = file.path.starts_with(&format!("{PASSTHROUGH_DIR}/server/"));
+                match format {
+                    TargetFormat::Client => !server_only,
+                    TargetFormat::Vanilla | TargetFormat::Eoserv | TargetFormat::Deep => {
+                        !client_only
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// The hash of the version of a project-relative file last loaded or saved,
+    /// used to detect newer disk versions before saving.
+    pub fn disk_baseline_hash(&self, relative: &str) -> Option<String> {
+        self.disk_baseline.get(relative).cloned()
+    }
+
+    /// Sets the disk baseline hash for a path (used when restored recovery
+    /// edits must still ask if the file changed on disk while the app was
+    /// closed).
+    pub fn set_disk_baseline_hash(&mut self, relative: &str, hash: Option<String>) {
+        match hash {
+            Some(hash) => {
+                self.disk_baseline.insert(relative.to_owned(), hash);
+            }
+            None => {
+                self.disk_baseline.remove(relative);
+            }
+        }
+    }
+
     /// Saves only dirty items to `root` through `fs`, comparing bytes before
     /// writing and deleting files of removed records/maps/quests/files.
+    ///
+    /// If one file fails, the files already written stay saved and the rest
+    /// stay marked unsaved; the error names the first failed file. Broken
+    /// files are never written or deleted.
     ///
     /// Records the content hash of every target path together with a new save
     /// generation so the file watcher can ignore events caused by this save
     /// even if the model later changes (for example an undo).
     pub fn save(&mut self, fs: &dyn Fs, root: &str) -> Result<(), ProjectError> {
-        let dirty = self.dirty.clone();
+        self.save_impl(fs, root, false)
+    }
+
+    /// Bulk save for a fresh import: same atomic per-file replacement but
+    /// without the per-file sync, because a failed or interrupted import into
+    /// a new project is thrown away and re-imported.
+    pub fn save_bulk(&mut self, fs: &dyn Fs, root: &str) -> Result<(), ProjectError> {
+        self.save_impl(fs, root, true)
+    }
+
+    fn save_impl(&mut self, fs: &dyn Fs, root: &str, bulk: bool) -> Result<(), ProjectError> {
+        let files = self.dirty_files();
+        let dirty_gfx_pngs: Vec<(String, u32)> = self.dirty.gfx_pngs.iter().cloned().collect();
         if !root.is_empty() {
             fs.create_dir_all(root)?;
         }
         let mut saved: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let mut failures: Vec<(String, String)> = Vec::new();
+        for file in files {
+            match file.content {
+                DirtyContent::Write { bytes, .. } => {
+                    if let Err(error) = write_saved(fs, root, &file.path, &bytes, &mut saved, bulk)
+                    {
+                        let message = match &error {
+                            ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
+                            ProjectError::Fs(FsError::NotFound { .. }) => {
+                                "file not found".to_owned()
+                            }
+                            other => other.to_string(),
+                        };
+                        failures.push((file.path, message));
+                    }
+                }
+                DirtyContent::Delete => {
+                    if let Err(error) = delete_saved(fs, root, &file.path, &mut saved) {
+                        let message = match &error {
+                            ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
+                            ProjectError::Fs(FsError::NotFound { .. }) => {
+                                "file not found".to_owned()
+                            }
+                            other => other.to_string(),
+                        };
+                        failures.push((file.path, message));
+                    }
+                }
+                DirtyContent::SaveError { message, .. } => {
+                    failures.push((file.path, message));
+                }
+                DirtyContent::Unavailable { .. } => {}
+            }
+        }
 
+        for (path, hash) in &saved {
+            match hash {
+                Some(hash) => {
+                    self.clean_content.insert(path.clone(), hash.clone());
+                    self.disk_baseline.insert(path.clone(), hash.clone());
+                }
+                None => {
+                    self.clean_content.remove(path);
+                    self.disk_baseline.remove(path);
+                }
+            }
+        }
+        // Clears the dirty markers of items whose write succeeded; failures
+        // stay dirty because their clean hash was not updated.
+        self.recompute_dirty();
+        self.dirty
+            .gfx_meta
+            .retain(|file| !saved.contains_key(&format!("{GFX_DIR}/{file}/_meta.toml")));
+        self.dirty
+            .deleted_gfx_meta
+            .retain(|file| !saved.contains_key(&format!("{GFX_DIR}/{file}/_meta.toml")));
+        self.dirty
+            .gfx_pngs
+            .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
+        self.dirty
+            .deleted_gfx_pngs
+            .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
+        for (file, id) in &dirty_gfx_pngs {
+            let relative = format!("{GFX_DIR}/{file}/{id}.png");
+            if saved.contains_key(&relative)
+                && let Some(gfx) = self.graphics.files.get_mut(file)
+                && let Some(bitmap) = gfx.bitmaps.get_mut(id)
+            {
+                bitmap.pending_png = None;
+            }
+        }
+        self.saved_content.extend(saved);
+        self.save_generation = self.save_generation.wrapping_add(1);
+        if let Some((path, message)) = failures.into_iter().next() {
+            return Err(ProjectError::Save { path, message });
+        }
+        Ok(())
+    }
+
+    /// Serialises the currently dirty project files for a crash-recovery
+    /// snapshot without cloning the whole project: returns the items and one
+    /// warning for every dirty item that could not be represented.
+    pub fn recovery_files(&self) -> RecoveryFiles {
+        let mut items = Vec::new();
+        let mut warnings = Vec::new();
+        for file in self.dirty_files() {
+            let base_hash = self.disk_baseline.get(&file.path).cloned();
+            match file.content {
+                DirtyContent::Write { bytes, utf8 } => {
+                    items.push(RecoveryRestoreItem {
+                        path: file.path,
+                        bytes: Some(bytes),
+                        base_hash,
+                        utf8,
+                    });
+                }
+                DirtyContent::Delete => {
+                    items.push(RecoveryRestoreItem {
+                        path: file.path,
+                        bytes: None,
+                        base_hash,
+                        utf8: false,
+                    });
+                }
+                DirtyContent::SaveError {
+                    recovery: Some(bytes),
+                    utf8,
+                    ..
+                } => {
+                    items.push(RecoveryRestoreItem {
+                        path: file.path,
+                        bytes: Some(bytes),
+                        base_hash,
+                        utf8,
+                    });
+                }
+                DirtyContent::SaveError {
+                    message,
+                    recovery: None,
+                    ..
+                }
+                | DirtyContent::Unavailable { message } => {
+                    warnings.push(format!(
+                        "Recovery snapshot skipped {}: {message}",
+                        file.path
+                    ));
+                }
+            }
+        }
+        RecoveryFiles { items, warnings }
+    }
+
+    /// Every dirty project file as the path and bytes Save would write (or
+    /// delete), shared by Save and crash-recovery snapshots so they cannot
+    /// drift apart. Items that cannot be written are reported explicitly;
+    /// Save fails on `SaveError` and ignores `Unavailable` like it always did.
+    fn dirty_files(&self) -> Vec<DirtyFile> {
+        let dirty = &self.dirty;
+        let broken = &self.broken_files;
+        let mut out: Vec<DirtyFile> = Vec::new();
+        macro_rules! push {
+            ($path:expr, $content:expr $(,)?) => {{
+                let path = $path;
+                if !broken.contains_key(&path) {
+                    out.push(DirtyFile {
+                        path,
+                        content: $content,
+                    });
+                }
+            }};
+        }
+        macro_rules! write {
+            ($path:expr, $bytes:expr $(,)?) => {
+                push!(
+                    $path,
+                    DirtyContent::Write {
+                        bytes: $bytes,
+                        utf8: false,
+                    }
+                )
+            };
+        }
         for table in &dirty.schemas {
+            let relative = format!("{SCHEMA_DIR}/{table}.toml");
             if let Some(bytes) = self.schema_files.get(table) {
-                let relative = format!("{SCHEMA_DIR}/{table}.toml");
-                write_saved(fs, root, &relative, bytes, &mut saved)?;
+                write!(relative, bytes.clone());
+            } else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "schema file is missing".to_owned(),
+                    },
+                );
             }
         }
         for relative in &dirty.backups {
+            let path_relative = format!("{BACKUP_DIR}/{relative}");
             if let Some(bytes) = self.schema_backups.get(relative) {
-                let path_relative = format!("{BACKUP_DIR}/{relative}");
-                write_saved(fs, root, &path_relative, bytes, &mut saved)?;
+                write!(path_relative, bytes.clone());
+            } else {
+                push!(
+                    path_relative,
+                    DirtyContent::Unavailable {
+                        message: "schema backup is missing".to_owned(),
+                    },
+                );
             }
         }
         if dirty.manifest {
-            let text = self.manifest.to_toml();
-            write_saved(fs, root, MANIFEST_FILE, text.as_bytes(), &mut saved)?;
+            write!(
+                MANIFEST_FILE.to_owned(),
+                self.manifest.to_toml().into_bytes()
+            );
         }
         if dirty.lock {
-            let text = self.lock.to_toml();
-            write_saved(fs, root, LOCK_FILE, text.as_bytes(), &mut saved)?;
+            write!(LOCK_FILE.to_owned(), self.lock.to_toml().into_bytes());
         }
         if dirty.formulas {
-            let text = self.formulas.to_toml();
-            write_saved(fs, root, FORMULAS_FILE, text.as_bytes(), &mut saved)?;
+            write!(
+                FORMULAS_FILE.to_owned(),
+                self.formulas.to_toml().into_bytes(),
+            );
         }
 
         for (table, key) in &dirty.records {
@@ -1900,10 +2571,23 @@ impl Project {
             {
                 continue;
             }
+            let relative = format!("{table}/{key}.toml");
             let Some(schema) = self.schemas.get(table) else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "record schema is missing".to_owned(),
+                    },
+                );
                 continue;
             };
             let Some(record) = self.tables.get(table).and_then(|records| records.get(key)) else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "record is missing".to_owned(),
+                    },
+                );
                 continue;
             };
             let bytes = if schema.attach_to.is_none() {
@@ -1924,154 +2608,180 @@ impl Project {
             } else {
                 record_to_toml(schema, record, &[]).into_bytes()
             };
-            let relative = format!("{table}/{key}.toml");
-            write_saved(fs, root, &relative, &bytes, &mut saved)?;
+            write!(relative, bytes);
         }
         for (table, key) in &dirty.deleted_records {
-            let relative = format!("{table}/{key}.toml");
-            delete_saved(fs, root, &relative, &mut saved)?;
+            push!(format!("{table}/{key}.toml"), DirtyContent::Delete);
         }
 
         for key in &dirty.maps {
-            let Some(schema) = self.schemas.get("maps").cloned() else {
+            let relative = format!("{MAPS_DIR}/{key}.toml");
+            let Some(schema) = self.schemas.get("maps") else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "map schema is missing".to_owned(),
+                    },
+                );
                 continue;
             };
             let Some(document) = self.map_documents.get(key) else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "map is missing".to_owned(),
+                    },
+                );
                 continue;
             };
-            let text = document.to_toml(&schema);
-            let relative = format!("{MAPS_DIR}/{key}.toml");
-            write_saved(fs, root, &relative, text.as_bytes(), &mut saved)?;
+            write!(relative, document.to_toml(schema).into_bytes());
         }
         for key in &dirty.deleted_maps {
-            let relative = format!("{MAPS_DIR}/{key}.toml");
-            delete_saved(fs, root, &relative, &mut saved)?;
+            push!(format!("{MAPS_DIR}/{key}.toml"), DirtyContent::Delete);
         }
 
         for key in &dirty.quests {
-            if let Some(source) = self.quests.get(key) {
-                let text = crate::text::encode_cp1252(&source.text).map_err(|error| {
-                    ProjectError::Parse {
-                        path: format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()),
-                        message: error.to_string(),
-                    }
-                })?;
-                let relative = format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension());
-                write_saved(fs, root, &relative, &text, &mut saved)?;
-            }
-        }
-        for key in &dirty.quest_meta {
-            let Some(meta) = self.quest_meta.get(key) else {
-                continue;
-            };
             let Some(source) = self.quests.get(key) else {
+                push!(
+                    format!("{QUESTS_DIR}/{key}"),
+                    DirtyContent::Unavailable {
+                        message: "quest source is missing".to_owned(),
+                    },
+                );
                 continue;
             };
-            let text = meta.to_toml(key, source.dialect);
-            let relative = format!("{QUESTS_DIR}/{key}.toml");
-            write_saved(fs, root, &relative, text.as_bytes(), &mut saved)?;
+            let relative = format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension());
+            match crate::text::encode_cp1252(&source.text) {
+                Ok(text) => write!(relative, text),
+                Err(error) => push!(
+                    relative,
+                    DirtyContent::SaveError {
+                        message: format!("text can't be encoded: {error}"),
+                        recovery: Some(source.text.as_bytes().to_vec()),
+                        utf8: true,
+                    },
+                ),
+            }
         }
         for key in &dirty.quest_meta {
-            if self.quest_meta.contains_key(key) {
-                continue;
-            }
             let relative = format!("{QUESTS_DIR}/{key}.toml");
-            delete_saved(fs, root, &relative, &mut saved)?;
+            match (self.quest_meta.get(key), self.quests.get(key)) {
+                (Some(meta), Some(source)) => {
+                    write!(relative, meta.to_toml(key, source.dialect).into_bytes());
+                }
+                (Some(_), None) => push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "quest source is missing for its metadata".to_owned(),
+                    },
+                ),
+                (None, _) => push!(relative, DirtyContent::Delete),
+            }
         }
         for relative in &dirty.deleted_quests {
-            delete_saved(fs, root, relative, &mut saved)?;
+            push!(relative.clone(), DirtyContent::Delete);
         }
         for relative in &dirty.deleted_quest_meta {
-            delete_saved(fs, root, relative, &mut saved)?;
+            push!(relative.clone(), DirtyContent::Delete);
         }
 
         for relative in &dirty.passthrough {
+            let path_relative = format!("{PASSTHROUGH_DIR}/{relative}");
             if let Some(bytes) = self.passthrough.get(relative) {
-                let path_relative = format!("{PASSTHROUGH_DIR}/{relative}");
-                write_saved(fs, root, &path_relative, bytes, &mut saved)?;
+                write!(path_relative, bytes.clone());
+            } else {
+                push!(
+                    path_relative,
+                    DirtyContent::Unavailable {
+                        message: "passthrough file is missing".to_owned(),
+                    },
+                );
             }
         }
         for relative in &dirty.deleted_passthrough {
-            let path_relative = format!("{PASSTHROUGH_DIR}/{relative}");
-            delete_saved(fs, root, &path_relative, &mut saved)?;
+            push!(
+                format!("{PASSTHROUGH_DIR}/{relative}"),
+                DirtyContent::Delete,
+            );
         }
 
         for relative in &dirty.client_files {
+            let path_relative = format!("{CLIENT_DIR}/{relative}");
             if let Some(bytes) = self.client_files.get(relative) {
-                let path_relative = format!("{CLIENT_DIR}/{relative}");
-                write_saved(fs, root, &path_relative, bytes, &mut saved)?;
+                write!(path_relative, bytes.clone());
+            } else {
+                push!(
+                    path_relative,
+                    DirtyContent::Unavailable {
+                        message: "client file is missing".to_owned(),
+                    },
+                );
             }
         }
         for relative in &dirty.deleted_client_files {
-            let path_relative = format!("{CLIENT_DIR}/{relative}");
-            delete_saved(fs, root, &path_relative, &mut saved)?;
+            push!(format!("{CLIENT_DIR}/{relative}"), DirtyContent::Delete);
         }
 
         for file in &dirty.gfx_meta {
+            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
             let Some(gfx) = self.graphics.files.get(file) else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "graphics file is missing".to_owned(),
+                    },
+                );
                 continue;
             };
-            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
-            let path = join(root, &relative);
-            match graphics::gfx_meta_toml(gfx).map_err(|error| ProjectError::Parse {
-                path: path.clone(),
-                message: error.to_string(),
-            })? {
-                Some(text) => write_saved(fs, root, &relative, text.as_bytes(), &mut saved)?,
-                None => delete_saved(fs, root, &relative, &mut saved)?,
+            match graphics::gfx_meta_toml(gfx) {
+                Ok(Some(text)) => write!(relative, text.into_bytes()),
+                Ok(None) => push!(relative, DirtyContent::Delete),
+                Err(error) => push!(
+                    relative,
+                    DirtyContent::SaveError {
+                        message: error.to_string(),
+                        recovery: None,
+                        utf8: false,
+                    },
+                ),
             }
         }
         for file in &dirty.deleted_gfx_meta {
-            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
-            delete_saved(fs, root, &relative, &mut saved)?;
+            push!(format!("{GFX_DIR}/{file}/_meta.toml"), DirtyContent::Delete,);
         }
         for (file, id) in &dirty.gfx_pngs {
             let relative = format!("{GFX_DIR}/{file}/{id}.png");
-            let path = join(root, &relative);
             let Some(bitmap) = self
                 .graphics
                 .files
                 .get(file)
                 .and_then(|gfx| gfx.bitmaps.get(id))
             else {
+                push!(
+                    relative,
+                    DirtyContent::Unavailable {
+                        message: "graphics bitmap is missing".to_owned(),
+                    },
+                );
                 continue;
             };
             let Some(png) = &bitmap.pending_png else {
-                return Err(ProjectError::Parse {
-                    path,
-                    message: "dirty graphic has no pending PNG bytes".to_owned(),
-                });
+                push!(
+                    relative,
+                    DirtyContent::SaveError {
+                        message: "dirty graphic has no pending PNG bytes".to_owned(),
+                        recovery: None,
+                        utf8: false,
+                    },
+                );
+                continue;
             };
-            write_saved(fs, root, &relative, png, &mut saved)?;
+            write!(relative, png.clone());
         }
         for (file, id) in &dirty.deleted_gfx_pngs {
-            let relative = format!("{GFX_DIR}/{file}/{id}.png");
-            delete_saved(fs, root, &relative, &mut saved)?;
+            push!(format!("{GFX_DIR}/{file}/{id}.png"), DirtyContent::Delete);
         }
-        for (file, id) in &dirty.gfx_pngs {
-            if let Some(gfx) = self.graphics.files.get_mut(file)
-                && let Some(bitmap) = gfx.bitmaps.get_mut(id)
-            {
-                bitmap.pending_png = None;
-            }
-        }
-
-        for (path, hash) in &saved {
-            match hash {
-                Some(hash) => {
-                    self.clean_content.insert(path.clone(), hash.clone());
-                    self.disk_baseline.insert(path.clone(), hash.clone());
-                }
-                None => {
-                    self.clean_content.remove(path);
-                    self.disk_baseline.remove(path);
-                }
-            }
-        }
-        self.dirty = Dirty::default();
-        self.saved_content.extend(saved);
-        self.save_generation = self.save_generation.wrapping_add(1);
-        Ok(())
+        out
     }
 
     /// Canonical content hashes of every serialisable project file, keyed by
@@ -2276,6 +2986,22 @@ impl Project {
     }
 }
 
+/// Splits a parser message into a plain reason and an optional line number,
+/// and flags Git conflict markers still present in the file text.
+pub(crate) fn broken_from_message(relative: &str, text: &str, message: &str) -> BrokenFile {
+    let merge_conflict = idlock::has_conflict_markers(text);
+    BrokenFile {
+        path: relative.to_owned(),
+        message: if merge_conflict {
+            "has a merge conflict".to_owned()
+        } else {
+            message.trim().to_owned()
+        },
+        line: parse_line(message),
+        merge_conflict,
+    }
+}
+
 fn join(root: &str, relative: &str) -> String {
     if root.is_empty() {
         relative.to_owned()
@@ -2292,13 +3018,26 @@ fn utf8(path: &str, bytes: &[u8]) -> Result<String, ProjectError> {
 }
 
 fn write_if_changed(fs: &dyn Fs, path: &str, bytes: &[u8]) -> Result<(), ProjectError> {
+    write_if_changed_mode(fs, path, bytes, false)
+}
+
+fn write_if_changed_mode(
+    fs: &dyn Fs,
+    path: &str,
+    bytes: &[u8],
+    bulk: bool,
+) -> Result<(), ProjectError> {
     if fs.exists(path)? && fs.read(path)? == bytes {
         return Ok(());
     }
     if let Some(parent) = fs::parent_dir(path) {
         fs.create_dir_all(parent)?;
     }
-    fs.write(path, bytes)?;
+    if bulk {
+        fs.write_bulk(path, bytes)?;
+    } else {
+        fs.write(path, bytes)?;
+    }
     Ok(())
 }
 
@@ -2315,8 +3054,9 @@ fn write_saved(
     relative: &str,
     bytes: &[u8],
     saved: &mut BTreeMap<String, Option<String>>,
+    bulk: bool,
 ) -> Result<(), ProjectError> {
-    write_if_changed(fs, &join(root, relative), bytes)?;
+    write_if_changed_mode(fs, &join(root, relative), bytes, bulk)?;
     saved.insert(relative.to_owned(), Some(hash_bytes(bytes)));
     Ok(())
 }
@@ -2337,6 +3077,7 @@ fn collect_passthrough(
     dir: &str,
     relative: &str,
     out: &mut Vec<(String, String)>,
+    temp_removed: &mut usize,
 ) -> Result<(), ProjectError> {
     if !fs.exists(dir)? {
         return Ok(());
@@ -2348,8 +3089,15 @@ fn collect_passthrough(
         } else {
             format!("{relative}/{}", entry.name)
         };
-        if entry.is_dir {
-            collect_passthrough(fs, &child_path, &child_relative, out)?;
+        if !entry.is_dir && is_temp_file_name(&entry.name) {
+            if fs
+                .remove_temp_if_stale(&child_path, STALE_TEMP_AGE)
+                .unwrap_or(false)
+            {
+                *temp_removed += 1;
+            }
+        } else if entry.is_dir {
+            collect_passthrough(fs, &child_path, &child_relative, out, temp_removed)?;
         } else {
             out.push((child_relative, child_path));
         }
@@ -2581,7 +3329,7 @@ fn run_jobs(fs: &dyn Fs, schemas: &IndexMap<String, Schema>, jobs: &[Job]) -> Ve
 
 /// The `.gitignore` written into a new project.
 pub fn project_gitignore() -> &'static str {
-    ".DS_Store\nThumbs.db\n*.swp\n*~\n"
+    ".DS_Store\nThumbs.db\n*.swp\n*~\n.eostudio-tmp-*\n"
 }
 
 /// The `.gitattributes` written into a new project (D12): LF line endings for

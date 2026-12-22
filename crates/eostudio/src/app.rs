@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use bevel::{
     Anchors, Application, Bevel, Canvas, CommandBarStyle, DockGroupLayout, DockHost, DockLayout,
@@ -17,7 +18,7 @@ use eostudio_core::edit::{self, Command, FieldPath, RecordRef, UndoStack};
 use eostudio_core::gfx_usage::MapUsageCache;
 use eostudio_core::index::{RefIndex, Source};
 use eostudio_core::keys::Key;
-use eostudio_core::project::{NativeFs, Project};
+use eostudio_core::project::{NativeFs, Project, ProjectError};
 use eostudio_core::record::{RefValue, Value};
 use eostudio_core::schema::FieldType;
 use eostudio_core::schema_edit::SchemaFieldPath;
@@ -69,21 +70,57 @@ pub struct OpenProject {
 /// can move the value to a new allocation (disassociating older weak pointers),
 /// so every mutation must route through here. Detaching before `make_mut` also
 /// makes the edit in place instead of cloning the whole project.
+/// Returns mutable access to the project. Background tasks such as a recovery
+/// snapshot may briefly hold a clone of the `Arc`; wait a moment for them to
+/// release it instead of deep-copying the whole project on the UI thread.
+fn unique_project_mut(project: &mut Arc<Project>) -> &mut Project {
+    // Background tasks (for example a recovery snapshot) may briefly hold a
+    // clone of the Arc; wait a few milliseconds for them to release it instead
+    // of deep-copying the whole project on the UI thread. Weak references are
+    // detached by the caller before this runs.
+    let deadline = Instant::now() + Duration::from_millis(4);
+    while Arc::strong_count(project) > 1 && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    Arc::make_mut(project)
+}
+
+fn quest_env_handles(documents: &[Document]) -> Vec<Arc<crate::quest_doc::QuestEnvData>> {
+    documents
+        .iter()
+        .filter_map(|document| document.quest.as_ref())
+        .map(|quest| {
+            quest
+                .data
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone()
+        })
+        .collect()
+}
+
 fn edit_project_fields<R>(
     open: &mut Option<OpenProject>,
     tree: &ProjectTreeState,
     bitmaps: &Option<AppBitmapSource>,
+    quest_envs: &[Arc<crate::quest_doc::QuestEnvData>],
     edit: impl FnOnce(&mut Project, &mut RefIndex) -> R,
 ) -> Option<R> {
     let result = {
         let open = open.as_mut()?;
         tree.detach_tooltip_project();
-        let project = Arc::make_mut(&mut open.project);
+        for env in quest_envs {
+            env.detach_project();
+        }
+        let project = unique_project_mut(&mut open.project);
         let refs = Arc::make_mut(&mut open.refs);
         edit(project, refs)
     };
     if let Some(open) = open.as_ref() {
         tree.attach_tooltip_project(&open.project, &open.refs, bitmaps.clone());
+        for env in quest_envs {
+            env.reattach_project(&open.project);
+        }
     }
     Some(result)
 }
@@ -177,6 +214,16 @@ pub(crate) enum PendingAfterSave {
     Exit,
     Switch(PendingSwitch),
     Import(Box<crate::shell::build::ImportRequest>),
+    /// Stage these saved paths and commit after a save that followed a
+    /// Changed on Disk dialog.
+    GitCommit {
+        paths: Vec<String>,
+    },
+    /// Continue a Git reloading action (branch switch, pull, resolve, abort,
+    /// discard) after its save finished, still excluding protected files.
+    GitAction {
+        kind: crate::msg::GitConfirmKind,
+    },
 }
 
 /// A project switch waiting for the Save / Don't Save / Cancel prompt.
@@ -227,6 +274,7 @@ pub struct App {
     pub(crate) open_dialog_path: String,
     pub(crate) open_dialog_form: Option<FormId>,
     pub(crate) open_dialog_edit: Option<Handle<Edit<Msg>>>,
+    pub(crate) open_error_form: Option<FormId>,
     pub(crate) open_file_dialog: Option<bevel::FileDialog<Msg>>,
     /// The Welcome document shown while no project is open.
     pub(crate) welcome_panel: Option<Handle<DockPanel>>,
@@ -267,6 +315,8 @@ pub struct App {
     pending_switch: Option<PendingSwitch>,
     /// Action to continue after a save triggered by closing/exiting/switching/importing.
     pending_after_save: Option<PendingAfterSave>,
+    /// Files a pending excluding save must leave untouched on disk.
+    pending_after_save_excluded: Vec<String>,
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
@@ -321,6 +371,8 @@ pub struct App {
     pub(crate) gfx_usage_cache: MapUsageCache,
     /// Project folder watcher, pending external changes and notice bars (M10 C).
     pub(crate) watch: crate::watch::WatchState,
+    /// Crash-recovery snapshots and the restore dialog.
+    pub(crate) recovery: crate::recovery::RecoveryState,
     /// Map editor Palette / Properties dock (created when the first map opens).
     pub(crate) palette_dock: Option<crate::map_edit::palette::PaletteUi>,
     /// Map editor Entity List dock (created when the first map opens).
@@ -448,6 +500,7 @@ impl Application for App {
             open_dialog_path: String::new(),
             open_dialog_form: None,
             open_dialog_edit: None,
+            open_error_form: None,
             open_file_dialog: None,
             welcome_panel: None,
             welcome_layout: None,
@@ -474,6 +527,7 @@ impl Application for App {
             lock_repair_prompt: None,
             pending_switch: None,
             pending_after_save: None,
+            pending_after_save_excluded: Vec::new(),
             map_pick,
             map_pick_targets: Vec::new(),
             map_pick_from: None,
@@ -507,6 +561,7 @@ impl Application for App {
             handled_messages: 0,
             gfx_usage_cache: MapUsageCache::new(),
             watch: crate::watch::WatchState::default(),
+            recovery: crate::recovery::RecoveryState::default(),
             palette_dock: None,
             entity_list_dock: None,
             properties_dock: None,
@@ -562,6 +617,7 @@ impl Application for App {
             self.promote_active_preview(ui);
             self.refresh_after_project_revision(ui);
         }
+        crate::recovery::on_app_update(self, ui);
     }
 }
 
@@ -608,7 +664,18 @@ impl App {
         &mut self,
         edit: impl FnOnce(&mut Project, &mut RefIndex) -> R,
     ) -> Option<R> {
-        edit_project_fields(&mut self.open, &self.tree, &self.bitmaps, edit)
+        let quest_envs = quest_env_handles(&self.documents);
+        edit_project_fields(&mut self.open, &self.tree, &self.bitmaps, &quest_envs, edit)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recovery_has_offer(&self) -> bool {
+        crate::recovery::has_offer_for_test(self)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recovery_offer_rows(&self) -> Vec<(String, String)> {
+        crate::recovery::offer_rows_for_test(self)
     }
 
     pub(crate) fn handle_message(&mut self, message: Msg, ui: &mut Ui<Msg>) {
@@ -664,6 +731,7 @@ impl App {
             Msg::Watch(message) => crate::watch::handle_watch_message(self, ui, message),
             Msg::Git(message) => git_panel::handle_message(self, ui, message),
             Msg::Work(message) => self.handle_work_message(ui, message),
+            Msg::Recovery(message) => crate::recovery::handle_message(self, ui, message),
         }
         let map_panning = self
             .documents
@@ -1067,6 +1135,7 @@ impl App {
         );
         let mut error = None;
         let mut gfx_steps = Vec::new();
+        let quest_envs = quest_env_handles(&self.documents);
         {
             let document = &mut self.documents[index];
             let target_cursor = document.save_cursor;
@@ -1074,6 +1143,7 @@ impl App {
                 &mut self.open,
                 &self.tree,
                 &self.bitmaps,
+                &quest_envs,
                 |project, refs| {
                     while !document.undo.is_clean_at(document.save_point) {
                         let cursor = document.undo.cursor();
@@ -1386,7 +1456,55 @@ impl App {
             HelpMsg::MessageBoxClosed => {
                 self.lock_repair_prompt = None;
             }
+            HelpMsg::OpenErrorClosed => {
+                if let Some(form) = self.open_error_form.take() {
+                    ui.close(form);
+                }
+            }
+            HelpMsg::OpenExternalFile(path) => self.open_external_path(ui, &path, true),
+            HelpMsg::OpenExternalFolder(path) => self.open_external_path(ui, &path, false),
         }
+    }
+
+    /// Opens a file or folder in the operating system's default application.
+    /// Files that are not one of the project's own data types fall back to
+    /// their folder, and nothing ever runs through a command shell. Under
+    /// tests this only logs so no window is spawned on the build host.
+    pub(crate) fn open_external_path(&mut self, ui: &mut Ui<Msg>, path: &str, file: bool) {
+        let (actual, target) = if file {
+            if crate::external_open::can_open_file(path) {
+                (path.to_owned(), crate::external_open::OpenTarget::File)
+            } else {
+                let folder = Path::new(path)
+                    .parent()
+                    .map(|parent| parent.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.to_owned());
+                (folder, crate::external_open::OpenTarget::Folder)
+            }
+        } else {
+            (path.to_owned(), crate::external_open::OpenTarget::Folder)
+        };
+        let label = if target == crate::external_open::OpenTarget::File {
+            "Open file"
+        } else {
+            "Open folder"
+        };
+        self.log_output(ui, format!("{label}: {actual}"));
+        status::set_message(ui, self.status, format!("{label}: {actual}"));
+        let (program, args) = crate::external_open::open_command(
+            &actual,
+            target,
+            crate::external_open::OpenPlatform::current(),
+        );
+        #[cfg(not(test))]
+        {
+            let result = std::process::Command::new(&program).args(&args).spawn();
+            if let Err(error) = result {
+                self.log_output(ui, format!("Could not {label}: {error}"));
+            }
+        }
+        #[cfg(test)]
+        let _ = (program, args);
     }
 
     /// Tells the user that a conflicted `ids.lock.toml` was repaired.
@@ -1824,7 +1942,22 @@ impl App {
                         validate_ms,
                     }))
                 }
-                Err(error) => Err(error.to_string()),
+                Err(error) => {
+                    let (file, line, reason) = error.open_error_details();
+                    let file = if file.is_empty() {
+                        format!("{root}/{}", eostudio_core::project::MANIFEST_FILE)
+                    } else if Path::new(&file).is_absolute() {
+                        file
+                    } else {
+                        format!("{root}/{file}")
+                    };
+                    Err(crate::msg::OpenErrorInfo {
+                        file,
+                        line,
+                        reason,
+                        message: error.to_string(),
+                    })
+                }
             };
             Msg::Project(ProjectMsg::Loaded {
                 token,
@@ -1839,6 +1972,10 @@ impl App {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
         self.pending_after_save = None;
+        if let Some(form) = self.open_error_form.take() {
+            ui.close(form);
+        }
+        crate::recovery::end_session(self, ui);
         if let Some(dialog) = self.changed_on_disk_dialog.take() {
             ui.close(dialog.form);
         }
@@ -1958,24 +2095,26 @@ impl App {
         if repaired_lock {
             self.notify_lock_repaired(ui);
         }
+        crate::recovery::project_opened(self, ui, Path::new(&path));
     }
 
-    fn report_open_error(&mut self, ui: &mut Ui<Msg>, path: &Path, error: &str) {
+    fn report_open_error(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        path: &Path,
+        error: &crate::msg::OpenErrorInfo,
+    ) {
         self.show_welcome(ui);
         status::set_message(ui, self.status, "Failed to open project");
-        self.log_output(ui, format!("Failed to open {}: {error}", path.display()));
-        let text = format!(
-            "Could not open the project:\n{}\n\nCheck that the folder contains eostudio.toml and can be read.",
-            path.display()
+        self.log_output(
+            ui,
+            format!("Failed to open {}: {}", path.display(), error.message),
         );
-        ui.message_box(
-            self.form,
-            &text,
-            "Open Project",
-            MessageIcon::Error,
-            MessageButtons::Ok,
-            |_| Msg::Help(HelpMsg::MessageBoxClosed),
-        );
+        if let Some(form) = self.open_error_form.take() {
+            ui.close(form);
+        }
+        let form = dialogs::open_error::show_open_error_dialog(ui, self.form, error);
+        self.open_error_form = Some(form);
     }
 
     /// The first step of every save: ends a map stroke still being drawn, applies
@@ -2003,20 +2142,24 @@ impl App {
     }
 
     pub(crate) fn save_project(&mut self, ui: &mut Ui<Msg>) -> bool {
-        let (Some(_root), conflicts) = self.open_save_conflicts(ui) else {
+        let excluded = self.pending_after_save_excluded.clone();
+        let (Some(_root), mut conflicts) = self.open_save_conflicts(ui) else {
             return false;
         };
+        conflicts.retain(|path| !excluded.contains(path));
         if !conflicts.is_empty() {
             crate::watch::show_save_conflicts(self, ui, &conflicts);
             return false;
         }
-        if self.save_project_now(ui) {
+        if self.save_now_excluding(ui, &excluded) {
+            self.pending_after_save_excluded.clear();
             if let Some(action) = self.pending_after_save.take() {
                 self.run_after_save(ui, action);
             }
             true
         } else {
             self.pending_after_save = None;
+            self.pending_after_save_excluded.clear();
             false
         }
     }
@@ -2029,6 +2172,7 @@ impl App {
         };
         if !conflicts.is_empty() {
             self.pending_after_save = Some(action);
+            self.pending_after_save_excluded.clear();
             crate::watch::show_save_conflicts(self, ui, &conflicts);
             return false;
         }
@@ -2042,6 +2186,7 @@ impl App {
 
     pub(crate) fn cancel_after_save(&mut self) {
         self.pending_after_save = None;
+        self.pending_after_save_excluded.clear();
     }
 
     fn run_after_save(&mut self, ui: &mut Ui<Msg>, action: PendingAfterSave) {
@@ -2051,26 +2196,54 @@ impl App {
             PendingAfterSave::Exit => self.exit_now(ui),
             PendingAfterSave::Switch(target) => self.complete_project_switch(ui, target),
             PendingAfterSave::Import(request) => self.launch_import_request(ui, *request),
+            PendingAfterSave::GitCommit { paths } => {
+                crate::shell::git_panel::commit_after_save(self, ui, &paths)
+            }
+            PendingAfterSave::GitAction { kind } => {
+                crate::shell::git_panel::run_git_action_after_save(self, ui, &kind)
+            }
         }
     }
 
-    /// Saves the project, keeping dirty files in `excluded` off disk and still
-    /// dirty in memory (used before Git actions that replace conflicted files).
-    /// Other files that are newer on disk still open the Changed on Disk dialog.
-    pub(crate) fn save_project_excluding(
+    /// Saves while excluding `excluded_paths`, then continues `action`. When
+    /// the save opens the Changed on Disk dialog the action and the excluded
+    /// paths are remembered and continued after the user resolves the dialog.
+    pub(crate) fn save_project_excluding_after(
         &mut self,
         ui: &mut Ui<Msg>,
         excluded_paths: &[String],
+        action: PendingAfterSave,
     ) -> bool {
         let (Some(_root), mut conflicts) = self.open_save_conflicts(ui) else {
             return false;
         };
         conflicts.retain(|path| !excluded_paths.contains(path));
         if !conflicts.is_empty() {
+            self.pending_after_save = Some(action);
+            self.pending_after_save_excluded = excluded_paths.to_vec();
             crate::watch::show_save_conflicts(self, ui, &conflicts);
             return false;
         }
-        self.save_now_excluding(ui, excluded_paths)
+        if self.save_now_excluding(ui, excluded_paths) {
+            self.run_after_save(ui, action);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Called by the Git reload path after replacing the open project: drop
+    /// any build result, Changed on Disk dialog, pending continuation and
+    /// recovery snapshot that belonged to the previous project state.
+    pub(crate) fn after_project_reloaded(&mut self, ui: &mut Ui<Msg>) {
+        self.open_generation = self.open_generation.wrapping_add(1);
+        self.build_state.project_changed();
+        self.pending_after_save = None;
+        self.pending_after_save_excluded.clear();
+        if let Some(dialog) = self.changed_on_disk_dialog.take() {
+            ui.close(dialog.form);
+        }
+        crate::recovery::clear_snapshot(self, ui);
     }
 
     /// Performs the save after any Changed on Disk conflicts were resolved
@@ -2097,7 +2270,6 @@ impl App {
         else {
             return false;
         };
-        let result = result.map_err(|error| error.to_string());
         match result {
             Ok(()) => {
                 self.watch.on_project_saved(ui);
@@ -2117,6 +2289,9 @@ impl App {
                     ui.set_panel_dirty(panel, false);
                 }
                 crate::quest_doc::mark_saved_except(self, &excluded);
+                // After the tabs are marked saved, so only work that was really left
+                // out counts as unsaved.
+                crate::recovery::after_save(self, ui);
                 status::set_message(ui, self.status, "Project saved");
                 self.log_output(ui, "Saved project".to_owned());
                 git_panel::refresh_after_save(self, ui);
@@ -2126,12 +2301,22 @@ impl App {
                 true
             }
             Err(error) => {
+                let detail = match &error {
+                    ProjectError::Save { path, message } => {
+                        let project = self.open.as_ref().map(|open| open.project.as_ref());
+                        let name = crate::display::changed_path_title(project, path);
+                        format!("Could not save the project: {name}: {message}")
+                    }
+                    other => format!("Could not save the project: {other}"),
+                };
                 status::set_message(ui, self.status, "Save failed");
-                self.log_output(ui, format!("Save failed: {error}"));
-                let text = "Could not save the project.\n\nYour changes are still open. Check that the project folder is writable and has free disk space, then try File > Save again.";
+                self.log_output(ui, format!("Save failed: {detail}"));
+                let text = format!(
+                    "{detail}\n\nYour changes are still open. Check that the project folder is writable and has free disk space, then try File > Save again."
+                );
                 ui.message_box(
                     self.form,
-                    text,
+                    &text,
                     "Save Project",
                     MessageIcon::Error,
                     MessageButtons::Ok,
@@ -2146,6 +2331,7 @@ impl App {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
         self.pending_after_save = None;
+        crate::recovery::end_session(self, ui);
         if let Some(dialog) = self.changed_on_disk_dialog.take() {
             ui.close(dialog.form);
         }
@@ -2201,6 +2387,31 @@ impl App {
         self.refresh_window_menu(ui);
         self.sync_caption(ui);
         self.show_welcome(ui);
+    }
+
+    /// Refreshes the tree, search, Problems and open tabs after crash-recovery
+    /// edits are restored into the model as unsaved edits.
+    pub(crate) fn refresh_after_recovery_restore(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(open) = self.open.as_ref() {
+            let project = open.project.clone();
+            let refs = open.refs.clone();
+            self.tree
+                .attach_tooltip_project(&project, &refs, self.bitmaps.clone());
+        }
+        self.ref_project_loaded(ui);
+        self.tree_project_loaded(ui);
+        let workspace = self
+            .current_project_key
+            .clone()
+            .map(|key| self.settings.workspace_for(&key))
+            .unwrap_or_default();
+        self.tree
+            .restore_expanded(ui, &mut self.project_tree, &workspace.tree_expanded);
+        self.search_project_loaded(ui);
+        self.find_project_loaded(ui);
+        self.discard_documents(ui);
+        self.restore_workspace_documents(ui, &workspace);
+        self.refresh_after_project_revision(ui);
     }
 
     fn validate_project(&mut self, ui: &mut Ui<Msg>) {
@@ -2919,7 +3130,7 @@ impl App {
                 })
             }
             .map(|(command, _)| command.clone());
-            if candidate.is_none() {
+            let Some(candidate) = candidate else {
                 status::set_message(
                     ui,
                     self.status,
@@ -2930,13 +3141,22 @@ impl App {
                     },
                 );
                 return;
-            }
-            let project_before = self.open.as_ref().map(|open| open.project.clone());
+            };
+            // Undoing can remove the item, so take its name first. Keeping the old
+            // project for this would copy all of it on the edit.
+            let label_before = undo.then(|| {
+                undo_action_label(
+                    self.open.as_ref().map(|open| open.project.as_ref()),
+                    &candidate,
+                )
+            });
+            let quest_envs = quest_env_handles(&self.documents);
             let project_undo = &mut self.project_undo;
             let Some(result) = edit_project_fields(
                 &mut self.open,
                 &self.tree,
                 &self.bitmaps,
+                &quest_envs,
                 |project, refs| {
                     if undo {
                         project_undo.undo_matching(project, refs, |command| {
@@ -2959,12 +3179,15 @@ impl App {
             match result {
                 Ok(outcome) => {
                     if let Some((command, _)) = outcome.command {
-                        let label_project = if undo {
-                            project_before.as_deref()
-                        } else {
-                            self.open.as_ref().map(|open| open.project.as_ref())
-                        };
-                        let action_label = undo_action_label(label_project, &command);
+                        // With nothing skipped, the undone command is the candidate.
+                        let action_label = label_before
+                            .filter(|_| outcome.skipped.is_none())
+                            .unwrap_or_else(|| {
+                                undo_action_label(
+                                    self.open.as_ref().map(|open| open.project.as_ref()),
+                                    &command,
+                                )
+                            });
                         let effects = command_effects(&command, !undo);
                         let notice = self.apply_project_effects(ui, &effects);
                         if tree_focus {
@@ -3021,12 +3244,14 @@ impl App {
             self.documents[index].key,
             DocKey::Gfx(_) | DocKey::GfxSheet { .. } | DocKey::GfxPaint { .. }
         );
+        let quest_envs = quest_env_handles(&self.documents);
         let result = {
             let document = &mut self.documents[index];
             edit_project_fields(
                 &mut self.open,
                 &self.tree,
                 &self.bitmaps,
+                &quest_envs,
                 |project, refs| {
                     if undo {
                         document.undo.undo_matching(project, refs, |_| true)
@@ -8612,6 +8837,7 @@ impl App {
     }
 
     fn exit_now(&mut self, ui: &mut Ui<Msg>) {
+        crate::recovery::end_session(self, ui);
         self.pending_app_close = None;
         self.capture_workspace(ui);
         if !self.problem_state.collapsed

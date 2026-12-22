@@ -16,7 +16,7 @@ use eostudio_egf::png::{decode_png, encode_png};
 use indexmap::IndexMap;
 use serde::Deserialize;
 
-use super::fs::Fs;
+use super::fs::{Fs, is_temp_file_name};
 use super::{GFX_DIR, Project, ProjectError, hash_bytes, join};
 
 /// One bitmap in a gfx file: its DIB format and, if added/replaced in memory,
@@ -213,54 +213,126 @@ fn parse_gfx_meta(
 /// Loads all gfx metadata under `<root>/gfx` without reading any PNG file.
 /// Returns the store plus the raw `_meta.toml` bytes keyed by graphics file,
 /// used as the save-conflict baseline for graphics metadata.
-pub(crate) fn load_graphics(
-    fs: &dyn Fs,
-    root: &str,
-) -> Result<(GraphicsStore, std::collections::BTreeMap<String, Vec<u8>>), ProjectError> {
+pub(crate) type LoadedGraphics = (
+    GraphicsStore,
+    std::collections::BTreeMap<String, Vec<u8>>,
+    Vec<(String, String)>,
+    usize,
+);
+
+pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<LoadedGraphics, ProjectError> {
     let gfx_dir = join(root, GFX_DIR);
     let mut store = GraphicsStore::default();
     let mut meta_files = std::collections::BTreeMap::new();
+    let mut broken: Vec<(String, String)> = Vec::new();
+    let mut temp_removed = 0usize;
     if !fs.exists(&gfx_dir)? {
-        return Ok((store, meta_files));
+        return Ok((store, meta_files, broken, temp_removed));
     }
     let mut entries = fs.list_dir(&gfx_dir)?;
     entries.sort_by(|left, right| left.name.cmp(&right.name));
     for entry in entries {
         if !entry.is_dir {
+            if is_temp_file_name(&entry.name)
+                && fs
+                    .remove_temp_if_stale(&join(&gfx_dir, &entry.name), super::STALE_TEMP_AGE)
+                    .unwrap_or(false)
+            {
+                temp_removed += 1;
+            }
+            continue;
+        }
+        if is_temp_file_name(&entry.name) {
             continue;
         }
         let file = entry.name;
         let dir_path = join(&gfx_dir, &file);
+        let children = match fs.list_dir(&dir_path) {
+            Ok(children) => children,
+            Err(error) => {
+                broken.push((
+                    format!("{GFX_DIR}/{file}"),
+                    format!("couldn't read the graphics folder: {error}"),
+                ));
+                continue;
+            }
+        };
         let mut ids = Vec::new();
-        for child in fs.list_dir(&dir_path)? {
-            if child.is_dir || !child.name.ends_with(".png") {
+        let mut bad_name = false;
+        for child in children {
+            if !child.is_dir && is_temp_file_name(&child.name) {
+                if fs
+                    .remove_temp_if_stale(&join(&dir_path, &child.name), super::STALE_TEMP_AGE)
+                    .unwrap_or(false)
+                {
+                    temp_removed += 1;
+                }
+                continue;
+            }
+            if child.is_dir {
+                continue;
+            }
+            if !child.name.ends_with(".png") {
+                if child.name != "_meta.toml" {
+                    broken.push((
+                        format!("{GFX_DIR}/{file}/{}", child.name),
+                        "unexpected file in a graphics folder".to_owned(),
+                    ));
+                }
                 continue;
             }
             let stem = child.name.trim_end_matches(".png");
-            let id = stem.parse::<u32>().map_err(|_| ProjectError::Parse {
-                path: join(&dir_path, &child.name),
-                message: format!(
-                    "invalid gfx bitmap file name `{}` (expected <id>.png)",
-                    child.name
-                ),
-            })?;
-            ids.push(id);
+            match stem.parse::<u32>() {
+                Ok(id) => ids.push(id),
+                Err(_) => {
+                    bad_name = true;
+                    broken.push((
+                        format!("{GFX_DIR}/{file}/{}", child.name),
+                        format!(
+                            "invalid bitmap file name `{}` (expected <id>.png)",
+                            child.name
+                        ),
+                    ));
+                }
+            }
         }
         ids.sort_unstable();
         ids.dedup();
         if ids.is_empty() {
+            if bad_name {
+                continue;
+            }
             continue;
         }
         let meta_path = join(&dir_path, "_meta.toml");
+        let relative_meta = format!("{GFX_DIR}/{file}/_meta.toml");
         if !fs.exists(&meta_path)? {
-            return Err(ProjectError::Parse {
-                path: meta_path,
-                message: format!("missing _meta.toml for graphics file `{file}`"),
-            });
+            broken.push((
+                relative_meta,
+                format!("missing _meta.toml for graphics file `{file}`"),
+            ));
+            continue;
         }
-        let meta_bytes = fs.read(&meta_path)?;
+        let meta_bytes = match fs.read(&meta_path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                broken.push((relative_meta, error.to_string()));
+                continue;
+            }
+        };
         meta_files.insert(file.clone(), meta_bytes.clone());
-        let (default, overrides) = parse_gfx_meta(&meta_path, &meta_bytes)?;
+        let (default, overrides) = match parse_gfx_meta(&meta_path, &meta_bytes) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                let message = match error {
+                    ProjectError::Parse { message, .. } => message,
+                    other => other.to_string(),
+                };
+                meta_files.remove(&file);
+                broken.push((relative_meta, message));
+                continue;
+            }
+        };
         let mut bitmaps = BTreeMap::new();
         for id in ids {
             let format = overrides
@@ -277,7 +349,7 @@ pub(crate) fn load_graphics(
         }
         store.files.insert(file, GfxFile { bitmaps });
     }
-    Ok((store, meta_files))
+    Ok((store, meta_files, broken, temp_removed))
 }
 
 impl Project {

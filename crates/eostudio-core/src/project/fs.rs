@@ -45,14 +45,58 @@ impl FsError {
     }
 }
 
+/// Prefix of temporary files written next to a project file while it is being
+/// replaced (crash-safe saving). Leftovers from a crash are removed at the next
+/// project open and ignored by the watcher, Git and the importer.
+pub const TEMP_FILE_PREFIX: &str = ".eostudio-tmp-";
+
+/// Temporary save files younger than this are left alone at project open so
+/// another open window writing the same project is never disturbed.
+pub const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Whether a file name is one of the studio's temporary save files.
+pub fn is_temp_file_name(name: &str) -> bool {
+    name.starts_with(TEMP_FILE_PREFIX)
+}
+
+/// Whether any component of a path is a temporary save file.
+pub fn is_temp_path(path: &str) -> bool {
+    path.split(['/', '\\']).any(is_temp_file_name)
+}
+
 /// File operations needed to load and save a project.
+///
+/// Implementations used for real project files replace a file atomically
+/// through a temporary file in the same folder (see `NativeFs`). `MemoryFs`
+/// stores bytes directly for tests.
 pub trait Fs: Send + Sync {
     fn read(&self, path: &str) -> Result<Vec<u8>, FsError>;
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FsError>;
+    /// Bulk write used for fresh imports and build output: implementations
+    /// that can replace atomically without an expensive per-file sync may do
+    /// so. The default keeps the same guarantee as [`Fs::write`].
+    fn write_bulk(&self, path: &str, bytes: &[u8]) -> Result<(), FsError> {
+        self.write(path, bytes)
+    }
     fn create_dir_all(&self, path: &str) -> Result<(), FsError>;
     fn list_dir(&self, path: &str) -> Result<Vec<DirEntry>, FsError>;
     fn exists(&self, path: &str) -> Result<bool, FsError>;
     fn remove_file(&self, path: &str) -> Result<(), FsError>;
+    /// Removes a temporary save file only when it is old enough that no live
+    /// window can still be writing it. The default (in-memory/test) removes it
+    /// unconditionally; `NativeFs` checks the file's modification time.
+    fn remove_temp_if_stale(
+        &self,
+        path: &str,
+        _max_age: std::time::Duration,
+    ) -> Result<bool, FsError> {
+        if self.exists(path)? {
+            self.remove_file(path)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
 }
 
 fn normalize(path: &str) -> String {

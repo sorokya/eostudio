@@ -562,6 +562,7 @@ fn import_vanilla(
     } else {
         preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned()
     };
+    let fresh = !project_dir.join("eostudio.toml").exists();
     let mut project = ensure_project(project_dir, &preset)?;
     let vanilla_files: Vec<VanillaFile> = files
         .iter()
@@ -576,9 +577,12 @@ fn import_vanilla(
     let import_time = start.elapsed();
     let root = project_dir.to_string_lossy().into_owned();
     let save_start = Instant::now();
-    project
-        .save(&NativeFs, &root)
-        .with_context(|| format!("saving project {}", project_dir.display()))?;
+    if fresh {
+        project.save_bulk(&NativeFs, &root)
+    } else {
+        project.save(&NativeFs, &root)
+    }
+    .with_context(|| format!("saving project {}", project_dir.display()))?;
     let save_time = save_start.elapsed();
     println!(
         "imported {} files from {} into {} (preset {preset})",
@@ -665,6 +669,7 @@ fn import_client(
     let files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
     let preset = preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned();
+    let fresh = !project_dir.join("eostudio.toml").exists();
     let mut project = ensure_project(project_dir, &preset)?;
     let client_files: Vec<ClientFile> = files
         .iter()
@@ -679,9 +684,12 @@ fn import_client(
     let import_time = start.elapsed();
     let root = project_dir.to_string_lossy().into_owned();
     let save_start = Instant::now();
-    project
-        .save(&NativeFs, &root)
-        .with_context(|| format!("saving project {}", project_dir.display()))?;
+    if fresh {
+        project.save_bulk(&NativeFs, &root)
+    } else {
+        project.save(&NativeFs, &root)
+    }
+    .with_context(|| format!("saving project {}", project_dir.display()))?;
     let save_time = save_start.elapsed();
     println!(
         "imported {} files from {} into {} (preset {preset})",
@@ -1150,6 +1158,7 @@ fn import_eoserv(
         })
         .collect();
     let preset = preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned();
+    let fresh = !project_dir.join("eostudio.toml").exists();
     let mut project = ensure_project(project_dir, &preset)?;
     let start = Instant::now();
     let report = eoserv::import_with_policy(&eoserv_files, &mut project, policy)
@@ -1157,9 +1166,12 @@ fn import_eoserv(
     let import_time = start.elapsed();
     let root = project_dir.to_string_lossy().into_owned();
     let save_start = Instant::now();
-    project
-        .save(&NativeFs, &root)
-        .with_context(|| format!("saving project {}", project_dir.display()))?;
+    if fresh {
+        project.save_bulk(&NativeFs, &root)
+    } else {
+        project.save(&NativeFs, &root)
+    }
+    .with_context(|| format!("saving project {}", project_dir.display()))?;
     let save_time = save_start.elapsed();
     println!(
         "imported {} files from {} into {} (preset {preset})",
@@ -1381,6 +1393,7 @@ fn import_deep(
     } else {
         preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned()
     };
+    let fresh = !project_dir.join("eostudio.toml").exists();
     let mut project = ensure_project(project_dir, &preset)?;
     let start = Instant::now();
     let report = deep::import_with_policy(&deep_files, &mut project, policy)
@@ -1388,9 +1401,12 @@ fn import_deep(
     let import_time = start.elapsed();
     let root = project_dir.to_string_lossy().into_owned();
     let save_start = Instant::now();
-    project
-        .save(&NativeFs, &root)
-        .with_context(|| format!("saving project {}", project_dir.display()))?;
+    if fresh {
+        project.save_bulk(&NativeFs, &root)
+    } else {
+        project.save(&NativeFs, &root)
+    }
+    .with_context(|| format!("saving project {}", project_dir.display()))?;
     let save_time = save_start.elapsed();
     println!(
         "imported {} files from {} into {} (preset {preset})",

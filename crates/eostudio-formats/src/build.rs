@@ -2,6 +2,7 @@
 //! output through the project `Fs`, and produces loss reports, a validation
 //! summary and player-data id migrations (DESIGN.md D14, §4.3, §6.9, M11).
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use eostudio_core::idlock::{IdMapping, IdPolicy};
@@ -119,6 +120,8 @@ pub enum BuildError {
     Fs(#[from] FsError),
     #[error("build blocked: {0}")]
     Validation(ValidationSummary),
+    #[error("build blocked: {}", .0.join("; "))]
+    BrokenFiles(Vec<String>),
     #[error("vanilla export failed: {0}")]
     Vanilla(#[from] Box<VanillaError>),
     #[error("client export failed: {0}")]
@@ -234,8 +237,48 @@ pub fn run_export(
     target: &Target,
     options: &BuildOptions<'_>,
 ) -> Result<BuildResult, BuildError> {
+    let broken = project.broken_files_needed_for(target.format);
+    if !broken.is_empty() {
+        return Err(BuildError::BrokenFiles(
+            broken
+                .iter()
+                .map(|file| format!("{}: {}", file.path, file.reason()))
+                .collect(),
+        ));
+    }
     let refs = RefIndex::build(project);
-    let validation = ValidationSummary::from_problems(validate::validate(project, &refs));
+    let mut problems = validate::validate(project, &refs);
+    // Broken files that this target does not need must not block it through
+    // their Problems rows (for example a broken graphics folder when building
+    // a server target).
+    let needed_paths: BTreeSet<String> = broken.iter().map(|file| file.path.clone()).collect();
+    if !project.broken_files.is_empty() {
+        let broken_gfx = project
+            .broken_files
+            .keys()
+            .any(|path| path.starts_with("gfx/"));
+        let ignore_missing_graphics = broken_gfx && target.format != TargetFormat::Client;
+        problems.retain(|problem| {
+            if ignore_missing_graphics && problem.code == validate::MISSING_GRAPHIC {
+                return false;
+            }
+            if !matches!(
+                problem.code,
+                validate::BROKEN_FILE | validate::MERGE_CONFLICT
+            ) {
+                return true;
+            }
+            let validate::Location::File { path } = &problem.location else {
+                return true;
+            };
+            let base = path
+                .rsplit_once(':')
+                .filter(|(_, line)| line.chars().all(|ch| ch.is_ascii_digit()))
+                .map_or(path.as_str(), |(file, _)| file);
+            !project.broken_files.contains_key(base) || needed_paths.contains(base)
+        });
+    }
+    let validation = ValidationSummary::from_problems(problems);
     if validation.has_errors() && !options.allow_errors {
         return Err(BuildError::Validation(validation));
     }
@@ -336,7 +379,7 @@ pub fn run_export(
         {
             options.fs.create_dir_all(parent)?;
         }
-        options.fs.write(&path, &file.bytes)?;
+        options.fs.write_bulk(&path, &file.bytes)?;
     }
 
     Ok(BuildResult {

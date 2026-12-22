@@ -51,6 +51,32 @@ pub enum Msg {
     Watch(WatchMsg),
     Git(GitMsg),
     Work(crate::dialogs::messages::WorkMsg),
+    Recovery(RecoveryMsg),
+}
+
+/// Events from crash-safe recovery snapshots and the restore dialog.
+#[derive(Debug, Clone)]
+pub enum RecoveryMsg {
+    /// The debounce/cap timer fired; write a snapshot if there are unsaved edits.
+    Timer,
+    /// A background snapshot write finished.
+    SnapshotDone {
+        token: u64,
+        error: Option<String>,
+        warnings: Vec<String>,
+    },
+    /// The restore dialog closed with Restore (Yes), Discard (No) or Decide Later (Cancel).
+    Result(bevel::ModalResult),
+    /// Test hook: simulate a crash by dropping the session lock and leaving
+    /// the snapshot folder on disk.
+    #[cfg(test)]
+    CrashForTest,
+    /// Test hook: run the post-save recovery reschedule.
+    #[cfg(test)]
+    AfterSaveForTest,
+    /// Test hook: pause or release background snapshot writes.
+    #[cfg(test)]
+    SetSnapshotHoldForTest(Option<std::sync::Arc<std::sync::atomic::AtomicBool>>),
 }
 
 /// Events from the project folder watcher and the external-change notice bar (M10 C).
@@ -1252,8 +1278,17 @@ pub enum ProjectMsg {
     Loaded {
         token: u64,
         path: PathBuf,
-        result: Result<Box<OpenProject>, String>,
+        result: Result<Box<OpenProject>, OpenErrorInfo>,
     },
+}
+
+/// Why a project could not be opened: the file, line and plain reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenErrorInfo {
+    pub file: String,
+    pub line: Option<u32>,
+    pub reason: String,
+    pub message: String,
 }
 
 /// Document tab actions.
@@ -1313,11 +1348,14 @@ pub enum ViewMsg {
 }
 
 /// Help menu message boxes.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum HelpMsg {
     About,
     Help,
     MessageBoxClosed,
+    OpenErrorClosed,
+    OpenExternalFile(String),
+    OpenExternalFolder(String),
 }
 
 /// Events from the multi-record bulk editor dialog.
@@ -1752,6 +1790,8 @@ pub enum ProblemAction {
     GoTo,
     GoToPlace(usize),
     CopyMessage,
+    OpenFile,
+    OpenFolder,
 }
 
 /// Events from the unified search picker (Ctrl+P and Ctrl+,).

@@ -30,6 +30,20 @@ pub(crate) fn document_repo_path(project: Option<&Project>, key: &DocKey) -> Opt
     }
 }
 
+/// Whether a file at `path` is owned by document `key` (used by the watcher
+/// to collect external changes and reload notices for open tabs).
+pub(crate) fn document_owns_path(project: Option<&Project>, key: &DocKey, path: &str) -> bool {
+    if let Some(owned) = document_repo_path(project, key) {
+        return owned == path;
+    }
+    match key {
+        DocKey::Gfx(file) | DocKey::GfxSheet { file, .. } | DocKey::GfxPaint { file, .. } => {
+            path.starts_with(&format!("gfx/{file}/"))
+        }
+        _ => false,
+    }
+}
+
 /// Whether a document belongs to a project path that a save must not write.
 pub(crate) fn document_is_excluded(
     project: Option<&Project>,
@@ -49,9 +63,10 @@ pub(crate) fn document_is_excluded(
 }
 
 /// Loads the project from disk again and refreshes the model, problems and all
-/// open tabs so they match the files on disk. Returns `false` and leaves the
-/// in-memory project untouched when a file cannot be parsed (for example a
-/// record with merge conflict markers).
+/// open tabs so they match the files on disk. Broken records (for example a
+/// file with merge conflict markers) load as Problems entries instead of
+/// failing the reload. Returns `false` and leaves the in-memory project
+/// untouched only when `eostudio.toml` or a schema cannot be read.
 pub(crate) fn reload_project_from_disk(app: &mut App, ui: &mut Ui<Msg>) -> bool {
     let Some(path) = app.open.as_ref().map(|open| open.path.clone()) else {
         return false;
@@ -70,6 +85,9 @@ pub(crate) fn reload_project_from_disk(app: &mut App, ui: &mut Ui<Msg>) -> bool 
     let refs = RefIndex::build(&project);
     let problems = validate::validate(&project, &refs);
 
+    // Drop any in-flight build result, Changed on Disk dialog or pending
+    // continuation tied to the project state being replaced.
+    app.after_project_reloaded(ui);
     app.watch.detach();
     app.git.pull_notice = None;
     app.open = Some(OpenProject {
