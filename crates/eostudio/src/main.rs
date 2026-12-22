@@ -7,6 +7,7 @@ mod dialogs;
 mod display;
 mod documents;
 mod editor;
+mod external_open;
 mod formula_doc;
 mod gfx_doc;
 mod gfx_paint_doc;

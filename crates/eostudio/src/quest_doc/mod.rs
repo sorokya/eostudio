@@ -24,9 +24,9 @@ use eostudio_core::edit::{Command as EditCommand, RecordRef, UndoStack};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Project, QuestDialect as CoreQuestDialect, QuestSource};
 use eostudio_quest::{
-    Analysis, CallKind, CompletionContext as QuestCompletionContext, CompletionItemKind, Dialect,
-    ParamType, StateOccurrence, StateOccurrenceKind, TextEdit, analyze, complete, find_references,
-    goto_state, parse, rename_state, signature_help, state_at,
+    Analysis, CallKind, Catalog, CompletionContext as QuestCompletionContext, CompletionItemKind,
+    Dialect, ParamType, StateOccurrence, StateOccurrenceKind, TextEdit, analyze, complete,
+    find_references, goto_state, parse, rename_state, signature_help, state_at,
 };
 
 use crate::app::App;
@@ -229,7 +229,9 @@ fn write_project_source(app: &mut App, key: &Key, dialect: Dialect, text: &str) 
 
 fn refresh_presentation(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
     let snapshot = doc.snapshot();
-    let env = snapshot.env();
+    let Some(env) = snapshot.env() else {
+        return;
+    };
     let analysis = analyze(&doc.current, doc.dialect, env.catalog(), Some(&env));
     let highlighter = highlight::highlighter(&analysis, &env);
     let decorations = highlight::decorations(&analysis);
@@ -242,13 +244,16 @@ fn refresh_presentation(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
 
 fn rebuild_graph(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
     let snapshot = doc.snapshot();
-    let env = snapshot.env();
+    let Some(env) = snapshot.env() else {
+        return;
+    };
+    let project = snapshot.project_arc();
     let measure = |text: &str| ui.text_size(text, false).width;
     doc.graph = QuestGraph::build(
         &doc.current,
         doc.dialect,
         &doc.analysis,
-        Some(snapshot.project()),
+        project.as_deref(),
         Some(&env),
         &measure,
     );
@@ -425,7 +430,9 @@ fn completion_source(
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
-        let env = snapshot.env();
+        let Some(env) = snapshot.env() else {
+            return Vec::new();
+        };
         let offset = byte_for_char_index(context.text, context.caret);
         let result = complete(context.text, offset, dialect, env.catalog(), Some(&env));
         if context.trigger == bevel::CompletionTrigger::Auto
@@ -501,7 +508,9 @@ fn signature_source(
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
-        let env = snapshot.env();
+        let Some(env) = snapshot.env() else {
+            return Vec::new();
+        };
         let offset = byte_for_char_index(context.text, context.caret);
         let Some(help) = signature_help(context.text, offset, dialect, env.catalog()) else {
             return Vec::new();
@@ -865,15 +874,23 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     );
 
     let (analysis, graph) = {
+        let default_catalog = Catalog::default_catalog();
         let env = snapshot.env();
-        let analysis = analyze(&text, dialect, env.catalog(), Some(&env));
+        let catalog = env.as_ref().map_or(&default_catalog, |env| env.catalog());
+        let analysis = analyze(
+            &text,
+            dialect,
+            catalog,
+            env.as_ref().map(|env| env as &dyn eostudio_quest::QuestEnv),
+        );
         let measure = |label: &str| ui.text_size(label, false).width;
+        let project = snapshot.project_arc();
         let graph = QuestGraph::build(
             &text,
             dialect,
             &analysis,
-            Some(snapshot.project()),
-            Some(&env),
+            project.as_deref(),
+            env.as_ref().map(|env| env as &dyn eostudio_quest::QuestEnv),
             &measure,
         );
         (analysis, graph)
@@ -988,6 +1005,16 @@ fn after_source_changed(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
     };
     let revision = write_project_source(app, &key, dialect, &current);
     let project = app.open.as_ref().map(|open| open.project.clone());
+    let env_still_alive = app.documents.get(index).is_some_and(|document| {
+        document.quest.as_ref().is_some_and(|quest| {
+            quest
+                .data
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .project_arc()
+                .is_some()
+        })
+    });
     let rebuilt = {
         let Some(open) = app.open.as_ref() else {
             return;
@@ -995,10 +1022,14 @@ fn after_source_changed(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
         revision.map(|revision| {
             (
                 revision,
-                Arc::new(env::QuestEnvData::new(
-                    open.project.clone(),
-                    app.ref_ui.service(),
-                )),
+                if env_still_alive {
+                    None
+                } else {
+                    Some(Arc::new(env::QuestEnvData::new(
+                        open.project.clone(),
+                        app.ref_ui.service(),
+                    )))
+                },
             )
         })
     };
@@ -1008,7 +1039,9 @@ fn after_source_changed(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
             return;
         };
         if let Some((revision, rebuilt)) = rebuilt {
-            *quest.data.lock().unwrap_or_else(|error| error.into_inner()) = rebuilt;
+            if let Some(rebuilt) = rebuilt {
+                *quest.data.lock().unwrap_or_else(|error| error.into_inner()) = rebuilt;
+            }
             quest.snapshot_revision = revision;
         }
         refresh_presentation(ui, quest);
@@ -1352,8 +1385,9 @@ pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, ready: &eostudio::thum
         let changed = Arc::make_mut(&mut guard).apply_thumb(&ready.0, image.clone());
         let snapshot = if changed { Some(guard.clone()) } else { None };
         drop(guard);
-        if let Some(snapshot) = snapshot {
-            let env = snapshot.env();
+        if let Some(snapshot) = snapshot
+            && let Some(env) = snapshot.env()
+        {
             let chips = highlight::chips(&quest.analysis, &env);
             ui[quest.memo].set_chips(chips);
         }
@@ -1813,7 +1847,9 @@ fn open_quest_coord_picker(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     };
     let offset = ui[quest.memo].caret_byte();
     let snapshot = quest.snapshot();
-    let env = snapshot.env();
+    let Some(env) = snapshot.env() else {
+        return;
+    };
     let Some(request) = pick_request_at(&quest.current, &quest.analysis, &env, offset) else {
         status::set_message(
             ui,

@@ -694,7 +694,9 @@ impl App {
                             } else {
                                 format!("{root}/{file}")
                             };
-                            if action == ProblemAction::OpenFile {
+                            if action == ProblemAction::OpenFile
+                                && crate::external_open::can_open_file(file)
+                            {
                                 self.open_external_path(ui, &full, true);
                             } else {
                                 let folder = std::path::Path::new(&full)
@@ -1045,20 +1047,22 @@ impl App {
             }
             menu = menu.submenu(format!("Go to &Place ({})", entry.count), places);
         }
-        if matches!(entry.problem.location, Location::File { .. }) {
-            menu = menu
-                .item(MenuItem::new("Open &File").on_click(Msg::Problems(
+        if let Location::File { path } = &entry.problem.location {
+            let (file, _) = split_file_line(path);
+            if crate::external_open::can_open_file(file) {
+                menu = menu.item(MenuItem::new("Open &File").on_click(Msg::Problems(
                     ProblemsMsg::ContextAction {
                         row,
                         action: ProblemAction::OpenFile,
                     },
-                )))
-                .item(MenuItem::new("Open F&older").on_click(Msg::Problems(
-                    ProblemsMsg::ContextAction {
-                        row,
-                        action: ProblemAction::OpenFolder,
-                    },
                 )));
+            }
+            menu = menu.item(MenuItem::new("Open F&older").on_click(Msg::Problems(
+                ProblemsMsg::ContextAction {
+                    row,
+                    action: ProblemAction::OpenFolder,
+                },
+            )));
         }
         menu = menu.item(MenuItem::new("&Copy message").on_click(Msg::Problems(
             ProblemsMsg::ContextAction {

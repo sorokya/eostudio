@@ -88,6 +88,7 @@ struct GenericIcons {
     help: usize,
     schemas: usize,
     formulas: usize,
+    broken: usize,
     default: usize,
 }
 
@@ -134,6 +135,8 @@ fn base_images() -> (ImageList, GenericIcons) {
     let schemas = add("schemas");
     let formulas = add("formulas");
     let default = add("");
+    drop(add);
+    let broken = images.add(&eostudio::icons::image(eostudio::icons::Icon::Error));
     (
         images,
         GenericIcons {
@@ -151,6 +154,7 @@ fn base_images() -> (ImageList, GenericIcons) {
             help,
             schemas,
             formulas,
+            broken,
             default,
         },
     )
@@ -717,6 +721,9 @@ impl ProjectTreeState {
     }
 
     fn row_icon(&self, section: &Section, row: &Row) -> usize {
+        if row.node_key.starts_with("broken:") {
+            return self.generics.broken;
+        }
         row.thumb
             .as_ref()
             .and_then(|key| self.thumb_indices.get(key).copied())
@@ -911,13 +918,15 @@ impl ProjectTreeState {
             for row in &extra_roots {
                 let icon_table = match row.node_key.as_str() {
                     "formulas" => "formulas",
+                    key if key.starts_with("broken:") => "broken",
                     _ => "",
                 };
-                let id = tree.add_root(
-                    TreeNode::new(&row.caption)
-                        .key(&row.node_key)
-                        .image(self.generics.index(icon_table)),
-                );
+                let icon = if icon_table == "broken" {
+                    self.generics.broken
+                } else {
+                    self.generics.index(icon_table)
+                };
+                let id = tree.add_root(TreeNode::new(&row.caption).key(&row.node_key).image(icon));
                 if let Some(source) = node_tooltip_source(&row.node_key) {
                     registrations.push((id, source));
                 }

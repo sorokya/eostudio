@@ -14,7 +14,15 @@ pub(crate) fn show_open_error_dialog(
     details: &crate::msg::OpenErrorInfo,
 ) -> FormId {
     let width = 540;
-    let height = 250;
+    let height = 260;
+    let metrics = ui.theme_metrics();
+    let border = metrics.fixed_border_width.max(0);
+    let caption_height = if metrics.fixed_caption_height > 0 {
+        metrics.fixed_caption_height
+    } else {
+        metrics.caption_height
+    };
+    let client_height = (height - (2 * border + caption_height + 1)).max(200);
     let mut form = ui
         .form()
         .caption("Could Not Open Project")
@@ -62,21 +70,24 @@ pub(crate) fn show_open_error_dialog(
         );
         y += 20;
     }
-    let reason_height = (height - 24 - 23 - y - 36).max(40);
+    let buttons_y = client_height - 12 - 23;
+    let reason_height = (buttons_y - 12 - y).max(40);
     form.add(
         Label::new(format!("Reason: {}", details.reason))
             .show_accel_char(false)
             .word_wrap(true)
             .bounds(14, y, width - 28, reason_height),
     );
-    let buttons_y = height - 24 - 23;
-    let open_file = form.add(
-        Button::new("Open &File")
-            .accessible_name("Open File")
-            .bounds(14, buttons_y, 100, 23)
-            .anchors(Anchors::LEFT | Anchors::BOTTOM)
-            .on_click(Msg::Help(HelpMsg::OpenExternalFile(file_text.clone()))),
-    );
+    let allow_file = crate::external_open::can_open_file(&file_text);
+    let open_file = allow_file.then(|| {
+        form.add(
+            Button::new("Open &File")
+                .accessible_name("Open File")
+                .bounds(14, buttons_y, 100, 23)
+                .anchors(Anchors::LEFT | Anchors::BOTTOM)
+                .on_click(Msg::Help(HelpMsg::OpenExternalFile(file_text.clone()))),
+        )
+    });
     let folder = if details.file.is_empty() {
         String::new()
     } else {
@@ -85,10 +96,11 @@ pub(crate) fn show_open_error_dialog(
             .map(|parent| parent.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
+    let folder_x = if allow_file { 122 } else { 14 };
     let open_folder = form.add(
         Button::new("Open F&older")
             .accessible_name("Open Folder")
-            .bounds(122, buttons_y, 110, 23)
+            .bounds(folder_x, buttons_y, 110, 23)
             .anchors(Anchors::LEFT | Anchors::BOTTOM)
             .on_click(Msg::Help(HelpMsg::OpenExternalFolder(folder))),
     );

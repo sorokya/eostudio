@@ -6,13 +6,12 @@
 //! module only adds the editor's icon cache on top of it.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use bevel::Image;
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, record_icon};
 use eostudio_core::project::{Project, QuestDialect as CoreQuestDialect, QuestSource};
-use eostudio_core::quest::ProjectQuestEnv;
 use eostudio_quest::{Catalog, Dialect, ParamType, QuestEnv, RefCandidate, RefKind, SymbolicRef};
 
 /// Maps a project quest source dialect to the language core's dialect.
@@ -38,7 +37,7 @@ pub fn table_for_kind(kind: RefKind) -> &'static str {
 /// the project model changes; matching the project's revision keeps it in sync.
 #[derive(Debug, Clone)]
 pub struct QuestEnvData {
-    project: Arc<Project>,
+    project: Weak<Project>,
     icons: BTreeMap<(RefKind, String), Image>,
     thumb_by_ref: BTreeMap<(RefKind, String), ThumbKey>,
     generic: BTreeMap<RefKind, Image>,
@@ -75,24 +74,27 @@ impl QuestEnvData {
             }
         }
         Self {
-            project,
+            project: Arc::downgrade(&project),
             icons,
             thumb_by_ref,
             generic,
         }
     }
 
-    /// The project snapshot behind this lookup data.
-    pub fn project(&self) -> &Project {
-        &self.project
+    /// The live project behind this lookup data, when it still exists. Holding
+    /// a weak reference keeps open quest documents from forcing a full project
+    /// copy on every edit.
+    pub fn project_arc(&self) -> Option<Arc<Project>> {
+        self.project.upgrade()
     }
 
     /// The `QuestEnv` view over this project data, including icon helpers.
-    pub fn env(&self) -> QuestEnvView<'_> {
-        QuestEnvView {
-            env: self.project.quest_env(),
+    pub fn env(&self) -> Option<QuestEnvView<'_>> {
+        let project = self.project.upgrade()?;
+        Some(QuestEnvView {
+            project,
             data: self,
-        }
+        })
     }
 
     /// Records a decoded thumbnail when it belongs to one of this environment's
@@ -125,7 +127,7 @@ impl QuestEnvData {
 
 /// The editor's view over B's [`ProjectQuestEnv`] plus the icon cache.
 pub struct QuestEnvView<'a> {
-    env: ProjectQuestEnv<'a>,
+    project: Arc<Project>,
     data: &'a QuestEnvData,
 }
 
@@ -144,28 +146,28 @@ impl QuestEnvView<'_> {
 
     /// The merged catalogue used by this project.
     pub fn catalog(&self) -> &Catalog {
-        QuestEnv::catalog(&self.env)
+        &self.project.quest_catalog
     }
 }
 
 impl QuestEnv for QuestEnvView<'_> {
     fn resolve_ref(&self, reference: &SymbolicRef, param: ParamType) -> Option<i64> {
-        self.env.resolve_ref(reference, param)
+        self.project.quest_env().resolve_ref(reference, param)
     }
 
     fn format_ref(&self, param: ParamType, id: i64) -> Option<SymbolicRef> {
-        self.env.format_ref(param, id)
+        self.project.quest_env().format_ref(param, id)
     }
 
     fn list_keys(&self, param: ParamType) -> Vec<RefCandidate> {
-        self.env.list_keys(param)
+        self.project.quest_env().list_keys(param)
     }
 
     fn display_name(&self, reference: &SymbolicRef, param: ParamType) -> Option<String> {
-        self.env.display_name(reference, param)
+        self.project.quest_env().display_name(reference, param)
     }
 
     fn catalog(&self) -> &Catalog {
-        QuestEnv::catalog(&self.env)
+        &self.project.quest_catalog
     }
 }

@@ -211,6 +211,17 @@ impl Fs for JobFs {
         self.inner.write(path, bytes)
     }
 
+    fn write_bulk(&self, path: &str, bytes: &[u8]) -> Result<(), FsError> {
+        if self.cancelled() {
+            return Err(FsError::Other {
+                path: path.to_owned(),
+                message: "build cancelled".to_owned(),
+            });
+        }
+        self.backup_path(path)?;
+        self.inner.write_bulk(path, bytes)
+    }
+
     fn create_dir_all(&self, path: &str) -> Result<(), FsError> {
         if self.cancelled() {
             return Err(FsError::Other {
@@ -421,9 +432,12 @@ fn run_import_job(
         notes.push(format!("warning: {warning}"));
     }
     send_progress(&sender, token, "Saving project", 80);
-    project
-        .save(&NativeFs, &root)
-        .map_err(|error| format!("saving project: {error}"))?;
+    let saved = if created {
+        project.save_bulk(&NativeFs, &root)
+    } else {
+        project.save(&NativeFs, &root)
+    };
+    saved.map_err(|error| format!("saving project: {error}"))?;
     send_progress(&sender, token, "Validating project", 90);
     let refs = RefIndex::build(&project);
     let start = Instant::now();

@@ -63,6 +63,13 @@ pub enum RecoveryMsg {
     SnapshotDone { token: u64, error: Option<String> },
     /// The restore dialog closed with Restore (Yes), Discard (No) or Decide Later (Cancel).
     Result(bevel::ModalResult),
+    /// Test hook: simulate a crash by dropping the session lock and leaving
+    /// the snapshot folder on disk.
+    #[cfg(test)]
+    CrashForTest,
+    /// Test hook: run the post-save recovery reschedule.
+    #[cfg(test)]
+    AfterSaveForTest,
 }
 
 /// Events from the project folder watcher and the external-change notice bar (M10 C).

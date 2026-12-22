@@ -11,15 +11,16 @@
 //! message and never blocks opening a project.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevel::{Anchors, BorderStyle, Button, Column, FormId, Label, ListItem, ListView, Ui};
 use eostudio_core::index::RefIndex;
-use eostudio_core::project::{MemoryFs, NativeFs, Project, hash_bytes, is_temp_file_name};
+use eostudio_core::project::{NativeFs, Project, hash_bytes, is_temp_file_name};
 use eostudio_core::validate;
 use serde::{Deserialize, Serialize};
 
@@ -34,12 +35,7 @@ const SNAPSHOT_MAX_INTERVAL: Duration = Duration::from_secs(55);
 /// Recovery file format version.
 const FORMAT_VERSION: u32 = 1;
 
-static ACTIVE_SESSIONS: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
-
-fn active_sessions() -> &'static Mutex<BTreeSet<String>> {
-    ACTIVE_SESSIONS.get_or_init(|| Mutex::new(BTreeSet::new()))
-}
 
 fn session_counter() -> u64 {
     SESSION_COUNTER.fetch_add(1, Ordering::Relaxed)
@@ -63,6 +59,10 @@ pub(crate) struct RecoveryState {
     cancel: Option<Arc<AtomicBool>>,
     has_snapshot: bool,
     offer: Option<RestoreOffer>,
+    /// Lock file held for the whole lifetime of this window's session.
+    lock: Option<File>,
+    /// Old session folders to remove after the next fresh snapshot succeeds.
+    pending_cleanup: Vec<PathBuf>,
     /// Test hook: when false, recovery snapshots are not scheduled.
     #[cfg(test)]
     pub(crate) auto_snapshot: bool,
@@ -147,17 +147,46 @@ fn new_session(path: &Path) -> Option<RecoverySession> {
     })
 }
 
-/// Starts a fresh recovery session for the opened project, registers it as
-/// live and offers any recovery data left by a crash.
+fn session_lock_path(session_dir: &Path) -> Option<PathBuf> {
+    let parent = session_dir.parent()?;
+    let name = session_dir.file_name()?.to_string_lossy();
+    Some(parent.join(format!("{name}.lock")))
+}
+
+// The declared workspace MSRV is 1.88, but the project toolchain is Rust 1.100
+// and this desktop-only crate uses the stable file-locking API added in 1.89.
+#[allow(clippy::incompatible_msrv)]
+fn acquire_lock(path: &Path) -> Option<File> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).ok()?;
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .ok()?;
+    file.try_lock().ok()?;
+    let mut file = file;
+    let _ = file.set_len(0);
+    let _ = write!(file, "{}", std::process::id());
+    let _ = file.flush();
+    Some(file)
+}
+
+/// Starts a fresh recovery session for the opened project, holds its lock
+/// file for as long as this window lives and offers any recovery data left by
+/// a crash.
 pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
     end_session(app, ui);
     let Some(session) = new_session(path) else {
         return;
     };
-    active_sessions()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(session.session_id.clone());
+    let Some(lock_path) = session_lock_path(&session.dir) else {
+        return;
+    };
+    let lock = acquire_lock(&lock_path);
     let project = canonical_project_path(path);
     let mut notes = Vec::new();
     let candidates = scan_crashed_sessions(&session, &project, &mut notes);
@@ -168,11 +197,13 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
         show_restore_dialog(app, ui, candidates);
     }
     app.recovery.session = Some(session);
+    app.recovery.lock = lock;
     app.recovery.timer = None;
     app.recovery.first_dirty = None;
     app.recovery.last_seen = None;
     app.recovery.writing = false;
     app.recovery.has_snapshot = false;
+    app.recovery.pending_cleanup.clear();
     #[cfg(test)]
     {
         app.recovery.auto_snapshot = true;
@@ -180,7 +211,7 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
 }
 
 /// Stops the current session (save, discard, close, exit or project switch).
-/// Removes this session's recovery data and unregisters it; never touches
+/// Removes this session's recovery data and its lock file; never touches
 /// another window's session folder.
 pub(crate) fn end_session(app: &mut App, ui: &mut Ui<Msg>) {
     if let Some(timer) = app.recovery.timer.take() {
@@ -193,20 +224,20 @@ pub(crate) fn end_session(app: &mut App, ui: &mut Ui<Msg>) {
     app.recovery.writing = false;
     app.recovery.first_dirty = None;
     app.recovery.last_seen = None;
+    app.recovery.pending_cleanup.clear();
     close_offer(app, ui);
     if let Some(session) = app.recovery.session.take() {
-        active_sessions()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(&session.session_id);
-        remove_dir_if_exists(&session.dir);
+        // Drop the lock before removing the lock file.
+        app.recovery.lock = None;
+        remove_session_folder(&session.dir);
     }
+    app.recovery.lock = None;
     app.recovery.has_snapshot = false;
 }
 
-/// Removes the current session's snapshot but keeps its session identity, so
-/// later edits in the same window create fresh recovery data cleanly. Used
-/// after a successful save and when there are no unsaved edits.
+/// Removes the current session's snapshot but keeps its session identity and
+/// lock, so later edits in the same window create fresh recovery data cleanly.
+/// Used after a successful save and when there are no unsaved edits.
 pub(crate) fn clear_snapshot(app: &mut App, ui: &mut Ui<Msg>) {
     if let Some(timer) = app.recovery.timer.take() {
         ui.kill_timer(timer);
@@ -217,18 +248,33 @@ pub(crate) fn clear_snapshot(app: &mut App, ui: &mut Ui<Msg>) {
     app.recovery.token = app.recovery.token.wrapping_add(1);
     app.recovery.writing = false;
     app.recovery.first_dirty = None;
+    app.recovery.last_seen = None;
     app.recovery.has_snapshot = false;
+    app.recovery.pending_cleanup.clear();
     if let Some(session) = app.recovery.session.as_ref() {
         remove_dir_if_exists(&session.dir);
     }
 }
 
-fn remove_dir_if_exists(dir: &Path) {
-    if dir.exists() {
-        let _ = fs::remove_dir_all(dir);
+/// Called after a save: when excluded items are still unsaved, a fresh
+/// snapshot is scheduled immediately instead of leaving nothing on disk.
+pub(crate) fn after_save(app: &mut App, ui: &mut Ui<Msg>) {
+    let unsaved = app.has_unsaved_changes();
+    clear_snapshot(app, ui);
+    if unsaved {
+        let now = Instant::now();
+        app.recovery.first_dirty = Some(now);
+        app.recovery.last_seen = None;
+        if let Some(timer) = app.recovery.timer.take() {
+            ui.kill_timer(timer);
+        }
+        app.recovery.timer =
+            Some(ui.set_timer(SNAPSHOT_DEBOUNCE, Msg::Recovery(RecoveryMsg::Timer)));
     }
-    // Clean up the per-project folder when it is empty.
-    if let Some(parent) = dir.parent()
+}
+
+fn cleanup_empty_parent(path: &Path) {
+    if let Some(parent) = path.parent()
         && parent
             .read_dir()
             .is_ok_and(|mut entries| entries.next().is_none())
@@ -237,56 +283,42 @@ fn remove_dir_if_exists(dir: &Path) {
     }
 }
 
-/// Whether another app window is still running with `pid`.
-fn pid_is_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
+fn remove_dir_if_exists(dir: &Path) {
+    if dir.exists() {
+        let _ = fs::remove_dir_all(dir);
     }
-    #[cfg(target_os = "linux")]
-    {
-        Path::new(&format!("/proc/{pid}")).exists()
-    }
-    #[cfg(all(unix, not(target_os = "linux")))]
-    {
-        std::process::Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .status()
-            .is_ok_and(|status| status.success())
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .ok()
-            .is_some_and(|output| {
-                String::from_utf8_lossy(&output.stdout)
-                    .split_whitespace()
-                    .any(|field| field.trim_matches(',') == pid.to_string())
-            })
-    }
-    #[cfg(not(any(unix, target_os = "windows")))]
-    {
-        let _ = pid;
-        false
-    }
+    cleanup_empty_parent(dir);
 }
 
-fn session_is_live(pid: u32, session: &str) -> bool {
-    if active_sessions()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .contains(session)
-    {
-        return true;
+fn remove_session_folder(dir: &Path) {
+    if let Some(lock) = session_lock_path(dir) {
+        let _ = fs::remove_file(lock);
     }
-    if pid == std::process::id() as u32 {
+    remove_dir_if_exists(dir);
+}
+
+/// Whether another live window holds the session's lock file. A lock file we
+/// can lock (or that is absent) belongs to a dead session, regardless of
+/// whether its recorded process id has since been reused.
+#[allow(clippy::incompatible_msrv)]
+fn session_is_live(session_dir: &Path) -> bool {
+    let Some(lock_path) = session_lock_path(session_dir) else {
+        return false;
+    };
+    if !lock_path.exists() {
         return false;
     }
-    pid_is_alive(pid)
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
+        return false;
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = file.unlock();
+            false
+        }
+        Err(TryLockError::WouldBlock) => true,
+        Err(_) => false,
+    }
 }
 
 /// Validates a recovery item path: must be a project-relative, slash-separated
@@ -317,6 +349,101 @@ fn safe_relative_path(path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// Reads one complete snapshot folder, validating every item payload and path.
+fn load_snapshot(
+    snapshot_dir: &Path,
+    session_name: &str,
+    project: &str,
+) -> Result<(u64, Vec<RecoveryItem>), String> {
+    let state_text = fs::read_to_string(snapshot_dir.join("state.toml"))
+        .map_err(|error| format!("could not read state.toml ({error})"))?;
+    let state: SnapshotState =
+        toml::from_str(&state_text).map_err(|error| format!("invalid state.toml ({error})"))?;
+    if state.version != FORMAT_VERSION || state.project != project || state.session != session_name
+    {
+        return Err("it does not belong to this project".to_owned());
+    }
+    let mut items = Vec::new();
+    for (index, item) in state.items.iter().enumerate() {
+        let Some(path) = safe_relative_path(&item.path) else {
+            return Err("an entry has an unsafe path".to_owned());
+        };
+        let bytes = if item.deleted {
+            None
+        } else {
+            let payload = snapshot_dir.join("files").join(format!("{index}.bin"));
+            let bytes = fs::read(&payload)
+                .map_err(|error| format!("could not read item {index} ({error})"))?;
+            if bytes.len() as u64 != item.size {
+                return Err(format!("item {index} has the wrong size"));
+            }
+            Some(bytes)
+        };
+        items.push(RecoveryItem {
+            path,
+            base_hash: item.base_hash.clone(),
+            bytes,
+        });
+    }
+    if items.is_empty() {
+        return Err("it has no items".to_owned());
+    }
+    Ok((state.saved_at, items))
+}
+
+/// Picks the newest complete snapshot inside a dead session folder, cleaning
+/// abandoned `.tmp-*` folders first.
+fn load_newest_snapshot(
+    session_dir: &Path,
+    session_name: &str,
+    project: &str,
+    notes: &mut Vec<String>,
+) -> Option<RecoveryCandidate> {
+    let Ok(entries) = fs::read_dir(session_dir) else {
+        return None;
+    };
+    let mut snapshots = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".tmp-") {
+            if path.is_dir() {
+                let _ = fs::remove_dir_all(&path);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
+            continue;
+        }
+        if path.is_dir() && name.starts_with("snap-") {
+            snapshots.push((name, path));
+        }
+    }
+    snapshots.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut best: Option<RecoveryCandidate> = None;
+    for (name, dir) in snapshots {
+        match load_snapshot(&dir, session_name, project) {
+            Ok((saved_at, items)) => {
+                let replace = best
+                    .as_ref()
+                    .is_none_or(|current| saved_at >= current.saved_at);
+                if replace {
+                    best = Some(RecoveryCandidate {
+                        dir: session_dir.to_path_buf(),
+                        saved_at,
+                        items,
+                    });
+                }
+            }
+            Err(reason) => {
+                notes.push(format!(
+                    "Skipped damaged recovery snapshot ({session_name}/{name}): {reason}"
+                ));
+            }
+        }
+    }
+    best
+}
+
 /// Finds crash recovery folders for this project other than `current`, skipping
 /// live windows and reporting damaged data as notes.
 fn scan_crashed_sessions(
@@ -331,125 +458,66 @@ fn scan_crashed_sessions(
     let Ok(entries) = fs::read_dir(&project_dir) else {
         return Vec::new();
     };
-    let mut dirs: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.is_dir())
-        .collect();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".tmp-") {
+            if path.is_dir() {
+                let _ = fs::remove_dir_all(&path);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
+            continue;
+        }
+        if path.is_dir() && name != current.session_id {
+            dirs.push(path);
+        }
+    }
     dirs.sort();
     let mut out = Vec::new();
     for dir in dirs {
         let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if name == current.session_id {
+        if session_is_live(&dir) {
             continue;
         }
-        if name.starts_with(".tmp-") {
-            continue;
+        if let Some(candidate) = load_newest_snapshot(&dir, name, project, notes) {
+            out.push(candidate);
         }
-        let state_path = dir.join("state.toml");
-        let text = match fs::read_to_string(&state_path) {
-            Ok(text) => text,
-            Err(error) => {
-                notes.push(format!(
-                    "Skipped damaged recovery data ({name}): could not read it ({error})"
-                ));
-                continue;
-            }
-        };
-        let state: SnapshotState = match toml::from_str(&text) {
-            Ok(state) => state,
-            Err(error) => {
-                notes.push(format!("Skipped damaged recovery data ({name}): {error}"));
-                continue;
-            }
-        };
-        if state.version != FORMAT_VERSION || state.project != project || state.session != name {
-            notes.push(format!(
-                "Skipped recovery data that does not belong to this project ({name})"
-            ));
-            continue;
-        }
-        if session_is_live(state.pid, &state.session) {
-            continue;
-        }
-        let mut items = Vec::new();
-        let mut damaged = false;
-        for (index, item) in state.items.iter().enumerate() {
-            let Some(path) = safe_relative_path(&item.path) else {
-                notes.push(format!(
-                    "Skipped a recovery entry with an unsafe path in {name}"
-                ));
-                damaged = true;
-                break;
-            };
-            let bytes = if item.deleted {
-                None
-            } else {
-                let payload = dir.join("files").join(format!("{index}.bin"));
-                match fs::read(&payload) {
-                    Ok(bytes) if bytes.len() as u64 == item.size => Some(bytes),
-                    Ok(_) => {
-                        notes.push(format!(
-                            "Skipped damaged recovery data ({name}): an item has the wrong size"
-                        ));
-                        damaged = true;
-                        break;
-                    }
-                    Err(error) => {
-                        notes.push(format!(
-                            "Skipped damaged recovery data ({name}): could not read an item ({error})"
-                        ));
-                        damaged = true;
-                        break;
-                    }
-                }
-            };
-            items.push(RecoveryItem {
-                path,
-                base_hash: item.base_hash.clone(),
-                bytes,
-            });
-        }
-        if damaged {
-            continue;
-        }
-        if items.is_empty() {
-            continue;
-        }
-        out.push(RecoveryCandidate {
-            dir,
-            saved_at: state.saved_at,
-            items,
-        });
     }
     out.sort_by_key(|candidate| candidate.saved_at);
     out
 }
 
-fn format_time(unix: u64) -> String {
-    let days = (unix / 86_400) as i64;
-    let secs = unix % 86_400;
-    let (year, month, day) = civil_from_days(days);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-        secs / 3600,
-        (secs % 3600) / 60
-    )
-}
-
-/// Converts days since 1970-01-01 to (year, month, day), Howard Hinnant's algorithm.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
-    (year + i64::from(month <= 2), month, day)
+/// Relative local time such as "just now", "12 minutes ago" or "3 days ago".
+fn format_time(saved_at: u64, now: u64) -> String {
+    let age = now.saturating_sub(saved_at);
+    if age < 60 {
+        "just now".to_owned()
+    } else if age < 3600 {
+        let minutes = age / 60;
+        if minutes == 1 {
+            "1 minute ago".to_owned()
+        } else {
+            format!("{minutes} minutes ago")
+        }
+    } else if age < 86_400 {
+        let hours = age / 3600;
+        if hours == 1 {
+            "1 hour ago".to_owned()
+        } else {
+            format!("{hours} hours ago")
+        }
+    } else {
+        let days = age / 86_400;
+        if days == 1 {
+            "1 day ago".to_owned()
+        } else {
+            format!("{days} days ago")
+        }
+    }
 }
 
 fn show_restore_dialog(app: &mut App, ui: &mut Ui<Msg>, candidates: Vec<RecoveryCandidate>) {
@@ -480,15 +548,18 @@ fn show_restore_dialog(app: &mut App, ui: &mut Ui<Msg>, candidates: Vec<Recovery
         .word_wrap(true)
         .bounds(14, 12, width - 28, 44),
     );
+    let list_width = width - 24;
+    let usable = list_width - 4;
+    let saved_width = 110;
     let list = form.add(
         ListView::new()
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .accessible_name("Recovered items")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Item").width(width - 24 - 180))
-            .column(Column::new("Saved").width(180))
-            .bounds(12, 62, width - 24, client_height - 62 - 68),
+            .column(Column::new("Item").width(usable - saved_width))
+            .column(Column::new("Saved").width(saved_width))
+            .bounds(12, 62, list_width, client_height - 62 - 68),
     );
     let buttons_y = client_height - 12 - 23;
     let restore = form.add(
@@ -515,6 +586,7 @@ fn show_restore_dialog(app: &mut App, ui: &mut Ui<Msg>, candidates: Vec<Recovery
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     let project = app.open.as_ref().map(|open| open.project.as_ref());
+    let now = unix_secs();
     let mut items = Vec::new();
     for candidate in &candidates {
         for item in &candidate.items {
@@ -522,7 +594,7 @@ fn show_restore_dialog(app: &mut App, ui: &mut Ui<Msg>, candidates: Vec<Recovery
             let saved_at = candidate.saved_at;
             items.push(
                 ListItem::new(display.clone())
-                    .subitem(format_time(saved_at))
+                    .subitem(format_time(saved_at, now))
                     .hint(format!("Saved {display}")),
             );
         }
@@ -574,12 +646,30 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: RecoveryM
             app.recovery.writing = false;
             match error {
                 Some(error) => {
+                    app.recovery.pending_cleanup.clear();
                     app.log_output(ui, format!("Recovery snapshot failed: {error}"));
                 }
                 None => {
                     app.recovery.has_snapshot = true;
+                    // The fresh snapshot of the restored state is complete, so
+                    // the old crash folders it replaces are safe to remove.
+                    let cleanup = std::mem::take(&mut app.recovery.pending_cleanup);
+                    for dir in cleanup {
+                        remove_session_folder(&dir);
+                    }
                 }
             }
+        }
+        #[cfg(test)]
+        RecoveryMsg::CrashForTest => {
+            if let Some(timer) = app.recovery.timer.take() {
+                ui.kill_timer(timer);
+            }
+            simulate_crash(app);
+        }
+        #[cfg(test)]
+        RecoveryMsg::AfterSaveForTest => {
+            after_save(app, ui);
         }
         RecoveryMsg::Result(result) => {
             let Some(offer) = app.recovery.offer.take() else {
@@ -600,7 +690,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: RecoveryM
 fn discard_offer(app: &mut App, ui: &mut Ui<Msg>, offer: RestoreOffer) {
     let mut count = 0;
     for candidate in &offer.candidates {
-        remove_dir_if_exists(&candidate.dir);
+        remove_session_folder(&candidate.dir);
         count += 1;
     }
     let message = if count == 1 {
@@ -635,7 +725,6 @@ fn restore_offer(app: &mut App, ui: &mut Ui<Msg>, offer: RestoreOffer) {
         .into_iter()
         .map(|(path, (bytes, base))| (path, bytes, base))
         .collect();
-    let restored = items.len();
     let report = app.edit_project(|project, refs| {
         let report = project.restore_recovery(&NativeFs, &root, &items);
         if report.has_model_changes() {
@@ -645,6 +734,30 @@ fn restore_offer(app: &mut App, ui: &mut Ui<Msg>, offer: RestoreOffer) {
     });
     let Some(report) = report else {
         return;
+    };
+    let failed: BTreeSet<String> = report
+        .errors
+        .iter()
+        .map(|error| error.path.replace('\\', "/"))
+        .collect();
+    let restored = items
+        .iter()
+        .filter(|(path, _, _)| !failed.contains(path))
+        .count();
+    let failed_paths: Vec<String> = items
+        .iter()
+        .filter(|(path, _, _)| failed.contains(path))
+        .map(|(path, _, _)| path.clone())
+        .collect();
+    let failed_names: Vec<String> = {
+        let project = app.open.as_ref().map(|open| open.project.as_ref());
+        let mut names: Vec<String> = failed_paths
+            .iter()
+            .map(|path| crate::display::changed_path_title(project, path))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
     };
     for note in &report.notes {
         app.log_output(ui, note.clone());
@@ -663,13 +776,57 @@ fn restore_offer(app: &mut App, ui: &mut Ui<Msg>, offer: RestoreOffer) {
         app.load_problems(ui, problems, 0);
     }
     app.refresh_after_recovery_restore(ui);
-    let message = format!("Restored {restored} recovered item(s) as unsaved edits");
+    let noun = if restored == 1 { "item" } else { "items" };
+    let mut message = format!("Restored {restored} recovered {noun} as unsaved edits");
+    if !failed_names.is_empty() {
+        let item_noun = if failed_names.len() == 1 {
+            "item"
+        } else {
+            "items"
+        };
+        message.push_str(&format!(
+            "; {} {item_noun} could not be restored: {}",
+            failed_names.len(),
+            failed_names.join(", ")
+        ));
+    }
     app.log_output(ui, message.clone());
     status::set_message(ui, app.status, message);
-    // Restored items are now the session's current edits; the old recovered
-    // folders can be removed after they have been loaded into the model.
+    // Keep any session folder that still has an item we failed to restore.
+    let mut cleanup = Vec::new();
     for candidate in &offer.candidates {
-        remove_dir_if_exists(&candidate.dir);
+        let any_failed = candidate
+            .items
+            .iter()
+            .any(|item| failed.contains(&item.path));
+        if !any_failed {
+            cleanup.push(candidate.dir.clone());
+        }
+    }
+    if restored > 0 {
+        // Write a fresh snapshot of the restored unsaved state first; the old
+        // folders are removed only once that snapshot is complete.
+        spawn_snapshot(app, ui, cleanup);
+    }
+    if !failed_names.is_empty() {
+        let item_noun = if failed_names.len() == 1 {
+            "item"
+        } else {
+            "items"
+        };
+        let text = format!(
+            "Could not restore {} recovered {item_noun}: {}.\n\nThose items are still in the recovery data so nothing is lost; the others were restored as unsaved edits.",
+            failed_names.len(),
+            failed_names.join(", ")
+        );
+        ui.message_box(
+            app.form,
+            &text,
+            "Restore Recovered Work",
+            bevel::MessageIcon::Error,
+            bevel::MessageButtons::Ok,
+            |_| Msg::Help(crate::msg::HelpMsg::MessageBoxClosed),
+        );
     }
     app.recovery.last_seen = None;
     app.refresh_commands(ui);
@@ -721,6 +878,10 @@ pub(crate) fn on_app_update(app: &mut App, ui: &mut Ui<Msg>) {
 }
 
 fn take_snapshot(app: &mut App, ui: &mut Ui<Msg>) {
+    spawn_snapshot(app, ui, Vec::new());
+}
+
+fn spawn_snapshot(app: &mut App, ui: &mut Ui<Msg>, cleanup: Vec<PathBuf>) {
     if let Some(timer) = app.recovery.timer.take() {
         ui.kill_timer(timer);
     }
@@ -738,6 +899,7 @@ fn take_snapshot(app: &mut App, ui: &mut Ui<Msg>) {
     let cancel = Arc::new(AtomicBool::new(false));
     app.recovery.cancel = Some(cancel.clone());
     app.recovery.writing = true;
+    app.recovery.pending_cleanup = cleanup;
     ui.spawn(async move {
         let result = write_snapshot(project, session, cancel);
         match result {
@@ -750,30 +912,40 @@ fn take_snapshot(app: &mut App, ui: &mut Ui<Msg>) {
     });
 }
 
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|error| error.to_string())?;
+    file.write_all(bytes).map_err(|error| error.to_string())?;
+    file.flush().map_err(|error| error.to_string())?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn write_snapshot(
     project: Arc<Project>,
     session: RecoverySession,
     cancel: Arc<AtomicBool>,
 ) -> Result<u64, String> {
-    let paths = project.pending_save_paths();
-    if paths.is_empty() {
+    // Serialise only the dirty items while briefly borrowing the project, then
+    // drop the Arc before touching the disk so the next UI edit never has to
+    // copy the project.
+    let files = project.recovery_files();
+    drop(project);
+    if files.is_empty() {
         return Ok(unix_secs());
     }
-    let mut clone = (*project).clone();
-    let mem = MemoryFs::new();
-    let _ = clone.save(&mem, "");
-    let snapshot = mem.snapshot();
-    let project_dir = session
+    fs::create_dir_all(&session.dir).map_err(|error| error.to_string())?;
+    let tmp_dir = session
         .dir
-        .parent()
-        .map(Path::to_path_buf)
-        .ok_or_else(|| "no recovery folder".to_owned())?;
-    fs::create_dir_all(&project_dir).map_err(|error| error.to_string())?;
-    let tmp_dir = project_dir.join(format!(".tmp-{}-{}", std::process::id(), session_counter()));
+        .join(format!(".tmp-{}-{}", std::process::id(), session_counter()));
     let files_dir = tmp_dir.join("files");
     fs::create_dir_all(&files_dir).map_err(|error| error.to_string())?;
     let mut items = Vec::new();
-    for path in &paths {
+    for (path, bytes, base_hash) in &files {
         if cancel.load(Ordering::Relaxed) {
             let _ = fs::remove_dir_all(&tmp_dir);
             return Err("cancelled".to_owned());
@@ -781,15 +953,14 @@ fn write_snapshot(
         let Some(valid) = safe_relative_path(path) else {
             continue;
         };
-        let base_hash = project.disk_baseline_hash(&valid);
-        match snapshot.get(&valid) {
+        match bytes {
             Some(bytes) => {
                 let index = items.len();
                 let payload = files_dir.join(format!("{index}.bin"));
-                fs::write(&payload, bytes).map_err(|error| error.to_string())?;
+                write_synced(&payload, bytes)?;
                 items.push(SnapshotItem {
                     path: valid,
-                    base_hash,
+                    base_hash: base_hash.clone(),
                     deleted: false,
                     size: bytes.len() as u64,
                 });
@@ -797,7 +968,7 @@ fn write_snapshot(
             None => {
                 items.push(SnapshotItem {
                     path: valid,
-                    base_hash,
+                    base_hash: base_hash.clone(),
                     deleted: true,
                     size: 0,
                 });
@@ -814,22 +985,41 @@ fn write_snapshot(
         items,
     };
     let text = toml::to_string(&state).map_err(|error| error.to_string())?;
-    fs::write(tmp_dir.join("state.toml"), text).map_err(|error| error.to_string())?;
+    // State is written and synced last, once every payload file is complete.
+    write_synced(&tmp_dir.join("state.toml"), text.as_bytes())?;
     if cancel.load(Ordering::Relaxed) {
         let _ = fs::remove_dir_all(&tmp_dir);
         return Err("cancelled".to_owned());
     }
-    // Replace this session's old folder with the fresh snapshot.
-    if session.dir.exists() {
-        let _ = fs::remove_dir_all(&session.dir);
-    }
-    let moved = fs::rename(&tmp_dir, &session.dir).map_err(|error| error.to_string());
-    if cancel.load(Ordering::Relaxed) {
+    let final_name = format!("snap-{saved_at:020}-{:020}", session_counter());
+    let final_dir = session.dir.join(&final_name);
+    fs::rename(&tmp_dir, &final_dir).map_err(|error| {
         let _ = fs::remove_dir_all(&tmp_dir);
-        let _ = fs::remove_dir_all(&session.dir);
+        error.to_string()
+    })?;
+    if cancel.load(Ordering::Relaxed) {
+        let _ = fs::remove_dir_all(&final_dir);
         return Err("cancelled".to_owned());
     }
-    moved?;
+    // The new snapshot is complete; now remove this session's older snapshots.
+    if let Ok(entries) = fs::read_dir(&session.dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("snap-") && name != final_name {
+                let path = entry.path();
+                if path.is_dir() {
+                    let _ = fs::remove_dir_all(path);
+                }
+            } else if name.starts_with(".tmp-") {
+                let path = entry.path();
+                if path.is_dir() {
+                    let _ = fs::remove_dir_all(path);
+                } else {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
     Ok(saved_at)
 }
 
@@ -854,16 +1044,37 @@ pub(crate) fn project_recovery_dir_for_test(path: &Path) -> Option<PathBuf> {
     Some(crate::settings::recovery_root()?.join(project_hash(&canonical)))
 }
 
-/// Test helper: leaves the session's files on disk but unregisters it, as if
-/// the process had crashed.
+/// Test helper: releases the session lock and forgets the live session while
+/// leaving its folder on disk, as if the process had crashed.
 #[cfg(test)]
-pub(crate) fn simulate_crash_for_test(app: &App) {
-    if let Some(session) = app.recovery.session.as_ref() {
-        active_sessions()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(&session.session_id);
+pub(crate) fn simulate_crash(app: &mut App) {
+    app.recovery.lock = None;
+    app.recovery.session = None;
+    app.recovery.timer = None;
+    if let Some(cancel) = app.recovery.cancel.take() {
+        cancel.store(true, Ordering::SeqCst);
     }
+    app.recovery.writing = false;
+    app.recovery.first_dirty = None;
+    app.recovery.last_seen = None;
+    app.recovery.pending_cleanup.clear();
+}
+
+/// Test helper: newest complete snapshot folder inside a session folder.
+#[cfg(test)]
+pub(crate) fn newest_snapshot_dir_for_test(session_dir: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(session_dir).ok()?;
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("snap-"))
+        })
+        .collect();
+    dirs.sort();
+    dirs.pop()
 }
 
 /// Test helper: number of crash-recovery session folders stored for a project.
@@ -903,7 +1114,7 @@ pub(crate) fn offer_rows_for_test(app: &App) -> Vec<(String, String)> {
                     candidate.items.iter().map(|item| {
                         (
                             crate::display::changed_path_title(project, &item.path),
-                            format_time(candidate.saved_at),
+                            format_time(candidate.saved_at, unix_secs()),
                         )
                     })
                 })
@@ -916,4 +1127,10 @@ pub(crate) fn offer_rows_for_test(app: &App) -> Vec<(String, String)> {
 #[cfg(test)]
 pub(crate) fn has_offer_for_test(app: &App) -> bool {
     app.recovery.offer.is_some()
+}
+
+/// Test helper: a fresh counter for synthetic snapshot folder names.
+#[cfg(test)]
+pub(crate) fn session_counter_for_test() -> u64 {
+    session_counter()
 }

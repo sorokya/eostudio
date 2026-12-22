@@ -69,6 +69,19 @@ pub struct OpenProject {
 /// can move the value to a new allocation (disassociating older weak pointers),
 /// so every mutation must route through here. Detaching before `make_mut` also
 /// makes the edit in place instead of cloning the whole project.
+/// Returns mutable access to the project. Background tasks such as a recovery
+/// snapshot may briefly hold a clone of the `Arc`; wait a moment for them to
+/// release it instead of deep-copying the whole project on the UI thread.
+fn unique_project_mut(project: &mut Arc<Project>) -> &mut Project {
+    for _ in 0..200 {
+        if Arc::get_mut(project).is_some() {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    Arc::make_mut(project)
+}
+
 fn edit_project_fields<R>(
     open: &mut Option<OpenProject>,
     tree: &ProjectTreeState,
@@ -78,7 +91,7 @@ fn edit_project_fields<R>(
     let result = {
         let open = open.as_mut()?;
         tree.detach_tooltip_project();
-        let project = Arc::make_mut(&mut open.project);
+        let project = unique_project_mut(&mut open.project);
         let refs = Arc::make_mut(&mut open.refs);
         edit(project, refs)
     };
@@ -1314,32 +1327,44 @@ impl App {
     }
 
     /// Opens a file or folder in the operating system's default application.
-    /// Under tests this only logs so no window is spawned on the build host.
+    /// Files that are not one of the project's own data types fall back to
+    /// their folder, and nothing ever runs through a command shell. Under
+    /// tests this only logs so no window is spawned on the build host.
     pub(crate) fn open_external_path(&mut self, ui: &mut Ui<Msg>, path: &str, file: bool) {
-        let label = if file { "Open file" } else { "Open folder" };
-        self.log_output(ui, format!("{label}: {path}"));
-        status::set_message(ui, self.status, format!("{label}: {path}"));
+        let (actual, target) = if file {
+            if crate::external_open::can_open_file(path) {
+                (path.to_owned(), crate::external_open::OpenTarget::File)
+            } else {
+                let folder = Path::new(path)
+                    .parent()
+                    .map(|parent| parent.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.to_owned());
+                (folder, crate::external_open::OpenTarget::Folder)
+            }
+        } else {
+            (path.to_owned(), crate::external_open::OpenTarget::Folder)
+        };
+        let label = if target == crate::external_open::OpenTarget::File {
+            "Open file"
+        } else {
+            "Open folder"
+        };
+        self.log_output(ui, format!("{label}: {actual}"));
+        status::set_message(ui, self.status, format!("{label}: {actual}"));
+        let (program, args) = crate::external_open::open_command(
+            &actual,
+            target,
+            crate::external_open::OpenPlatform::current(),
+        );
         #[cfg(not(test))]
         {
-            let result = if cfg!(target_os = "windows") {
-                if file {
-                    std::process::Command::new("cmd")
-                        .args(["/C", "start", "", path])
-                        .spawn()
-                } else {
-                    std::process::Command::new("explorer").arg(path).spawn()
-                }
-            } else if cfg!(target_os = "macos") {
-                std::process::Command::new("open").arg(path).spawn()
-            } else {
-                std::process::Command::new("xdg-open").arg(path).spawn()
-            };
+            let result = std::process::Command::new(&program).args(&args).spawn();
             if let Err(error) = result {
                 self.log_output(ui, format!("Could not {label}: {error}"));
             }
         }
         #[cfg(test)]
-        let _ = file;
+        let _ = (program, args);
     }
 
     /// Tells the user that a conflicted `ids.lock.toml` was repaired.
@@ -2097,7 +2122,7 @@ impl App {
         match result {
             Ok(()) => {
                 self.watch.on_project_saved(ui);
-                crate::recovery::clear_snapshot(self, ui);
+                crate::recovery::after_save(self, ui);
                 let project = self.open.as_ref().map(|open| open.project.clone());
                 for document in &mut self.documents {
                     if crate::shell::git_reload::document_is_excluded(
