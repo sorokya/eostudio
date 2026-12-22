@@ -1,6 +1,7 @@
 use super::harness::*;
 
-use crate::msg::{DocumentMsg, EditorMsg, MenuMsg, Msg, ProblemsMsg, TreeMsg, WatchMsg};
+use crate::external_open::{OpenPlatform, OpenTarget, can_open_file, open_command};
+use crate::msg::{DocumentMsg, EditorMsg, HelpMsg, MenuMsg, Msg, ProblemsMsg, TreeMsg, WatchMsg};
 use eostudio_core::project::{MANIFEST_FILE, blank_record};
 use eostudio_core::validate;
 
@@ -132,6 +133,19 @@ fn broken_record_loads_shows_in_problems_and_tree_and_cannot_be_edited_or_saved(
     assert_eq!(
         h.ui()[tree_handle].caption(node),
         Some("Bad (can't be read)")
+    );
+    let good_node = h.ui()[tree_handle]
+        .find("record:items:good")
+        .expect("good sibling row");
+    let broken_image = h.ui()[tree_handle]
+        .node_image(node)
+        .expect("broken row icon");
+    let good_image = h.ui()[tree_handle]
+        .node_image(good_node)
+        .expect("good row icon");
+    assert_ne!(
+        broken_image, good_image,
+        "broken items use an error mark instead of the normal icon"
     );
     h.send(Msg::Tree(TreeMsg::Activate(node)));
     let _ = h.render();
@@ -350,7 +364,14 @@ fn broken_manifest_and_schema_open_error_dialog_shows_file_line_reason_and_actio
     assert!(labels.contains("Reason:"), "{labels}");
     assert!(dialog_button(&mut h, "Open File").is_some());
     assert!(dialog_button(&mut h, "Open Folder").is_some());
-    assert!(dialog_button(&mut h, "OK").is_some());
+    let ok_button = dialog_button(&mut h, "OK").expect("OK");
+    let form = h.app().open_error_form.expect("dialog form");
+    let form_rect = h.form_rect(form).expect("dialog rect");
+    let ok_rect = h.widget_rect(ok_button).expect("OK rect");
+    assert!(
+        ok_rect.bottom() <= form_rect.bottom() - 8,
+        "dialog buttons keep a bottom margin: {ok_rect:?} inside {form_rect:?}"
+    );
     // Keyboard: Tab reaches Open File and Enter invokes it without closing the dialog.
     h.press_key(InputKey::Tab, Modifiers::NONE);
     let _ = h.render();
@@ -487,7 +508,8 @@ fn r2_recovery_review_screenshots() {
         }));
         let _ = h3.render();
         crate::recovery::snapshot_now_for_test(h3.app()).expect("snapshot");
-        crate::recovery::simulate_crash_for_test(h3.app());
+        h3.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
+        let _ = h3.render();
         drop(h3);
         drop(hooks3);
         let hooks4 = TestHooks::set(Some(config3), Some(project3));
@@ -509,4 +531,65 @@ fn r2_recovery_review_screenshots() {
         drop(temp2);
         drop(temp);
     }
+}
+
+#[test]
+fn external_open_commands_are_safe_and_limited_to_project_data_types() {
+    assert!(can_open_file("items/sword.toml"));
+    assert!(can_open_file("ids.lock.toml"));
+    assert!(can_open_file("quests/intro.oqf"));
+    assert!(can_open_file("quests/intro.eqf"));
+    assert!(can_open_file("gfx/gfx023/1.png"));
+    assert!(can_open_file("client/help/index.txt"));
+    assert!(can_open_file("client/strings/dat001.toml"));
+    assert!(!can_open_file("gfx/gfx023/evil.bat"));
+    assert!(!can_open_file("client/evil.exe"));
+    assert!(!can_open_file("items/evil.cmd"));
+    assert!(!can_open_file("no_extension"));
+    assert!(!can_open_file("../outside.txt"));
+
+    let (program, args) = open_command(
+        "C:/Projects/p/a&calc.toml",
+        OpenTarget::File,
+        OpenPlatform::Windows,
+    );
+    assert_eq!(program, "explorer.exe");
+    assert_eq!(args, vec!["C:\\Projects\\p\\a&calc.toml"]);
+    assert!(!program.contains("cmd"));
+
+    let (program, args) = open_command(
+        "C:/Projects/p/My Folder",
+        OpenTarget::Folder,
+        OpenPlatform::Windows,
+    );
+    assert_eq!(program, "explorer.exe");
+    assert_eq!(args, vec!["C:\\Projects\\p\\My Folder"]);
+
+    let (program, args) = open_command("a&b.toml", OpenTarget::File, OpenPlatform::Linux);
+    assert_eq!(program, "xdg-open");
+    assert_eq!(args, vec!["a&b.toml"]);
+    let (program, args) = open_command("a&b.toml", OpenTarget::File, OpenPlatform::MacOs);
+    assert_eq!(program, "open");
+    assert_eq!(args, vec!["a&b.toml"]);
+}
+
+#[test]
+fn open_file_falls_back_to_folder_for_unexpected_project_files() {
+    let (mut h, temp, project_dir, hooks) =
+        open_fixture("r2-open-fallback", &[("good", "Good Sword")]);
+    let bat = project_dir.join("gfx/gfx023/evil.bat");
+    fs::create_dir_all(bat.parent().unwrap()).expect("gfx dir");
+    fs::write(&bat, b"@echo off\n").expect("evil bat");
+    let _ = h.render();
+    h.send(Msg::Help(HelpMsg::OpenExternalFile(
+        bat.to_string_lossy().into_owned(),
+    )));
+    let _ = h.render();
+    let output = h.app().output_lines.join("\n");
+    assert!(
+        output.contains("Open folder:") && !output.contains("Open file:"),
+        "unexpected file types only open their folder: {output}"
+    );
+    drop(hooks);
+    drop(temp);
 }
