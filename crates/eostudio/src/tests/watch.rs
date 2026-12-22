@@ -719,7 +719,8 @@ fn save_with_newer_disk_version_asks_keep_use_or_show_diff() {
 
 #[test]
 fn external_png_change_then_use_disk_reloads_bitmap_undo_and_caches() {
-    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r2-files-png-reload") else {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project_full("r2-files-png-reload")
+    else {
         return;
     };
     let paint_key = DocKey::GfxPaint {
@@ -1502,6 +1503,7 @@ fn r2_files_perf_external_reload_one_record_and_thousand_pngs() {
     } else {
         old_text.replacen("name = \"", "name = \"Perf ", 1)
     };
+    unshare_file(&record_path);
     fs::write(&record_path, edited).expect("write changed record");
     let started = Instant::now();
     let report = loaded.reload_changed(&NativeFs, &root, &[record_relative]);

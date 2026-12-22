@@ -858,6 +858,7 @@ fn capture_size(width: u32, height: u32, size: &str) {
         .join(format!("{}.toml", map_key.as_str()));
     let mut map_text = fs::read_to_string(&map_path).unwrap_or_default();
     map_text.push_str("\n# changed for the UX words screenshot\n");
+    unshare_file(&map_path);
     let _ = fs::write(&map_path, map_text);
     let git_panel = h.app().git_panel;
     h.ui().activate_panel(git_panel);

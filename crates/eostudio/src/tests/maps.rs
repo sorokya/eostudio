@@ -1453,8 +1453,9 @@ fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
 
     let root = project_dir.to_string_lossy().into_owned();
     let source = m7_a2_custom_maps_source("0.0.28");
-    fs::write(project_dir.join("schema/maps.toml"), source.as_bytes())
-        .expect("write custom maps schema");
+    let schema_path = project_dir.join("schema/maps.toml");
+    unshare_file(&schema_path);
+    fs::write(&schema_path, source.as_bytes()).expect("write custom maps schema");
     let mut project = Project::load(&NativeFs, &root).expect("reload project with custom schema");
     let map_schema = project.map_schema().expect("maps schema").clone();
     let map_key = m7_a2_find_aeven(&project);

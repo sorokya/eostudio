@@ -47,7 +47,9 @@ fn town_music_id(project: &Project, map_key: &Key) -> i32 {
 
 fn write_music_toml(project_dir: &Path, id: i32, name: &str) {
     let text = format!("# Display names for map music tracks.\n[tracks]\n{id} = \"{name}\"\n");
-    fs::write(project_dir.join("music.toml"), text).expect("write music.toml");
+    let path = project_dir.join("music.toml");
+    unshare_file(&path);
+    fs::write(&path, text).expect("write music.toml");
 }
 
 #[test]

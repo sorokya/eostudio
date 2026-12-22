@@ -6,6 +6,7 @@ mod client_data;
 mod coord_picker;
 mod docks;
 mod find;
+mod fixture;
 mod formulas;
 mod gfx;
 mod gfx_edit;

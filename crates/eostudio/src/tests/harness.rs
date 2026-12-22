@@ -14,6 +14,7 @@
 //! If a future test introduces shared mutable process-wide state, add a narrow
 //! lock here instead of serialising the whole suite.
 
+pub(super) use super::fixture::unshare_file;
 pub(super) use std::collections::{BTreeMap, BTreeSet};
 pub(super) use std::fs;
 pub(super) use std::path::{Path, PathBuf};
@@ -89,12 +90,58 @@ pub(super) fn perf_budget(label: &str, measured_ms: f64, budget_ms: f64, release
 
 pub(super) static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
+/// Removes per-test directories left by a crashed test process. Active test processes
+/// hold a lock on `.lock` inside their own directory, so they are left alone.
+fn sweep_stale_temp_dirs() {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with("eostudio-a1-") {
+            continue;
+        }
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let lock_path = path.join(".lock");
+        if lock_path.exists() {
+            let Ok(lock) = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&lock_path)
+            else {
+                continue;
+            };
+            #[allow(clippy::incompatible_msrv)]
+            if lock.try_lock().is_ok() {
+                drop(lock);
+                let _ = fs::remove_dir_all(&path);
+            }
+        } else {
+            let old = entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+                .is_some_and(|age| age > Duration::from_secs(3600));
+            if old {
+                let _ = fs::remove_dir_all(&path);
+            }
+        }
+    }
+}
+
 pub(super) struct TempDir {
     pub(super) path: PathBuf,
+    lock: Option<fs::File>,
 }
 
 impl TempDir {
     pub(super) fn new(label: &str) -> Self {
+        static SWEEP: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        SWEEP.get_or_init(sweep_stale_temp_dirs);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
@@ -104,12 +151,27 @@ impl TempDir {
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp test directory");
-        Self { path }
+        let lock_path = path.join(".lock");
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .expect("create temp test lock");
+        #[allow(clippy::incompatible_msrv)]
+        lock.try_lock().expect("lock temp test directory");
+        Self {
+            path,
+            lock: Some(lock),
+        }
     }
 }
 
 impl Drop for TempDir {
     fn drop(&mut self) {
+        // Close the lock before removing the folder (required on Windows).
+        drop(self.lock.take());
         let _ = fs::remove_dir_all(&self.path);
     }
 }
@@ -166,6 +228,11 @@ pub(super) fn read_tree(root: &Path) -> Vec<VanillaFile> {
 }
 
 pub(super) fn import_test_project(server: &Path, project_dir: &Path) {
+    super::fixture::materialize_server(server, project_dir);
+}
+
+/// Real server import for tests whose subject is importing itself.
+pub(super) fn real_import_test_project(server: &Path, project_dir: &Path) {
     let files = read_tree(server);
     let mut project = Project::from_preset("0.0.28", "A1 Test Project").expect("create preset");
     vanilla::import(&files, &mut project).expect("import vanilla server test data");
@@ -208,16 +275,12 @@ pub(super) fn read_client_tree(root: &Path) -> Vec<ClientFile> {
 }
 
 pub(super) fn import_tree_test_project(server: &Path, client_dir: &Path, project_dir: &Path) {
-    let vanillas = read_tree(server);
-    let clients = read_client_tree(client_dir);
-    let mut project =
-        Project::from_preset("0.0.28", "A3 Tree Test Project").expect("create preset");
-    vanilla::import(&vanillas, &mut project).expect("import vanilla server test data");
-    client::import(&clients, &mut project).expect("import vanilla client test data");
-    let root = project_dir.to_string_lossy().into_owned();
-    project
-        .save(&NativeFs, &root)
-        .expect("save imported project");
+    super::fixture::materialize_tree(server, client_dir, project_dir, false);
+}
+
+/// Full-copy tree fixture for tests that let Git rewrite files in the worktree.
+pub(super) fn import_tree_test_project_full(server: &Path, client_dir: &Path, project_dir: &Path) {
+    super::fixture::materialize_tree(server, client_dir, project_dir, true);
 }
 
 pub(super) fn first_item_rows(project: &Project, count: usize) -> Vec<(String, String)> {
@@ -278,16 +341,30 @@ pub(super) fn import_test_project_with_client(
     client_dir: &Path,
     project_dir: &Path,
 ) -> Project {
+    super::fixture::materialize_client(server, client_dir, project_dir);
+    super::fixture::client_project(server, client_dir)
+}
+
+/// Full-copy client fixture for tests whose external writer has a live file watcher.
+pub(super) fn import_test_project_with_client_full(
+    server: &Path,
+    client_dir: &Path,
+    project_dir: &Path,
+) -> Project {
+    super::fixture::materialize_client_full(server, client_dir, project_dir);
+    super::fixture::client_project(server, client_dir)
+}
+
+/// Real server + client import for tests whose subject is importing itself.
+pub(super) fn real_import_test_project_with_client(
+    server: &Path,
+    client_dir: &Path,
+    project_dir: &Path,
+) -> Project {
     let files = read_tree(server);
     let mut project = Project::from_preset("0.0.28", "A4 Test Project").expect("create preset");
     vanilla::import(&files, &mut project).expect("import vanilla server test data");
-    let client_files: Vec<ClientFile> = read_tree(client_dir)
-        .into_iter()
-        .map(|file| ClientFile {
-            path: file.path,
-            bytes: file.bytes,
-        })
-        .collect();
+    let client_files = read_client_tree(client_dir);
     client::import(&client_files, &mut project).expect("import vanilla client test data");
     let root = project_dir.to_string_lossy().into_owned();
     project
@@ -1343,6 +1420,29 @@ pub(super) fn g1_import_project(
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config dir");
     import_test_project_with_client(&server, &client_dir, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    Some((h, temp, hooks, project))
+}
+
+/// Like [`g1_import_project`], with independent files for tests that let another
+/// program rewrite files while the app's watcher is running.
+pub(super) fn g1_import_project_full(
+    label: &str,
+) -> Option<(Harness<App>, TempDir, TestHooks, std::sync::Arc<Project>)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project_with_client_full(&server, &client_dir, &project_dir);
     let hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     let deadline = Instant::now() + Duration::from_secs(60);

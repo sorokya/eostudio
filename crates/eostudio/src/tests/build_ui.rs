@@ -461,7 +461,7 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
     let project_dir = temp.path.join("project");
     let out_dir = temp.path.join("out_eoserv");
     fs::create_dir_all(&config).expect("create config dir");
-    import_test_project(&server, &project_dir);
+    real_import_test_project(&server, &project_dir);
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
@@ -726,7 +726,7 @@ fn m11_b_export_and_import_deep_dialog_end_to_end() {
     let project_dir = temp.path.join("project");
     let out_dir = temp.path.join("out_deep");
     fs::create_dir_all(&config).expect("create config dir");
-    import_test_project(&server, &project_dir);
+    real_import_test_project(&server, &project_dir);
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
@@ -1543,7 +1543,7 @@ fn import_flow_open_project_keep_or_replace_existing_data() {
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config dir");
-    import_test_project(&server, &project_dir);
+    real_import_test_project(&server, &project_dir);
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);

@@ -932,7 +932,7 @@ fn m10_b_screenshots_git_panel_record_and_map_diff() {
     let config = temp.path.join("config");
     let repo = temp.path.join("repo");
     init_repo(&repo);
-    import_tree_test_project(&server, &client_dir, &repo);
+    import_tree_test_project_full(&server, &client_dir, &repo);
     git_commit_all(&repo, "base project");
 
     let repo_text = repo.to_string_lossy().into_owned();
@@ -1289,7 +1289,7 @@ fn polish1_screenshots_record_diff_and_map_diff() {
     let config = temp.path.join("config");
     let repo = temp.path.join("repo");
     init_repo(&repo);
-    import_tree_test_project(&server, &client_dir, &repo);
+    import_tree_test_project_full(&server, &client_dir, &repo);
     git_commit_all(&repo, "base project");
 
     let repo_text = repo.to_string_lossy().into_owned();

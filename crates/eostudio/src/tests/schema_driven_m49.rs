@@ -1583,13 +1583,17 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
             .collect();
     let shops_source = preset_sources["shops"];
     let drops_source = preset_sources["drops"];
+    let shops_path = project_dir.join("schema/shops.toml");
+    let drops_path = project_dir.join("schema/drops.toml");
+    unshare_file(&shops_path);
+    unshare_file(&drops_path);
     fs::write(
-        project_dir.join("schema/shops.toml"),
+        &shops_path,
         m49h_custom_schema_source("shops", shops_source),
     )
     .expect("write custom shops schema");
     fs::write(
-        project_dir.join("schema/drops.toml"),
+        &drops_path,
         m49h_custom_schema_source("drops", drops_source),
     )
     .expect("write custom drops schema");

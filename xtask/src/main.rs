@@ -138,55 +138,60 @@ fn check() -> Result<()> {
             "warnings",
         ],
     )?;
-    cargo_step("test", &["test", "--workspace"])?;
-    cargo_step(
-        "test gpu",
-        &["test", "-p", "eostudio-render", "--features", "gpu"],
-    )?;
-    // bevel is a path dependency, so its own workspace tests (the dock snapshots, theme
-    // parts and examples) must pass too; run them in bevel's checkout.
-    let bevel_dir = workspace_root()
-        .join("../bevel")
-        .canonicalize()
-        .context("cannot find the sibling bevel workspace at ../bevel")?;
-    cargo_step_dir(
-        "bevel test",
-        &bevel_dir,
-        &["test", "--workspace", "--locked"],
-        &[],
-    )?;
+    with_fixture_run(|fixture_root| {
+        let envs = [("EOSTUDIO_TEST_FIXTURE_ROOT", fixture_root)];
+        cargo_step_env("test", &["test", "--workspace"], &envs)?;
+        cargo_step_env(
+            "test gpu",
+            &["test", "-p", "eostudio-render", "--features", "gpu"],
+            &envs,
+        )?;
+        // bevel is a path dependency, so its own workspace tests (the dock snapshots, theme
+        // parts and examples) must pass too; run them in bevel's checkout.
+        let bevel_dir = workspace_root()
+            .join("../bevel")
+            .canonicalize()
+            .context("cannot find the sibling bevel workspace at ../bevel")?;
+        cargo_step_dir(
+            "bevel test",
+            &bevel_dir,
+            &["test", "--workspace", "--locked"],
+            &envs,
+        )?;
 
-    const WASM_TARGET: &str = "wasm32-unknown-unknown";
-    if !target_installed(WASM_TARGET)? {
-        bail!(
-            "the {WASM_TARGET} target is not installed; install it with: rustup target add {WASM_TARGET}"
-        );
-    }
-    cargo_step(
-        "wasm build",
-        &[
-            "build",
-            "--target",
-            WASM_TARGET,
-            "-p",
-            "eostudio-render",
-            "-p",
-            "eostudio-core",
-            "-p",
-            "eostudio-egf",
-            "-p",
-            "eostudio-formats",
-            "-p",
-            "eostudio-quest",
-        ],
-    )?;
-    // Perf budgets are advisory during `check` unless explicitly strict.
-    let strict = env::var("EOSTUDIO_PERF_STRICT").is_ok_and(|value| value == "1");
-    if strict {
-        perf_steps(&[])
-    } else {
-        perf_steps(&[("EOSTUDIO_PERF_WARN_ONLY", "1")])
-    }
+        const WASM_TARGET: &str = "wasm32-unknown-unknown";
+        if !target_installed(WASM_TARGET)? {
+            bail!(
+                "the {WASM_TARGET} target is not installed; install it with: rustup target add {WASM_TARGET}"
+            );
+        }
+        cargo_step_env(
+            "wasm build",
+            &[
+                "build",
+                "--target",
+                WASM_TARGET,
+                "-p",
+                "eostudio-render",
+                "-p",
+                "eostudio-core",
+                "-p",
+                "eostudio-egf",
+                "-p",
+                "eostudio-formats",
+                "-p",
+                "eostudio-quest",
+            ],
+            &envs,
+        )?;
+        // Perf budgets are advisory during `check` unless explicitly strict.
+        let strict = env::var("EOSTUDIO_PERF_STRICT").is_ok_and(|value| value == "1");
+        let mut perf_envs = vec![("EOSTUDIO_TEST_FIXTURE_ROOT", fixture_root)];
+        if !strict {
+            perf_envs.push(("EOSTUDIO_PERF_WARN_ONLY", "1"));
+        }
+        perf_steps(&perf_envs)
+    })
 }
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -366,7 +371,51 @@ fn write_zip(archive: &Path, folder: &str, folder_dir: &Path) -> Result<()> {
 }
 
 fn perf() -> Result<()> {
-    perf_steps(&[])
+    with_fixture_run(|fixture_root| perf_steps(&[("EOSTUDIO_TEST_FIXTURE_ROOT", fixture_root)]))
+}
+
+/// Runs the test steps with a fresh shared fixture root and proves afterwards that every
+/// fixture variant kept its recorded content hash.
+fn with_fixture_run<T>(steps: impl FnOnce(&str) -> Result<T>) -> Result<T> {
+    let temp = env::temp_dir();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let root = temp.join(format!(
+        "eostudio-test-fixture-run-{}-{nanos}",
+        process::id()
+    ));
+    eostudio_testdata::fixture::sweep_stale_roots(&temp, "eostudio-test-fixture-run-", &root);
+    let lease = eostudio_testdata::fixture::RootLease::acquire(&root)
+        .with_context(|| format!("cannot create fixture root {}", root.display()))?;
+    let root_text = root.to_string_lossy().into_owned();
+    let result = steps(&root_text);
+    let verify = eostudio_testdata::fixture::verify_all_manifests(&root);
+    drop(lease);
+    let cleanup = if root.exists() {
+        fs::remove_dir_all(&root)
+            .with_context(|| format!("cannot remove fixture root {}", root.display()))
+    } else {
+        Ok(())
+    };
+    match (result, verify, cleanup) {
+        (Ok(value), Ok(()), Ok(())) => Ok(value),
+        (Err(error), Ok(()), Ok(())) => Err(error),
+        (Ok(_), Err(error), Ok(())) => Err(anyhow::anyhow!(error)),
+        (Ok(_), Ok(()), Err(error)) => Err(error),
+        (Ok(_), Err(verify), Err(cleanup)) => Err(anyhow::anyhow!(
+            "{verify}; cleanup also failed: {cleanup:#}"
+        )),
+        (Err(error), verification, cleanup) => {
+            if let Err(verify) = verification {
+                eprintln!("fixture hash check failed: {verify}");
+            }
+            if let Err(cleanup) = cleanup {
+                eprintln!("fixture cleanup failed: {cleanup:#}");
+            }
+            Err(error)
+        }
+    }
 }
 
 fn perf_steps(envs: &[(&str, &str)]) -> Result<()> {
@@ -444,4 +493,53 @@ fn target_installed(target: &str) -> Result<bool> {
         .join(target)
         .join("lib")
         .is_dir())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixture_run_verifies_and_removes_its_root() {
+        let seen = std::cell::RefCell::new(None);
+        with_fixture_run(|root| {
+            let root_path = PathBuf::from(root);
+            let fixture = root_path.join("sample");
+            fs::create_dir_all(&fixture).context("create fixture")?;
+            fs::write(fixture.join("file.toml"), b"ok").context("write fixture")?;
+            eostudio_testdata::fixture::write_manifest(
+                &fixture,
+                &root_path.join("sample.manifest"),
+            )
+            .map_err(|error| anyhow::anyhow!(error))?;
+            *seen.borrow_mut() = Some(root_path);
+            Ok::<(), anyhow::Error>(())
+        })
+        .expect("fixture run passes");
+        let root = seen.into_inner().expect("root recorded");
+        assert!(!root.exists(), "fixture root removed");
+    }
+
+    #[test]
+    fn fixture_run_fails_when_a_fixture_changes() {
+        let seen = std::cell::RefCell::new(None);
+        let error = with_fixture_run(|root| {
+            let root_path = PathBuf::from(root);
+            let fixture = root_path.join("sample");
+            fs::create_dir_all(&fixture).context("create fixture")?;
+            fs::write(fixture.join("file.toml"), b"ok").context("write fixture")?;
+            eostudio_testdata::fixture::write_manifest(
+                &fixture,
+                &root_path.join("sample.manifest"),
+            )
+            .map_err(|error| anyhow::anyhow!(error))?;
+            fs::write(fixture.join("file.toml"), b"changed").context("change fixture")?;
+            *seen.borrow_mut() = Some(root_path);
+            Ok::<(), anyhow::Error>(())
+        })
+        .expect_err("changed fixture fails");
+        assert!(error.to_string().contains("changed"), "{error}");
+        let root = seen.into_inner().expect("root recorded");
+        assert!(!root.exists(), "fixture root removed after failed check");
+    }
 }
