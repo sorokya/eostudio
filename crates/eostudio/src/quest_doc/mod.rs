@@ -1162,10 +1162,14 @@ pub fn undo_label(doc: &QuestDoc, undo: bool) -> Option<&'static str> {
     }
 }
 
-/// Updates the quest saved point after the project has been saved.
-pub fn mark_saved(app: &mut App) {
+/// Updates quest saved points except for quests whose files were kept dirty.
+pub fn mark_saved_except(app: &mut App, excluded: &std::collections::BTreeSet<String>) {
     for document in &mut app.documents {
         if let Some(quest) = document.quest.as_mut() {
+            let path = format!("quests/{}.{}", quest.key, quest.dialect.extension());
+            if excluded.contains(&path) {
+                continue;
+            }
             quest.saved = quest.current.clone();
             quest.saved_dialect = quest.dialect;
         }

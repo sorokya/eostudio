@@ -107,20 +107,12 @@ pub enum GitMsg {
     MarkResolved {
         path: String,
     },
-    /// Alias for [`GitMsg::MarkResolved`].
-    MarkAsResolved {
-        path: String,
-    },
     /// Open a conflicted/changed project file in its normal editor tab.
     OpenFile {
         path: String,
     },
     /// Discard working tree changes and put a file back to its last commit.
     DiscardChanges {
-        path: String,
-    },
-    /// Alias for [`GitMsg::DiscardChanges`].
-    Discard {
         path: String,
     },
     UseMineAll,
@@ -230,7 +222,6 @@ pub enum GitOperation {
 
 /// Commands in a Git changes-row context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // alias variants accepted by scripted callers/tests
 pub enum GitRowAction {
     Diff,
     Stage,
@@ -239,10 +230,8 @@ pub enum GitRowAction {
     UseMine,
     UseTheirs,
     MarkResolved,
-    MarkAsResolved,
     OpenFile,
     DiscardChanges,
-    Discard,
 }
 
 /// Pending confirmation / save prompt opened by a Git action.
@@ -251,8 +240,21 @@ pub enum GitConfirmKind {
     Commit,
     SwitchBranch(String),
     Pull,
+    UseMine {
+        path: String,
+    },
+    UseTheirs {
+        path: String,
+    },
+    UseMineAll,
+    UseTheirsAll,
+    MarkResolved {
+        path: String,
+    },
     DiscardRow(String),
     AbortMerge,
+    /// A pull finished while the open project still has unsaved edits.
+    PullFinished,
 }
 
 /// Which branch modal dialog is open.

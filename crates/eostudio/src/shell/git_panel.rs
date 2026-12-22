@@ -106,12 +106,27 @@ pub struct BranchDialog {
     pub selected: Option<usize>,
 }
 
+/// What a Git confirmation dialog is being used for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitConfirmPurpose {
+    /// Ask Save / Discard Changes / Cancel before a reloading action.
+    RunAction,
+    /// Final Discard Changes or Abort Merge confirmation.
+    ConfirmAction,
+    /// Commit prompt: Save and Commit / Commit Without Saving / Cancel.
+    Commit,
+    /// Pull finished while edits are unsaved: Keep My Edits / Reload from Disk.
+    PullFinished,
+}
+
 /// The open Git confirmation / save prompt.
 #[derive(Debug)]
 #[allow(dead_code)] // handles retained for tests
 pub struct GitConfirmDialog {
     pub form: FormId,
     pub kind: GitConfirmKind,
+    pub purpose: GitConfirmPurpose,
+    pub protected_paths: Vec<String>,
     pub heading: Handle<Label>,
     pub detail: Handle<Label>,
 }
@@ -140,6 +155,8 @@ pub struct GitPanelState {
     pub network_task: Option<bevel::Task>,
     pub dialog: Option<BranchDialog>,
     pub confirm_dialog: Option<GitConfirmDialog>,
+    /// Notice shown while a finished pull waits on unsaved edits.
+    pub pull_notice: Option<String>,
 }
 
 impl GitPanelState {
@@ -169,6 +186,7 @@ impl GitPanelState {
             network_task: None,
             dialog: None,
             confirm_dialog: None,
+            pull_notice: None,
         }
     }
 }
@@ -776,6 +794,8 @@ fn refresh_git_ui(app: &mut App, ui: &mut Ui<Msg>) {
         "No Git repository. Use Git > Initialize Repository to create one.".to_owned()
     } else if !app.git.git_available {
         "Git is not installed; pull, push and fetch are unavailable.".to_owned()
+    } else if let Some(message) = app.git.pull_notice.clone() {
+        message
     } else if let Some(name) = blocking_name {
         format!(
             "{} in progress. Finish it in another Git tool; committing is disabled.",
@@ -926,6 +946,17 @@ fn plain_git_error(operation: &str, error: &str) -> String {
     {
         return "The remote has changes you do not have. Pull before pushing.".to_owned();
     }
+    if lower.contains("git lfs") {
+        return "Git LFS is needed to restore this file. Install Git LFS and try again.".to_owned();
+    }
+    if lower.contains("filter") || lower.contains("driver") {
+        return "Git could not run a file filter for this repository. Check your Git filter configuration and try again."
+            .to_owned();
+    }
+    if lower.contains("explicit choice") {
+        return "Choose Use Mine, Use Theirs or Mark as Resolved for this conflicted file first."
+            .to_owned();
+    }
     if lower.contains("merge conflict markers") {
         return "Remove the merge conflict markers before staging this file.".to_owned();
     }
@@ -1000,6 +1031,7 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
     app.git.rows.clear();
     app.git.remotes.clear();
     app.git.operation = RepoOperation::None;
+    app.git.pull_notice = None;
     app.git.notice.clear();
     app.git.notice_error = false;
     app.git.message.clear();
@@ -1074,6 +1106,7 @@ pub(crate) fn project_closed(app: &mut App, ui: &mut Ui<Msg>) {
     app.git.status.clear();
     app.git.rows.clear();
     app.git.operation = RepoOperation::None;
+    app.git.pull_notice = None;
     app.git.branches = BranchList {
         current: None,
         branches: Vec::new(),
@@ -1089,6 +1122,7 @@ pub(crate) fn project_closed(app: &mut App, ui: &mut Ui<Msg>) {
 /// Refreshes after a successful project save.
 pub(crate) fn refresh_after_save(app: &mut App, ui: &mut Ui<Msg>) {
     if app.git.repo_root.is_some() {
+        app.git.pull_notice = None;
         refresh_git(app, ui);
     }
 }
@@ -1196,13 +1230,9 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
         GitMsg::CreateBranch { name } => create_branch(app, ui, &name),
         GitMsg::UseMine { path } => resolve_one_conflict(app, ui, &path, ConflictSide::Mine),
         GitMsg::UseTheirs { path } => resolve_one_conflict(app, ui, &path, ConflictSide::Theirs),
-        GitMsg::MarkResolved { path } | GitMsg::MarkAsResolved { path } => {
-            mark_resolved(app, ui, &path)
-        }
+        GitMsg::MarkResolved { path } => mark_resolved(app, ui, &path),
         GitMsg::OpenFile { path } => open_file_path(app, ui, &path),
-        GitMsg::DiscardChanges { path } | GitMsg::Discard { path } => {
-            request_discard_row(app, ui, &path)
-        }
+        GitMsg::DiscardChanges { path } => request_discard_row(app, ui, &path),
         GitMsg::UseMineAll => resolve_all_conflicts(app, ui, ConflictSide::Mine),
         GitMsg::UseTheirsAll => resolve_all_conflicts(app, ui, ConflictSide::Theirs),
         GitMsg::AbortMerge => request_abort_merge(app, ui),
@@ -1236,13 +1266,9 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
                 GitRowAction::UseTheirs => {
                     resolve_one_conflict(app, ui, &entry.path, ConflictSide::Theirs);
                 }
-                GitRowAction::MarkResolved | GitRowAction::MarkAsResolved => {
-                    mark_resolved(app, ui, &entry.path)
-                }
+                GitRowAction::MarkResolved => mark_resolved(app, ui, &entry.path),
                 GitRowAction::OpenFile => open_file_path(app, ui, &entry.path),
-                GitRowAction::DiscardChanges | GitRowAction::Discard => {
-                    request_discard_row(app, ui, &entry.path)
-                }
+                GitRowAction::DiscardChanges => request_discard_row(app, ui, &entry.path),
             }
         }
         GitMsg::OpenHistory { path } => open_history(app, ui, path),
@@ -1266,22 +1292,33 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
                     for line in output.lines {
                         app.log_output(ui, line);
                     }
-                    let plain = match operation {
-                        GitOperation::Pull => "Pulled from the remote.".to_owned(),
-                        GitOperation::Push => "Pushed to the remote.".to_owned(),
-                        GitOperation::Fetch => "Fetched from the remote.".to_owned(),
-                    };
                     if matches!(operation, GitOperation::Pull) {
-                        crate::shell::git_reload::reload_project_from_disk(app, ui);
+                        handle_pull_finished(app, ui, None, "Pulled from the remote.".to_owned());
+                    } else {
+                        let plain = match operation {
+                            GitOperation::Pull => unreachable!(),
+                            GitOperation::Push => "Pushed to the remote.".to_owned(),
+                            GitOperation::Fetch => "Fetched from the remote.".to_owned(),
+                        };
+                        app.git.notice = plain.clone();
+                        app.git.notice_error = false;
+                        status::set_message(ui, app.status, plain);
                     }
-                    app.git.notice = plain.clone();
-                    app.git.notice_error = false;
-                    status::set_message(ui, app.status, plain);
                 }
                 Err(error) => {
                     let op = operation_label(operation);
                     let plain = plain_git_error(op, &error);
-                    set_error_notice(app, ui, plain, format!("git {op} failed: {error}"));
+                    if matches!(operation, GitOperation::Pull) {
+                        app.log_output(ui, format!("git pull failed: {error}"));
+                        handle_pull_finished(
+                            app,
+                            ui,
+                            Some(plain),
+                            "Pulled from the remote.".to_owned(),
+                        );
+                    } else {
+                        set_error_notice(app, ui, plain, format!("git {op} failed: {error}"));
+                    }
                 }
             }
             refresh_git_ui(app, ui);
@@ -1379,22 +1416,6 @@ fn display_name(app: &App, path: &str) -> String {
     )
 }
 
-fn doc_path(app: &App, key: &DocKey) -> Option<String> {
-    match key {
-        DocKey::Record { table, key } => Some(format!("{table}/{key}.toml")),
-        DocKey::Map(key) => Some(format!("maps/{key}.toml")),
-        DocKey::Quest(key) => app
-            .open
-            .as_ref()
-            .and_then(|open| open.project.quests.get(key))
-            .map(|source| format!("quests/{key}.{}", source.dialect.extension())),
-        DocKey::Text(file) => Some(format!("client/{file}")),
-        DocKey::Formulas => Some("formulas.toml".to_owned()),
-        DocKey::Schema(table) => Some(format!("schema/{table}.toml")),
-        _ => None,
-    }
-}
-
 fn stage_paths(app: &mut App, ui: &mut Ui<Msg>, paths: &[String]) -> Option<StageOutcome> {
     if paths.is_empty() {
         return Some(StageOutcome::default());
@@ -1405,28 +1426,27 @@ fn stage_paths(app: &mut App, ui: &mut Ui<Msg>, paths: &[String]) -> Option<Stag
     });
     match result {
         Ok(outcome) => {
-            if !outcome.refused_conflict_markers.is_empty() {
-                let names: Vec<String> = outcome
-                    .refused_conflict_markers
-                    .iter()
-                    .map(|path| display_name(app, path))
-                    .collect();
-                let refused_message = if names.len() == 1 {
-                    format!(
-                        "Cannot stage {}: remove the merge conflict markers first.",
-                        names[0]
-                    )
-                } else {
-                    format!(
-                        "Cannot stage {}: remove the merge conflict markers first.",
-                        names.join(", ")
-                    )
-                };
+            if !outcome.refused_conflict_markers.is_empty() || !outcome.refused_conflicts.is_empty()
+            {
+                let mut details = Vec::new();
+                if !outcome.refused_conflict_markers.is_empty() {
+                    let names = display_list(app, &outcome.refused_conflict_markers);
+                    details.push(format!(
+                        "Cannot stage {names}: remove the merge conflict markers first."
+                    ));
+                }
+                if !outcome.refused_conflicts.is_empty() {
+                    let names = display_list(app, &outcome.refused_conflicts);
+                    details.push(format!(
+                        "Cannot stage {names}: choose Use Mine, Use Theirs or Mark as Resolved first."
+                    ));
+                }
+                let refused = details.join(" ");
                 let message = if outcome.staged.is_empty() {
-                    refused_message
+                    refused
                 } else {
                     format!(
-                        "Staged {} file{}. {refused_message}",
+                        "Staged {} file{}. {refused}",
                         outcome.staged.len(),
                         if outcome.staged.len() == 1 { "" } else { "s" }
                     )
@@ -1434,8 +1454,9 @@ fn stage_paths(app: &mut App, ui: &mut Ui<Msg>, paths: &[String]) -> Option<Stag
                 app.log_output(
                     ui,
                     format!(
-                        "Git stage refused conflicted files with markers: {}",
-                        outcome.refused_conflict_markers.join(", ")
+                        "Git stage refused conflicts: {} {}",
+                        outcome.refused_conflict_markers.join(", "),
+                        outcome.refused_conflicts.join(", ")
                     ),
                 );
                 app.git.notice = message.clone();
@@ -1479,11 +1500,43 @@ fn unstage_paths(app: &mut App, ui: &mut Ui<Msg>, paths: &[String]) {
         repo.unstage(&refs).map_err(|error| error.to_string())
     });
     match result {
-        Ok(()) => {
-            let message = if paths.len() == 1 {
-                format!("Unstaged {}", display_name(app, &paths[0]))
+        Ok(outcome) => {
+            if !outcome.skipped_conflicted.is_empty() {
+                let names = display_list(app, &outcome.skipped_conflicted);
+                let prefix = if outcome.unstaged.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "Unstaged {} file{}. ",
+                        outcome.unstaged.len(),
+                        if outcome.unstaged.len() == 1 { "" } else { "s" }
+                    )
+                };
+                let message = format!(
+                    "{prefix}Cannot unstage {names}: still in conflict. Choose Use Mine, Use Theirs or Mark as Resolved first."
+                );
+                app.log_output(
+                    ui,
+                    format!(
+                        "Git unstage skipped conflicted files: {}",
+                        outcome.skipped_conflicted.join(", ")
+                    ),
+                );
+                app.git.notice = message.clone();
+                app.git.notice_error = true;
+                status::set_message(ui, app.status, message);
+                refresh_git(app, ui);
+                return;
+            }
+            let message = if outcome.unstaged.len() <= 1 {
+                let path = outcome
+                    .unstaged
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| paths[0].clone());
+                format!("Unstaged {}", display_name(app, &path))
             } else {
-                format!("Unstaged {} paths", paths.len())
+                format!("Unstaged {} paths", outcome.unstaged.len())
             };
             app.log_output(ui, message.clone());
             app.git.notice = message.clone();
@@ -1499,6 +1552,168 @@ fn unstage_paths(app: &mut App, ui: &mut Ui<Msg>, paths: &[String]) {
     }
 }
 
+fn display_list(app: &App, paths: &[String]) -> String {
+    let names: Vec<String> = paths.iter().map(|path| display_name(app, path)).collect();
+    match names.len() {
+        0 => String::new(),
+        1 => names[0].clone(),
+        2 => format!("{} and {}", names[0], names[1]),
+        _ => {
+            let mut out = names[..names.len() - 1].join(", ");
+            if let Some(last) = names.last() {
+                out.push_str(&format!(" and {last}"));
+            }
+            out
+        }
+    }
+}
+
+fn unsaved_paths_in_app(app: &App) -> std::collections::BTreeSet<String> {
+    let project = app.open.as_ref().map(|open| open.project.as_ref());
+    let mut paths: std::collections::BTreeSet<String> = app
+        .open
+        .as_ref()
+        .map(|open| open.project.dirty_paths())
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    for document in &app.documents {
+        if !document.dirty {
+            continue;
+        }
+        if let Some(path) = crate::shell::git_reload::document_repo_path(project, &document.key) {
+            paths.insert(path);
+        }
+    }
+    paths
+}
+
+fn protected_for_kind(app: &App, kind: &GitConfirmKind, extra: Vec<String>) -> Vec<String> {
+    let mut paths = std::collections::BTreeSet::new();
+    for entry in &app.git.status {
+        if entry.conflicted {
+            paths.insert(entry.path.clone());
+        }
+        if matches!(kind, GitConfirmKind::AbortMerge) && entry.staged.is_some() {
+            paths.insert(entry.path.clone());
+        }
+    }
+    for path in extra {
+        paths.insert(path);
+    }
+    paths.into_iter().collect()
+}
+
+fn save_discard_prompt(app: &App, kind: &GitConfirmKind, replaced: &[String]) -> (String, String) {
+    let heading = match kind {
+        GitConfirmKind::SwitchBranch(name) => {
+            format!("Save your changes before switching to {name}?")
+        }
+        GitConfirmKind::Pull => "Save your changes before pulling?".to_owned(),
+        GitConfirmKind::UseMine { .. }
+        | GitConfirmKind::UseTheirs { .. }
+        | GitConfirmKind::UseMineAll
+        | GitConfirmKind::UseTheirsAll
+        | GitConfirmKind::MarkResolved { .. } => {
+            "Save your changes before resolving conflicts?".to_owned()
+        }
+        GitConfirmKind::DiscardRow(_) => {
+            "Save your changes before discarding this file?".to_owned()
+        }
+        GitConfirmKind::AbortMerge => "Save your changes before aborting the merge?".to_owned(),
+        GitConfirmKind::Commit => "Save your changes before committing?".to_owned(),
+        GitConfirmKind::PullFinished => "Save your changes?".to_owned(),
+    };
+    let mut detail = match kind {
+        GitConfirmKind::SwitchBranch(_) => {
+            "You have unsaved edits. Save them, or discard them and switch branches with the files on disk."
+                .to_owned()
+        }
+        GitConfirmKind::Pull => {
+            "You have unsaved edits. Save them, or discard them and pull with the files on disk."
+                .to_owned()
+        }
+        GitConfirmKind::AbortMerge => {
+            "You have unsaved edits. Save them, or discard them and abort the merge.".to_owned()
+        }
+        GitConfirmKind::DiscardRow(_) => {
+            "You have unsaved edits. Save them, or discard them and put this file back to its last committed state."
+                .to_owned()
+        }
+        _ => {
+            "You have unsaved edits. Save them, or discard them and continue with the files on disk."
+                .to_owned()
+        }
+    };
+    if !replaced.is_empty() {
+        detail.push_str(&format!(
+            " Your unsaved edits to {} will be replaced.",
+            display_list(app, replaced)
+        ));
+    }
+    (heading, detail)
+}
+
+/// The one gate that asks before any Git action reloads the project. Every
+/// action that reloads from disk is requested through here.
+fn request_reloading_action(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    kind: GitConfirmKind,
+    extra_protected: Vec<String>,
+) {
+    let protected = protected_for_kind(app, &kind, extra_protected);
+    if !app.has_unsaved_changes() {
+        run_reloading_action(app, ui, &kind);
+        return;
+    }
+    let unsaved = unsaved_paths_in_app(app);
+    let replaced: Vec<String> = protected
+        .iter()
+        .filter(|path| unsaved.contains(*path))
+        .cloned()
+        .collect();
+    let (heading, detail) = save_discard_prompt(app, &kind, &replaced);
+    let refresh_branch_ui = matches!(kind, GitConfirmKind::SwitchBranch(_));
+    show_git_confirm(
+        app,
+        ui,
+        GitConfirmPurpose::RunAction,
+        kind,
+        protected,
+        "Unsaved Changes",
+        &heading,
+        &detail,
+        &[
+            ("&Save", ModalResult::Yes),
+            ("&Discard Changes", ModalResult::No),
+            ("Cancel", ModalResult::Cancel),
+        ],
+    );
+    if refresh_branch_ui {
+        refresh_git_ui(app, ui);
+    }
+}
+
+fn run_reloading_action(app: &mut App, ui: &mut Ui<Msg>, kind: &GitConfirmKind) {
+    match kind {
+        GitConfirmKind::SwitchBranch(name) => switch_branch_now(app, ui, name),
+        GitConfirmKind::Pull => start_network_now(app, ui, GitOperation::Pull),
+        GitConfirmKind::UseMine { path } => {
+            resolve_one_conflict_now(app, ui, path, ConflictSide::Mine)
+        }
+        GitConfirmKind::UseTheirs { path } => {
+            resolve_one_conflict_now(app, ui, path, ConflictSide::Theirs)
+        }
+        GitConfirmKind::UseMineAll => resolve_all_conflicts_now(app, ui, ConflictSide::Mine),
+        GitConfirmKind::UseTheirsAll => resolve_all_conflicts_now(app, ui, ConflictSide::Theirs),
+        GitConfirmKind::MarkResolved { path } => mark_resolved_now(app, ui, path),
+        GitConfirmKind::DiscardRow(path) => show_discard_confirmation(app, ui, path),
+        GitConfirmKind::AbortMerge => show_abort_confirmation(app, ui),
+        GitConfirmKind::Commit | GitConfirmKind::PullFinished => {}
+    }
+}
+
 fn commit(app: &mut App, ui: &mut Ui<Msg>) {
     let message = app.git.message.trim().to_owned();
     if message.is_empty() {
@@ -1506,13 +1721,29 @@ fn commit(app: &mut App, ui: &mut Ui<Msg>) {
         return;
     }
     if app.has_unsaved_changes() {
+        let protected = protected_for_kind(app, &GitConfirmKind::Commit, Vec::new());
+        let unsaved = unsaved_paths_in_app(app);
+        let replaced: Vec<String> = protected
+            .iter()
+            .filter(|path| unsaved.contains(*path))
+            .cloned()
+            .collect();
+        let mut detail = "You have unsaved edits. Save them and include them in this commit, or commit only the changes already staged.".to_owned();
+        if !replaced.is_empty() {
+            detail.push_str(&format!(
+                " Your unsaved edits to {} will be replaced.",
+                display_list(app, &replaced)
+            ));
+        }
         show_git_confirm(
             app,
             ui,
+            GitConfirmPurpose::Commit,
             GitConfirmKind::Commit,
+            protected,
             "Unsaved Changes",
             "Save your changes before committing?",
-            "You have unsaved edits. Save them and include them in this commit, or commit only the changes already staged.",
+            &detail,
             &[
                 ("Save and &Commit", ModalResult::Yes),
                 ("Commit &Without Saving", ModalResult::No),
@@ -1524,29 +1755,37 @@ fn commit(app: &mut App, ui: &mut Ui<Msg>) {
     commit_now(app, ui);
 }
 
-fn commit_on_confirmed(app: &mut App, ui: &mut Ui<Msg>, save_first: bool) {
+fn commit_on_confirmed(app: &mut App, ui: &mut Ui<Msg>, save_first: bool, protected: &[String]) {
     if save_first {
-        let mut paths = app
+        let excluded: std::collections::BTreeSet<String> = protected.iter().cloned().collect();
+        let project = app.open.as_ref().map(|open| open.project.as_ref());
+        let mut paths: Vec<String> = app
             .open
             .as_ref()
             .map(|open| open.project.dirty_paths())
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|path| !excluded.contains(path))
+            .collect();
         for document in &app.documents {
             if document.dirty
-                && let Some(path) = doc_path(app, &document.key)
+                && let Some(path) =
+                    crate::shell::git_reload::document_repo_path(project, &document.key)
+                && !excluded.contains(&path)
                 && !paths.contains(&path)
             {
                 paths.push(path);
             }
         }
-        if !app.save_project(ui) {
+        if !app.save_project_excluding(ui, protected) {
             return;
         }
         if !paths.is_empty() {
             let Some(outcome) = stage_paths(app, ui, &paths) else {
                 return;
             };
-            if !outcome.refused_conflict_markers.is_empty() {
+            if !outcome.refused_conflict_markers.is_empty() || !outcome.refused_conflicts.is_empty()
+            {
                 return;
             }
         }
@@ -1583,24 +1822,12 @@ fn commit_now(app: &mut App, ui: &mut Ui<Msg>) {
 }
 
 fn request_switch_branch(app: &mut App, ui: &mut Ui<Msg>, name: &str) {
-    if app.has_unsaved_changes() {
-        show_git_confirm(
-            app,
-            ui,
-            GitConfirmKind::SwitchBranch(name.to_owned()),
-            "Unsaved Changes",
-            &format!("Save your changes before switching to {name}?"),
-            "You have unsaved edits. Save them, or discard them and switch branches with the files on disk.",
-            &[
-                ("&Save", ModalResult::Yes),
-                ("&Discard Changes", ModalResult::No),
-                ("Cancel", ModalResult::Cancel),
-            ],
-        );
-        refresh_git_ui(app, ui);
-        return;
-    }
-    switch_branch_now(app, ui, name);
+    request_reloading_action(
+        app,
+        ui,
+        GitConfirmKind::SwitchBranch(name.to_owned()),
+        Vec::new(),
+    );
 }
 
 fn switch_branch_now(app: &mut App, ui: &mut Ui<Msg>, name: &str) {
@@ -1610,7 +1837,7 @@ fn switch_branch_now(app: &mut App, ui: &mut Ui<Msg>, name: &str) {
         Ok(()) => {
             let message = format!("Switched to branch {name}");
             app.log_output(ui, message.clone());
-            crate::shell::git_reload::reload_project_from_disk(app, ui);
+            let _ = crate::shell::git_reload::reload_project_from_disk(app, ui);
             app.git.notice = message.clone();
             app.git.notice_error = false;
             status::set_message(ui, app.status, message);
@@ -1626,6 +1853,18 @@ fn switch_branch_now(app: &mut App, ui: &mut Ui<Msg>, name: &str) {
 }
 
 fn resolve_one_conflict(app: &mut App, ui: &mut Ui<Msg>, path: &str, side: ConflictSide) {
+    let kind = match side {
+        ConflictSide::Mine => GitConfirmKind::UseMine {
+            path: path.to_owned(),
+        },
+        ConflictSide::Theirs => GitConfirmKind::UseTheirs {
+            path: path.to_owned(),
+        },
+    };
+    request_reloading_action(app, ui, kind, vec![path.to_owned()]);
+}
+
+fn resolve_one_conflict_now(app: &mut App, ui: &mut Ui<Msg>, path: &str, side: ConflictSide) {
     let result = repo_for_state(app)
         .and_then(|repo| repo.resolve_conflict(path, side).map_err(|e| e.to_string()));
     match result {
@@ -1636,7 +1875,7 @@ fn resolve_one_conflict(app: &mut App, ui: &mut Ui<Msg>, path: &str, side: Confl
             };
             let message = format!("{verb} {}", display_name(app, path));
             app.log_output(ui, message.clone());
-            crate::shell::git_reload::reload_project_from_disk(app, ui);
+            let _ = crate::shell::git_reload::reload_project_from_disk(app, ui);
             app.git.notice = message.clone();
             app.git.notice_error = false;
             status::set_message(ui, app.status, message);
@@ -1651,6 +1890,14 @@ fn resolve_one_conflict(app: &mut App, ui: &mut Ui<Msg>, path: &str, side: Confl
 }
 
 fn resolve_all_conflicts(app: &mut App, ui: &mut Ui<Msg>, side: ConflictSide) {
+    let kind = match side {
+        ConflictSide::Mine => GitConfirmKind::UseMineAll,
+        ConflictSide::Theirs => GitConfirmKind::UseTheirsAll,
+    };
+    request_reloading_action(app, ui, kind, Vec::new());
+}
+
+fn resolve_all_conflicts_now(app: &mut App, ui: &mut Ui<Msg>, side: ConflictSide) {
     let result = repo_for_state(app)
         .and_then(|repo| repo.resolve_all_conflicts(side).map_err(|e| e.to_string()));
     match result {
@@ -1668,7 +1915,7 @@ fn resolve_all_conflicts(app: &mut App, ui: &mut Ui<Msg>, side: ConflictSide) {
                 ),
             };
             app.log_output(ui, message.clone());
-            crate::shell::git_reload::reload_project_from_disk(app, ui);
+            let _ = crate::shell::git_reload::reload_project_from_disk(app, ui);
             app.git.notice = message.clone();
             app.git.notice_error = false;
             status::set_message(ui, app.status, message);
@@ -1683,17 +1930,54 @@ fn resolve_all_conflicts(app: &mut App, ui: &mut Ui<Msg>, side: ConflictSide) {
 }
 
 fn mark_resolved(app: &mut App, ui: &mut Ui<Msg>, path: &str) {
-    let Some(outcome) = stage_paths(app, ui, &[path.to_owned()]) else {
-        return;
-    };
-    if outcome.refused_conflict_markers.is_empty() && !outcome.staged.is_empty() {
-        let message = format!("Marked {} as resolved", display_name(app, path));
-        app.log_output(ui, message.clone());
-        crate::shell::git_reload::reload_project_from_disk(app, ui);
-        app.git.notice = message.clone();
-        app.git.notice_error = false;
-        status::set_message(ui, app.status, message);
-        refresh_git(app, ui);
+    request_reloading_action(
+        app,
+        ui,
+        GitConfirmKind::MarkResolved {
+            path: path.to_owned(),
+        },
+        vec![path.to_owned()],
+    );
+}
+
+fn mark_resolved_now(app: &mut App, ui: &mut Ui<Msg>, path: &str) {
+    let result =
+        repo_for_state(app).and_then(|repo| repo.mark_resolved(path).map_err(|e| e.to_string()));
+    match result {
+        Ok(outcome) => {
+            if !outcome.refused_conflict_markers.is_empty() {
+                let name = display_name(app, path);
+                let message = format!(
+                    "Cannot mark {name} as resolved: remove the merge conflict markers first."
+                );
+                app.log_output(
+                    ui,
+                    format!(
+                        "Git mark resolved refused conflicted files with markers: {}",
+                        outcome.refused_conflict_markers.join(", ")
+                    ),
+                );
+                app.git.notice = message.clone();
+                app.git.notice_error = true;
+                status::set_message(ui, app.status, message);
+                refresh_git(app, ui);
+                return;
+            }
+            if !outcome.staged.is_empty() {
+                let message = format!("Marked {} as resolved", display_name(app, path));
+                app.log_output(ui, message.clone());
+                let _ = crate::shell::git_reload::reload_project_from_disk(app, ui);
+                app.git.notice = message.clone();
+                app.git.notice_error = false;
+                status::set_message(ui, app.status, message);
+                refresh_git(app, ui);
+            }
+        }
+        Err(error) => {
+            let plain = plain_git_error("mark resolved", &error);
+            set_error_notice(app, ui, plain, format!("Git mark resolved failed: {error}"));
+            refresh_git_ui(app, ui);
+        }
     }
 }
 
@@ -1737,6 +2021,15 @@ fn open_file_path(app: &mut App, ui: &mut Ui<Msg>, path: &str) {
 }
 
 fn request_discard_row(app: &mut App, ui: &mut Ui<Msg>, path: &str) {
+    request_reloading_action(
+        app,
+        ui,
+        GitConfirmKind::DiscardRow(path.to_owned()),
+        vec![path.to_owned()],
+    );
+}
+
+fn show_discard_confirmation(app: &mut App, ui: &mut Ui<Msg>, path: &str) {
     let Some(entry) = app.git.rows.iter().find(|row| row.path == path).cloned() else {
         return;
     };
@@ -1750,7 +2043,9 @@ fn request_discard_row(app: &mut App, ui: &mut Ui<Msg>, path: &str) {
     show_git_confirm(
         app,
         ui,
+        GitConfirmPurpose::ConfirmAction,
         GitConfirmKind::DiscardRow(path.to_owned()),
+        Vec::new(),
         "Discard Changes",
         &heading,
         &detail,
@@ -1768,7 +2063,7 @@ fn discard_row_now(app: &mut App, ui: &mut Ui<Msg>, path: &str) {
         Ok(()) => {
             let message = format!("Discarded changes to {}", display_name(app, path));
             app.log_output(ui, message.clone());
-            crate::shell::git_reload::reload_project_from_disk(app, ui);
+            let _ = crate::shell::git_reload::reload_project_from_disk(app, ui);
             app.git.notice = message.clone();
             app.git.notice_error = false;
             status::set_message(ui, app.status, message);
@@ -1783,6 +2078,14 @@ fn discard_row_now(app: &mut App, ui: &mut Ui<Msg>, path: &str) {
 }
 
 fn request_abort_merge(app: &mut App, ui: &mut Ui<Msg>) {
+    if !app.git.operation.merge_in_progress() {
+        set_notice(app, ui, "No merge is in progress".to_owned());
+        return;
+    }
+    request_reloading_action(app, ui, GitConfirmKind::AbortMerge, Vec::new());
+}
+
+fn show_abort_confirmation(app: &mut App, ui: &mut Ui<Msg>) {
     if !app.git.operation.merge_in_progress() {
         set_notice(app, ui, "No merge is in progress".to_owned());
         return;
@@ -1808,7 +2111,9 @@ fn request_abort_merge(app: &mut App, ui: &mut Ui<Msg>) {
     show_git_confirm(
         app,
         ui,
+        GitConfirmPurpose::ConfirmAction,
         GitConfirmKind::AbortMerge,
+        Vec::new(),
         "Abort Merge",
         "Abort the merge?",
         &detail,
@@ -1825,7 +2130,7 @@ fn abort_merge_now(app: &mut App, ui: &mut Ui<Msg>) {
         Ok(()) => {
             let message = "Merge aborted".to_owned();
             app.log_output(ui, message.clone());
-            crate::shell::git_reload::reload_project_from_disk(app, ui);
+            let _ = crate::shell::git_reload::reload_project_from_disk(app, ui);
             app.git.notice = message.clone();
             app.git.notice_error = false;
             status::set_message(ui, app.status, message);
@@ -1842,50 +2147,61 @@ fn abort_merge_now(app: &mut App, ui: &mut Ui<Msg>) {
 fn finish_confirm(
     app: &mut App,
     ui: &mut Ui<Msg>,
-    kind: GitConfirmKind,
+    _kind: GitConfirmKind,
     result: bevel::ModalResult,
 ) {
     let Some(dialog) = app.git.confirm_dialog.take() else {
         return;
     };
     ui.close(dialog.form);
-    if result == bevel::ModalResult::Cancel || result == bevel::ModalResult::Abort {
-        return;
-    }
-    match kind {
-        GitConfirmKind::Commit => match result {
-            bevel::ModalResult::Yes => commit_on_confirmed(app, ui, true),
-            bevel::ModalResult::No => commit_on_confirmed(app, ui, false),
-            _ => {}
-        },
-        GitConfirmKind::SwitchBranch(name) => match result {
+    let kind = dialog.kind;
+    match dialog.purpose {
+        GitConfirmPurpose::RunAction => match result {
             bevel::ModalResult::Yes => {
-                if app.save_project(ui) {
-                    switch_branch_now(app, ui, &name);
+                if app.save_project_excluding(ui, &dialog.protected_paths) {
+                    run_reloading_action(app, ui, &kind);
                 }
             }
             bevel::ModalResult::No
                 if crate::shell::git_reload::discard_unsaved_changes(app, ui) =>
             {
-                switch_branch_now(app, ui, &name);
+                run_reloading_action(app, ui, &kind);
             }
             _ => {}
         },
-        GitConfirmKind::Pull => match result {
-            bevel::ModalResult::Yes => {
-                if app.save_project(ui) {
-                    start_network_now(app, ui, GitOperation::Pull);
+        GitConfirmPurpose::ConfirmAction => {
+            if result == bevel::ModalResult::Ok {
+                match kind {
+                    GitConfirmKind::DiscardRow(path) => discard_row_now(app, ui, &path),
+                    GitConfirmKind::AbortMerge => abort_merge_now(app, ui),
+                    _ => {}
                 }
             }
-            bevel::ModalResult::No
-                if crate::shell::git_reload::discard_unsaved_changes(app, ui) =>
-            {
-                start_network_now(app, ui, GitOperation::Pull);
+        }
+        GitConfirmPurpose::Commit => match result {
+            bevel::ModalResult::Yes => {
+                commit_on_confirmed(app, ui, true, &dialog.protected_paths);
+            }
+            bevel::ModalResult::No => {
+                commit_on_confirmed(app, ui, false, &dialog.protected_paths);
             }
             _ => {}
         },
-        GitConfirmKind::DiscardRow(path) => discard_row_now(app, ui, &path),
-        GitConfirmKind::AbortMerge => abort_merge_now(app, ui),
+        GitConfirmPurpose::PullFinished => match result {
+            bevel::ModalResult::No => {
+                if crate::shell::git_reload::discard_unsaved_changes(app, ui) {
+                    app.git.pull_notice = None;
+                    app.git.notice = "Reloaded the project from disk.".to_owned();
+                    app.git.notice_error = false;
+                    status::set_message(ui, app.status, "Reloaded the project from disk.");
+                    refresh_git_ui(app, ui);
+                }
+            }
+            _ => {
+                // Keep My Edits, or Escape/X: keep the unsaved project as it is.
+                refresh_git_ui(app, ui);
+            }
+        },
     }
 }
 
@@ -1895,10 +2211,13 @@ fn close_confirm_dialog(app: &mut App, ui: &mut Ui<Msg>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_git_confirm(
     app: &mut App,
     ui: &mut Ui<Msg>,
+    purpose: GitConfirmPurpose,
     kind: GitConfirmKind,
+    protected_paths: Vec<String>,
     caption: &str,
     heading: &str,
     detail: &str,
@@ -1916,11 +2235,7 @@ fn show_git_confirm(
     let detail_y = 40;
     let buttons_y = detail_y + detail_height + 14;
     let height = buttons_y + 23 + 26;
-    let destructive = matches!(
-        kind,
-        GitConfirmKind::DiscardRow(_) | GitConfirmKind::AbortMerge
-    );
-    let default_index = if destructive {
+    let default_index = if purpose == GitConfirmPurpose::ConfirmAction {
         buttons.len().saturating_sub(1)
     } else {
         0
@@ -1987,6 +2302,8 @@ fn show_git_confirm(
     app.git.confirm_dialog = Some(GitConfirmDialog {
         form: form.id(),
         kind,
+        purpose,
+        protected_paths,
         heading: heading_label,
         detail: detail_label,
     });
@@ -2017,21 +2334,64 @@ fn create_branch(app: &mut App, ui: &mut Ui<Msg>, name: &str) {
     }
 }
 
-fn start_network(app: &mut App, ui: &mut Ui<Msg>, operation: GitOperation) {
-    if matches!(operation, GitOperation::Pull) && app.has_unsaved_changes() {
+fn handle_pull_finished(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    error_plain: Option<String>,
+    success_plain: String,
+) {
+    if app.has_unsaved_changes() {
+        let message = "Pull finished, but the open project has unsaved edits.".to_owned();
+        app.git.pull_notice = Some(message.clone());
+        app.git.notice = message.clone();
+        app.git.notice_error = false;
+        if let Some(plain) = error_plain {
+            app.log_output(ui, format!("Pull result: {plain}"));
+        }
+        status::set_message(ui, app.status, message.clone());
         show_git_confirm(
             app,
             ui,
-            GitConfirmKind::Pull,
-            "Unsaved Changes",
-            "Save your changes before pulling?",
-            "You have unsaved edits. Save them, or discard them and pull with the files on disk.",
+            GitConfirmPurpose::PullFinished,
+            GitConfirmKind::PullFinished,
+            Vec::new(),
+            "Pull Finished",
+            "The pull finished while you have unsaved edits.",
+            "Keep your edits in the open project, or reload the project and its tabs from disk. Reloading discards your unsaved edits.",
             &[
-                ("&Save", ModalResult::Yes),
-                ("&Discard Changes", ModalResult::No),
-                ("Cancel", ModalResult::Cancel),
+                ("Keep My &Edits", ModalResult::Yes),
+                ("&Reload from Disk", ModalResult::No),
             ],
         );
+        refresh_git_ui(app, ui);
+        return;
+    }
+    let _ = crate::shell::git_reload::reload_project_from_disk(app, ui);
+    app.git.pull_notice = None;
+    match error_plain {
+        Some(plain) if plain.to_lowercase().contains("conflict") => {
+            let message = "Pull stopped because of merge conflicts.".to_owned();
+            app.git.notice = message.clone();
+            app.git.notice_error = false;
+            status::set_message(ui, app.status, message);
+        }
+        Some(plain) => {
+            app.git.notice = plain.clone();
+            app.git.notice_error = true;
+            status::set_message(ui, app.status, plain);
+        }
+        None => {
+            app.git.notice = success_plain.clone();
+            app.git.notice_error = false;
+            status::set_message(ui, app.status, success_plain);
+        }
+    }
+    refresh_git_ui(app, ui);
+}
+
+fn start_network(app: &mut App, ui: &mut Ui<Msg>, operation: GitOperation) {
+    if matches!(operation, GitOperation::Pull) {
+        request_reloading_action(app, ui, GitConfirmKind::Pull, Vec::new());
         return;
     }
     start_network_now(app, ui, operation);
@@ -2076,6 +2436,7 @@ fn start_network_now(app: &mut App, ui: &mut Ui<Msg>, operation: GitOperation) {
         set_notice(app, ui, "A Git operation is already running".to_owned());
         return;
     }
+    app.git.pull_notice = None;
     app.git.network_token = app.git.network_token.wrapping_add(1);
     let token = app.git.network_token;
     app.git.busy = Some(operation);
@@ -2166,7 +2527,6 @@ fn show_row_context_menu(app: &mut App, ui: &mut Ui<Msg>, row: usize, client: Po
             .item(action("Mark as Resolved", GitRowAction::MarkResolved, true))
             .separator()
             .item(action("Stage", GitRowAction::Stage, stage))
-            .item(action("Unstage", GitRowAction::Unstage, unstage))
             .separator()
             .item(action("Git History", GitRowAction::History, true));
     } else {

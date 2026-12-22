@@ -7,7 +7,10 @@ use std::process::Command;
 use std::sync::Once;
 
 use crate::git_diff_doc::GitDoc;
-use crate::msg::{DocumentMsg, EditorMsg, GitBranchDialogKind, GitMsg, MenuMsg, TreeMsg};
+use crate::msg::{
+    DocumentMsg, EditorMsg, GitBranchDialogKind, GitConfirmKind, GitMsg, HelpDocMsg, MenuMsg,
+    TreeMsg,
+};
 use bevel::ModalResult;
 
 fn init_git_env() {
@@ -2703,4 +2706,544 @@ fn git_conflict_actions_work_from_keyboard_alone() {
         h.app().git.operation.merge_in_progress(),
         "Enter on the confirmation cancels"
     );
+}
+
+#[test]
+fn git_resolve_prompt_saves_other_edits_but_not_conflicted_file() {
+    let (temp, repo) = setup_project_conflict_repo("git-resolve-save-excludes");
+    let config = temp.path.join("config");
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+
+    let help_doc = DocKey::Text("help/faq.txt".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(help_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
+        doc: help_doc.clone(),
+        text: "unsaved help edit\n".to_owned(),
+    }));
+    let _ = h.render();
+    let item_doc = open_record_doc(&mut h, "items", "wooden_sword");
+    edit_record_name(&mut h, &item_doc, "Saved Sword");
+    let disk_before = fs::read_to_string(repo.join("client/help/faq.txt")).unwrap();
+    assert!(disk_before.contains("<<<<<<<"), "{disk_before}");
+
+    h.send(Msg::Git(GitMsg::UseMine {
+        path: "client/help/faq.txt".to_owned(),
+    }));
+    let _ = h.render();
+    let detail_handle = h
+        .app()
+        .git
+        .confirm_dialog
+        .as_ref()
+        .expect("unsaved prompt")
+        .detail;
+    let detail = h.ui()[detail_handle].caption().to_owned();
+    assert!(
+        detail.contains("Faq") && detail.contains("will be replaced"),
+        "dialog names the conflicted file whose edits will be replaced: {detail}"
+    );
+    assert!(visible_button(&h, "Save").is_some());
+    assert!(visible_button(&h, "Discard Changes").is_some());
+    assert!(visible_button(&h, "Cancel").is_some());
+    assert!(click_button(&mut h, "Cancel"));
+    assert!(repo.join(".git/MERGE_HEAD").exists());
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Saved Sword")
+    );
+    assert!(
+        fs::read_to_string(repo.join("client/help/faq.txt"))
+            .unwrap()
+            .contains("<<<<<<<")
+    );
+
+    h.send(Msg::Git(GitMsg::UseMine {
+        path: "client/help/faq.txt".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(click_button(&mut h, "Save"));
+    wait_git_idle(&mut h);
+    let disk_item = fs::read_to_string(repo.join("items/wooden_sword.toml")).unwrap();
+    assert!(disk_item.contains("Saved Sword"), "{disk_item}");
+    assert_eq!(
+        fs::read_to_string(repo.join("client/help/faq.txt")).unwrap(),
+        "main\n",
+        "resolve wrote its own version after save kept the conflicted file"
+    );
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Saved Sword")
+    );
+    assert!(
+        h.app()
+            .git
+            .status
+            .iter()
+            .all(|entry| entry.path != "client/help/faq.txt" || !entry.conflicted)
+    );
+    assert!(repo.join(".git/MERGE_HEAD").exists());
+}
+
+#[test]
+fn git_use_all_and_mark_resolved_prompt_for_unsaved_edits() {
+    let (temp, repo) = setup_project_conflict_repo("git-use-all-prompt");
+    let config = temp.path.join("config");
+    // Make the both-added text file resolved on disk without staging it.
+    write_conflict_file(&repo, "passthrough/server/added.txt", b"resolved added\n");
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+    let doc = open_record_doc(&mut h, "items", "wooden_sword");
+    edit_record_name(&mut h, &doc, "Screen Sword");
+
+    h.send(Msg::Git(GitMsg::UseMineAll));
+    let _ = h.render();
+    let purpose = h
+        .app()
+        .git
+        .confirm_dialog
+        .as_ref()
+        .expect("unsaved prompt for Use Mine for All")
+        .purpose;
+    assert_eq!(
+        purpose,
+        crate::shell::git_panel::GitConfirmPurpose::RunAction
+    );
+    assert!(visible_button(&h, "Save").is_some());
+    assert!(visible_button(&h, "Discard Changes").is_some());
+    assert!(click_button(&mut h, "Cancel"));
+    assert!(h.app().git.status.iter().any(|entry| entry.conflicted));
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Screen Sword")
+    );
+
+    h.send(Msg::Git(GitMsg::UseTheirs {
+        path: "client/help/faq.txt".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.app().git.confirm_dialog.as_ref().map(|d| d.purpose),
+        Some(crate::shell::git_panel::GitConfirmPurpose::RunAction)
+    );
+    assert!(click_button(&mut h, "Cancel"));
+    assert!(row_for(h.app(), "client/help/faq.txt").file.conflicted);
+
+    h.send(Msg::Git(GitMsg::UseTheirsAll));
+    let _ = h.render();
+    assert_eq!(
+        h.app().git.confirm_dialog.as_ref().map(|d| d.purpose),
+        Some(crate::shell::git_panel::GitConfirmPurpose::RunAction)
+    );
+    assert!(click_button(&mut h, "Cancel"));
+    assert!(h.app().git.status.iter().any(|entry| entry.conflicted));
+
+    h.send(Msg::Git(GitMsg::MarkResolved {
+        path: "passthrough/server/added.txt".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(h.app().git.confirm_dialog.is_some());
+    assert!(click_button(&mut h, "Cancel"));
+    assert!(
+        row_for(h.app(), "passthrough/server/added.txt")
+            .file
+            .conflicted
+    );
+
+    h.send(Msg::Git(GitMsg::UseMineAll));
+    let _ = h.render();
+    assert!(click_button(&mut h, "Discard Changes"));
+    wait_until(&mut h, "use all resolves after discard", |app| {
+        app.git.status_task.is_none() && app.git.status.iter().all(|entry| !entry.conflicted)
+    });
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Wooden Sword"),
+        "Discarded unsaved edit was reloaded from disk"
+    );
+    assert!(repo.join(".git/MERGE_HEAD").exists());
+}
+
+#[test]
+fn git_discard_row_prompt_keeps_target_off_disk_when_saving() {
+    let temp = TempDir::new("git-discard-prompt");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    add_item(&mut project, "wooden_sword", "Disk Sword", 101);
+    save_project(&mut project, &repo);
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+    let doc = open_record_doc(&mut h, "items", "wooden_sword");
+    edit_record_name(&mut h, &doc, "Screen Sword");
+    let path = "items/wooden_sword.toml".to_owned();
+    h.send(Msg::Git(GitMsg::DiscardChanges { path: path.clone() }));
+    let _ = h.render();
+    let detail_handle = h
+        .app()
+        .git
+        .confirm_dialog
+        .as_ref()
+        .expect("unsaved prompt")
+        .detail;
+    let detail = h.ui()[detail_handle].caption().to_owned();
+    assert!(
+        detail.contains("Screen Sword") && detail.contains("will be replaced"),
+        "{detail}"
+    );
+    assert!(click_button(&mut h, "Save"));
+    let purpose = h
+        .app()
+        .git
+        .confirm_dialog
+        .as_ref()
+        .expect("discard confirmation after save")
+        .purpose;
+    assert_eq!(
+        purpose,
+        crate::shell::git_panel::GitConfirmPurpose::ConfirmAction
+    );
+    let disk = fs::read_to_string(repo.join(&path)).unwrap();
+    assert!(
+        disk.contains("Disk Sword") && !disk.contains("Screen Sword"),
+        "Save must not overwrite the file Discard is about to replace: {disk}"
+    );
+    assert!(click_button(&mut h, "Cancel"));
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Screen Sword")
+    );
+
+    h.send(Msg::Git(GitMsg::DiscardChanges { path: path.clone() }));
+    let _ = h.render();
+    assert!(click_button(&mut h, "Discard Changes"));
+    let _ = h.render();
+    assert!(click_button(&mut h, "Discard Changes"));
+    wait_until(&mut h, "discard completes", |app| {
+        app.git.status_task.is_none() && app.git.status.iter().all(|entry| entry.path != path)
+    });
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Wooden Sword")
+    );
+    assert!(
+        fs::read_to_string(repo.join(&path))
+            .unwrap()
+            .contains("Wooden Sword")
+    );
+}
+
+#[test]
+fn git_abort_merge_prompts_for_unsaved_edits_before_confirming() {
+    let (temp, repo) = setup_project_conflict_repo("git-abort-prompt");
+    let config = temp.path.join("config");
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+    let doc = open_record_doc(&mut h, "items", "wooden_sword");
+    edit_record_name(&mut h, &doc, "Screen Sword");
+
+    h.send(Msg::Git(GitMsg::AbortMerge));
+    let _ = h.render();
+    let purpose = h
+        .app()
+        .git
+        .confirm_dialog
+        .as_ref()
+        .expect("unsaved prompt")
+        .purpose;
+    assert_eq!(
+        purpose,
+        crate::shell::git_panel::GitConfirmPurpose::RunAction
+    );
+    assert!(click_button(&mut h, "Cancel"));
+    assert!(repo.join(".git/MERGE_HEAD").exists());
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Screen Sword")
+    );
+
+    h.send(Msg::Git(GitMsg::AbortMerge));
+    let _ = h.render();
+    assert!(click_button(&mut h, "Discard Changes"));
+    let purpose = h
+        .app()
+        .git
+        .confirm_dialog
+        .as_ref()
+        .expect("abort confirmation after discard")
+        .purpose;
+    assert_eq!(
+        purpose,
+        crate::shell::git_panel::GitConfirmPurpose::ConfirmAction
+    );
+    assert!(click_button(&mut h, "Abort Merge"));
+    wait_until(&mut h, "merge aborted", |app| {
+        app.git.status_task.is_none() && !app.git.operation.merge_in_progress()
+    });
+    assert!(!repo.join(".git/MERGE_HEAD").exists());
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Wooden Sword")
+    );
+}
+
+#[test]
+fn git_stage_all_leaves_binary_and_deleted_conflicts_and_unstage_refuses_conflict() {
+    let (temp, repo) = setup_project_conflict_repo("git-stage-needs-choice-ui");
+    let config = temp.path.join("config");
+    write_conflict_file(&repo, "passthrough/server/new.txt", b"new\n");
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+
+    h.send(Msg::Git(GitMsg::Unstage {
+        path: "client/help/faq.txt".to_owned(),
+    }));
+    wait_git_idle(&mut h);
+    let notice = h.app().git.widgets.notice_label;
+    let caption = h.ui()[notice].caption().to_owned();
+    assert!(
+        caption.contains("Cannot unstage") && caption.contains("conflict"),
+        "{caption}"
+    );
+    assert!(row_for(h.app(), "client/help/faq.txt").file.conflicted);
+
+    h.send(Msg::Git(GitMsg::StageAll));
+    wait_git_idle(&mut h);
+    let caption = h.ui()[notice].caption().to_owned();
+    assert!(
+        caption.contains("Use Mine") && caption.contains("Mark as Resolved"),
+        "Stage All tells the user to choose: {caption}"
+    );
+    assert!(row_for(h.app(), "client/help/faq.txt").file.conflicted);
+    assert!(
+        row_for(h.app(), "passthrough/server/image.png")
+            .file
+            .conflicted
+    );
+    assert!(
+        row_for(h.app(), "passthrough/server/del_them.txt")
+            .file
+            .conflicted
+    );
+    assert!(
+        !row_for(h.app(), "passthrough/server/new.txt")
+            .file
+            .untracked,
+        "non-conflicted files are still staged by Stage All"
+    );
+}
+
+#[test]
+fn git_discard_and_abort_escape_and_window_x_change_nothing() {
+    let temp = TempDir::new("git-escape-x-discard");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    add_item(&mut project, "wooden_sword", "Disk Sword", 101);
+    save_project(&mut project, &repo);
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+    let path = "items/wooden_sword.toml".to_owned();
+    h.send(Msg::Git(GitMsg::DiscardChanges { path: path.clone() }));
+    let _ = h.render();
+    assert!(h.app().git.confirm_dialog.is_some());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.app().git.confirm_dialog.is_none());
+    assert!(
+        fs::read_to_string(repo.join(&path))
+            .unwrap()
+            .contains("Disk Sword")
+    );
+    h.send(Msg::Git(GitMsg::DiscardChanges { path: path.clone() }));
+    let _ = h.render();
+    h.send(Msg::Git(GitMsg::ConfirmResult {
+        kind: GitConfirmKind::DiscardRow(path.clone()),
+        result: ModalResult::Cancel,
+    }));
+    let _ = h.render();
+    assert!(h.app().git.confirm_dialog.is_none());
+    assert!(
+        fs::read_to_string(repo.join(&path))
+            .unwrap()
+            .contains("Disk Sword")
+    );
+
+    let (temp, repo) = setup_project_conflict_repo("git-escape-x-abort");
+    let config = temp.path.join("config");
+    let (_hooks, mut h) = start_app(&repo, &config);
+    wait_git_idle(&mut h);
+    h.send(Msg::Git(GitMsg::AbortMerge));
+    let _ = h.render();
+    assert!(h.app().git.confirm_dialog.is_some());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.app().git.confirm_dialog.is_none());
+    assert!(repo.join(".git/MERGE_HEAD").exists());
+    assert!(h.app().git.operation.merge_in_progress());
+    h.send(Msg::Git(GitMsg::AbortMerge));
+    let _ = h.render();
+    h.send(Msg::Git(GitMsg::ConfirmResult {
+        kind: GitConfirmKind::AbortMerge,
+        result: ModalResult::Cancel,
+    }));
+    let _ = h.render();
+    assert!(h.app().git.confirm_dialog.is_none());
+    assert!(repo.join(".git/MERGE_HEAD").exists());
+    assert!(h.app().git.operation.merge_in_progress());
+}
+
+#[test]
+fn git_pull_finished_with_unsaved_edits_keep_then_save_writes_only_edited_record() {
+    let temp = TempDir::new("git-pull-keep-edits");
+    init_git_env();
+    let config = temp.path.join("config");
+    let remote = temp.path.join("remote.git");
+    let repo_a = temp.path.join("repo-a");
+    let repo_b = temp.path.join("repo-b");
+    fs::create_dir_all(&remote).expect("bare dir");
+    git_ok(Some(&remote), &["init", "--bare", "-b", "main"]);
+    init_repo(&repo_a);
+    let mut project_a = seed_project(&repo_a);
+    git_commit_all(&repo_a, "base project");
+    let remote_url = remote.to_str().expect("remote path");
+    git_ok(Some(&repo_a), &["remote", "add", "origin", remote_url]);
+    git_ok(Some(&repo_a), &["push", "-u", "origin", "main"]);
+    git_ok(
+        Some(&temp.path),
+        &["clone", remote_url, repo_b.to_str().expect("repo b path")],
+    );
+    git_ok(Some(&repo_b), &["config", "core.autocrlf", "false"]);
+    git_ok(Some(&repo_b), &["config", "user.name", "Config Author"]);
+    git_ok(
+        Some(&repo_b),
+        &["config", "user.email", "config-author@example.test"],
+    );
+
+    project_a.insert_client_file("help/faq.txt".to_owned(), b"remote faq\n".to_vec());
+    save_project(&mut project_a, &repo_a);
+    git_commit_all(&repo_a, "remote faq");
+    git_ok(Some(&repo_a), &["push"]);
+
+    let (_hooks, mut h) = start_app(&repo_b, &config);
+    wait_git_idle(&mut h);
+    let doc = open_record_doc(&mut h, "items", "wooden_sword");
+    h.send(Msg::Git(GitMsg::Pull));
+    edit_record_name(&mut h, &doc, "Local Screen");
+    wait_until(&mut h, "pull finished with unsaved edits", |app| {
+        app.git.confirm_dialog.as_ref().is_some_and(|dialog| {
+            dialog.purpose == crate::shell::git_panel::GitConfirmPurpose::PullFinished
+        })
+    });
+    let notice = h.app().git.widgets.notice_label;
+    let caption = h.ui()[notice].caption().to_owned();
+    assert!(
+        caption.contains("Pull finished") && caption.contains("unsaved edits"),
+        "{caption}"
+    );
+    assert!(visible_button(&h, "Keep My Edits").is_some());
+    assert!(visible_button(&h, "Reload from Disk").is_some());
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Local Screen"),
+        "pull did not reload while edits are unsaved"
+    );
+    assert_eq!(
+        fs::read_to_string(repo_b.join("client/help/faq.txt")).unwrap(),
+        "remote faq\n"
+    );
+
+    assert!(click_button(&mut h, "Keep My Edits"));
+    assert!(h.app().git.confirm_dialog.is_none());
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Local Screen")
+    );
+    h.send(Msg::Menu(MenuMsg::Save));
+    wait_git_idle(&mut h);
+    let disk_item = fs::read_to_string(repo_b.join("items/wooden_sword.toml")).unwrap();
+    assert!(disk_item.contains("Local Screen"), "{disk_item}");
+    let disk_faq = fs::read_to_string(repo_b.join("client/help/faq.txt")).unwrap();
+    assert_eq!(
+        disk_faq, "remote faq\n",
+        "saving only wrote the record the user edited"
+    );
+}
+
+#[test]
+fn git_pull_conflict_finished_with_unsaved_edits_offers_keep_or_reload() {
+    let temp = TempDir::new("git-pull-conflict-unsaved");
+    init_git_env();
+    let config = temp.path.join("config");
+    let remote = temp.path.join("remote.git");
+    let repo_a = temp.path.join("repo-a");
+    let repo_b = temp.path.join("repo-b");
+    fs::create_dir_all(&remote).expect("bare dir");
+    git_ok(Some(&remote), &["init", "--bare", "-b", "main"]);
+    init_repo(&repo_a);
+    let mut project_a = seed_project(&repo_a);
+    git_commit_all(&repo_a, "base project");
+    let remote_url = remote.to_str().expect("remote path");
+    git_ok(Some(&repo_a), &["remote", "add", "origin", remote_url]);
+    git_ok(Some(&repo_a), &["push", "-u", "origin", "main"]);
+    git_ok(
+        Some(&temp.path),
+        &["clone", remote_url, repo_b.to_str().expect("repo b path")],
+    );
+    git_ok(Some(&repo_b), &["config", "core.autocrlf", "false"]);
+    git_ok(Some(&repo_b), &["config", "user.name", "Config Author"]);
+    git_ok(
+        Some(&repo_b),
+        &["config", "user.email", "config-author@example.test"],
+    );
+
+    // Diverge repo_b locally, then push a conflicting change from repo_a.
+    git_ok(Some(&repo_b), &["config", "pull.rebase", "false"]);
+    fs::write(repo_b.join("client/help/faq.txt"), "local faq\n").expect("local faq");
+    git_commit_all(&repo_b, "local faq");
+    project_a.insert_client_file("help/faq.txt".to_owned(), b"remote faq\n".to_vec());
+    save_project(&mut project_a, &repo_a);
+    git_commit_all(&repo_a, "remote faq");
+    git_ok(Some(&repo_a), &["push"]);
+
+    let (_hooks, mut h) = start_app(&repo_b, &config);
+    wait_git_idle(&mut h);
+    let doc = open_record_doc(&mut h, "items", "wooden_sword");
+    h.send(Msg::Git(GitMsg::Pull));
+    edit_record_name(&mut h, &doc, "Local Screen");
+    wait_until(
+        &mut h,
+        "conflicting pull finished with unsaved edits",
+        |app| {
+            app.git.confirm_dialog.as_ref().is_some_and(|dialog| {
+                dialog.purpose == crate::shell::git_panel::GitConfirmPurpose::PullFinished
+            })
+        },
+    );
+    let notice = h.app().git.widgets.notice_label;
+    let caption = h.ui()[notice].caption().to_owned();
+    assert!(
+        caption.contains("Pull finished") && caption.contains("unsaved edits"),
+        "{caption}"
+    );
+    assert!(click_button(&mut h, "Reload from Disk"));
+    wait_until(&mut h, "reloaded conflict rows", |app| {
+        app.git.status_task.is_none()
+            && app
+                .git
+                .status
+                .iter()
+                .any(|entry| entry.path == "client/help/faq.txt" && entry.conflicted)
+    });
+    assert_eq!(
+        record_name_in_app(&h, "wooden_sword").as_deref(),
+        Some("Wooden Sword")
+    );
+    assert!(repo_b.join(".git/MERGE_HEAD").exists());
 }

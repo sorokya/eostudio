@@ -15,6 +15,39 @@ use crate::documents::{self, DocKey};
 use crate::msg::Msg;
 use crate::shell::status;
 
+/// The repository-relative path owned by an open project document, when it maps to one file.
+pub(crate) fn document_repo_path(project: Option<&Project>, key: &DocKey) -> Option<String> {
+    match key {
+        DocKey::Record { table, key } => Some(format!("{table}/{key}.toml")),
+        DocKey::Map(key) => Some(format!("maps/{key}.toml")),
+        DocKey::Quest(key) => project
+            .and_then(|project| project.quests.get(key))
+            .map(|source| format!("quests/{key}.{}", source.dialect.extension())),
+        DocKey::Text(file) => Some(format!("client/{file}")),
+        DocKey::Formulas => Some("formulas.toml".to_owned()),
+        DocKey::Schema(table) => Some(format!("schema/{table}.toml")),
+        _ => None,
+    }
+}
+
+/// Whether a document belongs to a project path that a save must not write.
+pub(crate) fn document_is_excluded(
+    project: Option<&Project>,
+    key: &DocKey,
+    excluded: &std::collections::BTreeSet<String>,
+) -> bool {
+    if let Some(path) = document_repo_path(project, key) {
+        return excluded.contains(&path);
+    }
+    match key {
+        DocKey::Gfx(file) | DocKey::GfxSheet { file, .. } | DocKey::GfxPaint { file, .. } => {
+            let prefix = format!("gfx/{file}/");
+            excluded.iter().any(|path| path.starts_with(&prefix))
+        }
+        _ => false,
+    }
+}
+
 /// Loads the project from disk again and refreshes the model, problems and all
 /// open tabs so they match the files on disk. Returns `false` and leaves the
 /// in-memory project untouched when a file cannot be parsed (for example a
@@ -38,6 +71,7 @@ pub(crate) fn reload_project_from_disk(app: &mut App, ui: &mut Ui<Msg>) -> bool 
     let problems = validate::validate(&project, &refs);
 
     app.watch.detach();
+    app.git.pull_notice = None;
     app.open = Some(OpenProject {
         path: path.clone(),
         project: Arc::new(project),
