@@ -50,7 +50,7 @@ fn open_app_with_target(
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config");
-    import_test_project_with_client(&server, &client_dir, &project_dir);
+    import_test_project_with_client_full(&server, &client_dir, &project_dir);
     for args in [
         vec!["init", "-q"],
         vec!["add", "."],
@@ -858,7 +858,6 @@ fn capture_size(width: u32, height: u32, size: &str) {
         .join(format!("{}.toml", map_key.as_str()));
     let mut map_text = fs::read_to_string(&map_path).unwrap_or_default();
     map_text.push_str("\n# changed for the UX words screenshot\n");
-    unshare_file(&map_path);
     let _ = fs::write(&map_path, map_text);
     let git_panel = h.app().git_panel;
     h.ui().activate_panel(git_panel);

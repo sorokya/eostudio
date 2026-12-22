@@ -3,8 +3,8 @@
 //! Importing the real server and client data creates about 17,000 project files.
 //! The first test that needs a fixture imports it once into a shared directory under
 //! the temp folder; every test then gets its own hard-linked (or copied across volumes)
-//! project directory. Manifests record a content hash so the fixture can be proved
-//! untouched after every test run.
+//! project directory. Manifests record a hash per file so changed, missing or added
+//! fixture files can be named if a test ever modifies the shared project.
 
 use super::harness::{read_client_tree, read_tree};
 use eostudio_core::project::{NativeFs, Project};
@@ -134,6 +134,11 @@ fn unique_suffix() -> String {
     )
 }
 
+/// How long a test process waits for another process to finish creating the shared
+/// fixture before failing with a clear timeout. Only contention retries; any other lock
+/// error fails immediately with the lock path.
+const FIXTURE_LOCK_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
 fn lock_exclusive(path: &Path) -> File {
     let file = OpenOptions::new()
         .read(true)
@@ -142,11 +147,24 @@ fn lock_exclusive(path: &Path) -> File {
         .truncate(false)
         .open(path)
         .unwrap_or_else(|error| panic!("open fixture lock {}: {error}", path.display()));
+    let started = Instant::now();
     loop {
         #[allow(clippy::incompatible_msrv)]
         match file.try_lock() {
             Ok(()) => return file,
-            Err(_) => std::thread::sleep(Duration::from_millis(25)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if started.elapsed() >= FIXTURE_LOCK_TIMEOUT {
+                    panic!(
+                        "timed out after {} seconds waiting for fixture lock {} (held by another process)",
+                        FIXTURE_LOCK_TIMEOUT.as_secs(),
+                        path.display()
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(std::fs::TryLockError::Error(error)) => {
+                panic!("could not lock fixture lock {}: {error}", path.display());
+            }
         }
     }
 }

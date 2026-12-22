@@ -90,10 +90,13 @@ pub(super) fn perf_budget(label: &str, measured_ms: f64, budget_ms: f64, release
 
 pub(super) static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
-/// Removes per-test directories left by a crashed test process. Active test processes
-/// hold a lock on `.lock` inside their own directory, so they are left alone.
-fn sweep_stale_temp_dirs() {
-    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+/// Removes per-test directories left by a crashed test process. Directories younger than
+/// a minute are always skipped, whether or not they have a `.lock` file, because another
+/// process may have created the directory but not yet locked its file. Active processes
+/// hold a lock on `.lock`, so their older directories are also left alone.
+fn sweep_stale_temp_dirs_in(parent: &Path) {
+    const FRESH_TEMP_AGE: Duration = Duration::from_secs(60);
+    let Ok(entries) = fs::read_dir(parent) else {
         return;
     };
     for entry in entries.flatten() {
@@ -103,6 +106,13 @@ fn sweep_stale_temp_dirs() {
         }
         let path = entry.path();
         if !path.is_dir() {
+            continue;
+        }
+        let age = fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| SystemTime::now().duration_since(modified).ok());
+        if !age.is_some_and(|age| age >= FRESH_TEMP_AGE) {
             continue;
         }
         let lock_path = path.join(".lock");
@@ -120,17 +130,13 @@ fn sweep_stale_temp_dirs() {
                 let _ = fs::remove_dir_all(&path);
             }
         } else {
-            let old = entry
-                .metadata()
-                .and_then(|metadata| metadata.modified())
-                .ok()
-                .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-                .is_some_and(|age| age > Duration::from_secs(3600));
-            if old {
-                let _ = fs::remove_dir_all(&path);
-            }
+            let _ = fs::remove_dir_all(&path);
         }
     }
+}
+
+fn sweep_stale_temp_dirs() {
+    sweep_stale_temp_dirs_in(&std::env::temp_dir());
 }
 
 pub(super) struct TempDir {
@@ -173,6 +179,43 @@ impl Drop for TempDir {
         // Close the lock before removing the folder (required on Windows).
         drop(self.lock.take());
         let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_temp_dirs_survive_sweep_with_or_without_unlocked_lock() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let parent = std::env::temp_dir().join(format!(
+            "eostudio-sweep-test-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&parent).expect("parent");
+        let with_lock = parent.join("eostudio-a1-fresh-lock-test");
+        let without_lock = parent.join("eostudio-a1-fresh-no-lock-test");
+        fs::create_dir_all(&with_lock).expect("with lock dir");
+        fs::create_dir_all(&without_lock).expect("without lock dir");
+        let lock = with_lock.join(".lock");
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+            .expect("create unlocked lock file");
+        sweep_stale_temp_dirs_in(&parent);
+        assert!(
+            with_lock.exists() && lock.exists(),
+            "a fresh directory with an unlocked lock survives the sweep"
+        );
+        assert!(
+            without_lock.exists(),
+            "a fresh directory without a lock survives the sweep"
+        );
+        let _ = fs::remove_dir_all(&parent);
     }
 }
 

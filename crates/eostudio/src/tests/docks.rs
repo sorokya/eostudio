@@ -84,7 +84,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
-    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let project = import_test_project_with_client_full(&server, &client_dir, &project_dir);
     init_repo(&project_dir);
     let map_key = find_town_map(&project)
         .or_else(|| find_map_with_ground(&project))
@@ -651,7 +651,7 @@ fn fb5_pinned_dock_panels_have_classic_raised_borders_on_all_four_sides() {
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
-    let _ = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _ = import_test_project_with_client_full(&server, &client_dir, &project_dir);
     init_repo(&project_dir);
     for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
         let _hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));

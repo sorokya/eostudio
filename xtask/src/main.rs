@@ -13,10 +13,12 @@ const USAGE: &str = "\
 usage: cargo xtask <command>
 
 commands:
-  testdata  unpack the server and client test archives into target/testdata
-  check     run fmt, clippy, tests, the wasm build and the perf step
-  perf      run the ignored performance-budget tests serially
-  dist      build release binaries and archives into target/dist";
+  testdata        unpack the server and client test archives into target/testdata
+  check           run fmt, clippy, tests, the wasm build and the perf step
+  perf            run the ignored performance-budget tests serially
+  verify-fixtures <root>
+                  verify every shared project fixture under <root> and print what checked
+  dist            build release binaries and archives into target/dist";
 
 fn main() {
     if let Err(error) = run() {
@@ -30,6 +32,7 @@ fn run() -> Result<()> {
         Some("testdata") => testdata(),
         Some("check") => check(),
         Some("perf") => perf(),
+        Some("verify-fixtures") => verify_fixtures(env::args().nth(2)),
         Some("dist") => dist(),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
@@ -374,8 +377,26 @@ fn perf() -> Result<()> {
     with_fixture_run(|fixture_root| perf_steps(&[("EOSTUDIO_TEST_FIXTURE_ROOT", fixture_root)]))
 }
 
+/// Verifies every shared fixture manifest in `root` without modifying or removing
+/// anything. Fails when the root is unreadable, has no fixtures, or any file changed.
+fn verify_fixtures(root: Option<String>) -> Result<()> {
+    let root = PathBuf::from(root.context("verify-fixtures needs a fixture root path")?);
+    let verified = eostudio_testdata::fixture::verify_all_manifests(&root)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    if verified.is_empty() {
+        bail!("no fixtures found under {}", root.display());
+    }
+    for fixture in verified {
+        println!(
+            "verified fixture `{}`: {} files, combined hash {}",
+            fixture.name, fixture.files, fixture.hash
+        );
+    }
+    Ok(())
+}
+
 /// Runs the test steps with a fresh shared fixture root and proves afterwards that every
-/// fixture variant kept its recorded content hash.
+/// fixture variant kept its recorded per-file hashes.
 fn with_fixture_run<T>(steps: impl FnOnce(&str) -> Result<T>) -> Result<T> {
     let temp = env::temp_dir();
     let nanos = std::time::SystemTime::now()
@@ -390,7 +411,7 @@ fn with_fixture_run<T>(steps: impl FnOnce(&str) -> Result<T>) -> Result<T> {
         .with_context(|| format!("cannot create fixture root {}", root.display()))?;
     let root_text = root.to_string_lossy().into_owned();
     let result = steps(&root_text);
-    let verify = eostudio_testdata::fixture::verify_all_manifests(&root);
+    let verify = eostudio_testdata::fixture::verify_all_manifests(&root).map(|_| ());
     drop(lease);
     let cleanup = if root.exists() {
         fs::remove_dir_all(&root)
@@ -541,5 +562,47 @@ mod tests {
         assert!(error.to_string().contains("changed"), "{error}");
         let root = seen.into_inner().expect("root recorded");
         assert!(!root.exists(), "fixture root removed after failed check");
+    }
+
+    #[test]
+    fn verify_fixtures_reports_each_fixture_without_deleting() {
+        let temp = env::temp_dir().join(format!(
+            "eostudio-xtask-verify-{}-{}",
+            process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        let fixture = temp.join("client");
+        fs::create_dir_all(&fixture).expect("fixture dir");
+        fs::write(fixture.join("file.toml"), b"ok").expect("fixture file");
+        eostudio_testdata::fixture::write_manifest(&fixture, &temp.join("client.manifest"))
+            .expect("manifest");
+        let root = temp.to_string_lossy().into_owned();
+        verify_fixtures(Some(root.clone())).expect("verify passes");
+        assert!(fixture.exists(), "verify does not delete");
+        fs::write(fixture.join("file.toml"), b"changed").expect("change");
+        let error = verify_fixtures(Some(root)).expect_err("changed fixture fails");
+        assert!(error.to_string().contains("changed"), "{error}");
+        assert!(fixture.exists(), "failed verify does not delete");
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn verify_fixtures_fails_for_missing_or_empty_roots() {
+        let temp = env::temp_dir().join(format!(
+            "eostudio-xtask-empty-{}-{}",
+            process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        fs::create_dir_all(&temp).expect("empty root");
+        let error = verify_fixtures(Some(temp.to_string_lossy().into_owned()))
+            .expect_err("empty root fails");
+        assert!(error.to_string().contains("no fixtures"), "{error}");
+        let missing = temp.join("missing");
+        assert!(verify_fixtures(Some(missing.to_string_lossy().into_owned())).is_err());
+        let _ = fs::remove_dir_all(&temp);
     }
 }

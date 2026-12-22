@@ -2,10 +2,11 @@
 //!
 //! A fixture is a saved EO Studio project directory that is imported once per test run.
 //! Tests copy it with hard links (falling back to ordinary copies across volumes) and
-//! leave the fixture itself untouched. Manifests record a content hash so the test run
-//! (and `cargo xtask`) can prove the fixture did not change.
+//! leave the fixture itself untouched. Manifests record a hash per file; the test run
+//! (and `cargo xtask verify-fixtures`) can prove the fixture did not change and name
+//! changed, missing or added files.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -105,6 +106,8 @@ fn recently_modified(path: &Path, age: Duration) -> bool {
 }
 
 fn sweep_stale_leases(root: &Path) {
+    // Fresh lease files are skipped for a few seconds because a process creates the file
+    // just before locking it; only older unlocked leases are crash leftovers.
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
@@ -137,18 +140,14 @@ pub fn root_is_active(root: &Path) -> bool {
     false
 }
 
-fn root_has_leases(root: &Path) -> bool {
-    fs::read_dir(root).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| is_lease_file(&entry.path()) && entry.path().is_file())
-    })
-}
+/// How long a newly created fixture root or lease is left alone so a process that has
+/// created the file but not yet acquired its lock cannot be raced.
+const FRESH_ROOT_AGE: Duration = Duration::from_secs(5);
 
 /// Removes old fixture roots under `parent` whose name starts with `prefix` and whose
-/// leases are all free. A short age guard avoids racing a process that has just created
-/// its root directory but not yet written its lease file; a root that already has stale
-/// lease files is removed immediately.
+/// leases are all free. Roots younger than [`FRESH_ROOT_AGE`] are always skipped, whether
+/// or not they already contain lease files, and the active check is repeated immediately
+/// before deletion.
 pub fn sweep_stale_roots(parent: &Path, prefix: &str, keep: &Path) {
     let Ok(entries) = fs::read_dir(parent) else {
         return;
@@ -162,19 +161,17 @@ pub fn sweep_stale_roots(parent: &Path, prefix: &str, keep: &Path) {
         if !name.to_string_lossy().starts_with(prefix) {
             continue;
         }
-        let leases = root_has_leases(&path);
-        let recently_created = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .ok()
-            .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-            .is_some_and(|age| age < Duration::from_secs(5));
-        if recently_created && !leases && !root_is_active(&path) {
+        if recently_modified(&path, FRESH_ROOT_AGE) {
             continue;
         }
-        if !root_is_active(&path) {
-            let _ = fs::remove_dir_all(&path);
+        if root_is_active(&path) {
+            continue;
         }
+        // Re-check immediately before deletion: another process may be starting here.
+        if recently_modified(&path, FRESH_ROOT_AGE) || root_is_active(&path) {
+            continue;
+        }
+        let _ = fs::remove_dir_all(&path);
     }
 }
 
@@ -186,51 +183,77 @@ fn fnv_add(mut hash: u64, bytes: &[u8]) -> u64 {
     hash
 }
 
-fn hash_dir(dir: &Path, relative: &str, hash: &mut u64, files: &mut usize) -> io::Result<()> {
-    let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let child_relative = if relative.is_empty() {
-            name.into_owned()
-        } else {
-            format!("{relative}/{name}")
-        };
-        let file_type = entry.file_type()?;
-        if file_type.is_dir() {
-            hash_dir(&entry.path(), &child_relative, hash, files)?;
-        } else if file_type.is_file() {
-            let bytes = fs::read(entry.path())?;
-            *hash = fnv_add(*hash, &(child_relative.len() as u64).to_le_bytes());
-            *hash = fnv_add(*hash, child_relative.as_bytes());
-            *hash = fnv_add(*hash, &(bytes.len() as u64).to_le_bytes());
-            *hash = fnv_add(*hash, &bytes);
-            *files += 1;
-        }
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn file_content_hash(bytes: &[u8]) -> String {
+    let hash = fnv_add(FNV_OFFSET, &(bytes.len() as u64).to_le_bytes());
+    let hash = fnv_add(hash, bytes);
+    format!("{hash:016x}")
+}
+
+fn combined_hashes(files: &BTreeMap<String, String>) -> String {
+    let mut hash = FNV_OFFSET;
+    for (path, content_hash) in files {
+        hash = fnv_add(hash, &(path.len() as u64).to_le_bytes());
+        hash = fnv_add(hash, path.as_bytes());
+        hash = fnv_add(hash, content_hash.as_bytes());
     }
-    Ok(())
+    format!("{hash:016x}")
 }
 
-/// Content hash of every file under `root`, independent of directory iteration order.
-///
-/// Returns lowercase 16-digit hex and the file count.
+fn collect_file_hashes(dir: &Path) -> io::Result<BTreeMap<String, String>> {
+    fn walk(dir: &Path, relative: &str, out: &mut BTreeMap<String, String>) -> io::Result<()> {
+        let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let child_relative = if relative.is_empty() {
+                name.into_owned()
+            } else {
+                format!("{relative}/{name}")
+            };
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
+                walk(&entry.path(), &child_relative, out)?;
+            } else if file_type.is_file() {
+                let bytes = fs::read(entry.path())?;
+                out.insert(child_relative, file_content_hash(&bytes));
+            }
+        }
+        Ok(())
+    }
+    let mut files = BTreeMap::new();
+    walk(dir, "", &mut files)?;
+    Ok(files)
+}
+
+/// Combined content hash of every file under `root`, independent of directory iteration
+/// order, plus the file count.
 pub fn tree_hash(root: &Path) -> io::Result<(String, usize)> {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    let mut files = 0usize;
-    hash_dir(root, "", &mut hash, &mut files)?;
-    Ok((format!("{hash:016x}"), files))
+    let files = collect_file_hashes(root)?;
+    Ok((combined_hashes(&files), files.len()))
 }
 
-/// Writes `<hash> <files>` to `manifest`, replacing it if needed.
+/// Writes one line per file (`<content hash>\t<relative path>`) plus a combined header
+/// hash and file count to `manifest`, replacing it if needed.
 pub fn write_manifest(dir: &Path, manifest: &Path) -> io::Result<(String, usize)> {
-    let (hash, files) = tree_hash(dir)?;
+    let files = collect_file_hashes(dir)?;
+    let hash = combined_hashes(&files);
+    let count = files.len();
+    let mut text = format!("v2 {hash} {count}\n");
+    for (path, content_hash) in &files {
+        text.push_str(content_hash);
+        text.push('\t');
+        text.push_str(path);
+        text.push('\n');
+    }
     let name = manifest.file_name().map_or_else(
         || "manifest".into(),
         |name| name.to_string_lossy().into_owned(),
     );
     let temp = manifest.with_file_name(format!(".{name}.tmp-{}", unique_suffix()));
-    fs::write(&temp, format!("{hash} {files}\n"))?;
+    fs::write(&temp, text)?;
     if let Err(error) = fs::rename(&temp, manifest) {
         let _ = fs::remove_file(manifest);
         if let Err(retry) = fs::rename(&temp, manifest) {
@@ -241,16 +264,27 @@ pub fn write_manifest(dir: &Path, manifest: &Path) -> io::Result<(String, usize)
             ));
         }
     }
-    Ok((hash, files))
+    Ok((hash, count))
 }
 
-fn read_manifest(manifest: &Path) -> Result<(String, usize), String> {
+struct Manifest {
+    hash: String,
+    files: BTreeMap<String, String>,
+}
+
+fn read_manifest(manifest: &Path) -> Result<Manifest, String> {
     let text = fs::read_to_string(manifest)
         .map_err(|error| format!("could not read {}: {error}", manifest.display()))?;
-    let mut parts = text.split_whitespace();
-    let (Some(hash), Some(count), None) = (parts.next(), parts.next(), parts.next()) else {
+    let mut lines = text.lines();
+    let header = lines
+        .next()
+        .ok_or_else(|| format!("fixture manifest {} is empty", manifest.display()))?;
+    let mut parts = header.split_whitespace();
+    let (Some("v2"), Some(hash), Some(count), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return Err(format!(
-            "fixture manifest {} is malformed: {text:?}",
+            "fixture manifest {} has an unknown header: {header:?}",
             manifest.display()
         ));
     };
@@ -260,27 +294,122 @@ fn read_manifest(manifest: &Path) -> Result<(String, usize), String> {
             manifest.display()
         )
     })?;
-    Ok((hash.to_owned(), count))
-}
-
-/// Checks that `dir` still has the content hash recorded in `manifest`.
-pub fn verify_manifest(dir: &Path, manifest: &Path) -> Result<(), String> {
-    let (expected_hash, expected_files) = read_manifest(manifest)?;
-    let (actual_hash, actual_files) = tree_hash(dir)
-        .map_err(|error| format!("could not hash fixture {}: {error}", dir.display()))?;
-    if actual_hash != expected_hash || actual_files != expected_files {
+    let mut files = BTreeMap::new();
+    for (index, line) in lines.enumerate() {
+        let Some((content_hash, path)) = line.split_once('\t') else {
+            return Err(format!(
+                "fixture manifest {} line {} is malformed: {line:?}",
+                manifest.display(),
+                index + 2
+            ));
+        };
+        if path.is_empty() || content_hash.len() != 16 {
+            return Err(format!(
+                "fixture manifest {} line {} is malformed: {line:?}",
+                manifest.display(),
+                index + 2
+            ));
+        }
+        if files
+            .insert(path.to_owned(), content_hash.to_owned())
+            .is_some()
+        {
+            return Err(format!(
+                "fixture manifest {} lists {path} twice",
+                manifest.display()
+            ));
+        }
+    }
+    if files.len() != count {
         return Err(format!(
-            "shared test fixture {} changed: expected {expected_hash} ({} files), found {actual_hash} ({} files); fixture is never modified in place",
-            dir.display(),
-            expected_files,
-            actual_files
+            "fixture manifest {} says {count} files but lists {}",
+            manifest.display(),
+            files.len()
         ));
     }
-    Ok(())
+    let expected = combined_hashes(&files);
+    if expected != hash {
+        return Err(format!(
+            "fixture manifest {} header hash {hash} does not match its file list {expected}",
+            manifest.display()
+        ));
+    }
+    Ok(Manifest {
+        hash: hash.to_owned(),
+        files,
+    })
 }
 
-/// Verifies every fixture variant directory under an xtask run root.
-pub fn verify_all_manifests(root: &Path) -> Result<(), String> {
+fn verify_manifest_data(dir: &Path, manifest: &Path) -> Result<Manifest, String> {
+    let expected = read_manifest(manifest)?;
+    let actual = collect_file_hashes(dir)
+        .map_err(|error| format!("could not hash fixture {}: {error}", dir.display()))?;
+    if actual == expected.files {
+        return Ok(expected);
+    }
+    let mut changed = Vec::new();
+    let mut missing = Vec::new();
+    let mut added = Vec::new();
+    for (path, expected_hash) in &expected.files {
+        match actual.get(path) {
+            Some(actual_hash) if actual_hash != expected_hash => changed.push(path.clone()),
+            None => missing.push(path.clone()),
+            _ => {}
+        }
+    }
+    for path in actual.keys() {
+        if !expected.files.contains_key(path) {
+            added.push(path.clone());
+        }
+    }
+    let total = changed.len() + missing.len() + added.len();
+    let mut listed = Vec::new();
+    for (kind, paths) in [
+        ("changed", &changed),
+        ("missing", &missing),
+        ("added", &added),
+    ] {
+        for path in paths {
+            if listed.len() >= 20 {
+                break;
+            }
+            listed.push(format!("{kind} {path}"));
+        }
+    }
+    let more = if total > listed.len() {
+        format!("; and {} more", total - listed.len())
+    } else {
+        String::new()
+    };
+    Err(format!(
+        "shared test fixture {} changed ({} files: {} changed, {} missing, {} added); first {}: {}{}; fixture is never modified in place",
+        dir.display(),
+        total,
+        changed.len(),
+        missing.len(),
+        added.len(),
+        listed.len(),
+        listed.join(", "),
+        more
+    ))
+}
+
+/// Checks that `dir` still has the per-file hashes recorded in `manifest`.
+pub fn verify_manifest(dir: &Path, manifest: &Path) -> Result<(), String> {
+    verify_manifest_data(dir, manifest).map(|_| ())
+}
+
+/// Summary of one verified fixture variant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedFixture {
+    pub name: String,
+    pub hash: String,
+    pub files: usize,
+}
+
+/// Verifies every fixture variant directory under a fixture root and returns its name,
+/// combined hash and file count. Does not modify or delete anything.
+pub fn verify_all_manifests(root: &Path) -> Result<Vec<VerifiedFixture>, String> {
     let entries = fs::read_dir(root)
         .map_err(|error| format!("could not read fixture root {}: {error}", root.display()))?;
     let mut directories = Vec::new();
@@ -300,6 +429,7 @@ pub fn verify_all_manifests(root: &Path) -> Result<(), String> {
             manifests.insert(stem.to_owned());
         }
     }
+    let mut verified = Vec::new();
     for directory in &directories {
         if !manifests.contains(directory) {
             return Err(format!(
@@ -307,10 +437,13 @@ pub fn verify_all_manifests(root: &Path) -> Result<(), String> {
                 root.join(directory).display()
             ));
         }
-        verify_manifest(
-            &root.join(directory),
-            &root.join(format!("{directory}{MANIFEST_SUFFIX}")),
-        )?;
+        let manifest = root.join(format!("{directory}{MANIFEST_SUFFIX}"));
+        let data = verify_manifest_data(&root.join(directory), &manifest)?;
+        verified.push(VerifiedFixture {
+            name: directory.clone(),
+            hash: data.hash,
+            files: data.files.len(),
+        });
     }
     for manifest in &manifests {
         if !directories.contains(manifest) {
@@ -320,7 +453,7 @@ pub fn verify_all_manifests(root: &Path) -> Result<(), String> {
             ));
         }
     }
-    Ok(())
+    Ok(verified)
 }
 
 /// How a fixture tree was copied to a test directory.
@@ -418,8 +551,57 @@ mod tests {
         verify_manifest(&project, &manifest).expect("unchanged");
 
         fs::write(project.join("items/sword.toml"), b"name = \"Axe\"\n").expect("edit");
-        assert!(verify_manifest(&project, &manifest).is_err());
+        let error = verify_manifest(&project, &manifest).expect_err("changed");
+        assert!(error.contains("changed items/sword.toml"), "{error}");
+        assert!(error.contains("1 changed"), "{error}");
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn verify_manifest_names_changed_missing_and_added_files() {
+        let root = temp_dir("manifest-diff");
+        let project = root.join("fixture");
+        fs::create_dir_all(&project).expect("dirs");
+        fs::write(project.join("a.toml"), b"one").expect("write");
+        fs::write(project.join("b.toml"), b"two").expect("write");
+        let manifest = root.join("fixture.manifest");
+        write_manifest(&project, &manifest).expect("manifest");
+        fs::write(project.join("a.toml"), b"changed").expect("change");
+        fs::remove_file(project.join("b.toml")).expect("remove");
+        for index in 0..22 {
+            fs::write(project.join(format!("c{index:02}.toml")), b"new").expect("add");
+        }
+        let error = verify_manifest(&project, &manifest).expect_err("changed");
+        assert!(
+            error.contains("24 files: 1 changed, 1 missing, 22 added"),
+            "{error}"
+        );
+        assert!(error.contains("first 20"), "{error}");
+        assert!(error.contains("changed a.toml"), "{error}");
+        assert!(error.contains("missing b.toml"), "{error}");
+        assert!(error.contains("added c00.toml"), "{error}");
+        assert!(error.contains("and 4 more"), "{error}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn fresh_root_with_unlocked_lease_survives_sweep() {
+        let parent = temp_dir("sweep-root");
+        let root = parent.join("eostudio-test-fixture-run-fresh");
+        fs::create_dir_all(&root).expect("fresh root");
+        let lease = root.join(format!("{LEASE_PREFIX}fresh"));
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lease)
+            .expect("create unlocked lease");
+        sweep_stale_roots(&parent, "eostudio-test-fixture-run-", &parent.join("keep"));
+        assert!(
+            root.exists(),
+            "fresh root with unlocked lease survives sweep"
+        );
+        assert!(lease.exists(), "fresh lease file survives sweep");
+        let _ = fs::remove_dir_all(parent);
     }
 
     #[test]
