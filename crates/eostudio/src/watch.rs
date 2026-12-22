@@ -20,7 +20,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender as ChannelSender};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use bevel::{Sender, Ui};
 use eostudio_core::edit::UndoStack;
@@ -55,7 +55,7 @@ struct ProjectWatcher {
 }
 
 impl ProjectWatcher {
-    fn start(root: &Path, sender: Sender<Msg>, attached_at: SystemTime) -> Result<Self, String> {
+    fn start(root: &Path, sender: Sender<Msg>) -> Result<Self, String> {
         let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let (input, receiver) = mpsc::channel::<WatchInput>();
         let event_sender = input.clone();
@@ -68,18 +68,7 @@ impl ProjectWatcher {
             if matches!(event.kind, EventKind::Access(_)) {
                 return;
             }
-            // Windows reports a read that updates a file's access time as Modify(Any),
-            // even though its write time is unchanged. Ignore metadata-only events for
-            // files untouched since the watcher attached.
-            let modify = matches!(event.kind, EventKind::Modify(_));
             for path in event.paths {
-                if modify
-                    && fs::metadata(&path)
-                        .and_then(|meta| meta.modified())
-                        .is_ok_and(|modified| modified < attached_at)
-                {
-                    continue;
-                }
                 let Some(relative) = relative_to_root(&watched_root, &path) else {
                     continue;
                 };
@@ -180,8 +169,7 @@ impl WatchState {
         if WATCHING_OFF.get() {
             return;
         }
-        let attached_at = SystemTime::now();
-        match ProjectWatcher::start(root, ui.sender(), attached_at) {
+        match ProjectWatcher::start(root, ui.sender()) {
             Ok(watcher) => self.watcher = Some(watcher),
             Err(error) => {
                 ui.sender().send(Msg::Watch(WatchMsg::Unavailable(error)));
@@ -352,8 +340,9 @@ fn handle_changed(app: &mut App, ui: &mut Ui<Msg>, paths: Vec<String>) {
             return;
         };
         let root = open.path.to_string_lossy().into_owned();
-        // Ignore delayed events from our own saves by comparing disk content with the
-        // content hash recorded at save time, never with the (possibly undone) model.
+        // Drop only paths whose disk bytes still match what the studio last loaded
+        // or saved. Timestamps are never used, so replaced files with old write times
+        // are still noticed while reads and time-only changes are ignored.
         let external: Vec<String> = paths
             .into_iter()
             .filter(|path| !open.project.matches_saved_content(&NativeFs, &root, path))

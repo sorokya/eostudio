@@ -31,6 +31,7 @@ pub mod reload;
 pub use reload::{RecoveryRestoreItem, ReloadChange, ReloadError, ReloadReport};
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use thiserror::Error;
@@ -554,6 +555,34 @@ impl Dirty {
     }
 }
 
+/// Content hashes of graphics PNG bytes the app has actually read since load.
+/// The graphics store is lazy, so PNG baselines are recorded on first decode or
+/// read and shared with the file watcher's "disk matches what was loaded" check.
+#[derive(Clone, Debug, Default)]
+pub struct GfxContentTracker {
+    hashes: Arc<Mutex<BTreeMap<String, String>>>,
+}
+
+impl GfxContentTracker {
+    /// Records the on-disk bytes read for a project-relative PNG path.
+    pub fn record(&self, relative: &str, bytes: &[u8]) {
+        let mut hashes = self
+            .hashes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        hashes.insert(relative.to_owned(), hash_bytes(bytes));
+    }
+
+    /// Returns the recorded hash for a project-relative PNG path.
+    pub fn hash(&self, relative: &str) -> Option<String> {
+        self.hashes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(relative)
+            .cloned()
+    }
+}
+
 /// The in-memory project model.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -603,6 +632,8 @@ pub struct Project {
     /// saves, keyed by project-relative path. A `None` value records a deleted
     /// file. Watcher events matching this snapshot are the studio's own writes.
     saved_content: BTreeMap<String, Option<String>>,
+    /// Graphics PNG baselines recorded when their bytes were read.
+    gfx_content: GfxContentTracker,
     /// Canonical content hashes of the project files at load/save, used to clear
     /// dirty markers when undo returns an item to its saved content.
     clean_content: BTreeMap<String, String>,
@@ -688,11 +719,17 @@ impl Project {
             schema_backups: IndexMap::new(),
             revision: 0,
             saved_content: BTreeMap::new(),
+            gfx_content: GfxContentTracker::default(),
             clean_content: BTreeMap::new(),
             disk_baseline: BTreeMap::new(),
             save_generation: 0,
             dirty,
         })
+    }
+
+    /// Shared tracker for graphics PNG bytes loaded on demand.
+    pub fn gfx_content_tracker(&self) -> GfxContentTracker {
+        self.gfx_content.clone()
     }
 
     pub fn schema(&self, table: &str) -> Option<&Schema> {
@@ -2226,6 +2263,7 @@ impl Project {
             schema_backups: IndexMap::new(),
             revision: 0,
             saved_content: BTreeMap::new(),
+            gfx_content: GfxContentTracker::default(),
             clean_content: BTreeMap::new(),
             disk_baseline,
             save_generation: 0,

@@ -279,6 +279,8 @@ pub struct App {
     pub(crate) open_file_dialog: Option<bevel::FileDialog<Msg>>,
     /// The Welcome document shown while no project is open.
     pub(crate) welcome_panel: Option<Handle<DockPanel>>,
+    /// Short notice shown on the Welcome page after an interrupted auto-open.
+    welcome_notice: Option<String>,
     /// Handles of the Welcome page widgets so it can recentre on resize.
     pub(crate) welcome_layout: Option<welcome::WelcomeLayout>,
     /// Calm placeholder document shown while a project is open and no document is.
@@ -310,7 +312,7 @@ pub struct App {
     pub(crate) bitmaps: Option<AppBitmapSource>,
     /// The document waiting for the answer to its "Save changes?" prompt.
     pub(crate) pending_close: Option<DocKey>,
-    /// Documents waitng for the one Close All / Close Others prompt answer.
+    /// Documents waiting for the one Close All / Close Others prompt answer.
     pending_bulk_close: Option<Vec<DocKey>>,
     /// Recently closed tabs (key, pinned) for Reopen Closed Tab, oldest first.
     pub(crate) closed_tabs: Vec<(DocKey, bool)>,
@@ -347,6 +349,8 @@ pub struct App {
     pub(crate) tree_focused: Arc<AtomicBool>,
     /// Whether a quest editor Memo currently has keyboard focus (so F2/F12 stay local).
     pub(crate) quest_focused: Arc<AtomicBool>,
+    /// Whether keyboard focus is inside the Git panel (Ctrl+Enter commits there only).
+    pub(crate) git_focused: Arc<AtomicBool>,
     /// Open tree modal dialogs and their live state.
     pub(crate) delete_dialog: Option<dialogs::DeleteDialog>,
     pub(crate) rename_key_dialog: Option<dialogs::RenameKeyDialog>,
@@ -429,6 +433,7 @@ impl Application for App {
         ui.set_menu_images(images.clone());
 
         let settings = Settings::load();
+        let interrupted_auto_open = settings.auto_open_in_progress;
         let auto_recent = settings
             .reopen_last_project
             .then(|| settings.recent_projects.first().cloned())
@@ -436,7 +441,9 @@ impl Application for App {
             .map(PathBuf::from);
         let tree_focused = Arc::new(AtomicBool::new(true));
         let quest_focused = Arc::new(AtomicBool::new(false));
+        let git_focused = Arc::new(AtomicBool::new(false));
         let form_key = project_tree::form_key(tree_focused.clone(), quest_focused.clone());
+        let git_key_focus = git_focused.clone();
         let mut form = ui
             .form()
             .caption("EO Studio")
@@ -445,6 +452,15 @@ impl Application for App {
             .menu(menus::main_menu(&settings.recent_projects, &[]))
             .accelerators_first(true)
             .on_key(form_key)
+            .on_key_first(move |event| {
+                (event.pressed
+                    && event.modifiers.ctrl
+                    && !event.modifiers.alt
+                    && !event.modifiers.logo
+                    && event.key == bevel::Key::Enter
+                    && git_key_focus.load(Ordering::Relaxed))
+                .then_some(Msg::Git(crate::msg::GitMsg::Commit))
+            })
             .on_nav_button(|forward| {
                 Msg::View(if forward {
                     ViewMsg::MapForward
@@ -454,6 +470,7 @@ impl Application for App {
             })
             .on_context_menu(project_tree::form_context_menu)
             .on_focus_change(|_old, new| Msg::Editor(EditorMsg::FocusChanged { new }))
+            .notify_programmatic_focus(true)
             .on_close(Msg::Menu(MenuMsg::Exit));
         let form_id = form.id();
         let toolbar = form.add(toolbar::build(images));
@@ -515,6 +532,7 @@ impl Application for App {
             open_error_form: None,
             open_file_dialog: None,
             welcome_panel: None,
+            welcome_notice: None,
             welcome_layout: None,
             empty_panel: None,
             new_project_dialog: None,
@@ -554,6 +572,7 @@ impl Application for App {
             project_undo: UndoStack::new(),
             tree_focused,
             quest_focused,
+            git_focused,
             delete_dialog: None,
             rename_key_dialog: None,
             new_map_dialog: None,
@@ -614,7 +633,16 @@ impl Application for App {
 
         if let Some(path) = startup_path() {
             app.open_project(ui, path);
+        } else if interrupted_auto_open {
+            app.welcome_notice = Some(
+                "The last project did not finish opening. Open it again from Recent Projects \
+                 when you are ready."
+                    .to_owned(),
+            );
+            app.show_welcome(ui);
         } else if let Some(path) = auto_recent {
+            app.settings.auto_open_in_progress = true;
+            app.save_settings(ui);
             app.open_project(ui, path);
         } else {
             app.show_welcome(ui);
@@ -1047,6 +1075,9 @@ impl App {
             .collect()
     }
 
+    /// The unsaved tabs that "Don't Save" in a Close All / Close Others prompt
+    /// will actually revert and close. Tabs that stay open and project edits
+    /// without a tab are not part of that prompt.
     fn bulk_close_items(&self, targets: &[DocKey]) -> Vec<String> {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
         let mut items: Vec<String> = Vec::new();
@@ -1059,19 +1090,6 @@ impl App {
                     items.push(title);
                 }
             }
-        }
-        if let Some(project) = project
-            && project.is_dirty()
-        {
-            for path in project.pending_save_paths() {
-                let title = crate::display::changed_path_title(Some(project), &path);
-                if !items.contains(&title) {
-                    items.push(title);
-                }
-            }
-        }
-        if items.is_empty() {
-            items.push("Project changes".to_owned());
         }
         items
     }
@@ -1767,7 +1785,12 @@ impl App {
             return;
         }
         self.sync_shell_tab_stops(ui);
-        let layout = welcome::show_welcome(ui, self.dock, &self.settings.recent_projects);
+        let layout = welcome::show_welcome(
+            ui,
+            self.dock,
+            &self.settings.recent_projects,
+            self.welcome_notice.as_deref(),
+        );
         self.welcome_panel = Some(layout.panel);
         self.welcome_layout = Some(layout);
     }
@@ -2225,7 +2248,15 @@ impl App {
                 self.git.custom_columns = true;
             }
         }
-        let bitmaps = AppBitmapSource::new(Arc::new(NativeFs), path.clone());
+        let bitmaps = AppBitmapSource::with_content_tracker(
+            Arc::new(NativeFs),
+            path.clone(),
+            self.open
+                .as_ref()
+                .expect("project open")
+                .project
+                .gfx_content_tracker(),
+        );
         if let Some(schema) = self
             .open
             .as_ref()
@@ -2264,6 +2295,8 @@ impl App {
             self.log_output(ui, note);
         }
 
+        self.settings.auto_open_in_progress = false;
+        self.welcome_notice = None;
         self.settings.add_recent(&path);
         self.save_settings(ui);
         self.refresh_recent_menu(ui);
@@ -2287,6 +2320,11 @@ impl App {
         path: &Path,
         error: &crate::msg::OpenErrorInfo,
     ) {
+        if self.settings.auto_open_in_progress {
+            self.settings.auto_open_in_progress = false;
+            self.save_settings(ui);
+        }
+        self.welcome_notice = None;
         self.show_welcome(ui);
         status::set_message(ui, self.status, "Failed to open project");
         self.log_output(
@@ -6926,6 +6964,10 @@ impl App {
                     new.is_some() && (new == tree || new == filter),
                     Ordering::Relaxed,
                 );
+                self.git_focused.store(
+                    ui.contains_focus(self.git_panel) && self.git.repo_root.is_some(),
+                    Ordering::Relaxed,
+                );
                 let quest = new.is_some_and(|id| {
                     self.documents.iter().any(|document| {
                         document
@@ -9323,6 +9365,14 @@ impl App {
     }
 
     pub(crate) fn refresh_commands(&self, ui: &mut Ui<Msg>) {
+        self.tree_focused.store(
+            ui.has_focus(self.project_tree) || self.tree.filter_has_focus(ui),
+            Ordering::Relaxed,
+        );
+        self.git_focused.store(
+            ui.contains_focus(self.git_panel) && self.git.repo_root.is_some(),
+            Ordering::Relaxed,
+        );
         let has_project = self.open.is_some();
         menus::set_new_project_shortcut(ui, self.form, !has_project);
         menus::set_project_commands(ui, self.form, has_project);

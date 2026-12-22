@@ -1727,6 +1727,8 @@ pub enum TreeMsg {
     KeyDelete,
     KeyRename,
     KeyNew,
+    /// The Open Many confirmation for more than ten selected rows closed.
+    OpenManyResult(ModalResult),
     /// The D17 delete confirmation dialog closed.
     DeleteResult(ModalResult),
     /// A reference link in the delete dialog was clicked; opens the project

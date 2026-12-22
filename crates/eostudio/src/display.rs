@@ -63,6 +63,187 @@ pub fn map_disambiguator(project: &Project, key: &Key) -> String {
     raw.to_owned()
 }
 
+/// One project item whose display name may collide with another item's name.
+/// Used by the Project tree, Search and the reference picker to describe what
+/// actually differs between same-named rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DuplicateItem {
+    Record { table: String, key: Key },
+    Map(Key),
+    Quest(Key),
+    Other,
+}
+
+#[derive(Debug, Default)]
+struct DuplicateFacts {
+    record_type: Option<String>,
+    record_level: Option<String>,
+    map_size: Option<String>,
+    map_disambiguator: Option<String>,
+    map_same_size: bool,
+    quest_states: Option<String>,
+}
+
+impl DuplicateFacts {
+    fn attribute(&self, key: &str) -> Option<&str> {
+        match key {
+            "type" => self.record_type.as_deref(),
+            "level" => self.record_level.as_deref(),
+            "map" => {
+                if self.map_same_size {
+                    self.map_disambiguator.as_deref()
+                } else {
+                    self.map_size.as_deref()
+                }
+            }
+            "states" => self.quest_states.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Details for rows that share a display name. Returns one string per item:
+/// the differing schema-driven attributes in words, else numbering like
+/// `"2 of 4"` when nothing else distinguishes them.
+pub fn duplicate_details(project: &Project, items: &[DuplicateItem]) -> Vec<String> {
+    let len = items.len();
+    if len <= 1 {
+        return vec![String::new(); len];
+    }
+    let mut facts: Vec<DuplicateFacts> = items
+        .iter()
+        .map(|item| duplicate_facts(project, item))
+        .collect();
+    // Same-sized maps fall back to the map number/key disambiguator.
+    let map_sizes: Vec<Option<&str>> = facts.iter().map(|f| f.map_size.as_deref()).collect();
+    let all_maps = map_sizes.iter().all(Option::is_some);
+    let same_size = all_maps && map_sizes.windows(2).all(|pair| pair[0] == pair[1]);
+    if all_maps {
+        for item in &mut facts {
+            item.map_same_size = same_size;
+        }
+    }
+    let keys = ["type", "level", "map", "states"];
+    let varying: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|key| {
+            let values: Vec<Option<&str>> = facts.iter().map(|f| f.attribute(key)).collect();
+            values.iter().any(Option::is_some) && values.windows(2).any(|pair| pair[0] != pair[1])
+        })
+        .collect();
+    let mut details: Vec<String> = facts
+        .iter()
+        .map(|f| {
+            varying
+                .iter()
+                .filter_map(|key| f.attribute(key))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .collect();
+    if varying.is_empty() {
+        return (1..=len).map(|index| format!("{index} of {len}")).collect();
+    }
+    // Number rows whose differing attributes still coincide, and any item
+    // that had no comparable attribute at all.
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for detail in &details {
+        *counts.entry(detail.clone()).or_default() += 1;
+    }
+    for (index, detail) in details.iter_mut().enumerate() {
+        let duplicate = detail.is_empty() || counts.get(detail).copied().unwrap_or(0) > 1;
+        if duplicate {
+            if detail.is_empty() {
+                *detail = format!("{} of {len}", index + 1);
+            } else {
+                detail.push_str(&format!(" \u{00b7} {} of {len}", index + 1));
+            }
+        }
+    }
+    details
+}
+
+fn duplicate_facts(project: &Project, item: &DuplicateItem) -> DuplicateFacts {
+    match item {
+        DuplicateItem::Record { table, key } => record_duplicate_facts(project, table, key),
+        DuplicateItem::Map(key) => {
+            let mut facts = DuplicateFacts::default();
+            if let (Some(schema), Some(map)) =
+                (project.map_schema(), project.map_documents.get(key))
+            {
+                let (width, height) = eostudio_core::map_model::map_tile_size(map, schema);
+                facts.map_size = Some(format!("{width} \u{00d7} {height}"));
+            }
+            facts.map_disambiguator = Some(map_disambiguator(project, key));
+            facts
+        }
+        DuplicateItem::Quest(key) => {
+            let mut facts = DuplicateFacts::default();
+            if let Some(source) = project.quests.get(key) {
+                let dialect = eostudio_core::quest::language_dialect(source.dialect);
+                let parsed = eostudio_quest::parse(&source.text, dialect);
+                let states = parsed.ast.states.len();
+                facts.quest_states = Some(format!(
+                    "{states} state{}",
+                    if states == 1 { "" } else { "s" }
+                ));
+            }
+            facts
+        }
+        DuplicateItem::Other => DuplicateFacts::default(),
+    }
+}
+
+fn record_duplicate_facts(project: &Project, table: &str, key: &Key) -> DuplicateFacts {
+    let mut facts = DuplicateFacts::default();
+    let Some(schema) = project.schema(table) else {
+        return facts;
+    };
+    let Some(record) = project.tables.get(table).and_then(|rows| rows.get(key)) else {
+        return facts;
+    };
+    for field in &schema.fields {
+        if !field.applies_to(record) {
+            continue;
+        }
+        let presentation = field.presentation_for(record);
+        let is_type = presentation
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::ItemType | Role::NpcType));
+        if is_type
+            && facts.record_type.is_none()
+            && let Some(value) = record.get(&field.name)
+        {
+            facts.record_type = field_display_value(schema, field, value);
+        }
+        let is_level = presentation
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::LevelRequirement))
+            || presentation.unit.as_deref() == Some("level");
+        if is_level
+            && facts.record_level.is_none()
+            && let Some(Value::Int(level)) = record.get(&field.name)
+        {
+            facts.record_level = Some(format!("Level {level}"));
+        }
+    }
+    facts
+}
+
+fn field_display_value(schema: &Schema, field: &Field, value: &Value) -> Option<String> {
+    if let Some(label) = field_enum_label(schema, field, value) {
+        return Some(label);
+    }
+    match value {
+        Value::Str(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
+        Value::Int(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
 /// Formats a non-negative count with comma thousands separators (`5091` ->
 /// `5,091`), used in report lists and confirmation dialogs.
 pub fn grouped_number(value: usize) -> String {

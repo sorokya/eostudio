@@ -1562,3 +1562,165 @@ fn r2_find_tab_context_menu_offers_tree_close_others_and_reopen() {
     }
     m47_v1_close_menus(&mut h);
 }
+
+#[test]
+fn r2_fix_close_bulk_prompt_lists_only_closed_tabs() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-fix-bulk-items") else {
+        eprintln!("skipping r2_fix_close_bulk_prompt_lists_only_closed_tabs: test data is missing");
+        return;
+    };
+    let keys = m47_v1_sorted_keys(&project, "items");
+    assert!(keys.len() >= 3);
+    let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+    let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
+    let d3 = m47_v1_open_record(&mut h, "items", &keys[2]);
+    for (doc, name) in [
+        (&d1, "Target One"),
+        (&d2, "Target Two"),
+        (&d3, "Pinned Three"),
+    ] {
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: doc.clone(),
+            path: FieldPath::new("name"),
+            value: name.to_owned(),
+            coalesce: false,
+        }));
+    }
+    let _ = h.render();
+    let (title1, title2, title3) = {
+        let open = h.app().open.as_ref().expect("project open");
+        (
+            document_title(Some(&open.project), &d1),
+            document_title(Some(&open.project), &d2),
+            document_title(Some(&open.project), &d3),
+        )
+    };
+    h.send(Msg::Document(DocumentMsg::Activate(d3.clone())));
+    h.send(Msg::Menu(MenuMsg::PinTab));
+    let _ = h.render();
+
+    // A dirty record without a tab also stays in the project on Close All.
+    let before_keys: BTreeSet<String> = project
+        .tables
+        .get("items")
+        .into_iter()
+        .flat_map(|items| items.keys().map(|key| key.as_str().to_owned()))
+        .collect();
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:items".to_owned(),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (new_key, no_tab_title) = {
+        let open = h.app().open.as_ref().expect("project open");
+        let key = open
+            .project
+            .tables
+            .get("items")
+            .and_then(|items| items.keys().find(|key| !before_keys.contains(key.as_str())))
+            .cloned()
+            .expect("created item");
+        let doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: key.clone(),
+        };
+        (key, document_title(Some(&open.project), &doc))
+    };
+    let no_tab_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: new_key,
+    };
+    h.send(Msg::Dock(DockMsg::CloseRequested(no_tab_doc.panel_id())));
+    let _ = h.render();
+    assert!(
+        !h.app().documents.iter().any(|doc| doc.key == no_tab_doc),
+        "created record tab is closed but its edit stays unsaved"
+    );
+
+    // Close All lists only the unpinned dirty tabs that Don't Save will revert.
+    h.send(Msg::Document(DocumentMsg::Activate(d1.clone())));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::CloseAllDocuments));
+    let _ = h.render();
+    let visible_labels: Vec<Handle<Label>> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: String = visible_labels
+        .iter()
+        .map(|label| h.ui()[*label].caption().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        labels.contains(&title1),
+        "Close All lists the dirty unpinned tab: {labels:?}"
+    );
+    assert!(
+        labels.contains(&title2),
+        "Close All lists every dirty target tab: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&title3),
+        "pinned tab that stays open is not listed: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&no_tab_title),
+        "record without a tab that stays in the project is not listed: {labels:?}"
+    );
+    let cancel = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.widget_rect(*button).is_some()
+                && h.ui()[*button].caption().replace('&', "") == "Cancel"
+        })
+        .expect("Cancel button");
+    h.click_widget(cancel);
+    let _ = h.render();
+
+    // Close Others keeps the active tab and the pinned tab, so only d2 is listed.
+    h.send(Msg::Menu(MenuMsg::CloseOthers));
+    let _ = h.render();
+    let visible_labels: Vec<Handle<Label>> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: String = visible_labels
+        .iter()
+        .map(|label| h.ui()[*label].caption().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        labels.contains(&title2),
+        "Close Others lists its dirty target: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&title1),
+        "active tab that stays open is not listed: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&title3),
+        "pinned tab that stays open is not listed: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&no_tab_title),
+        "untabbed record is not thrown away by Close Others: {labels:?}"
+    );
+    let cancel = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.widget_rect(*button).is_some()
+                && h.ui()[*button].caption().replace('&', "") == "Cancel"
+        })
+        .expect("Cancel button");
+    h.click_widget(cancel);
+    let _ = h.render();
+    assert!(
+        h.app().open.is_some(),
+        "Cancel leaves the project open with its unsaved records"
+    );
+}

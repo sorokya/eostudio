@@ -407,11 +407,8 @@ fn project_tree_expands_filters_and_opens_record() {
         .collect();
     assert_eq!(
         visible_details,
-        [
-            "Item \u{00b7} wooden_protector".to_owned(),
-            "Item \u{00b7} wooden_protector_2".to_owned(),
-        ],
-        "duplicate display names get their disambiguator detail"
+        ["1 of 2".to_owned(), "2 of 2".to_owned()],
+        "duplicate display names are numbered in words, without the kind or raw keys"
     );
 
     // A broad one-letter query is the worst case; time it too, then Esc clears.
@@ -4482,7 +4479,8 @@ fn r2_find_shortcuts_toolbar_view_and_problem_navigation() {
     );
     assert_eq!(
         spec_for(CommandId::GitCommit).shortcut,
-        Some(bevel::Shortcut::new(InputKey::Enter, Modifiers::CTRL))
+        None,
+        "Ctrl+Enter is handled by focus, not by the menu shortcut"
     );
     assert_eq!(
         spec_for(CommandId::ReopenClosedTab).shortcut,
@@ -4527,6 +4525,28 @@ fn r2_find_shortcuts_toolbar_view_and_problem_navigation() {
         assert!(
             view_items.iter().any(|caption| caption == expected),
             "View menu lists {expected}: {view_items:?}"
+        );
+    }
+    let view_menu = menu
+        .items()
+        .iter()
+        .find(|item| item.caption() == "&View")
+        .and_then(bevel::MenuItem::submenu)
+        .expect("View submenu");
+    for panel in ["&Project", "Pro&blems", "&Output", "&Find", "&Git"] {
+        let item = view_menu
+            .items()
+            .iter()
+            .find(|item| item.caption() == panel)
+            .unwrap_or_else(|| panic!("View menu has {panel}"));
+        assert_eq!(
+            item.image_index(),
+            None,
+            "View panel toggle {panel} uses the check mark, not an icon"
+        );
+        assert!(
+            item.is_checked(),
+            "panel starts open in a fresh menu: {panel}"
         );
     }
     click_toolbar_button(&mut h, crate::shell::toolbar::SEARCH);
@@ -4730,6 +4750,20 @@ fn r2_find_review_screenshots_both_sizes() {
         h.press_key(InputKey::Escape, Modifiers::NONE);
         let _ = h.render();
 
+        // Duplicate names in the Project tree and Search show plain schema words.
+        h.send(Msg::Tree(TreeMsg::FilterChanged("leather".to_owned())));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-fix-tree-duplicate-{width}.png"));
+        h.send(Msg::Tree(TreeMsg::FilterChanged(String::new())));
+        let _ = h.render();
+        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        let _ = h.render();
+        h.type_text("leather");
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-fix-search-duplicate-{width}.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
         // Tab context menu with Show in Project Tree, Close Others and Reopen.
         let dock = h.app().dock;
         let panel_id = doc2.panel_id();
@@ -4748,6 +4782,7 @@ fn r2_find_review_screenshots_both_sizes() {
         // View menu with Find and Git entries.
         h.press_key(InputKey::Char('v'), Modifiers::ALT);
         let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-fix-view-menu-{width}.png"));
         save_app_screenshot(&mut h, &format!("r2-find-view-menu-{width}.png"));
         m47_v1_close_menus(&mut h);
         let _ = h.render();
@@ -4818,4 +4853,113 @@ fn r2_find_review_screenshots_both_sizes() {
         }
         save_app_screenshot(&mut h, &format!("r2-find-build-validation-{width}.png"));
     }
+}
+
+#[test]
+fn r2_fix_interrupted_auto_open_shows_welcome_and_clears_after_open() {
+    let temp = TempDir::new("r2-fix-crash-marker");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Marker Project").expect("preset");
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let settings = Settings {
+        recent_projects: vec![project_dir.to_string_lossy().into_owned()],
+        reopen_last_project: true,
+        auto_open_in_progress: true,
+        ..Settings::default()
+    };
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&settings).expect("settings toml"),
+    )
+    .expect("seed settings");
+    let _hooks = TestHooks::set(Some(config.clone()), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("GPU adapter");
+    let _ = h.render();
+    assert!(
+        h.app().open.is_none(),
+        "a leftover in-progress marker prevents auto-opening again"
+    );
+    assert!(h.app().welcome_panel.is_some(), "Welcome page is shown");
+    let visible_labels: Vec<Handle<Label>> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: String = visible_labels
+        .iter()
+        .map(|label| h.ui()[*label].caption().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        labels.contains("did not finish opening"),
+        "Welcome explains why the project was not reopened: {labels:?}"
+    );
+    assert!(
+        Settings::load().auto_open_in_progress,
+        "marker stays set until a project actually loads"
+    );
+
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "manual open timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    assert!(h.app().welcome_panel.is_none());
+    assert!(
+        !Settings::load().auto_open_in_progress,
+        "loading the project clears the marker"
+    );
+}
+
+#[test]
+fn r2_fix_cli_project_wins_over_reopen_and_clears_marker() {
+    let temp = TempDir::new("r2-fix-cli-precedence");
+    let config = temp.path.join("config");
+    let recent_dir = temp.path.join("recent");
+    let cli_dir = temp.path.join("cli");
+    fs::create_dir_all(&config).expect("config dir");
+    for (dir, name) in [(&recent_dir, "Recent Project"), (&cli_dir, "CLI Project")] {
+        let mut project = Project::from_preset("0.3.x", name).expect("preset");
+        project
+            .save(&NativeFs, &dir.to_string_lossy())
+            .expect("save project");
+    }
+    let settings = Settings {
+        recent_projects: vec![recent_dir.to_string_lossy().into_owned()],
+        reopen_last_project: true,
+        auto_open_in_progress: true,
+        ..Settings::default()
+    };
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&settings).expect("settings toml"),
+    )
+    .expect("seed settings");
+    let _hooks = TestHooks::set(Some(config), Some(cli_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "CLI project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let open = h.app().open.as_ref().expect("project open");
+    assert_eq!(open.path, cli_dir, "command-line project opens");
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .all(|line| !line.contains(&recent_dir.to_string_lossy().into_owned())),
+        "the recent project is not auto-opened when a CLI project is given"
+    );
+    assert!(
+        !Settings::load().auto_open_in_progress,
+        "loading the CLI project clears the marker"
+    );
 }

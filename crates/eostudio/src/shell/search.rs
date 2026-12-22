@@ -148,7 +148,6 @@ pub struct SearchEntry {
     pub lower_terms: String,
     pub id: Option<u32>,
     pub id_digits: String,
-    disambiguator: Option<String>,
 }
 
 /// One rendered picker row: a non-selectable group heading or an entry.
@@ -237,7 +236,6 @@ fn entry(
     fallback: Option<Image>,
     id: Option<u32>,
     terms: &str,
-    disambiguator: Option<String>,
 ) -> SearchEntry {
     let lower_name = text.to_lowercase();
     let lower_key = key.as_deref().unwrap_or("").to_lowercase();
@@ -258,7 +256,6 @@ fn entry(
         lower_terms,
         id,
         id_digits: id.map(|value| value.to_string()).unwrap_or_default(),
-        disambiguator,
     }
 }
 
@@ -318,7 +315,6 @@ fn command_entries(app: &App, ui: &Ui<Msg>) -> Vec<SearchEntry> {
                 lower_terms: search_terms,
                 id: None,
                 id_digits: String::new(),
-                disambiguator: None,
             }
         })
         .collect()
@@ -348,7 +344,6 @@ fn settings_entries() -> Vec<SearchEntry> {
             fallback.clone(),
             None,
             page.search_terms(),
-            None,
         )
     })
     .collect()
@@ -440,7 +435,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
                 fallback.clone(),
                 id,
                 key.as_str(),
-                Some(key.as_str().to_owned()),
             ));
         }
     }
@@ -470,10 +464,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             map_fallback.clone(),
             id,
             key.as_str(),
-            Some(match id {
-                Some(number) => number.to_string(),
-                None => key.as_str().to_owned(),
-            }),
         ));
     }
 
@@ -502,7 +492,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             quest_fallback.clone(),
             id,
             key.as_str(),
-            Some(key.as_str().to_owned()),
         ));
     }
 
@@ -525,7 +514,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             graphics_fallback.clone(),
             gfx_lib::library_number(file),
             file,
-            Some(file.to_owned()),
         ));
     }
     for file in gfx_files.iter().copied() {
@@ -550,7 +538,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
                 graphics_fallback.clone(),
                 Some(item.id),
                 &format!("{file} {library_name} #{}", item.id),
-                Some(format!("{library_name} {}", item.id)),
             ));
         }
     }
@@ -598,7 +585,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             string_fallback.clone(),
             None,
             &file,
-            Some(file.clone()),
         ));
     }
 
@@ -625,7 +611,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             help_fallback.clone(),
             None,
             file,
-            Some(file.clone()),
         ));
     }
 
@@ -644,7 +629,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
         formula_fallback.clone(),
         None,
         "formulas formulas.toml",
-        Some("Formulas".to_owned()),
     ));
     for (row, (field, _)) in project.formulas.items().into_iter().enumerate() {
         let label = crate::display::formula_label(&field);
@@ -661,7 +645,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             formula_fallback.clone(),
             None,
             &raw,
-            Some(raw.clone()),
         ));
     }
 
@@ -684,29 +667,43 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             schema_fallback.clone(),
             None,
             &format!("{table} schema"),
-            Some(table.clone()),
         ));
     }
 
     entries.extend(settings_entries());
 
-    // Duplicate display names in one group get what tells them apart in the
-    // dimmed detail column (key, map number or graphics entry number).
-    let mut counts: HashMap<(SearchGroup, String), usize> = HashMap::new();
-    for item in &entries {
-        *counts
+    // Duplicate display names in one group show what differs in words from the
+    // schema, or a plain position when nothing else distinguishes them.
+    let mut groups: HashMap<(SearchGroup, String), Vec<usize>> = HashMap::new();
+    for (index, item) in entries.iter().enumerate() {
+        groups
             .entry((item.group.clone(), item.lower_name.clone()))
-            .or_default() += 1;
+            .or_default()
+            .push(index);
     }
-    for item in &mut entries {
-        if counts
-            .get(&(item.group.clone(), item.lower_name.clone()))
-            .copied()
-            .unwrap_or(0)
-            > 1
-            && let Some(extra) = item.disambiguator.clone()
+    for indices in groups.into_values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let items: Vec<crate::display::DuplicateItem> = indices
+            .iter()
+            .map(|&index| match &entries[index].doc {
+                Some(DocKey::Record { table, key }) => crate::display::DuplicateItem::Record {
+                    table: table.clone(),
+                    key: key.clone(),
+                },
+                Some(DocKey::Map(key)) => crate::display::DuplicateItem::Map(key.clone()),
+                Some(DocKey::Quest(key)) => crate::display::DuplicateItem::Quest(key.clone()),
+                _ => crate::display::DuplicateItem::Other,
+            })
+            .collect();
+        for (index, extra) in indices
+            .into_iter()
+            .zip(crate::display::duplicate_details(project, &items))
         {
-            item.detail = format!("{} \u{00b7} {extra}", item.kind);
+            if !extra.is_empty() {
+                entries[index].detail = format!("{} \u{00b7} {extra}", entries[index].kind);
+            }
         }
     }
     entries

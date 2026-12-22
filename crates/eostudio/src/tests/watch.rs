@@ -1568,3 +1568,199 @@ fn watcher_ignores_temporary_save_files() {
         "temporary save files are ignored by the watcher"
     );
 }
+
+fn set_old_write_time(path: &Path) {
+    use std::time::{Duration, SystemTime};
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .expect("open file to set old write time");
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(946_684_800);
+    file.set_modified(old).expect("set old write time");
+}
+
+fn open_watch_gfx_fixture(label: &str) -> Option<(Harness<App>, TempDir, TestHooks, Vec<u8>)> {
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let image = eostudio_egf::bitmap::Rgba8Image::new(2, 2, [255, 0, 0, 255].repeat(4))
+        .expect("test image");
+    let png = eostudio_egf::png::encode_png(&image).expect("encode PNG");
+    let mut project = Project::from_preset("0.3.x", "Watch Gfx Project").expect("preset");
+    project.gfx_insert_png(
+        "gfx003",
+        7,
+        png.clone(),
+        eostudio_egf::bitmap::BitmapFormat::default_new(),
+    );
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1100, 720);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    Some((h, temp, hooks, png))
+}
+
+#[test]
+fn external_change_with_old_write_time_is_noticed_in_place_and_rename() {
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("r2-watch-old-time", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let path = project_path(&h, "items/sword.toml");
+
+    // In-place write with an old write time.
+    replace_record_name(&path, "Sword", "First Disk");
+    set_old_write_time(&path);
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            app.open
+                .as_ref()
+                .and_then(|open| open.project.tables.get("items"))
+                .and_then(|records| records.get(&key("sword")))
+                .and_then(|record| record.get("name"))
+                == Some(&Value::Str("First Disk".to_owned()))
+        }),
+        "in-place replacement with an old write time is reloaded"
+    );
+
+    // Rename a replacement with an old write time over the file.
+    let replacement = path.with_extension("toml.new");
+    let text = fs::read_to_string(&path).expect("read edited record");
+    fs::write(&replacement, text.replace("First Disk", "Renamed Disk")).expect("write replacement");
+    set_old_write_time(&replacement);
+    fs::rename(&replacement, &path).expect("rename replacement over target");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            app.open
+                .as_ref()
+                .and_then(|open| open.project.tables.get("items"))
+                .and_then(|records| records.get(&key("sword")))
+                .and_then(|record| record.get("name"))
+                == Some(&Value::Str("Renamed Disk".to_owned()))
+        }),
+        "rename replacement with an old write time is reloaded"
+    );
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.starts_with("Reloaded ")),
+        "the real external changes are reported"
+    );
+}
+
+#[test]
+fn read_and_time_only_change_do_not_report_reload() {
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("r2-watch-time-only", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let path = project_path(&h, "items/sword.toml");
+    let before_batch = h.app().watch.batch_count;
+    let before_reload = h.app().watch.reload_count;
+    let before_logs = h.app().output_lines.len();
+
+    let _ = fs::read(&path).expect("read record file");
+    set_old_write_time(&path);
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            app.watch.batch_count > before_batch
+        }),
+        "the read/time event batch was delivered"
+    );
+    assert_eq!(
+        h.app().watch.reload_count,
+        before_reload,
+        "unchanged disk bytes do not reload"
+    );
+    assert!(
+        h.app().output_lines[before_logs..]
+            .iter()
+            .all(|line| !line.starts_with("Reloaded ")),
+        "no external-reload message when nothing changed: {:?}",
+        &h.app().output_lines[before_logs..]
+    );
+    assert_eq!(item_name(&h, "sword").as_deref(), Some("Sword"));
+}
+
+#[test]
+fn graphics_read_and_time_only_change_are_ignored_but_replace_is_noticed() {
+    let Some((mut h, _temp, _hooks, original_png)) = open_watch_gfx_fixture("r2-watch-gfx-time")
+    else {
+        return;
+    };
+    let root = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let loaded = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .gfx_png_bytes(&NativeFs, &root, "gfx003", 7)
+        .expect("load PNG baseline");
+    assert_eq!(loaded, original_png);
+    let path = project_path(&h, "gfx/gfx003/7.png");
+    let before_batch = h.app().watch.batch_count;
+    let before_reload = h.app().watch.reload_count;
+    let before_logs = h.app().output_lines.len();
+
+    let _ = fs::read(&path).expect("read PNG");
+    set_old_write_time(&path);
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            app.watch.batch_count > before_batch
+        }),
+        "the graphics read/time event batch was delivered"
+    );
+    assert_eq!(
+        h.app().watch.reload_count,
+        before_reload,
+        "a read/time-only event on unchanged graphics bytes does not reload"
+    );
+    assert!(
+        h.app().output_lines[before_logs..]
+            .iter()
+            .all(|line| !line.starts_with("Reloaded ")),
+        "no external-reload message for unchanged graphics: {:?}",
+        &h.app().output_lines[before_logs..]
+    );
+
+    let image =
+        eostudio_egf::bitmap::Rgba8Image::new(2, 2, [0, 255, 0, 255].repeat(4)).expect("new image");
+    let new_png = eostudio_egf::png::encode_png(&image).expect("encode new PNG");
+    let replacement = path.with_extension("png.new");
+    fs::write(&replacement, &new_png).expect("write replacement PNG");
+    set_old_write_time(&replacement);
+    fs::rename(&replacement, &path).expect("rename replacement PNG over target");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            app.watch.reload_count > before_reload
+        }),
+        "replaced graphics bytes with an old write time are noticed"
+    );
+    assert!(
+        h.app().output_lines[before_logs..]
+            .iter()
+            .any(|line| line.starts_with("Reloaded ")),
+        "the graphics replacement is reported"
+    );
+}

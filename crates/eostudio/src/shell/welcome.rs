@@ -57,6 +57,7 @@ pub fn show_welcome(
     ui: &mut Ui<Msg>,
     host: Handle<DockHost<Msg>>,
     recent_projects: &[String],
+    notice: Option<&str>,
 ) -> WelcomeLayout {
     let (panel, root) = ui.dock_document(
         host,
@@ -172,17 +173,18 @@ pub fn show_welcome(
     }
 
     // A quiet reminder of the shortcuts a new user needs first.
+    let footnote_text = notice.unwrap_or(
+        "Open a project to browse its records, maps, quests and client data in the \
+         Project tree on the left.",
+    );
     let footnote = ui.add(
         root,
-        Label::new(
-            "Open a project to browse its records, maps, quests and client data in the \
-             Project tree on the left.",
-        )
-        .show_accel_char(false)
-        .word_wrap(true)
-        .auto_size(false)
-        .text_color(ColorRole::GrayText)
-        .bounds(0, 0, CONTENT_WIDTH, 36),
+        Label::new(footnote_text)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .auto_size(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(0, 0, CONTENT_WIDTH, 36),
     );
     ui.add(
         root,

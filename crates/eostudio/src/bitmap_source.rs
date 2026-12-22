@@ -18,7 +18,7 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 
-use eostudio_core::project::Fs;
+use eostudio_core::project::{Fs, GfxContentTracker};
 use eostudio_core::schema::{GraphicLayerDef, Schema};
 use eostudio_egf::png::decode_png;
 use eostudio_render::map::{
@@ -470,6 +470,9 @@ struct Shared {
     result_ready: Condvar,
     fs: Arc<dyn Fs>,
     root: String,
+    /// Records PNG bytes actually decoded from disk so the file watcher can
+    /// ignore timestamp-only events.
+    content_tracker: Option<GfxContentTracker>,
     /// In-memory PNG bytes for unsaved graphics edits (M6 B); `Some(None)`
     /// means the bitmap is removed until saved or undone.
     overrides: Mutex<HashMap<BitmapRef, Option<Vec<u8>>>>,
@@ -537,11 +540,15 @@ fn decode_bitmap(shared: &Shared, r: BitmapRef) -> Option<Arc<Rgba8>> {
             let file = format!("gfx{:03}", r.gfx);
             let relative = format!("{}/{file}/{}.png", eostudio_core::project::GFX_DIR, r.id);
             let path = if shared.root.is_empty() {
-                relative
+                relative.clone()
             } else {
                 format!("{}/{relative}", shared.root)
             };
-            shared.fs.read(&path).ok()?
+            let bytes = shared.fs.read(&path).ok()?;
+            if let Some(tracker) = &shared.content_tracker {
+                tracker.record(&relative, &bytes);
+            }
+            bytes
         }
     };
     decode_bytes(&bytes)
@@ -610,6 +617,31 @@ impl AppBitmapSource {
         budget_bytes: usize,
         workers: usize,
     ) -> Self {
+        Self::with_config_and_tracker(fs, root, budget_bytes, workers, None)
+    }
+
+    /// Creates a source with a shared tracker for PNG content read from disk.
+    pub fn with_content_tracker(
+        fs: Arc<dyn Fs>,
+        root: impl Into<String>,
+        tracker: GfxContentTracker,
+    ) -> Self {
+        Self::with_config_and_tracker(
+            fs,
+            root,
+            DEFAULT_BITMAP_CACHE_BYTES,
+            DEFAULT_BITMAP_WORKERS,
+            Some(tracker),
+        )
+    }
+
+    fn with_config_and_tracker(
+        fs: Arc<dyn Fs>,
+        root: impl Into<String>,
+        budget_bytes: usize,
+        workers: usize,
+        content_tracker: Option<GfxContentTracker>,
+    ) -> Self {
         let root = root.into();
         let root = root.trim_end_matches(['/', '\\']).to_owned();
         let shared = Arc::new(Shared {
@@ -624,6 +656,7 @@ impl AppBitmapSource {
             result_ready: Condvar::new(),
             fs,
             root,
+            content_tracker,
             overrides: Mutex::new(HashMap::new()),
             drafts: Mutex::new(HashMap::new()),
             map_schema: Mutex::new(None),

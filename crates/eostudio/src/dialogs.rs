@@ -462,7 +462,6 @@ pub fn show_delete_dialog(
         std::collections::BTreeMap::new();
     let mut count = 0usize;
     for target in &targets {
-        let target_name = target_display_name(project, target);
         if let Some(file) = target.help_file() {
             let links = crate::help_doc::help_stem(file)
                 .map(|stem| crate::help_doc::help_links_to(project, stem))
@@ -501,7 +500,6 @@ pub fn show_delete_dialog(
                 }
                 _ => None,
             };
-            let _ = &target_name;
             groups.entry(kind).or_default().push((
                 caption,
                 image,

@@ -408,8 +408,11 @@ impl Project {
         if let Some(png) = &bitmap.pending_png {
             return Ok(png.clone());
         }
+        let relative = format!("{GFX_DIR}/{file}/{id}.png");
         let path = join(&join(&join(root, GFX_DIR), file), &format!("{id}.png"));
-        Ok(fs.read(&path)?)
+        let bytes = fs.read(&path)?;
+        self.gfx_content.record(&relative, &bytes);
+        Ok(bytes)
     }
 
     /// Reads and decodes one bitmap's PNG into RGBA8 on demand.
@@ -675,6 +678,7 @@ pub(crate) fn reload_gfx_bitmap(
         })
         .unwrap_or_else(BitmapFormat::default_new);
     let hash = hash_bytes(&bytes);
+    project.gfx_content.record(&relative, &bytes);
     let changed = project.clean_content.get(&relative) != Some(&hash) || dirty_had;
     let gfx = project.graphics.files.entry(file.to_owned()).or_default();
     gfx.bitmaps.insert(

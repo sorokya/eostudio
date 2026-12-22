@@ -306,8 +306,8 @@ impl Project {
         self.save_generation
     }
 
-    /// Whether `relative` still has disk content equal to what the studio last wrote (or deleted)
-    /// for that path. Files the studio never saved never match.
+    /// Whether the file now on disk is the same as what the studio last loaded
+    /// or saved for that path. Compares content hashes, never timestamps.
     pub fn matches_saved_content(&self, fs: &dyn super::Fs, root: &str, relative: &str) -> bool {
         let Some(relative) = normalize_relative(relative) else {
             return false;
@@ -321,16 +321,26 @@ impl Project {
         root: &str,
         relative: &str,
     ) -> bool {
-        let Some(saved) = self.saved_content.get(relative) else {
-            return false;
-        };
         let full = join(root, relative);
-        match saved {
-            None => matches!(fs.exists(&full), Ok(false)),
-            Some(hash) => fs
-                .read(&full)
-                .is_ok_and(|bytes| super::hash_bytes(&bytes) == *hash),
+        if let Some(saved) = self.saved_content.get(relative) {
+            return match saved {
+                None => matches!(fs.exists(&full), Ok(false)),
+                Some(hash) => fs
+                    .read(&full)
+                    .is_ok_and(|bytes| super::hash_bytes(&bytes) == *hash),
+            };
         }
+        if let Some(baseline) = self.disk_baseline.get(relative) {
+            return fs
+                .read(&full)
+                .is_ok_and(|bytes| super::hash_bytes(&bytes) == *baseline);
+        }
+        if let Some(loaded) = self.gfx_content.hash(relative) {
+            return fs
+                .read(&full)
+                .is_ok_and(|bytes| super::hash_bytes(&bytes) == loaded);
+        }
+        false
     }
 
     /// Whether the project model has unsaved edits to the file at `relative`.

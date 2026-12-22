@@ -508,14 +508,14 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::ViewFind => spec(
             "&Find",
             None,
-            Some(icon::FIND),
+            None,
             Some(true),
             View(ViewMsg::TogglePanel(PanelKind::Find)),
         ),
         CommandId::ViewGit => spec(
             "&Git",
             None,
-            Some(icon::GIT_COMMIT),
+            None,
             Some(true),
             View(ViewMsg::TogglePanel(PanelKind::Git)),
         ),
@@ -686,7 +686,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::GitCommit => {
             let mut s = spec(
                 "&Commit",
-                Some(Shortcut::new(bevel::Key::Enter, bevel::Modifiers::CTRL)),
+                None,
                 Some(icon::GIT_COMMIT),
                 None,
                 Menu(MenuMsg::GitCommit),

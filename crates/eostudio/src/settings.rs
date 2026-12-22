@@ -100,6 +100,15 @@ pub struct Settings {
     /// Reopen the most recent project when the app starts.
     #[serde(default = "default_true")]
     pub reopen_last_project: bool,
+    /// Set just before an automatic startup open; cleared when the project
+    /// loads or fails cleanly. A leftover value means the previous start
+    /// crashed or hung while opening the recent project.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto_open_in_progress: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Default for Settings {
@@ -117,6 +126,7 @@ impl Default for Settings {
             default_import_folder: String::new(),
             default_export_folder: String::new(),
             reopen_last_project: true,
+            auto_open_in_progress: false,
         }
     }
 }

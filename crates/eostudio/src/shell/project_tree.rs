@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 use bevel::{
-    Align, Edit, Handle, Image, ImageList, KeyEvent, Label, Menu, MenuItem, NodeId, Point,
+    Align, Edit, FormId, Handle, Image, ImageList, KeyEvent, Label, Menu, MenuItem, NodeId, Point,
     Shortcut, Tooltip, TreeNode, TreeView, Ui,
 };
 use bevel::{BorderStyle, Button, ModalResult};
@@ -378,7 +378,7 @@ pub(crate) fn form_key(
         }
         if !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
             match event.key {
-                bevel::Key::Delete => {
+                bevel::Key::Delete if tree_focused => {
                     return Some(Msg::Tree(TreeMsg::KeyDelete));
                 }
                 // F2 and F12 are local editor shortcuts while a quest Memo has focus.
@@ -425,6 +425,8 @@ pub(crate) struct ProjectTreeState {
     widget_images_version: u64,
     /// Time spent rebuilding the tree for the most recent filter edit, in microseconds.
     last_filter_us: u128,
+    /// Documents waiting for the Open Many confirmation dialog.
+    pending_open_many: Option<Vec<DocKey>>,
 }
 
 impl ProjectTreeState {
@@ -447,6 +449,7 @@ impl ProjectTreeState {
             images_version: 0,
             widget_images_version: 0,
             last_filter_us: 0,
+            pending_open_many: None,
         }
     }
 
@@ -1299,73 +1302,61 @@ fn inline_renameable(node_key: &str) -> bool {
         || node_key.starts_with("help:")
 }
 
-fn duplicate_kind_and_extra(project: &Project, node_key: &str) -> Option<(String, String)> {
-    if let Some(rest) = node_key.strip_prefix("record:") {
-        let (table, key) = rest.split_once(':')?;
-        return Some((table_singular_title(table), key.to_owned()));
+fn duplicate_item(node_key: &str) -> crate::display::DuplicateItem {
+    if let Some(rest) = node_key.strip_prefix("record:")
+        && let Some((table, key)) = rest.split_once(':')
+        && let Ok(key) = Key::new(key)
+    {
+        return crate::display::DuplicateItem::Record {
+            table: table.to_owned(),
+            key,
+        };
     }
-    if let Some(key_text) = node_key.strip_prefix("map:") {
-        let key = Key::new(key_text).ok()?;
-        let extra = project
-            .lock
-            .table("maps")
-            .and_then(|lock| lock.id_of(&key))
-            .map(|id| id.to_string())
-            .unwrap_or_else(|| key_text.to_owned());
-        return Some(("Map".to_owned(), extra));
+    if let Some(key) = node_key.strip_prefix("map:")
+        && let Ok(key) = Key::new(key)
+    {
+        return crate::display::DuplicateItem::Map(key);
     }
-    if let Some(key_text) = node_key.strip_prefix("quest:") {
-        return Some(("Quest".to_owned(), key_text.to_owned()));
+    if let Some(key) = node_key.strip_prefix("quest:")
+        && let Ok(key) = Key::new(key)
+    {
+        return crate::display::DuplicateItem::Quest(key);
     }
-    if let Some(file) = node_key.strip_prefix("gfx:") {
-        return Some(("Graphics library".to_owned(), file.to_owned()));
-    }
-    if let Some(relative) = node_key.strip_prefix("string:") {
-        return Some(("String table".to_owned(), relative.to_owned()));
-    }
-    if let Some(relative) = node_key.strip_prefix("help:") {
-        return Some(("Help page".to_owned(), relative.to_owned()));
-    }
-    if let Some(table) = node_key.strip_prefix("schema:") {
-        return Some(("Schema".to_owned(), table.to_owned()));
-    }
-    if node_key == "formulas" {
-        return Some(("Formula".to_owned(), "formulas".to_owned()));
-    }
-    None
+    crate::display::DuplicateItem::Other
 }
 
 fn assign_duplicate_details(project: &Project, model: &mut Model) {
+    fn assign_rows(project: &Project, rows: &mut [Row]) {
+        for row in rows.iter_mut() {
+            row.detail.clear();
+        }
+        let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, row) in rows.iter().enumerate() {
+            groups
+                .entry(row.lower_name.clone())
+                .or_default()
+                .push(index);
+        }
+        for indices in groups.into_values() {
+            if indices.len() < 2 {
+                continue;
+            }
+            let items: Vec<_> = indices
+                .iter()
+                .map(|&index| duplicate_item(&rows[index].node_key))
+                .collect();
+            for (index, detail) in indices
+                .into_iter()
+                .zip(crate::display::duplicate_details(project, &items))
+            {
+                rows[index].detail = detail;
+            }
+        }
+    }
     for section in &mut model.sections {
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        for row in &section.rows {
-            *counts.entry(row.lower_name.clone()).or_default() += 1;
-        }
-        for row in &mut section.rows {
-            let duplicate = counts.get(&row.lower_name).copied().unwrap_or(0) > 1;
-            row.detail = if duplicate {
-                duplicate_kind_and_extra(project, &row.node_key)
-                    .map(|(kind, extra)| format!("{kind} \u{00b7} {extra}"))
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-        }
+        assign_rows(project, &mut section.rows);
     }
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for row in &model.extra_roots {
-        *counts.entry(row.lower_name.clone()).or_default() += 1;
-    }
-    for row in &mut model.extra_roots {
-        let duplicate = counts.get(&row.lower_name).copied().unwrap_or(0) > 1;
-        row.detail = if duplicate {
-            duplicate_kind_and_extra(project, &row.node_key)
-                .map(|(kind, extra)| format!("{kind} \u{00b7} {extra}"))
-                .unwrap_or_default()
-        } else {
-            String::new()
-        };
-    }
+    assign_rows(project, &mut model.extra_roots);
 }
 
 /// Builds the app-side model for a project (used after a manifest rename).
@@ -1866,8 +1857,9 @@ impl App {
         let project = open.project.clone();
         let refs = open.refs.clone();
         let bitmaps = self.bitmaps.clone();
+        let tracker = project.gfx_content_tracker();
         let fs: Arc<dyn Fs> = Arc::new(NativeFs);
-        let source = Arc::new(GfxFsSource::new(fs, root));
+        let source = Arc::new(GfxFsSource::new(fs, root).with_content_tracker(tracker));
         let service = ThumbService::new(
             source,
             ui.sender(),
@@ -2005,6 +1997,7 @@ impl App {
                     self.tree_context_action(ui, TreeAction::New, &node_key);
                 }
             }
+            TreeMsg::OpenManyResult(result) => self.finish_open_many(ui, result),
             TreeMsg::DeleteResult(result) => self.finish_delete_dialog(ui, result),
             TreeMsg::DeleteOpenHelp { file, line } => {
                 if let Some(dialog) = self.delete_dialog.take() {
@@ -2420,10 +2413,18 @@ impl App {
         let keys = self.tree_action_keys(ui, node_key);
         match action {
             TreeAction::Open => {
-                for key in &keys {
-                    if let Some(doc) = doc_key_for_node(key) {
-                        self.open_document(doc, ui);
-                    }
+                let docs: Vec<DocKey> = keys
+                    .iter()
+                    .filter_map(|key| doc_key_for_node(key))
+                    .collect();
+                if docs.len() > 10 {
+                    let count = docs.len();
+                    self.tree.pending_open_many = Some(docs);
+                    show_open_many_dialog(ui, self.form, count);
+                    return;
+                }
+                for doc in docs {
+                    self.open_document(doc, ui);
                 }
             }
             TreeAction::BulkEdit => {
@@ -2691,7 +2692,57 @@ impl App {
         }
     }
 
+    fn finish_open_many(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(docs) = self.tree.pending_open_many.take() else {
+            return;
+        };
+        if result == ModalResult::Yes {
+            for doc in docs {
+                self.open_document(doc, ui);
+            }
+        }
+    }
+
     fn tree_duplicate_keys(&mut self, ui: &mut Ui<Msg>, keys: &[String]) {
+        if keys.len() == 1 {
+            let Some(target) = NodeTarget::parse(&keys[0]) else {
+                return;
+            };
+            let command = {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                match &target {
+                    NodeTarget::Record { table, key } => {
+                        edit::duplicate_record_command(&open.project, table, key)
+                    }
+                    NodeTarget::Map { key } => edit::duplicate_map_command(&open.project, key),
+                    NodeTarget::Quest { key } => edit::duplicate_quest_command(&open.project, key),
+                    NodeTarget::HelpPage { .. } => return,
+                }
+            };
+            let command = match command {
+                Ok(command) => command,
+                Err(error) => {
+                    status::set_message(ui, self.status, format!("Duplicate failed: {error}"));
+                    return;
+                }
+            };
+            let copy_key = match &command {
+                Command::CreateRecord { key, .. }
+                | Command::DuplicateMap { key, .. }
+                | Command::DuplicateQuest { key, .. } => key.clone(),
+                _ => return,
+            };
+            match self.execute_project_command(ui, command) {
+                Ok(notice) => {
+                    self.finish_duplicate(ui, notice, vec![(target, copy_key)]);
+                }
+                Err(error) => status::set_message(ui, self.status, error),
+            }
+            return;
+        }
+
         let Some(project) = self.open.as_ref().map(|open| open.project.as_ref().clone()) else {
             return;
         };
@@ -2738,82 +2789,92 @@ impl App {
         if commands.is_empty() {
             return;
         }
-        let count = created.len();
-        let command = if commands.len() == 1 {
-            commands.pop().expect("one command")
-        } else {
-            Command::Composite(commands)
-        };
+        let command = Command::Composite(commands);
         match self.execute_project_command(ui, command) {
-            Ok(notice) => {
-                let mut first_node_key: Option<String> = None;
-                for (target, copy_key) in &created {
-                    let (node_key, doc) = match target {
-                        NodeTarget::Record { table, .. } => (
-                            format!("record:{table}:{}", copy_key.as_str()),
-                            DocKey::Record {
-                                table: table.clone(),
-                                key: copy_key.clone(),
-                            },
-                        ),
-                        NodeTarget::Map { .. } => (
-                            format!("map:{}", copy_key.as_str()),
-                            DocKey::Map(copy_key.clone()),
-                        ),
-                        NodeTarget::Quest { .. } => (
-                            format!("quest:{}", copy_key.as_str()),
-                            DocKey::Quest(copy_key.clone()),
-                        ),
-                        NodeTarget::HelpPage { .. } => continue,
-                    };
-                    if first_node_key.is_none() {
-                        first_node_key = Some(node_key);
-                    }
-                    match &doc {
-                        DocKey::Map(map_key) => self.open_map_at(ui, map_key, None),
-                        DocKey::Quest(quest_key) => self.open_quest_at(ui, quest_key, None, None),
-                        _ => self.open_document(doc, ui),
-                    }
-                }
-                if let Some(node_key) = first_node_key {
-                    self.tree.select_node(ui, &mut self.project_tree, &node_key);
-                }
-                let message = if count == 1 {
-                    let (target, copy_key) = &created[0];
-                    let label = self
-                        .open
-                        .as_ref()
-                        .map(|open| match target {
-                            NodeTarget::Record { table, .. } => {
-                                crate::display::record_name(&open.project, table, copy_key)
-                            }
-                            NodeTarget::Map { .. } => {
-                                crate::display::map_name(&open.project, copy_key)
-                            }
-                            NodeTarget::Quest { .. } => {
-                                crate::display::quest_name(&open.project, copy_key)
-                            }
-                            NodeTarget::HelpPage { .. } => copy_key.as_str().to_owned(),
-                        })
-                        .unwrap_or_else(|| {
-                            eostudio_core::keys::plain_record_name("records", copy_key)
-                        });
-                    let target_label = match target {
-                        NodeTarget::Record { .. } => "Duplicated as",
-                        NodeTarget::Map { .. } => "Duplicated map as",
-                        NodeTarget::Quest { .. } => "Duplicated quest as",
-                        NodeTarget::HelpPage { .. } => "Duplicated as",
-                    };
-                    format!("{target_label} {label}")
-                } else {
-                    format!("Duplicated {count} selected items")
-                };
-                let message = notice.unwrap_or(message);
-                status::set_message(ui, self.status, message.clone());
-                self.log_output(ui, message);
-            }
+            Ok(notice) => self.finish_duplicate(ui, notice, created),
             Err(error) => status::set_message(ui, self.status, error),
         }
+    }
+
+    fn finish_duplicate(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        notice: Option<String>,
+        created: Vec<(NodeTarget, Key)>,
+    ) {
+        if created.is_empty() {
+            return;
+        }
+        let count = created.len();
+        let (first_target, first_key) = created[0].clone();
+        match &first_target {
+            NodeTarget::Map { .. } => {
+                self.open_map_at(ui, &first_key, None);
+            }
+            NodeTarget::Quest { .. } => {
+                self.open_quest_at(ui, &first_key, None, None);
+            }
+            NodeTarget::Record { table, .. } => {
+                self.open_document(
+                    DocKey::Record {
+                        table: table.clone(),
+                        key: first_key.clone(),
+                    },
+                    ui,
+                );
+            }
+            NodeTarget::HelpPage { file } => {
+                self.open_text_at(ui, file, 0);
+            }
+        }
+        let mut new_node_keys = Vec::with_capacity(created.len());
+        for (target, copy_key) in &created {
+            let node_key = match target {
+                NodeTarget::Record { table, .. } => format!("record:{table}:{copy_key}"),
+                NodeTarget::Map { .. } => format!("map:{copy_key}"),
+                NodeTarget::Quest { .. } => format!("quest:{copy_key}"),
+                NodeTarget::HelpPage { .. } => continue,
+            };
+            if let Some(section) = section_for_node_key(&node_key) {
+                self.tree.expanded.insert(section.to_owned());
+            }
+            new_node_keys.push(node_key);
+        }
+        self.tree.refresh_tree(ui, &mut self.project_tree);
+        let nodes: Vec<NodeId> = new_node_keys
+            .iter()
+            .filter_map(|key| ui[self.project_tree].find(key))
+            .collect();
+        if !nodes.is_empty() {
+            ui[self.project_tree].select_many(nodes);
+        }
+        let message = if count == 1 {
+            let (target, copy_key) = &created[0];
+            let label = self
+                .open
+                .as_ref()
+                .map(|open| match target {
+                    NodeTarget::Record { table, .. } => {
+                        crate::display::record_name(&open.project, table, copy_key)
+                    }
+                    NodeTarget::Map { .. } => crate::display::map_name(&open.project, copy_key),
+                    NodeTarget::Quest { .. } => crate::display::quest_name(&open.project, copy_key),
+                    NodeTarget::HelpPage { .. } => copy_key.as_str().to_owned(),
+                })
+                .unwrap_or_else(|| eostudio_core::keys::plain_record_name("records", copy_key));
+            let target_label = match target {
+                NodeTarget::Record { .. } => "Duplicated as",
+                NodeTarget::Map { .. } => "Duplicated map as",
+                NodeTarget::Quest { .. } => "Duplicated quest as",
+                NodeTarget::HelpPage { .. } => "Duplicated as",
+            };
+            format!("{target_label} {label}")
+        } else {
+            format!("Duplicated {count} selected items")
+        };
+        let message = notice.unwrap_or(message);
+        status::set_message(ui, self.status, message.clone());
+        self.log_output(ui, message);
     }
 
     fn tree_delete_request(&mut self, ui: &mut Ui<Msg>, keys: &[String]) {
@@ -3318,6 +3379,41 @@ impl App {
             Err(error) => status::set_message(ui, self.status, error),
         }
     }
+}
+
+fn show_open_many_dialog(ui: &mut Ui<Msg>, owner: FormId, count: usize) {
+    let width = 380;
+    let height = 135;
+    let mut form = ui
+        .form()
+        .caption("Open Documents")
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Tree(TreeMsg::OpenManyResult(result)));
+    form.add(
+        Label::new(format!("Open {count} documents?"))
+            .show_accel_char(false)
+            .bounds(14, 16, width - 28, 18),
+    );
+    form.add(
+        Label::new("This will open a tab for each selected item.")
+            .show_accel_char(false)
+            .bounds(14, 38, width - 28, 18),
+    );
+    form.add(
+        Button::new("&Open All")
+            .default(true)
+            .modal_result(ModalResult::Yes)
+            .bounds(width - 14 - 88 - 8 - 75, height - 14 - 23 - 8, 75, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 14 - 88, height - 14 - 23 - 8, 88, 23),
+    );
 }
 
 #[cfg(test)]
