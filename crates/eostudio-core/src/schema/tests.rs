@@ -3414,10 +3414,17 @@ fn preset_string_schemas_define_tables_layouts_and_groups() {
             super::StringEncoding::WholeFileScramble(26)
         );
         assert_eq!(filter.layout, super::StringLayout::List { delimiter: ':' });
+        assert!(
+            !credits.indexed,
+            "credits are read in sequence, not by line id"
+        );
+        assert!(!filter.indexed);
+        assert!(strings.table("dat004").expect("song names").indexed);
         assert_eq!(strings.groups.len(), 2);
         let dialog = strings.group("dialog").expect("dialog group");
         assert_eq!(dialog.title, "Dialog Texts");
         assert_eq!(dialog.layout, super::StringGroupLayout::Pairs);
+        assert!(dialog.indexed, "dialog lines are looked up by id");
         assert_eq!(
             dialog
                 .columns
@@ -3434,6 +3441,7 @@ fn preset_string_schemas_define_tables_layouts_and_groups() {
         let ui = strings.group("ui").expect("ui group");
         assert_eq!(ui.title, "UI Texts");
         assert_eq!(ui.layout, super::StringGroupLayout::Lines);
+        assert!(ui.indexed, "UI text id maps to line id - 1");
         assert_eq!(ui.columns.len(), 4);
         assert_eq!(strings.derived_tables().count(), 1);
         // Canonical writing preserves the schema.

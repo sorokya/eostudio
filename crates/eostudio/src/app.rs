@@ -130,6 +130,7 @@ struct StringsGridContext {
     mode: crate::strings_doc::StringsMode,
     visible: Vec<usize>,
     read_only: bool,
+    indexed: bool,
 }
 
 /// A project switch waiting for the Save / Don't Save / Cancel prompt.
@@ -4086,6 +4087,7 @@ impl App {
                 mode: strings.mode.clone(),
                 visible: strings.visible.clone(),
                 read_only: strings.read_only,
+                indexed: strings.indexed,
             });
         }
         None
@@ -4378,13 +4380,7 @@ impl App {
         r0: usize,
         r1: usize,
     ) -> bool {
-        if ctx.read_only
-            || !matches!(
-                ctx.mode,
-                crate::strings_doc::StringsMode::Lines
-                    | crate::strings_doc::StringsMode::List { .. }
-            )
-        {
+        if ctx.read_only {
             status::set_message(ui, self.status, "Delete is not available for this document");
             return false;
         }
@@ -4396,6 +4392,17 @@ impl App {
         }
         actual.sort_unstable();
         actual.dedup();
+        if ctx.indexed {
+            self.clear_strings_rows(ui, ctx.doc_key.clone(), actual);
+            return true;
+        }
+        if !matches!(
+            ctx.mode,
+            crate::strings_doc::StringsMode::Lines | crate::strings_doc::StringsMode::List { .. }
+        ) {
+            status::set_message(ui, self.status, "Delete is not available for this document");
+            return false;
+        }
         self.edit_strings_entries(
             ui,
             ctx.doc_key.clone(),
@@ -4444,6 +4451,61 @@ impl App {
         let clipboard_text = ui.clipboard_text().to_owned();
         if clipboard_text.is_empty() {
             return false;
+        }
+        if ctx.indexed && matches!(ctx.mode, crate::strings_doc::StringsMode::Lines) {
+            let lines: Vec<String> = match &self.grid_clipboard {
+                Some(GridClipboard::StringRows { rows, text: copied })
+                    if copied == &clipboard_text =>
+                {
+                    rows.iter()
+                        .map(|row| row.get(1).cloned().unwrap_or_default())
+                        .collect()
+                }
+                _ => clipboard_text
+                    .split('\n')
+                    .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+                    .collect(),
+            };
+            if lines.is_empty() {
+                return true;
+            }
+            let Some(actual_selected) = self
+                .strings_grid_selected_visual(ui, ctx)
+                .and_then(|(r0, _)| ctx.visible.get(r0).copied())
+            else {
+                status::set_message(ui, self.status, "Select a line first");
+                return true;
+            };
+            let count = lines.len();
+            let noun = if count == 1 { "" } else { "s" };
+            self.edit_strings_entries(
+                ui,
+                ctx.doc_key.clone(),
+                move |entries, _mode| {
+                    if actual_selected + count > entries.len() {
+                        return Err(
+                            "Paste would add lines and shift the line numbers. Use Add at End instead."
+                                .to_owned(),
+                        );
+                    }
+                    let mut changed = false;
+                    for (offset, line) in lines.iter().enumerate() {
+                        if entries[actual_selected + offset] != *line {
+                            entries[actual_selected + offset] = line.clone();
+                            changed = true;
+                        }
+                    }
+                    if !changed {
+                        return Err("The pasted text is the same as the selected lines".to_owned());
+                    }
+                    Ok((
+                        Some(actual_selected),
+                        format!("Pasted {count} line{noun}"),
+                    ))
+                },
+                "Paste is not available for this document",
+            );
+            return true;
         }
         if matches!(
             ctx.mode,
@@ -8118,11 +8180,12 @@ impl App {
         } else if let Some(ctx) = self.focused_strings_grid(ui) {
             let selected = self.strings_grid_selected_visual(ui, &ctx);
             let editable = !ctx.read_only
-                && matches!(
-                    ctx.mode,
-                    crate::strings_doc::StringsMode::Lines
-                        | crate::strings_doc::StringsMode::List { .. }
-                );
+                && (ctx.indexed
+                    || matches!(
+                        ctx.mode,
+                        crate::strings_doc::StringsMode::Lines
+                            | crate::strings_doc::StringsMode::List { .. }
+                    ));
             if selected.is_some() {
                 can_copy = true;
                 can_select_none = true;
