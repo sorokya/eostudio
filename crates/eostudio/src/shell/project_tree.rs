@@ -469,6 +469,24 @@ impl ProjectTreeState {
         self.pending.retain(|key| !affected(key));
     }
 
+    /// Drops the tree's overrides/cached icons for one externally reloaded
+    /// graphics bitmap without replacing it with unsaved edit bytes.
+    pub(crate) fn clear_gfx_bitmap(&mut self, file: &str, resource_id: u32) {
+        if let Some(service) = self.service.as_ref() {
+            service.clear_bitmap(file, resource_id);
+        }
+        let affected = |key: &ThumbKey| {
+            key.gfx_file == file
+                && (key.resource_id == resource_id
+                    || (file == "gfx021"
+                        && gfx_lib::entry_id_for_resource(file, resource_id).is_some()
+                        && gfx_lib::entry_id_for_resource(file, resource_id)
+                            == gfx_lib::entry_id_for_resource(file, key.resource_id)))
+        };
+        self.thumb_indices.retain(|key, _| !affected(key));
+        self.pending.retain(|key| !affected(key));
+    }
+
     /// Updates the shared lazy-tooltip context with the open project and
     /// graphics source after a project load or tree rebuild.
     pub(crate) fn set_tooltip_context(

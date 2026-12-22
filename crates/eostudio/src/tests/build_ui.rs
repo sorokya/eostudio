@@ -1,7 +1,7 @@
 use super::harness::*;
 
 use bevel::{Button, ComboBox, Edit, ModalResult};
-use eostudio_core::project::{Manifest, NativeFs, TargetFormat, create_project_files};
+use eostudio_core::project::{Manifest, NativeFs, Project, TargetFormat, create_project_files};
 
 use crate::dialogs::messages::{LossLink, WorkMsg};
 use crate::documents::DocKey;
@@ -2608,4 +2608,374 @@ fn w3_dialogs_screenshot_tour() {
         let _ = h.render();
         shot(&mut h, "loss-report");
     }
+}
+
+fn first_named_record(project: &eostudio_core::project::Project) -> (String, Key, String) {
+    for (table, records) in &project.tables {
+        let Some(schema) = project.schema(table) else {
+            continue;
+        };
+        let Some(name_field) = schema
+            .fields
+            .iter()
+            .find(|field| field.role(&eostudio_core::schema::Role::Name))
+        else {
+            continue;
+        };
+        for (key, record) in records {
+            if let Some(Value::Str(name)) = record.get(&name_field.name)
+                && !name.is_empty()
+            {
+                return (table.clone(), key.clone(), name.clone());
+            }
+        }
+    }
+    panic!("test project has a named record");
+}
+
+fn record_doc(table: &str, key: &Key) -> DocKey {
+    DocKey::Record {
+        table: table.to_owned(),
+        key: key.clone(),
+    }
+}
+
+fn open_record_for_edit(h: &mut Harness<App>, doc: &DocKey) {
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| &document.key == doc),
+        "record document opens"
+    );
+}
+
+fn edit_record_name(h: &mut Harness<App>, doc: &DocKey, name: &str) {
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: name.to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+}
+
+#[test]
+fn r2_files_edit_during_build_is_kept_and_build_does_not_save_unsaved_edits() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2_files_edit_during_build: server data is missing");
+        return;
+    };
+    let Some(client) = eostudio_testdata::client() else {
+        eprintln!("skipping r2_files_edit_during_build: client data is missing");
+        return;
+    };
+    let temp = TempDir::new("r2-files-build-edit");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project_with_client(&server, &client, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let (table, key, original) = first_named_record(&project);
+    let doc = record_doc(&table, &key);
+    open_record_for_edit(&mut h, &doc);
+    let path = project_dir.join(format!("{table}/{key}.toml"));
+
+    // An unsaved edit made before the build must not be saved by the build,
+    // and edits made while it runs must survive the merge.
+    edit_record_name(&mut h, &doc, "Unsaved Before Build");
+    assert!(
+        !fs::read_to_string(&path)
+            .expect("record file")
+            .contains("Unsaved Before Build"),
+        "edit is unsaved before build"
+    );
+    h.send(Msg::Menu(MenuMsg::BuildAll));
+    let _ = h.render();
+    let yes = wait_for_visible_button(&mut h, "Build Anyway");
+    h.click_widget(yes);
+    let _ = h.render();
+    assert!(
+        h.app().build_state.active_token.is_some(),
+        "build starts in the background"
+    );
+    edit_record_name(&mut h, &doc, "Edited During Build");
+    assert!(
+        h.app().build_state.active_token.is_some(),
+        "build is still running while the edit arrives"
+    );
+    wait_until(&mut h, "build all after edits to finish", |app| {
+        app.build_state.active_token.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("Built 4 targets"))
+    });
+    let _ = h.render();
+    let item_name = |h: &Harness<App>| {
+        let open = h.app().open.as_ref().expect("open project");
+        let record = &open.project.tables[&table][&key];
+        match record.get("name") {
+            Some(Value::Str(name)) => name.clone(),
+            other => panic!("name: {other:?}"),
+        }
+    };
+    assert_eq!(
+        item_name(&h),
+        "Edited During Build",
+        "build merge does not replace the live project with its clone"
+    );
+    let document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .expect("document still open");
+    assert!(document.dirty, "edit remains unsaved and dirty");
+    let disk = fs::read_to_string(&path).expect("record file");
+    assert!(
+        disk.contains(&original),
+        "build did not write unsaved edits to disk: {disk}"
+    );
+    assert!(!disk.contains("Unsaved Before Build"));
+    let _ = original;
+}
+
+#[test]
+fn r2_files_save_during_build_is_not_overwritten_by_build() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2_files_save_during_build: server data is missing");
+        return;
+    };
+    let Some(client) = eostudio_testdata::client() else {
+        eprintln!("skipping r2_files_save_during_build: client data is missing");
+        return;
+    };
+    let temp = TempDir::new("r2-files-build-save");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project_with_client(&server, &client, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let (table, key, _original) = first_named_record(&project);
+    let doc = record_doc(&table, &key);
+    open_record_for_edit(&mut h, &doc);
+    let path = project_dir.join(format!("{table}/{key}.toml"));
+
+    h.send(Msg::Menu(MenuMsg::BuildAll));
+    let _ = h.render();
+    let yes = wait_for_visible_button(&mut h, "Build Anyway");
+    h.click_widget(yes);
+    let _ = h.render();
+    edit_record_name(&mut h, &doc, "Saved During Build");
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(
+        fs::read_to_string(&path)
+            .expect("record file")
+            .contains("Saved During Build"),
+        "Ctrl+S wrote the saved edit during the build"
+    );
+    wait_until(&mut h, "build all after save to finish", |app| {
+        app.build_state.active_token.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("Built 4 targets"))
+    });
+    let _ = h.render();
+    let open = h.app().open.as_ref().expect("project still open");
+    let record = &open.project.tables[&table][&key];
+    assert_eq!(
+        record.get("name"),
+        Some(&Value::Str("Saved During Build".to_owned())),
+        "the build result does not revert the saved edit in memory"
+    );
+    let disk = fs::read_to_string(&path).expect("record file");
+    assert!(
+        disk.contains("Saved During Build"),
+        "the build did not overwrite the file saved during the run: {disk}"
+    );
+    let document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .expect("document still open");
+    assert!(
+        !document.dirty,
+        "saved document stays clean after build merge"
+    );
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+}
+
+#[test]
+fn r2_files_switch_project_during_build_drops_the_result() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2_files_switch_project_during_build: server data is missing");
+        return;
+    };
+    let Some(client) = eostudio_testdata::client() else {
+        eprintln!("skipping r2_files_switch_project_during_build: client data is missing");
+        return;
+    };
+    let temp = TempDir::new("r2-files-build-switch");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    let other_dir = temp.path.join("other_project");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project_with_client(&server, &client, &project_dir);
+    {
+        let mut other = Project::from_preset("0.3.x", "Other Project").unwrap();
+        let schema = other.schema("items").unwrap().clone();
+        let mut record = eostudio_core::project::blank_record(&schema);
+        record.insert("name".into(), Value::Str("Other Sword".to_owned()));
+        other.insert_record("items", Key::new("other_sword").unwrap(), record);
+        other
+            .save(&NativeFs, &other_dir.to_string_lossy())
+            .expect("save other project");
+    }
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+    let _open = h.app().open.as_ref().unwrap().project.clone();
+    h.send(Msg::Menu(MenuMsg::BuildAll));
+    let _ = h.render();
+    assert!(h.app().build_state.active_token.is_some());
+    h.send(Msg::Menu(MenuMsg::OpenRecent(other_dir.clone())));
+    wait_until(&mut h, "other project to open", |app| {
+        app.open.as_ref().is_some_and(|open| open.path == other_dir)
+    });
+    // Drop any messages from the old build and verify it is ignored.
+    for _ in 0..20 {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+    let _ = h.render();
+    let open = h.app().open.as_ref().expect("other project open");
+    assert_eq!(open.path, other_dir);
+    assert_eq!(open.project.manifest.name, "Other Project");
+    assert!(
+        open.project
+            .tables
+            .get("items")
+            .is_some_and(|items| items.contains_key(&Key::new("other_sword").unwrap())),
+        "the new project still has its own data"
+    );
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::LossReport),
+        "the old build result was dropped instead of opening a report in the new project"
+    );
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .all(|line| !line.contains("Built 4 targets")),
+        "old build completion is ignored after the switch"
+    );
+}
+
+#[test]
+fn r2_files_cancel_export_leaves_no_partial_output() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2_files_cancel_export: server data is missing");
+        return;
+    };
+    let Some(client) = eostudio_testdata::client() else {
+        eprintln!("skipping r2_files_cancel_export: client data is missing");
+        return;
+    };
+    let temp = TempDir::new("r2-files-export-cancel");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    let out_dir = temp.path.join("out_cancelled");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project_with_client(&server, &client, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+
+    h.send(Msg::Menu(MenuMsg::ExportProject(1)));
+    let _ = h.render();
+    let (output_edit, ok) = {
+        let dialog = h.app().export_dialog.as_ref().expect("export dialog");
+        (dialog.output_edit, dialog.ok)
+    };
+    h.ui()[output_edit].set_text(out_dir.to_string_lossy().as_ref());
+    h.send(Msg::Work(WorkMsg::ExportOutput(
+        out_dir.to_string_lossy().into_owned(),
+    )));
+    let _ = h.render();
+    h.click_widget(ok);
+    let _ = h.render();
+    // If validation asks to build anyway, accept and cancel the running client export.
+    if let Some(yes) = dialog_button(&mut h, "Build Anyway") {
+        h.click_widget(yes);
+        let _ = h.render();
+    }
+    let cancel = h
+        .app()
+        .export_dialog
+        .as_ref()
+        .expect("export dialog still open while running")
+        .cancel;
+    assert!(
+        h.ui()[cancel].is_enabled(),
+        "Cancel is enabled while running"
+    );
+    h.click_widget(cancel);
+    let _ = h.render();
+    wait_until(&mut h, "cancelled export to stop", |app| {
+        app.build_state.active_token.is_none() && app.export_dialog.is_none()
+    });
+    let _ = h.render();
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.contains("Export cancelled")),
+        "cancel is logged as cancelled, not complete"
+    );
+    let leftover: Vec<String> = if out_dir.exists() {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+            for entry in fs::read_dir(dir).expect("read output") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    out.push(
+                        path.strip_prefix(root)
+                            .unwrap_or(&path)
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&out_dir, &out_dir, &mut files);
+        files
+    } else {
+        Vec::new()
+    };
+    assert!(
+        leftover.is_empty(),
+        "cancelled export leaves no partial files: {leftover:?}"
+    );
 }

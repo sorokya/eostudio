@@ -779,6 +779,13 @@ impl ThumbService {
         self.invalidate(gfx_file, resource_id);
     }
 
+    /// Drops any unsaved PNG override for one bitmap and invalidates its
+    /// cached/pending thumbnails so an external reload decodes the disk file.
+    pub fn clear_bitmap(&self, gfx_file: &str, resource_id: u32) {
+        lock(&self.shared.overrides).remove(&(gfx_file.to_owned(), resource_id));
+        self.invalidate(gfx_file, resource_id);
+    }
+
     /// Total pixels currently held in the cache.
     pub fn cached_pixels(&self) -> usize {
         lock(&self.shared.state).cache.total_pixels

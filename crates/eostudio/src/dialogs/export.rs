@@ -152,7 +152,8 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &ExportDialog) {
         ui[dialog.output_edit].select(0, 0);
     }
     ui[dialog.ok].set_enabled(has_output && !dialog.running);
-    ui[dialog.cancel].set_enabled(!dialog.running);
+    // Cancel stays available while a job runs so it can really cancel it.
+    ui[dialog.cancel].set_enabled(true);
     if dialog.running {
         return;
     }
@@ -196,11 +197,19 @@ impl App {
             }
             WorkMsg::ExportStart => self.start_export_from_dialog(ui),
             WorkMsg::ExportResult(result) => {
-                if result != bevel::ModalResult::Ok
-                    && let Some(dialog) = self.export_dialog.take()
-                    && !dialog.running
-                {
-                    ui.close(dialog.form);
+                if result == bevel::ModalResult::Ok {
+                    return;
+                }
+                let Some(dialog) = self.export_dialog.take() else {
+                    return;
+                };
+                ui.close(dialog.form);
+                if dialog.running {
+                    if let Some(cancel) = self.build_state.active_cancel.clone() {
+                        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    self.log_output(ui, "Cancelling export\u{2026}".to_owned());
+                    status::set_message(ui, self.status, "Cancelling export\u{2026}");
                 }
             }
             _ => {}

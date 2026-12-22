@@ -166,6 +166,9 @@ struct SceneKey {
     zoom: u16,
     view_size: (i32, i32),
     layers: Vec<bool>,
+    grid_visible: Vec<bool>,
+    entity_visible: Vec<bool>,
+    active_layer: layers::LayerId,
     show_editor_overlays: bool,
     show_specs: bool,
     show_iso_grid: bool,
@@ -256,6 +259,8 @@ pub struct MapDocument {
     scene_cache: MapSceneCache,
     /// Cached `(tile, hover hint, status detail)` for the tile under the pointer.
     hover_detail: Option<HoverDetail>,
+    /// Visibility signature the scene cache index was prepared with.
+    scene_visibility: Option<(Vec<bool>, Vec<bool>, layers::LayerId)>,
     /// Number of actual scene rebuilds (tests and timing).
     pub build_count: u64,
     /// Duration of the last scene build in milliseconds.
@@ -419,14 +424,15 @@ impl MapDocument {
                 {
                     continue;
                 }
+                let active_role = self.active_entity_role(schema);
                 let entries = placed_marker_entries(
                     project,
                     map,
                     schema,
                     index,
                     tile,
-                    self.show_npcs,
-                    self.show_items,
+                    self.show_npcs || active_role == Some("npc_spawn"),
+                    self.show_items || active_role == Some("item_spawn"),
                 );
                 if entries.is_empty() {
                     continue;
@@ -514,17 +520,57 @@ impl MapDocument {
         self.hover_detail = None;
     }
 
-    fn scene_key(&self) -> SceneKey {
+    fn visibility_vectors(&self, schema: Option<&Schema>) -> (Vec<bool>, Vec<bool>) {
+        let Some(map_schema) = schema.and_then(|schema| schema.map.as_ref()) else {
+            return (Vec::new(), Vec::new());
+        };
+        let grid = map_schema
+            .grid_layers
+            .iter()
+            .map(|layer| {
+                self.edit
+                    .grid_visible
+                    .get(&layer.key)
+                    .copied()
+                    .unwrap_or(true)
+            })
+            .collect();
+        let entity = map_schema
+            .entity_layers
+            .iter()
+            .map(|layer| {
+                self.edit
+                    .entity_visible
+                    .get(&layer.key)
+                    .copied()
+                    .unwrap_or(true)
+            })
+            .collect();
+        (grid, entity)
+    }
+
+    fn active_entity_role<'a>(&self, schema: &'a Schema) -> Option<&'a str> {
+        let layers::LayerId::Entity(key) = &self.edit.active_layer else {
+            return None;
+        };
+        schema.entity_layer(key)?.role.as_deref()
+    }
+
+    fn scene_key(&self, schema: Option<&Schema>) -> SceneKey {
         let (tile_frame, animate_passes) = if self.animate {
             (self.clock.map_tile_frame(), self.clock.animate_passes())
         } else {
             (0, 0)
         };
+        let (grid_visible, entity_visible) = self.visibility_vectors(schema);
         SceneKey {
             camera: self.camera,
             zoom: self.zoom,
             view_size: self.viewport_size,
             layers: self.layers.clone(),
+            grid_visible,
+            entity_visible,
+            active_layer: self.edit.active_layer.clone(),
             show_editor_overlays: self.show_editor_overlays,
             show_specs: self.show_specs,
             show_iso_grid: self.show_iso_grid,
@@ -540,18 +586,55 @@ impl MapDocument {
         }
     }
 
-    fn render_options(&self) -> MapRenderOptions {
+    fn render_options(&self, schema: Option<&Schema>) -> MapRenderOptions {
+        let mut layers = self.layers.clone();
+        let mut show_specs = self.show_specs;
+        let mut show_npcs = self.show_npcs;
+        let mut show_items = self.show_items;
+        if let Some(map_schema) = schema.and_then(|schema| schema.map.as_ref()) {
+            match &self.edit.active_layer {
+                layers::LayerId::Graphic(key) => {
+                    if let Some(index) = map_schema
+                        .graphic_layers
+                        .iter()
+                        .position(|def| &def.key == key)
+                    {
+                        if layers.len() <= index {
+                            layers.resize(index + 1, true);
+                        }
+                        layers[index] = true;
+                    }
+                }
+                layers::LayerId::Grid(key) => {
+                    if map_schema.grid_layers.iter().any(|def| {
+                        &def.key == key
+                            && def.role.as_deref()
+                                == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC)
+                    }) {
+                        show_specs = true;
+                    }
+                }
+                layers::LayerId::Entity(key) => match schema
+                    .and_then(|schema| schema.entity_layer(key))
+                    .and_then(|def| def.role.as_deref())
+                {
+                    Some("npc_spawn") => show_npcs = true,
+                    Some("item_spawn") => show_items = true,
+                    _ => {}
+                },
+            }
+        }
         MapRenderOptions {
-            layers: self.layers.clone(),
+            layers,
             show_editor_overlays: self.show_editor_overlays,
             animate: self.animate,
             center: Some((0, 0)),
             trap_reveal_timer: 0,
-            show_specs: self.show_specs,
+            show_specs,
             show_iso_grid: self.show_iso_grid,
             cursor_tile: self.hover_tile,
-            show_npcs: self.show_npcs,
-            show_items: self.show_items,
+            show_npcs,
+            show_items,
             preview: None,
         }
     }
@@ -597,6 +680,7 @@ impl MapDocument {
         self.last_build = None;
         self.scene_cache.invalidate();
         self.hover_detail = None;
+        self.scene_visibility = None;
     }
 }
 
@@ -1482,12 +1566,18 @@ fn rebuild_scene(
     project: &Project,
     source: &AppBitmapSource,
 ) -> bool {
-    let key = doc.scene_key();
+    let schema_for_preview = project.map_schema();
+    let (grid_visible, entity_visible) = doc.visibility_vectors(schema_for_preview);
+    let visibility = (grid_visible, entity_visible, doc.edit.active_layer.clone());
+    if doc.scene_visibility.as_ref() != Some(&visibility) {
+        doc.scene_visibility = Some(visibility);
+        doc.scene_cache.invalidate();
+    }
+    let key = doc.scene_key(schema_for_preview);
     if doc.last_build.as_ref() == Some(&key) {
         return false;
     }
-    let mut options = doc.render_options();
-    let schema_for_preview = project.map_schema();
+    let mut options = doc.render_options(schema_for_preview);
     options.preview = if doc.editable {
         schema_for_preview.and_then(|schema| {
             if let Some(paste) = doc.edit.paste_preview {
@@ -1509,8 +1599,8 @@ fn rebuild_scene(
                 schema,
                 &doc.edit,
                 doc.hover_tile,
-                doc.show_npcs,
-                doc.show_items,
+                options.show_npcs,
+                options.show_items,
             )
         })
     } else {
@@ -1518,6 +1608,10 @@ fn rebuild_scene(
     };
     let start = std::time::Instant::now();
     let mut filtered_map;
+    let active_entity_key = match &doc.edit.active_layer {
+        layers::LayerId::Entity(key) => Some(key.as_str()),
+        _ => None,
+    };
     let render_map = if let Some(schema) = project.map_schema() {
         let hidden: Vec<String> = schema
             .map
@@ -1527,11 +1621,13 @@ fn rebuild_scene(
                     .entity_layers
                     .iter()
                     .filter(|layer| {
-                        !doc.edit
-                            .entity_visible
-                            .get(&layer.key)
-                            .copied()
-                            .unwrap_or(true)
+                        Some(layer.key.as_str()) != active_entity_key
+                            && !doc
+                                .edit
+                                .entity_visible
+                                .get(&layer.key)
+                                .copied()
+                                .unwrap_or(true)
                     })
                     .map(|layer| layer.key.clone())
                     .filter(|key| {
@@ -1554,6 +1650,8 @@ fn rebuild_scene(
     } else {
         map
     };
+    let show_npcs = options.show_npcs;
+    let show_items = options.show_items;
     let (mut scene, camera) = build_scene_for_camera_cached(
         render_map,
         project,
@@ -1561,8 +1659,8 @@ fn rebuild_scene(
         &options,
         &doc.clock,
         doc.animate,
-        doc.show_npcs,
-        doc.show_items,
+        show_npcs,
+        show_items,
         doc.highlight,
         doc.viewport_size,
         doc.camera,
@@ -1665,7 +1763,7 @@ fn update_status(
         ui[doc.status].set_text(PANEL_ZOOM, zoom_text.clone());
         doc.last_zoom_status = zoom_text;
     }
-    sync_cursor(ui, doc);
+    sync_cursor(ui, doc, project);
 }
 
 fn tool_status_text(doc: &MapDocument) -> String {
@@ -1766,6 +1864,11 @@ fn context_status(project: &Project, map: &CoreMapDocument, doc: &MapDocument) -
     if doc.edit.tool == tools::Tool::Select {
         return SELECT_HINT.to_owned();
     }
+    if let Some(schema) = project.map_schema()
+        && let Some(reason) = crate::map_edit::paint_block_reason(schema, &doc.edit)
+    {
+        return reason;
+    }
     let specials = match &doc.hover_detail {
         Some(detail) if detail.tile == doc.hover_tile => detail.specials.clone(),
         _ => match doc.hover_tile {
@@ -1781,11 +1884,16 @@ fn context_status(project: &Project, map: &CoreMapDocument, doc: &MapDocument) -
 }
 
 /// Applies the pointer shape for the active tool, selection handle and pan.
-fn sync_cursor(ui: &mut Ui<Msg>, doc: &mut MapDocument) {
+fn sync_cursor(ui: &mut Ui<Msg>, doc: &mut MapDocument, project: &Project) {
+    let blocked = project
+        .map_schema()
+        .is_some_and(|schema| crate::map_edit::paint_block_reason(schema, &doc.edit).is_some());
     let cursor = if doc.drag.is_some() {
         Cursor::Grabbing
     } else if doc.edit.paste_preview.is_some() {
         Cursor::Crosshair
+    } else if blocked {
+        Cursor::NoDrop
     } else {
         match doc.edit.tool {
             tools::Tool::Brush
@@ -2591,6 +2699,7 @@ pub(crate) fn build_map_view_inner(
         last_build: None,
         scene_cache: MapSceneCache::new(),
         hover_detail: None,
+        scene_visibility: None,
         build_count: 0,
         last_build_ms: 0.0,
         layer_entries,
@@ -3048,19 +3157,25 @@ pub fn handle_mouse(
 ) -> Option<(i32, i32)> {
     let point = (event.position.x, event.position.y);
     match event.kind {
-        MouseKind::Down(MouseButton::Left)
-            if event.clicks >= 2 && doc.edit.tool != tools::Tool::Select =>
-        {
+        MouseKind::Down(MouseButton::Left) if event.clicks >= 2 => {
+            let hit = doc.marker_hit_at(map, project, source, point);
+            let tile = hit
+                .map(|hit| hit.tile)
+                .unwrap_or_else(|| doc.stack_hit_tile(map, project, source, point));
+            if !activation_entries(project, map, tile).is_empty() {
+                doc.drag = None;
+                doc.last_pointer = Some(point);
+                update_hover(ui, doc, map, project, source);
+                doc.activation_entry =
+                    hit.and_then(|hit| activation_entry_for_marker_hit(project, map, hit));
+                return Some(tile);
+            }
+            // No entity at the tile: a double click behaves as two normal clicks.
             doc.drag = None;
             doc.last_pointer = Some(point);
+            doc.activation_entry = None;
+            doc.selected_tile = Some(tile);
             update_hover(ui, doc, map, project, source);
-            let hit = doc.marker_hit_at(map, project, source, point);
-            doc.activation_entry =
-                hit.and_then(|hit| activation_entry_for_marker_hit(project, map, hit));
-            return Some(
-                hit.map(|hit| hit.tile)
-                    .unwrap_or_else(|| doc.stack_hit_tile(map, project, source, point)),
-            );
         }
         MouseKind::Down(MouseButton::Left) => {
             doc.drag = None;
@@ -3080,7 +3195,7 @@ pub fn handle_mouse(
         }
         MouseKind::Up(_) => {
             doc.drag = None;
-            sync_cursor(ui, doc);
+            sync_cursor(ui, doc, project);
         }
         MouseKind::Move => {
             doc.last_pointer = Some(point);
