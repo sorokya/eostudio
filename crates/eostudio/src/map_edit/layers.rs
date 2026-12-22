@@ -149,6 +149,32 @@ impl LayerListUi {
             .copied()
             .unwrap_or(true)
     }
+
+    /// Whether row `index`'s layer is currently drawn: its eye is on, or it is
+    /// the active layer (which is always drawn while active).
+    #[cfg(test)]
+    pub fn row_shown(&self, index: usize) -> bool {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let visible = state.visible.get(index).copied().unwrap_or(true);
+        let active = state
+            .rows
+            .get(index)
+            .is_some_and(|(layer, _)| state.active.as_ref() == Some(layer));
+        visible || active
+    }
+
+    /// Whether row `index` is the active layer with its eye off, the
+    /// "shown while active" state.
+    #[cfg(test)]
+    pub fn row_active_hidden(&self, index: usize) -> bool {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let visible = state.visible.get(index).copied().unwrap_or(true);
+        let active = state
+            .rows
+            .get(index)
+            .is_some_and(|(layer, _)| state.active.as_ref() == Some(layer));
+        active && !visible
+    }
 }
 
 /// Builds the compact left layer column inside the map view.
@@ -187,7 +213,7 @@ pub fn build(
         Canvas::new()
             .focusable(true)
             .accessible_name("Layers")
-            .hint("Layers: Up and Down choose the active layer; Space shows or hides it.")
+            .hint("Layers: Up and Down choose the active layer; Space shows or hides it. The active layer is always drawn.")
             .align(Align::Client)
             .bounds(
                 0,
@@ -334,10 +360,19 @@ fn draw_canvas(ui: &mut Ui<Msg>, list: &LayerListUi) {
                 d.fill_rect(bevel::Rect::new(0, y, LAYERS_WIDTH, ROW_HEIGHT), highlight);
             }
             let visible = state.visible.get(index).copied().unwrap_or(true);
+            let active_hidden = active && !visible;
             d.image(
                 bevel::Point::new(TOGGLE_X, y + 1),
                 if visible { &eye } else { &eye_hidden },
             );
+            if active_hidden {
+                // Distinct "shown while active" eye state: the eye is off but
+                // the layer is drawn because it is active.
+                d.fill_rect(
+                    bevel::Rect::new(TOGGLE_X + 10, y + 10, 4, 4),
+                    bevel::Color::rgb(0xf0c838),
+                );
+            }
             d.text(
                 bevel::Point::new(NAME_X, y + 2),
                 label,

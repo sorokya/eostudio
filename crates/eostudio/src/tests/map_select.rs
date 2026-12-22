@@ -270,8 +270,6 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     let doc_a = DocKey::Map(key_a.clone());
     let (ground_key, grid_key, npc_layer, grid_value, npc_ref) =
         setup_map_content(&mut h, &doc_a, &key_a, 6, 6);
-    h.send(Msg::View(ViewMsg::ToggleMapSpecs));
-    h.render();
     center_on(&mut h, &doc_a, (3, 3));
     send_tool(&mut h, &doc_a, Tool::Select);
 
@@ -854,7 +852,6 @@ fn fb4_warp_follow_carries_view_and_active_layer_and_history_restores_each_view(
             visible: false,
         },
     );
-    h.send(Msg::View(ViewMsg::ToggleMapSpecs));
     h.render();
     send_edit(
         &mut h,

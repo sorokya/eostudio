@@ -191,21 +191,29 @@ fn m7_b1_layer_list_and_palette_follow_active_layer() {
     );
     assert!(h.app().palette_dock.as_ref().unwrap().list.is_some());
 
-    // Visibility checkbox is independent from the active layer; hiding ground
-    // hides ground sprites while the active layer stays selected.
+    // Visibility checkbox is independent from the active layer; hiding the
+    // active layer keeps it drawn until another layer becomes active.
     send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
     let viewport = map_doc_at(&h, &doc).viewport;
     let before = h.ui()[viewport].renderer().scene().sprites.len();
     click_layer_toggle(&mut h, &doc, 0);
-    let after = h.ui()[viewport].renderer().scene().sprites.len();
-    assert!(
-        after < before,
-        "visibility checkbox hides the ground layer: {before} -> {after}"
+    let after_active_hidden = h.ui()[viewport].renderer().scene().sprites.len();
+    assert_eq!(
+        after_active_hidden, before,
+        "the active layer is still drawn while its eye is off"
     );
     assert_eq!(
         map_doc_at(&h, &doc).edit.active_layer,
         LayerId::Graphic("ground".to_owned())
     );
+    let other_graphic = map_schema.graphic_layers[1].key.clone();
+    send_layer(&mut h, &doc, LayerId::Graphic(other_graphic));
+    let after_other_active = h.ui()[viewport].renderer().scene().sprites.len();
+    assert!(
+        after_other_active < before,
+        "visibility checkbox hides the ground layer once another layer is active: {before} -> {after_other_active}"
+    );
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
     click_layer_toggle(&mut h, &doc, 0);
 }
 
@@ -3114,8 +3122,8 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
         .expect("destination map");
     let dest_w = map_model::map_width(dest_map, &schema);
     let dest_h = map_model::map_height(dest_map, &schema);
-    let expected_x = format!("0\u{2013}{}", dest_w - 1);
-    let expected_y = format!("0\u{2013}{}", dest_h - 1);
+    let expected_x = format!("0\u{2013}{dest_w}");
+    let expected_y = format!("0\u{2013}{dest_h}");
     assert!(
         labels.iter().any(|label| label == &expected_x)
             && labels.iter().any(|label| label == &expected_y),
@@ -3924,9 +3932,10 @@ fn w2_c2_resize_confirm_counts_removes_outside_content_and_one_undo_restores() {
         let size = props.size.as_ref().expect("size widgets");
         (size.width, size.height)
     };
-    let (new_width, new_height) = (2, 2);
-    h.ui()[width_spin].set_value(new_width);
-    h.ui()[height_spin].set_value(new_height);
+    let (new_width_tiles, new_height_tiles) = (2, 2);
+    let (new_width, new_height) = (new_width_tiles - 1, new_height_tiles - 1);
+    h.ui()[width_spin].set_value(new_width_tiles);
+    h.ui()[height_spin].set_value(new_height_tiles);
     let plan = edit::plan_map_resize(
         &h.app().open.as_ref().expect("project").project,
         &map_key,
@@ -3997,8 +4006,8 @@ fn w2_c2_resize_confirm_counts_removes_outside_content_and_one_undo_restores() {
     assert_eq!(project_map(&h, &map_key), old_map, "cancel keeps the map");
 
     // Confirm the resize through the modal button.
-    h.ui()[width_spin].set_value(new_width);
-    h.ui()[height_spin].set_value(new_height);
+    h.ui()[width_spin].set_value(new_width_tiles);
+    h.ui()[height_spin].set_value(new_height_tiles);
     h.send(Msg::Map(MapMsg::ResizeRequest { doc: doc.clone() }));
     let _ = h.render();
     let dialog_form = h
@@ -4281,4 +4290,926 @@ fn w2_c6_clipboard_scope_reports_and_respects_hidden_layers() {
             && message.contains(&ground_label),
         "paste status names the hidden layer included: {message}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// r2-maps: map editing never damages work
+// ---------------------------------------------------------------------------
+
+fn r2_map_cell(h: &Harness<App>, key: &Key, layer: &str, tile: (i32, i32)) -> Option<i32> {
+    map_model::graphic_cell(&project_map(h, key), layer, tile.0, tile.1)
+}
+
+#[test]
+fn r2_maps_double_click_opens_without_painting_or_undo() {
+    let Some((_temp, _hooks, mut h, town_key, project)) = open_town_fixture("r2-dbl") else {
+        eprintln!("skipping r2 double click test: test data missing");
+        return;
+    };
+    let (source_key, warp_tile, dest_key, _) =
+        find_visible_warp(&project).expect("a warp with a destination");
+    assert_ne!(source_key, dest_key);
+    let source_doc = DocKey::Map(source_key.clone());
+    if !h.app().documents.iter().any(|doc| doc.key == source_doc) {
+        m47_v1_open_map(&mut h, &source_key);
+    }
+    // Put a known ground tile under the warp so Eraser and Fill have work to do.
+    let schema = project.map_schema().expect("maps schema").clone();
+    let ground_key = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.graphic_layers.first())
+        .map(|layer| layer.key.clone())
+        .unwrap_or_else(|| "ground".to_owned());
+    let old = map_model::graphic_cell(
+        &project_map(&h, &source_key),
+        &ground_key,
+        warp_tile.0,
+        warp_tile.1,
+    );
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: source_doc.clone(),
+        command: Command::SetMapGraphicTile {
+            key: source_key.clone(),
+            layer: ground_key.clone(),
+            x: warp_tile.0,
+            y: warp_tile.1,
+            old,
+            new: Some(5),
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let before_map = project_map(&h, &source_key);
+    let before_undo = h.app().documents[doc_index(&h, &source_doc)].undo.len();
+    let dest_doc = DocKey::Map(dest_key.clone());
+    let dest_panel = dest_doc.panel_id();
+    let _ = town_key;
+
+    for tool in [Tool::Brush, Tool::Eraser, Tool::Fill, Tool::Select] {
+        h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        send_layer(&mut h, &source_doc, LayerId::Graphic(ground_key.clone()));
+        send_edit(
+            &mut h,
+            &source_doc,
+            MapEditMsg::SelectGraphicTile {
+                layer: ground_key.clone(),
+                graphic: 7,
+            },
+        );
+        send_tool(&mut h, &source_doc, tool);
+        center_tile(&mut h, &source_doc, warp_tile);
+        let (point, _) = center_tile(&mut h, &source_doc, warp_tile);
+        h.double_click(point);
+        let _ = h.render();
+        let _ = h.render();
+        let after_map = project_map(&h, &source_key);
+        assert_eq!(
+            after_map, before_map,
+            "{tool:?} double-click leaves the source map unchanged"
+        );
+        assert_eq!(
+            h.app().documents[doc_index(&h, &source_doc)].undo.len(),
+            before_undo,
+            "{tool:?} double-click leaves no undo step"
+        );
+        let dock = h.app().dock;
+        let active = h.ui()[dock].active_document_id().map(str::to_owned);
+        assert_eq!(
+            active.as_deref(),
+            Some(dest_panel.as_str()),
+            "{tool:?} double-click opens the warp destination"
+        );
+    }
+
+    // Double-clicking a tile with no entity behaves as two normal clicks.
+    let base_doc = DocKey::Map(town_key);
+    let small_key = create_small_map(&mut h, &base_doc, 5, 5);
+    let small_doc = DocKey::Map(small_key.clone());
+    send_layer(&mut h, &small_doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &small_doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_tool(&mut h, &small_doc, Tool::Brush);
+    let (point, _) = center_tile(&mut h, &small_doc, (2, 2));
+    h.double_click(point);
+    let _ = h.render();
+    assert_eq!(
+        r2_map_cell(&h, &small_key, "ground", (2, 2)),
+        Some(7),
+        "double-clicking an empty tile paints it"
+    );
+}
+
+#[test]
+fn r2_maps_live_strokes_finalize_on_every_interruption() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-live-strokes") else {
+        eprintln!("skipping r2 live stroke test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+
+    let prepare = |h: &mut Harness<App>, label: &str| -> (Key, DocKey) {
+        let key = create_small_map(h, &base_doc, 8, 8);
+        let doc = DocKey::Map(key.clone());
+        send_layer(h, &doc, LayerId::Graphic("ground".to_owned()));
+        send_edit(
+            h,
+            &doc,
+            MapEditMsg::SelectGraphicTile {
+                layer: "ground".to_owned(),
+                graphic: 7,
+            },
+        );
+        send_tool(h, &doc, Tool::Brush);
+        eprintln!("prepared {label}");
+        (key, doc)
+    };
+    let start_paint = |h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)| -> Point {
+        let (point, _) = center_tile(h, doc, tile);
+        h.pointer_move(point);
+        h.pointer_down();
+        let _ = h.render();
+        point
+    };
+
+    // Ctrl+Z with the button down undoes the live stroke; moving on paints nothing more.
+    {
+        let (key, doc) = prepare(&mut h, "undo");
+        let (pa, _) = center_tile(&mut h, &doc, (1, 1));
+        h.click(pa);
+        let _ = h.render();
+        assert_eq!(r2_map_cell(&h, &key, "ground", (1, 1)), Some(7));
+        let (pb, _) = center_tile(&mut h, &doc, (2, 1));
+        h.pointer_move(pb);
+        h.pointer_down();
+        let _ = h.render();
+        assert_eq!(r2_map_cell(&h, &key, "ground", (2, 1)), Some(7));
+        h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+        let _ = h.render();
+        assert_eq!(
+            r2_map_cell(&h, &key, "ground", (2, 1)),
+            None,
+            "Ctrl+Z during the stroke undoes that stroke"
+        );
+        assert_eq!(
+            r2_map_cell(&h, &key, "ground", (1, 1)),
+            Some(7),
+            "the earlier click stays"
+        );
+        assert!(
+            map_doc_at(&h, &doc).edit.active_stroke.is_none(),
+            "the live stroke is finished"
+        );
+        let (pc, _) = center_tile(&mut h, &doc, (3, 1));
+        h.pointer_move(pc);
+        let _ = h.render();
+        assert_eq!(
+            r2_map_cell(&h, &key, "ground", (3, 1)),
+            None,
+            "moving with the button still down paints nothing more"
+        );
+        h.pointer_up();
+        let _ = h.render();
+        assert_eq!(r2_map_cell(&h, &key, "ground", (3, 1)), None);
+    }
+
+    // Pressing a tool shortcut key mid-stroke finishes the stroke too.
+    {
+        let (key, doc) = prepare(&mut h, "shortcut");
+        let (point, _) = center_tile(&mut h, &doc, (2, 2));
+        h.pointer_move(point);
+        h.pointer_down();
+        let _ = h.render();
+        h.press_key(InputKey::Char('s'), Modifiers::NONE);
+        let _ = h.render();
+        assert_eq!(map_doc_at(&h, &doc).edit.tool, Tool::Select);
+        assert!(
+            map_doc_at(&h, &doc).edit.active_stroke.is_none(),
+            "tool shortcut finishes the stroke"
+        );
+        assert_eq!(
+            h.app().documents[doc_index(&h, &doc)].undo.len(),
+            1,
+            "shortcut stroke is one undo step"
+        );
+        let (other, _) = center_tile(&mut h, &doc, (4, 2));
+        h.pointer_move(other);
+        let _ = h.render();
+        assert_eq!(r2_map_cell(&h, &key, "ground", (4, 2)), None);
+        h.pointer_up();
+        let _ = h.render();
+    }
+
+    // A toolbar tool change (ViewMsg::MapTool) also finishes the stroke.
+    {
+        let (key, doc) = prepare(&mut h, "toolbar-tool");
+        let (point, _) = center_tile(&mut h, &doc, (2, 2));
+        h.pointer_move(point);
+        h.pointer_down();
+        let _ = h.render();
+        h.send(Msg::View(ViewMsg::MapTool(Tool::Eraser)));
+        let _ = h.render();
+        assert_eq!(map_doc_at(&h, &doc).edit.tool, Tool::Eraser);
+        assert!(
+            map_doc_at(&h, &doc).edit.active_stroke.is_none(),
+            "toolbar tool change finishes the stroke"
+        );
+        assert_eq!(
+            h.app().documents[doc_index(&h, &doc)].undo.len(),
+            1,
+            "toolbar-change stroke is one undo step"
+        );
+        assert_eq!(r2_map_cell(&h, &key, "ground", (2, 2)), Some(7));
+        h.pointer_up();
+        let _ = h.render();
+    }
+
+    // Redo finishes the live stroke first as well.
+    {
+        let (key, doc) = prepare(&mut h, "redo");
+        let (pa, _) = center_tile(&mut h, &doc, (1, 1));
+        h.click(pa);
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+        let (point, _) = center_tile(&mut h, &doc, (2, 2));
+        h.pointer_move(point);
+        h.pointer_down();
+        let _ = h.render();
+        h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+        let _ = h.render();
+        assert!(
+            map_doc_at(&h, &doc).edit.active_stroke.is_none(),
+            "redo finishes the live stroke"
+        );
+        assert_eq!(
+            r2_map_cell(&h, &key, "ground", (2, 2)),
+            Some(7),
+            "the live stroke stays after redo finalizes it"
+        );
+        h.pointer_up();
+        let _ = h.render();
+    }
+
+    // Changing tool or layer finishes the live stroke as one undo step.
+    {
+        let (key, doc) = prepare(&mut h, "tool");
+        let (point, _) = center_tile(&mut h, &doc, (2, 2));
+        h.pointer_move(point);
+        h.pointer_down();
+        let _ = h.render();
+        send_tool(&mut h, &doc, Tool::Eraser);
+        assert!(
+            map_doc_at(&h, &doc).edit.active_stroke.is_none(),
+            "tool change finishes the stroke"
+        );
+        assert_eq!(
+            h.app().documents[doc_index(&h, &doc)].undo.len(),
+            1,
+            "the stroke is one undo step"
+        );
+        let (other, _) = center_tile(&mut h, &doc, (4, 2));
+        h.pointer_move(other);
+        let _ = h.render();
+        assert_eq!(r2_map_cell(&h, &key, "ground", (4, 2)), None);
+        h.pointer_up();
+        let _ = h.render();
+
+        let (key2, doc2) = prepare(&mut h, "layer");
+        let grid_key = schema
+            .map
+            .as_ref()
+            .and_then(|map| map.grid_layers.first())
+            .map(|layer| layer.key.clone())
+            .expect("grid layer");
+        let (point, _) = center_tile(&mut h, &doc2, (2, 2));
+        h.pointer_move(point);
+        h.pointer_down();
+        let _ = h.render();
+        send_layer(&mut h, &doc2, LayerId::Grid(grid_key));
+        assert!(
+            map_doc_at(&h, &doc2).edit.active_stroke.is_none(),
+            "layer change finishes the stroke"
+        );
+        assert_eq!(
+            h.app().documents[doc_index(&h, &doc2)].undo.len(),
+            1,
+            "layer-change stroke is one undo step"
+        );
+        assert_eq!(r2_map_cell(&h, &key2, "ground", (2, 2)), Some(7));
+        h.pointer_up();
+        let _ = h.render();
+    }
+
+    // Save finishes the live stroke first.
+    {
+        let (key, doc) = prepare(&mut h, "save");
+        let _ = start_paint(&mut h, &doc, (2, 2));
+        h.send(Msg::Menu(MenuMsg::Save));
+        let _ = h.render();
+        assert!(
+            map_doc_at(&h, &doc).edit.active_stroke.is_none(),
+            "save finishes the stroke"
+        );
+        assert_eq!(
+            h.app().documents[doc_index(&h, &doc)].undo.len(),
+            1,
+            "saved stroke is one undo step"
+        );
+        assert_eq!(r2_map_cell(&h, &key, "ground", (2, 2)), Some(7));
+        assert!(
+            !h.app().documents[doc_index(&h, &doc)].dirty,
+            "saved cleanly"
+        );
+        h.pointer_up();
+        let _ = h.render();
+    }
+
+    // Closing the tab finishes the live stroke before checking dirty.
+    {
+        let (_key, doc) = prepare(&mut h, "close");
+        let _ = start_paint(&mut h, &doc, (2, 2));
+        h.send(Msg::Menu(MenuMsg::CloseDocument));
+        let _ = h.render();
+        assert!(
+            map_doc_at(&h, &doc).edit.active_stroke.is_none(),
+            "closing finishes the stroke"
+        );
+        assert_eq!(
+            h.app().documents[doc_index(&h, &doc)].undo.len(),
+            1,
+            "closed-tab stroke is one undo step"
+        );
+        assert!(
+            h.app().pending_close.is_some(),
+            "closing a live stroke asks before discarding it"
+        );
+        h.pointer_up();
+        let _ = h.render();
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+    }
+
+    // Switching tabs finishes the live stroke.
+    {
+        let other_key = create_small_map(&mut h, &base_doc, 5, 5);
+        let other_doc = DocKey::Map(other_key);
+        let (key, doc) = prepare(&mut h, "switch");
+        let _ = start_paint(&mut h, &doc, (2, 2));
+        h.send(Msg::Document(DocumentMsg::Activate(other_doc)));
+        let _ = h.render();
+        assert!(
+            map_doc_at(&h, &doc).edit.active_stroke.is_none(),
+            "switching tab finishes the stroke"
+        );
+        assert_eq!(
+            h.app().documents[doc_index(&h, &doc)].undo.len(),
+            1,
+            "tab-switch stroke is one undo step"
+        );
+        assert_eq!(r2_map_cell(&h, &key, "ground", (2, 2)), Some(7));
+        h.pointer_up();
+        let _ = h.render();
+    }
+
+    // Losing the mouse capture finishes the live stroke.
+    {
+        let (key, doc) = prepare(&mut h, "capture");
+        let _ = start_paint(&mut h, &doc, (2, 2));
+        h.send(Msg::Map(MapMsg::Mouse {
+            doc: doc.clone(),
+            event: bevel::MouseEvent {
+                kind: bevel::MouseKind::Leave,
+                position: Point::new(0, 0),
+                buttons: bevel::MouseButtons::default(),
+                modifiers: Modifiers::NONE,
+                clicks: 0,
+            },
+        }));
+        let _ = h.render();
+        assert!(
+            map_doc_at(&h, &doc).edit.active_stroke.is_none(),
+            "losing capture finishes the stroke"
+        );
+        assert_eq!(
+            h.app().documents[doc_index(&h, &doc)].undo.len(),
+            1,
+            "capture-loss stroke is one undo step"
+        );
+        assert_eq!(r2_map_cell(&h, &key, "ground", (2, 2)), Some(7));
+        h.pointer_up();
+        let _ = h.render();
+    }
+}
+
+#[test]
+fn r2_maps_active_layer_is_always_drawn_and_specs_default_light() {
+    let Some((_temp, _hooks, mut h, map_key, project)) = open_town_fixture("r2-active") else {
+        eprintln!("skipping r2 active layer test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key.clone());
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let ground_key = map_schema.graphic_layers[0].key.clone();
+    let objects_key = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key != ground_key)
+        .map(|layer| layer.key.clone())
+        .expect("another graphic layer");
+    let specs_key = map_schema.grid_layers[0].key.clone();
+    let viewport = map_doc_at(&h, &doc).viewport;
+    assert!(
+        map_doc_at(&h, &doc).show_specs,
+        "Specs is shown by default in a newly opened map"
+    );
+    let _ = h.render();
+    let spec_sprite = |h: &mut Harness<App>| {
+        h.ui()[viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .filter(|sprite| {
+                sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                    && (eostudio_render::map::SPEC_MARKER_BASE
+                        ..eostudio_render::map::SPEC_MARKER_BASE + 256)
+                        .contains(&sprite.src.id)
+            })
+            .count()
+    };
+    assert!(spec_sprite(&mut h) > 0, "default Specs draws spec glyphs");
+    let spec_alpha = h.ui()[viewport]
+        .renderer()
+        .scene()
+        .sprites
+        .iter()
+        .find(|sprite| {
+            sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                && (eostudio_render::map::SPEC_MARKER_BASE
+                    ..eostudio_render::map::SPEC_MARKER_BASE + 256)
+                    .contains(&sprite.src.id)
+        })
+        .and_then(|sprite| match sprite.blend {
+            Blend::Alpha(alpha) => Some(alpha),
+            _ => None,
+        })
+        .expect("spec glyph uses alpha blend");
+    assert!(
+        spec_alpha <= 110,
+        "default Specs overlay stays light enough to read the map: alpha {spec_alpha}"
+    );
+
+    // Active graphic layer stays drawn when its eye is off.
+    send_layer(&mut h, &doc, LayerId::Graphic(ground_key.clone()));
+    let _ = h.render();
+    let all_before = h.ui()[viewport].renderer().scene().sprites.len();
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Graphic(ground_key.clone()),
+            visible: false,
+        },
+    );
+    let _ = h.render();
+    let all_active_hidden = h.ui()[viewport].renderer().scene().sprites.len();
+    assert_eq!(
+        all_active_hidden, all_before,
+        "the active layer is still drawn while its eye is off"
+    );
+    {
+        let layers = map_doc_at(&h, &doc).layers_ui.as_ref().expect("layers");
+        assert!(!layers.row_visible(0), "the eye setting itself stays off");
+        assert!(
+            layers.row_active_hidden(0),
+            "the layer list marks the active hidden layer as shown while active"
+        );
+        assert!(layers.row_shown(0));
+    }
+    send_layer(&mut h, &doc, LayerId::Graphic(objects_key));
+    let _ = h.render();
+    let all_other_active = h.ui()[viewport].renderer().scene().sprites.len();
+    assert!(
+        all_other_active < all_before,
+        "the hidden layer is hidden again once another layer is active: {all_before} -> {all_other_active}"
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Graphic(ground_key),
+            visible: true,
+        },
+    );
+
+    // Active Specs layer stays drawn when its eye is off.
+    send_layer(&mut h, &doc, LayerId::Grid(specs_key.clone()));
+    let _ = h.render();
+    assert!(spec_sprite(&mut h) > 0);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Grid(specs_key.clone()),
+            visible: false,
+        },
+    );
+    let _ = h.render();
+    assert!(
+        spec_sprite(&mut h) > 0,
+        "active Specs stays drawn while its eye is off"
+    );
+    {
+        let index = map_doc_at(&h, &doc)
+            .layer_entries
+            .iter()
+            .position(|entry| entry.id == LayerId::Grid(specs_key.clone()))
+            .expect("spec row");
+        let layers = map_doc_at(&h, &doc).layers_ui.as_ref().expect("layers");
+        assert!(!layers.row_visible(index), "the Specs eye stays off");
+        assert!(
+            layers.row_active_hidden(index),
+            "the layer list shows Specs as drawn while active"
+        );
+    }
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    let _ = h.render();
+    assert_eq!(
+        spec_sprite(&mut h),
+        0,
+        "Specs is hidden again once another layer is active"
+    );
+}
+
+#[test]
+fn r2_maps_spawns_without_required_reference_cannot_be_painted() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-empty-spawn") else {
+        eprintln!("skipping r2 empty spawn test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let small_key = create_small_map(&mut h, &base_doc, 5, 5);
+    let doc = DocKey::Map(small_key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn")
+        .clone();
+    let item_layer = entity_layer_by_role(&schema, "item_spawn")
+        .expect("item spawn")
+        .clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp").expect("warp").clone();
+    let tile = (2, 2);
+
+    // NPC spawn with no NPC chosen: blocked, NoDrop cursor, status says why.
+    send_layer(&mut h, &doc, LayerId::Entity(npc_layer.key.clone()));
+    let npc_field = npc_layer
+        .fields
+        .iter()
+        .find(|field| field.reference.is_some())
+        .expect("npc reference field")
+        .name
+        .clone();
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.key.clone(),
+            path: npc_field.clone(),
+            value: RefValue::None,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Brush);
+    let (point, _) = center_tile(&mut h, &doc, tile);
+    h.pointer_move(point);
+    let _ = h.render();
+    assert_eq!(
+        h.cursor(),
+        bevel::Cursor::NoDrop,
+        "the cursor shows painting is not possible"
+    );
+    let status = map_doc_at(&h, &doc).status;
+    let specials = h.ui()[status]
+        .text(map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        specials.contains("Choose an NPC first"),
+        "map status bar says what to choose: {specials:?}"
+    );
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
+    h.click(point);
+    let _ = h.render();
+    let map = project_map(&h, &small_key);
+    assert!(
+        map_model::entity_cell_records(&map, &npc_layer, tile.0, tile.1).is_empty(),
+        "an NPC spawn with no NPC is not painted"
+    );
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_before,
+        "blocked painting leaves no undo step"
+    );
+    let main_status = h.app().status;
+    let main_message = h.ui()[main_status].text(0).unwrap_or("").to_owned();
+    assert!(
+        main_message.contains("Choose an NPC first"),
+        "main status bar says what to choose: {main_message:?}"
+    );
+
+    // Choosing an NPC makes painting possible again.
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .and_then(|npcs| npcs.keys().next().cloned())
+        .expect("an NPC");
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.key.clone(),
+            path: npc_field,
+            value: RefValue::Key(npc_key),
+        },
+    );
+    h.pointer_move(point);
+    let _ = h.render();
+    assert_eq!(h.cursor(), bevel::Cursor::Crosshair);
+    h.click(point);
+    let _ = h.render();
+    let map = project_map(&h, &small_key);
+    assert!(
+        !map_model::entity_cell_records(&map, &npc_layer, tile.0, tile.1).is_empty(),
+        "choosing an NPC allows painting"
+    );
+
+    // Item spawn with no item chosen.
+    send_layer(&mut h, &doc, LayerId::Entity(item_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: item_layer.key.clone(),
+            path: item_layer
+                .fields
+                .iter()
+                .find(|field| field.reference.is_some())
+                .expect("item reference field")
+                .name
+                .clone(),
+            value: RefValue::None,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Fill);
+    h.pointer_move(point);
+    let _ = h.render();
+    assert_eq!(h.cursor(), bevel::Cursor::NoDrop);
+    let status = map_doc_at(&h, &doc).status;
+    let specials = h.ui()[status]
+        .text(map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        specials.contains("Choose an Item first"),
+        "item spawns name their required reference: {specials:?}"
+    );
+    h.click(point);
+    let _ = h.render();
+    assert!(
+        project_map(&h, &small_key)
+            .entity_layers
+            .get(&item_layer.key)
+            .is_none_or(Vec::is_empty),
+        "an item spawn with no item is not painted"
+    );
+
+    // Warp with no destination map chosen.
+    send_layer(&mut h, &doc, LayerId::Entity(warp_layer.key.clone()));
+    let map_field = warp_layer
+        .fields
+        .iter()
+        .find_map(|field| match &field.ty {
+            eostudio_core::schema::FieldType::Struct(subfields) => subfields
+                .iter()
+                .find(|sub| sub.reference.is_some())
+                .map(|sub| format!("{}.{}", field.name, sub.name)),
+            _ => None,
+        })
+        .expect("warp destination map field");
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: warp_layer.key.clone(),
+            path: map_field,
+            value: RefValue::None,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Brush);
+    h.pointer_move(point);
+    let _ = h.render();
+    assert_eq!(h.cursor(), bevel::Cursor::NoDrop);
+    let status = map_doc_at(&h, &doc).status;
+    let specials = h.ui()[status]
+        .text(map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        specials.contains("Choose a Map first"),
+        "warps name their required reference: {specials:?}"
+    );
+    h.click(point);
+    let _ = h.render();
+    assert!(
+        project_map(&h, &small_key)
+            .entity_layers
+            .get(&warp_layer.key)
+            .is_none_or(Vec::is_empty),
+        "a warp with no destination map is not painted"
+    );
+}
+
+#[test]
+fn r2_maps_hiding_warps_or_signs_clears_markers_in_other_open_maps() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-stale-markers") else {
+        eprintln!("skipping r2 stale markers test: test data missing");
+        return;
+    };
+    let _ = base_map;
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    for role in ["warp", "sign"] {
+        let Some(layer) = entity_layer_by_role(&schema, role).cloned() else {
+            continue;
+        };
+        let mut candidates: Vec<(Key, (i32, i32))> = project
+            .map_documents
+            .iter()
+            .filter_map(|(key, map)| {
+                entity_layer_records(map, &layer.key)
+                    .iter()
+                    .find_map(|record| entity_coord(&layer.fields, record))
+                    .map(|tile| (key.clone(), tile))
+            })
+            .collect();
+        candidates.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        if candidates.len() < 2 {
+            continue;
+        }
+        let (key_a, tile_a) = candidates[0].clone();
+        let (key_b, tile_b) = candidates[1].clone();
+        let doc_a = m47_v1_open_map(&mut h, &key_a);
+        center_tile(&mut h, &doc_a, tile_a);
+        let doc_b = m47_v1_open_map(&mut h, &key_b);
+        center_tile(&mut h, &doc_b, tile_b);
+        h.send(Msg::Document(DocumentMsg::Activate(doc_a.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let marker = match role {
+            "warp" => eostudio_render::EditorOverlayKind::Warp.marker_ref(),
+            _ => eostudio_render::EditorOverlayKind::Sign.marker_ref(),
+        };
+        let marker_count = |h: &mut Harness<App>, doc: &DocKey| {
+            let viewport = map_doc_at(h, doc).viewport;
+            h.ui()[viewport]
+                .renderer()
+                .scene()
+                .sprites
+                .iter()
+                .filter(|sprite| sprite.src == marker)
+                .count()
+        };
+        assert!(
+            marker_count(&mut h, &doc_a) > 0,
+            "{role} marker in first map"
+        );
+        assert!(
+            marker_count(&mut h, &doc_b) > 0,
+            "{role} marker in second map"
+        );
+
+        send_edit(
+            &mut h,
+            &doc_a,
+            MapEditMsg::ToggleLayerVisibility {
+                layer: LayerId::Entity(layer.key.clone()),
+                visible: false,
+            },
+        );
+        let _ = h.render();
+        assert_eq!(
+            marker_count(&mut h, &doc_a),
+            0,
+            "{role} markers hidden in the toggled map"
+        );
+        assert_eq!(
+            marker_count(&mut h, &doc_b),
+            0,
+            "{role} markers hidden in the other open map too"
+        );
+        send_edit(
+            &mut h,
+            &doc_a,
+            MapEditMsg::ToggleLayerVisibility {
+                layer: LayerId::Entity(layer.key.clone()),
+                visible: true,
+            },
+        );
+        let _ = h.render();
+        assert!(marker_count(&mut h, &doc_a) > 0, "{role} markers return");
+        assert!(
+            marker_count(&mut h, &doc_b) > 0,
+            "{role} markers return in the other open map too"
+        );
+        // Leave the visibility on for the next role.
+    }
+}
+
+#[test]
+fn r2_maps_map_size_is_tiles_in_properties_and_resize() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-size-tiles") else {
+        eprintln!("skipping r2 map size test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let command = edit::create_named_map_command(&project, "Fifty", 49, 49).expect("map command");
+    let Command::CreateMap { key, .. } = &command else {
+        panic!("CreateMap");
+    };
+    let key = key.clone();
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: base_doc,
+        command,
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let doc = DocKey::Map(key.clone());
+    m47_v1_open_map(&mut h, &key);
+    let _ = h.render();
+    let (props_panel, width_spin, height_spin, resize) = {
+        let props = h
+            .app()
+            .properties_dock
+            .as_ref()
+            .expect("Map Properties dock");
+        let size = props.size.as_ref().expect("size widgets");
+        (props.panel, size.width, size.height, size.resize)
+    };
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[width_spin].get_value(),
+        50,
+        "a 50-tile-wide map shows 50 in Map Properties"
+    );
+    assert_eq!(
+        h.ui()[height_spin].get_value(),
+        50,
+        "a 50-tile-high map shows 50 in Map Properties"
+    );
+
+    let _ = resize;
+    h.ui()[width_spin].set_value(60);
+    h.ui()[height_spin].set_value(60);
+    h.send(Msg::Map(MapMsg::ResizeRequest { doc: doc.clone() }));
+    let _ = h.render();
+    let _ = h.render();
+    let map = project_map(&h, &key);
+    let schema = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open")
+        .project
+        .map_schema()
+        .expect("maps schema")
+        .clone();
+    assert_eq!(
+        map_model::map_width(&map, &schema),
+        59,
+        "60 tiles stores highest coordinate 59"
+    );
+    assert_eq!(map_model::map_height(&map, &schema), 59);
+    let status = h.app().status;
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("Resized map to 60\u{00d7}60"),
+        "status bar reports the size in tiles: {message}"
+    );
+    assert_eq!(h.ui()[width_spin].get_value(), 60);
+    assert_eq!(h.ui()[height_spin].get_value(), 60);
+    assert_eq!(map_doc_at(&h, &doc).key, key);
 }

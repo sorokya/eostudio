@@ -1482,3 +1482,104 @@ fn w3_map_keys_review_screenshots() {
         save_app_screenshot(h, &format!("w3-map-keys-tool-status-{suffix}.png"));
     }
 }
+
+// ---------------------------------------------------------------------------
+// r2-maps: before/after review screenshots (item 5 and item 6)
+// ---------------------------------------------------------------------------
+
+#[test]
+#[ignore = "r2-maps review screenshots; set R2_MAPS_SHOT_PREFIX=before|after"]
+fn r2_maps_review_screenshots() {
+    let prefix = std::env::var("R2_MAPS_SHOT_PREFIX").unwrap_or_else(|_| "after".to_owned());
+    for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
+        let Some(mut app) = ux_open_width(width, height, &format!("r2-{prefix}-{suffix}")) else {
+            eprintln!("skipping r2_maps_review_screenshots: test data is missing");
+            return;
+        };
+        let project = app.project.clone();
+        let schema = project.map_schema().expect("maps schema").clone();
+        let h = &mut app.h;
+        let map_key = find_town_map(&project)
+            .or_else(|| find_map_with_ground(&project))
+            .or_else(|| project.map_documents.keys().next().cloned())
+            .expect("a map");
+        let doc = m47_v1_open_map(h, &map_key);
+        w2_settle_thumbs(h);
+        let ground = schema
+            .map
+            .as_ref()
+            .and_then(|map| map.graphic_layers.first())
+            .map(|layer| layer.key.clone())
+            .expect("ground layer");
+        ux_send_map_edit(
+            h,
+            &doc,
+            MapEditMsg::SetActiveLayer(LayerId::Graphic(ground.clone())),
+        );
+        let center = ux_map_doc(h, &doc).center;
+        ux_center(h, &doc, center);
+        let _ = h.render();
+        save_app_screenshot(h, &format!("r2-maps-{prefix}-specs-default-{suffix}.png"));
+
+        // Active layer with its eye off: ground is active and hidden.
+        ux_send_map_edit(
+            h,
+            &doc,
+            MapEditMsg::ToggleLayerVisibility {
+                layer: LayerId::Graphic(ground.clone()),
+                visible: false,
+            },
+        );
+        let _ = h.render();
+        save_app_screenshot(h, &format!("r2-maps-{prefix}-active-hidden-{suffix}.png"));
+        ux_send_map_edit(
+            h,
+            &doc,
+            MapEditMsg::ToggleLayerVisibility {
+                layer: LayerId::Graphic(ground.clone()),
+                visible: true,
+            },
+        );
+
+        // Item 6: NPC spawns with no NPC chosen.
+        if let Some(npc_layer) = entity_layer_by_role(&schema, "npc_spawn") {
+            let layer_key = npc_layer.key.clone();
+            ux_send_map_edit(
+                h,
+                &doc,
+                MapEditMsg::SetActiveLayer(LayerId::Entity(layer_key.clone())),
+            );
+            // Ensure the stamp has no NPC chosen.
+            ux_send_map_edit(
+                h,
+                &doc,
+                MapEditMsg::StampRefSet {
+                    layer: layer_key.clone(),
+                    path: npc_layer
+                        .fields
+                        .iter()
+                        .find(|field| field.reference.is_some())
+                        .map(|field| field.name.clone())
+                        .expect("spawn reference field"),
+                    value: eostudio_core::record::RefValue::None,
+                },
+            );
+            let (point, _) = m47_v1_map_tile_point(h, &doc, center).expect("center tile");
+            h.pointer_move(point);
+            let _ = h.render();
+            let _ = h.render();
+            let status = ux_map_doc(h, &doc).status;
+            let specials = h.ui()[status]
+                .text(map_doc::PANEL_SPECIALS)
+                .unwrap_or("")
+                .to_owned();
+            let main_status = h.app().status;
+            let main_message = h.ui()[main_status].text(0).unwrap_or("").to_owned();
+            eprintln!(
+                "R2MAPS {width}x{height}: cursor={:?} specials={specials:?} main={main_message:?}",
+                h.cursor()
+            );
+            save_app_screenshot(h, &format!("r2-maps-{prefix}-spawn-empty-{suffix}.png"));
+        }
+    }
+}

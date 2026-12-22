@@ -501,11 +501,11 @@ fn ux_records_coordinate_ranges_follow_target_map() {
         }
     };
     let spawn_dims = dims(record.get("spawn_map"));
-    check_axis(&mut h, "spawn_x", spawn_dims.map(|(w, _)| i64::from(w - 1)));
-    check_axis(&mut h, "spawn_y", spawn_dims.map(|(_, h)| i64::from(h - 1)));
+    check_axis(&mut h, "spawn_x", spawn_dims.map(|(w, _)| i64::from(w)));
+    check_axis(&mut h, "spawn_y", spawn_dims.map(|(_, h)| i64::from(h)));
     let sleep_dims = dims(record.get("sleep_map"));
-    check_axis(&mut h, "sleep_x", sleep_dims.map(|(w, _)| i64::from(w - 1)));
-    check_axis(&mut h, "sleep_y", sleep_dims.map(|(_, h)| i64::from(h - 1)));
+    check_axis(&mut h, "sleep_x", sleep_dims.map(|(w, _)| i64::from(w)));
+    check_axis(&mut h, "sleep_y", sleep_dims.map(|(_, h)| i64::from(h)));
     // No map chosen falls back to the field's game range.
     check_axis(&mut h, "alternate_spawn_x", Some(249));
 
@@ -542,8 +542,8 @@ fn ux_records_coordinate_ranges_follow_target_map() {
                 coalesce: false,
             }));
             settle(&mut h);
-            check_axis(&mut h, "spawn_x", Some(i64::from(width - 1)));
-            check_axis(&mut h, "spawn_y", Some(i64::from(height - 1)));
+            check_axis(&mut h, "spawn_x", Some(i64::from(width)));
+            check_axis(&mut h, "spawn_y", Some(i64::from(height)));
         }
     }
 }
