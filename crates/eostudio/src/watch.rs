@@ -164,6 +164,10 @@ impl WatchState {
         self.detach();
         self.reload_count = 0;
         self.batch_count = 0;
+        #[cfg(test)]
+        if WATCHING_OFF.get() {
+            return;
+        }
         match ProjectWatcher::start(root, ui.sender()) {
             Ok(watcher) => self.watcher = Some(watcher),
             Err(error) => {
@@ -187,6 +191,18 @@ impl WatchState {
     pub(crate) fn on_project_saved(&mut self, _ui: &mut Ui<Msg>) {
         self.pending.clear();
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static WATCHING_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Opens projects without live file watching, for tests of what a save itself
+/// detects: a late notice would put its own window over the prompt being tested.
+#[cfg(test)]
+pub(crate) fn set_watching_off_for_test(off: bool) {
+    WATCHING_OFF.set(off);
 }
 
 /// Routes one watcher/dialog message from the app loop.
