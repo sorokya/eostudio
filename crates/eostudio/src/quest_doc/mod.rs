@@ -34,7 +34,8 @@ use crate::documents::{DocKey, Document, document_title};
 use crate::msg::{Msg, QuestMsg};
 use crate::shell::status;
 
-use env::{QuestEnvData, QuestEnvView};
+pub(crate) use env::QuestEnvData;
+use env::QuestEnvView;
 use graph::QuestGraph;
 pub use translate::QuestTranslationDialog;
 

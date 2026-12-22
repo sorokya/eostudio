@@ -6,7 +6,7 @@
 //! module only adds the editor's icon cache on top of it.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bevel::Image;
 use eostudio::table_icons::table_icon;
@@ -35,12 +35,28 @@ pub fn table_for_kind(kind: RefKind) -> &'static str {
 
 /// Project lookups plus the quest editor's decoded reference icons. Rebuilt when
 /// the project model changes; matching the project's revision keeps it in sync.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct QuestEnvData {
-    project: Weak<Project>,
+    project: Mutex<Weak<Project>>,
     icons: BTreeMap<(RefKind, String), Image>,
     thumb_by_ref: BTreeMap<(RefKind, String), ThumbKey>,
     generic: BTreeMap<RefKind, Image>,
+}
+
+impl Clone for QuestEnvData {
+    fn clone(&self) -> Self {
+        Self {
+            project: Mutex::new(
+                self.project
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone(),
+            ),
+            icons: self.icons.clone(),
+            thumb_by_ref: self.thumb_by_ref.clone(),
+            generic: self.generic.clone(),
+        }
+    }
 }
 
 impl QuestEnvData {
@@ -74,7 +90,7 @@ impl QuestEnvData {
             }
         }
         Self {
-            project: Arc::downgrade(&project),
+            project: Mutex::new(Arc::downgrade(&project)),
             icons,
             thumb_by_ref,
             generic,
@@ -85,12 +101,35 @@ impl QuestEnvData {
     /// a weak reference keeps open quest documents from forcing a full project
     /// copy on every edit.
     pub fn project_arc(&self) -> Option<Arc<Project>> {
-        self.project.upgrade()
+        self.project
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .upgrade()
+    }
+
+    /// Drops the weak project handle before an in-place project mutation so
+    /// `Arc::get_mut` does not have to clone the whole project.
+    pub fn detach_project(&self) {
+        let mut project = self
+            .project
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *project = Weak::new();
+    }
+
+    /// Points the environment at the current project allocation after an edit
+    /// (which may have moved the value to a new `Arc` allocation).
+    pub fn reattach_project(&self, project: &Arc<Project>) {
+        let mut handle = self
+            .project
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *handle = Arc::downgrade(project);
     }
 
     /// The `QuestEnv` view over this project data, including icon helpers.
     pub fn env(&self) -> Option<QuestEnvView<'_>> {
-        let project = self.project.upgrade()?;
+        let project = self.project_arc()?;
         Some(QuestEnvView {
             project,
             data: self,

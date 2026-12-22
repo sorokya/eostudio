@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use bevel::{
     Anchors, Application, Bevel, Canvas, CommandBarStyle, DockGroupLayout, DockHost, DockLayout,
@@ -73,30 +74,53 @@ pub struct OpenProject {
 /// snapshot may briefly hold a clone of the `Arc`; wait a moment for them to
 /// release it instead of deep-copying the whole project on the UI thread.
 fn unique_project_mut(project: &mut Arc<Project>) -> &mut Project {
-    for _ in 0..200 {
-        if Arc::get_mut(project).is_some() {
-            break;
-        }
+    // Background tasks (for example a recovery snapshot) may briefly hold a
+    // clone of the Arc; wait a few milliseconds for them to release it instead
+    // of deep-copying the whole project on the UI thread. Weak references are
+    // detached by the caller before this runs.
+    let deadline = Instant::now() + Duration::from_millis(4);
+    while Arc::strong_count(project) > 1 && Instant::now() < deadline {
         std::thread::yield_now();
     }
     Arc::make_mut(project)
+}
+
+fn quest_env_handles(documents: &[Document]) -> Vec<Arc<crate::quest_doc::QuestEnvData>> {
+    documents
+        .iter()
+        .filter_map(|document| document.quest.as_ref())
+        .map(|quest| {
+            quest
+                .data
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone()
+        })
+        .collect()
 }
 
 fn edit_project_fields<R>(
     open: &mut Option<OpenProject>,
     tree: &ProjectTreeState,
     bitmaps: &Option<AppBitmapSource>,
+    quest_envs: &[Arc<crate::quest_doc::QuestEnvData>],
     edit: impl FnOnce(&mut Project, &mut RefIndex) -> R,
 ) -> Option<R> {
     let result = {
         let open = open.as_mut()?;
         tree.detach_tooltip_project();
+        for env in quest_envs {
+            env.detach_project();
+        }
         let project = unique_project_mut(&mut open.project);
         let refs = Arc::make_mut(&mut open.refs);
         edit(project, refs)
     };
     if let Some(open) = open.as_ref() {
         tree.attach_tooltip_project(&open.project, &open.refs, bitmaps.clone());
+        for env in quest_envs {
+            env.reattach_project(&open.project);
+        }
     }
     Some(result)
 }
@@ -604,7 +628,8 @@ impl App {
         &mut self,
         edit: impl FnOnce(&mut Project, &mut RefIndex) -> R,
     ) -> Option<R> {
-        edit_project_fields(&mut self.open, &self.tree, &self.bitmaps, edit)
+        let quest_envs = quest_env_handles(&self.documents);
+        edit_project_fields(&mut self.open, &self.tree, &self.bitmaps, &quest_envs, edit)
     }
 
     #[cfg(test)]
@@ -1004,6 +1029,7 @@ impl App {
         );
         let mut error = None;
         let mut gfx_steps = Vec::new();
+        let quest_envs = quest_env_handles(&self.documents);
         {
             let document = &mut self.documents[index];
             let target_cursor = document.save_cursor;
@@ -1011,6 +1037,7 @@ impl App {
                 &mut self.open,
                 &self.tree,
                 &self.bitmaps,
+                &quest_envs,
                 |project, refs| {
                     while !document.undo.is_clean_at(document.save_point) {
                         let cursor = document.undo.cursor();
@@ -2896,11 +2923,13 @@ impl App {
                 );
                 return;
             };
+            let quest_envs = quest_env_handles(&self.documents);
             let project_undo = &mut self.project_undo;
             let Some(result) = edit_project_fields(
                 &mut self.open,
                 &self.tree,
                 &self.bitmaps,
+                &quest_envs,
                 |project, refs| {
                     if undo {
                         project_undo.undo(project, refs)
@@ -2974,12 +3003,14 @@ impl App {
         } else {
             None
         };
+        let quest_envs = quest_env_handles(&self.documents);
         let result = {
             let document = &mut self.documents[index];
             edit_project_fields(
                 &mut self.open,
                 &self.tree,
                 &self.bitmaps,
+                &quest_envs,
                 |project, refs| {
                     if undo {
                         document.undo.undo(project, refs)

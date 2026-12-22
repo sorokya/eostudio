@@ -253,6 +253,130 @@ fn m8_c_quest_editor_highlight_completion_signature_and_screenshots() {
 }
 
 #[test]
+fn r2_quest_completion_and_signature_work_after_save_and_editing_another_tab() {
+    let Some((mut h, _temp, _hooks, _project, (source, item_key, quest_key))) =
+        load_fixture("r2-quest-env", |project| {
+            let (source, item, _npc, _map) = sample_quest_source(project);
+            let quest_key = insert_quest(project, "r2_quest_env", &source);
+            (source, item, quest_key)
+        })
+    else {
+        eprintln!(
+            "skipping r2_quest_completion_and_signature_work_after_save_and_editing_another_tab: test data is missing"
+        );
+        return;
+    };
+    let doc = open_quest(&mut h, &quest_key);
+    let memo = quest_memo(&h, &doc);
+    let token = format!("@item:{}", item_key.as_str());
+    let token_byte = source.find(&token).expect("item reference in sample");
+    let token_start = source[..token_byte].chars().count();
+    let token_end = source[..token_byte + token.len()].chars().count();
+    let caret_byte = token_byte + "@item:".len() + 1;
+    let caret_char = source[..caret_byte].chars().count();
+    let ask_completion = |h: &mut Harness<App>| {
+        h.focus_widget(memo);
+        h.ui()[memo].set_caret(caret_char);
+        h.press_key(InputKey::Char(' '), Modifiers::CTRL);
+        let _ = h.render();
+        (
+            h.ui()[memo].completion_open(),
+            h.ui()[memo].completion_selected().map(str::to_owned),
+            h.ui()[memo].completion_visible_rows(),
+        )
+    };
+
+    let baseline = ask_completion(&mut h);
+    assert!(baseline.0, "completion opens before saving");
+    assert!(baseline.2 > 0, "completion offers item references");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // (a) Save, then ask for completion without typing.
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let after_save = ask_completion(&mut h);
+    assert!(
+        after_save.0,
+        "completion still opens after Save without typing"
+    );
+    assert_eq!(after_save.1, baseline.1);
+    assert_eq!(after_save.2, baseline.2);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // (c) Type a character that auto-opens completion right after the save.
+    h.focus_widget(memo);
+    h.ui()[memo].select(token_start, token_end);
+    h.type_text("@");
+    let _ = h.render();
+    assert!(
+        h.ui()[memo].completion_open(),
+        "typing @ auto-opens completion after Save"
+    );
+    assert!(
+        h.ui()[memo].completion_visible_rows() > 0,
+        "auto-opened completion has item references"
+    );
+    assert!(
+        h.ui()[memo]
+            .completion_selected()
+            .is_some_and(|selected| selected.starts_with("@item:")),
+        "auto-opened completion offers symbolic item references"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Undo the typed character so the source stays unchanged for the rest.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(quest_current(&h, &doc), source);
+
+    // (b) Edit an item in another tab, then ask for completion and signature help.
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: item_doc,
+        path: FieldPath::new("name"),
+        value: "Renamed For Quest".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let after_edit = ask_completion(&mut h);
+    assert!(
+        after_edit.0,
+        "completion still opens after editing a record in another tab"
+    );
+    assert_eq!(after_edit.1, baseline.1);
+    assert_eq!(after_edit.2, baseline.2);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    let call_byte = source.find("ShowHint(").expect("ShowHint call") + "ShowHint".len();
+    let call_char = source[..call_byte].chars().count();
+    h.focus_widget(memo);
+    h.ui()[memo].select(call_char, call_char + 1);
+    h.type_text("(");
+    let _ = h.render();
+    assert!(
+        h.ui()[memo].hint_open(),
+        "signature help opens after editing a record in another tab"
+    );
+    assert!(
+        h.ui()[memo]
+            .hint_doc()
+            .is_some_and(|doc| doc.contains("original")),
+        "signature help carries the catalogue documentation"
+    );
+}
+
+#[test]
 fn m8_c_quest_editor_diagnostics_goto_references_rename_undo_save_and_squiggle() {
     let source = "// Action test\n\
 Main\n\
