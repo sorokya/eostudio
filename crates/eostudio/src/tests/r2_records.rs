@@ -2,7 +2,9 @@
 
 use super::harness::*;
 
+use crate::dialogs::bulk_edit::{BulkEditDialog, BulkWidget};
 use crate::display;
+use crate::msg::{BulkMsg, BulkNumberOp};
 use bevel::PickList;
 use eostudio_core::record::Value;
 
@@ -834,4 +836,428 @@ fn r2_records_returning_to_a_tab_restores_field_cell_caret_and_scroll() {
             "returning restores the grid cell"
         );
     }
+}
+
+fn open_bulk(h: &mut Harness<App>, table: &str) {
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::BulkEdit,
+        node_key: format!("table:{table}"),
+    }));
+    settle(h);
+    assert!(
+        h.app().bulk_edit_dialog.is_some(),
+        "bulk editor opens for {table}"
+    );
+}
+
+fn close_bulk(h: &mut Harness<App>) {
+    if h.app().bulk_edit_dialog.is_some() {
+        h.send(Msg::Bulk(BulkMsg::Result(bevel::ModalResult::Cancel)));
+        settle(h);
+    }
+}
+
+#[test]
+fn r2_records_bulk_starts_from_tree_selection_and_filter() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-bulk-tree", 1024, 768) else {
+        eprintln!(
+            "skipping r2_records_bulk_starts_from_tree_selection_and_filter: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let keys = m47_v1_sorted_keys(&project, "classes");
+    let (key1, key2) = (keys[0].clone(), keys[1].clone());
+    let tree = h.app().project_tree;
+    let table_node = h.ui()[tree]
+        .find("table:classes")
+        .expect("Classes tree node");
+    h.send(Msg::Tree(TreeMsg::Expand(table_node)));
+    settle(&mut h);
+    let rows: Vec<_> = [&key1, &key2]
+        .iter()
+        .map(|key| {
+            h.ui()[tree]
+                .find(&format!("record:classes:{}", key.as_str()))
+                .unwrap_or_else(|| panic!("tree row for {key}"))
+        })
+        .collect();
+    h.ui()[tree].select_many(rows);
+    settle(&mut h);
+    open_bulk(&mut h, "classes");
+    {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("bulk dialog");
+        let selected_keys: Vec<Key> = dialog
+            .selected
+            .iter()
+            .filter_map(|&index| dialog.records.get(index).map(|(key, _)| key.clone()))
+            .collect();
+        assert_eq!(
+            selected_keys,
+            vec![key1.clone(), key2.clone()],
+            "bulk editor starts from the tree selection"
+        );
+    }
+    close_bulk(&mut h);
+
+    // Tree filter carries over and starts with its matching records selected.
+    let name = display::record_name(&project, "classes", &key1);
+    h.ui()[tree].select(None);
+    m47_v1_tree_set_filter(&mut h, &name);
+    open_bulk(&mut h, "classes");
+    {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("bulk dialog");
+        assert_eq!(dialog.filter_text, name);
+        assert!(
+            !dialog.selected.is_empty(),
+            "tree filter pre-selects matching records"
+        );
+        for &index in &dialog.selected {
+            let key = &dialog.records[index].0;
+            let record_name = display::record_name(&project, "classes", key);
+            assert!(
+                record_name.to_lowercase().contains(&name.to_lowercase()),
+                "selected record matches the tree filter: {record_name}"
+            );
+        }
+    }
+    close_bulk(&mut h);
+    m47_v1_tree_clear_filter(&mut h);
+}
+
+#[test]
+fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-bulk-features", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+
+    // Shift-click range selection on the visible list.
+    open_bulk(&mut h, "classes");
+    h.send(Msg::Bulk(BulkMsg::ClearSelection));
+    settle(&mut h);
+    h.send(Msg::Bulk(BulkMsg::ToggleRow {
+        row: 0,
+        checked: true,
+    }));
+    settle(&mut h);
+    h.send(Msg::Bulk(BulkMsg::ToggleRowShift {
+        row: 2,
+        checked: true,
+    }));
+    settle(&mut h);
+    {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+        assert!(dialog.shown.len() >= 3);
+        let expected: BTreeSet<usize> = dialog.shown[0..=2].iter().copied().collect();
+        assert_eq!(
+            dialog.selected, expected,
+            "Shift+click selects the range from the anchor to the clicked row"
+        );
+    }
+    close_bulk(&mut h);
+
+    // Type and level filters (Items have schema type and level fields).
+    let items = project.tables.get("items").expect("items");
+    let item_schema = project.schema("items").expect("items schema");
+    let type_field = item_schema
+        .fields
+        .iter()
+        .find(|field| {
+            field
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::ItemType))
+        })
+        .expect("item type field");
+    let level_field = item_schema
+        .fields
+        .iter()
+        .find(|field| field.hints.unit.as_deref() == Some("level"))
+        .expect("item level field");
+    let (type_variant, level_value) = items
+        .iter()
+        .find_map(|(_, record)| {
+            let Value::Enum(variant) = record.get(&type_field.name)? else {
+                return None;
+            };
+            let Value::Int(level) = record.get(&level_field.name)? else {
+                return None;
+            };
+            (*level > 0).then(|| (variant.clone(), *level))
+        })
+        .expect("an item with a type and level");
+    open_bulk(&mut h, "items");
+    let variant_index = display::enum_variants(item_schema, "ItemType")
+        .iter()
+        .position(|variant| variant == &type_variant)
+        .expect("type variant index");
+    h.send(Msg::Bulk(BulkMsg::TypeFilter(Some(variant_index))));
+    settle(&mut h);
+    {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+        assert!(!dialog.shown.is_empty());
+        for &index in &dialog.shown {
+            let key = &dialog.records[index].0;
+            assert_eq!(
+                items[key].get(&type_field.name),
+                Some(&Value::Enum(type_variant.clone())),
+                "type filter shows only matching records"
+            );
+        }
+    }
+    h.send(Msg::Bulk(BulkMsg::TypeFilter(None)));
+    settle(&mut h);
+    h.send(Msg::Bulk(BulkMsg::LevelFilter(level_value.to_string())));
+    settle(&mut h);
+    {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+        assert!(!dialog.shown.is_empty());
+        for &index in &dialog.shown {
+            let key = &dialog.records[index].0;
+            assert_eq!(
+                items[key].get(&level_field.name),
+                Some(&Value::Int(level_value)),
+                "level filter shows only records at that level"
+            );
+        }
+    }
+    close_bulk(&mut h);
+
+    // Number operations: add clamps to the schema limit and the preview shows before/after.
+    open_bulk(&mut h, "classes");
+    h.send(Msg::Bulk(BulkMsg::SelectAll));
+    settle(&mut h);
+    let stat_group_path = FieldPath::new("stat_group");
+    h.send(Msg::Bulk(BulkMsg::IntOp {
+        path: stat_group_path.clone(),
+        op: BulkNumberOp::Add,
+    }));
+    h.send(Msg::Bulk(BulkMsg::IntText {
+        path: stat_group_path.clone(),
+        text: "99".to_owned(),
+    }));
+    settle(&mut h);
+    {
+        let (preview_handle, ok) = {
+            let dialog: &BulkEditDialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+            (dialog.preview, dialog.ok_button)
+        };
+        let preview = h.ui()[preview_handle].text().to_owned();
+        assert!(
+            preview.contains("\u{2192} 4"),
+            "preview shows the clamped after value: {preview}"
+        );
+        assert!(
+            preview.contains('\n'),
+            "preview lists each changed record: {preview}"
+        );
+        assert!(h.ui()[ok].is_enabled());
+    }
+    h.send(Msg::Bulk(BulkMsg::Apply));
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let classes = open.project.tables.get("classes").unwrap();
+        for (_, record) in classes {
+            assert_eq!(record.get("stat_group"), Some(&Value::Int(4)));
+        }
+    }
+
+    // Percent and subtract operate on each record's own value within limits.
+    let (key1, old_str) = {
+        let classes = project.tables.get("classes").unwrap();
+        classes
+            .iter()
+            .find_map(|(key, record)| match record.get("str") {
+                Some(Value::Int(value)) if *value != 0 => Some((key.clone(), *value)),
+                _ => None,
+            })
+            .expect("a class with a nonzero STR")
+    };
+    let class_name = display::record_name(&project, "classes", &key1);
+    open_bulk(&mut h, "classes");
+    h.send(Msg::Bulk(BulkMsg::Filter(class_name)));
+    settle(&mut h);
+    let row = {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+        let record_index = dialog
+            .records
+            .iter()
+            .position(|(key, _)| key == &key1)
+            .expect("class listed");
+        dialog
+            .shown
+            .iter()
+            .position(|&shown| shown == record_index)
+            .expect("filtered class shown")
+    };
+    h.send(Msg::Bulk(BulkMsg::ToggleRow { row, checked: true }));
+    settle(&mut h);
+    // Wait: the bulk dialog reads live project records (stat_group changed only), str is unchanged.
+    let str_path = FieldPath::new("str");
+    h.send(Msg::Bulk(BulkMsg::IntOp {
+        path: str_path.clone(),
+        op: BulkNumberOp::Percent,
+    }));
+    h.send(Msg::Bulk(BulkMsg::IntText {
+        path: str_path.clone(),
+        text: "50".to_owned(),
+    }));
+    settle(&mut h);
+    let expected_percent = old_str + old_str * 50 / 100;
+    {
+        let preview_handle = h.app().bulk_edit_dialog.as_ref().expect("dialog").preview;
+        let preview = h.ui()[preview_handle].text().to_owned();
+        assert!(
+            preview.contains(&format!("{old_str} \u{2192} {expected_percent}")),
+            "percent preview shows before and after: {preview}"
+        );
+    }
+    h.send(Msg::Bulk(BulkMsg::IntOp {
+        path: str_path.clone(),
+        op: BulkNumberOp::Subtract,
+    }));
+    h.send(Msg::Bulk(BulkMsg::IntText {
+        path: str_path.clone(),
+        text: "999999".to_owned(),
+    }));
+    settle(&mut h);
+    {
+        let preview_handle = h.app().bulk_edit_dialog.as_ref().expect("dialog").preview;
+        let preview = h.ui()[preview_handle].text().to_owned();
+        assert!(
+            preview.contains(&format!("{old_str} \u{2192} 0")),
+            "subtract clamps at the lower limit: {preview}"
+        );
+    }
+    close_bulk(&mut h);
+}
+
+#[test]
+fn r2_records_bulk_applies_fields_from_the_edited_record() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-bulk-applies", 1024, 768) else {
+        eprintln!(
+            "skipping r2_records_bulk_applies_fields_from_the_edited_record: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let npc_schema = project.schema("npcs").expect("npcs schema");
+    let hp_field = npc_schema.field("hp").expect("hp field");
+    let type_field = npc_schema.field("type").expect("type field");
+    let npcs = project.tables.get("npcs").expect("npcs");
+    let (npc_key, old_record) = npcs
+        .iter()
+        .find(|(_, record)| !hp_field.applies_to(record))
+        .expect("an NPC where hp does not apply");
+    let old_type = match old_record.get(&type_field.name) {
+        Some(Value::Enum(variant)) => variant.clone(),
+        other => panic!("npc type enum: {other:?}"),
+    };
+    let FieldType::Enum { name: enum_name } = &type_field.ty else {
+        panic!("npc type enum field");
+    };
+    let variants = display::enum_variants(&npc_schema, enum_name);
+    let target_variant = variants
+        .iter()
+        .enumerate()
+        .find_map(|(index, variant)| {
+            let mut probe = old_record.clone();
+            probe.insert(type_field.name.clone(), Value::Enum(variant.clone()));
+            (hp_field.applies_to(&probe) && variant != &old_type)
+                .then_some((index, variant.clone()))
+        })
+        .expect("a combat NPC type");
+    let old_hp = match old_record.get(&hp_field.name) {
+        Some(Value::Int(value)) => *value,
+        _ => 0,
+    };
+    let npc_name = display::record_name(&project, "npcs", npc_key);
+    open_bulk(&mut h, "npcs");
+    h.send(Msg::Bulk(BulkMsg::Filter(npc_name)));
+    settle(&mut h);
+    let shown_row = {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+        let record_index = dialog
+            .records
+            .iter()
+            .position(|(key, _)| key == npc_key)
+            .expect("npc listed");
+        dialog
+            .shown
+            .iter()
+            .position(|&shown| shown == record_index)
+            .expect("filtered npc shown")
+    };
+    h.send(Msg::Bulk(BulkMsg::ToggleRow {
+        row: shown_row,
+        checked: true,
+    }));
+    settle(&mut h);
+    {
+        let state = {
+            let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+            dialog
+                .fields
+                .iter()
+                .find(|row| row.path.as_str() == "hp")
+                .expect("hp row")
+                .state
+        };
+        assert_eq!(
+            h.ui()[state].caption(),
+            "Not used",
+            "hp starts inactive for a non-combat NPC"
+        );
+    }
+    h.send(Msg::Bulk(BulkMsg::Enum {
+        path: FieldPath::new("type"),
+        row: Some(target_variant.0),
+    }));
+    settle(&mut h);
+    {
+        let (state, edit) = {
+            let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+            let hp_row = dialog
+                .fields
+                .iter()
+                .find(|row| row.path.as_str() == "hp")
+                .expect("hp row");
+            let BulkWidget::Int { edit } = &hp_row.widget else {
+                panic!("hp bulk widget is int");
+            };
+            (hp_row.state, *edit)
+        };
+        assert_ne!(
+            h.ui()[state].caption(),
+            "Not used",
+            "hp becomes usable after the type draft"
+        );
+        assert!(h.ui()[edit].is_enabled());
+    }
+    let new_hp = old_hp.max(0) + 7;
+    h.send(Msg::Bulk(BulkMsg::IntText {
+        path: FieldPath::new("hp"),
+        text: new_hp.to_string(),
+    }));
+    settle(&mut h);
+    h.send(Msg::Bulk(BulkMsg::Apply));
+    settle(&mut h);
+    let open = h.app().open.as_ref().unwrap();
+    let record = &open.project.tables.get("npcs").unwrap()[npc_key];
+    assert_eq!(
+        record.get("type"),
+        Some(&Value::Enum(target_variant.1)),
+        "the type edit applied"
+    );
+    assert_eq!(
+        record.get("hp"),
+        Some(&Value::Int(new_hp)),
+        "the field made applicable by the edited type applied in the same step"
+    );
 }

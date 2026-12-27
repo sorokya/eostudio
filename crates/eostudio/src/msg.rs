@@ -1418,6 +1418,45 @@ pub enum HelpMsg {
     OpenExternalFolder(String),
 }
 
+/// How a bulk-edit number entry combines with each record's current value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BulkNumberOp {
+    #[default]
+    Set,
+    Add,
+    Subtract,
+    Percent,
+}
+
+impl BulkNumberOp {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Set => "Set",
+            Self::Add => "Add (+)",
+            Self::Subtract => "Subtract (\u{2212})",
+            Self::Percent => "Percent (%)",
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::Add,
+            2 => Self::Subtract,
+            3 => Self::Percent,
+            _ => Self::Set,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Set => 0,
+            Self::Add => 1,
+            Self::Subtract => 2,
+            Self::Percent => 3,
+        }
+    }
+}
+
 /// Events from the multi-record bulk editor dialog.
 #[derive(Debug, Clone)]
 pub enum BulkMsg {
@@ -1425,6 +1464,14 @@ pub enum BulkMsg {
     Filter(String),
     /// A record row's include check box was toggled with Space or the pointer.
     ToggleRow { row: usize, checked: bool },
+    /// A record row's include check box was Shift+clicked (range selection).
+    ToggleRowShift { row: usize, checked: bool },
+    /// The type filter combo changed (`None` is all types).
+    TypeFilter(Option<usize>),
+    /// The level filter edit changed (blank, a level or a range).
+    LevelFilter(String),
+    /// The arithmetic mode of a numeric field changed.
+    IntOp { path: FieldPath, op: BulkNumberOp },
     /// Check every record currently shown by the filter.
     SelectAll,
     /// Uncheck every record.
