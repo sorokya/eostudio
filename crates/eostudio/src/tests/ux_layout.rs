@@ -395,15 +395,20 @@ fn ux_layout_quest_graph_reflows_legibly_and_tooltips_full_state() {
     let _ = h.render();
     h.run_timers_after(Duration::from_millis(800));
     let _ = h.render();
-    let hint = h.ui()[canvas].hint_text().to_owned();
+    let hint = status_message_text(&mut h);
     assert!(
         hint.contains("Begin") && hint.contains(&begin_desc),
-        "hovering a state shows its full name and description: {hint:?}"
+        "hovering a state shows its full name and description in the status bar: {hint:?}"
     );
-    let tip = h.ui().tooltip_text().unwrap_or("").to_owned();
-    assert!(
-        tip.contains("Begin") && tip.contains(&begin_desc),
-        "state tooltip carries the full description: {tip:?}"
+    assert_eq!(
+        h.ui()[canvas].hint_text(),
+        "",
+        "the quest graph canvas shows no tooltip"
+    );
+    assert_eq!(
+        h.ui().tooltip_text(),
+        None,
+        "no tooltip appears over the quest graph"
     );
 }
 

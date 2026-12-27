@@ -873,7 +873,7 @@ fn build_recent_canvas(
         Canvas::new()
             .focusable(true)
             .accessible_name("Recent tiles")
-            .hint("Recently painted tiles on this layer; click one or use the arrow keys to select it")
+            .accessible_description("Recently painted tiles on this layer; click one or use the arrow keys to select it")
             .align(Align::Top)
             .bounds(0, 0, width, RECENT_ROW_HEIGHT)
             .on_key(move |event| {
@@ -1045,7 +1045,7 @@ fn build_graphic_palette(
         Canvas::new()
             .focusable(true)
             .accessible_name(def.label.clone())
-            .hint("Arrow keys choose a tile; Enter or Space selects it.")
+            .accessible_description("Arrow keys choose a tile; Enter or Space selects it.")
             .bounds(
                 0,
                 0,
@@ -1169,7 +1169,7 @@ fn build_graphic_palette(
         Canvas::new()
             .focusable(true)
             .accessible_name("Palette selection")
-            .hint("Current palette selection")
+            .accessible_description("Current palette selection")
             .align(Align::Bottom)
             .bounds(0, 0, width, SELECTION_INFO_HEIGHT)
             .on_key(move |event| {
@@ -1353,7 +1353,7 @@ fn build_grid_palette(
         Canvas::new()
             .focusable(true)
             .accessible_name(def.label.clone())
-            .hint("Arrow keys choose a spec; Enter or Space selects it.")
+            .accessible_description("Arrow keys choose a spec; Enter or Space selects it.")
             .bounds(
                 0,
                 0,
@@ -1456,7 +1456,7 @@ fn build_grid_palette(
         Canvas::new()
             .focusable(true)
             .accessible_name("Palette selection")
-            .hint("Current palette selection")
+            .accessible_description("Current palette selection")
             .align(Align::Bottom)
             .bounds(0, 0, width, SELECTION_INFO_HEIGHT)
             .on_key(move |event| {
@@ -1594,8 +1594,8 @@ fn update_palette_description(ui: &mut Ui<Msg>, palette: &mut PaletteUi, descrip
         } else {
             format!("{label}: {description}")
         };
-        ui[canvas].set_accessible_name(name);
-        ui[canvas].set_hint(description.to_owned());
+        ui[canvas].set_accessible_name(name.clone());
+        ui[canvas].set_accessible_description(name);
     }
     if let Some(info) = palette.selection_info {
         let name = if description.is_empty() {
@@ -1603,8 +1603,8 @@ fn update_palette_description(ui: &mut Ui<Msg>, palette: &mut PaletteUi, descrip
         } else {
             format!("{label} selection: {description}")
         };
-        ui[info].set_accessible_name(name);
-        ui[info].set_hint(description.to_owned());
+        ui[info].set_accessible_name(name.clone());
+        ui[info].set_accessible_description(name);
         draw_selection_info(ui, palette);
     }
     if let Some(grid) = &palette.grid {
@@ -1618,7 +1618,12 @@ pub fn set_hover(ui: &mut Ui<Msg>, palette: &mut PaletteUi, value: Option<i32>, 
     palette.hovered = value;
     palette.hover_hint = hint.to_owned();
     if let Some(info) = palette.selection_info {
-        ui[info].set_hint(hint.to_owned());
+        let description = if hint.is_empty() {
+            "Current palette selection".to_owned()
+        } else {
+            hint.to_owned()
+        };
+        ui[info].set_accessible_description(description);
     }
     draw_selection_info(ui, palette);
 }
@@ -2092,7 +2097,8 @@ fn add_numeric_control(
             .range(min_i32, max_i32)
             .value(number_i32)
             .accessible_name(crate::editor::record::field_label(field))
-            .hint(help.to_owned())
+            .hint(crate::editor::record::compact_field_hint(help))
+            .accessible_description(help.to_owned())
             .bounds(x, y, spin_width, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -2133,7 +2139,8 @@ fn add_numeric_control(
             parent,
             Label::new(unit)
                 .show_accel_char(false)
-                .hint(help.to_owned())
+                .hint(crate::editor::record::compact_field_hint(help))
+                .accessible_description(help.to_owned())
                 .bounds(cursor_x, y + 4, unit_width, 14),
         );
         widgets.push(label.id());
@@ -2203,7 +2210,8 @@ fn add_lookup_control(
     );
     let plain = caption == "(none)";
     let mut link = LinkLabel::new(caption)
-        .hint(help.to_owned())
+        .hint(crate::editor::record::compact_field_hint(help))
+        .accessible_description(help.to_owned())
         .bounds(x + 5, y + 1, (width - 28).max(40), 18)
         .on_click(click_msg);
     if plain {
@@ -2396,7 +2404,8 @@ fn build_entity_palette(
                     form,
                     Label::new(format!("{}:", field.label))
                         .show_accel_char(false)
-                        .hint(help.clone())
+                        .hint(crate::editor::record::compact_field_hint(&help))
+                        .accessible_description(help.clone())
                         .bounds(cell_x, y + 2, cell_w, 14),
                 );
                 let value = record_value_path(record, &field.path).cloned();
@@ -2429,7 +2438,8 @@ fn build_entity_palette(
             form,
             Label::new(label_text.as_str())
                 .show_accel_char(false)
-                .hint(help.clone())
+                .hint(crate::editor::record::compact_field_hint(&help))
+                .accessible_description(help.clone())
                 .bounds(FORM_LABEL_X, y + 3, FORM_LABEL_WIDTH, 14),
         );
         let value = record_value_path(record, &stamp_field.path).cloned();
@@ -2598,7 +2608,8 @@ fn build_chest_form(
             form,
             Label::new(format!("{key_label_text}:"))
                 .show_accel_char(false)
-                .hint(key_help.clone())
+                .hint(crate::editor::record::compact_field_hint(&key_help))
+                .accessible_description(key_help.clone())
                 .bounds(FORM_LABEL_X, y + 3, FORM_LABEL_WIDTH, 14),
         );
         if let Some(lookup) = &key_pres.lookup {
@@ -2643,7 +2654,8 @@ fn build_chest_form(
         Label::new("Slots")
             .bold(true)
             .show_accel_char(false)
-            .hint(slot_help.clone())
+            .hint(crate::editor::record::compact_field_hint(&slot_help))
+            .accessible_description(slot_help.clone())
             .bounds(FORM_LABEL_X, y + 2, 60, 14),
     );
     let max_label = ui.add(
@@ -2699,7 +2711,8 @@ fn build_chest_form(
             Label::new(slot_heading)
                 .bold(true)
                 .show_accel_char(false)
-                .hint(slot_help.clone())
+                .hint(crate::editor::record::compact_field_hint(&slot_help))
+                .accessible_description(slot_help.clone())
                 .bounds(card_x, y + 2, 110, 14),
         );
         let add_item = ui.add(
@@ -2765,7 +2778,8 @@ fn build_chest_form(
                 form,
                 Label::new(format!("{item_title}:"))
                     .show_accel_char(false)
-                    .hint(item_help.clone())
+                    .hint(crate::editor::record::compact_field_hint(&item_help))
+                    .accessible_description(item_help.clone())
                     .bounds(card_x, y + 3, item_label_width, 14),
             );
             let link_x = card_x + item_label_width + 2;
@@ -2786,7 +2800,8 @@ fn build_chest_form(
             );
             let plain = caption == "(none)";
             let mut link = LinkLabel::new(caption)
-                .hint(item_help.clone())
+                .hint(crate::editor::record::compact_field_hint(&item_help))
+                .accessible_description(item_help.clone())
                 .bounds(link_x, y + 1, link_width, 18)
                 .on_click(click_msg);
             if plain {
@@ -2853,7 +2868,8 @@ fn build_chest_form(
                 form,
                 Label::new(amount_label_text)
                     .show_accel_char(false)
-                    .hint(amount_help.clone())
+                    .hint(crate::editor::record::compact_field_hint(&amount_help))
+                    .accessible_description(amount_help.clone())
                     .bounds(card_x, y + 3, amount_lw, 14),
             );
             let amount_map_key =
@@ -2889,7 +2905,8 @@ fn build_chest_form(
                 form,
                 Label::new(time_label_text)
                     .show_accel_char(false)
-                    .hint(time_help.clone())
+                    .hint(crate::editor::record::compact_field_hint(&time_help))
+                    .accessible_description(time_help.clone())
                     .bounds(card_x, y + 3, time_lw, 14),
             );
             let time_map_key =
@@ -3348,7 +3365,8 @@ fn build_stamp_field(
         );
         let plain = caption == "(none)";
         let mut link = LinkLabel::new(caption)
-            .hint(help.to_owned())
+            .hint(crate::editor::record::compact_field_hint(help))
+            .accessible_description(help.to_owned())
             .bounds(x + 5, y + 1, (width - 28).max(40), 18)
             .on_click(click_msg);
         if plain {
@@ -3417,7 +3435,8 @@ fn build_stamp_field(
             CheckBox::new("")
                 .checked(checked)
                 .accessible_name(title.clone())
-                .hint(help.to_owned())
+                .hint(crate::editor::record::compact_field_hint(help))
+                .accessible_description(help.to_owned())
                 .bounds(x, y + 2, width, 17)
                 .on_change({
                     let doc = doc_key.clone();
@@ -3440,7 +3459,8 @@ fn build_stamp_field(
             form,
             Label::new("Key:")
                 .show_accel_char(false)
-                .hint(help.to_owned())
+                .hint(crate::editor::record::compact_field_hint(help))
+                .accessible_description(help.to_owned())
                 .bounds(FORM_LABEL_X, y + 24 + 3, FORM_LABEL_WIDTH, 14),
         );
         let mut ids = vec![label.id(), check.id(), key_label.id()];
@@ -3496,7 +3516,8 @@ fn build_stamp_field(
                     .accessible_name(title.clone())
                     .style(ComboStyle::DropDownList)
                     .items(labels)
-                    .hint(help.to_owned())
+                    .hint(crate::editor::record::compact_field_hint(help))
+                    .accessible_description(help.to_owned())
                     .bounds(x, y, width, 21)
                     .on_change({
                         let doc = doc_key.clone();
@@ -3552,7 +3573,8 @@ fn build_stamp_field(
                 form,
                 Edit::new(text)
                     .accessible_name(title.clone())
-                    .hint(help.to_owned())
+                    .hint(crate::editor::record::compact_field_hint(help))
+                    .accessible_description(help.to_owned())
                     .bounds(x, y, width, 21)
                     .on_change({
                         let doc = doc_key.clone();
@@ -3585,7 +3607,8 @@ fn build_stamp_field(
                 CheckBox::new("")
                     .checked(checked)
                     .accessible_name(title.clone())
-                    .hint(help.to_owned())
+                    .hint(crate::editor::record::compact_field_hint(help))
+                    .accessible_description(help.to_owned())
                     .bounds(x, y + 2, width, 17)
                     .on_change({
                         let doc = doc_key.clone();
@@ -3626,7 +3649,8 @@ fn build_stamp_field(
                 .accessible_name(title.clone())
                 .style(ComboStyle::DropDownList)
                 .items(labels)
-                .hint(help.to_owned())
+                .hint(crate::editor::record::compact_field_hint(help))
+                .accessible_description(help.to_owned())
                 .bounds(x, y, width, 21)
                 .on_change({
                     let doc = doc_key.clone();

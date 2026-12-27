@@ -1318,7 +1318,7 @@ pub fn build_gfx_paint_document(
         Canvas::new()
             .focusable(true)
             .accessible_name("Paint Canvas")
-            .hint("Left-drag paints with the current tool. P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper; [ and ] change brush size; + and - zoom; middle-drag pans; Ctrl+Z undoes.")
+            .accessible_description("Left-drag paints with the current tool. P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper; [ and ] change brush size; + and - zoom; middle-drag pans; Ctrl+Z undoes.")
             .bounds(0, 0, 300, 300)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Wheel(_)
@@ -1364,7 +1364,7 @@ pub fn build_gfx_paint_document(
         side_panel,
         Viewport::new(SceneViewport::new(source.clone()))
             .accessible_name("In Game Preview")
-            .hint("Preview of the graphic as the game draws it")
+            .accessible_description("Preview of the graphic as the game draws it")
             .bounds(8, 8, 220, 120),
     );
     let layers_label = ui.add(
@@ -1381,7 +1381,7 @@ pub fn build_gfx_paint_document(
         Canvas::new()
             .focusable(true)
             .accessible_name("Layers")
-            .hint("Click a layer to paint it; click the box to show or hide it. Up and Down select, Space shows or hides.")
+            .accessible_description("Click a layer to paint it; click the box to show or hide it. Up and Down select, Space shows or hides.")
             .bounds(0, 0, 210, LAYER_ROW)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Down(MouseButton::Left) => Some(Msg::Paint(PaintMsg::LayerClick {
@@ -1427,7 +1427,7 @@ pub fn build_gfx_paint_document(
         side_panel,
         Canvas::new()
             .accessible_name("Composite Preview")
-            .hint("All visible layers combined")
+            .accessible_description("All visible layers combined")
             .bounds(8, 272, 220, 54),
     );
     let colour_label = ui.add(
@@ -1443,7 +1443,7 @@ pub fn build_gfx_paint_document(
         Canvas::new()
             .focusable(true)
             .accessible_name("Colour Palette")
-            .hint("Click a swatch to choose the paint colour; arrow keys move through the palette; double-click for more colours.")
+            .accessible_description("Click a swatch to choose the paint colour; arrow keys move through the palette; double-click for more colours.")
             .bounds(8, 348, 220, 54)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Down(MouseButton::Left) => {
@@ -1492,7 +1492,7 @@ pub fn build_gfx_paint_document(
         side_panel,
         Canvas::new()
             .accessible_name("Current Colour")
-            .hint("The colour the painting tools use")
+            .accessible_description("The colour the painting tools use")
             .bounds(8, 406, 22, 22),
     );
     let hex_edit = ui.add(

@@ -270,6 +270,7 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
         .submenu(
             "&Help",
             Menu::new()
+                .item(command(CommandId::HelpShortcuts))
                 .item(command(CommandId::Help))
                 .separator()
                 .item(command(CommandId::About)),

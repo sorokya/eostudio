@@ -920,10 +920,13 @@ fn map_palette_tile_and_spec_grids_use_arrow_keys_and_scroll_selection_into_view
         accessible.name
     );
     if entries[0] == 0 {
+        let description = h
+            .accessible(canvas)
+            .and_then(|a| a.description)
+            .unwrap_or_default();
         assert!(
-            h.ui()[canvas].hint_text().contains("Blank"),
-            "blank tile description updates the hint: {:?}",
-            h.ui()[canvas].hint_text()
+            description.contains("Blank"),
+            "blank tile description updates the accessible description: {description:?}"
         );
     }
     h.press_key(InputKey::Right, Modifiers::NONE);
@@ -1023,16 +1026,19 @@ fn map_palette_tile_and_spec_grids_use_arrow_keys_and_scroll_selection_into_view
     h.press_key(InputKey::Right, Modifiers::NONE);
     settle(&mut h);
     assert_eq!(spec_selected(&h), specs[1].0, "Right selects the next spec");
-    assert_eq!(
-        h.ui()[spec_canvas].hint_text(),
-        specs[1].1,
-        "spec hint names the current spec"
-    );
     let spec_access = h.accessible(spec_canvas).expect("spec palette accessible");
     assert!(
         spec_access.name.contains(&spec.label) && spec_access.name.contains(&specs[1].1),
         "spec accessible name names the layer and spec: {:?}",
         spec_access.name
+    );
+    assert!(
+        spec_access
+            .description
+            .as_deref()
+            .is_some_and(|text| text.contains(&specs[1].1)),
+        "spec accessible description names the current spec: {:?}",
+        spec_access.description
     );
     h.press_key(InputKey::Down, Modifiers::NONE);
     settle(&mut h);

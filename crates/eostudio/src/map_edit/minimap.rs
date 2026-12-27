@@ -38,7 +38,7 @@ const CHUNK_WIDTH: i32 = 64;
 const CHUNK_HEIGHT: i32 = 32;
 /// Accessible name of the minimap canvas.
 pub const MINIMAP_ACCESSIBLE_NAME: &str = "Map Minimap";
-/// Tooltip and accessible description of the minimap canvas.
+/// Accessible description of the minimap canvas.
 pub const MINIMAP_HINT: &str =
     "Overview of the whole map; click or drag, or press the arrow keys, to move the map view";
 
@@ -373,7 +373,6 @@ pub fn build_dock(ui: &mut Ui<Msg>, dock: Handle<DockHost<Msg>>, map_key: &Key) 
         dock,
         DockPanel::new("Minimap")
             .id(MINIMAP_PANEL_ID)
-            .hint("Map overview with the current view area")
             .closable(false),
         DockSide::Right,
         body,
@@ -385,7 +384,7 @@ pub fn build_dock(ui: &mut Ui<Msg>, dock: Handle<DockHost<Msg>>, map_key: &Key) 
             .color(Color::rgb(0x181c20))
             .focusable(true)
             .accessible_name(MINIMAP_ACCESSIBLE_NAME)
-            .hint(MINIMAP_HINT)
+            .accessible_description(MINIMAP_HINT)
             .on_mouse(|event| Some(Msg::Map(MapMsg::MinimapMouse { event })))
             .on_key(|event| {
                 event.pressed.then(|| {

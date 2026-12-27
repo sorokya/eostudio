@@ -512,3 +512,126 @@ fn m49_g_schema_tooltips_and_screenshots() {
     h.pointer_leave();
     let _ = h.render();
 }
+
+fn assert_no_surface_tooltips(h: &mut Harness<App>, label: &str) {
+    for canvas in h.widgets::<bevel::Canvas<Msg>>() {
+        assert!(
+            h.ui()[canvas].hint_text().is_empty(),
+            "{label}: a Canvas has a tooltip: {:?}",
+            h.ui()[canvas].hint_text()
+        );
+        assert!(
+            h.ui()[canvas].tooltip_content().is_none(),
+            "{label}: a Canvas has a rich tooltip"
+        );
+    }
+    for viewport in h.widgets::<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>() {
+        assert!(
+            h.ui()[viewport].hint_text().is_empty(),
+            "{label}: a Viewport has a tooltip: {:?}",
+            h.ui()[viewport].hint_text()
+        );
+        assert!(
+            h.ui()[viewport].tooltip_content().is_none(),
+            "{label}: a Viewport has a rich tooltip"
+        );
+    }
+}
+
+#[test]
+fn no_document_puts_a_tooltip_on_a_canvas_or_viewport() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r3-shell-no-canvas-tooltips")
+    else {
+        eprintln!(
+            "skipping no_document_puts_a_tooltip_on_a_canvas_or_viewport: test data is missing"
+        );
+        return;
+    };
+    let _ = h.render();
+    assert_no_surface_tooltips(&mut h, "shell with no document open");
+
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned());
+    if let Some(key) = item_key {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Record {
+            table: "items".to_owned(),
+            key,
+        })));
+        let _ = h.render();
+        let _ = h.render();
+        assert_no_surface_tooltips(&mut h, "record editor");
+    }
+    if let Some(map_key) = project.map_documents.keys().next().cloned() {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Map(map_key))));
+        let _ = h.render();
+        let _ = h.render();
+        assert_no_surface_tooltips(&mut h, "map editor with its docks");
+    }
+    if let Some(quest_key) = project.quests.keys().next().cloned() {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Quest(quest_key))));
+        let _ = h.render();
+        let _ = h.render();
+        assert_no_surface_tooltips(&mut h, "quest editor and graph");
+    }
+    if let Some(gfx) = project
+        .graphics
+        .files
+        .keys()
+        .find(|file| file.as_str() == "gfx021")
+        .cloned()
+        .or_else(|| project.graphics.files.keys().next().cloned())
+    {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Gfx(gfx.clone()))));
+        let _ = h.render();
+        let _ = h.render();
+        assert_no_surface_tooltips(&mut h, "graphics library");
+        let with_entry = project.gfx_ids(&gfx).into_iter().next();
+        if let Some(id) = with_entry {
+            for key in [
+                DocKey::GfxSheet {
+                    file: gfx.clone(),
+                    id,
+                },
+                DocKey::GfxPaint {
+                    file: gfx.clone(),
+                    id,
+                },
+            ] {
+                h.send(Msg::Document(DocumentMsg::Open(key)));
+                let _ = h.render();
+                let _ = h.render();
+                assert_no_surface_tooltips(&mut h, "graphics sheet/paint editor");
+            }
+        }
+    }
+    if let Some(help) = project
+        .client_files
+        .keys()
+        .find(|path| path.starts_with("help/"))
+        .cloned()
+    {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(help))));
+        let _ = h.render();
+        let _ = h.render();
+        assert_no_surface_tooltips(&mut h, "help page preview");
+    }
+    if let Some(strings) = project
+        .client_files
+        .keys()
+        .find(|path| path.starts_with("strings/"))
+        .cloned()
+    {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(strings))));
+        let _ = h.render();
+        let _ = h.render();
+        assert_no_surface_tooltips(&mut h, "client strings");
+    }
+    for key in [DocKey::Formulas, DocKey::Schema("items".to_owned())] {
+        h.send(Msg::Document(DocumentMsg::Open(key)));
+        let _ = h.render();
+        let _ = h.render();
+        assert_no_surface_tooltips(&mut h, "generated editor");
+    }
+}

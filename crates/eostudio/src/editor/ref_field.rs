@@ -150,14 +150,14 @@ impl RefField {
             return;
         }
         *self.help.borrow_mut() = help.clone();
-        if ui[self.focus].hint_text() != help {
-            ui[self.focus].set_hint(help.clone());
+        if ui[self.focus].accessible_description_text() != Some(help.as_str()) {
+            ui[self.focus].set_accessible_description(help.clone());
         }
-        if ui[self.link].hint_text() != help {
-            ui[self.link].set_hint(help.clone());
+        if ui[self.link].accessible_description_text() != Some(help.as_str()) {
+            ui[self.link].set_accessible_description(help.clone());
         }
-        if ui[self.none].hint_text() != help {
-            ui[self.none].set_hint(help.clone());
+        if ui[self.none].accessible_description_text() != Some(help.as_str()) {
+            ui[self.none].set_accessible_description(help.clone());
         }
         if ui[self.drop].hint_text() != "Choose a record (Alt+Down)" {
             ui[self.drop].set_hint("Choose a record (Alt+Down)");
@@ -268,7 +268,7 @@ pub(crate) fn build_ref_field_with_path(
             .show_accel_char(false)
             .text_color(ColorRole::WindowText)
             .bounds(x, y + 3, 10, 14)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .visible(false),
     );
     let broken = ui.add(
@@ -292,7 +292,7 @@ pub(crate) fn build_ref_field_with_path(
                 ROW_HEIGHT - 2,
             )
             .focusable(true)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .on_key({
                 let doc = doc_key.clone();
                 let path = path.clone();
@@ -351,7 +351,7 @@ pub(crate) fn build_ref_field_with_path(
             .tab_stop(false)
             .image(table_icon(""))
             .bounds(x + 4, y + 1, 10, 18)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .on_click(Msg::Editor(EditorMsg::OpenRef {
                 doc: doc_key.clone(),
                 path: path.current(),
@@ -750,14 +750,9 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
 }
 
 /// The link's caption is icon + name only; the raw id is available in the
-/// link's tooltip (appended to the field help when there is one).
+/// link's short tooltip, while the full field help is its accessible description.
 fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, id: Option<u32>) {
-    let help = field.help.borrow();
-    let hint = match (help.is_empty(), id) {
-        (_, None) => help.clone(),
-        (true, Some(id)) => format!("#{id}"),
-        (false, Some(id)) => format!("{help}\n#{id}"),
-    };
+    let hint = id.map(|id| format!("#{id}")).unwrap_or_default();
     if ui[field.link].hint_text() != hint {
         ui[field.link].set_hint(hint);
     }

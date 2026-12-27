@@ -1,6 +1,7 @@
 //! The main window's chrome: menus, toolbar, status bar and dock host.
 
 pub mod about;
+pub mod badges;
 pub mod build;
 pub mod commands;
 pub mod doc_header;

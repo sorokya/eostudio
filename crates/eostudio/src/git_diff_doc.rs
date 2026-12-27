@@ -1122,10 +1122,10 @@ fn build_map_diff(
         root,
         Viewport::new(SceneViewport::new(source.clone()))
             .accessible_name("Map diff view")
+            .accessible_description("Map diff view: right-drag to pan and use the wheel to zoom")
             .align(Align::Client)
             .focusable(true)
             .animate(false)
-            .hint("Map diff view")
             .on_mouse({
                 let doc = doc_key.clone();
                 move |event| {

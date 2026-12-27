@@ -658,7 +658,7 @@ fn populate_dock(
                     Canvas::new()
                         .focusable(true)
                         .accessible_name("Resize anchor: Top Left")
-                        .hint("Choose which side stays fixed when resizing; arrow keys move the anchor")
+                        .accessible_description("Choose which side stays fixed when resizing; arrow keys move the anchor")
                         .bounds(CONTROL_X, y + 24, ANCHOR_WIDTH, ANCHOR_HEIGHT)
                         .anchors(Anchors::LEFT | Anchors::TOP)
                         .on_mouse(move |event| {
@@ -756,9 +756,10 @@ fn populate_dock(
                     .drop_down_count(14)
                     .items(track_labels)
                     .selected(initial_row)
-                    .hint(format!(
+                    .hint(field_help(field))
+                    .accessible_description(format!(
                         "{}\nThe map stores the track number; names come from {MUSIC_FILE}.",
-                        field_help(field)
+                        field_help_full(field)
                     ))
                     .bounds(CONTROL_X, y, CONTROL_WIDTH, 21)
                     .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
@@ -1658,7 +1659,7 @@ fn field_label(field: &Field) -> String {
     crate::display::field_label(field)
 }
 
-fn field_help(field: &Field) -> String {
+fn field_help_full(field: &Field) -> String {
     let mut text = field.hints.help.clone().unwrap_or_default();
     let limit = match &field.ty {
         FieldType::Int { min, max } => Some(format!("Range {min}–{max}")),
@@ -1674,6 +1675,11 @@ fn field_help(field: &Field) -> String {
         }
     }
     text
+}
+
+/// A short one-line tooltip for a map field; the full help is the accessible description.
+fn field_help(field: &Field) -> String {
+    crate::editor::record::compact_field_hint(&field_help_full(field))
 }
 
 fn int_bounds(ty: &FieldType) -> (i32, i32) {

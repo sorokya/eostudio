@@ -5037,3 +5037,432 @@ fn r2_fix2_exit_while_auto_open_loading_clears_marker() {
         "next start does not claim the project failed to open: {labels:?}"
     );
 }
+
+fn wait_for_open(h: &mut Harness<App>, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+}
+
+fn save_badge_project(
+    label: &str,
+    with_error: bool,
+    with_warning: bool,
+    git_clean_file: bool,
+) -> Option<(Harness<App>, TempDir, TestHooks)> {
+    save_badge_project_sized(label, with_error, with_warning, git_clean_file, 1100, 720)
+}
+
+fn save_badge_project_sized(
+    label: &str,
+    with_error: bool,
+    with_warning: bool,
+    git_clean_file: bool,
+    width: u32,
+    height: u32,
+) -> Option<(Harness<App>, TempDir, TestHooks)> {
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    fs::create_dir_all(&project_dir).expect("create project dir");
+    let mut project = Project::from_preset("0.3.x", "Badge Test Project").expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+    let mut sword = eostudio_core::project::blank_record(&schema);
+    sword.insert("name".into(), Value::Str("Wraith Sword".into()));
+    sword.insert("type".into(), Value::Enum("Weapon".into()));
+    project.insert_record("items", Key::new("wraith_sword").unwrap(), sword);
+    if with_error {
+        let mut broken = eostudio_core::project::blank_record(&schema);
+        broken.insert(
+            "name".into(),
+            Value::Str(format!("Broken {}", "x".repeat(300))),
+        );
+        broken.insert("type".into(), Value::Enum("Weapon".into()));
+        project.insert_record("items", Key::new("broken_blade").unwrap(), broken);
+    }
+    if with_warning {
+        project.insert_client_file("help/bad.txt".to_owned(), b"<bogus>\n".to_vec());
+    }
+    let root = project_dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save project");
+    if git_clean_file {
+        let run = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .current_dir(&project_dir)
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "System Author")
+                .env("GIT_AUTHOR_EMAIL", "system-author@example.test")
+                .env("GIT_COMMITTER_NAME", "System Committer")
+                .env("GIT_COMMITTER_EMAIL", "system-committer@example.test")
+                .output()
+                .expect("run git");
+            assert!(
+                output.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        run(&["init", "-b", "main"]);
+        run(&["add", "-A"]);
+        run(&["commit", "-m", "initial"]);
+        let item_path = project_dir.join("items/wraith_sword.toml");
+        let text = fs::read_to_string(&item_path).expect("item file");
+        fs::write(&item_path, format!("{text}\n# external change\n")).expect("modify tracked file");
+    }
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, width as i32, height as i32);
+    wait_for_open(&mut h, Duration::from_secs(30));
+    Some((h, temp, hooks))
+}
+
+fn badge_text(h: &mut Harness<App>, panel: &str) -> Option<String> {
+    let host = h.app().dock;
+    h.ui()[host]
+        .panel_badge(panel)
+        .map(|badge| badge.text().to_owned())
+}
+
+#[test]
+fn bottom_tab_badges_follow_problems_find_output_git_and_reset_on_close() {
+    let Some((mut h, _temp, _hooks)) = save_badge_project("r3-badges-all", true, true, true) else {
+        return;
+    };
+    let (errors, warnings, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+    assert!(
+        errors > 0 && warnings > 0,
+        "fixture has errors and warnings"
+    );
+    let expected = (errors + warnings).to_string();
+    assert_eq!(
+        badge_text(&mut h, crate::shell::dock::PROBLEMS_ID),
+        Some(expected)
+    );
+    let host = h.app().dock;
+    let badge = h.ui()[host]
+        .panel_badge(crate::shell::dock::PROBLEMS_ID)
+        .expect("problems badge");
+    assert_eq!(badge.badge_kind(), bevel::BadgeKind::Error);
+    let accessible = h
+        .accessible(h.app().problems_panel)
+        .expect("problems panel accessible");
+    assert!(
+        accessible.name.starts_with("Problems, ") && accessible.name.contains("error"),
+        "problems accessible name carries counts: {:?}",
+        accessible.name
+    );
+
+    // Find Results: matches of the last search, zero hides the badge.
+    h.send(Msg::Find(crate::msg::FindMsg::QueryChanged(
+        "Wraith".to_owned(),
+    )));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        h.run_timers();
+        let _ = h.render();
+        if h.app().find.finished && !h.app().find.is_searching() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "find timed out");
+    }
+    let matches = h.app().find.results.len();
+    assert!(matches > 0, "fixture finds Wraith Sword");
+    assert_eq!(
+        badge_text(&mut h, crate::shell::dock::FIND_ID),
+        Some(matches.to_string())
+    );
+    let find_accessible = h.accessible(h.app().find_panel).expect("find panel");
+    assert!(
+        find_accessible.name.starts_with("Find Results, ")
+            && find_accessible.name.contains("match"),
+        "find accessible name carries the match count: {:?}",
+        find_accessible.name
+    );
+    h.send(Msg::Find(crate::msg::FindMsg::QueryChanged(
+        "NoSuchThingAnywhere".to_owned(),
+    )));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        h.run_timers();
+        let _ = h.render();
+        if h.app().find.finished && !h.app().find.is_searching() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "second find timed out");
+    }
+    assert_eq!(badge_text(&mut h, crate::shell::dock::FIND_ID), None);
+
+    // Output: the last build's errors and warnings.
+    h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let _ = h.render();
+        if h.app().build_state.output_counts.is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let active = h.app().build_state.active_token;
+            let output = h.app().output_lines.clone();
+            let message = status_message_text(&mut h);
+            panic!("build did not finish; active={active:?} output={output:?} status={message:?}");
+        }
+    }
+    let (build_errors, build_warnings) = h.app().build_state.output_counts.unwrap();
+    assert_eq!(
+        badge_text(&mut h, crate::shell::dock::OUTPUT_ID),
+        Some((build_errors + build_warnings).to_string())
+    );
+    let output_badge = h.ui()[host]
+        .panel_badge(crate::shell::dock::OUTPUT_ID)
+        .expect("output badge");
+    assert_eq!(
+        output_badge.badge_kind(),
+        if build_errors > 0 {
+            bevel::BadgeKind::Error
+        } else {
+            bevel::BadgeKind::Warning
+        }
+    );
+
+    // Git: changed files match the panel's rows after the status refresh.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while h.app().git.rows.is_empty() {
+        assert!(Instant::now() < deadline, "git status did not refresh");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let changed = h.app().git.rows.len();
+    assert_eq!(
+        badge_text(&mut h, crate::shell::dock::GIT_ID),
+        Some(changed.to_string())
+    );
+    let git_accessible = h.accessible(h.app().git_panel).expect("git panel");
+    assert!(
+        git_accessible.name.starts_with("Git, ") && git_accessible.name.contains("changed file"),
+        "git accessible name carries the file count: {:?}",
+        git_accessible.name
+    );
+
+    // Closing the project clears every badge.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    for panel in [
+        crate::shell::dock::PROBLEMS_ID,
+        crate::shell::dock::FIND_ID,
+        crate::shell::dock::OUTPUT_ID,
+        crate::shell::dock::GIT_ID,
+    ] {
+        assert_eq!(
+            badge_text(&mut h, panel),
+            None,
+            "{panel} badge clears on close"
+        );
+    }
+}
+
+#[test]
+fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_save() {
+    let Some((mut h, _temp, _hooks)) = save_badge_project("r3-badges-warning", false, true, false)
+    else {
+        return;
+    };
+    let (errors, warnings, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+    assert_eq!(errors, 0, "fixture has no errors");
+    assert!(warnings > 0, "fixture has a warning");
+    let host = h.app().dock;
+    let badge = h.ui()[host]
+        .panel_badge(crate::shell::dock::PROBLEMS_ID)
+        .expect("warning badge");
+    assert_eq!(badge.badge_kind(), bevel::BadgeKind::Warning);
+    assert_eq!(badge.text(), warnings.to_string());
+    let accessible = h.accessible(h.app().problems_panel).expect("panel");
+    assert!(
+        accessible.name.contains(&format!("{warnings} warning")),
+        "warning accessible name: {:?}",
+        accessible.name
+    );
+
+    // A fixture with an error updates after an edit, undo and save.
+    let Some((mut h, _temp2, _hooks2)) = save_badge_project("r3-badges-edit", true, false, false)
+    else {
+        return;
+    };
+    let before_errors = crate::shell::problems::counts(&h.app().problem_state.all).0;
+    assert!(before_errors > 0);
+    let doc = m47_v1_open_record(&mut h, "items", &Key::new("broken_blade").unwrap());
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Fixed Blade".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.run_timers_after(crate::shell::problems::VALIDATE_DEBOUNCE + Duration::from_millis(50));
+    let _ = h.render();
+    let (after_edit, _, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+    assert!(
+        after_edit < before_errors,
+        "edit removes the error: {before_errors} -> {after_edit}"
+    );
+    assert_eq!(
+        badge_text(&mut h, crate::shell::dock::PROBLEMS_ID),
+        (after_edit > 0).then(|| after_edit.to_string())
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    h.run_timers_after(crate::shell::problems::VALIDATE_DEBOUNCE + Duration::from_millis(50));
+    let _ = h.render();
+    let (after_undo, _, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+    assert_eq!(after_undo, before_errors, "undo restores the problem");
+    assert_eq!(
+        badge_text(&mut h, crate::shell::dock::PROBLEMS_ID),
+        Some(after_undo.to_string())
+    );
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Saved Blade".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    h.run_timers_after(crate::shell::problems::VALIDATE_DEBOUNCE + Duration::from_millis(50));
+    let _ = h.render();
+    let (after_save, _, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+    assert!(
+        after_save < before_errors,
+        "save keeps the fixed value: {after_save} vs {before_errors}"
+    );
+    assert_eq!(
+        badge_text(&mut h, crate::shell::dock::PROBLEMS_ID),
+        (after_save > 0).then(|| after_save.to_string())
+    );
+}
+
+#[test]
+fn a_question_mark_button_and_f1_open_the_keyboard_and_mouse_help() {
+    let temp = TempDir::new("r3-help-button");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    let _ = h.render();
+    let help_button = h.app().help_button;
+    assert_eq!(h.ui()[help_button].caption(), "?");
+    let rect = h.widget_rect(help_button).expect("help button visible");
+    assert!(
+        rect.right() > 900,
+        "help button sits at the right end: {rect:?}"
+    );
+    h.click_widget(help_button);
+    let _ = h.render();
+    let labels: Vec<String> = {
+        let handles: Vec<Handle<Label>> = h
+            .widgets::<Label>()
+            .into_iter()
+            .filter(|label| h.widget_rect(*label).is_some())
+            .collect();
+        handles
+            .into_iter()
+            .map(|label| h.ui()[label].caption().to_owned())
+            .collect()
+    };
+    for expected in [
+        "Keyboard Shortcuts",
+        "Keyboard and Mouse",
+        "Map Editor",
+        "Graphics Library",
+        "Paint Editor",
+        "Frame Grid",
+        "Quest Editor and Graph",
+        "Help Pages",
+    ] {
+        assert!(
+            labels.iter().any(|text| text == expected),
+            "help dialog has {expected:?}: {labels:?}"
+        );
+    }
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.find::<Button<Msg>>("Close").is_none(), "Esc closes help");
+    h.press_key(InputKey::F(1), Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.find::<Button<Msg>>("Close").is_some(),
+        "F1 opens the Keyboard and Mouse help"
+    );
+}
+
+#[test]
+fn r3_badges_and_keyboard_mouse_help_screenshots() {
+    for (width, height) in [(1024u32, 768u32), (1920, 1080)] {
+        let Some((mut h, _temp, _hooks)) =
+            save_badge_project_sized("r3-shell-shots", true, true, true, width, height)
+        else {
+            return;
+        };
+        let host = h.app().dock;
+        let git_panel = h.app().git_panel;
+        h.ui().activate_panel(git_panel);
+        let _ = h.render();
+        h.send(Msg::Find(crate::msg::FindMsg::QueryChanged(
+            "Wraith".to_owned(),
+        )));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            h.run_timers();
+            let _ = h.render();
+            if h.app().find.finished && !h.app().find.is_searching() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "find timed out");
+        }
+        // A blocked build leaves the output counts on the Output badge; close its prompt.
+        h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while h.app().build_state.output_counts.is_none() {
+            let _ = h.wait_for_message(Duration::from_millis(50));
+            let _ = h.render();
+            assert!(Instant::now() < deadline, "build did not finish");
+        }
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::BuildShowProblems,
+        ));
+        let _ = h.render();
+        let _ = h.render();
+        let pair = (
+            badge_text(&mut h, crate::shell::dock::PROBLEMS_ID),
+            badge_text(&mut h, crate::shell::dock::FIND_ID),
+            badge_text(&mut h, crate::shell::dock::OUTPUT_ID),
+            badge_text(&mut h, crate::shell::dock::GIT_ID),
+        );
+        assert!(
+            pair.0.is_some() && pair.1.is_some() && pair.2.is_some() && pair.3.is_some(),
+            "all four badges are visible in the {width}px screenshot: {pair:?}"
+        );
+        assert!(
+            h.ui()[host]
+                .panel_badge(crate::shell::dock::GIT_ID)
+                .is_some()
+        );
+        save_app_screenshot(&mut h, &format!("r3-shell-badges-{width}.png"));
+        h.send(Msg::Help(HelpMsg::Help));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r3-shell-keyboard-mouse-{width}.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+    }
+}
