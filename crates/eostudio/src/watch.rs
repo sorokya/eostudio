@@ -340,11 +340,18 @@ fn handle_changed(app: &mut App, ui: &mut Ui<Msg>, paths: Vec<String>) {
             return;
         };
         let root = open.path.to_string_lossy().into_owned();
+        let root_path = Path::new(&root);
         // Drop only paths whose disk bytes still match what the studio last loaded
         // or saved. Timestamps are never used, so replaced files with old write times
         // are still noticed while reads and time-only changes are ignored.
+        // A folder that exists on disk is not a project file: Windows reports the folder
+        // as changed whenever a file inside it is written, and reading it fails.
         let external: Vec<String> = paths
             .into_iter()
+            .filter(|path| {
+                let on_disk = root_path.join(path);
+                !std::fs::metadata(&on_disk).is_ok_and(|metadata| metadata.is_dir())
+            })
             .filter(|path| !open.project.matches_seen_content(&NativeFs, &root, path))
             .collect();
         if external.is_empty() {
