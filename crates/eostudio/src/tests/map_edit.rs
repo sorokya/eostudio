@@ -839,22 +839,37 @@ fn m7_b1_pan_zoom_pinch_arrows_and_right_drag_no_menu() {
         tile_before,
         "wheel zooms around the pointer"
     );
+    // Plain two-finger scroll pans the map without zooming.
+    let camera_before_pan = map_doc_at(&h, &doc).camera;
+    h.wheel_pixels(point, 4.0, 10.0);
+    assert_eq!(
+        map_doc_at(&h, &doc).zoom,
+        125,
+        "plain touchpad scroll does not zoom the map"
+    );
+    assert_ne!(
+        map_doc_at(&h, &doc).camera,
+        camera_before_pan,
+        "plain two-finger scroll pans the map"
+    );
+    let tile_before_zoom = map_doc_at(&h, &doc).tile_at_point(local);
+    h.hold(Modifiers::CTRL);
     h.wheel_pixels(point, 0.0, 10.0);
     assert_eq!(
         map_doc_at(&h, &doc).zoom,
         125,
-        "a partial touchpad delta does not zoom yet"
+        "a partial Ctrl touchpad delta does not zoom yet"
     );
     h.wheel_pixels(point, 0.0, 5.0);
     assert_eq!(
         map_doc_at(&h, &doc).zoom,
         100,
-        "a gentle 15 px touchpad swipe is one step out"
+        "a gentle 15 px Ctrl swipe is one step out"
     );
     assert_eq!(
         map_doc_at(&h, &doc).tile_at_point(local),
-        tile_before,
-        "smooth scroll zooms around the pointer"
+        tile_before_zoom,
+        "Ctrl+scroll zooms around the pointer"
     );
     h.wheel_pixels(point, 0.0, -7.0);
     assert_eq!(map_doc_at(&h, &doc).zoom, 100, "partial swipe inward waits");
@@ -862,12 +877,12 @@ fn m7_b1_pan_zoom_pinch_arrows_and_right_drag_no_menu() {
     assert_eq!(
         map_doc_at(&h, &doc).zoom,
         125,
-        "a gentle swipe inward zooms in"
+        "a gentle Ctrl swipe inward zooms in"
     );
     assert_eq!(
         map_doc_at(&h, &doc).tile_at_point(local),
-        tile_before,
-        "gentle inward swipe zooms around the pointer"
+        tile_before_zoom,
+        "gentle inward Ctrl swipe zooms around the pointer"
     );
     h.wheel_pixels(point, 0.0, 15.0);
     assert_eq!(
@@ -875,13 +890,20 @@ fn m7_b1_pan_zoom_pinch_arrows_and_right_drag_no_menu() {
         100,
         "one notch-equivalent back out"
     );
+    h.hold(Modifiers::NONE);
     h.pinch_gesture(point, 0.0, bevel::GesturePhase::Started);
-    h.pinch(point, 0.2);
+    for _ in 0..4 {
+        h.pinch(point, 0.05);
+    }
     h.pinch_gesture(point, 0.0, bevel::GesturePhase::Ended);
-    assert_eq!(map_doc_at(&h, &doc).zoom, 125, "pinch zooms in");
+    assert_eq!(
+        map_doc_at(&h, &doc).zoom,
+        125,
+        "small pinches accumulate into one step"
+    );
     assert_eq!(
         map_doc_at(&h, &doc).tile_at_point(local),
-        tile_before,
+        tile_before_zoom,
         "pinch zooms around the pointer"
     );
     h.pinch(point, -0.2);

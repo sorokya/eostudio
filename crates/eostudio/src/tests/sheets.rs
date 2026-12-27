@@ -1581,3 +1581,98 @@ fn r2_content_sheet_toolbar_has_no_dead_frame_buttons_and_closes_the_gap() {
         animate_rect.x
     );
 }
+
+#[test]
+fn r4_libraries_sheet_grid_touchpad_zooms_around_pointer_and_plain_scroll_pans() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r4-sheet-touchpad") else {
+        eprintln!(
+            "skipping r4_libraries_sheet_grid_touchpad_zooms_around_pointer_and_plain_scroll_pans: test data is missing"
+        );
+        return;
+    };
+    let doc = DocKey::GfxSheet {
+        file: "gfx024".to_owned(),
+        id: 1,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    for _ in 0..2 {
+        h.send(Msg::Gfx(GfxMsg::SheetAction {
+            doc: doc.clone(),
+            action: crate::msg::GfxSheetAction::ZoomIn,
+        }));
+    }
+    let _ = h.render();
+    assert_eq!(sheet_doc(&h, &doc).zoom, 200);
+
+    let canvas = sheet_doc(&h, &doc).canvas;
+    let scroll = sheet_doc(&h, &doc).scroll;
+    let (x, y, w, hh) = sheet_doc(&h, &doc).cell_rects[0];
+    let canvas_rect = h.widget_rect(canvas).expect("sheet canvas");
+    // A tile larger than the viewport so the grid can pan and zoom around it.
+    let global = Point::new(canvas_rect.x + x + w / 2, canvas_rect.y + y + hh / 2);
+    let frame_under_pointer = |h: &Harness<App>| -> Option<usize> {
+        let canvas_rect = h.widget_rect(canvas).expect("sheet canvas");
+        let rects = &sheet_doc(h, &doc).cell_rects;
+        let p = Point::new(global.x - canvas_rect.x, global.y - canvas_rect.y);
+        rects
+            .iter()
+            .position(|(cx, cy, cw, ch)| p.x >= *cx && p.y >= *cy && p.x < cx + cw && p.y < cy + ch)
+    };
+    let before_frame = frame_under_pointer(&h);
+    assert!(before_frame.is_some());
+
+    // Many tiny Ctrl+touchpad steps do not zoom yet; crossing 15 px is one step.
+    h.hold(Modifiers::CTRL);
+    for _ in 0..5 {
+        h.wheel_pixels(global, 0.0, -2.0);
+    }
+    let _ = h.render();
+    assert_eq!(sheet_doc(&h, &doc).zoom, 200);
+    h.wheel_pixels(global, 0.0, -6.0);
+    let _ = h.render();
+    assert_eq!(sheet_doc(&h, &doc).zoom, 300);
+    assert_eq!(
+        frame_under_pointer(&h),
+        before_frame,
+        "zoom keeps the frame under the pointer"
+    );
+    h.hold(Modifiers::NONE);
+
+    // Plain two-finger scroll pans the grid without changing zoom.
+    let before_scroll = h.ui()[scroll].position();
+    h.wheel_pixels(global, 0.0, -24.0);
+    let _ = h.render();
+    assert_eq!(sheet_doc(&h, &doc).zoom, 300);
+    assert_ne!(
+        h.ui()[scroll].position(),
+        before_scroll,
+        "plain touchpad scroll pans the sheet grid"
+    );
+
+    // Pinch zooms without Ctrl; small pinches accumulate.
+    let zoom_before_pinch = sheet_doc(&h, &doc).zoom;
+    let rect = h
+        .widget_rect(sheet_doc(&h, &doc).preview)
+        .expect("sheet preview");
+    let preview_point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    h.pinch_gesture(preview_point, 0.0, bevel::GesturePhase::Started);
+    for _ in 0..4 {
+        h.pinch(preview_point, 0.05);
+    }
+    h.pinch_gesture(preview_point, 0.0, bevel::GesturePhase::Ended);
+    let _ = h.render();
+    let (sheet_preview, grid_zoom) = {
+        let sheet = sheet_doc(&h, &doc);
+        (sheet.preview, sheet.zoom)
+    };
+    let preview_camera = h.ui()[sheet_preview].renderer().camera();
+    assert!(
+        preview_camera.zoom_percent() > 100,
+        "pinch zooms the sheet preview without Ctrl"
+    );
+    assert_eq!(
+        grid_zoom, zoom_before_pinch,
+        "preview pinch does not change the grid"
+    );
+}

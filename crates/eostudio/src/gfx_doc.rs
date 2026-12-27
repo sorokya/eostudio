@@ -189,6 +189,8 @@ pub struct GfxDocument {
     pub body_skins: u32,
     /// Spell icon preview hover (shows the client's frame 1).
     pub preview_hovered: bool,
+    /// User pan/zoom on the scene preview (resets when another entry is selected).
+    pub preview_view: crate::preview_view::PreviewView,
     /// Last scroll band observed for the grid (to avoid bevel's band/item
     /// confusion on selection scrolling).
     pub top_band: usize,
@@ -472,16 +474,25 @@ pub fn build_gfx_document(
             })
             .on_mouse({
                 let doc = doc_key.clone();
-                move |event| {
-                    let hovered = match event.kind {
-                        MouseKind::Enter | MouseKind::Move | MouseKind::Down(_) => true,
-                        MouseKind::Leave => false,
-                        _ => return None,
-                    };
-                    Some(Msg::Gfx(GfxMsg::DocPreviewHover {
+                move |event| match event.kind {
+                    MouseKind::Wheel(_)
+                    | MouseKind::HorizontalWheel(_)
+                    | MouseKind::WheelPixels { .. }
+                    | MouseKind::Zoom { .. } => Some(Msg::Gfx(GfxMsg::DocPreviewMouse {
                         doc: doc.clone(),
-                        hovered,
-                    }))
+                        event,
+                    })),
+                    MouseKind::Enter | MouseKind::Move | MouseKind::Down(_) => {
+                        Some(Msg::Gfx(GfxMsg::DocPreviewHover {
+                            doc: doc.clone(),
+                            hovered: true,
+                        }))
+                    }
+                    MouseKind::Leave => Some(Msg::Gfx(GfxMsg::DocPreviewHover {
+                        doc: doc.clone(),
+                        hovered: false,
+                    })),
+                    _ => None,
                 }
             }),
     );
@@ -726,6 +737,7 @@ pub fn build_gfx_document(
         resources_mode: false,
         body_skins,
         preview_hovered: false,
+        preview_view: crate::preview_view::PreviewView::new(),
         top_band: 0,
         animate: true,
         playing: true,
@@ -1519,10 +1531,11 @@ pub fn refresh_document(
         document.preview_hovered,
     )
     .unwrap_or_default();
-    let camera = match document.kind {
+    let base_camera = match document.kind {
         GfxDocKind::Icons => eostudio_render::Camera::with_zoom_percent(0, 0, 200),
         _ => eostudio_render::Camera::identity(),
     };
+    let camera = document.preview_view.apply(base_camera);
     ui[document.preview].renderer_mut().set_scene(scene, camera);
     if ui[document.preview].is_animating() != animating {
         ui[document.preview].set_animating(animating);
@@ -1591,6 +1604,18 @@ pub fn handle_message(
                 refresh_document(ui, document, project, source, thumbs);
             }
         }
+        GfxMsg::DocPreviewMouse { event, .. } => {
+            let base_zoom = match document.kind {
+                GfxDocKind::Icons => 200,
+                _ => 100,
+            };
+            if document
+                .preview_view
+                .handle(event.kind, event.modifiers, event.position, base_zoom)
+            {
+                refresh_document(ui, document, project, source, thumbs);
+            }
+        }
         GfxMsg::DocSelect { row, .. } => {
             // If the message did not come from bevel selecting the row, the
             // list's scroll position still reflects the pre-selection view.
@@ -1599,6 +1624,7 @@ pub fn handle_message(
                 document.top_band = ui[document.list].top_row();
             }
             document.preview_hovered = false;
+            document.preview_view.reset();
             if *row == usize::MAX {
                 document.selected = None;
                 ui[document.list].select(None);

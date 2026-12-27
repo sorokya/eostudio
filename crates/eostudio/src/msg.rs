@@ -930,6 +930,12 @@ pub enum GfxMsg {
     SheetKey { doc: DocKey, event: KeyEvent },
     /// Ctrl+wheel zoom step in the frame grid.
     SheetZoomWheel { doc: DocKey, delta: i32 },
+    /// Smooth scroll, wheel or pinch over the frame grid.
+    SheetMouse { doc: DocKey, event: MouseEvent },
+    /// Smooth scroll or pinch over the graphics library preview.
+    DocPreviewMouse { doc: DocKey, event: MouseEvent },
+    /// Smooth scroll or pinch over the sheet preview.
+    SheetPreviewMouse { doc: DocKey, event: MouseEvent },
     /// The frame grid area was resized.
     SheetResize {
         doc: DocKey,
@@ -974,6 +980,9 @@ impl GfxMsg {
             | Self::SheetHover { doc, .. }
             | Self::SheetKey { doc, .. }
             | Self::SheetZoomWheel { doc, .. }
+            | Self::SheetMouse { doc, .. }
+            | Self::DocPreviewMouse { doc, .. }
+            | Self::SheetPreviewMouse { doc, .. }
             | Self::SheetResize { doc, .. }
             | Self::SheetFrame { doc, .. }
             | Self::SheetAction { doc, .. }
@@ -1252,6 +1261,16 @@ pub enum PreviewPart {
     Spell,
 }
 
+/// Which viewport of a record preview received a pan/zoom gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewViewport {
+    Npc,
+    Inventory,
+    Ground,
+    Character,
+    Spell,
+}
+
 /// Events from the record editor's preview panels.
 #[derive(Debug, Clone)]
 pub enum PreviewMsg {
@@ -1310,6 +1329,12 @@ pub enum PreviewMsg {
         doc: DocKey,
         x: Option<i32>,
     },
+    /// Smooth scroll, wheel or pinch over one preview viewport.
+    PreviewMouse {
+        doc: DocKey,
+        part: PreviewViewport,
+        event: MouseEvent,
+    },
     Frame {
         doc: DocKey,
         part: PreviewPart,
@@ -1333,6 +1358,7 @@ impl PreviewMsg {
             | Self::SpellLoop { doc, .. }
             | Self::CurveAllocation { doc, .. }
             | Self::CurveHover { doc, .. }
+            | Self::PreviewMouse { doc, .. }
             | Self::Frame { doc, .. } => doc,
         }
     }

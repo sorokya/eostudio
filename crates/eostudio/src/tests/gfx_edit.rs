@@ -2548,3 +2548,101 @@ fn original_format_size(h: &Harness<App>, file: &str, id: u32) -> (u32, u32) {
         .expect("bitmap image");
     (image.width, image.height)
 }
+
+#[test]
+fn r4_libraries_previews_and_library_zoom_pan_with_touchpad_and_pinch() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r4-preview-touchpad") else {
+        eprintln!(
+            "skipping r4_libraries_previews_and_library_zoom_pan_with_touchpad_and_pinch: test data is missing"
+        );
+        return;
+    };
+    let library = open_gfx_and_select(&mut h, "gfx021", 7);
+    let preview = {
+        let index = doc_index(&h, &library);
+        h.app().documents[index].gfx.as_ref().unwrap().preview
+    };
+    let rect = h.widget_rect(preview).expect("library preview");
+    let point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let local = Point::new(rect.width / 2, rect.height / 2);
+    let camera_before = h.ui()[preview].renderer().camera();
+    let world_before = (
+        camera_before.x + f64::from(local.x) * 100.0 / f64::from(camera_before.zoom_percent()),
+        camera_before.y + f64::from(local.y) * 100.0 / f64::from(camera_before.zoom_percent()),
+    );
+    h.hold(Modifiers::CTRL);
+    for _ in 0..5 {
+        h.wheel_pixels(point, 0.0, -2.0);
+    }
+    let _ = h.render();
+    assert_eq!(h.ui()[preview].renderer().camera().zoom_percent(), 100);
+    h.wheel_pixels(point, 0.0, -6.0);
+    let _ = h.render();
+    let camera_zoomed = h.ui()[preview].renderer().camera();
+    assert!(camera_zoomed.zoom_percent() > 100);
+    let world_after = (
+        camera_zoomed.x + f64::from(local.x) * 100.0 / f64::from(camera_zoomed.zoom_percent()),
+        camera_zoomed.y + f64::from(local.y) * 100.0 / f64::from(camera_zoomed.zoom_percent()),
+    );
+    assert!(
+        (world_after.0 - world_before.0).abs() < 0.05
+            && (world_after.1 - world_before.1).abs() < 0.05,
+        "zoom keeps the preview point under the pointer: {world_before:?} -> {world_after:?}"
+    );
+    h.hold(Modifiers::NONE);
+    h.wheel_pixels(point, 4.0, 8.0);
+    let _ = h.render();
+    let camera_panned = h.ui()[preview].renderer().camera();
+    assert_eq!(camera_panned.zoom_percent(), camera_zoomed.zoom_percent());
+    assert!(
+        camera_panned.x != camera_zoomed.x || camera_panned.y != camera_zoomed.y,
+        "plain touchpad scroll pans the preview"
+    );
+
+    // Record previews use the same helper: a small pinch zooms without Ctrl.
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let (npc_key, _) = project
+        .tables
+        .get("npcs")
+        .and_then(|npcs| {
+            npcs.iter().find_map(|(key, record)| {
+                record.get("graphic_id").and_then(|value| match value {
+                    Value::Int(id) if *id > 0 => Some((key.clone(), *id)),
+                    _ => None,
+                })
+            })
+        })
+        .expect("an NPC with a graphic");
+    let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+    let _ = h.render();
+    let viewport = {
+        let index = doc_index(&h, &npc_doc);
+        match h.app().documents[index]
+            .editor
+            .as_ref()
+            .unwrap()
+            .preview
+            .as_ref()
+            .unwrap()
+        {
+            crate::editor::preview::RecordPreview::Npc(preview) => preview.viewport,
+            _ => panic!("NPC preview"),
+        }
+    };
+    let base_camera = h.ui()[viewport].renderer().camera();
+    let rect = h.widget_rect(viewport).expect("NPC preview viewport");
+    let point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    h.pinch_gesture(point, 0.0, bevel::GesturePhase::Started);
+    for _ in 0..4 {
+        h.pinch(point, 0.05);
+    }
+    h.pinch_gesture(point, 0.0, bevel::GesturePhase::Ended);
+    let _ = h.render();
+    let zoomed = h.ui()[viewport].renderer().camera();
+    assert!(
+        zoomed.zoom_percent() > base_camera.zoom_percent(),
+        "pinch zooms an NPC preview without Ctrl: {:?} -> {:?}",
+        base_camera,
+        zoomed
+    );
+}

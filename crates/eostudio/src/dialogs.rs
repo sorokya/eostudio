@@ -2297,7 +2297,7 @@ pub fn show_gfx_add_dialog_with_drop(
     let ok;
     let mut sheet_file_label = None;
     let mut sheet_button = None;
-    let mut blank_button = None;
+    let blank_button;
     let mut template_label = None;
     if sheet_mode {
         let template_text = match &template {

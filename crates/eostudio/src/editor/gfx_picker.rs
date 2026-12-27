@@ -771,6 +771,8 @@ impl App {
                 | GfxMsg::SheetHover { .. }
                 | GfxMsg::SheetKey { .. }
                 | GfxMsg::SheetZoomWheel { .. }
+                | GfxMsg::SheetMouse { .. }
+                | GfxMsg::SheetPreviewMouse { .. }
                 | GfxMsg::SheetResize { .. }
                 | GfxMsg::SheetFrame { .. }
                 | GfxMsg::SheetAction { .. }

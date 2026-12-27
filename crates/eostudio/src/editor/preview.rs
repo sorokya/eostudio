@@ -10,7 +10,8 @@
 use std::cell::RefCell;
 
 use bevel::{
-    Anchors, Button, ComboBox, ComboStyle, GroupBox, Handle, Label, Panel, ScrollBox, Ui, Viewport,
+    Anchors, Button, ComboBox, ComboStyle, GroupBox, Handle, Label, MouseKind, Panel, ScrollBox,
+    Ui, Viewport,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -32,7 +33,8 @@ use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
 use crate::editor::record::GROUP_X;
 use crate::iso_stage;
-use crate::msg::{Msg, PreviewMsg, PreviewPart};
+use crate::msg::{Msg, PreviewMsg, PreviewPart, PreviewViewport};
+use crate::preview_view::PreviewView;
 
 pub const NPC_PREVIEW_WIDTH: u32 = 150;
 pub const NPC_PREVIEW_HEIGHT: u32 = 150;
@@ -86,6 +88,7 @@ pub const SPELL_PREVIEW_HEIGHT: u32 = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NpcSceneKey {
+    view_revision: u64,
     graphic: i64,
     direction: Direction,
     action: NpcAction,
@@ -96,6 +99,7 @@ struct NpcSceneKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ItemSceneKey {
+    view_revision: u64,
     graphic: i64,
     size: u8,
     equipment: Option<DollGraphic>,
@@ -107,24 +111,27 @@ struct ItemSceneKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IconSceneKey {
+    view_revision: u64,
     graphic: i64,
     tile: Option<BitmapRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct InventorySceneKey {
+    view_revision: u64,
     graphic: i64,
     size: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SpellSceneKey {
+    view_revision: u64,
     graphic: i64,
     frame: u32,
 }
 
 /// Mutable state of an NPC preview.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct NpcPreviewState {
     pub direction: Direction,
     pub action: NpcAction,
@@ -132,10 +139,12 @@ pub struct NpcPreviewState {
     pub clock: Clock,
     pub graphic: i64,
     last_key: Option<NpcSceneKey>,
+    view: PreviewView,
+    view_revision: u64,
 }
 
 /// Mutable state of an item preview.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ItemPreviewState {
     pub direction: Direction,
     pub graphic: i64,
@@ -156,16 +165,22 @@ pub struct ItemPreviewState {
     last_inventory: Option<InventorySceneKey>,
     last_ground: Option<IconSceneKey>,
     last_character: Option<ItemSceneKey>,
+    inventory_view: PreviewView,
+    ground_view: PreviewView,
+    character_view: PreviewView,
+    view_revision: u64,
 }
 
 /// Mutable state of a spell preview.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SpellPreviewState {
     pub playing: bool,
     pub looping: bool,
     pub clock: Clock,
     pub graphic: i64,
     last_key: Option<SpellSceneKey>,
+    view: PreviewView,
+    view_revision: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -635,6 +650,7 @@ fn add_viewport(
     height: i32,
     doc: &DocKey,
     part: Option<PreviewPart>,
+    view_part: PreviewViewport,
     source: &AppBitmapSource,
     animating: bool,
 ) -> Handle<Viewport<Msg, SceneViewport>> {
@@ -651,6 +667,18 @@ fn add_viewport(
             })
         });
     }
+    let mouse_doc = doc.clone();
+    builder = builder.on_mouse(move |event| match event.kind {
+        MouseKind::Wheel(_)
+        | MouseKind::HorizontalWheel(_)
+        | MouseKind::WheelPixels { .. }
+        | MouseKind::Zoom { .. } => Some(Msg::Preview(PreviewMsg::PreviewMouse {
+            doc: mouse_doc.clone(),
+            part: view_part,
+            event,
+        })),
+        _ => None,
+    });
     ui.add(parent, builder)
 }
 
@@ -761,6 +789,7 @@ pub(crate) fn build_preview(
                 NPC_PREVIEW_VIEW.1,
                 doc_key,
                 Some(PreviewPart::Npc),
+                PreviewViewport::Npc,
                 source,
                 true,
             );
@@ -855,6 +884,8 @@ pub(crate) fn build_preview(
                     clock: Clock::default(),
                     graphic,
                     last_key: None,
+                    view: PreviewView::new(),
+                    view_revision: 0,
                 }),
                 ground_tile,
                 source: source.clone(),
@@ -892,6 +923,7 @@ pub(crate) fn build_preview(
                 inventory_h,
                 doc_key,
                 None,
+                PreviewViewport::Inventory,
                 source,
                 false,
             );
@@ -908,6 +940,7 @@ pub(crate) fn build_preview(
                 ground_h,
                 doc_key,
                 None,
+                PreviewViewport::Ground,
                 source,
                 false,
             );
@@ -924,6 +957,7 @@ pub(crate) fn build_preview(
                 character_h,
                 doc_key,
                 None,
+                PreviewViewport::Character,
                 source,
                 false,
             );
@@ -1146,6 +1180,10 @@ pub(crate) fn build_preview(
                     last_inventory: None,
                     last_ground: None,
                     last_character: None,
+                    inventory_view: PreviewView::new(),
+                    ground_view: PreviewView::new(),
+                    character_view: PreviewView::new(),
+                    view_revision: 0,
                 }),
                 ground_tile,
                 source: source.clone(),
@@ -1175,6 +1213,7 @@ pub(crate) fn build_preview(
                 SPELL_VIEW_SIZE.1,
                 doc_key,
                 Some(PreviewPart::Spell),
+                PreviewViewport::Spell,
                 source,
                 true,
             );
@@ -1223,6 +1262,8 @@ pub(crate) fn build_preview(
                     clock: Clock::default(),
                     graphic,
                     last_key: None,
+                    view: PreviewView::new(),
+                    view_revision: 0,
                 }),
                 ground_tile,
                 source: source.clone(),
@@ -1259,6 +1300,7 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
     }
     let frame = npc_preview_frame(state.clock, state.graphic, state.action, state.animate);
     let scene_key = NpcSceneKey {
+        view_revision: state.view_revision,
         graphic: state.graphic,
         direction: state.direction,
         action: state.action,
@@ -1277,9 +1319,10 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
         &preview.source,
         preview.ground_tile,
     );
+    let camera = state.view.apply(rendered.camera);
     ui[preview.viewport]
         .renderer_mut()
-        .set_scene(rendered.scene, rendered.camera);
+        .set_scene(rendered.scene, camera);
     if ui[preview.viewport].is_animating() != state.animate {
         ui[preview.viewport].set_animating(state.animate);
     }
@@ -1462,7 +1505,11 @@ fn refresh_item(
     state.size = size;
     state.equipment = equipment;
     state.previews = previews.clone();
-    let inventory_key = InventorySceneKey { graphic, size };
+    let inventory_key = InventorySceneKey {
+        view_revision: state.view_revision,
+        graphic,
+        size,
+    };
     let (width, height) = compact_inventory_display_viewport(size);
     let (ground_w, ground_h) = display_ground_viewport();
     let (character_w, character_h) = display_character_viewport();
@@ -1548,26 +1595,30 @@ fn refresh_item(
     }
     if state.last_inventory.as_ref() != Some(&inventory_key) {
         let rendered = item_inventory_preview_frame(graphic, size, &preview.source);
+        let camera = state.inventory_view.apply(rendered.camera);
         ui[preview.icon_viewport]
             .renderer_mut()
-            .set_scene(rendered.scene, rendered.camera);
+            .set_scene(rendered.scene, camera);
         state.last_inventory = Some(inventory_key);
     }
     let ground_key = IconSceneKey {
+        view_revision: state.view_revision,
         graphic,
         tile: preview.ground_tile,
     };
     if state.last_ground.as_ref() != Some(&ground_key) {
         let rendered = item_ground_preview_frame(graphic, &preview.source, preview.ground_tile);
+        let camera = state.ground_view.apply(rendered.camera);
         ui[preview.ground_viewport]
             .renderer_mut()
-            .set_scene(rendered.scene, rendered.camera);
+            .set_scene(rendered.scene, camera);
         state.last_ground = Some(ground_key);
     }
     let appearance = state.appearance;
     let action = state.action;
     let frame = item_pose_frame(action);
     let char_key = ItemSceneKey {
+        view_revision: state.view_revision,
         graphic,
         size,
         equipment,
@@ -1592,6 +1643,7 @@ fn refresh_item(
             }
             None => (Scene::new(), character_camera()),
         };
+        let camera = state.character_view.apply(camera);
         ui[preview.character_viewport]
             .renderer_mut()
             .set_scene(scene, camera);
@@ -1641,6 +1693,7 @@ fn refresh_spell(
     }
     let (frame, finished) = spell_frame_and_finished(state.graphic, state.clock, state.looping);
     let scene_key = SpellSceneKey {
+        view_revision: state.view_revision,
         graphic: state.graphic,
         frame,
     };
@@ -1652,9 +1705,10 @@ fn refresh_spell(
         // `docs/rendering/effects.md` §3.4-3.6).
         let rendered =
             spell_preview_frame_scene(state.graphic, frame, &preview.source, preview.ground_tile);
+        let camera = state.view.apply(rendered.camera);
         ui[preview.viewport]
             .renderer_mut()
-            .set_scene(rendered.scene, rendered.camera);
+            .set_scene(rendered.scene, camera);
         state.last_key = Some(scene_key);
     }
     if finished && state.playing && !state.looping {
@@ -2098,6 +2152,55 @@ pub fn handle_preview_message(
             }
         }
         PreviewMsg::CurveAllocation { .. } | PreviewMsg::CurveHover { .. } => {}
+        PreviewMsg::PreviewMouse { part, event, .. } => {
+            let changed = match preview {
+                RecordPreview::Npc(npc) => {
+                    if *part != PreviewViewport::Npc {
+                        return;
+                    }
+                    let mut state = npc.state.borrow_mut();
+                    let changed =
+                        state
+                            .view
+                            .handle(event.kind, event.modifiers, event.position, 100);
+                    if changed {
+                        state.view_revision = state.view_revision.wrapping_add(1);
+                    }
+                    changed
+                }
+                RecordPreview::Item(item) => {
+                    let mut state = item.state.borrow_mut();
+                    let view = match part {
+                        PreviewViewport::Inventory => &mut state.inventory_view,
+                        PreviewViewport::Ground => &mut state.ground_view,
+                        PreviewViewport::Character => &mut state.character_view,
+                        _ => return,
+                    };
+                    let changed = view.handle(event.kind, event.modifiers, event.position, 100);
+                    if changed {
+                        state.view_revision = state.view_revision.wrapping_add(1);
+                    }
+                    changed
+                }
+                RecordPreview::Spell(spell) => {
+                    if *part != PreviewViewport::Spell {
+                        return;
+                    }
+                    let mut state = spell.state.borrow_mut();
+                    let changed =
+                        state
+                            .view
+                            .handle(event.kind, event.modifiers, event.position, 100);
+                    if changed {
+                        state.view_revision = state.view_revision.wrapping_add(1);
+                    }
+                    changed
+                }
+            };
+            if changed {
+                refresh_preview(ui, table, key, preview, project);
+            }
+        }
         PreviewMsg::Frame { part, since, .. } => match (part, preview) {
             (PreviewPart::Npc, RecordPreview::Npc(npc)) => {
                 let animate = npc.state.borrow().animate;

@@ -18,7 +18,7 @@ use bevel::{
     CompletionItem as BevelCompletionItem, CompletionKind, CompletionStyle, DockPanel, Edit,
     FormId, Handle, Key as BevelKey, KeyEvent, Label, ListItem, ListView, ListViewStyle, Memo,
     ModalResult, MouseButton, MouseKind, PageControl, Panel, Point, ScrollBar, ScrollBars,
-    Signature, SignatureContext, TabSheet, Ui,
+    ScrollZoom, ScrollZoomAction, Signature, SignatureContext, TabSheet, Ui,
 };
 use eostudio_core::edit::{Command as EditCommand, RecordRef, UndoStack};
 use eostudio_core::keys::Key;
@@ -95,6 +95,7 @@ pub struct QuestDoc {
     pub graph_user_interacted: bool,
     pub graph_size: (i32, i32),
     pub graph_drag: Option<GraphDrag>,
+    gesture: ScrollZoom,
     pub selected_state: Option<usize>,
     pub hover_state: Option<usize>,
     pub hover_edge: Option<usize>,
@@ -928,6 +929,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         graph_user_interacted: false,
         graph_size: (0, 0),
         graph_drag: None,
+        gesture: ScrollZoom::new(),
         selected_state: None,
         hover_state: None,
         hover_edge: None,
@@ -2275,31 +2277,35 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
             quest.graph_user_interacted = true;
             redraw_graph(ui, quest);
         }
-        MouseKind::WheelPixels { x: _, y } => {
+        MouseKind::WheelPixels { .. } | MouseKind::Zoom { .. } => {
             let Some(quest) = app.documents[index].quest.as_mut() else {
                 return;
             };
-            let factor = (y as f32 / 200.0).exp();
-            let (pan, zoom) =
-                graph::zoom_around(quest.graph_pan, quest.graph_zoom, event.position, factor);
-            quest.graph_pan = pan;
-            quest.graph_zoom = zoom;
-            clamp_graph_pan(quest);
-            quest.graph_user_interacted = true;
-            redraw_graph(ui, quest);
-        }
-        MouseKind::Zoom { delta, .. } => {
-            let Some(quest) = app.documents[index].quest.as_mut() else {
-                return;
-            };
-            let factor = (1.0 + delta as f32).max(0.1);
-            let (pan, zoom) =
-                graph::zoom_around(quest.graph_pan, quest.graph_zoom, event.position, factor);
-            quest.graph_pan = pan;
-            quest.graph_zoom = zoom;
-            clamp_graph_pan(quest);
-            quest.graph_user_interacted = true;
-            redraw_graph(ui, quest);
+            let action = quest.gesture.handle(event.kind, event.modifiers);
+            match action {
+                ScrollZoomAction::Zoom { steps } => {
+                    let factor = 1.15_f32.powi(steps);
+                    let (pan, zoom) = graph::zoom_around(
+                        quest.graph_pan,
+                        quest.graph_zoom,
+                        event.position,
+                        factor,
+                    );
+                    quest.graph_pan = pan;
+                    quest.graph_zoom = zoom;
+                    clamp_graph_pan(quest);
+                    quest.graph_user_interacted = true;
+                    redraw_graph(ui, quest);
+                }
+                ScrollZoomAction::Pan { x, y } => {
+                    // Plain two-finger scroll pans the graph.
+                    quest.graph_pan = (quest.graph_pan.0 - x as f32, quest.graph_pan.1 + y as f32);
+                    clamp_graph_pan(quest);
+                    quest.graph_user_interacted = true;
+                    redraw_graph(ui, quest);
+                }
+                ScrollZoomAction::None => {}
+            }
         }
         _ => {}
     }
