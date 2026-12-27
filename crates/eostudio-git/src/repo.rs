@@ -979,7 +979,7 @@ impl GitRepo {
         let statuses = self.status()?;
         let untracked: BTreeSet<String> = statuses
             .iter()
-            .filter(|entry| entry.untracked)
+            .filter(|entry| entry.untracked && !entry.conflicted)
             .map(|entry| entry.path.clone())
             .collect();
         let merge_head_time = std::fs::metadata(self.git_dir().join("MERGE_HEAD"))
