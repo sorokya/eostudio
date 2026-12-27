@@ -2157,6 +2157,7 @@ pub enum ProblemAction {
     OpenFile,
     OpenFolder,
     LinkNumbers,
+    ImportGraphics,
 }
 
 /// Events from the unified search picker (Ctrl+P and Ctrl+,).

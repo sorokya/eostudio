@@ -16,7 +16,9 @@ use bevel::{
 use eostudio_core::edit::{FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
-use eostudio_core::validate::{self, LINKABLE_NUMBERS, Location, Problem, Severity};
+use eostudio_core::validate::{
+    self, LINKABLE_NUMBERS, Location, MISSING_GRAPHICS_LIBRARY, Problem, Severity,
+};
 
 use crate::app::App;
 use crate::documents::DocKey;
@@ -443,6 +445,7 @@ fn problem_group_key(project: Option<&Project>, problem: &Problem) -> String {
             format!("file:{base}")
         }
         Location::Gfx { file, entry_id } => format!("gfx:{file}:{entry_id}"),
+        Location::GfxLibrary { file } => format!("gfxlib:{file}"),
     };
     let message = crate::display::problem_message(project, problem);
     format!("{}|{}|{message}", problem.code, identity)
@@ -499,7 +502,10 @@ fn build_problem_rows(project: Option<&Project>, problems: &[Problem]) -> Vec<Pr
             } else {
                 format!("{} ({count} places)", location_text(project, &first))
             };
-            let detail = if matches!(&first.location, Location::Gfx { .. }) {
+            let detail = if matches!(
+                &first.location,
+                Location::Gfx { .. } | Location::GfxLibrary { .. }
+            ) {
                 String::new()
             } else {
                 first.location.to_string()
@@ -773,6 +779,7 @@ impl App {
                         status::set_message(ui, self.status, "Copied problem message");
                     }
                     ProblemAction::LinkNumbers => self.link_numbers_to_records(ui),
+                    ProblemAction::ImportGraphics => self.open_import_dialog(ui),
                     ProblemAction::OpenFile | ProblemAction::OpenFolder => {
                         if let Location::File { path } = &entry.problem.location {
                             let (file, _line) = split_file_line(path);
@@ -1180,7 +1187,18 @@ impl App {
             ui.popup_menu(self.form, menu, client);
             return;
         }
-        let mut menu = Menu::new().item(MenuItem::new("&Go to").on_click(Msg::Problems(
+        let mut menu = Menu::new();
+        if entry.problem.code == MISSING_GRAPHICS_LIBRARY {
+            menu = menu.item(
+                MenuItem::new("&Import Graphics\u{2026}").on_click(Msg::Problems(
+                    ProblemsMsg::ContextAction {
+                        row,
+                        action: ProblemAction::ImportGraphics,
+                    },
+                )),
+            );
+        }
+        menu = menu.item(MenuItem::new("&Go to").on_click(Msg::Problems(
             ProblemsMsg::ContextAction {
                 row,
                 action: ProblemAction::GoTo,
@@ -1286,6 +1304,11 @@ impl App {
             Location::Gfx { file, entry_id } => {
                 let _ = preview;
                 self.open_gfx_sheet(ui, file, *entry_id);
+            }
+            Location::GfxLibrary { .. } => {
+                if !preview {
+                    self.open_import_dialog(ui);
+                }
             }
             Location::File { path } => {
                 let (file_part, line) = split_file_line(path);

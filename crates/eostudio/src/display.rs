@@ -18,10 +18,11 @@ use eostudio_core::search::{SearchLocation, SearchMatch};
 use eostudio_core::validate::{
     BEHAVIOR_TARGET_MISSING, BROKEN_FILE, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF,
     ENTITY_REQUIRES, HELP_BROKEN_LINK, HELP_ENCODING, HELP_UNKNOWN_TAG, LEVEL_ABOVE_CAP,
-    LINKABLE_NUMBERS, LIST_SIZE, Location, MERGE_CONFLICT, MISSING_GRAPHIC, MISSING_REF,
-    ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP, STALE_LAYERS, STRING_ENCODING,
-    TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, UNREADABLE_REF, VALUE_OUT_OF_BOUNDS,
-    VALUE_OUT_OF_RANGE, WARP_OFF_MAP, WARP_TARGET_OFF_MAP, WORD_FILTER_DELIMITER,
+    LINKABLE_NUMBERS, LIST_SIZE, Location, MERGE_CONFLICT, MISSING_GRAPHIC,
+    MISSING_GRAPHICS_LIBRARY, MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP,
+    STALE_LAYERS, STRING_ENCODING, TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP,
+    UNREADABLE_REF, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE, WARP_OFF_MAP, WARP_TARGET_OFF_MAP,
+    WORD_FILTER_DELIMITER,
 };
 use eostudio_formats::loss::{LossAction, LossEntry};
 
@@ -2010,6 +2011,7 @@ pub fn problem_category(code: &str) -> String {
         ORPHAN_ATTACHED => "Orphaned entry",
         LEVEL_ABOVE_CAP => "Level above the cap",
         MISSING_GRAPHIC => "Missing graphic",
+        MISSING_GRAPHICS_LIBRARY => "Graphics not in project",
         COORD_OFF_MAP => "Location off the map",
         ENTITY_REQUIRES => "Missing tile below",
         HELP_UNKNOWN_TAG => "Unknown help tag",
@@ -2047,6 +2049,10 @@ pub fn problem_location(project: Option<&Project>, problem: &Problem) -> String 
         }
         Location::File { path } => file_location_label(project, path),
         Location::Gfx { file, entry_id } => gfx_sheet_title(project, file, *entry_id),
+        Location::GfxLibrary { file } => project.map_or_else(
+            || eostudio_core::gfx_lib::library_name_or_file(file).to_owned(),
+            |project| project.gfx_display_name(file),
+        ),
     }
 }
 
@@ -2104,7 +2110,7 @@ pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
                 _ => "The picture was changed outside Paint, so its saved layers no longer fit. They will be removed when you save.".to_owned(),
             };
         }
-        LINKABLE_NUMBERS => return raw.to_owned(),
+        LINKABLE_NUMBERS | MISSING_GRAPHICS_LIBRARY => return raw.to_owned(),
         DANGLING_REF => {
             if let Some((id, table)) = parse_dangling(raw) {
                 let subject = problem_subject(project, &problem.location);
@@ -2198,6 +2204,10 @@ fn problem_subject(project: Option<&Project>, location: &Location) -> String {
         }
         Location::File { path } => file_location_label(project, path),
         Location::Gfx { file, entry_id } => gfx_sheet_title(project, file, *entry_id),
+        Location::GfxLibrary { file } => project.map_or_else(
+            || eostudio_core::gfx_lib::library_name_or_file(file).to_owned(),
+            |project| project.gfx_display_name(file),
+        ),
     }
 }
 
