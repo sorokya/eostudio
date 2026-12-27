@@ -42,7 +42,7 @@ use crate::shell::status;
 const DEBOUNCE: Duration = Duration::from_millis(180);
 /// Bounds for expanding a newly appeared folder into its files on the watcher thread.
 const MAX_FOLDER_EXPAND_DEPTH: usize = 16;
-const MAX_FOLDER_EXPAND_FILES: usize = 4096;
+const MAX_FOLDER_EXPAND_FILES: usize = 65_536;
 
 type NotifyResult = notify::Result<notify::Event>;
 
