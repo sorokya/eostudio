@@ -107,6 +107,9 @@ pub enum CommandId {
     Paste,
     Delete,
     SelectNone,
+    SelectAll,
+    MirrorLeftRight,
+    MirrorTopBottom,
     Back,
     Forward,
     NextProblem,
@@ -127,6 +130,7 @@ pub enum CommandId {
     IsoGrid,
     SpecsLayer,
     Minimap,
+    Walkability,
     CommandPalette,
     Validate,
     ImportProject,
@@ -178,6 +182,9 @@ impl CommandId {
         Self::Paste,
         Self::Delete,
         Self::SelectNone,
+        Self::SelectAll,
+        Self::MirrorLeftRight,
+        Self::MirrorTopBottom,
         Self::Back,
         Self::Forward,
         Self::NextProblem,
@@ -198,6 +205,7 @@ impl CommandId {
         Self::IsoGrid,
         Self::SpecsLayer,
         Self::Minimap,
+        Self::Walkability,
         Self::CommandPalette,
         Self::Validate,
         Self::ImportProject,
@@ -404,6 +412,51 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             s.enabled = false;
             s
         }
+        CommandId::SelectAll => {
+            let mut s = spec(
+                "Select &All",
+                Some(Shortcut::command('a')),
+                Some(icon::SELECT),
+                None,
+                Menu(MenuMsg::SelectAll),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::MirrorLeftRight => {
+            let mut s = spec(
+                "Mirror &Left-Right",
+                Some(Shortcut::new(
+                    bevel::Key::Char('h'),
+                    bevel::Modifiers {
+                        shift: true,
+                        ..bevel::Modifiers::CTRL
+                    },
+                )),
+                Some(icon::SELECT),
+                None,
+                Menu(MenuMsg::MirrorLeftRight),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::MirrorTopBottom => {
+            let mut s = spec(
+                "Mirror &Top-Bottom",
+                Some(Shortcut::new(
+                    bevel::Key::Char('j'),
+                    bevel::Modifiers {
+                        shift: true,
+                        ..bevel::Modifiers::CTRL
+                    },
+                )),
+                Some(icon::SELECT),
+                None,
+                Menu(MenuMsg::MirrorTopBottom),
+            );
+            s.enabled = false;
+            s
+        }
         CommandId::Back => {
             let mut s = spec(
                 "&Back",
@@ -588,6 +641,17 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
                 Some(icon::MAPS),
                 Some(false),
                 View(ViewMsg::ToggleMapMinimap),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::Walkability => {
+            let mut s = spec(
+                "&Walkability",
+                None,
+                Some(icon::WALKABILITY),
+                Some(false),
+                View(ViewMsg::ToggleMapWalkability),
             );
             s.enabled = false;
             s
@@ -975,6 +1039,8 @@ pub struct CommandAvailability {
     #[allow(dead_code)]
     pub has_map_selection: bool,
     #[allow(dead_code)]
+    pub has_map_paste: bool,
+    #[allow(dead_code)]
     pub has_clipboard: bool,
     pub can_cut: bool,
     pub can_copy: bool,
@@ -1043,6 +1109,10 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         CommandId::Copy => a.can_copy,
         CommandId::Delete => a.can_delete,
         CommandId::SelectNone => a.can_select_none,
+        CommandId::SelectAll => a.active_map,
+        CommandId::MirrorLeftRight | CommandId::MirrorTopBottom => {
+            a.has_map_selection || a.has_map_paste
+        }
         CommandId::Paste => a.can_paste,
         CommandId::Back => a.can_back,
         CommandId::Forward => a.can_forward,
@@ -1051,7 +1121,8 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ZoomActual
         | CommandId::IsoGrid
         | CommandId::SpecsLayer
-        | CommandId::Minimap => a.active_map,
+        | CommandId::Minimap
+        | CommandId::Walkability => a.active_map,
         CommandId::BuildProject | CommandId::BuildAll => a.has_project && a.has_build_targets,
         CommandId::GitCommit
         | CommandId::GitPull

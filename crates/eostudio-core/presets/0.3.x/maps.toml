@@ -462,6 +462,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
+roles = ["map_relog_x"]
 label = "Relog X"
 help = "X tile where players reappear after reconnecting on this map."
 
@@ -471,6 +472,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
+roles = ["map_relog_y"]
 label = "Relog Y"
 help = "Y tile where players reappear after reconnecting on this map."
 

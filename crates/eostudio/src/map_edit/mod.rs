@@ -4,21 +4,26 @@
 
 pub mod clipboard;
 pub mod context_menu;
+pub mod entity_edit;
 pub mod entity_list;
 pub mod history;
 pub mod layers;
 pub mod minimap;
+pub mod mirror;
 pub mod palette;
 pub mod preview;
 pub mod properties;
 pub mod select;
 pub mod stroke;
 pub mod tools;
+pub mod walkability;
+pub mod warps;
 
 use std::collections::HashMap;
 
 use bevel::Ui;
 
+use eostudio_core::edit::Command;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::entity_record;
 use eostudio_core::project::Project;
@@ -26,6 +31,7 @@ use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{DefaultValue, Field, FieldLookup, FieldType, Role, Schema};
 
 use crate::app::App;
+use crate::documents::DocKey;
 use crate::msg::Msg;
 
 use layers::LayerId;
@@ -107,12 +113,24 @@ pub struct EditState {
     pub entity_visible: HashMap<String, bool>,
     /// Selected stored graphic number per graphic layer.
     pub graphic_selection: HashMap<String, i32>,
+    /// Random tile mix per graphic layer (Ctrl+clicked palette tiles).
+    pub graphic_mix: HashMap<String, Vec<i32>>,
     /// Selected stored enum value per grid layer.
     pub grid_selection: HashMap<String, i32>,
+    /// Random spec mix per grid layer (Ctrl+clicked palette cells).
+    pub grid_mix: HashMap<String, Vec<i32>>,
+    /// Recently painted stored graphics per graphic layer, most recent first.
+    pub graphic_recent: HashMap<String, Vec<i32>>,
+    /// Recently painted stored enum values per grid layer, most recent first.
+    pub grid_recent: HashMap<String, Vec<i32>>,
     /// Current stamp records per entity layer.
     pub stamps: HashMap<String, StampState>,
     pub active_stroke: Option<ActiveStroke>,
     pub last_click_paint: Option<LastClickPaint>,
+    /// Last brush/eraser tile painted on this map (Shift+click line start).
+    pub last_painted_tile: Option<(i32, i32)>,
+    /// Whether Shift was held on the last viewport pointer event (line preview).
+    pub shift_held: bool,
     /// Current iso selection (Select tool, M7 D32).
     pub selection: Option<select::Selection>,
     /// Live selection drag gesture while the mouse is held.
@@ -124,6 +142,12 @@ pub struct EditState {
     pub paste_clipboard: Option<clipboard::MapClipboard>,
     /// Clipboard layer scope captured when the paste preview started.
     pub paste_scope: clipboard::ClipboardScope,
+    /// Clipboard layer scope shown while Select is active.
+    pub clipboard_scope: clipboard::ClipboardScope,
+    /// Whether the floating paste replaces empty cells (Exact Replace).
+    pub paste_exact_replace: bool,
+    /// The map entity loaded for in-place editing, if any.
+    pub editing: Option<entity_edit::EditingEntity>,
 }
 
 /// Whether a graphic layer's palette carries the blank (graphic 0) cell.
@@ -143,15 +167,24 @@ impl EditState {
             grid_visible: HashMap::new(),
             entity_visible: HashMap::new(),
             graphic_selection: HashMap::new(),
+            graphic_mix: HashMap::new(),
             grid_selection: HashMap::new(),
+            grid_mix: HashMap::new(),
+            graphic_recent: HashMap::new(),
+            grid_recent: HashMap::new(),
             stamps: HashMap::new(),
             active_stroke: None,
             last_click_paint: None,
+            last_painted_tile: None,
+            shift_held: false,
             selection: None,
             selection_drag: None,
             paste_preview: None,
             paste_clipboard: None,
             paste_scope: clipboard::ClipboardScope::default(),
+            clipboard_scope: clipboard::ClipboardScope::default(),
+            paste_exact_replace: false,
+            editing: None,
         };
         if let Some(schema) = schema {
             state.init_from_schema(schema);
@@ -280,10 +313,20 @@ impl EditState {
     }
 
     pub fn stamp(&self, layer: &str) -> Option<&StampState> {
+        if let Some(editing) = self.editing.as_ref()
+            && editing.layer == layer
+        {
+            return Some(&editing.stamp);
+        }
         self.stamps.get(layer)
     }
 
     pub fn stamp_mut(&mut self, layer: &str) -> Option<&mut StampState> {
+        if let Some(editing) = self.editing.as_mut()
+            && editing.layer == layer
+        {
+            return Some(&mut editing.stamp);
+        }
         self.stamps.get_mut(layer)
     }
 
@@ -291,10 +334,62 @@ impl EditState {
         self.graphic_selection.get(layer).copied().unwrap_or(0)
     }
 
+    /// The graphic painted at `tile`: a random pick from the layer's mix when
+    /// one is active, otherwise the selected palette tile. The pick depends
+    /// only on the tile and the sorted mix, so it stays the same through a
+    /// stroke and between the hover preview and the painted result.
+    pub fn graphic_selected_at(&self, layer: &str, tile: (i32, i32)) -> i32 {
+        let base = self.graphic_selected(layer);
+        let Some(mix) = self.graphic_mix.get(layer).filter(|mix| !mix.is_empty()) else {
+            return base;
+        };
+        mix_pick(mix, tile)
+    }
+
+    /// The stored graphic ids in `layer`'s random mix, in canonical sorted order.
+    pub fn graphic_mix(&self, layer: &str) -> &[i32] {
+        self.graphic_mix.get(layer).map_or(&[], Vec::as_slice)
+    }
+
+    /// Toggles one palette graphic in `layer`'s random mix (Ctrl+click).
+    /// The first Ctrl+click keeps the already selected tile, and a mix that
+    /// shrinks to one tile becomes a plain selection again.
+    pub fn toggle_graphic_mix(&mut self, layer: &str, graphic: i32) {
+        if self.graphic_mix.contains_key(layer) {
+            let mut remaining = None;
+            if let Some(mix) = self.graphic_mix.get_mut(layer) {
+                if let Some(index) = mix.iter().position(|value| *value == graphic) {
+                    mix.remove(index);
+                } else {
+                    mix.push(graphic);
+                    mix.sort_unstable();
+                }
+                if mix.len() <= 1 {
+                    remaining = mix.first().copied();
+                }
+            }
+            if remaining.is_some() || self.graphic_mix.get(layer).is_none_or(Vec::is_empty) {
+                self.graphic_mix.remove(layer);
+                if let Some(value) = remaining {
+                    self.graphic_selection.insert(layer.to_owned(), value);
+                }
+            }
+            return;
+        }
+        let current = self.graphic_selected(layer);
+        if graphic == current {
+            return;
+        }
+        let mut mix = vec![current, graphic];
+        mix.sort_unstable();
+        self.graphic_mix.insert(layer.to_owned(), mix);
+    }
+
     /// Selects a palette graphic for `layer`. Layers sharing the same graphics
     /// file remember one shared selection; the blank cell (0) belongs only to
     /// the fill-tile layer and is never propagated to its siblings.
     pub fn select_graphic(&mut self, schema: &Schema, layer: &str, graphic: i32) {
+        self.graphic_mix.remove(layer);
         let Some(map) = schema.map.as_ref() else {
             self.graphic_selection.insert(layer.to_owned(), graphic);
             return;
@@ -312,6 +407,7 @@ impl EditState {
         for sibling in &map.graphic_layers {
             if sibling.gfx == def.gfx {
                 self.graphic_selection.insert(sibling.key.clone(), graphic);
+                self.graphic_mix.remove(&sibling.key);
             }
         }
     }
@@ -319,6 +415,162 @@ impl EditState {
     pub fn grid_selected(&self, layer: &str) -> i32 {
         self.grid_selection.get(layer).copied().unwrap_or(0)
     }
+
+    /// The stored grid value painted at `tile`, including the random spec mix.
+    pub fn grid_selected_at(&self, layer: &str, tile: (i32, i32)) -> i32 {
+        let base = self.grid_selected(layer);
+        let Some(mix) = self.grid_mix.get(layer).filter(|mix| !mix.is_empty()) else {
+            return base;
+        };
+        mix_pick(mix, tile)
+    }
+
+    pub fn grid_mix(&self, layer: &str) -> &[i32] {
+        self.grid_mix.get(layer).map_or(&[], Vec::as_slice)
+    }
+
+    /// Toggles one spec value in `layer`'s random mix (Ctrl+click), keeping
+    /// the selected spec on the first Ctrl+click and collapsing a one-item mix
+    /// back to a plain selection.
+    pub fn toggle_grid_mix(&mut self, layer: &str, value: i32) {
+        if self.grid_mix.contains_key(layer) {
+            let mut remaining = None;
+            if let Some(mix) = self.grid_mix.get_mut(layer) {
+                if let Some(index) = mix.iter().position(|item| *item == value) {
+                    mix.remove(index);
+                } else {
+                    mix.push(value);
+                    mix.sort_unstable();
+                }
+                if mix.len() <= 1 {
+                    remaining = mix.first().copied();
+                }
+            }
+            if remaining.is_some() || self.grid_mix.get(layer).is_none_or(Vec::is_empty) {
+                self.grid_mix.remove(layer);
+                if let Some(value) = remaining {
+                    self.grid_selection.insert(layer.to_owned(), value);
+                }
+            }
+            return;
+        }
+        let current = self.grid_selected(layer);
+        if value == current {
+            return;
+        }
+        let mut mix = vec![current, value];
+        mix.sort_unstable();
+        self.grid_mix.insert(layer.to_owned(), mix);
+    }
+
+    /// Selects one grid palette value and leaves the random mix.
+    pub fn select_grid(&mut self, layer: &str, value: i32) {
+        self.grid_selection.insert(layer.to_owned(), value);
+        self.grid_mix.remove(layer);
+    }
+
+    /// Adds painted graphics to the layer's recent row (most recent first).
+    pub fn record_recent_graphics(&mut self, layer: &str, values: impl IntoIterator<Item = i32>) {
+        let recent = self.graphic_recent.entry(layer.to_owned()).or_default();
+        for value in values {
+            if let Some(index) = recent.iter().position(|item| *item == value) {
+                recent.remove(index);
+            }
+            recent.insert(0, value);
+            recent.truncate(RECENT_TILES_LIMIT);
+        }
+    }
+
+    /// Adds painted spec values to the layer's recent row (most recent first).
+    pub fn record_recent_grid(&mut self, layer: &str, values: impl IntoIterator<Item = i32>) {
+        let recent = self.grid_recent.entry(layer.to_owned()).or_default();
+        for value in values {
+            if let Some(index) = recent.iter().position(|item| *item == value) {
+                recent.remove(index);
+            }
+            recent.insert(0, value);
+            recent.truncate(RECENT_TILES_LIMIT);
+        }
+    }
+
+    /// Captures the editing choices shared between maps.
+    pub fn shared_state(&self) -> SharedEditState {
+        SharedEditState {
+            tool: self.tool,
+            shape: self.shape.clone(),
+            graphic_selection: self.graphic_selection.clone(),
+            graphic_mix: self.graphic_mix.clone(),
+            grid_selection: self.grid_selection.clone(),
+            grid_mix: self.grid_mix.clone(),
+            graphic_recent: self.graphic_recent.clone(),
+            grid_recent: self.grid_recent.clone(),
+            stamps: self.stamps.clone(),
+        }
+    }
+
+    /// Applies one shared editing-choice snapshot, leaving map-specific
+    /// active layer, visibility and selection alone.
+    pub fn apply_shared(&mut self, shared: &SharedEditState) {
+        self.tool = shared.tool;
+        self.shape = shared.shape.clone();
+        self.graphic_selection = shared.graphic_selection.clone();
+        self.graphic_mix = shared.graphic_mix.clone();
+        self.grid_selection = shared.grid_selection.clone();
+        self.grid_mix = shared.grid_mix.clone();
+        self.graphic_recent = shared.graphic_recent.clone();
+        self.grid_recent = shared.grid_recent.clone();
+        self.stamps = shared.stamps.clone();
+    }
+}
+
+/// Editing choices shared across map documents by the app: tool, brush
+/// shape, palette tile/random mix, recent rows and entity stamps.
+#[derive(Debug, Clone)]
+pub struct SharedEditState {
+    pub tool: Tool,
+    pub shape: BrushShape,
+    pub graphic_selection: HashMap<String, i32>,
+    pub graphic_mix: HashMap<String, Vec<i32>>,
+    pub grid_selection: HashMap<String, i32>,
+    pub grid_mix: HashMap<String, Vec<i32>>,
+    pub graphic_recent: HashMap<String, Vec<i32>>,
+    pub grid_recent: HashMap<String, Vec<i32>>,
+    pub stamps: HashMap<String, StampState>,
+}
+
+impl Default for SharedEditState {
+    fn default() -> Self {
+        Self {
+            tool: Tool::Brush,
+            shape: BrushShape::default(),
+            graphic_selection: HashMap::new(),
+            graphic_mix: HashMap::new(),
+            grid_selection: HashMap::new(),
+            grid_mix: HashMap::new(),
+            graphic_recent: HashMap::new(),
+            grid_recent: HashMap::new(),
+            stamps: HashMap::new(),
+        }
+    }
+}
+
+/// Number of recently painted tiles kept per layer palette row.
+pub const RECENT_TILES_LIMIT: usize = 12;
+
+/// Deterministic per-tile choice from a sorted mix. Uses a splitmix64 hash so
+/// adjacent tiles pick different entries while the result never changes for
+/// the same tile and mix.
+pub(crate) fn mix_pick(mix: &[i32], tile: (i32, i32)) -> i32 {
+    if mix.len() == 1 {
+        return mix[0];
+    }
+    let mut hash =
+        0x9e37_79b9_7f4a_7c15u64 ^ (u64::from(tile.0 as u32) << 32) ^ u64::from(tile.1 as u32);
+    hash = (hash ^ (hash >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    hash ^= hash >> 31;
+    let index = (hash as usize) % mix.len();
+    mix[index]
 }
 
 /// Messages from the layer list, palette dock, shape editor and tool widgets.
@@ -335,6 +587,16 @@ pub enum MapEditMsg {
         graphic: i32,
     },
     SelectGridValue {
+        layer: String,
+        value: i32,
+    },
+    /// Ctrl+click a palette tile to toggle it in the layer's random mix.
+    ToggleGraphicMix {
+        layer: String,
+        graphic: i32,
+    },
+    /// Ctrl+click a spec palette cell to toggle it in the layer's random mix.
+    ToggleGridMix {
         layer: String,
         value: i32,
     },
@@ -502,6 +764,16 @@ pub enum MapEditMsg {
     SetClipboardScope {
         scope: clipboard::ClipboardScope,
     },
+    /// Toggle Exact Replace for pasting empty cells.
+    SetPasteExactReplace {
+        exact: bool,
+    },
+    /// Select every tile of the map.
+    SelectAll,
+    /// Mirror the selection or the floating paste preview horizontally.
+    MirrorLeftRight,
+    /// Mirror the selection or the floating paste preview vertically.
+    MirrorTopBottom,
     /// Warp history navigation (toolbar buttons).
     NavigateBack,
     NavigateForward,
@@ -567,7 +839,7 @@ pub fn set_stamp_value(
     let Some(layer) = schema.entity_layer(layer_key) else {
         return false;
     };
-    let Some(stamp) = edit.stamps.get_mut(layer_key) else {
+    let Some(stamp) = edit.stamp_mut(layer_key) else {
         return false;
     };
     let Some(record) = stamp.selected_record_mut() else {
@@ -666,6 +938,9 @@ pub(crate) fn paint_block_reason(schema: &Schema, edit: &EditState) -> Option<St
             ));
         }
     }
+    if edit.tool == Tool::Fill && edit.selection.is_none() {
+        return Some("Select an area first to fill entity layers".to_owned());
+    }
     None
 }
 
@@ -715,21 +990,86 @@ pub fn handle_edit(
         }
         MapEditMsg::SetClipboardScope { scope } => {
             app.clipboard_scope = *scope;
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.clipboard_scope = *scope;
+                if doc.edit.paste_preview.is_some() {
+                    doc.edit.paste_scope = *scope;
+                }
+            }
             crate::shell::status::set_message(
                 ui,
                 app.status,
-                format!("Clipboard layers: {}", scope.label()),
+                format!("Copy scope: {}", scope.label()),
             );
+            refresh_overlay_at(app, ui, index);
+            return;
+        }
+        MapEditMsg::SetPasteExactReplace { exact } => {
+            app.paste_exact_replace = *exact;
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.paste_exact_replace = *exact;
+            }
+            crate::shell::status::set_message(
+                ui,
+                app.status,
+                if *exact {
+                    "Paste: Exact Replace (empty cells clear)".to_owned()
+                } else {
+                    "Paste: skip empty cells".to_owned()
+                },
+            );
+            refresh_overlay_at(app, ui, index);
+            return;
+        }
+        MapEditMsg::SelectAll => {
+            let dimensions = app.open.as_ref().and_then(|open| {
+                let schema = open.project.map_schema()?;
+                let DocKey::Map(key) = doc_key else {
+                    return None;
+                };
+                let map = open.project.map_documents.get(key)?;
+                Some((
+                    eostudio_core::map_model::map_width(map, schema),
+                    eostudio_core::map_model::map_height(map, schema),
+                ))
+            });
+            if let Some((width, height)) = dimensions
+                && let Some(doc) = app.documents[index].map.as_mut()
+            {
+                doc.edit.selection = Some(select::Selection {
+                    x0: 0,
+                    y0: 0,
+                    x1: width,
+                    y1: height,
+                });
+                doc.edit.selection_drag = None;
+            }
+            refresh_overlay_at(app, ui, index);
+            return;
+        }
+        MapEditMsg::MirrorLeftRight => {
+            mirror_current(app, ui, index, true);
+            return;
+        }
+        MapEditMsg::MirrorTopBottom => {
+            mirror_current(app, ui, index, false);
             return;
         }
         MapEditMsg::ClearSelection => {
-            if let Some(doc) = app.documents[index].map.as_mut() {
+            let cleared_editing = if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.selection = None;
                 doc.edit.selection_drag = None;
                 doc.edit.paste_preview = None;
                 doc.edit.paste_clipboard = None;
+                doc.edit.editing.take().is_some()
+            } else {
+                false
+            };
+            if cleared_editing {
+                crate::map_edit::refresh_document_editor(app, ui, index, true);
+            } else {
+                refresh_overlay_at(app, ui, index);
             }
-            refresh_overlay_at(app, ui, index);
             return;
         }
         MapEditMsg::DeleteSelection => {
@@ -755,6 +1095,21 @@ pub fn handle_edit(
             doc.edit.last_click_paint = None;
         }
     }
+    let editing_layer = app.documents[index].map.as_ref().and_then(|doc| {
+        doc.edit
+            .editing
+            .as_ref()
+            .map(|editing| editing.layer.clone())
+    });
+    let stamp_edit_layer =
+        editing_layer.filter(|layer| entity_edit::is_stamp_mutation(&edit_msg, layer));
+    let stamp_coalesce = if let Some(layer) = stamp_edit_layer.as_deref() {
+        let field = entity_edit::stamp_edit_field(&edit_msg, layer);
+        entity_edit::prepare_stamp_step(app, index, field)
+    } else {
+        false
+    };
+    // A form value change on an entity being edited in place writes to the map.
     let toggled_layer = matches!(&edit_msg, MapEditMsg::ToggleLayerVisibility { .. });
     let force = matches!(
         edit_msg,
@@ -777,11 +1132,15 @@ pub fn handle_edit(
         MapEditMsg::SetTool(tool) => {
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.tool = tool;
+                if tool != tools::Tool::Select {
+                    doc.edit.editing = None;
+                }
             }
         }
         MapEditMsg::SetActiveLayer(layer) => {
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.active_layer = layer;
+                doc.edit.editing = None;
             }
         }
         MapEditMsg::ToggleLayerVisibility { layer, visible } => {
@@ -809,7 +1168,17 @@ pub fn handle_edit(
         }
         MapEditMsg::SelectGridValue { layer, value } => {
             if let Some(doc) = app.documents[index].map.as_mut() {
-                doc.edit.grid_selection.insert(layer, value);
+                doc.edit.select_grid(&layer, value);
+            }
+        }
+        MapEditMsg::ToggleGraphicMix { layer, graphic } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.toggle_graphic_mix(&layer, graphic);
+            }
+        }
+        MapEditMsg::ToggleGridMix { layer, value } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.toggle_grid_mix(&layer, value);
             }
         }
         MapEditMsg::SelectStamp {
@@ -1145,6 +1514,9 @@ pub fn handle_edit(
             }
         }
         MapEditMsg::CopyLayer { tile, layer } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.editing = None;
+            }
             context_menu::copy_layer(app, doc_key, tile, &layer);
         }
         MapEditMsg::CopySelection
@@ -1152,11 +1524,18 @@ pub fn handle_edit(
         | MapEditMsg::PasteClipboard
         | MapEditMsg::CancelPaste
         | MapEditMsg::SetClipboardScope { .. }
+        | MapEditMsg::SetPasteExactReplace { .. }
+        | MapEditMsg::SelectAll
+        | MapEditMsg::MirrorLeftRight
+        | MapEditMsg::MirrorTopBottom
         | MapEditMsg::ClearSelection
         | MapEditMsg::DeleteSelection
         | MapEditMsg::NavigateBack
         | MapEditMsg::NavigateForward
         | MapEditMsg::ScrollPalette { .. } => return,
+    }
+    if let Some(layer) = stamp_edit_layer {
+        entity_edit::commit_stamp_to_map(app, ui, index, &layer, stamp_coalesce);
     }
     if toggled_layer
         && let Some(view) = app
@@ -1168,6 +1547,102 @@ pub fn handle_edit(
         app.apply_map_view_change(ui, view);
     }
     refresh_document_editor(app, ui, index, force);
+}
+
+fn mirror_current(
+    app: &mut crate::app::App,
+    ui: &mut bevel::Ui<crate::msg::Msg>,
+    index: usize,
+    left_right: bool,
+) {
+    let Some(doc_key) = app.documents.get(index).map(|doc| doc.key.clone()) else {
+        return;
+    };
+    let has_preview = app.documents[index]
+        .map
+        .as_ref()
+        .is_some_and(|doc| doc.edit.paste_preview.is_some());
+    if has_preview {
+        if clipboard::mirror_paste_preview(app, ui, &doc_key, left_right) {
+            crate::shell::status::set_message(
+                ui,
+                app.status,
+                if left_right {
+                    "Mirrored paste preview left-right"
+                } else {
+                    "Mirrored paste preview top-bottom"
+                },
+            );
+        }
+        return;
+    }
+    let Some(selection) = app.documents[index]
+        .map
+        .as_ref()
+        .and_then(|doc| doc.edit.selection)
+    else {
+        crate::shell::status::set_message(ui, app.status, "Nothing selected");
+        return;
+    };
+    let prepared = {
+        let Some(open) = app.open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let DocKey::Map(map_key) = &doc_key else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(map_key) else {
+            return;
+        };
+        let Some(view) = app.documents[index].map.as_ref() else {
+            return;
+        };
+        mirror::mirror_selection_command(
+            &open.project,
+            schema,
+            map_key,
+            map,
+            view,
+            selection,
+            app.clipboard_scope,
+            app.paste_exact_replace,
+            left_right,
+        )
+    };
+    let (command, new_selection) = match prepared {
+        Ok(prepared) => prepared,
+        Err(message) => {
+            crate::shell::status::set_message(ui, app.status, message);
+            return;
+        }
+    };
+    if let Some(doc) = app.documents[index].map.as_mut() {
+        doc.edit.selection = Some(new_selection);
+        doc.edit.selection_drag = None;
+    }
+    if let Some(command) = command {
+        let command = Command::WithLabel {
+            label: "Mirror selection".to_owned(),
+            command: Box::new(command),
+        };
+        if let Err(error) = app.execute_command(ui, &doc_key, command, false) {
+            crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
+            return;
+        }
+    }
+    crate::map_edit::refresh_overlay_at(app, ui, index);
+    crate::shell::status::set_message(
+        ui,
+        app.status,
+        if left_right {
+            "Mirrored selection left-right"
+        } else {
+            "Mirrored selection top-bottom"
+        },
+    );
 }
 
 /// Rebuilds one map view's scene after a selection/paste overlay change.
@@ -1263,6 +1738,15 @@ pub fn handle_key(
     doc_key: &crate::documents::DocKey,
     event: &bevel::KeyEvent,
 ) -> bool {
+    if event.pressed
+        && event.key == bevel::Key::Escape
+        && !event.modifiers.ctrl
+        && !event.modifiers.alt
+        && !event.modifiers.logo
+        && select::cancel_drag(app, ui, doc_key)
+    {
+        return true;
+    }
     clipboard::handle_key(app, ui, doc_key, event)
 }
 
