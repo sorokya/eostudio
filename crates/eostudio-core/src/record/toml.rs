@@ -707,15 +707,24 @@ fn parse_field_value(
     if field.reference.is_some() {
         let target = reference_target_from_raw(field, fields, schema, scope_table);
         if let Some(table) = target {
-            return parse_ref_value(field, raw, &table, schema, source, section, path);
+            return parse_ref_value(&field.ty, raw, &table, schema, source, section, path);
         }
         return parse_int_value(field, raw, schema, source, section, path);
     }
-    parse_type_value(&field.ty, raw, schema, source, section, path, warnings)
+    parse_type_value(
+        &field.ty,
+        field.element_reference.as_ref(),
+        raw,
+        schema,
+        source,
+        section,
+        path,
+        warnings,
+    )
 }
 
 fn parse_ref_value(
-    field: &Field,
+    ty: &FieldType,
     raw: &TomlValue,
     _table: &str,
     schema: &Schema,
@@ -746,7 +755,7 @@ fn parse_ref_value(
             if *number == 0 {
                 Ok(Value::Ref(RefValue::None))
             } else {
-                if let FieldType::Int { min, max } = &field.ty
+                if let FieldType::Int { min, max } = ty
                     && (*number < *min || *number > *max)
                 {
                     let (storage_min, storage_max) =
@@ -836,6 +845,7 @@ fn parse_int_value(
 #[allow(clippy::too_many_arguments)]
 fn parse_type_value(
     ty: &FieldType,
+    element_reference: Option<&FieldRef>,
     raw: &TomlValue,
     schema: &Schema,
     source: &str,
@@ -944,15 +954,24 @@ fn parse_type_value(
             }
             let mut out = Vec::with_capacity(values.len());
             for (index, value) in values.iter().enumerate() {
-                out.push(parse_type_value(
-                    item,
-                    value,
-                    schema,
-                    source,
-                    section,
-                    &join_index(path, index),
-                    warnings,
-                )?);
+                let element_path = join_index(path, index);
+                let parsed = if let Some(FieldRef::Table(table)) = element_reference
+                    && matches!(item.as_ref(), FieldType::Int { .. })
+                {
+                    parse_ref_value(item, value, table, schema, source, section, &element_path)?
+                } else {
+                    parse_type_value(
+                        item,
+                        None,
+                        value,
+                        schema,
+                        source,
+                        section,
+                        &element_path,
+                        warnings,
+                    )?
+                };
+                out.push(parsed);
             }
             Ok(Value::List(out))
         }
@@ -1138,6 +1157,27 @@ fn convert_default_value_refs(
             (None, Value::Ref(RefValue::None)) => Value::Int(0),
             (None, Value::Ref(RefValue::Dangling(id))) => Value::Int(i64::from(*id)),
             _ => value.clone(),
+        };
+    }
+    if let (FieldType::List { item, .. }, Some(FieldRef::Table(_))) =
+        (&field.ty, &field.element_reference)
+        && matches!(item.as_ref(), FieldType::Int { .. })
+    {
+        return match value {
+            Value::List(values) => Value::List(
+                values
+                    .iter()
+                    .map(|element| match element {
+                        Value::Int(0) => Value::Ref(RefValue::None),
+                        Value::Int(id) => match u32::try_from(*id) {
+                            Ok(id) => Value::Ref(RefValue::Dangling(id)),
+                            Err(_) => Value::Int(*id),
+                        },
+                        other => other.clone(),
+                    })
+                    .collect(),
+            ),
+            other => other.clone(),
         };
     }
     match &field.ty {

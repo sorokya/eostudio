@@ -90,6 +90,14 @@ fn reference_table(
     }
 }
 
+/// Whether a field's effective roles and reference target make it a quest NPC
+/// behaviour id (D20): the `behavior_id` role pointing at the `quests` table.
+/// Such numbers are free rule ids, not broken links when no quest has that
+/// number.
+pub fn is_quest_behavior(roles: &[Role], target_table: Option<&str>) -> bool {
+    roles.contains(&Role::BehaviorId) && target_table == Some("quests")
+}
+
 /// The numeric behaviour id used by quest rules for an NPC of the schema's quest
 /// behaviour type (D20). The NPC's `behavior_id` field points at the quest table
 /// for quest NPCs; its numeric value is the quest lock id (or the dangling raw id

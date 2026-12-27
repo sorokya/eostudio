@@ -500,13 +500,21 @@ fn collect_record_edges_in(
             }
             continue;
         }
-        collect_type_edges(value, &field.ty, schema, &path, out);
+        collect_type_edges(
+            value,
+            &field.ty,
+            field.element_reference.as_ref(),
+            schema,
+            &path,
+            out,
+        );
     }
 }
 
 fn collect_type_edges(
     value: &Value,
     ty: &FieldType,
+    element_reference: Option<&FieldRef>,
     schema: &Schema,
     path: &FieldPath,
     out: &mut Vec<RefEdge>,
@@ -521,7 +529,19 @@ fn collect_type_edges(
             if let Value::List(values) = value {
                 for (index, element) in values.iter().enumerate() {
                     let element_path = path.index(index);
-                    collect_type_edges(element, item, schema, &element_path, out);
+                    if let Some(FieldRef::Table(table)) = element_reference
+                        && matches!(item.as_ref(), FieldType::Int { .. })
+                    {
+                        if let Value::Ref(RefValue::Key(key)) = element {
+                            out.push(RefEdge {
+                                table: table.clone(),
+                                key: key.clone(),
+                                path: element_path,
+                            });
+                        }
+                    } else {
+                        collect_type_edges(element, item, None, schema, &element_path, out);
+                    }
                 }
             }
         }

@@ -9,10 +9,10 @@
 //! Sources are rewritten through [`crate::quest::convert_numbers_to_refs_counted`]
 //! so every other byte stays intact. The pass is idempotent and deterministic.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::edit::{Command, FieldPath, RecordRef};
-use crate::keys::{Key, plain_map_name, plain_record_name, table_singular};
+use crate::keys::{Key, plain_map_name, plain_record_name};
 use crate::map_model::map_display_name;
 use crate::project::{Project, QuestSource};
 use crate::quest::{convert_numbers_to_refs_counted, language_dialect, quest_source_name};
@@ -28,11 +28,24 @@ pub struct DanglingRef {
     pub id: u32,
 }
 
+/// The singular and plural display labels of one record table, taken from
+/// the project schema when it has a matching label and otherwise from the
+/// table key made readable.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TableLabel {
+    pub singular: String,
+    pub plural: String,
+}
+
 /// What a linking pass linked and what is still dangling afterwards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LinkReport {
     /// Number of reference values linked, per source table.
     pub linked: BTreeMap<String, usize>,
+    /// Distinct records whose reference values were linked, per source table.
+    pub linked_records: BTreeMap<String, BTreeSet<String>>,
+    /// Display labels for the linked tables, from their schemas.
+    pub labels: BTreeMap<String, TableLabel>,
     /// Number of typed quest arguments converted to symbolic references.
     pub quest_entries: usize,
     /// References that still point at no record.
@@ -52,9 +65,12 @@ impl LinkReport {
         self.linked.values().sum::<usize>() + self.quest_entries
     }
 
-    /// Number of reference values linked in `table`.
+    /// Number of records (or attached records) linked in `table`.
     pub fn linked_count(&self, table: &str) -> usize {
-        self.linked.get(table).copied().unwrap_or(0)
+        self.linked_records
+            .get(table)
+            .map(BTreeSet::len)
+            .unwrap_or_else(|| self.linked.get(table).copied().unwrap_or(0))
     }
 
     /// Add the links performed by another pass (used by selective import,
@@ -65,20 +81,75 @@ impl LinkReport {
         for (table, count) in &other.linked {
             *self.linked.entry(table.clone()).or_insert(0) += count;
         }
+        for (table, records) in &other.linked_records {
+            self.linked_records
+                .entry(table.clone())
+                .or_default()
+                .extend(records.iter().cloned());
+        }
+        for (table, label) in &other.labels {
+            self.labels
+                .entry(table.clone())
+                .or_insert_with(|| label.clone());
+        }
         self.quest_entries += other.quest_entries;
     }
 
     /// Plain summary for the import report and the Link Numbers to Records
-    /// command, for example `Linked 109 NPCs, 126 quest entries`.
+    /// command, for example `Linked 84 NPCs, 12 inns, 8 items and 126 quest entries`.
     pub fn summary(&self) -> String {
         if self.is_empty() {
             return "Everything is already linked".to_owned();
         }
-        let mut parts: Vec<String> = self
-            .linked
+        let mut entries: Vec<(usize, String, String)> = self
+            .linked_records
             .iter()
-            .filter(|(_, count)| **count > 0)
-            .map(|(table, count)| format!("{count} {}", table_display_name(table)))
+            .filter_map(|(table, records)| {
+                let count = records.len();
+                if count == 0 {
+                    return None;
+                }
+                let label = self
+                    .labels
+                    .get(table)
+                    .cloned()
+                    .unwrap_or_else(|| table_label_from_key(table));
+                let noun = if count == 1 {
+                    label.singular
+                } else {
+                    label.plural
+                };
+                Some((count, noun, table.clone()))
+            })
+            .collect();
+        if entries.is_empty() {
+            for (table, count) in &self.linked {
+                if *count == 0 {
+                    continue;
+                }
+                let label = self
+                    .labels
+                    .get(table)
+                    .cloned()
+                    .unwrap_or_else(|| table_label_from_key(table));
+                let noun = if *count == 1 {
+                    label.singular
+                } else {
+                    label.plural
+                };
+                entries.push((*count, noun, table.clone()));
+            }
+        }
+        entries.sort_by(|left, right| {
+            right
+                .0
+                .cmp(&left.0)
+                .then_with(|| left.1.cmp(&right.1))
+                .then_with(|| left.2.cmp(&right.2))
+        });
+        let mut parts: Vec<String> = entries
+            .into_iter()
+            .map(|(count, noun, _)| format!("{count} {noun}"))
             .collect();
         if self.quest_entries > 0 {
             let noun = if self.quest_entries == 1 {
@@ -88,37 +159,93 @@ impl LinkReport {
             };
             parts.push(format!("{} {noun}", self.quest_entries));
         }
-        format!("Linked {}", parts.join(", "))
+        let list = match parts.as_slice() {
+            [] => String::new(),
+            [one] => one.clone(),
+            [first, second] => format!("{first} and {second}"),
+            many => {
+                let (last, rest) = many.split_last().expect("non-empty");
+                format!("{} and {last}", rest.join(", "))
+            }
+        };
+        format!("Linked {list}")
     }
 }
 
-fn table_display_name(table: &str) -> String {
-    let title = |text: &str| -> String {
-        text.split(['_', '-'])
-            .filter(|word| !word.is_empty())
-            .map(|word| {
-                if word.eq_ignore_ascii_case("npc") {
-                    "NPC".to_owned()
-                } else {
-                    let mut chars = word.chars();
-                    match chars.next() {
-                        Some(first) => {
-                            let mut out = first.to_uppercase().collect::<String>();
-                            out.push_str(&chars.as_str().to_lowercase());
-                            out
-                        }
-                        None => String::new(),
-                    }
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    match table {
-        "npcs" => "NPCs".to_owned(),
-        "skill_masters" => "Skill Masters".to_owned(),
-        other => title(other),
+fn humanize_words(text: &str) -> String {
+    text.replace(['_', '-'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn sentence_case_label(text: &str) -> String {
+    let mut words = Vec::new();
+    for word in text.split_whitespace() {
+        let letters: Vec<char> = word.chars().filter(|ch| ch.is_alphabetic()).collect();
+        let uppercase = letters.iter().filter(|ch| ch.is_uppercase()).count();
+        let lowercase = letters.len().saturating_sub(uppercase);
+        let acronym = uppercase >= 2
+            && lowercase <= 1
+            && letters.iter().all(|ch| ch.is_uppercase() || *ch == 's');
+        if acronym {
+            words.push(word.to_owned());
+        } else {
+            words.push(word.to_lowercase());
+        }
     }
+    words.join(" ")
+}
+
+fn singularize_label(plural: &str) -> String {
+    if let Some(base) = plural.strip_suffix("ies")
+        && !base.is_empty()
+    {
+        return format!("{base}y");
+    }
+    for suffix in ["sses", "ches", "shes", "xes", "zes"] {
+        if plural.ends_with(suffix) {
+            return plural[..plural.len() - 2].to_owned();
+        }
+    }
+    if plural.ends_with('s') && !plural.ends_with("ss") {
+        return plural[..plural.len() - 1].to_owned();
+    }
+    plural.to_owned()
+}
+
+fn table_label_from_key(table: &str) -> TableLabel {
+    let plural = humanize_words(table);
+    let plural = if plural.is_empty() {
+        "record".to_owned()
+    } else {
+        plural
+    };
+    let singular = singularize_label(&plural);
+    TableLabel { singular, plural }
+}
+
+/// Display labels for a record table, taken from the schema's own description
+/// label when it matches the table name, falling back to the key made readable.
+pub fn table_labels(project: &Project, table: &str) -> TableLabel {
+    let key_label = humanize_words(table);
+    if let Some(description) = project
+        .schema(table)
+        .and_then(|schema| schema.description.as_deref())
+    {
+        let candidate = description
+            .split_once(':')
+            .map(|(head, _)| head)
+            .unwrap_or_else(|| description.split_whitespace().next().unwrap_or(""))
+            .trim();
+        if !candidate.is_empty() && candidate.to_lowercase() == key_label {
+            let plural = sentence_case_label(candidate);
+            let singular = singularize_label(&plural);
+            return TableLabel { singular, plural };
+        }
+    }
+    table_label_from_key(table)
 }
 
 /// One individual change planned by the linking pass.
@@ -172,6 +299,8 @@ struct PendingDangling {
 struct Plan {
     changes: Vec<PlannedChange>,
     linked: BTreeMap<String, usize>,
+    linked_records: BTreeMap<String, BTreeSet<String>>,
+    labels: BTreeMap<String, TableLabel>,
     quest_entries: usize,
     dangling: Vec<PendingDangling>,
     dangling_refs: Vec<DanglingRef>,
@@ -228,8 +357,17 @@ impl<'a> Planner<'a> {
         self.target_exists(table, &key).then_some(key)
     }
 
-    fn record_linked(&mut self, table: &str) {
+    fn record_linked(&mut self, table: &str, record_id: &str) {
         *self.plan.linked.entry(table.to_owned()).or_insert(0) += 1;
+        self.plan
+            .linked_records
+            .entry(table.to_owned())
+            .or_default()
+            .insert(record_id.to_owned());
+        self.plan
+            .labels
+            .entry(table.to_owned())
+            .or_insert_with(|| table_labels(self.project, table));
     }
 
     fn record_dangling(
@@ -252,10 +390,11 @@ impl<'a> Planner<'a> {
             source_name,
             source_noun,
             field_label,
-            target_noun: plain_table_noun(target_table),
+            target_noun: plain_table_noun(self.project, target_table),
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn transform_record(
         &mut self,
         schema: &Schema,
@@ -264,6 +403,7 @@ impl<'a> Planner<'a> {
         source_table: &str,
         source_key: &str,
         prefix: &str,
+        record_id: &str,
     ) -> Record {
         let mut out = record.clone();
         for field in fields {
@@ -281,6 +421,7 @@ impl<'a> Planner<'a> {
                 source_table,
                 source_key,
                 &path,
+                record_id,
             );
             if new_value != *value {
                 out.insert(field.name.clone(), new_value);
@@ -301,6 +442,7 @@ impl<'a> Planner<'a> {
         source_table: &str,
         source_key: &str,
         path: &str,
+        record_id: &str,
     ) -> Value {
         if let Some(field) = field
             && matches!(ty, FieldType::Int { .. })
@@ -320,12 +462,12 @@ impl<'a> Planner<'a> {
             match value {
                 Value::Ref(RefValue::Dangling(id)) if *id > 0 => {
                     if let Some(key) = self.key_for_id(&target_table, *id) {
-                        self.record_linked(source_table);
+                        self.record_linked(source_table, record_id);
                         Value::Ref(RefValue::Key(key))
                     } else {
                         // Quest NPC behaviour ids are free rule ids when no
                         // quest file has that number (D20), not broken links.
-                        if !(field.role(&Role::BehaviorId) && target_table == "quests") {
+                        if !crate::quest::is_quest_behavior(&field.roles, Some(&target_table)) {
                             self.record_dangling(
                                 source_table,
                                 source_key,
@@ -342,11 +484,11 @@ impl<'a> Planner<'a> {
                     if let Ok(id) = u32::try_from(*number)
                         && let Some(key) = self.key_for_id(&target_table, id)
                     {
-                        self.record_linked(source_table);
+                        self.record_linked(source_table, record_id);
                         return Value::Ref(RefValue::Key(key));
                     }
                     if let Ok(id) = u32::try_from(*number)
-                        && !(field.role(&Role::BehaviorId) && target_table == "quests")
+                        && !crate::quest::is_quest_behavior(&field.roles, Some(&target_table))
                     {
                         self.record_dangling(
                             source_table,
@@ -363,10 +505,26 @@ impl<'a> Planner<'a> {
             }
         } else {
             match (ty, value) {
-                (FieldType::Struct(subfields), Value::Struct(inner)) => Value::Struct(
-                    self.transform_record(schema, subfields, inner, source_table, source_key, path),
-                ),
+                (FieldType::Struct(subfields), Value::Struct(inner)) => {
+                    Value::Struct(self.transform_record(
+                        schema,
+                        subfields,
+                        inner,
+                        source_table,
+                        source_key,
+                        path,
+                        record_id,
+                    ))
+                }
                 (FieldType::List { item, .. }, Value::List(values)) => {
+                    let element_ref = field
+                        .and_then(|field| field.element_reference.as_ref())
+                        .and_then(|reference| match reference {
+                            FieldRef::Table(table) => Some(table.clone()),
+                            FieldRef::Polymorphic { .. } => None,
+                        });
+                    let element_label = field
+                        .map(|field| field_label(field, &field.presentation_for(scope_record)));
                     let converted = values
                         .iter()
                         .enumerate()
@@ -381,6 +539,7 @@ impl<'a> Planner<'a> {
                                         source_table,
                                         source_key,
                                         &element_path,
+                                        record_id,
                                     ))
                                 }
                                 (FieldType::List { .. }, _) => self.transform_value(
@@ -393,7 +552,54 @@ impl<'a> Planner<'a> {
                                     source_table,
                                     source_key,
                                     &element_path,
+                                    record_id,
                                 ),
+                                (FieldType::Int { .. }, element) if element_ref.is_some() => {
+                                    let table = element_ref.as_deref().expect("checked");
+                                    match element {
+                                        Value::Ref(RefValue::Dangling(id)) if *id > 0 => {
+                                            if let Some(key) = self.key_for_id(table, *id) {
+                                                self.record_linked(source_table, record_id);
+                                                Value::Ref(RefValue::Key(key))
+                                            } else {
+                                                self.record_dangling(
+                                                    source_table,
+                                                    source_key,
+                                                    element_path.clone(),
+                                                    element_label
+                                                        .clone()
+                                                        .unwrap_or_else(|| humanize(path)),
+                                                    *id,
+                                                    table,
+                                                );
+                                                element.clone()
+                                            }
+                                        }
+                                        Value::Int(number) if *number > 0 => {
+                                            if let Ok(id) = u32::try_from(*number)
+                                                && let Some(key) = self.key_for_id(table, id)
+                                            {
+                                                self.record_linked(source_table, record_id);
+                                                Value::Ref(RefValue::Key(key))
+                                            } else {
+                                                if let Ok(id) = u32::try_from(*number) {
+                                                    self.record_dangling(
+                                                        source_table,
+                                                        source_key,
+                                                        element_path.clone(),
+                                                        element_label
+                                                            .clone()
+                                                            .unwrap_or_else(|| humanize(path)),
+                                                        id,
+                                                        table,
+                                                    );
+                                                }
+                                                element.clone()
+                                            }
+                                        }
+                                        _ => element.clone(),
+                                    }
+                                }
                                 _ => element.clone(),
                             }
                         })
@@ -424,8 +630,15 @@ impl<'a> Planner<'a> {
                 let Some(old) = records.get(key) else {
                     continue;
                 };
-                let new =
-                    self.transform_record(schema, &schema.fields, old, &table, key.as_str(), "");
+                let new = self.transform_record(
+                    schema,
+                    &schema.fields,
+                    old,
+                    &table,
+                    key.as_str(),
+                    "",
+                    key.as_str(),
+                );
                 if new == *old {
                     continue;
                 }
@@ -476,6 +689,7 @@ impl<'a> Planner<'a> {
                         &table,
                         owner_key.as_str(),
                         &prefix,
+                        &format!("{}/{}", owner_key.as_str(), index),
                     );
                     if new == *old {
                         continue;
@@ -516,6 +730,7 @@ impl<'a> Planner<'a> {
                     "maps",
                     key.as_str(),
                     "map",
+                    key.as_str(),
                 );
                 if new_header != map.header {
                     for field in &schema.fields {
@@ -548,6 +763,7 @@ impl<'a> Planner<'a> {
                                 "maps",
                                 key.as_str(),
                                 &prefix,
+                                key.as_str(),
                             ));
                         }
                         if new_records != *old_records {
@@ -656,17 +872,13 @@ fn humanize(name: &str) -> String {
     }
 }
 
-fn plain_table_noun(table: &str) -> String {
-    match table {
-        "npcs" => "NPC".to_owned(),
-        "skill_masters" => "skill master".to_owned(),
-        other => table_singular(other).replace('_', " "),
-    }
+fn plain_table_noun(project: &Project, table: &str) -> String {
+    table_labels(project, table).singular
 }
 
 fn source_description(project: &Project, table: &str, key_str: &str) -> (String, String) {
     let Ok(key) = Key::new(key_str) else {
-        return (key_str.to_owned(), plain_table_noun(table));
+        return (key_str.to_owned(), plain_table_noun(project, table));
     };
     if table == "maps" {
         let name = project
@@ -677,7 +889,7 @@ fn source_description(project: &Project, table: &str, key_str: &str) -> (String,
                 Some(map_display_name(&key, map, schema))
             })
             .unwrap_or_else(|| plain_map_name(&key));
-        return (name, plain_table_noun(table));
+        return (name, plain_table_noun(project, table));
     }
     if table == "quests" {
         let name = project
@@ -693,7 +905,7 @@ fn source_description(project: &Project, table: &str, key_str: &str) -> (String,
                     .and_then(|source| quest_source_name(&source.text))
             })
             .unwrap_or_else(|| plain_record_name(table, &key));
-        return (name, plain_table_noun(table));
+        return (name, plain_table_noun(project, table));
     }
     let schema = project.schema(table);
     let owner_table = schema
@@ -713,7 +925,7 @@ fn source_description(project: &Project, table: &str, key_str: &str) -> (String,
             }
         })
         .unwrap_or_else(|| plain_record_name(table, &key));
-    (name, plain_table_noun(table))
+    (name, plain_table_noun(project, table))
 }
 
 fn resolve_reference_table(
@@ -746,10 +958,19 @@ fn plan_project(project: &Project) -> Plan {
 fn report_from(plan: &Plan) -> LinkReport {
     LinkReport {
         linked: plan.linked.clone(),
+        linked_records: plan.linked_records.clone(),
+        labels: plan.labels.clone(),
         quest_entries: plan.quest_entries,
         dangling_refs: plan.dangling_refs.clone(),
         dangling_warnings: plan.dangling_warnings.clone(),
     }
+}
+
+/// Number of reference numbers and quest arguments that a linking pass would
+/// resolve right now, without building the undo command.
+pub fn linkable_count(project: &Project) -> usize {
+    let plan = plan_project(project);
+    plan.linked.values().sum::<usize>() + plan.quest_entries
 }
 
 /// Links unresolved numbers in the whole project to record keys and returns
@@ -1056,6 +1277,112 @@ mod tests {
         assert!(second.is_empty(), "{}", second.summary());
         assert_eq!(second.quest_entries, 0);
         assert!(second.dangling_refs.is_empty());
+    }
+
+    #[test]
+    fn links_primitive_list_element_references_and_indexes_them() {
+        let mut project = Project::from_preset("0.3.x", "Element Links").unwrap();
+        let heal = key("heal");
+        project
+            .lock
+            .insert_if_missing("spells", heal.clone(), 5)
+            .unwrap();
+        let spells = project.schema("spells").unwrap().clone();
+        let mut spell = crate::record::default_record(&spells);
+        spell.insert("name".into(), Value::Str("Heal".into()));
+        project.insert_record("spells", heal.clone(), spell);
+
+        let masters = project.schema("skill_masters").unwrap().clone();
+        let mut master = crate::record::default_record(&masters);
+        master.insert("name".into(), Value::Str("Trainer".into()));
+        let mut row = Record::new();
+        row.insert("skill_id".into(), Value::Ref(RefValue::Dangling(5)));
+        row.insert(
+            "skill_requirements".into(),
+            Value::List(vec![
+                Value::Int(5),
+                Value::Ref(RefValue::Dangling(5)),
+                Value::Ref(RefValue::None),
+                Value::Int(0),
+            ]),
+        );
+        master.insert("skills".into(), Value::List(vec![Value::Struct(row)]));
+        project.insert_record("skill_masters", key("trainer"), master);
+
+        let report = link_project(&mut project);
+        let record = &project.tables["skill_masters"][&key("trainer")];
+        let Value::List(rows) = &record["skills"] else {
+            panic!("skills list");
+        };
+        let Value::Struct(row) = &rows[0] else {
+            panic!("skill row");
+        };
+        assert_eq!(row["skill_id"], Value::Ref(RefValue::Key(heal.clone())));
+        assert_eq!(
+            row["skill_requirements"],
+            Value::List(vec![
+                Value::Ref(RefValue::Key(heal.clone())),
+                Value::Ref(RefValue::Key(heal.clone())),
+                Value::Ref(RefValue::None),
+                Value::Int(0),
+            ])
+        );
+        assert_eq!(report.linked_count("skill_masters"), 1);
+        assert_eq!(
+            report.summary(),
+            "Linked 1 skill master",
+            "one record linked several times counts once"
+        );
+        assert!(
+            report.dangling_refs.is_empty(),
+            "{:?}",
+            report.dangling_refs
+        );
+
+        let refs = crate::index::RefIndex::build(&project);
+        let sites: Vec<&str> = refs
+            .refs_to("spells", &heal)
+            .iter()
+            .map(|site| site.path.as_str())
+            .collect();
+        assert!(sites.contains(&"skills[0].skill_id"), "{sites:?}");
+        assert!(
+            sites.contains(&"skills[0].skill_requirements[0]"),
+            "{sites:?}"
+        );
+        assert!(
+            sites.contains(&"skills[0].skill_requirements[1]"),
+            "{sites:?}"
+        );
+    }
+
+    #[test]
+    fn summary_uses_schema_labels_record_counts_and_largest_first() {
+        let project = Project::from_preset("0.3.x", "Summary").unwrap();
+        let mut report = LinkReport::default();
+        for table in ["npcs", "inns", "items"] {
+            report
+                .labels
+                .insert(table.to_owned(), table_labels(&project, table));
+        }
+        report.linked_records.insert(
+            "npcs".to_owned(),
+            ["a", "b", "c"].into_iter().map(str::to_owned).collect(),
+        );
+        report.linked.insert("npcs".to_owned(), 9);
+        report.linked_records.insert(
+            "inns".to_owned(),
+            ["inn_a", "inn_b"].into_iter().map(str::to_owned).collect(),
+        );
+        report.linked_records.insert(
+            "items".to_owned(),
+            ["sword".to_owned()].into_iter().collect(),
+        );
+        report.quest_entries = 7;
+        assert_eq!(
+            report.summary(),
+            "Linked 3 NPCs, 2 inns, 1 item and 7 quest entries"
+        );
     }
 
     #[test]

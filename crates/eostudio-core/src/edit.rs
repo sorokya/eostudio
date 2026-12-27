@@ -465,7 +465,20 @@ impl Command {
                         ),
                     });
                 }
-                validate_type(resolved.schema, item, value, path)
+                let element_reference = resolved
+                    .reference
+                    .as_ref()
+                    .and_then(|scope| scope.field.element_reference.as_ref());
+                if element_reference.is_some() && matches!(item.as_ref(), FieldType::Int { .. }) {
+                    validate_reference_value(
+                        resolved.schema,
+                        item,
+                        value,
+                        path.index(*index).as_str(),
+                    )
+                } else {
+                    validate_type(resolved.schema, item, value, &path.index(*index))
+                }
             }
             Self::RemoveListItem {
                 target,
@@ -1262,6 +1275,46 @@ impl Command {
                 mutate(project, refs, target, path, Mutation::Set(old))?;
                 Ok(true)
             }
+            Self::SetQuestSource { key, old, new } => {
+                if project.quests.get(key) != Some(new) {
+                    return Ok(false);
+                }
+                apply_set_quest_source(project, refs, key, new, old)?;
+                Ok(true)
+            }
+            Self::SetMapHeader {
+                map,
+                path,
+                old: _,
+                new,
+            } => {
+                if map_header_value_at(project, map, path).ok().as_ref() != Some(new) {
+                    return Ok(false);
+                }
+                self.revert(project, refs)?;
+                Ok(true)
+            }
+            Self::SetMapEntityTiles {
+                key,
+                layer,
+                old,
+                new,
+            } => {
+                let current = project
+                    .map_documents
+                    .get(key)
+                    .and_then(|document| document.entity_layers.get(layer));
+                if current != Some(new) {
+                    return Ok(false);
+                }
+                if let Some(document) = project.map_documents.get_mut(key) {
+                    document.entity_layers.insert(layer.clone(), old.clone());
+                }
+                if let Some(document) = project.map_documents.get(key) {
+                    refs.update_map(key, None, Some(document));
+                }
+                Ok(true)
+            }
             _ => {
                 self.revert(project, refs)?;
                 Ok(true)
@@ -1291,6 +1344,46 @@ impl Command {
                     return Ok(false);
                 }
                 mutate(project, refs, target, path, Mutation::Set(new))?;
+                Ok(true)
+            }
+            Self::SetQuestSource { key, old, new } => {
+                if project.quests.get(key) != Some(old) {
+                    return Ok(false);
+                }
+                apply_set_quest_source(project, refs, key, old, new)?;
+                Ok(true)
+            }
+            Self::SetMapHeader {
+                map,
+                path,
+                old,
+                new: _,
+            } => {
+                if map_header_value_at(project, map, path).ok().as_ref() != Some(old) {
+                    return Ok(false);
+                }
+                self.apply(project, refs)?;
+                Ok(true)
+            }
+            Self::SetMapEntityTiles {
+                key,
+                layer,
+                old,
+                new,
+            } => {
+                let current = project
+                    .map_documents
+                    .get(key)
+                    .and_then(|document| document.entity_layers.get(layer));
+                if current != Some(old) {
+                    return Ok(false);
+                }
+                if let Some(document) = project.map_documents.get_mut(key) {
+                    document.entity_layers.insert(layer.clone(), new.clone());
+                }
+                if let Some(document) = project.map_documents.get(key) {
+                    refs.update_map(key, None, Some(document));
+                }
                 Ok(true)
             }
             _ => {
@@ -2504,6 +2597,8 @@ fn validate_resolved_value(
 ) -> Result<(), EditError> {
     if let Some(scope) = &resolved.reference {
         validate_field_value(schema, scope.field, value, path)
+    } else if resolved.element_reference.is_some() && matches!(resolved.ty, FieldType::Int { .. }) {
+        validate_reference_value(schema, resolved.ty, value, path.as_str())
     } else {
         validate_type(schema, resolved.ty, value, path)
     }
@@ -3489,6 +3584,9 @@ struct Resolved<'a> {
     ty: &'a FieldType,
     value: &'a Value,
     reference: Option<RefScope<'a>>,
+    /// The field's primitive list element reference when the path names a list
+    /// element with `of.ref`.
+    element_reference: Option<&'a FieldRef>,
 }
 
 fn resolve_in_record<'a>(
@@ -3523,9 +3621,16 @@ fn resolve_in_record<'a>(
                 fields,
                 field,
             }),
+            element_reference: None,
         });
     }
-    resolve_in_value(schema, &field.ty, value, &steps[1..])
+    resolve_in_value(
+        schema,
+        &field.ty,
+        value,
+        &steps[1..],
+        field.element_reference.as_ref(),
+    )
 }
 
 fn resolve_in_value<'a>(
@@ -3533,6 +3638,7 @@ fn resolve_in_value<'a>(
     ty: &'a FieldType,
     value: &'a Value,
     steps: &[Step],
+    element_reference: Option<&'a FieldRef>,
 ) -> Result<Resolved<'a>, EditError> {
     if steps.is_empty() {
         return Ok(Resolved {
@@ -3540,6 +3646,7 @@ fn resolve_in_value<'a>(
             ty,
             value,
             reference: None,
+            element_reference,
         });
     }
     match (ty, &steps[0]) {
@@ -3553,7 +3660,12 @@ fn resolve_in_value<'a>(
                 index: *index,
                 len: items.len(),
             })?;
-            resolve_in_value(schema, item, element, &steps[1..])
+            let element_reference = if matches!(item.as_ref(), FieldType::Int { .. }) {
+                element_reference
+            } else {
+                None
+            };
+            resolve_in_value(schema, item, element, &steps[1..], element_reference)
         }
         (FieldType::Struct(subfields), Step::Field(_)) => {
             let Value::Struct(record) = value else {
@@ -3664,6 +3776,9 @@ pub struct ReferenceInfo {
     /// discriminator maps to no table.
     pub table: Option<String>,
     pub value: Value,
+    /// The field is the quest NPC behaviour id (D20): numbers with no quest
+    /// record are free rule ids, not broken references.
+    pub quest_behavior: bool,
 }
 
 /// Returns reference information when `path` names a reference field.
@@ -3673,17 +3788,31 @@ pub fn reference_info(
     path: &FieldPath,
 ) -> Result<Option<ReferenceInfo>, EditError> {
     let resolved = resolve_path(project, target, path)?;
-    let Some(scope) = resolved.reference else {
+    if let Some(scope) = resolved.reference {
+        if scope.field.reference.is_none() {
+            return Ok(None);
+        }
+        let table = target_table(scope.field, scope.fields, resolved.schema, scope.record)
+            .map(str::to_owned);
+        let quest_behavior =
+            crate::quest::is_quest_behavior(scope.field.roles_for(scope.record), table.as_deref());
+        return Ok(Some(ReferenceInfo {
+            table,
+            value: resolved.value.clone(),
+            quest_behavior,
+        }));
+    }
+    let Some(element_reference) = resolved.element_reference else {
         return Ok(None);
     };
-    if scope.field.reference.is_none() {
-        return Ok(None);
-    }
-    let table =
-        target_table(scope.field, scope.fields, resolved.schema, scope.record).map(str::to_owned);
+    let table = match element_reference {
+        FieldRef::Table(table) => Some(table.clone()),
+        FieldRef::Polymorphic { .. } => None,
+    };
     Ok(Some(ReferenceInfo {
         table,
         value: resolved.value.clone(),
+        quest_behavior: false,
     }))
 }
 
@@ -3789,9 +3918,11 @@ pub fn validate_value(
 ) -> Result<(), EditError> {
     let resolved = resolve_path(project, target, path)?;
     if let Some(scope) = resolved.reference
-        && scope.field.reference.is_some()
-        && matches!(resolved.ty, FieldType::Int { .. })
+        && (scope.field.reference.is_some() || scope.field.element_reference.is_some())
     {
+        return validate_field_value(resolved.schema, scope.field, value, path);
+    }
+    if resolved.element_reference.is_some() && matches!(resolved.ty, FieldType::Int { .. }) {
         return validate_reference_value(resolved.schema, resolved.ty, value, path.as_str());
     }
     validate_type(resolved.schema, resolved.ty, value, path)
@@ -3980,6 +4111,36 @@ fn validate_field_value(
     if field.reference.is_some() && matches!(field.ty, FieldType::Int { .. }) {
         return validate_reference_value(schema, &field.ty, value, path.as_str());
     }
+    if let (
+        FieldType::List {
+            item,
+            min_items,
+            max_items,
+        },
+        Some(FieldRef::Table(_)),
+    ) = (&field.ty, &field.element_reference)
+        && matches!(item.as_ref(), FieldType::Int { .. })
+    {
+        let Value::List(values) = value else {
+            return Err(EditError::InvalidValue {
+                path: path.to_string(),
+                reason: "expected a list".to_owned(),
+            });
+        };
+        if values.len() < *min_items as usize || values.len() > *max_items as usize {
+            return Err(EditError::InvalidValue {
+                path: path.to_string(),
+                reason: format!(
+                    "list has {} item(s), allowed {min_items}..={max_items}",
+                    values.len()
+                ),
+            });
+        }
+        for (index, element) in values.iter().enumerate() {
+            validate_reference_value(schema, item, element, path.index(index).as_str())?;
+        }
+        return Ok(());
+    }
     validate_type(schema, &field.ty, value, path)
 }
 
@@ -4000,6 +4161,13 @@ pub fn default_list_item(
             path: path.to_string(),
         });
     };
+    if info
+        .reference
+        .is_some_and(|field| field.element_reference.is_some())
+        && matches!(item.as_ref(), FieldType::Int { .. })
+    {
+        return Ok(Value::Ref(RefValue::None));
+    }
     Ok(default_value_for_type(info.schema, item))
 }
 
