@@ -16,6 +16,7 @@ schema roles and references, never by hard-coded field names.
 | Code | Severity | Meaning | How to fix |
 |---|---|---|---|
 | `dangling-ref` | error | A reference retains a numeric id from an import because no record had that id (`Value::Ref(Dangling(id))`). | Re-link the field to an existing record with a key, or clear it if the target is optional; check the import report for the missing source id. |
+| `linkable-numbers` | info | The app's Problems panel adds one project hint when unresolved numbers can be linked to existing records. It is computed in the background and is not emitted by `validate()`. | Double-click the row or use its context menu to run Link Numbers to Records. |
 | `missing-ref` | error | A reference names a key that does not exist in the target table (or map/quest). | Pick an existing key, create the missing record, or clear the reference. |
 | `value-out-of-bounds` | error | An integer is outside its field encoding's storage capacity, or a string exceeds its `max_length`. | Correct the value to the encoding capacity; imported data always fits the capacity. |
 | `value-out-of-range` | warning | An integer fits its field encoding's capacity but is outside the schema's game range (`min..=max`), naming the field and range. The value still imports, loads and exports byte-identically. | Correct the value to the game range, or update the project's schema if the data legitimately needs a wider field. |

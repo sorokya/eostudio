@@ -17,11 +17,11 @@ use eostudio_core::schema_update::{SchemaUpdateItem, SchemaUpdateOp};
 use eostudio_core::search::{SearchLocation, SearchMatch};
 use eostudio_core::validate::{
     BEHAVIOR_TARGET_MISSING, BROKEN_FILE, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF,
-    ENTITY_REQUIRES, HELP_BROKEN_LINK, HELP_ENCODING, HELP_UNKNOWN_TAG, LEVEL_ABOVE_CAP, LIST_SIZE,
-    Location, MERGE_CONFLICT, MISSING_GRAPHIC, MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP,
-    SPAWN_OFF_MAP, STRING_ENCODING, TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP,
-    UNREADABLE_REF, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE, WARP_OFF_MAP, WARP_TARGET_OFF_MAP,
-    WORD_FILTER_DELIMITER,
+    ENTITY_REQUIRES, HELP_BROKEN_LINK, HELP_ENCODING, HELP_UNKNOWN_TAG, LEVEL_ABOVE_CAP,
+    LINKABLE_NUMBERS, LIST_SIZE, Location, MERGE_CONFLICT, MISSING_GRAPHIC, MISSING_REF,
+    ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP, STRING_ENCODING, TILE_OFF_MAP,
+    UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, UNREADABLE_REF, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE,
+    WARP_OFF_MAP, WARP_TARGET_OFF_MAP, WORD_FILTER_DELIMITER,
 };
 use eostudio_formats::loss::{LossAction, LossEntry};
 
@@ -1931,6 +1931,7 @@ fn role_label(role: &Role) -> String {
 /// available in the row tooltip and docs.
 pub fn problem_category(code: &str) -> String {
     let category = match code {
+        LINKABLE_NUMBERS => "Link numbers",
         DANGLING_REF | MISSING_REF => "Missing reference",
         UNREADABLE_REF | BROKEN_FILE => "File can't be read",
         MERGE_CONFLICT => "Merge conflict",
@@ -1967,6 +1968,9 @@ pub fn problem_category(code: &str) -> String {
 /// Display location for a problem row (record/map/help/quest display name,
 /// never a raw path or key).
 pub fn problem_location(project: Option<&Project>, problem: &Problem) -> String {
+    if problem.code == LINKABLE_NUMBERS {
+        return "Project".to_owned();
+    }
     match &problem.location {
         Location::Record { table, key, .. } => record_name_opt(project, table, key),
         Location::Attached {
@@ -2024,6 +2028,7 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
 pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
     let raw = problem.message.trim();
     match problem.code {
+        LINKABLE_NUMBERS => return raw.to_owned(),
         DANGLING_REF => {
             if let Some((id, table)) = parse_dangling(raw) {
                 let subject = problem_subject(project, &problem.location);

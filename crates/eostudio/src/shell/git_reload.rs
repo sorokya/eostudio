@@ -95,6 +95,7 @@ pub(crate) fn reload_project_from_disk(app: &mut App, ui: &mut Ui<Msg>) -> bool 
         project: Arc::new(project),
         refs: Arc::new(refs),
         problems: problems.clone(),
+        linkable_numbers: 0,
         load_ms: 0,
         validate_ms: 0,
     });
@@ -156,7 +157,8 @@ pub(crate) fn reload_project_from_disk(app: &mut App, ui: &mut Ui<Msg>) -> bool 
     }
 
     app.apply_project_effects(ui, &[]);
-    app.load_problems(ui, problems, 0);
+    app.load_problems(ui, problems, 0, 0);
+    app.refresh_linkable_numbers_background(ui);
 
     let schema_docs: Vec<DocKey> = app
         .documents

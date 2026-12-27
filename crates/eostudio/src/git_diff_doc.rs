@@ -906,8 +906,14 @@ fn format_diff_value(
                     Some(FieldRef::Table(table)) => Some(table.clone()),
                     _ => None,
                 });
-        let (text, _error, resolved) =
-            crate::editor::record::format_ref_value(project, target.as_deref(), value);
+        let quest_behavior =
+            eostudio_core::quest::is_quest_behavior(field.roles_for(record), target.as_deref());
+        let (text, _error, resolved) = crate::editor::record::format_ref_value(
+            project,
+            target.as_deref(),
+            value,
+            quest_behavior,
+        );
         let text = match value {
             Value::Ref(RefValue::Key(key)) if resolved && text != key.as_str() => {
                 format!("{text} ({key})")
@@ -966,6 +972,7 @@ fn format_diff_value(
         None,
         Some(value),
         Some(schema),
+        false,
     );
     DiffCell {
         text: crate::editor::record::format_value_with_unit(

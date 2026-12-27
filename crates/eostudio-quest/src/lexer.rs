@@ -359,7 +359,7 @@ impl<'a> Lexer<'a> {
                     DiagnosticCode::InvalidReference,
                     crate::diagnostics::Severity::Error,
                     format!(
-                        "invalid symbolic reference '{raw}'; expected @item:, @npc:, @map:, @class: or @spell:"
+                        "invalid symbolic reference '{raw}'; expected @item:, @npc:, @map:, @class:, @spell: or @quest:"
                     ),
                     span,
                 );
