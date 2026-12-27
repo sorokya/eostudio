@@ -296,6 +296,7 @@ pub fn mirror_selection_command(
     view: &crate::map_doc::MapDocument,
     selection: Selection,
     scope: ClipboardScope,
+    exact_replace: bool,
     left_right: bool,
 ) -> Result<(Option<Command>, Selection), String> {
     let width = map_width(map, schema);
@@ -351,7 +352,7 @@ pub fn mirror_selection_command(
         map,
         &mirrored,
         (new_selection.x0, new_selection.y0),
-        true,
+        exact_replace,
         Some(selection),
     );
     Ok((outcome.command, new_selection))

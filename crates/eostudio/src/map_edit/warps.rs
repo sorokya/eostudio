@@ -751,19 +751,28 @@ fn apply_source_edit(
         return false;
     };
     let doc_key = app.documents[index].key.clone();
-    let Some(command) = app.open.as_ref().and_then(|open| {
-        replace_records_command(
+    let Some((command, label)) = app.open.as_ref().and_then(|open| {
+        let command = replace_records_command(
             &open.project,
             &source.map_key,
             &source.layer,
             source.tile,
             source.records.clone(),
-        )
+        )?;
+        let schema = open.project.map_schema()?;
+        let def = schema.entity_layer(&source.layer)?;
+        Some((
+            command,
+            format!(
+                "Edit {}",
+                crate::map_edit::entity_edit::singular_layer_name(def)
+            ),
+        ))
     }) else {
         return false;
     };
     let command = Command::WithLabel {
-        label: format!("Edit {}", source.layer),
+        label,
         command: Box::new(command),
     };
     let applied = app.execute_command(ui, &doc_key, command, false).is_ok();

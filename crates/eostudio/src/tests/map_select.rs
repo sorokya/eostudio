@@ -2121,6 +2121,100 @@ fn r2_mb_mirror_non_square_moves_contents_follows_scope_and_refuses_overflow() {
 }
 
 #[test]
+fn r2_mb_mirror_follows_exact_replace_for_new_area() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mb-mirror-exact") else {
+        eprintln!("skipping mirror exact test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let schema = project.map_schema().unwrap().clone();
+    let ground_key = schema.map.as_ref().unwrap().graphic_layers[0].key.clone();
+    // One wide column moved by Left-Right becomes two rows: (0, 2) is the
+    // new tile outside the old area and mirrors the empty source tile (1, 1).
+    send_command(
+        &mut h,
+        &doc,
+        Command::Composite(vec![
+            Command::SetMapGraphicTile {
+                key: key.clone(),
+                layer: ground_key.clone(),
+                x: 0,
+                y: 2,
+                old: None,
+                new: Some(10),
+            },
+            Command::SetMapGraphicTile {
+                key: key.clone(),
+                layer: ground_key.clone(),
+                x: 1,
+                y: 2,
+                old: None,
+                new: Some(5),
+            },
+        ]),
+    );
+    center_on(&mut h, &doc, (1, 1));
+    send_tool(&mut h, &doc, Tool::Select);
+    drag_tiles(&mut h, &doc, (1, 1), (1, 2));
+    send_edit(&mut h, &doc, MapEditMsg::MirrorLeftRight);
+    let mirrored = project_map(&h, &key);
+    assert_eq!(
+        map_model::graphic_cell(&mirrored, &ground_key, 0, 2),
+        Some(10),
+        "default Exact Replace off leaves content outside the old area under an empty mirrored cell"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&mirrored, &ground_key, 1, 2),
+        Some(5),
+        "the mirrored non-empty cell lands in the overlapping new area"
+    );
+
+    let exact_key = create_small_map(&mut h, &doc, 6, 6);
+    let exact_doc = DocKey::Map(exact_key.clone());
+    send_command(
+        &mut h,
+        &exact_doc,
+        Command::Composite(vec![
+            Command::SetMapGraphicTile {
+                key: exact_key.clone(),
+                layer: ground_key.clone(),
+                x: 0,
+                y: 2,
+                old: None,
+                new: Some(10),
+            },
+            Command::SetMapGraphicTile {
+                key: exact_key.clone(),
+                layer: ground_key.clone(),
+                x: 1,
+                y: 2,
+                old: None,
+                new: Some(5),
+            },
+        ]),
+    );
+    send_edit(
+        &mut h,
+        &exact_doc,
+        MapEditMsg::SetPasteExactReplace { exact: true },
+    );
+    center_on(&mut h, &exact_doc, (1, 1));
+    send_tool(&mut h, &exact_doc, Tool::Select);
+    drag_tiles(&mut h, &exact_doc, (1, 1), (1, 2));
+    send_edit(&mut h, &exact_doc, MapEditMsg::MirrorLeftRight);
+    let exact = project_map(&h, &exact_key);
+    assert_eq!(
+        map_model::graphic_cell(&exact, &ground_key, 0, 2),
+        None,
+        "Exact Replace clears content outside the old area under an empty mirrored cell"
+    );
+    assert_eq!(map_model::graphic_cell(&exact, &ground_key, 1, 2), Some(5));
+}
+
+#[test]
 fn r2_mb_handles_omit_middle_edges_on_small_selections_at_half_zoom() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mb-handles") else {
         eprintln!("skipping handle test: test data missing");
@@ -2345,6 +2439,7 @@ fn perf_largest_map_select_actions_release() {
         view,
         selection,
         scope,
+        false,
         true,
     );
     assert!(mirrored.is_ok(), "mirroring the whole largest map fits");

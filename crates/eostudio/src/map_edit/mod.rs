@@ -1357,6 +1357,7 @@ fn mirror_current(
             view,
             selection,
             app.clipboard_scope,
+            app.paste_exact_replace,
             left_right,
         )
     };

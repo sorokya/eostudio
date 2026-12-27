@@ -6384,6 +6384,21 @@ fn r2_mb_picker_does_not_ask_when_a_return_warp_already_lands_near_source() {
         1,
         "no duplicate return warp is created"
     );
+    r2_mb_focus_view(&mut h, &doc_a);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let restored_a = project_map(&h, &key_a);
+    let restored = &map_model::entity_layer_records(&restored_a, &warp_def.key)[0];
+    assert_eq!(
+        crate::map_edit::record_value_path(restored, "to.x"),
+        Some(&Value::Int(3))
+    );
+    let status = h.app().status;
+    assert_eq!(
+        h.ui()[status].text(0),
+        Some("Undid: Edit warp"),
+        "a source warp edit uses the plain entity name in its undo label"
+    );
 }
 
 // ---------------------------------------------------------------------------
