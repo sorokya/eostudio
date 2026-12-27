@@ -61,7 +61,6 @@ pub const PREVIEW_HOST_WIDTH: i32 = preview::ITEM_PREVIEW_GROUP_WIDTH + 2 * GROU
 const MIN_RECORD_WIDTH: i32 = 280;
 const HEADER_RIGHT_MARGIN: i32 = 8;
 const FALLBACK_WIDTH: i32 = 850;
-const TAB_CONTENT_WIDTH_DELTA: i32 = 30;
 pub(crate) const TAB_MARGIN: i32 = 8;
 pub(crate) const TAB_CONTENT_TOP: i32 = 9;
 pub(crate) const TAB_BOTTOM: i32 = 4;
@@ -1120,12 +1119,17 @@ impl RecordEditor {
                         0,
                     );
                 }
+                let section_margin = if ui[section.group].is_framed() {
+                    margin
+                } else {
+                    0
+                };
                 for (index, item) in section.items.iter().enumerate() {
                     match item {
                         TabItem::Scalar(cell) => audit_scalar_cell(
                             ui,
                             group_rect,
-                            margin,
+                            section_margin,
                             &format!("{} / {} field {index}", tab.caption, section.caption),
                             cell,
                             &self.fields,
@@ -1134,7 +1138,7 @@ impl RecordEditor {
                         TabItem::List(cell) => audit_list_cell(
                             ui,
                             group_rect,
-                            margin,
+                            section_margin,
                             &format!("{} / {}", tab.caption, section.caption),
                             index,
                             cell,
@@ -5069,14 +5073,7 @@ pub fn layout_editor_in(
     let mut placements: Vec<(usize, i32, usize, i32, i32)> = Vec::new();
     let mut header_row_count = 1usize;
     if !header_cells.is_empty() && all_in_one_required <= header_available {
-        let mut widths = cell_required_widths.clone();
-        let spare = header_available - all_in_one_required;
-        if spare > 0
-            && let Some(wide) = header_cells.iter().position(is_wide_header)
-        {
-            widths[wide] += spare;
-        }
-        for (index, width) in widths.into_iter().enumerate() {
+        for (index, width) in cell_required_widths.iter().copied().enumerate() {
             placements.push((index, index as i32, 0, 1, width));
         }
     } else if !header_cells.is_empty() {
@@ -5232,7 +5229,6 @@ pub fn layout_editor_in(
         HELP_COLLAPSED_HEIGHT
     };
     editor.help_height.set(help_height);
-    let content_width = (width - TAB_CONTENT_WIDTH_DELTA).max(120);
     // Let each section fit as many compact label/control pairs per row as its
     // own width allows; the per-section loop falls back to fewer columns.
     let cols = 3;
@@ -5251,9 +5247,23 @@ pub fn layout_editor_in(
                 .map(|rect| rect.height - 4)
         })
         .unwrap_or(110);
+    // A scroll box only takes the scroll-bar gutter from its page width while
+    // its vertical scroll bar is really shown; tabs keep the full width when
+    // their content fits.
+    let scroll_border = 4;
+    let scroll_bar = ui.theme_metrics().scrollbar_size.max(0);
+    let full_content_width = (width - scroll_border).max(120);
     let tab_count = editor.tab_layouts.len();
     for index in 0..tab_count {
-        layout_tab(ui, editor, index, content_width, cols, max_tab_height);
+        layout_tab(ui, editor, index, full_content_width, cols, max_tab_height);
+        let overflows = editor
+            .tab_layouts
+            .get(index)
+            .is_some_and(|tab| tab.content_height.get() > max_tab_height);
+        if overflows {
+            let content_width = (full_content_width - scroll_bar).max(120);
+            layout_tab(ui, editor, index, content_width, cols, max_tab_height);
+        }
     }
     if let Some(tab) = editor.tab_layouts.get(editor.active_tab) {
         editor.scroll = tab.scroll;
@@ -5290,6 +5300,7 @@ struct GridColumnWidths {
     desired: Vec<i32>,
     natural: Vec<i32>,
     flexible: Vec<bool>,
+    free_text: Vec<bool>,
 }
 
 fn grid_column_widths(
@@ -5308,6 +5319,7 @@ fn grid_column_widths(
     let mut desired = vec![0i32; count];
     let mut natural = vec![0i32; count];
     let mut flexible = vec![false; count];
+    let mut free_text = vec![false; count];
     for col in 0..count {
         let caption = captions.get(col).map(String::as_str).unwrap_or("");
         let header_width = ui.text_size(caption, false).width + 14;
@@ -5322,12 +5334,20 @@ fn grid_column_widths(
             cell_width = cell_width.max(ui.text_size(&text, false).width + decoration);
         }
         let is_amount = column.slot.as_ref().is_some_and(|slot| slot.is_amount);
+        let is_free_text = matches!(column.ty, FieldType::String { .. })
+            && !column.reference
+            && column.computed.is_none()
+            && column.slot.is_none()
+            && !column.field.as_ref().is_some_and(field_can_have_choice);
+        free_text[col] = is_free_text;
         let raw = header_width.max(cell_width);
         let (min_width, cap) = if is_amount {
-            (34.max(header_width), 52)
+            (raw.max(1), raw.max(1))
         } else if column.reference {
             (86.max(header_width), 230)
-        } else if matches!(column.ty, FieldType::String { .. } | FieldType::Enum { .. }) {
+        } else if is_free_text {
+            (96.max(header_width), 230)
+        } else if matches!(column.ty, FieldType::Enum { .. }) {
             (76.max(header_width), 230)
         } else if column.computed.is_some() {
             (54.max(header_width), 180)
@@ -5357,6 +5377,7 @@ fn grid_column_widths(
         desired,
         natural,
         flexible,
+        free_text,
     }
 }
 
@@ -5400,6 +5421,28 @@ fn shrink_widths(widths: &mut [i32], mins: &[i32], eligible: &[usize], target: i
         let take = cap.min(remaining);
         widths[index] -= take;
         remaining -= take;
+    }
+}
+
+/// Adds `amount` pixels across `cols` in proportion to `weights`.
+fn grow_widths(widths: &mut [i32], cols: &[usize], weights: &[i32], amount: i32) {
+    let mut remaining = amount.max(0);
+    let mut weight_total: i64 = weights.iter().map(|&weight| i64::from(weight.max(0))).sum();
+    for (position, (&col, &weight)) in cols.iter().zip(weights).enumerate() {
+        if remaining <= 0 {
+            break;
+        }
+        let weight = weight.max(0);
+        let share = if position + 1 == cols.len() {
+            remaining
+        } else if weight_total > 0 {
+            ((i64::from(remaining) * i64::from(weight) / weight_total) as i32).min(remaining)
+        } else {
+            0
+        };
+        widths[col] += share;
+        remaining -= share;
+        weight_total -= i64::from(weight);
     }
 }
 
@@ -5499,6 +5542,7 @@ fn fit_record_grid_columns(
         desired,
         natural,
         flexible,
+        free_text,
     } = grid_column_widths(ui, grid, columns);
     let mut widths = desired.clone();
     let metrics = ui.theme_metrics();
@@ -5530,19 +5574,38 @@ fn fit_record_grid_columns(
     let sum: i32 = transformable.iter().map(|&col| widths[col]).sum();
     if sum > usable_for_transform {
         let mut deficit = sum - usable_for_transform;
-        let flex: Vec<usize> = transformable
+        // Columns already cut by the sensible cap shrink first so the other
+        // columns keep their readable widths.
+        let cut_flex: Vec<usize> = transformable
             .iter()
             .copied()
-            .filter(|&col| flexible[col] && widths[col] > mins[col])
+            .filter(|&col| flexible[col] && widths[col] > mins[col] && natural[col] > desired[col])
             .collect();
-        let cap: i32 = flex
+        let cap: i32 = cut_flex
             .iter()
             .map(|&col| widths[col] - mins[col])
             .sum::<i32>()
             .max(0);
         let take = deficit.min(cap);
-        shrink_widths(&mut widths, &mins, &flex, take);
+        shrink_widths(&mut widths, &mins, &cut_flex, take);
         deficit -= take;
+        if deficit > 0 {
+            let flex: Vec<usize> = transformable
+                .iter()
+                .copied()
+                .filter(|&col| {
+                    flexible[col] && widths[col] > mins[col] && !(natural[col] > desired[col])
+                })
+                .collect();
+            let cap: i32 = flex
+                .iter()
+                .map(|&col| widths[col] - mins[col])
+                .sum::<i32>()
+                .max(0);
+            let take = deficit.min(cap);
+            shrink_widths(&mut widths, &mins, &flex, take);
+            deficit -= take;
+        }
         if deficit > 0 {
             let rest: Vec<usize> = transformable
                 .iter()
@@ -5552,33 +5615,50 @@ fn fit_record_grid_columns(
             shrink_widths(&mut widths, &mins, &rest, deficit);
         }
     } else {
-        let spare = usable_for_transform - sum;
-        const MAX_STRETCH_WIDTH: i32 = 360;
-        // First give spare to columns whose full text was cut by the sensible
-        // name cap, up to that cap.
+        let mut spare = usable_for_transform - sum;
+        // Give spare width to columns whose text is cut, in proportion to how
+        // much more each one needs.
         let cut: Vec<usize> = transformable
             .iter()
             .copied()
-            .filter(|&col| natural[col] > widths[col] && widths[col] < MAX_STRETCH_WIDTH)
+            .filter(|&col| natural[col] > widths[col])
             .collect();
         if spare > 0 && !cut.is_empty() {
-            let need: i32 = cut
-                .iter()
-                .map(|&col| natural[col].min(MAX_STRETCH_WIDTH) - widths[col])
-                .sum();
+            let needs: Vec<i32> = cut.iter().map(|&col| natural[col] - widths[col]).collect();
+            let need: i32 = needs.iter().copied().sum();
             let give = spare.min(need);
-            let mut given = 0;
-            for (position, &col) in cut.iter().enumerate() {
-                let cap = (natural[col].min(MAX_STRETCH_WIDTH) - widths[col]).max(0);
-                let share = if position + 1 == cut.len() {
-                    (give - given).min(cap)
-                } else {
-                    ((i64::from(give) * i64::from(cap) / i64::from(need.max(1))) as i32).min(cap)
-                };
-                widths[col] += share;
-                given += share;
+            grow_widths(&mut widths, &cut, &needs, give);
+            spare -= give;
+        }
+        // Free text columns share the remaining spare width in proportion to
+        // their content, with a sensible minimum.
+        const FREE_TEXT_MIN_WIDTH: i32 = 120;
+        let free_text_cols: Vec<usize> = transformable
+            .iter()
+            .copied()
+            .filter(|&col| free_text[col])
+            .collect();
+        if spare > 0 && !free_text_cols.is_empty() {
+            let short: Vec<usize> = free_text_cols
+                .iter()
+                .copied()
+                .filter(|&col| widths[col] < FREE_TEXT_MIN_WIDTH)
+                .collect();
+            let needs: Vec<i32> = short
+                .iter()
+                .map(|&col| FREE_TEXT_MIN_WIDTH - widths[col])
+                .collect();
+            let min_need: i32 = needs.iter().copied().sum();
+            let top_up = spare.min(min_need);
+            grow_widths(&mut widths, &short, &needs, top_up);
+            spare -= top_up;
+            if spare > 0 {
+                let weights: Vec<i32> = free_text_cols
+                    .iter()
+                    .map(|&col| natural[col].max(FREE_TEXT_MIN_WIDTH))
+                    .collect();
+                grow_widths(&mut widths, &free_text_cols, &weights, spare);
             }
-            let _ = given;
         }
     }
     for (col, width) in widths.into_iter().enumerate() {
@@ -5588,6 +5668,31 @@ fn fit_record_grid_columns(
         if ui[grid].columns()[col].get_width() != width {
             ui[grid].set_column_width(col, width);
         }
+    }
+    // Truncated cells show their full text in a one-line tooltip.
+    let rows = ui[grid].rows();
+    let mut updates: Vec<(usize, usize, Option<String>)> = Vec::new();
+    for (col, column) in columns.iter().enumerate() {
+        let decoration = if column.reference { 8 + 20 + 17 } else { 8 };
+        let width = ui[grid].columns()[col].get_width();
+        for row in 0..rows {
+            let text = ui[grid].cell(row, col);
+            if text.is_empty() {
+                continue;
+            }
+            let cut = ui.text_size(&text, false).width + decoration > width;
+            let existing = ui[grid].cell_hint(row, col).map(str::to_owned);
+            if cut {
+                if existing.as_deref().is_none_or(str::is_empty) {
+                    updates.push((row, col, Some(text)));
+                }
+            } else if existing.as_deref() == Some(text.as_str()) {
+                updates.push((row, col, None));
+            }
+        }
+    }
+    for (row, col, hint) in updates {
+        ui[grid].set_cell_hint(row, col, hint);
     }
 }
 
@@ -5840,6 +5945,9 @@ fn layout_list_sections_page(
         if let Some(control) = tab.section_tabs {
             ui[control].set_visible(false);
         }
+        for section in &tab.sections {
+            ui[section.group].set_framed(true);
+        }
         let usable = available - gap;
         let mut widths = Vec::with_capacity(tab.sections.len());
         let mut used = 0;
@@ -5930,6 +6038,7 @@ fn layout_list_sections_page(
             Some(80),
         );
         let section_height = section_height.min(group_h);
+        ui[section.group].set_framed(false);
         ui[section.group].set_bounds(group_x, group_y, group_w, section_height);
         ui[section.group].set_visible(!section.collapsed.get());
         place_collapsed_label(ui, section, group_x, group_y, group_w, section_height);
@@ -6226,7 +6335,9 @@ fn layout_section_with(
     skip_group_help: bool,
     list_fill_floor: Option<i32>,
 ) -> i32 {
-    let inner_width = (width - 2 * FIELD_X).max(1);
+    let framed = ui[section.group].is_framed();
+    let margin = if framed { FIELD_X } else { 2 };
+    let inner_width = (width - 2 * margin).max(1);
     if section.collapsed.get() {
         ui[section.group].set_visible(false);
         let text = ui[section.collapsed_label].caption().to_owned();
@@ -6237,7 +6348,9 @@ fn layout_section_with(
     }
     ui[section.group].set_visible(true);
     ui[section.collapsed_label].set_visible(false);
-    let top = if section.caption.is_empty() {
+    let top = if !framed {
+        2
+    } else if section.caption.is_empty() {
         TAB_CONTENT_TOP
     } else {
         SECTION_TOP
@@ -6336,13 +6449,13 @@ fn layout_section_with(
             let cell_y = row_tops.get(row).copied().unwrap_or(y);
             for (col, cell) in cells.iter().enumerate() {
                 let (x, cell_w) = match kind {
-                    ScalarRowKind::Map => (FIELD_X, inner_width),
+                    ScalarRowKind::Map => (margin, inner_width),
                     ScalarRowKind::Pair => (
-                        FIELD_X + col as i32 * (pair_cell_w + COLUMN_GAP),
+                        margin + col as i32 * (pair_cell_w + COLUMN_GAP),
                         pair_cell_w,
                     ),
                     ScalarRowKind::Grid => (
-                        FIELD_X + col as i32 * (grid_cell_w + COLUMN_GAP),
+                        margin + col as i32 * (grid_cell_w + COLUMN_GAP),
                         grid_cell_w,
                     ),
                 };
@@ -6363,12 +6476,14 @@ fn layout_section_with(
         } else {
             None
         };
-        y = layout_list_cell_filtered(ui, cell, FIELD_X, y, inner_width, fill, list_fill_floor);
+        y = layout_list_cell_filtered(ui, cell, margin, y, inner_width, fill, list_fill_floor);
         if list_index + 1 < lists.len() {
             y += 8;
         }
     }
-    let bottom = if section.caption.is_empty() && fill_height.is_some() {
+    let bottom = if !framed {
+        2
+    } else if section.caption.is_empty() && fill_height.is_some() {
         TAB_BOTTOM
     } else {
         SECTION_BOTTOM
@@ -9380,6 +9495,51 @@ pub(crate) fn grid_column_reference_table(
     }
 }
 
+/// Whether a reference value points at no record (empty reference or zero id).
+pub(crate) fn reference_value_is_empty(value: &Value) -> bool {
+    match value {
+        Value::Ref(RefValue::None) => true,
+        Value::Ref(RefValue::Key(key)) => key.as_str().is_empty(),
+        Value::Int(0) => true,
+        _ => false,
+    }
+}
+
+/// Schema bounds of a slot's amount field.
+pub(crate) fn slot_amount_bounds(slot: &SlotColumn) -> (i64, i64) {
+    match slot.amount_field.as_ref().map(|field| &field.ty) {
+        Some(FieldType::Int { min, max }) => (*min, *max),
+        _ => (0, i64::MAX),
+    }
+}
+
+/// The slot amount after an item-cell edit, or `None` when the amount stays
+/// unchanged. Setting an item in an empty slot sets amount 1 (clamped to the
+/// field's bounds) only when no positive amount is already set; clearing the
+/// item clears the amount.
+pub(crate) fn slot_amount_after_item_change(
+    old_item: Option<&Value>,
+    new_item: &Value,
+    old_amount: i64,
+    amount_min: i64,
+    amount_max: i64,
+) -> Option<i64> {
+    let old_empty = old_item.is_none_or(reference_value_is_empty);
+    let new_empty = reference_value_is_empty(new_item);
+    let desired = if new_empty {
+        0
+    } else if old_empty {
+        if old_amount > 0 {
+            return None;
+        }
+        let (lo, hi) = (amount_min.min(amount_max), amount_min.max(amount_max));
+        1_i64.clamp(lo, hi)
+    } else {
+        return None;
+    };
+    (desired != old_amount).then_some(desired)
+}
+
 /// Whether the item reference of a slot column is empty (the slot is unused).
 fn slot_item_is_empty(column: &GridColumnSpec, row: &Value) -> bool {
     let Some(slot) = &column.slot else {
@@ -9388,7 +9548,7 @@ fn slot_item_is_empty(column: &GridColumnSpec, row: &Value) -> bool {
     let Some(path) = slot.item_path() else {
         return false;
     };
-    row_value_at(row, &path).is_none_or(|value| value_is_empty(Some(value)))
+    row_value_at(row, &path).is_none_or(reference_value_is_empty)
 }
 
 /// Same-named reference labels for one grid refresh, built lazily per table so
@@ -9890,6 +10050,7 @@ fn grid_ref_cell(
     let fallback = table_icon(table.unwrap_or(""));
     let value = value.cloned().unwrap_or(Value::Ref(RefValue::None));
     let mut icon_key = None;
+    let mut has_record = false;
     let (text, error) = match &value {
         Value::Ref(RefValue::Key(key)) => match table {
             Some(table) => {
@@ -9898,6 +10059,7 @@ fn grid_ref_cell(
                     .get(table)
                     .and_then(|records| records.get(key))
                 {
+                    has_record = true;
                     icon_key = record_icon(project, table, record).map(|mut icon| {
                         icon.size = eostudio::thumbs::ThumbSize::Small16;
                         icon
@@ -9909,6 +10071,7 @@ fn grid_ref_cell(
                 } else if (table == "maps" || table == "quests")
                     && record_exists(project, table, key)
                 {
+                    has_record = true;
                     (
                         label.unwrap_or_else(|| record_display_name(project, table, key)),
                         false,
@@ -9930,6 +10093,7 @@ fn grid_ref_cell(
                     .get(table)
                     .and_then(|records| records.get(key))
             {
+                has_record = true;
                 icon_key = record_icon(project, table, record).map(|mut icon| {
                     icon.size = eostudio::thumbs::ThumbSize::Small16;
                     icon
@@ -9944,16 +10108,22 @@ fn grid_ref_cell(
         }
         _ => ("(none)".to_owned(), false),
     };
-    let image = match (&icon_key, thumbs) {
-        (Some(key), Some(service)) => service
-            .request(key.clone())
-            .unwrap_or_else(|| fallback.clone()),
-        _ => fallback,
+    let image = if has_record {
+        match (&icon_key, thumbs) {
+            (Some(key), Some(service)) => Some(
+                service
+                    .request(key.clone())
+                    .unwrap_or_else(|| fallback.clone()),
+            ),
+            _ => Some(fallback),
+        }
+    } else {
+        None
     };
     GridRefCell {
         text,
         icon_key,
-        image: Some(image),
+        image,
         error,
     }
 }
@@ -10847,8 +11017,71 @@ mod tests {
     }
 
     #[test]
+    fn slot_amount_after_item_change_cases() {
+        let none = Value::Ref(RefValue::None);
+        let a = Value::Ref(RefValue::Key(key("a")));
+        let b = Value::Ref(RefValue::Key(key("b")));
+        // Empty slot gets amount 1.
+        assert_eq!(slot_amount_after_item_change(None, &a, 0, 0, 252), Some(1));
+        assert_eq!(
+            slot_amount_after_item_change(Some(&none), &a, 0, 0, 252),
+            Some(1)
+        );
+        // An existing positive amount is not overwritten.
+        assert_eq!(
+            slot_amount_after_item_change(Some(&none), &a, 5, 0, 252),
+            None
+        );
+        // The 1 is clamped to the field's own schema bounds.
+        assert_eq!(
+            slot_amount_after_item_change(Some(&none), &a, 0, 2, 10),
+            Some(2)
+        );
+        assert_eq!(
+            slot_amount_after_item_change(Some(&none), &a, 0, 5, 5),
+            Some(5)
+        );
+        assert_eq!(
+            slot_amount_after_item_change(Some(&none), &a, 0, 0, 0),
+            None
+        );
+        // Clearing the item clears the amount.
+        assert_eq!(
+            slot_amount_after_item_change(Some(&a), &none, 5, 0, 252),
+            Some(0)
+        );
+        assert_eq!(
+            slot_amount_after_item_change(Some(&a), &none, 0, 0, 252),
+            None
+        );
+        // Replacing a filled slot keeps its amount.
+        assert_eq!(slot_amount_after_item_change(Some(&a), &b, 3, 0, 252), None);
+    }
+
+    #[test]
     fn grid_ref_cell_marks_missing_and_dangling_references() {
         let project = test_project();
+        let none = grid_ref_cell(
+            &project,
+            Some("items"),
+            Some(&Value::Ref(RefValue::None)),
+            None,
+            None,
+        );
+        assert_eq!(none.text, "(none)");
+        assert!(none.image.is_none(), "an empty reference has no icon");
+        let zero = grid_ref_cell(&project, Some("items"), Some(&Value::Int(0)), None, None);
+        assert_eq!(zero.text, "(none)");
+        assert!(zero.image.is_none(), "a zero reference id has no icon");
+        let bow = grid_ref_cell(
+            &project,
+            Some("items"),
+            Some(&Value::Ref(RefValue::Key(key("bow")))),
+            None,
+            None,
+        );
+        assert_eq!(bow.text, "Bow");
+        assert!(bow.image.is_some(), "a real reference keeps its icon");
         let missing = grid_ref_cell(
             &project,
             Some("items"),

@@ -641,6 +641,11 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
                 "{width}: header field {field} shares the compact row: {rect:?} vs {name_rect:?}"
             );
         }
+        let min_level_rect = field_rect(&h, &doc, "min_level");
+        assert!(
+            min_level_rect.x - name_rect.right() <= 160,
+            "{width}: header fields stay together from the left: Name {name_rect:?}, Minimum level {min_level_rect:?}"
+        );
         let (scroll, trades, crafts, section_tabs, scroll_rect) = {
             let editor = w2_editor(&h, &doc);
             let scroll = editor.scroll;
@@ -758,6 +763,61 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
                 "{width}: recipes fit without sideways scrolling: {widths} <= {usable}"
             );
             assert_eq!(h.ui()[crafts].horizontal_offset(), 0);
+            // Every ingredient name of the Witch fits at 1024; any other cut
+            // cell carries its full text in a one-line tooltip.
+            let crafts_columns = w2_editor(&h, &doc)
+                .grids
+                .get(&FieldPath::new("crafts"))
+                .expect("crafts grid")
+                .columns
+                .clone();
+            let crafts_rows = h.ui()[crafts].rows();
+            let mut saw_triple_digit_amount = false;
+            for (col, column) in crafts_columns.iter().enumerate() {
+                let width = h.ui()[crafts].columns()[col].get_width();
+                let decoration = if column.reference { 8 + 20 + 17 } else { 8 };
+                for row in 0..crafts_rows {
+                    let text = h.ui()[crafts].cell(row, col);
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let needed = h.ui().text_size(&text, false).width + decoration;
+                    let cut = needed > width;
+                    if column.label.starts_with("Ingredient ") {
+                        assert!(
+                            !cut,
+                            "{width}: ingredient name {text:?} is cut in column {} ({width} px, needs {needed})",
+                            column.label
+                        );
+                    }
+                    if column.label == "×" {
+                        assert!(
+                            !cut,
+                            "{width}: amount {text:?} is cut ({width} px, needs {needed})"
+                        );
+                        assert!(
+                            width <= 40,
+                            "{width}: amount columns stay as narrow as their widest value or header: {width} px"
+                        );
+                        saw_triple_digit_amount |= text.len() >= 3;
+                    }
+                    if cut {
+                        let hint = h.ui()[crafts]
+                            .cell_hint(row, col)
+                            .unwrap_or_default()
+                            .to_owned();
+                        assert_eq!(
+                            hint, text,
+                            "{width}: a cut cell carries its full name in the tooltip"
+                        );
+                        assert!(!hint.contains('\n'), "cut cell tooltip is one line");
+                    }
+                }
+            }
+            assert!(
+                saw_triple_digit_amount,
+                "{width}: the Witch fixture includes 100/200 amounts"
+            );
             button_offsets.push(check_buttons(&mut h, "crafts"));
             // Focusing the grid shows the list help paragraph in the help strip.
             h.ui()[crafts].select(None);
@@ -893,6 +953,19 @@ fn r3_shop_other_editors_and_empty_state_screenshots() {
         2,
         "inn questions stay a two-column grid"
     );
+    let question_widths: Vec<i32> = h.ui()[questions.grid]
+        .columns()
+        .iter()
+        .map(|column| column.get_width())
+        .collect();
+    assert!(
+        question_widths[0] >= 150 && question_widths[1] >= 150,
+        "inn Question and Answer columns share the spare width: {question_widths:?}"
+    );
+    assert!(
+        (question_widths[0] - question_widths[1]).abs() <= 12,
+        "similar free-text columns share spare width fairly: {question_widths:?}"
+    );
     save_app_screenshot(&mut h, "r3-inn-1366.png");
 
     // Skill master: fixed spell requirements stay the requirements dialog,
@@ -936,6 +1009,29 @@ fn r3_shop_other_editors_and_empty_state_screenshots() {
     assert_eq!(
         detail_lists, 1,
         "required spells keep their slot dialog button"
+    );
+    // An empty class reference shows no class icon; a real class does.
+    let skills_grid = skills.grid;
+    let class_col = skills
+        .columns
+        .iter()
+        .position(|column| column.label == "Class")
+        .expect("Class column");
+    let row = (0..h.ui()[skills_grid].rows())
+        .find(|row| h.ui()[skills_grid].cell(*row, class_col) == "(none)")
+        .expect("a skill with no class");
+    assert!(
+        h.ui()[skills_grid].cell_image(row, class_col).is_none(),
+        "empty class reference has no icon"
+    );
+    let some_row = (0..h.ui()[skills_grid].rows())
+        .find(|row| h.ui()[skills_grid].cell(*row, class_col) != "(none)")
+        .expect("a class reference row");
+    assert!(
+        h.ui()[skills_grid]
+            .cell_image(some_row, class_col)
+            .is_some(),
+        "a real class reference keeps its icon"
     );
     save_app_screenshot(&mut h, "r3-skill-master-1366.png");
 }
@@ -1026,6 +1122,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     assert_eq!(h.ui()[grid].cell(0, 8), "1");
 
     // Clearing the item clears the amount in one undo step.
+    let before_clear = undo_cursor(&h);
     h.ui()[grid].select(Some((0, 7)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
@@ -1042,6 +1139,11 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     assert_eq!(
         edit::value_at(&open.project, &target, &amount_path).unwrap(),
         Value::Int(0)
+    );
+    assert_eq!(
+        undo_cursor(&h),
+        before_clear + 1,
+        "clearing item and amount is one undo step"
     );
     assert_eq!(h.ui()[grid].cell(0, 7), "");
     assert_eq!(h.ui()[grid].cell(0, 8), "");
@@ -1064,6 +1166,44 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
         Value::Int(7)
     );
     assert_eq!(h.ui()[grid].cell(0, 2), "7");
+
+    // An amount already above 0 is kept when an item is picked into the slot.
+    h.send(Msg::Editor(EditorMsg::Cell {
+        doc: doc.clone(),
+        path: FieldPath::new("crafts"),
+        row: 0,
+        col: 8,
+        text: "5".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().unwrap().project,
+            &target,
+            &amount_path
+        )
+        .unwrap(),
+        Value::Int(5)
+    );
+    h.ui()[grid].select(Some((0, 7)));
+    h.focus_widget(grid);
+    h.press_key(InputKey::F(2), Modifiers::NONE);
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open());
+    h.type_text("royal potion");
+    let _ = h.render();
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().unwrap().project,
+            &target,
+            &amount_path
+        )
+        .unwrap(),
+        Value::Int(5),
+        "picking an item into an empty slot keeps an existing positive amount"
+    );
 
     // Pasting a whole recipe row in one paste and one undo step.
     h.set_clipboard("Whip\tSpider Leg\t2\tSnake Tooth\t3\tSnake Rattle\t4\tWingo Claw\t5");
@@ -1111,21 +1251,33 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     assert_eq!(h.ui()[grid].cell(1, 1), "Spider Leg");
     assert_eq!(h.ui()[grid].cell(1, 2), "2");
 
-    // Pasting just an item name in an empty slot sets amount 1.
+    // Pasting just an item name in an empty slot sets amount 1 in one undo
+    // step.
     h.set_clipboard("Dragon Claw");
-    h.ui()[grid].select(Some((0, 7)));
+    h.ui()[grid].select(Some((6, 7)));
     h.focus_widget(grid);
+    let before_item_paste = undo_cursor(&h);
     h.send(Msg::Menu(MenuMsg::Paste));
     let _ = h.render();
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
-            edit::value_at(&open.project, &target, &amount_path).unwrap(),
+            edit::value_at(
+                &open.project,
+                &target,
+                &FieldPath::new("crafts[6].ingredients[3].amount"),
+            )
+            .unwrap(),
             Value::Int(1)
         );
     }
-    assert_eq!(h.ui()[grid].cell(0, 7), "Dragon Claw");
-    assert_eq!(h.ui()[grid].cell(0, 8), "1");
+    assert_eq!(h.ui()[grid].cell(6, 7), "Dragon Claw");
+    assert_eq!(h.ui()[grid].cell(6, 8), "1");
+    assert_eq!(
+        undo_cursor(&h),
+        before_item_paste + 1,
+        "item paste with amount 1 is one undo step"
+    );
 }
 
 #[test]

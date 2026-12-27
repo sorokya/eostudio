@@ -5036,31 +5036,21 @@ impl App {
             && slot.is_item
             && let Some(amount_steps) = slot.amount_path()
         {
-            let empty = |value: &Value| match value {
-                Value::Ref(RefValue::None) => true,
-                Value::Ref(RefValue::Key(key)) => key.as_str().is_empty(),
-                Value::Int(0) => true,
-                _ => false,
-            };
-            let old_empty = empty(&old);
-            let new_empty = empty(&new);
             let amount_path = record_editor::path_for_row_steps(list_path, row, &amount_steps);
-            let old_amount =
+            let old_amount_value =
                 edit::value_at(&open.project, &target, &amount_path).unwrap_or(Value::Int(0));
-            let desired = if new_empty {
-                Some(0)
-            } else if old_empty {
-                Some(1)
-            } else {
-                None
+            let old_amount = match &old_amount_value {
+                Value::Int(number) => *number,
+                _ => 0,
             };
-            if let Some(desired) = desired
-                && old_amount != Value::Int(desired)
+            let (min, max) = record_editor::slot_amount_bounds(slot);
+            if let Some(desired) =
+                record_editor::slot_amount_after_item_change(Some(&old), &new, old_amount, min, max)
             {
                 commands.push(Command::SetValue {
                     target: target.clone(),
                     path: amount_path,
-                    old: old_amount,
+                    old: old_amount_value,
                     new: Value::Int(desired),
                 });
             }

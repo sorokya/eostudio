@@ -19,7 +19,8 @@ use crate::documents::DocKey;
 use crate::editor::coord_picker;
 use crate::editor::record::{
     ComputedColumn, GridColumnSpec, RowPathStep, grid_column_key, grid_column_reference_table,
-    set_row_value_at,
+    path_for_row_steps, reference_value_is_empty, set_row_value_at, slot_amount_after_item_change,
+    slot_amount_bounds,
 };
 use crate::msg::{EditorMsg, Msg, RefMsg};
 use crate::shell::status;
@@ -1384,26 +1385,6 @@ fn preview_cell_value(schema: Option<&Schema>, spec: &GridColumnSpec, text: &str
     }
 }
 
-fn path_with_row_steps(list_path: &FieldPath, row: usize, steps: &[RowPathStep]) -> FieldPath {
-    let mut path = list_path.index(row);
-    for step in steps {
-        path = match step {
-            RowPathStep::Field(name) => path.field(name),
-            RowPathStep::Index(index) => path.index(*index),
-        };
-    }
-    path
-}
-
-fn reference_value_is_empty(value: &Value) -> bool {
-    match value {
-        Value::Ref(RefValue::None) => true,
-        Value::Ref(RefValue::Key(key)) => key.as_str().is_empty(),
-        Value::Int(0) => true,
-        _ => false,
-    }
-}
-
 fn value_at_row_steps<'a>(row: &'a Value, steps: &[RowPathStep]) -> Option<&'a Value> {
     let mut current = row;
     for step in steps {
@@ -1421,10 +1402,18 @@ fn value_at_row_steps<'a>(row: &'a Value, steps: &[RowPathStep]) -> Option<&'a V
     Some(current)
 }
 
+fn slot_amount_column(columns: &[GridColumnSpec], spec: &GridColumnSpec) -> Option<usize> {
+    let slot = spec.slot.as_ref()?;
+    columns.iter().position(|column| {
+        column
+            .slot
+            .as_ref()
+            .is_some_and(|candidate| candidate.prefix == slot.prefix && candidate.is_amount)
+    })
+}
+
 /// Keeps a slot's amount column in step when its item column is picked or
-/// cleared: setting an item in an empty slot makes the amount 1, and clearing
-/// the item clears the amount. Writes both as part of the same paste plan or
-/// command.
+/// cleared. Writes both as part of the same paste plan.
 #[allow(clippy::too_many_arguments)]
 fn couple_slot_amount_on_item_change(
     plan: &mut GridPastePlan,
@@ -1445,41 +1434,40 @@ fn couple_slot_amount_on_item_change(
     if !slot.is_item {
         return;
     }
-    let Some(amount_field) = slot.amount_field.as_ref() else {
-        return;
-    };
     let Some(amount_steps) = slot.amount_path() else {
         return;
     };
-    let amount_col = columns.iter().position(|column| {
-        column
-            .slot
-            .as_ref()
-            .is_some_and(|candidate| candidate.prefix == slot.prefix && candidate.is_amount)
-    });
-    if amount_col.is_some_and(|col| pasted_columns.contains(&col)) {
+    if slot_amount_column(columns, spec).is_some_and(|col| pasted_columns.contains(&col)) {
         return;
     }
-    let old_empty = old_item.is_none_or(reference_value_is_empty);
-    let desired = if reference_value_is_empty(new_item) {
-        0
-    } else if old_empty {
-        1
-    } else {
+    let amount_path = path_for_row_steps(list_path, target_row, &amount_steps);
+    let old_amount = working_rows
+        .get(target_row)
+        .and_then(|row| value_at_row_steps(row, &amount_steps))
+        .and_then(|value| match value {
+            Value::Int(amount) => Some(*amount),
+            _ => None,
+        })
+        .or_else(|| {
+            edit::value_at(project, target, &amount_path)
+                .ok()
+                .and_then(|value| match value {
+                    Value::Int(amount) => Some(amount),
+                    _ => None,
+                })
+        })
+        .unwrap_or(0);
+    let (min, max) = slot_amount_bounds(slot);
+    let Some(desired) = slot_amount_after_item_change(old_item, new_item, old_amount, min, max)
+    else {
         return;
     };
-    let amount_path = path_with_row_steps(list_path, target_row, &amount_steps);
-    let old_amount = edit::value_at(project, target, &amount_path).unwrap_or(Value::Int(0));
-    if old_amount == Value::Int(desired) {
-        return;
-    }
     let amount_slot = PasteSlot {
         row: target_row,
         field_path: amount_path,
         row_path: amount_steps,
         empty: Value::Int(0),
     };
-    let _ = amount_field;
     assign_plan_value(plan, working_rows, &amount_slot, Value::Int(desired));
 }
 
@@ -1615,26 +1603,47 @@ fn prepare_grid_paste(
                             .get(target_row)
                             .and_then(|row| value_at_row_steps(row, &spec.row_path))
                             .cloned();
-                        let old_amount = spec.slot.as_ref().and_then(|slot_info| {
-                            let amount_steps = slot_info.amount_path()?;
-                            working_rows
-                                .get(target_row)
-                                .and_then(|row| value_at_row_steps(row, &amount_steps))
-                                .cloned()
-                        });
+                        let new_item = slot.empty.clone();
                         if old_item
                             .as_ref()
                             .is_some_and(|value| !reference_value_is_empty(value))
                         {
-                            let empty = slot.empty.clone();
-                            assign_plan_value(&mut plan, &mut working_rows, &slot, empty.clone());
-                            let _ = old_amount;
+                            assign_plan_value(
+                                &mut plan,
+                                &mut working_rows,
+                                &slot,
+                                new_item.clone(),
+                            );
                         }
-                        if let Some(amount_steps) = slot_info.amount_path() {
-                            let amount_path = path_with_row_steps(path, target_row, &amount_steps);
-                            let old_amount = edit::value_at(project, target, &amount_path)
-                                .unwrap_or(Value::Int(0));
-                            if old_amount != Value::Int(0) {
+                        if !slot_amount_column(columns, spec)
+                            .is_some_and(|col| pasted_columns.contains(&col))
+                            && let Some(amount_steps) = slot_info.amount_path()
+                        {
+                            let amount_path = path_for_row_steps(path, target_row, &amount_steps);
+                            let old_amount = working_rows
+                                .get(target_row)
+                                .and_then(|row| value_at_row_steps(row, &amount_steps))
+                                .and_then(|value| match value {
+                                    Value::Int(amount) => Some(*amount),
+                                    _ => None,
+                                })
+                                .or_else(|| {
+                                    edit::value_at(project, target, &amount_path).ok().and_then(
+                                        |value| match value {
+                                            Value::Int(amount) => Some(amount),
+                                            _ => None,
+                                        },
+                                    )
+                                })
+                                .unwrap_or(0);
+                            let (min, max) = slot_amount_bounds(slot_info);
+                            if let Some(desired) = slot_amount_after_item_change(
+                                old_item.as_ref(),
+                                &new_item,
+                                old_amount,
+                                min,
+                                max,
+                            ) {
                                 let amount_slot = PasteSlot {
                                     row: target_row,
                                     field_path: amount_path,
@@ -1645,7 +1654,7 @@ fn prepare_grid_paste(
                                     &mut plan,
                                     &mut working_rows,
                                     &amount_slot,
-                                    Value::Int(0),
+                                    Value::Int(desired),
                                 );
                             }
                         }
