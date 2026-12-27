@@ -2057,6 +2057,54 @@ impl App {
                     dialog.dialect = dialect;
                     let combo = dialog.dialect_combo;
                     ui[combo].select(Some(row.min(1)));
+                    dialogs::update_new_quest_dialog(ui, dialog);
+                }
+            }
+            TreeMsg::NewQuestTitle(text) => {
+                if let Some(dialog) = self.new_quest_dialog.as_mut() {
+                    dialog.title = text;
+                    dialogs::update_new_quest_dialog(ui, dialog);
+                }
+            }
+            TreeMsg::NewQuestTemplate(row) => {
+                if let Some(dialog) = self.new_quest_dialog.as_mut() {
+                    dialog.template =
+                        crate::quest_doc::new_quest::QuestStartingPoint::from_index(row);
+                    dialog.npc = None;
+                    dialog.npc_name.clear();
+                    dialog.item = None;
+                    dialog.item_name.clear();
+                    let combo = dialog.template_combo;
+                    ui[combo].select(Some(dialog.template.index()));
+                    dialogs::update_new_quest_dialog(ui, dialog);
+                    ui.relayout(dialog.form);
+                }
+            }
+            TreeMsg::NewQuestPick(field) => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let project = open.project.clone();
+                let service = self.ref_ui.service();
+                if let Some(dialog) = self.new_quest_dialog.as_mut() {
+                    dialogs::open_new_quest_picker(ui, dialog, &project, service, field);
+                }
+            }
+            TreeMsg::NewQuestPicked(row) => {
+                if let Some(dialog) = self.new_quest_dialog.as_mut() {
+                    dialogs::apply_new_quest_pick(ui, dialog, row);
+                }
+            }
+            TreeMsg::NewQuestPickCancelled => {
+                if let Some(dialog) = self.new_quest_dialog.as_mut() {
+                    dialog.pick_field = None;
+                    ui.close_pick_list(dialog.picker);
+                }
+            }
+            TreeMsg::NewQuestAmount(text) => {
+                if let Some(dialog) = self.new_quest_dialog.as_mut() {
+                    dialog.amount = text;
+                    dialogs::update_new_quest_dialog(ui, dialog);
                 }
             }
             TreeMsg::NewQuestResult(result) => self.finish_new_quest_dialog(ui, result),
@@ -3119,7 +3167,12 @@ impl App {
     }
 
     fn show_new_quest_dialog(&mut self, ui: &mut Ui<Msg>) {
-        let dialog = dialogs::show_new_quest_dialog(ui, self.form);
+        let dialog = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            dialogs::show_new_quest_dialog(ui, self.form, &open.project, self.ref_ui.service())
+        };
         self.new_quest_dialog = Some(dialog);
     }
 
@@ -3130,13 +3183,25 @@ impl App {
         if result != ModalResult::Ok {
             return;
         }
-        let command = {
+        let built = {
             let Some(open) = self.open.as_ref() else {
                 return;
             };
-            edit::create_quest_command(&open.project, dialog.dialect)
+            match dialogs::build_new_quest_source(&dialog) {
+                Ok(text) => {
+                    let key = edit::unique_quest_key(&open.project, dialog.title.trim());
+                    Ok(Command::CreateQuest {
+                        key,
+                        source: eostudio_core::project::QuestSource {
+                            dialect: dialog.dialect,
+                            text,
+                        },
+                    })
+                }
+                Err(error) => Err(error),
+            }
         };
-        let command = match command {
+        let command = match built {
             Ok(command) => command,
             Err(error) => {
                 status::set_message(ui, self.status, format!("Create quest failed: {error}"));

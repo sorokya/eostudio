@@ -211,7 +211,7 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
         .button(
             ToolButton::drop_down("Brush shape", shape_menu())
                 .image(icon::BRUSH_SHAPE)
-                .hint("Brush shape: choose a 1×1, 2×2, 3×3 or 5×5 preset; click the button for a custom shape")
+                .hint("Choose a brush shape or a custom shape")
                 .on_click(|| Msg::View(ViewMsg::OpenBrushShapeEditor)),
         )
         .button(ToolButton::separator())

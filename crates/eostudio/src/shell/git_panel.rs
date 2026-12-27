@@ -877,6 +877,7 @@ fn refresh_git_ui(app: &mut App, ui: &mut Ui<Msg>) {
     } else {
         ui[list].select(None);
     }
+    crate::shell::badges::update_git(app, ui);
 }
 
 fn capitalize_first(text: &str) -> String {

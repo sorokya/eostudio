@@ -163,14 +163,14 @@ impl RefField {
             return;
         }
         *self.help.borrow_mut() = help.clone();
-        if ui[self.focus].hint_text() != help {
-            ui[self.focus].set_hint(help.clone());
+        if ui[self.focus].accessible_description_text() != Some(help.as_str()) {
+            ui[self.focus].set_accessible_description(help.clone());
         }
-        if ui[self.link].hint_text() != help {
-            ui[self.link].set_hint(help.clone());
+        if ui[self.link].accessible_description_text() != Some(help.as_str()) {
+            ui[self.link].set_accessible_description(help.clone());
         }
-        if ui[self.none].hint_text() != help {
-            ui[self.none].set_hint(help.clone());
+        if ui[self.none].accessible_description_text() != Some(help.as_str()) {
+            ui[self.none].set_accessible_description(help.clone());
         }
         if ui[self.drop].hint_text() != "Choose a record (Alt+Down)" {
             ui[self.drop].set_hint("Choose a record (Alt+Down)");
@@ -281,7 +281,7 @@ pub(crate) fn build_ref_field_with_path(
             .show_accel_char(false)
             .text_color(ColorRole::WindowText)
             .bounds(x, y + 3, 10, 14)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .visible(false),
     );
     let broken = ui.add(
@@ -305,7 +305,7 @@ pub(crate) fn build_ref_field_with_path(
                 ROW_HEIGHT - 2,
             )
             .focusable(true)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .on_key({
                 let doc = doc_key.clone();
                 let path = path.clone();
@@ -364,7 +364,7 @@ pub(crate) fn build_ref_field_with_path(
             .tab_stop(false)
             .image(table_icon(""))
             .bounds(x + 4, y + 1, 10, 18)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .on_click(Msg::Editor(EditorMsg::OpenRef {
                 doc: doc_key.clone(),
                 path: path.current(),
@@ -796,14 +796,9 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
 }
 
 /// The link's caption is icon + name only; the raw id is available in the
-/// link's tooltip (appended to the field help when there is one).
+/// link's short tooltip, while the full field help is its accessible description.
 fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, id: Option<u32>) {
-    let help = field.help.borrow();
-    let hint = match (help.is_empty(), id) {
-        (_, None) => help.clone(),
-        (true, Some(id)) => format!("#{id}"),
-        (false, Some(id)) => format!("{help} (#{id})"),
-    };
+    let hint = id.map(|id| format!("#{id}")).unwrap_or_default();
     if ui[field.link].hint_text() != hint {
         ui[field.link].set_hint(hint);
     }
@@ -830,7 +825,8 @@ pub struct PickerEntry {
     /// The row's primary text.
     #[allow(dead_code)] // read by picker tests
     pub label: String,
-    /// The row's right-aligned detail text (the record's stable key, dimmed).
+    /// The row's right-aligned detail text: what differs from same-named records,
+    /// else empty. Never the raw key.
     #[allow(dead_code)] // read by picker tests
     pub detail: Option<String>,
 }
@@ -984,7 +980,7 @@ pub(crate) fn map_picker_rows(
     (entries, rows)
 }
 
-fn build_picker_rows(
+pub(crate) fn build_picker_rows(
     project: &Project,
     table: &str,
     service: Option<&ThumbService>,
@@ -997,40 +993,70 @@ fn build_picker_rows(
         label: "(none)".to_owned(),
         detail: None,
     }];
-    let mut rows = vec![PickRow::new("(none)")];
-    let records = table_records(project, table);
-    let keys: Vec<Key> = records.iter().map(|record| record.key.clone()).collect();
-    let labels: HashMap<Key, String> = crate::display::record_choice_labels(project, table, &keys)
-        .into_iter()
-        .collect();
-    for record in records {
-        // The row's primary text is the shared disambiguated record label;
-        // the dimmed right column is its stable key, never a raw id.
-        let label = labels
-            .get(&record.key)
-            .cloned()
-            .unwrap_or_else(|| record.name.clone());
-        let detail = Some(record.key.as_str().to_owned());
-        let image = match (&record.icon_key, service) {
+    for record in table_records(project, table) {
+        entries.push(PickerEntry {
+            key: Some(record.key),
+            value: None,
+            icon_key: record.icon_key,
+            label: record.name,
+            detail: None,
+        });
+    }
+    assign_duplicate_details(project, table, &mut entries);
+    let mut rows = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        if entry.key.is_none() {
+            rows.push(PickRow::new("(none)"));
+            continue;
+        }
+        let image = match (&entry.icon_key, service) {
             (Some(key), Some(service)) => service
                 .request(key.clone())
                 .unwrap_or_else(|| fallback.clone()),
             _ => fallback.clone(),
         };
-        let mut row = PickRow::new(label.clone()).image(image);
-        if let Some(detail) = &detail {
+        let mut row = PickRow::new(entry.label.clone()).image(image);
+        if let Some(detail) = &entry.detail {
             row = row.detail(detail.clone());
         }
         rows.push(row);
-        entries.push(PickerEntry {
-            key: Some(record.key),
-            value: None,
-            icon_key: record.icon_key,
-            label,
-            detail,
-        });
     }
     (entries, rows)
+}
+
+/// Gives equal-named picker rows the differing detail from
+/// `display::duplicate_details`; unique rows keep an empty right column so no
+/// raw key is shown.
+fn assign_duplicate_details(project: &Project, table: &str, entries: &mut [PickerEntry]) {
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.key.is_some() {
+            groups
+                .entry(entry.label.to_lowercase())
+                .or_default()
+                .push(index);
+        }
+    }
+    for indices in groups.into_values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let items: Vec<_> = indices
+            .iter()
+            .filter_map(|&index| {
+                entries[index]
+                    .key
+                    .as_ref()
+                    .map(|key| crate::display::duplicate_item(table, key))
+            })
+            .collect();
+        for (index, detail) in indices
+            .into_iter()
+            .zip(crate::display::duplicate_details(project, &items))
+        {
+            entries[index].detail = (!detail.is_empty()).then_some(detail);
+        }
+    }
 }
 
 fn build_lookup_rows(
@@ -1046,8 +1072,31 @@ fn build_lookup_rows(
         label: "(none)".to_owned(),
         detail: None,
     }];
-    let mut rows = vec![PickRow::new("(none)")];
-    for choice in eostudio_core::map_model::lookup_entries(project, lookup) {
+    let choices = eostudio_core::map_model::lookup_entries(project, lookup);
+    let mut labels: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, choice) in choices.iter().enumerate() {
+        labels
+            .entry(choice.label.to_lowercase())
+            .or_default()
+            .push(index);
+    }
+    let mut details = vec![None; choices.len()];
+    for indices in labels.into_values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let items: Vec<_> = indices
+            .iter()
+            .map(|&index| crate::display::duplicate_item(&lookup.table, &choices[index].key))
+            .collect();
+        for (index, detail) in indices
+            .into_iter()
+            .zip(crate::display::duplicate_details(project, &items))
+        {
+            details[index] = (!detail.is_empty()).then_some(detail);
+        }
+    }
+    for (index, choice) in choices.iter().enumerate() {
         let icon_key = project
             .tables
             .get(&lookup.table)
@@ -1057,25 +1106,31 @@ fn build_lookup_rows(
                 key.size = ThumbSize::Small16;
                 key
             });
-        let image = match (&icon_key, service) {
+        entries.push(PickerEntry {
+            key: Some(choice.key.clone()),
+            value: Some(choice.value),
+            icon_key,
+            label: choice.label.clone(),
+            detail: details[index].clone(),
+        });
+    }
+    let mut rows = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        if entry.key.is_none() {
+            rows.push(PickRow::new("(none)"));
+            continue;
+        }
+        let image = match (&entry.icon_key, service) {
             (Some(key), Some(service)) => service
                 .request(key.clone())
                 .unwrap_or_else(|| fallback.clone()),
             _ => fallback.clone(),
         };
-        let detail = Some(choice.key.as_str().to_owned());
-        let mut row = PickRow::new(choice.label.clone()).image(image);
-        if let Some(detail) = &detail {
+        let mut row = PickRow::new(entry.label.clone()).image(image);
+        if let Some(detail) = &entry.detail {
             row = row.detail(detail.clone());
         }
         rows.push(row);
-        entries.push(PickerEntry {
-            key: Some(choice.key),
-            value: Some(choice.value),
-            icon_key,
-            label: choice.label,
-            detail,
-        });
     }
     (entries, rows)
 }
@@ -1110,7 +1165,7 @@ fn table_records(project: &Project, table: &str) -> Vec<PickerRecord> {
                 let id = project.lock.table(table).and_then(|lock| lock.id_of(key));
                 out.push(PickerRecord {
                     key: key.clone(),
-                    name: key.as_str().to_owned(),
+                    name: crate::display::quest_name(project, key),
                     id,
                     icon_key: None,
                 });

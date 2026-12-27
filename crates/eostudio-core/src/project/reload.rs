@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 use super::{
-    CLIENT_DIR, LOCK_FILE, MANIFEST_FILE, MAPS_DIR, PASSTHROUGH_DIR, Project, ProjectError,
-    QUESTS_DIR, QuestDialect, QuestSource, SCHEMA_DIR, join,
+    CLIENT_DIR, GFX_DIR, LOCK_FILE, MANIFEST_FILE, MAPS_DIR, PASSTHROUGH_DIR, Project,
+    ProjectError, QUESTS_DIR, QuestDialect, QuestSource, SCHEMA_DIR, join,
 };
 use crate::formulas::{FORMULAS_FILE, Formulas};
 use crate::idlock::{self, IdLock};
@@ -482,6 +482,52 @@ impl Project {
         self.reload_changed_impl(fs, root, paths, false, true, true)
     }
 
+    /// Model file paths below `prefix` (a project-relative path ending in `/`).
+    fn known_paths_under(&self, prefix: &str) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let mut add = |path: String| {
+            if path.starts_with(prefix) {
+                out.insert(path);
+            }
+        };
+        for relative in self.client_files.keys() {
+            add(format!("{CLIENT_DIR}/{relative}"));
+        }
+        for relative in self.passthrough.keys() {
+            add(relative.clone());
+        }
+        for (table, records) in &self.tables {
+            for key in records.keys() {
+                add(format!("{table}/{key}.toml"));
+            }
+        }
+        for key in self.map_documents.keys() {
+            add(format!("{MAPS_DIR}/{key}.toml"));
+        }
+        for (key, source) in &self.quests {
+            add(format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()));
+        }
+        for key in self.quest_meta.keys() {
+            add(format!("{QUESTS_DIR}/{key}.toml"));
+        }
+        for table in self.schemas.keys().chain(self.schema_files.keys()) {
+            add(format!("{SCHEMA_DIR}/{table}.toml"));
+        }
+        for (file, gfx) in &self.graphics.files {
+            add(format!("{GFX_DIR}/{file}/_meta.toml"));
+            for id in gfx.bitmaps.keys() {
+                add(format!("{GFX_DIR}/{file}/{id}.png"));
+            }
+        }
+        for path in [MANIFEST_FILE, LOCK_FILE, FORMULAS_FILE] {
+            add(path.to_owned());
+        }
+        for path in self.broken_files.keys() {
+            add(path.clone());
+        }
+        out
+    }
+
     fn reload_changed_impl(
         &mut self,
         fs: &dyn super::Fs,
@@ -492,10 +538,26 @@ impl Project {
         track_seen: bool,
     ) -> ReloadReport {
         let mut report = ReloadReport::default();
-        let unique: BTreeSet<String> = paths
-            .iter()
-            .filter_map(|path| normalize_relative(path))
-            .collect();
+        let mut unique: BTreeSet<String> = BTreeSet::new();
+        for path in paths {
+            let Some(relative) = normalize_relative(path) else {
+                continue;
+            };
+            let full = join(root, &relative);
+            // A folder is not a project file. Writing a file makes Windows report its folder
+            // as changed too, which must not be read (or rejected as "access denied").
+            if fs.list_dir(&full).is_ok() {
+                continue;
+            }
+            // A deleted or renamed folder is gone on disk, so its own path is not a known
+            // file. Expand it to the model files beneath it so they are removed.
+            let descendants = self.known_paths_under(&format!("{relative}/"));
+            if !descendants.is_empty() {
+                unique.extend(descendants);
+            } else {
+                unique.insert(relative);
+            }
+        }
         let mut any_changes = false;
         let mut gfx_meta_cache: BTreeMap<
             String,

@@ -1583,6 +1583,30 @@ fn field_help_with_encoding(
     }
 }
 
+/// A short one-line tooltip for a field: its encoding range when it has one, otherwise its
+/// first sentence cut to 80 characters. The full help stays in the help strip and in the
+/// widget's accessible description.
+pub(crate) fn compact_field_hint(help: &str) -> String {
+    if let Some(limit) = help
+        .lines()
+        .find(|line| line.starts_with("Range ") || line.starts_with("Max length "))
+    {
+        return limit.to_owned();
+    }
+    let first = help
+        .split(". ")
+        .next()
+        .unwrap_or(help)
+        .trim_end_matches('.');
+    if first.chars().count() <= 80 {
+        first.to_owned()
+    } else {
+        let mut out: String = first.chars().take(79).collect();
+        out.push('\u{2026}');
+        out
+    }
+}
+
 /// One short line for a widget tooltip: the encoding limit when there is one,
 /// otherwise the first sentence of the help trimmed to a short line. Full help
 /// text lives in the help strip, never in a large yellow tooltip.
@@ -2526,6 +2550,7 @@ fn build_scalar_cell_with_path(
         group,
         Label::new(label_caption)
             .hint(tooltip.clone())
+            .accessible_description(help.clone())
             .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14),
     );
 
@@ -2557,6 +2582,7 @@ fn build_scalar_cell_with_path(
                 .range(min_i32, max_i32)
                 .value(number as i32)
                 .hint(tooltip.clone())
+                .accessible_description(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2585,6 +2611,7 @@ fn build_scalar_cell_with_path(
         } else {
             let widget = Edit::new(number.to_string())
                 .hint(tooltip.clone())
+                .accessible_description(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2640,6 +2667,7 @@ fn build_scalar_cell_with_path(
             .style(ComboStyle::DropDownList)
             .items(labels.clone())
             .hint(tooltip.clone())
+            .accessible_description(help.clone())
             .on_change({
                 let doc = doc_key.clone();
                 let source = path_source.clone();
@@ -2663,6 +2691,7 @@ fn build_scalar_cell_with_path(
         let widget = CheckBox::new("")
             .checked(number != 0)
             .hint(tooltip.clone())
+            .accessible_description(help.clone())
             .on_change({
                 let doc = doc_key.clone();
                 let source = path_source.clone();
@@ -2688,6 +2717,7 @@ fn build_scalar_cell_with_path(
             let widget = Edit::new(&text)
                 .max_length(*max_length as usize)
                 .hint(tooltip.clone())
+                .accessible_description(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2709,6 +2739,7 @@ fn build_scalar_cell_with_path(
             let widget = CheckBox::new("")
                 .checked(checked)
                 .hint(tooltip.clone())
+                .accessible_description(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2737,6 +2768,7 @@ fn build_scalar_cell_with_path(
                 .style(ComboStyle::DropDownList)
                 .items(items)
                 .hint(tooltip.clone())
+                .accessible_description(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -3391,7 +3423,10 @@ fn build_list_cell(
         ui.add(
             group,
             Button::new("Simulate Drops")
-                .hint("Run 100,000 simulated kills and show each row's chance.")
+                .hint("Simulate 100,000 kills and show each drop's chance")
+                .accessible_description(
+                    "Run 100,000 simulated kills with the server's drop roll and show each row's chance.",
+                )
                 .bounds(0, 0, SIMULATE_BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::SimulateDrops {
                     doc: doc_key.clone(),
@@ -7804,41 +7839,62 @@ fn hide_scalar_variants(ui: &mut Ui<Msg>, variants: &ScalarVariants) {
     }
 }
 
-fn set_scalar_variants_hint(ui: &mut Ui<Msg>, variants: &ScalarVariants, help: &str) {
-    if let Some(widget) = variants.int_spin
-        && ui[widget].hint_text() != help
-    {
-        ui[widget].set_hint(help.to_owned());
+fn set_scalar_variants_hint(ui: &mut Ui<Msg>, variants: &ScalarVariants, hint: &str, help: &str) {
+    if let Some(widget) = variants.int_spin {
+        if ui[widget].hint_text() != hint {
+            ui[widget].set_hint(hint.to_owned());
+        }
+        if ui[widget].accessible_description_text() != Some(help) {
+            ui[widget].set_accessible_description(help.to_owned());
+        }
     }
-    if let Some(widget) = variants.int_edit
-        && ui[widget].hint_text() != help
-    {
-        ui[widget].set_hint(help.to_owned());
+    if let Some(widget) = variants.int_edit {
+        if ui[widget].hint_text() != hint {
+            ui[widget].set_hint(hint.to_owned());
+        }
+        if ui[widget].accessible_description_text() != Some(help) {
+            ui[widget].set_accessible_description(help.to_owned());
+        }
     }
-    if let Some(widget) = variants.str_edit
-        && ui[widget].hint_text() != help
-    {
-        ui[widget].set_hint(help.to_owned());
+    if let Some(widget) = variants.str_edit {
+        if ui[widget].hint_text() != hint {
+            ui[widget].set_hint(hint.to_owned());
+        }
+        if ui[widget].accessible_description_text() != Some(help) {
+            ui[widget].set_accessible_description(help.to_owned());
+        }
     }
-    if let Some(widget) = variants.bool_check
-        && ui[widget].hint_text() != help
-    {
-        ui[widget].set_hint(help.to_owned());
+    if let Some(widget) = variants.bool_check {
+        if ui[widget].hint_text() != hint {
+            ui[widget].set_hint(hint.to_owned());
+        }
+        if ui[widget].accessible_description_text() != Some(help) {
+            ui[widget].set_accessible_description(help.to_owned());
+        }
     }
-    if let Some(widget) = variants.checkbox
-        && ui[widget].hint_text() != help
-    {
-        ui[widget].set_hint(help.to_owned());
+    if let Some(widget) = variants.checkbox {
+        if ui[widget].hint_text() != hint {
+            ui[widget].set_hint(hint.to_owned());
+        }
+        if ui[widget].accessible_description_text() != Some(help) {
+            ui[widget].set_accessible_description(help.to_owned());
+        }
     }
-    if let Some(widget) = variants.enum_combo
-        && ui[widget].hint_text() != help
-    {
-        ui[widget].set_hint(help.to_owned());
+    if let Some(widget) = variants.enum_combo {
+        if ui[widget].hint_text() != hint {
+            ui[widget].set_hint(hint.to_owned());
+        }
+        if ui[widget].accessible_description_text() != Some(help) {
+            ui[widget].set_accessible_description(help.to_owned());
+        }
     }
-    if let Some(widget) = variants.choice
-        && ui[widget].hint_text() != help
-    {
-        ui[widget].set_hint(help.to_owned());
+    if let Some(widget) = variants.choice {
+        if ui[widget].hint_text() != hint {
+            ui[widget].set_hint(hint.to_owned());
+        }
+        if ui[widget].accessible_description_text() != Some(help) {
+            ui[widget].set_accessible_description(help.to_owned());
+        }
     }
 }
 
@@ -8005,7 +8061,12 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
 
         let value = edit::value_at(project, &editor.target, &cell.path).ok();
         let warning = out_of_range_warning(field, value.as_ref(), range_bounds);
-        set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&tooltip));
+        set_scalar_variants_hint(
+            ui,
+            &cell.variants,
+            warning.as_deref().unwrap_or(&tooltip),
+            &help,
+        );
         if let Some(range) = cell.range
             && let Some(text) = field_range_label(field, range_bounds)
         {
@@ -8015,6 +8076,7 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         mark_scalar_range_warning(ui, cell, warning.as_deref());
         ui[cell.label].set_caption(format!("{label}:"));
         ui[cell.label].set_hint(tooltip.clone());
+        ui[cell.label].set_accessible_description(help.clone());
         ui[cell.label].set_enabled(applies);
 
         if let Some(unit) = cell.unit {
@@ -8280,7 +8342,12 @@ fn refresh_master_detail_presentation(
             );
             let value = edit::value_at(project, &target, &cell.path).ok();
             let warning = out_of_range_warning(field, value.as_ref(), range_bounds);
-            set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&tooltip));
+            set_scalar_variants_hint(
+                ui,
+                &cell.variants,
+                warning.as_deref().unwrap_or(&tooltip),
+                &help,
+            );
             if let Some(range) = cell.range
                 && let Some(text) = field_range_label(field, range_bounds)
             {
@@ -8290,6 +8357,7 @@ fn refresh_master_detail_presentation(
             mark_scalar_range_warning(ui, cell, warning.as_deref());
             ui[cell.label].set_caption(compact);
             ui[cell.label].set_hint(tooltip.clone());
+            ui[cell.label].set_accessible_description(help.clone());
             ui[cell.label].set_enabled(applies);
             if let Some(unit) = cell.unit {
                 let text = presentation_unit(field, &presentation).unwrap_or_default();
@@ -9196,7 +9264,7 @@ fn refresh_error_ui(ui: &mut Ui<Msg>, editor: &mut RecordEditor, _project: &Proj
             if let Some(range) = cell.range {
                 ui[range].set_visible(false);
             }
-            set_scalar_variants_hint(ui, &cell.variants, &message);
+            set_scalar_variants_hint(ui, &cell.variants, &message, &message);
             if let Some(reference) = &cell.variants.reference {
                 reference.set_help(ui, message);
             }

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, Weak};
 use bevel::Image;
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, record_icon};
+use eostudio_core::keys::Key;
 use eostudio_core::project::{Project, QuestDialect as CoreQuestDialect, QuestSource};
 use eostudio_quest::{Catalog, Dialect, ParamType, QuestEnv, RefCandidate, RefKind, SymbolicRef};
 
@@ -22,16 +23,14 @@ pub fn dialect_of(source: &QuestSource) -> Dialect {
     }
 }
 
-/// The project table behind a symbolic reference kind (`RefKind::Map` is `maps`).
+/// The project table behind a symbolic reference kind. The language core maps every kind it
+/// knows, so a new kind added there (for example `@quest:`) works here without changes.
 pub fn table_for_kind(kind: RefKind) -> &'static str {
-    match kind {
-        RefKind::Item => "items",
-        RefKind::Npc => "npcs",
-        RefKind::Map => "maps",
-        RefKind::Class => "classes",
-        RefKind::Spell => "spells",
-        RefKind::Quest => "quests",
-    }
+    eostudio_core::quest::table_for_ref_kind(kind)
+}
+
+fn core_key(text: &str) -> Option<Key> {
+    Key::new(text).ok()
 }
 
 /// Project lookups plus the quest editor's decoded reference icons. Rebuilt when
@@ -42,6 +41,8 @@ pub struct QuestEnvData {
     icons: BTreeMap<(RefKind, String), Image>,
     thumb_by_ref: BTreeMap<(RefKind, String), ThumbKey>,
     generic: BTreeMap<RefKind, Image>,
+    bitmaps: Option<crate::bitmap_source::AppBitmapSource>,
+    record_images: Mutex<BTreeMap<(RefKind, String), Option<Image>>>,
 }
 
 impl Clone for QuestEnvData {
@@ -56,14 +57,25 @@ impl Clone for QuestEnvData {
             icons: self.icons.clone(),
             thumb_by_ref: self.thumb_by_ref.clone(),
             generic: self.generic.clone(),
+            bitmaps: self.bitmaps.clone(),
+            record_images: Mutex::new(
+                self.record_images
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone(),
+            ),
         }
     }
 }
 
 impl QuestEnvData {
     /// Builds the lookup data for `project`, requesting visible reference icons from
-    /// `service` when one is available.
-    pub fn new(project: Arc<Project>, service: Option<&ThumbService>) -> Self {
+    /// `service` when one is available. `bitmaps` supplies the full-size hover card image.
+    pub fn new(
+        project: Arc<Project>,
+        service: Option<&ThumbService>,
+        bitmaps: Option<crate::bitmap_source::AppBitmapSource>,
+    ) -> Self {
         let mut icons = BTreeMap::new();
         let mut thumb_by_ref = BTreeMap::new();
         let mut generic = BTreeMap::new();
@@ -95,6 +107,8 @@ impl QuestEnvData {
             icons,
             thumb_by_ref,
             generic,
+            bitmaps,
+            record_images: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -137,6 +151,73 @@ impl QuestEnvData {
         })
     }
 
+    /// Whether a record with this reference kind and key exists in the project.
+    pub fn record_exists(&self, kind: RefKind, key: &str) -> bool {
+        let Some(project) = self.project_arc() else {
+            return false;
+        };
+        let Some(key) = core_key(key) else {
+            return false;
+        };
+        let table = table_for_kind(kind);
+        if table == "maps" {
+            project.map_documents.contains_key(&key)
+        } else if table == "quests" {
+            project.quests.contains_key(&key)
+        } else {
+            project
+                .tables
+                .get(table)
+                .is_some_and(|records| records.contains_key(&key))
+        }
+    }
+
+    /// The small record card the project tree shows for a record: its full-size picture
+    /// and facts. Built lazily only when a chip is hovered; the image is cached.
+    pub fn record_card(&self, kind: RefKind, key: &str) -> Option<bevel::Tooltip> {
+        let project = self.project_arc()?;
+        let key = core_key(key)?;
+        let table = table_for_kind(kind);
+        let mut text = if kind.name() == "map" {
+            crate::tooltips::map_tooltip(&project, &key)
+        } else {
+            crate::tooltips::record_tooltip(&project, None, table, &key)
+        };
+        if let Some(detail) = crate::display::duplicate_detail_for(&project, table, &key) {
+            text = match text.split_once('\n') {
+                Some((first, rest)) => format!("{first} \u{2014} {detail}\n{rest}"),
+                None => format!("{text} \u{2014} {detail}"),
+            };
+        }
+        let tooltip = bevel::Tooltip::new(text);
+        let Some(source) = self.bitmaps.as_ref() else {
+            return Some(tooltip);
+        };
+        let cache_key = (kind, key.as_str().to_owned());
+        if let Some(cached) = self
+            .record_images
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&cache_key)
+        {
+            return Some(match cached {
+                Some(image) => tooltip.image(image.clone()),
+                None => tooltip,
+            });
+        }
+        let image = crate::tooltips::record_image_spec(&project, source, table, &key)
+            .and_then(|spec| crate::gfx_preview::full_image(&spec, source));
+        let result = image.clone();
+        self.record_images
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(cache_key, image);
+        Some(match result {
+            Some(image) => tooltip.image(image),
+            None => tooltip,
+        })
+    }
+
     /// Records a decoded thumbnail when it belongs to one of this environment's
     /// references. Returns whether an icon was added.
     pub fn apply_thumb(&mut self, thumb: &ThumbKey, image: Image) -> bool {
@@ -172,10 +253,25 @@ pub struct QuestEnvView<'a> {
 }
 
 impl QuestEnvView<'_> {
+    /// The live project behind this lookup data, for display details.
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
     /// The icon for a reference: the decoded record icon when available, otherwise
     /// the generic table icon for its kind.
     pub fn icon(&self, kind: RefKind, key: &str) -> Image {
         self.data.icon(kind, key)
+    }
+
+    /// Whether a record with this kind and key exists.
+    pub fn record_exists(&self, kind: RefKind, key: &str) -> bool {
+        self.data.record_exists(kind, key)
+    }
+
+    /// The hover record card for a reference, built lazily.
+    pub fn record_card(&self, kind: RefKind, key: &str) -> Option<bevel::Tooltip> {
+        self.data.record_card(kind, key)
     }
 
     /// The display name when the reference resolves for a parameter type.

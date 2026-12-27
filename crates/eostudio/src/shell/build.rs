@@ -91,6 +91,8 @@ pub struct BuildState {
     /// Cancel flag shared with the running build/export job.
     pub active_cancel: Option<Arc<AtomicBool>>,
     pub last_opened_folder: Option<String>,
+    /// Errors and warnings reported by the last finished build, for the Output badge.
+    pub output_counts: Option<(usize, usize)>,
 }
 
 impl BuildState {
@@ -104,6 +106,7 @@ impl BuildState {
     /// Detaches any build/export job tied to the previous open project, so
     /// its result is dropped when it arrives.
     pub(crate) fn project_changed(&mut self) {
+        self.output_counts = None;
         if self.active_generation.is_some() {
             if let Some(cancel) = self.active_cancel.as_ref() {
                 cancel.store(true, Ordering::Relaxed);
@@ -882,11 +885,13 @@ impl App {
         }
         if outcome_cancelled(&result) {
             self.build_state.pending_override = None;
+            self.build_state.output_counts = None;
             if let Some(dialog) = self.export_dialog.take() {
                 ui.close(dialog.form);
             }
             self.log_output(ui, "Export cancelled".to_owned());
             status::set_message(ui, self.status, "Export cancelled");
+            crate::shell::badges::update_output(self, ui);
             self.schedule_validation(ui, None, false);
             self.refresh_commands(ui);
             return;
@@ -950,6 +955,18 @@ impl App {
                     content_from_build_all(&job.results)
                 };
                 open_loss_report(self, ui, content);
+                let errors: usize = job
+                    .results
+                    .iter()
+                    .map(|(_, result)| result.validation.errors)
+                    .sum();
+                let warnings: usize = job
+                    .results
+                    .iter()
+                    .map(|(_, result)| result.validation.warnings)
+                    .sum();
+                self.build_state.output_counts = Some((errors, warnings));
+                crate::shell::badges::update_output(self, ui);
                 let label = if labels.len() == 1 {
                     format!("Built target `{}`", labels[0])
                 } else {
@@ -987,6 +1004,8 @@ impl App {
                     let project = self.open.as_ref().map(|open| open.project.as_ref());
                     validation_prompt_text(project, &labels, &summary)
                 };
+                self.build_state.output_counts = Some((summary.errors, summary.warnings));
+                crate::shell::badges::update_output(self, ui);
                 self.log_output(ui, format!("Build blocked: {}", summary));
                 status::set_message(ui, self.status, "Build blocked: validation errors");
                 self.build_blocked_form = Some(crate::dialogs::build::show_build_blocked_dialog(
@@ -995,6 +1014,8 @@ impl App {
             }
             Err(BuildJobFail::Cancelled) => unreachable!("cancelled handled above"),
             Err(BuildJobFail::Error(error)) => {
+                self.build_state.output_counts = Some((1, 0));
+                crate::shell::badges::update_output(self, ui);
                 self.log_output(ui, format!("Build failed: {error}"));
                 status::set_message(ui, self.status, "Build failed");
                 if is_export && let Some(dialog) = self.export_dialog.as_mut() {

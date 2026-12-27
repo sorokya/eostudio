@@ -340,10 +340,18 @@ fn warp_double_click_opens_destination_centred_and_highlights() {
         rect
     );
     h.pointer_move(click);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[viewport].hint_text(),
+        "",
+        "the map viewport shows no tooltip"
+    );
     assert!(
-        h.ui()[viewport].hint_text().starts_with("Warp to "),
-        "hover hint shows the destination map and tile: {}",
-        h.ui()[viewport].hint_text()
+        h.ui()[viewport]
+            .accessible_description_text()
+            .is_some_and(|text| text.starts_with("Warp to ")),
+        "the screen-reader description shows the destination map and tile: {:?}",
+        h.ui()[viewport].accessible_description_text()
     );
     let status = {
         let mapdoc = h.app().documents[index].map.as_ref().unwrap();
@@ -357,7 +365,7 @@ fn warp_double_click_opens_destination_centred_and_highlights() {
         h.ui()[status.0]
             .text(map_doc::PANEL_SPECIALS)
             .unwrap_or("")
-            .contains("Warp ->")
+            .contains("Warp to ")
     );
     h.double_click(click);
 
@@ -1844,10 +1852,19 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
         canvas_rect.y + 1 + 18,
     ));
     h.render();
-    let hint = h.ui()[palette_canvas].hint_text().to_owned();
+    let status = h.app().status;
+    let hint = h.ui()[status]
+        .text(crate::shell::status::MESSAGE)
+        .unwrap_or("")
+        .to_owned();
     assert!(
         hint.contains("Chair Down") || !hint.is_empty(),
-        "hovering a spec tile shows its name: {hint:?}"
+        "hovering a spec tile shows its name in the status bar: {hint:?}"
+    );
+    assert_eq!(
+        h.ui()[palette_canvas].hint_text(),
+        "",
+        "the spec palette canvas shows no tooltip"
     );
     save_app_screenshot(&mut h, "fb5-maps-specs-palette.png");
     h.pointer_move(Point::new(20, 20));
