@@ -18,11 +18,13 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 
-use eostudio_core::project::Fs;
+use eostudio_core::project::{Fs, SeenContentTracker};
 use eostudio_core::schema::{GraphicLayerDef, Schema};
 use eostudio_egf::png::decode_png;
 use eostudio_render::map::{
-    BLANK_PREVIEW_MARKER, EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE, STACK_BADGE_BASE,
+    BLANK_PREVIEW_MARKER, EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE,
+    STACK_BADGE_BASE, WALKABILITY_BLOCKED_MARKER, WALKABILITY_NPCS_BLOCKED_MARKER,
+    WALKABILITY_UNREACHABLE_MARKER,
 };
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
 
@@ -64,6 +66,13 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
             map.insert(BLANK_PREVIEW_MARKER, Arc::new(blank_tile_preview_art()));
             for count in 2..=999u32 {
                 map.insert(STACK_BADGE_BASE + count, Arc::new(badge_art(count)));
+            }
+            for (id, color) in [
+                (WALKABILITY_BLOCKED_MARKER, [0xd8, 0x3a, 0x3a]),
+                (WALKABILITY_NPCS_BLOCKED_MARKER, [0xe6, 0xa0, 0x20]),
+                (WALKABILITY_UNREACHABLE_MARKER, [0x3a, 0x78, 0xe0]),
+            ] {
+                map.insert(id, Arc::new(walkability_art(color)));
             }
             map
         })
@@ -343,6 +352,30 @@ fn badge_art(count: u32) -> Rgba8 {
     image
 }
 
+/// 64x32 isometric tile diamond tint used by the walkability overlay.
+/// Pixels outside the diamond stay pure black (the editor marker colour key).
+fn walkability_art(color: [u8; 3]) -> Rgba8 {
+    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+    let rim = [
+        color[0].saturating_sub(24),
+        color[1].saturating_sub(24),
+        color[2].saturating_sub(24),
+    ];
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            let dx = ((2 * x + 1) - 64).abs();
+            let dy = ((2 * y + 1) - 32).abs();
+            let metric = dx + 2 * dy;
+            if metric > 64 {
+                continue;
+            }
+            let pixel = if metric >= 60 { rim } else { color };
+            image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    image
+}
+
 /// 64x32 isometric tile diamond filled with the map background (clear)
 /// colour, used only by the editor's blank Ground hover preview.
 fn blank_tile_preview_art() -> Rgba8 {
@@ -470,6 +503,9 @@ struct Shared {
     result_ready: Condvar,
     fs: Arc<dyn Fs>,
     root: String,
+    /// Records PNG bytes actually decoded from disk so the file watcher can
+    /// ignore timestamp-only events.
+    content_tracker: Option<SeenContentTracker>,
     /// In-memory PNG bytes for unsaved graphics edits (M6 B); `Some(None)`
     /// means the bitmap is removed until saved or undone.
     overrides: Mutex<HashMap<BitmapRef, Option<Vec<u8>>>>,
@@ -537,11 +573,15 @@ fn decode_bitmap(shared: &Shared, r: BitmapRef) -> Option<Arc<Rgba8>> {
             let file = format!("gfx{:03}", r.gfx);
             let relative = format!("{}/{file}/{}.png", eostudio_core::project::GFX_DIR, r.id);
             let path = if shared.root.is_empty() {
-                relative
+                relative.clone()
             } else {
                 format!("{}/{relative}", shared.root)
             };
-            shared.fs.read(&path).ok()?
+            let bytes = shared.fs.read(&path).ok()?;
+            if let Some(tracker) = &shared.content_tracker {
+                tracker.record(&relative, &bytes);
+            }
+            bytes
         }
     };
     decode_bytes(&bytes)
@@ -610,6 +650,31 @@ impl AppBitmapSource {
         budget_bytes: usize,
         workers: usize,
     ) -> Self {
+        Self::with_config_and_tracker(fs, root, budget_bytes, workers, None)
+    }
+
+    /// Creates a source with a shared tracker for PNG content read from disk.
+    pub fn with_content_tracker(
+        fs: Arc<dyn Fs>,
+        root: impl Into<String>,
+        tracker: SeenContentTracker,
+    ) -> Self {
+        Self::with_config_and_tracker(
+            fs,
+            root,
+            DEFAULT_BITMAP_CACHE_BYTES,
+            DEFAULT_BITMAP_WORKERS,
+            Some(tracker),
+        )
+    }
+
+    fn with_config_and_tracker(
+        fs: Arc<dyn Fs>,
+        root: impl Into<String>,
+        budget_bytes: usize,
+        workers: usize,
+        content_tracker: Option<SeenContentTracker>,
+    ) -> Self {
         let root = root.into();
         let root = root.trim_end_matches(['/', '\\']).to_owned();
         let shared = Arc::new(Shared {
@@ -624,6 +689,7 @@ impl AppBitmapSource {
             result_ready: Condvar::new(),
             fs,
             root,
+            content_tracker,
             overrides: Mutex::new(HashMap::new()),
             drafts: Mutex::new(HashMap::new()),
             map_schema: Mutex::new(None),
@@ -644,6 +710,33 @@ impl AppBitmapSource {
                 shared,
                 workers: Mutex::new(handles),
             }),
+        }
+    }
+
+    /// Peeks at an already decoded bitmap without waiting for a worker.
+    /// `None` means the bitmap is not ready yet; `Some(None)` means decoding
+    /// failed earlier and is cached as absent.
+    pub fn cached_pixels(&self, r: BitmapRef) -> Option<Option<Arc<Rgba8>>> {
+        if r.gfx == EDITOR_MARKER_GFX {
+            let schema = lock(&self.inner.shared.map_schema).clone();
+            return Some(synthetic_bitmap_with_schema(r, schema.as_ref()));
+        }
+        if let Some(draft) = lock(&self.inner.shared.drafts).get(&r).cloned() {
+            return Some(Some(draft));
+        }
+        lock(&self.inner.shared.state).cache.get(&r)
+    }
+
+    /// Waits until background bitmap decodes have finished (tests).
+    #[cfg(test)]
+    pub fn wait_idle(&self) {
+        let shared = &self.inner.shared;
+        let mut state = lock(&shared.state);
+        while !state.pending.is_empty() && !state.shutdown {
+            state = shared
+                .result_ready
+                .wait(state)
+                .unwrap_or_else(|error| error.into_inner());
         }
     }
 

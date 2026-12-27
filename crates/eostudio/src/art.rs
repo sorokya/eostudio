@@ -68,6 +68,7 @@ pub mod icon {
     pub const DROPS: usize = Icon::Drops.index();
     pub const TALK: usize = Icon::Talk.index();
     pub const MAPS: usize = Icon::Maps.index();
+    pub const WALKABILITY: usize = Icon::Walkability.index();
     pub const QUESTS: usize = Icon::Quests.index();
     pub const GRAPHICS: usize = Icon::Graphics.index();
     pub const STRINGS: usize = Icon::Strings.index();

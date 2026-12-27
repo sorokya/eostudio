@@ -2886,6 +2886,49 @@ fn run_large_fill(
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     let _ = h.render();
     let _ = h.render();
+    // Entity-layer Fill only fills inside a selection; select the whole map
+    // with synthetic Select-tool drag events before timing the bulk fill.
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit: MapEditMsg::SetTool(Tool::Select),
+    }));
+    let _ = h.render();
+    let (p0, p1) = {
+        let map = m47_v1_map_doc(&h, &doc).expect("map doc");
+        (
+            map.tile_screen_point((0, 0)),
+            map.tile_screen_point((100, 100)),
+        )
+    };
+    for (kind, point, left) in [
+        (bevel::MouseKind::Down(bevel::MouseButton::Left), p0, true),
+        (bevel::MouseKind::Move, p1, true),
+        (bevel::MouseKind::Up(bevel::MouseButton::Left), p1, false),
+    ] {
+        h.send(Msg::Map(MapMsg::Mouse {
+            doc: doc.clone(),
+            event: bevel::MouseEvent {
+                kind,
+                position: Point::new(point.0, point.1),
+                buttons: bevel::MouseButtons {
+                    left,
+                    ..bevel::MouseButtons::default()
+                },
+                modifiers: Modifiers::NONE,
+                clicks: 1,
+            },
+        }));
+    }
+    let _ = h.render();
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc)
+            .expect("map doc")
+            .edit
+            .selection
+            .map(|selection| (selection.x0, selection.y0, selection.x1, selection.y1)),
+        Some((0, 0, 100, 100)),
+        "whole map selected for entity fill"
+    );
     h.send(Msg::Map(MapMsg::Edit {
         doc: doc.clone(),
         edit: MapEditMsg::SetActiveLayer(LayerId::Entity("doors".to_owned())),

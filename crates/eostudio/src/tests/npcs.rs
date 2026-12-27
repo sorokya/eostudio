@@ -484,11 +484,12 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
     );
     assert_eq!(h.ui()[drops_grid].cell(0, 0), old_item_name);
 
-    // Wait for the item icons, then open the picker on the item cell with Alt+Down.
+    // Wait for the item icons, then open the picker on the item cell with F2
+    // (Alt+Down moves the selected rows in a grid).
     wait_for_grid_icons(&mut h, drops_grid, &icon_keys);
-    h.press_key(InputKey::Down, Modifiers::ALT);
+    h.press_key(InputKey::F(2), Modifiers::NONE);
     let pick = h.app().ref_ui.picker.pick_list();
-    assert!(h.ui()[pick].is_open(), "Alt+Down opens the picker");
+    assert!(h.ui()[pick].is_open(), "F2 opens the picker");
     let snapshot = review_dir().join("a7-drops.png");
     h.render()
         .save_png(&snapshot)

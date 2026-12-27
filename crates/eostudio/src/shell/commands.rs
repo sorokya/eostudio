@@ -112,6 +112,8 @@ pub enum CommandId {
     MirrorTopBottom,
     Back,
     Forward,
+    NextProblem,
+    PreviousProblem,
     Find,
     FindNext,
     FindPrevious,
@@ -119,6 +121,8 @@ pub enum CommandId {
     ViewProject,
     ViewProblems,
     ViewOutput,
+    ViewFind,
+    ViewGit,
     ResetLayout,
     ZoomIn,
     ZoomOut,
@@ -126,6 +130,7 @@ pub enum CommandId {
     IsoGrid,
     SpecsLayer,
     Minimap,
+    Walkability,
     CommandPalette,
     Validate,
     ImportProject,
@@ -147,6 +152,9 @@ pub enum CommandId {
     GitInitialize,
     Options,
     CloseAllDocuments,
+    CloseOthers,
+    ReopenClosedTab,
+    ShowInProjectTree,
     NextDocument,
     PreviousDocument,
     SplitEditor,
@@ -179,6 +187,8 @@ impl CommandId {
         Self::MirrorTopBottom,
         Self::Back,
         Self::Forward,
+        Self::NextProblem,
+        Self::PreviousProblem,
         Self::Find,
         Self::FindNext,
         Self::FindPrevious,
@@ -186,6 +196,8 @@ impl CommandId {
         Self::ViewProject,
         Self::ViewProblems,
         Self::ViewOutput,
+        Self::ViewFind,
+        Self::ViewGit,
         Self::ResetLayout,
         Self::ZoomIn,
         Self::ZoomOut,
@@ -193,6 +205,7 @@ impl CommandId {
         Self::IsoGrid,
         Self::SpecsLayer,
         Self::Minimap,
+        Self::Walkability,
         Self::CommandPalette,
         Self::Validate,
         Self::ImportProject,
@@ -214,6 +227,9 @@ impl CommandId {
         Self::GitInitialize,
         Self::Options,
         Self::CloseAllDocuments,
+        Self::CloseOthers,
+        Self::ReopenClosedTab,
+        Self::ShowInProjectTree,
         Self::NextDocument,
         Self::PreviousDocument,
         Self::SplitEditor,
@@ -463,6 +479,20 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             s.enabled = false;
             s
         }
+        CommandId::NextProblem => spec(
+            "Next &Problem",
+            Some(Shortcut::key(bevel::Key::F(8))),
+            Some(icon::ERROR),
+            None,
+            Menu(MenuMsg::NextProblem),
+        ),
+        CommandId::PreviousProblem => spec(
+            "Previous Pro&blem",
+            Some(Shortcut::new(bevel::Key::F(8), bevel::Modifiers::SHIFT)),
+            Some(icon::ERROR),
+            None,
+            Menu(MenuMsg::PreviousProblem),
+        ),
         CommandId::Find => {
             let mut s = spec(
                 "&Find\u{2026}",
@@ -527,6 +557,20 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             None,
             Some(true),
             View(ViewMsg::TogglePanel(PanelKind::Output)),
+        ),
+        CommandId::ViewFind => spec(
+            "&Find",
+            None,
+            None,
+            Some(true),
+            View(ViewMsg::TogglePanel(PanelKind::Find)),
+        ),
+        CommandId::ViewGit => spec(
+            "&Git",
+            None,
+            None,
+            Some(true),
+            View(ViewMsg::TogglePanel(PanelKind::Git)),
         ),
         CommandId::ResetLayout => spec(
             "Reset &Layout",
@@ -601,6 +645,17 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             s.enabled = false;
             s
         }
+        CommandId::Walkability => {
+            let mut s = spec(
+                "&Walkability",
+                None,
+                Some(icon::WALKABILITY),
+                Some(false),
+                View(ViewMsg::ToggleMapWalkability),
+            );
+            s.enabled = false;
+            s
+        }
         CommandId::CommandPalette => spec(
             "Command &Palette\u{2026}",
             Some(Shortcut::command('p')),
@@ -662,7 +717,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::BuildProject => {
             let mut s = spec(
                 "&Build Project\u{2026}",
-                None,
+                Some(Shortcut::key(bevel::Key::F(7))),
                 Some(icon::BUILD),
                 None,
                 Menu(MenuMsg::BuildProject),
@@ -793,6 +848,39 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             None,
             None,
             Menu(MenuMsg::CloseAllDocuments),
+        ),
+        CommandId::CloseOthers => spec(
+            "Close &Others",
+            None,
+            None,
+            None,
+            Menu(MenuMsg::CloseOthers),
+        ),
+        CommandId::ReopenClosedTab => spec(
+            "&Reopen Closed Tab",
+            Some(Shortcut::new(
+                bevel::Key::Char('t'),
+                bevel::Modifiers {
+                    shift: true,
+                    ..bevel::Modifiers::CTRL
+                },
+            )),
+            None,
+            None,
+            Menu(MenuMsg::ReopenClosedTab),
+        ),
+        CommandId::ShowInProjectTree => spec(
+            "Show in Project &Tree",
+            Some(Shortcut::new(
+                bevel::Key::Char('l'),
+                bevel::Modifiers {
+                    shift: true,
+                    ..bevel::Modifiers::CTRL
+                },
+            )),
+            None,
+            None,
+            Menu(MenuMsg::ShowInProjectTree),
         ),
         CommandId::NextDocument => spec(
             "&Next Document",
@@ -980,6 +1068,8 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ViewProject
         | CommandId::ViewProblems
         | CommandId::ViewOutput
+        | CommandId::ViewFind
+        | CommandId::ViewGit
         | CommandId::ResetLayout
         | CommandId::ImportProject
         | CommandId::Options
@@ -999,8 +1089,14 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ExportEoserv
         | CommandId::ExportDeep
         | CommandId::UpdateSchemas
-        | CommandId::ManageTargets => a.has_project,
-        CommandId::CloseDocument | CommandId::CloseAllDocuments => a.document_count > 0,
+        | CommandId::ManageTargets
+        | CommandId::NextProblem
+        | CommandId::PreviousProblem
+        | CommandId::ReopenClosedTab => a.has_project,
+        CommandId::CloseDocument => a.document_count > 0,
+        CommandId::CloseAllDocuments => a.document_count > 0,
+        CommandId::CloseOthers => a.document_count > 1,
+        CommandId::ShowInProjectTree => a.document_count > 0,
         CommandId::NextDocument | CommandId::PreviousDocument => a.document_count > 1,
         CommandId::SplitEditor => a.can_split_document,
         CommandId::CloseSplit => a.document_split,
@@ -1025,7 +1121,8 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ZoomActual
         | CommandId::IsoGrid
         | CommandId::SpecsLayer
-        | CommandId::Minimap => a.active_map,
+        | CommandId::Minimap
+        | CommandId::Walkability => a.active_map,
         CommandId::BuildProject | CommandId::BuildAll => a.has_project && a.has_build_targets,
         CommandId::GitCommit
         | CommandId::GitPull

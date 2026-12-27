@@ -1193,6 +1193,31 @@ pub fn layer_fill_tile(document: &MapDocument, layer: &crate::schema::GraphicLay
         .unwrap_or(0)
 }
 
+/// Where a player reappears on this map, or `None` when the relog position is
+/// unset (`0, 0`) or outside the map. The server's `GetRelogCoords` treats
+/// those as no position (`eo-verity server/src/game/Mapcontrol.cpp:339-355`).
+pub fn map_relog_position(document: &MapDocument, schema: &Schema) -> Option<(i32, i32)> {
+    let find = |role: &crate::schema::Role| {
+        schema
+            .fields
+            .iter()
+            .find(|field| !field.reserved && field.role(role))
+    };
+    let x_field = find(&crate::schema::Role::MapRelogX)?;
+    let y_field = find(&crate::schema::Role::MapRelogY)?;
+    let x = record_i32(&document.header, &x_field.name)?;
+    let y = record_i32(&document.header, &y_field.name)?;
+    if x == 0 && y == 0 {
+        return None;
+    }
+    let width = map_width(document, schema);
+    let height = map_height(document, schema);
+    if width < 0 || height < 0 || x < 0 || y < 0 || x > width || y > height {
+        return None;
+    }
+    Some((x, y))
+}
+
 /// The map's tile-spec grid layer and value at a tile.
 pub fn spec_grid<'a, 's>(
     document: &'a MapDocument,

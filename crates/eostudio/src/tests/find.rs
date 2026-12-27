@@ -862,3 +862,84 @@ fn w4_find_rows_name_records_plain_labels_no_timing_and_screenshots_both_sizes()
         save_app_screenshot(&mut h, &format!("w4-search-find-{width}.png"));
     }
 }
+
+#[test]
+fn r2_find_f3_keeps_place_after_an_edit_and_reruns_do_not_log() {
+    let temp = TempDir::new("r2-find-place");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let mut project = synthetic_find_project();
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+
+    h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+    let _ = h.render();
+    h.run_timers();
+    h.type_text("Wraith");
+    drive_find(&mut h);
+    let result_count = h.app().find.results.len();
+    assert!(
+        result_count > 3,
+        "enough results for position: {result_count}"
+    );
+    h.send(Msg::Find(FindMsg::Activate(0)));
+    let _ = h.render();
+    assert_eq!(h.app().find.current, Some(0));
+    let first_location = {
+        let result_index = h.app().find.view_rows[0];
+        h.app().find.results[result_index].location.clone()
+    };
+    let find_log_count = |h: &Harness<App>| {
+        h.app()
+            .output_lines
+            .iter()
+            .filter(|line| line.starts_with("Find:"))
+            .count()
+    };
+    let logs_before = find_log_count(&h);
+    assert!(logs_before >= 1, "the first search logs its summary");
+
+    // Edit a record that is not the current match; the list refreshes in place and
+    // the current match is found again by its location.
+    let npc_key = key("wraith_guard");
+    let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: npc_doc,
+        path: FieldPath::new("name"),
+        value: "Guard".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    drive_find(&mut h);
+    let current = h.app().find.current.expect("current match kept");
+    let current_location = &h.app().find.results[h.app().find.view_rows[current]].location;
+    assert_eq!(
+        current_location, &first_location,
+        "the current match is found again by location"
+    );
+    assert_eq!(
+        find_log_count(&h),
+        logs_before,
+        "reruns after edits do not add a Find summary line"
+    );
+    assert_eq!(h.app().find.current, Some(0));
+
+    // F3 continues from that match instead of restarting at the first result.
+    h.press_key(InputKey::F(3), Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        h.app().find.current,
+        Some(1),
+        "F3 advances from the kept match"
+    );
+}

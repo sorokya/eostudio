@@ -50,7 +50,7 @@ impl Project {
         let hash = hash_bytes(bytes);
         self.clean_content.insert(relative.to_owned(), hash.clone());
         self.disk_baseline.insert(relative.to_owned(), hash.clone());
-        self.saved_content.insert(relative.to_owned(), Some(hash));
+        self.seen_content.set(relative, Some(hash));
         Ok(true)
     }
 

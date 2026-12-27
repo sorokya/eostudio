@@ -16,6 +16,7 @@ pub mod properties;
 pub mod select;
 pub mod stroke;
 pub mod tools;
+pub mod walkability;
 pub mod warps;
 
 use std::collections::HashMap;
@@ -112,12 +113,24 @@ pub struct EditState {
     pub entity_visible: HashMap<String, bool>,
     /// Selected stored graphic number per graphic layer.
     pub graphic_selection: HashMap<String, i32>,
+    /// Random tile mix per graphic layer (Ctrl+clicked palette tiles).
+    pub graphic_mix: HashMap<String, Vec<i32>>,
     /// Selected stored enum value per grid layer.
     pub grid_selection: HashMap<String, i32>,
+    /// Random spec mix per grid layer (Ctrl+clicked palette cells).
+    pub grid_mix: HashMap<String, Vec<i32>>,
+    /// Recently painted stored graphics per graphic layer, most recent first.
+    pub graphic_recent: HashMap<String, Vec<i32>>,
+    /// Recently painted stored enum values per grid layer, most recent first.
+    pub grid_recent: HashMap<String, Vec<i32>>,
     /// Current stamp records per entity layer.
     pub stamps: HashMap<String, StampState>,
     pub active_stroke: Option<ActiveStroke>,
     pub last_click_paint: Option<LastClickPaint>,
+    /// Last brush/eraser tile painted on this map (Shift+click line start).
+    pub last_painted_tile: Option<(i32, i32)>,
+    /// Whether Shift was held on the last viewport pointer event (line preview).
+    pub shift_held: bool,
     /// Current iso selection (Select tool, M7 D32).
     pub selection: Option<select::Selection>,
     /// Live selection drag gesture while the mouse is held.
@@ -154,10 +167,16 @@ impl EditState {
             grid_visible: HashMap::new(),
             entity_visible: HashMap::new(),
             graphic_selection: HashMap::new(),
+            graphic_mix: HashMap::new(),
             grid_selection: HashMap::new(),
+            grid_mix: HashMap::new(),
+            graphic_recent: HashMap::new(),
+            grid_recent: HashMap::new(),
             stamps: HashMap::new(),
             active_stroke: None,
             last_click_paint: None,
+            last_painted_tile: None,
+            shift_held: false,
             selection: None,
             selection_drag: None,
             paste_preview: None,
@@ -315,10 +334,62 @@ impl EditState {
         self.graphic_selection.get(layer).copied().unwrap_or(0)
     }
 
+    /// The graphic painted at `tile`: a random pick from the layer's mix when
+    /// one is active, otherwise the selected palette tile. The pick depends
+    /// only on the tile and the sorted mix, so it stays the same through a
+    /// stroke and between the hover preview and the painted result.
+    pub fn graphic_selected_at(&self, layer: &str, tile: (i32, i32)) -> i32 {
+        let base = self.graphic_selected(layer);
+        let Some(mix) = self.graphic_mix.get(layer).filter(|mix| !mix.is_empty()) else {
+            return base;
+        };
+        mix_pick(mix, tile)
+    }
+
+    /// The stored graphic ids in `layer`'s random mix, in canonical sorted order.
+    pub fn graphic_mix(&self, layer: &str) -> &[i32] {
+        self.graphic_mix.get(layer).map_or(&[], Vec::as_slice)
+    }
+
+    /// Toggles one palette graphic in `layer`'s random mix (Ctrl+click).
+    /// The first Ctrl+click keeps the already selected tile, and a mix that
+    /// shrinks to one tile becomes a plain selection again.
+    pub fn toggle_graphic_mix(&mut self, layer: &str, graphic: i32) {
+        if self.graphic_mix.contains_key(layer) {
+            let mut remaining = None;
+            if let Some(mix) = self.graphic_mix.get_mut(layer) {
+                if let Some(index) = mix.iter().position(|value| *value == graphic) {
+                    mix.remove(index);
+                } else {
+                    mix.push(graphic);
+                    mix.sort_unstable();
+                }
+                if mix.len() <= 1 {
+                    remaining = mix.first().copied();
+                }
+            }
+            if remaining.is_some() || self.graphic_mix.get(layer).is_none_or(Vec::is_empty) {
+                self.graphic_mix.remove(layer);
+                if let Some(value) = remaining {
+                    self.graphic_selection.insert(layer.to_owned(), value);
+                }
+            }
+            return;
+        }
+        let current = self.graphic_selected(layer);
+        if graphic == current {
+            return;
+        }
+        let mut mix = vec![current, graphic];
+        mix.sort_unstable();
+        self.graphic_mix.insert(layer.to_owned(), mix);
+    }
+
     /// Selects a palette graphic for `layer`. Layers sharing the same graphics
     /// file remember one shared selection; the blank cell (0) belongs only to
     /// the fill-tile layer and is never propagated to its siblings.
     pub fn select_graphic(&mut self, schema: &Schema, layer: &str, graphic: i32) {
+        self.graphic_mix.remove(layer);
         let Some(map) = schema.map.as_ref() else {
             self.graphic_selection.insert(layer.to_owned(), graphic);
             return;
@@ -336,6 +407,7 @@ impl EditState {
         for sibling in &map.graphic_layers {
             if sibling.gfx == def.gfx {
                 self.graphic_selection.insert(sibling.key.clone(), graphic);
+                self.graphic_mix.remove(&sibling.key);
             }
         }
     }
@@ -343,6 +415,162 @@ impl EditState {
     pub fn grid_selected(&self, layer: &str) -> i32 {
         self.grid_selection.get(layer).copied().unwrap_or(0)
     }
+
+    /// The stored grid value painted at `tile`, including the random spec mix.
+    pub fn grid_selected_at(&self, layer: &str, tile: (i32, i32)) -> i32 {
+        let base = self.grid_selected(layer);
+        let Some(mix) = self.grid_mix.get(layer).filter(|mix| !mix.is_empty()) else {
+            return base;
+        };
+        mix_pick(mix, tile)
+    }
+
+    pub fn grid_mix(&self, layer: &str) -> &[i32] {
+        self.grid_mix.get(layer).map_or(&[], Vec::as_slice)
+    }
+
+    /// Toggles one spec value in `layer`'s random mix (Ctrl+click), keeping
+    /// the selected spec on the first Ctrl+click and collapsing a one-item mix
+    /// back to a plain selection.
+    pub fn toggle_grid_mix(&mut self, layer: &str, value: i32) {
+        if self.grid_mix.contains_key(layer) {
+            let mut remaining = None;
+            if let Some(mix) = self.grid_mix.get_mut(layer) {
+                if let Some(index) = mix.iter().position(|item| *item == value) {
+                    mix.remove(index);
+                } else {
+                    mix.push(value);
+                    mix.sort_unstable();
+                }
+                if mix.len() <= 1 {
+                    remaining = mix.first().copied();
+                }
+            }
+            if remaining.is_some() || self.grid_mix.get(layer).is_none_or(Vec::is_empty) {
+                self.grid_mix.remove(layer);
+                if let Some(value) = remaining {
+                    self.grid_selection.insert(layer.to_owned(), value);
+                }
+            }
+            return;
+        }
+        let current = self.grid_selected(layer);
+        if value == current {
+            return;
+        }
+        let mut mix = vec![current, value];
+        mix.sort_unstable();
+        self.grid_mix.insert(layer.to_owned(), mix);
+    }
+
+    /// Selects one grid palette value and leaves the random mix.
+    pub fn select_grid(&mut self, layer: &str, value: i32) {
+        self.grid_selection.insert(layer.to_owned(), value);
+        self.grid_mix.remove(layer);
+    }
+
+    /// Adds painted graphics to the layer's recent row (most recent first).
+    pub fn record_recent_graphics(&mut self, layer: &str, values: impl IntoIterator<Item = i32>) {
+        let recent = self.graphic_recent.entry(layer.to_owned()).or_default();
+        for value in values {
+            if let Some(index) = recent.iter().position(|item| *item == value) {
+                recent.remove(index);
+            }
+            recent.insert(0, value);
+            recent.truncate(RECENT_TILES_LIMIT);
+        }
+    }
+
+    /// Adds painted spec values to the layer's recent row (most recent first).
+    pub fn record_recent_grid(&mut self, layer: &str, values: impl IntoIterator<Item = i32>) {
+        let recent = self.grid_recent.entry(layer.to_owned()).or_default();
+        for value in values {
+            if let Some(index) = recent.iter().position(|item| *item == value) {
+                recent.remove(index);
+            }
+            recent.insert(0, value);
+            recent.truncate(RECENT_TILES_LIMIT);
+        }
+    }
+
+    /// Captures the editing choices shared between maps.
+    pub fn shared_state(&self) -> SharedEditState {
+        SharedEditState {
+            tool: self.tool,
+            shape: self.shape.clone(),
+            graphic_selection: self.graphic_selection.clone(),
+            graphic_mix: self.graphic_mix.clone(),
+            grid_selection: self.grid_selection.clone(),
+            grid_mix: self.grid_mix.clone(),
+            graphic_recent: self.graphic_recent.clone(),
+            grid_recent: self.grid_recent.clone(),
+            stamps: self.stamps.clone(),
+        }
+    }
+
+    /// Applies one shared editing-choice snapshot, leaving map-specific
+    /// active layer, visibility and selection alone.
+    pub fn apply_shared(&mut self, shared: &SharedEditState) {
+        self.tool = shared.tool;
+        self.shape = shared.shape.clone();
+        self.graphic_selection = shared.graphic_selection.clone();
+        self.graphic_mix = shared.graphic_mix.clone();
+        self.grid_selection = shared.grid_selection.clone();
+        self.grid_mix = shared.grid_mix.clone();
+        self.graphic_recent = shared.graphic_recent.clone();
+        self.grid_recent = shared.grid_recent.clone();
+        self.stamps = shared.stamps.clone();
+    }
+}
+
+/// Editing choices shared across map documents by the app: tool, brush
+/// shape, palette tile/random mix, recent rows and entity stamps.
+#[derive(Debug, Clone)]
+pub struct SharedEditState {
+    pub tool: Tool,
+    pub shape: BrushShape,
+    pub graphic_selection: HashMap<String, i32>,
+    pub graphic_mix: HashMap<String, Vec<i32>>,
+    pub grid_selection: HashMap<String, i32>,
+    pub grid_mix: HashMap<String, Vec<i32>>,
+    pub graphic_recent: HashMap<String, Vec<i32>>,
+    pub grid_recent: HashMap<String, Vec<i32>>,
+    pub stamps: HashMap<String, StampState>,
+}
+
+impl Default for SharedEditState {
+    fn default() -> Self {
+        Self {
+            tool: Tool::Brush,
+            shape: BrushShape::default(),
+            graphic_selection: HashMap::new(),
+            graphic_mix: HashMap::new(),
+            grid_selection: HashMap::new(),
+            grid_mix: HashMap::new(),
+            graphic_recent: HashMap::new(),
+            grid_recent: HashMap::new(),
+            stamps: HashMap::new(),
+        }
+    }
+}
+
+/// Number of recently painted tiles kept per layer palette row.
+pub const RECENT_TILES_LIMIT: usize = 12;
+
+/// Deterministic per-tile choice from a sorted mix. Uses a splitmix64 hash so
+/// adjacent tiles pick different entries while the result never changes for
+/// the same tile and mix.
+pub(crate) fn mix_pick(mix: &[i32], tile: (i32, i32)) -> i32 {
+    if mix.len() == 1 {
+        return mix[0];
+    }
+    let mut hash =
+        0x9e37_79b9_7f4a_7c15u64 ^ (u64::from(tile.0 as u32) << 32) ^ u64::from(tile.1 as u32);
+    hash = (hash ^ (hash >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    hash ^= hash >> 31;
+    let index = (hash as usize) % mix.len();
+    mix[index]
 }
 
 /// Messages from the layer list, palette dock, shape editor and tool widgets.
@@ -359,6 +587,16 @@ pub enum MapEditMsg {
         graphic: i32,
     },
     SelectGridValue {
+        layer: String,
+        value: i32,
+    },
+    /// Ctrl+click a palette tile to toggle it in the layer's random mix.
+    ToggleGraphicMix {
+        layer: String,
+        graphic: i32,
+    },
+    /// Ctrl+click a spec palette cell to toggle it in the layer's random mix.
+    ToggleGridMix {
         layer: String,
         value: i32,
     },
@@ -700,6 +938,9 @@ pub(crate) fn paint_block_reason(schema: &Schema, edit: &EditState) -> Option<St
             ));
         }
     }
+    if edit.tool == Tool::Fill && edit.selection.is_none() {
+        return Some("Select an area first to fill entity layers".to_owned());
+    }
     None
 }
 
@@ -927,7 +1168,17 @@ pub fn handle_edit(
         }
         MapEditMsg::SelectGridValue { layer, value } => {
             if let Some(doc) = app.documents[index].map.as_mut() {
-                doc.edit.grid_selection.insert(layer, value);
+                doc.edit.select_grid(&layer, value);
+            }
+        }
+        MapEditMsg::ToggleGraphicMix { layer, graphic } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.toggle_graphic_mix(&layer, graphic);
+            }
+        }
+        MapEditMsg::ToggleGridMix { layer, value } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.toggle_grid_mix(&layer, value);
             }
         }
         MapEditMsg::SelectStamp {

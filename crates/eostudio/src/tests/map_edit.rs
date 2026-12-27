@@ -1,5 +1,5 @@
 use super::harness::*;
-use crate::map_edit::{MapEditMsg, layers::LayerId, palette, tools::Tool};
+use crate::map_edit::{MapEditMsg, layers::LayerId, palette, preview, tools::Tool};
 
 fn open_fixture(label: &str) -> Option<(TempDir, TestHooks, Harness<App>, Key)> {
     let server = eostudio_testdata::server()?;
@@ -101,6 +101,34 @@ fn project_map(h: &Harness<App>, key: &Key) -> map_model::MapDocument {
         .get(key)
         .cloned()
         .expect("map")
+}
+
+fn set_relog(h: &mut Harness<App>, doc: &DocKey, x: i32, y: i32) {
+    let project = h.app().open.as_ref().expect("project open").project.clone();
+    let schema = project.map_schema().expect("maps schema");
+    let x_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::MapRelogX))
+        .expect("relog x field")
+        .name
+        .clone();
+    let y_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::MapRelogY))
+        .expect("relog y field")
+        .name
+        .clone();
+    for (field, value) in [(x_field, x), (y_field, y)] {
+        h.send(Msg::Map(MapMsg::HeaderEdit {
+            doc: doc.clone(),
+            path: edit::FieldPath::new(field),
+            value: Value::Int(i64::from(value)),
+            coalesce: false,
+        }));
+        let _ = h.render();
+    }
 }
 
 fn create_small_map(h: &mut Harness<App>, existing_doc: &DocKey, width: i32, height: i32) -> Key {
@@ -445,13 +473,21 @@ fn m7_b1_every_tool_on_graphic_grid_and_entity_layers() {
         },
     );
     paint_via_tile(&mut h, &doc, (1, 1));
+    // Entity fill needs a selection; fill only inside it.
+    send_tool(&mut h, &doc, Tool::Select);
+    w2_drag_select(&mut h, &doc, (0, 0), (5, 5));
+    assert!(map_doc_at(&h, &doc).edit.selection.is_some());
     send_tool(&mut h, &doc, Tool::Fill);
     click_tile(&mut h, &doc, (0, 0));
     let map = project_map(&h, &small_key);
     let layer_def = schema.entity_layer(&npc_layer).expect("layer");
     assert!(
         !map_model::entity_cell_records(&map, layer_def, 5, 5).is_empty(),
-        "entity fill covers bounds"
+        "entity fill covers the selected bounds"
+    );
+    assert!(
+        map_model::entity_cell_records(&map, layer_def, 6, 6).is_empty(),
+        "entity fill stays inside the selection"
     );
 
     // Eye dropper loads the clicked tile's entity records into the stamp.
@@ -3362,10 +3398,13 @@ fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
     let blank = Point::new(rect.x + 18, rect.y + 18);
     h.pointer_move(blank);
     let _ = h.render();
-    assert_eq!(
-        h.ui()[canvas].hint_text(),
-        "Blank — no ground; overrides the fill tile",
-        "the first palette cell hovers as Blank (no ground)"
+    assert!(
+        h.ui()[canvas]
+            .hint_text()
+            .starts_with("Blank — no ground; overrides the fill tile")
+            && h.ui()[canvas].hint_text().contains("used"),
+        "the first palette cell hovers as Blank with its usage: {:?}",
+        h.ui()[canvas].hint_text()
     );
     // Paint an explicit tile, then pick Blank from the palette and paint over
     // it: an explicit 0 overrides the fill tile (no ground drawn).
@@ -3430,9 +3469,10 @@ fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
     let rect = h.widget_rect(canvas).expect("objects palette visible");
     h.pointer_move(Point::new(rect.x + 18, rect.y + 18));
     let _ = h.render();
-    assert_ne!(
-        h.ui()[canvas].hint_text(),
-        "Blank — no ground; overrides the fill tile",
+    assert!(
+        !h.ui()[canvas]
+            .hint_text()
+            .starts_with("Blank — no ground; overrides the fill tile"),
         "the Objects palette has no Blank cell"
     );
     h.click(Point::new(rect.x + 18, rect.y + 18));
@@ -3938,11 +3978,14 @@ fn w2_c2_resize_confirm_counts_removes_outside_content_and_one_undo_restores() {
     let (new_width, new_height) = (new_width_tiles - 1, new_height_tiles - 1);
     h.ui()[width_spin].set_value(new_width_tiles);
     h.ui()[height_spin].set_value(new_height_tiles);
+    let open = h.app().open.as_ref().expect("project");
     let plan = edit::plan_map_resize(
-        &h.app().open.as_ref().expect("project").project,
+        &open.project,
+        &open.refs,
         &map_key,
         new_width,
         new_height,
+        edit::MapResizeAnchor::TopLeft,
     )
     .expect("resize plan");
     assert!(
@@ -6805,4 +6848,3639 @@ fn r2_mb_multiple_warps_edit_chosen_record_and_find_the_valid_warp() {
         Some(&Value::Int(5))
     );
     let _ = doc_b;
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_map_paint_drag_segment_on_largest_map() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("perf-paint-drag") else {
+        eprintln!("skipping perf_map_paint_drag_segment_on_largest_map: test data missing");
+        return;
+    };
+    let _ = base_map;
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1920, 1080);
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let largest = project
+        .map_documents
+        .iter()
+        .max_by_key(|(_, map)| {
+            let w = map_model::map_width(map, &schema) + 1;
+            let h = map_model::map_height(map, &schema) + 1;
+            (w.saturating_mul(h), w.max(h))
+        })
+        .map(|(key, _)| key.clone())
+        .expect("a map");
+    let doc = m47_v1_open_map(&mut h, &largest);
+    let _ = h.render();
+    let map = project_map(&h, &largest);
+    let width = map_model::map_width(&map, &schema);
+    let height = map_model::map_height(&map, &schema);
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Brush);
+    let mut results = Vec::new();
+    for (label, overlay, row_offset) in [("overlay off", false, 0), ("overlay on", true, 3)] {
+        if overlay {
+            h.send(Msg::View(ViewMsg::ToggleMapWalkability));
+            let _ = h.render();
+            assert!(
+                map_doc_at(&h, &doc).show_walkability,
+                "walkability overlay is on for the second drag measurement"
+            );
+        } else {
+            assert!(!map_doc_at(&h, &doc).show_walkability);
+        }
+        // Centre the view somewhere inside the largest map and drag across visible tiles.
+        let start = ((width / 2).max(6), (height / 2).max(6) + row_offset);
+        center_tile(&mut h, &doc, start);
+        let points: Vec<Point> = (0..10)
+            .map(|step| {
+                let tile = (start.0 + step, start.1);
+                let map_doc = map_doc_at(&h, &doc);
+                let rect = h.widget_rect(map_doc.viewport).expect("viewport");
+                let (sx, sy) = map_doc.tile_screen_point(tile);
+                Point::new(rect.x + sx, rect.y + sy)
+            })
+            .collect();
+        h.pointer_move(points[0]);
+        let _ = h.render();
+        h.pointer_down();
+        let _ = h.render();
+        let mut msg_ms = Vec::new();
+        let mut render_ms = Vec::new();
+        for point in &points[1..] {
+            let started = Instant::now();
+            h.pointer_move(*point);
+            msg_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+            let started = Instant::now();
+            let _ = h.render();
+            render_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        let started = Instant::now();
+        h.pointer_up();
+        let _ = h.render();
+        let up_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let avg = |values: &[f64]| values.iter().sum::<f64>() / values.len().max(1) as f64;
+        let median = |values: &[f64]| {
+            let mut sorted = values.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
+        };
+        let msg_avg = avg(&msg_ms);
+        let msg_median = median(&msg_ms);
+        let msg_max = msg_ms.iter().copied().fold(0.0f64, f64::max);
+        let render_avg = avg(&render_ms);
+        let render_median = median(&render_ms);
+        let render_max = render_ms.iter().copied().fold(0.0f64, f64::max);
+        let total_avg = msg_avg + render_avg;
+        eprintln!(
+            "perf map paint drag segment ({label}) on largest map {largest} ({width}x{height}): msg avg {msg_avg:.3} / median {msg_median:.3} / max {msg_max:.3} ms, render avg {render_avg:.3} / median {render_median:.3} / max {render_max:.3} ms, total avg {total_avg:.3} ms, up {up_ms:.3} ms"
+        );
+        results.push((label, msg_median));
+    }
+    // Budget the median segment so a one-off OS scheduler stall does not
+    // fail the release perf run; the summary prints average and max too.
+    for (label, msg_median) in results {
+        perf_budget(
+            &format!("map paint drag segment ({label})"),
+            msg_median,
+            8.0,
+            true,
+        );
+    }
+}
+
+#[test]
+fn r2_mappaint_shift_click_draws_line_with_shape_preview_and_one_undo() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-line") else {
+        eprintln!("skipping r2 line test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    // Make the brush two cells wide: the line must stamp this shape too.
+    send_edit(&mut h, &doc, MapEditMsg::ToggleShapeCell { dx: 1, dy: 0 });
+    send_tool(&mut h, &doc, Tool::Brush);
+    let (p1, _) = center_tile(&mut h, &doc, (1, 1));
+    h.click(p1);
+    let _ = h.render();
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &key), "ground", 1, 1),
+        Some(7)
+    );
+    let undo_after_first = h.app().documents[doc_index(&h, &doc)].undo.len();
+
+    // Shift+hover previews the line from the last painted tile with the shape.
+    let (p4, _) = m47_v1_map_tile_point(&h, &doc, (4, 1)).expect("visible line end");
+    h.hold_shift(true);
+    h.pointer_move(p4);
+    let _ = h.render();
+    let map = project_map(&h, &key);
+    let edit = &map_doc_at(&h, &doc).edit;
+    assert!(edit.shift_held, "viewport received Shift");
+    assert_eq!(edit.last_painted_tile, Some((1, 1)));
+    let preview = preview::build_preview_with_alpha(
+        &project,
+        &map,
+        &schema,
+        edit,
+        Some((4, 1)),
+        true,
+        true,
+        160,
+    )
+    .expect("line preview");
+    let tiles: Vec<(i32, i32)> = preview.graphics.iter().map(|cell| cell.tile).collect();
+    assert_eq!(
+        tiles.len(),
+        5,
+        "line from (1,1) to (4,1) with a 2-cell brush shape previews 5 cells: {tiles:?}"
+    );
+    for tile in [(2, 1), (3, 1), (4, 1), (5, 1)] {
+        assert!(
+            tiles.contains(&tile),
+            "line preview includes {tile:?}: {tiles:?}"
+        );
+    }
+
+    // Shift+click paints the whole line as one undo step.
+    h.click(p4);
+    h.hold_shift(false);
+    let _ = h.render();
+    let map = project_map(&h, &key);
+    for x in 2..=5 {
+        assert_eq!(
+            map_model::graphic_cell(&map, "ground", x, 1),
+            Some(7),
+            "shift-click line painted ({x},1)"
+        );
+    }
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_after_first + 1,
+        "shift-click line is one undo step"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &key), "ground", 5, 1),
+        None,
+        "one undo removes the whole line"
+    );
+
+    // The Eraser draws the same shape line from the last painted tile.
+    send_tool(&mut h, &doc, Tool::Eraser);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    let (p1, _) = m47_v1_map_tile_point(&h, &doc, (1, 1)).expect("start visible");
+    h.hold_shift(true);
+    h.click(p1);
+    h.hold_shift(false);
+    let _ = h.render();
+    let map = project_map(&h, &key);
+    for x in 1..=5 {
+        assert_eq!(
+            map_model::graphic_cell(&map, "ground", x, 1),
+            None,
+            "eraser shape line cleared ({x},1)"
+        );
+    }
+}
+
+#[test]
+fn r2_mappaint_fill_inside_selection_previews_area_and_entity_fill_needs_selection() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-fill") else {
+        eprintln!("skipping r2 fill selection test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 5, 5);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 5,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_edit(&mut h, &doc, MapEditMsg::ToggleShapeCell { dx: 1, dy: 0 });
+    send_tool(&mut h, &doc, Tool::Fill);
+    let map = project_map(&h, &key);
+    let edit = &map_doc_at(&h, &doc).edit;
+    let preview = preview::build_preview_with_alpha(
+        &project,
+        &map,
+        &schema,
+        edit,
+        Some((2, 2)),
+        true,
+        true,
+        160,
+    )
+    .expect("fill preview");
+    assert_eq!(
+        preview.graphics.len(),
+        36,
+        "Fill preview shows the whole connected area, not the brush shape"
+    );
+
+    send_tool(&mut h, &doc, Tool::Select);
+    w2_drag_select(&mut h, &doc, (1, 1), (3, 3));
+    send_tool(&mut h, &doc, Tool::Fill);
+    let map = project_map(&h, &key);
+    let edit = &map_doc_at(&h, &doc).edit;
+    let preview = preview::build_preview_with_alpha(
+        &project,
+        &map,
+        &schema,
+        edit,
+        Some((2, 2)),
+        true,
+        true,
+        160,
+    )
+    .expect("fill selection preview");
+    assert_eq!(
+        preview.graphics.len(),
+        9,
+        "Fill preview inside a selection covers only the 3x3 selection"
+    );
+    click_tile(&mut h, &doc, (2, 2));
+    let map = project_map(&h, &key);
+    for y in 1..=3 {
+        for x in 1..=3 {
+            assert_eq!(
+                map_model::graphic_cell(&map, "ground", x, y),
+                Some(5),
+                "fill inside selection painted ({x},{y})"
+            );
+        }
+    }
+    assert_eq!(
+        map_model::graphic_cell(&map, "ground", 0, 0),
+        None,
+        "fill inside selection leaves outside cells untouched"
+    );
+    // Clicking outside the selection explains why nothing happens.
+    let (outside_point, _) = center_tile(&mut h, &doc, (4, 4));
+    h.click(outside_point);
+    let _ = h.render();
+    let main_status = h.app().status;
+    let message = h.ui()[main_status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("Fill only works inside the selection"),
+        "Fill outside the selection shows a status message: {message:?}"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &key), "ground", 4, 4),
+        None,
+        "Fill outside the selection changes nothing"
+    );
+
+    // Entity layers require a selection for Fill.
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .and_then(|npcs| npcs.keys().next().cloned())
+        .expect("an NPC");
+    send_layer(&mut h, &doc, LayerId::Entity(npc_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.key.clone(),
+            path: "npc".to_owned(),
+            value: RefValue::Key(npc_key),
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ClearSelection);
+    send_tool(&mut h, &doc, Tool::Fill);
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
+    let (point, _) = center_tile(&mut h, &doc, (2, 2));
+    h.pointer_move(point);
+    let _ = h.render();
+    assert_eq!(h.cursor(), bevel::Cursor::NoDrop);
+    let status = map_doc_at(&h, &doc).status;
+    let specials = h.ui()[status]
+        .text(map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        specials.contains("Select an area"),
+        "entity Fill explains it needs a selection: {specials:?}"
+    );
+    h.click(point);
+    let _ = h.render();
+    assert!(
+        project_map(&h, &key)
+            .entity_layers
+            .get(&npc_layer.key)
+            .is_none_or(Vec::is_empty),
+        "entity Fill without a selection changes nothing"
+    );
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_before,
+        "blocked entity Fill adds no undo step"
+    );
+
+    // With a selection it fills only that selection.
+    send_tool(&mut h, &doc, Tool::Select);
+    w2_drag_select(&mut h, &doc, (1, 1), (3, 3));
+    send_tool(&mut h, &doc, Tool::Fill);
+    click_tile(&mut h, &doc, (2, 2));
+    let map = project_map(&h, &key);
+    let layer_def = schema.entity_layer(&npc_layer.key).expect("npc layer");
+    assert!(
+        !map_model::entity_cell_records(&map, layer_def, 3, 3).is_empty(),
+        "entity Fill fills inside the selection"
+    );
+    assert!(
+        map_model::entity_cell_records(&map, layer_def, 0, 0).is_empty(),
+        "entity Fill stays inside the selection"
+    );
+}
+
+#[test]
+fn r2_mappaint_random_mix_is_stable_between_preview_and_paint() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-mix") else {
+        eprintln!("skipping r2 random mix test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 5,
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleGraphicMix {
+            layer: "ground".to_owned(),
+            graphic: 5,
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleGraphicMix {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    assert_eq!(map_doc_at(&h, &doc).edit.graphic_mix("ground"), &[5, 7]);
+    send_tool(&mut h, &doc, Tool::Brush);
+    let map = project_map(&h, &key);
+    let edit = &map_doc_at(&h, &doc).edit;
+    let preview = preview::build_preview_with_alpha(
+        &project,
+        &map,
+        &schema,
+        edit,
+        Some((2, 2)),
+        true,
+        true,
+        160,
+    )
+    .expect("mix preview");
+    let chosen = preview.graphics[0].graphic;
+    assert!(
+        chosen == 5 || chosen == 7,
+        "preview picked from the mix: {chosen}"
+    );
+    click_tile(&mut h, &doc, (2, 2));
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &key), "ground", 2, 2),
+        Some(chosen),
+        "paint uses the same mix choice as the preview"
+    );
+    // The same tile keeps its choice between previews.
+    let map = project_map(&h, &key);
+    let again = preview::build_preview_with_alpha(
+        &project,
+        &map,
+        &schema,
+        &map_doc_at(&h, &doc).edit,
+        Some((2, 2)),
+        true,
+        true,
+        160,
+    )
+    .expect("mix preview again");
+    assert_eq!(again.graphics[0].graphic, chosen);
+
+    // Fill picks one of the mix entries per tile, previewed before painting.
+    send_tool(&mut h, &doc, Tool::Fill);
+    let map = project_map(&h, &key);
+    let preview = preview::build_preview_with_alpha(
+        &project,
+        &map,
+        &schema,
+        &map_doc_at(&h, &doc).edit,
+        Some((4, 4)),
+        true,
+        true,
+        160,
+    )
+    .expect("mix fill preview");
+    let expected: std::collections::HashMap<(i32, i32), i32> = preview
+        .graphics
+        .iter()
+        .map(|cell| (cell.tile, cell.graphic))
+        .collect();
+    assert!(expected.values().any(|value| *value == 5));
+    assert!(expected.values().any(|value| *value == 7));
+    click_tile(&mut h, &doc, (4, 4));
+    let map = project_map(&h, &key);
+    for (tile, value) in expected {
+        if tile == (2, 2) {
+            continue;
+        }
+        assert_eq!(
+            map_model::graphic_cell(&map, "ground", tile.0, tile.1),
+            Some(value),
+            "fill painted the previewed mix choice at {tile:?}"
+        );
+    }
+}
+
+#[test]
+fn r2_mappaint_palette_ctrl_click_mix_recent_width_hover_uses_and_hint() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-palette") else {
+        eprintln!("skipping r2 palette test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let ground = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.graphic_layers.first())
+        .cloned()
+        .expect("ground layer");
+    send_layer(&mut h, &doc, LayerId::Graphic(ground.key.clone()));
+    let palette_ui = h.app().palette_dock.as_ref().expect("palette");
+    let canvas = palette_ui.canvas.expect("palette canvas");
+    assert!(
+        !h.ui()[canvas].hint_text().contains("paints with it"),
+        "palette hint does not claim Enter/Space paints: {:?}",
+        h.ui()[canvas].hint_text()
+    );
+    let rect = h.widget_rect(canvas).expect("palette canvas visible");
+    let columns = (((rect.width - 2) / 36).max(1)) as usize;
+    let cell_point = |index: usize| -> Point {
+        let col = index % columns;
+        let row = index / columns;
+        Point::new(
+            rect.x + 1 + col as i32 * 36 + 18,
+            rect.y + 1 + row as i32 * 36 + 18,
+        )
+    };
+    let graphics = palette::graphic_palette_graphics(&project, &ground);
+    assert!(graphics.len() >= 2);
+    // Ground's palette starts with Blank (0), then the real graphics.
+    let first = graphics[0];
+    let second = graphics[1];
+    // Select B, then Ctrl+click A: the first Ctrl+click keeps B.
+    h.click(cell_point(2));
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected(&ground.key),
+        second
+    );
+    h.hold(Modifiers {
+        ctrl: true,
+        ..Modifiers::NONE
+    });
+    h.click(cell_point(1));
+    h.hold(Modifiers::NONE);
+    let _ = h.render();
+    let expected_mix = [first.min(second), first.max(second)];
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_mix(&ground.key),
+        &expected_mix,
+        "first Ctrl+click mixes the selected tile with the clicked one"
+    );
+    // Removing all but one mix entry leaves a plain selection.
+    h.hold(Modifiers {
+        ctrl: true,
+        ..Modifiers::NONE
+    });
+    h.click(cell_point(2));
+    h.hold(Modifiers::NONE);
+    let _ = h.render();
+    let empty_mix: &[i32] = &[];
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_mix(&ground.key),
+        empty_mix,
+        "a mix of one is a plain selection, never an active mix"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected(&ground.key),
+        first
+    );
+    // Add the second tile again, then a plain click leaves the mix.
+    h.hold(Modifiers {
+        ctrl: true,
+        ..Modifiers::NONE
+    });
+    h.click(cell_point(2));
+    h.hold(Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_mix(&ground.key),
+        &expected_mix
+    );
+    h.click(cell_point(1));
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_mix(&ground.key),
+        empty_mix
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected(&ground.key),
+        first
+    );
+
+    // Paint one tile, then check the recent row and hover usage count.
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Brush);
+    click_tile(&mut h, &doc, (2, 2));
+    let palette_ui = h.app().palette_dock.as_ref().expect("palette");
+    assert_eq!(
+        palette_ui.recent_values().first(),
+        Some(&first),
+        "painting records the tile in the recent row"
+    );
+    assert!(
+        palette_ui.recent_canvas.is_some(),
+        "recent row widget exists"
+    );
+    let canvas = palette_ui.canvas.expect("canvas");
+    let rect = h.widget_rect(canvas).expect("canvas visible");
+    let columns = (((rect.width - 2) / 36).max(1)) as usize;
+    let index = 1;
+    let point = Point::new(
+        rect.x + 1 + (index % columns) as i32 * 36 + 18,
+        rect.y + 1 + (index / columns) as i32 * 36 + 18,
+    );
+    h.pointer_move(point);
+    let _ = h.render();
+    let hint = h.ui()[canvas].hint_text().to_owned();
+    assert!(
+        hint.contains("used once on this map"),
+        "hover hint reports the tile's uses: {hint:?}"
+    );
+    assert!(
+        h.app()
+            .palette_dock
+            .as_ref()
+            .expect("palette")
+            .hovered
+            .is_some()
+    );
+
+    // Full dock width gives more columns / a wider palette canvas.
+    let host = h.app().dock;
+    let mut layout = h.ui().dock_layout(host).expect("dock layout");
+    layout.sizes.right = 420;
+    h.ui().apply_dock_layout(host, &layout);
+    h.send(Msg::Map(MapMsg::PaletteHint {
+        hint: String::new(),
+        value: None,
+    }));
+    let _ = h.render();
+    let width = h
+        .widget_rect(
+            h.app()
+                .palette_dock
+                .as_ref()
+                .expect("palette")
+                .canvas
+                .expect("canvas"),
+        )
+        .expect("canvas")
+        .width;
+    assert!(
+        width > 300,
+        "widening the dock widens the palette grid instead of leaving empty space: {width}"
+    );
+}
+
+#[test]
+fn r2_mappaint_walkability_overlay_blocked_npcs_blocked_unreachable_legend_and_inbound_warp() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-walk") else {
+        eprintln!("skipping r2 walkability test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(key.clone());
+    set_relog(&mut h, &doc, 1, 0);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let spec_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.grid_layers.first())
+        .cloned()
+        .expect("spec layer");
+    let spec_enum = schema.enum_def(&spec_layer.enum_name).expect("spec enum");
+    let wall = i32::try_from(spec_enum.value("wall").expect("wall spec")).expect("wall value");
+    let npc_boundary = i32::try_from(spec_enum.value("npc_boundary").expect("npc boundary"))
+        .expect("npc boundary value");
+    send_layer(&mut h, &doc, LayerId::Grid(spec_layer.key.clone()));
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGridValue {
+            layer: spec_layer.key.clone(),
+            value: wall,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Brush);
+    for y in 0..=6 {
+        click_tile(&mut h, &doc, (3, y));
+    }
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGridValue {
+            layer: spec_layer.key.clone(),
+            value: npc_boundary,
+        },
+    );
+    click_tile(&mut h, &doc, (4, 2));
+
+    assert!(
+        !map_doc_at(&h, &doc).show_walkability,
+        "walkability overlay is off by default"
+    );
+    assert!(!h.app().settings.map_view.show_walkability);
+    let toolbar = h.app().toolbar;
+    assert!(!h.ui()[toolbar].is_down(crate::shell::toolbar::WALKABILITY));
+    let overlay = crate::map_edit::walkability::compute(
+        &h.app().open.as_ref().expect("open").project,
+        &key,
+        &schema,
+    );
+    let find = |tile: (i32, i32)| {
+        overlay
+            .cells
+            .iter()
+            .find(|(at, _)| *at == tile)
+            .map(|(_, kind)| *kind)
+    };
+    assert_eq!(
+        find((3, 0)),
+        Some(eostudio_render::map::WalkabilityKind::Blocked)
+    );
+    assert_eq!(
+        find((4, 2)),
+        Some(eostudio_render::map::WalkabilityKind::NpcsBlocked)
+    );
+    assert_eq!(
+        find((5, 0)),
+        Some(eostudio_render::map::WalkabilityKind::Unreachable)
+    );
+    assert_eq!(find((1, 0)), None, "relog side is reachable");
+
+    click_toolbar_button(&mut h, crate::shell::toolbar::WALKABILITY);
+    let _ = h.render();
+    assert!(map_doc_at(&h, &doc).show_walkability);
+    assert!(h.app().settings.map_view.show_walkability);
+    let toolbar = h.app().toolbar;
+    assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::WALKABILITY));
+    let legend = map_doc_at(&h, &doc)
+        .walkability_legend
+        .expect("walkability legend");
+    assert!(
+        h.ui()[legend].is_visible(),
+        "legend appears with the overlay"
+    );
+    assert_eq!(
+        h.accessible(legend).expect("legend access").name,
+        "Walkability legend"
+    );
+    let viewport = map_doc_at(&h, &doc).viewport;
+    let scene = h.ui()[viewport].renderer().scene();
+    for kind in eostudio_render::map::WalkabilityKind::ALL {
+        let expected = overlay
+            .cells
+            .iter()
+            .filter(|(_, category)| *category == kind)
+            .count();
+        let drawn = scene
+            .sprites
+            .iter()
+            .filter(|sprite| sprite.src == kind.marker_ref())
+            .count();
+        assert_eq!(
+            drawn, expected,
+            "{kind:?} tint sprites match computed cells"
+        );
+    }
+
+    // A warp on another map landing in the walled-off area makes it reachable.
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let other_key = create_small_map(&mut h, &base_doc, 5, 5);
+    let other_doc = DocKey::Map(other_key.clone());
+    send_layer(&mut h, &other_doc, LayerId::Entity(warp_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &other_doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(key.clone()),
+            x: 5,
+            y: 5,
+        },
+    );
+    send_tool(&mut h, &other_doc, Tool::Brush);
+    click_tile(&mut h, &other_doc, (1, 1));
+    let overlay = crate::map_edit::walkability::compute(
+        &h.app().open.as_ref().expect("open").project,
+        &key,
+        &schema,
+    );
+    assert!(
+        !overlay.cells.iter().any(|(tile, kind)| *tile == (5, 0)
+            && *kind == eostudio_render::map::WalkabilityKind::Unreachable),
+        "inbound warp landing tile makes the right side reachable"
+    );
+
+    // View menu lists the toggle and turns the overlay off again.
+    h.press_key(InputKey::Char('v'), Modifiers::ALT);
+    let _ = h.render();
+    let items = h.menu_items();
+    let item = items
+        .iter()
+        .position(|(caption, _)| caption.replace('&', "") == "Walkability")
+        .unwrap_or_else(|| panic!("View menu lists Walkability: {items:?}"));
+    assert!(items[item].1);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    h.send(Msg::View(crate::msg::ViewMsg::ToggleMapWalkability));
+    let _ = h.render();
+    // The destination map is active now; activate the source map and check it too.
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    assert!(
+        !map_doc_at(&h, &doc).show_walkability,
+        "View > Walkability toggles the overlay off"
+    );
+    let legend = map_doc_at(&h, &doc).walkability_legend.expect("legend");
+    assert!(!h.ui()[legend].is_visible());
+}
+
+#[test]
+fn r2_mappaint_resize_from_anchor_moves_content_and_inbound_warps_one_undo_and_limits() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-resize-anchor") else {
+        eprintln!("skipping r2 anchored resize test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 4, 4);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    // The relog position follows the anchored resize when it is set.
+    set_relog(&mut h, &doc, 1, 1);
+    // A new inn and a Teleport item both point at this map through every
+    // coordinate-role group.
+    let mut inn_cmd =
+        edit::create_record_command(&h.app().open.as_ref().expect("open").project, "inns")
+            .expect("inn create command");
+    let inn_key = match &mut inn_cmd {
+        Command::CreateRecord { key, record, .. } => {
+            record.insert(
+                "spawn_map".to_owned(),
+                Value::Ref(RefValue::Key(key.clone())),
+            );
+            record.insert("spawn_x".to_owned(), Value::Int(2));
+            record.insert("spawn_y".to_owned(), Value::Int(3));
+            record.insert(
+                "sleep_map".to_owned(),
+                Value::Ref(RefValue::Key(key.clone())),
+            );
+            record.insert("sleep_x".to_owned(), Value::Int(1));
+            record.insert("sleep_y".to_owned(), Value::Int(2));
+            record.insert(
+                "alternate_spawn_map".to_owned(),
+                Value::Ref(RefValue::Key(key.clone())),
+            );
+            record.insert("alternate_spawn_x".to_owned(), Value::Int(0));
+            record.insert("alternate_spawn_y".to_owned(), Value::Int(3));
+            key.clone()
+        }
+        _ => panic!("create_record_command returns CreateRecord"),
+    };
+    // The inn points at the resize target map, not its own generated key.
+    if let Command::CreateRecord { record, .. } = &mut inn_cmd {
+        record.insert(
+            "spawn_map".to_owned(),
+            Value::Ref(RefValue::Key(key.clone())),
+        );
+        record.insert(
+            "sleep_map".to_owned(),
+            Value::Ref(RefValue::Key(key.clone())),
+        );
+        record.insert(
+            "alternate_spawn_map".to_owned(),
+            Value::Ref(RefValue::Key(key.clone())),
+        );
+    }
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: inn_cmd,
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = inn_key;
+
+    // Ground tile at (1,1) and a warp on A pointing to B at (2,2).
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Brush);
+    click_tile(&mut h, &doc, (1, 1));
+    let other_key = create_small_map(&mut h, &base_doc, 4, 4);
+    let other_doc = DocKey::Map(other_key.clone());
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    send_layer(&mut h, &doc, LayerId::Entity(warp_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(other_key.clone()),
+            x: 0,
+            y: 0,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Brush);
+    click_tile(&mut h, &doc, (2, 2));
+    // A warp on B leading to A at (1,1).
+    h.send(Msg::Document(DocumentMsg::Activate(other_doc.clone())));
+    let _ = h.render();
+    send_layer(&mut h, &other_doc, LayerId::Entity(warp_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &other_doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(key.clone()),
+            x: 1,
+            y: 1,
+        },
+    );
+    send_tool(&mut h, &other_doc, Tool::Brush);
+    click_tile(&mut h, &other_doc, (0, 0));
+
+    // Remembered tiles and selection on A.
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    send_tool(&mut h, &doc, Tool::Select);
+    w2_drag_select(&mut h, &doc, (1, 1), (2, 2));
+    center_tile(&mut h, &doc, (1, 1));
+    let selection_before = map_doc_at(&h, &doc).edit.selection.expect("selection");
+    let last_before = map_doc_at(&h, &doc).edit.last_painted_tile;
+    assert_eq!(last_before, Some((2, 2)));
+    let center_before = map_doc_at(&h, &doc).center;
+
+    let (props_panel, width_spin, height_spin, anchor_canvas, resize_button) = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let size = props.size.as_ref().expect("size widgets");
+        (
+            props.panel,
+            size.width,
+            size.height,
+            size.anchor,
+            size.resize,
+        )
+    };
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    let _ = h.render();
+    let hint = h.ui()[resize_button].hint_text().to_owned();
+    assert!(
+        hint.contains("removed after confirmation") && !hint.contains("reported"),
+        "resize tooltip explains removals after confirmation: {hint:?}"
+    );
+    // Click the bottom-right anchor cell.
+    let rect = h.widget_rect(anchor_canvas).expect("anchor canvas visible");
+    h.click(Point::new(rect.x + 1 + 2 * 12 + 5, rect.y + 1 + 2 * 12 + 5));
+    let _ = h.render();
+    assert_eq!(
+        h.app().properties_dock.as_ref().expect("properties").anchor,
+        edit::MapResizeAnchor::BottomRight
+    );
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
+    // Growing 5 -> 7 tiles (stored 4 -> 6) with the right anchor shifts by +2.
+    h.ui()[width_spin].set_value(7);
+    h.ui()[height_spin].set_value(5);
+    h.send(Msg::Map(MapMsg::ResizeRequest { doc: doc.clone() }));
+    let _ = h.render();
+    let _ = h.render();
+    let map_a = project_map(&h, &key);
+    assert_eq!(map_model::map_width(&map_a, &schema), 6);
+    assert_eq!(map_model::map_height(&map_a, &schema), 4);
+    assert_eq!(
+        map_model::graphic_cell(&map_a, "ground", 3, 1),
+        Some(7),
+        "ground tile moved right by the anchor offset"
+    );
+    assert_eq!(
+        map_model::map_relog_position(&map_a, &schema),
+        Some((3, 1)),
+        "the relog position moved with the content"
+    );
+    let warp_a = entity_layer_by_role(&schema, "warp").expect("warp");
+    let records_a = map_model::entity_layer_records(&map_a, &warp_a.key);
+    assert_eq!(
+        entity_coord(&warp_a.fields, &records_a[0]),
+        Some((4, 2)),
+        "warp source coordinate moved with the map"
+    );
+    let map_b = project_map(&h, &other_key);
+    let records_b = map_model::entity_layer_records(&map_b, &warp_a.key);
+    let triple = map_model::entity_coord_triples(warp_a, &records_b[0])
+        .into_iter()
+        .next()
+        .expect("warp destination triple");
+    assert_eq!(
+        (triple.x, triple.y),
+        (3, 1),
+        "inbound warp destination moved"
+    );
+    {
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let inn = project
+            .tables
+            .get("inns")
+            .and_then(|table| table.get(&inn_key))
+            .expect("inn record");
+        assert_eq!(inn.get("spawn_x"), Some(&Value::Int(4)));
+        assert_eq!(inn.get("spawn_y"), Some(&Value::Int(3)));
+        assert_eq!(inn.get("sleep_x"), Some(&Value::Int(3)));
+        assert_eq!(inn.get("sleep_y"), Some(&Value::Int(2)));
+        assert_eq!(inn.get("alternate_spawn_x"), Some(&Value::Int(2)));
+        assert_eq!(inn.get("alternate_spawn_y"), Some(&Value::Int(3)));
+    }
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_before + 1,
+        "resize is one undo step over the map and other records"
+    );
+    // View and remembered tiles follow the shifted content.
+    let map_doc = map_doc_at(&h, &doc);
+    assert_eq!(map_doc.center, (center_before.0 + 2, center_before.1));
+    assert_eq!(
+        map_doc.edit.selection,
+        Some(crate::map_edit::select::Selection {
+            x0: selection_before.x0 + 2,
+            y0: selection_before.y0,
+            x1: selection_before.x1 + 2,
+            y1: selection_before.y1,
+        })
+    );
+    assert_eq!(map_doc.edit.last_painted_tile, Some((4, 2)));
+
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let restored_a = project_map(&h, &key);
+    assert_eq!(map_model::map_width(&restored_a, &schema), 4);
+    assert_eq!(
+        map_model::graphic_cell(&restored_a, "ground", 1, 1),
+        Some(7),
+        "one undo restores the map position"
+    );
+    assert_eq!(
+        map_model::map_relog_position(&restored_a, &schema),
+        Some((1, 1)),
+        "one undo restores the relog position"
+    );
+    let restored_b = project_map(&h, &other_key);
+    let restored_triple = map_model::entity_coord_triples(
+        warp_a,
+        &map_model::entity_layer_records(&restored_b, &warp_a.key)[0],
+    )
+    .into_iter()
+    .next()
+    .expect("restored warp triple");
+    assert_eq!(
+        (restored_triple.x, restored_triple.y),
+        (1, 1),
+        "the same undo restores inbound warp coordinates on the other map"
+    );
+    {
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let inn = project
+            .tables
+            .get("inns")
+            .and_then(|table| table.get(&inn_key))
+            .expect("inn record");
+        assert_eq!(inn.get("spawn_x"), Some(&Value::Int(2)));
+        assert_eq!(inn.get("sleep_x"), Some(&Value::Int(1)));
+        assert_eq!(inn.get("alternate_spawn_x"), Some(&Value::Int(0)));
+    }
+    let map_doc = map_doc_at(&h, &doc);
+    assert_eq!(map_doc.center, center_before);
+    assert_eq!(map_doc.edit.selection, Some(selection_before));
+    assert_eq!(map_doc.edit.last_painted_tile, last_before);
+    {
+        let undo = &h.app().documents[doc_index(&h, &doc)].undo;
+        assert_eq!(
+            undo.len(),
+            undo_before + 1,
+            "the undone resize remains as the single redo entry"
+        );
+        assert!(
+            undo.redo_command().is_some(),
+            "one undo restores the map and leaves the resize for redo"
+        );
+    }
+    // Shrinking with the top-left anchor leaves the content in place, but
+    // remembered tiles that now fall outside the map are cleared.
+    let anchor_rect = h.widget_rect(anchor_canvas).expect("anchor grid visible");
+    h.click(Point::new(anchor_rect.x + 1 + 5, anchor_rect.y + 1 + 5));
+    let _ = h.render();
+    assert_eq!(
+        h.app().properties_dock.as_ref().expect("properties").anchor,
+        edit::MapResizeAnchor::TopLeft
+    );
+    h.ui()[width_spin].set_value(1);
+    h.ui()[height_spin].set_value(1);
+    h.send(Msg::Map(MapMsg::ResizeRequest { doc: doc.clone() }));
+    let _ = h.render();
+    let _ = h.render();
+    let dialog_form = h
+        .app()
+        .map_resize_dialog
+        .expect("shrinking opens the resize confirmation");
+    let form_rect = h.form_rect(dialog_form).expect("dialog rect");
+    let button = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.ui()[*button].caption().replace('&', "") == "Resize"
+                && h.widget_rect(*button).is_some_and(|rect| {
+                    rect.x >= form_rect.x
+                        && rect.y >= form_rect.y
+                        && rect.x < form_rect.right()
+                        && rect.y < form_rect.bottom()
+                })
+        })
+        .expect("Resize button in confirmation");
+    h.click_widget(button);
+    let _ = h.render();
+    let _ = h.render();
+    let map_doc = map_doc_at(&h, &doc);
+    assert_eq!(
+        map_doc.edit.selection, None,
+        "a selection clipped by shrink is cleared"
+    );
+    assert_eq!(
+        map_doc.edit.last_painted_tile, None,
+        "last painted tile outside the shrunk map is cleared"
+    );
+    // The format limit is enforced even when set programmatically.
+    h.ui()[width_spin].set_value(300);
+    assert_eq!(h.ui()[width_spin].get_value(), 253);
+    let open = h.app().open.as_ref().expect("open");
+    assert!(
+        edit::plan_map_resize(
+            &open.project,
+            &open.refs,
+            &key,
+            253,
+            4,
+            edit::MapResizeAnchor::TopLeft,
+        )
+        .is_err(),
+        "a map cannot grow past the 0..=252 stored coordinate limit"
+    );
+}
+
+#[test]
+fn r2_mappaint_crop_clamps_links_and_names_relog_in_confirmation() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-crop-links") else {
+        eprintln!("skipping r2 crop links test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let target_key = create_small_map(&mut h, &base_doc, 4, 4);
+    let target_doc = DocKey::Map(target_key.clone());
+    let source_key = create_small_map(&mut h, &target_doc, 4, 4);
+    let source_doc = DocKey::Map(source_key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    send_layer(&mut h, &source_doc, LayerId::Entity(warp_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &source_doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(target_key.clone()),
+            x: 1,
+            y: 1,
+        },
+    );
+    send_tool(&mut h, &source_doc, Tool::Brush);
+    click_tile(&mut h, &source_doc, (1, 1));
+    click_tile(&mut h, &source_doc, (2, 1));
+    {
+        let source = project_map(&h, &source_key);
+        assert_eq!(
+            entity_layer_records(&source, &warp_layer.key).len(),
+            2,
+            "two inbound warp links exist"
+        );
+    }
+    h.send(Msg::Document(DocumentMsg::Activate(target_doc.clone())));
+    let _ = h.render();
+    set_relog(&mut h, &target_doc, 1, 1);
+    let (props_panel, width_spin, height_spin, anchor_canvas) = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let size = props.size.as_ref().expect("size widgets");
+        (props.panel, size.width, size.height, size.anchor)
+    };
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    let anchor_rect = h.widget_rect(anchor_canvas).expect("anchor visible");
+    h.click(Point::new(
+        anchor_rect.x + 1 + 2 * 12 + 5,
+        anchor_rect.y + 1 + 2 * 12 + 5,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.app().properties_dock.as_ref().expect("properties").anchor,
+        edit::MapResizeAnchor::BottomRight
+    );
+    let open = h.app().open.as_ref().expect("open");
+    let plan = edit::plan_map_resize(
+        &open.project,
+        &open.refs,
+        &target_key,
+        2,
+        2,
+        edit::MapResizeAnchor::BottomRight,
+    )
+    .expect("plan clamps instead of failing");
+    assert_eq!(plan.summary.tiles_total(), 0);
+    assert_eq!(plan.summary.grid_total(), 0);
+    assert_eq!(plan.summary.entities_total(), 0);
+    assert_eq!(plan.summary.links_moved_to_edge, 2);
+    assert!(plan.summary.relog_removed);
+    assert!(
+        plan.has_removals(),
+        "links and relog alone still require confirmation"
+    );
+    h.ui()[width_spin].set_value(3);
+    h.ui()[height_spin].set_value(3);
+    h.send(Msg::Map(MapMsg::ResizeRequest {
+        doc: target_doc.clone(),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let dialog_form = h
+        .app()
+        .map_resize_dialog
+        .expect("confirmation opens even when only links and relog are affected");
+    let labels: Vec<String> = h
+        .widgets::<Label>()
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("2 links into this map move to its edge")),
+        "confirmation names clamped links: {labels:?}"
+    );
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("relog position") && label.contains("removed")),
+        "confirmation names the removed relog position: {labels:?}"
+    );
+    let form_rect = h.form_rect(dialog_form).expect("dialog rect");
+    let button = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.ui()[*button].caption().replace('&', "") == "Resize"
+                && h.widget_rect(*button).is_some_and(|rect| {
+                    rect.x >= form_rect.x
+                        && rect.y >= form_rect.y
+                        && rect.x < form_rect.right()
+                        && rect.y < form_rect.bottom()
+                })
+        })
+        .expect("Resize button in confirmation");
+    h.click_widget(button);
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open");
+        let target = open.project.map_documents.get(&target_key).expect("target");
+        assert_eq!(map_model::map_width(target, &schema), 2);
+        assert_eq!(map_model::map_height(target, &schema), 2);
+        assert_eq!(map_model::map_relog_position(target, &schema), None);
+        let source = open.project.map_documents.get(&source_key).expect("source");
+        let triples: Vec<_> = entity_layer_records(source, &warp_layer.key)
+            .iter()
+            .flat_map(|record| entity_coord_triples(&warp_layer, record))
+            .collect();
+        assert_eq!(triples.len(), 2);
+        for triple in triples {
+            assert_eq!(triple.map, RefValue::Key(target_key.clone()));
+            assert_eq!(
+                (triple.x, triple.y),
+                (0, 0),
+                "inbound link is stored at the nearest edge tile"
+            );
+        }
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open");
+        let target = open.project.map_documents.get(&target_key).expect("target");
+        assert_eq!(map_model::map_relog_position(target, &schema), Some((1, 1)));
+        let source = open.project.map_documents.get(&source_key).expect("source");
+        for record in entity_layer_records(source, &warp_layer.key) {
+            let triple = entity_coord_triples(&warp_layer, record)
+                .into_iter()
+                .next()
+                .expect("warp destination");
+            assert_eq!((triple.x, triple.y), (1, 1));
+        }
+    }
+    let _ = source_doc;
+}
+
+#[test]
+fn r2_mappaint_tool_tile_and_stamps_carry_between_maps() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-carry") else {
+        eprintln!("skipping r2 carry test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key_a = create_small_map(&mut h, &base_doc, 5, 5);
+    let doc_a = DocKey::Map(key_a);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc layer")
+        .clone();
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .and_then(|npcs| npcs.keys().next().cloned())
+        .expect("an NPC");
+    let npc_field = npc_layer
+        .fields
+        .iter()
+        .find(|field| field.reference.is_some())
+        .expect("npc ref field")
+        .name
+        .clone();
+    let amount_field = npc_layer
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Amount))
+        .or_else(|| npc_layer.fields.iter().find(|field| field.name == "amount"))
+        .map(|field| field.name.clone())
+        .unwrap_or_else(|| "amount".to_owned());
+    send_layer(&mut h, &doc_a, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc_a,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_edit(&mut h, &doc_a, MapEditMsg::ResetShape);
+    send_edit(&mut h, &doc_a, MapEditMsg::ToggleShapeCell { dx: 1, dy: 1 });
+    send_edit(
+        &mut h,
+        &doc_a,
+        MapEditMsg::ToggleGraphicMix {
+            layer: "ground".to_owned(),
+            graphic: 9,
+        },
+    );
+    assert_eq!(map_doc_at(&h, &doc_a).edit.graphic_mix("ground"), &[7, 9]);
+    send_tool(&mut h, &doc_a, Tool::Brush);
+    click_tile(&mut h, &doc_a, (4, 4));
+    let recent_a = map_doc_at(&h, &doc_a).edit.graphic_recent.clone();
+    assert!(
+        recent_a.get("ground").is_some_and(|row| !row.is_empty()),
+        "painting records a recent tile"
+    );
+    send_tool(&mut h, &doc_a, Tool::Eraser);
+    send_edit(
+        &mut h,
+        &doc_a,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.key.clone(),
+            path: npc_field.clone(),
+            value: RefValue::Key(npc_key.clone()),
+        },
+    );
+    let key_b = create_small_map(&mut h, &base_doc, 5, 5);
+    let doc_b = DocKey::Map(key_b);
+    let map_b = map_doc_at(&h, &doc_b);
+    assert_eq!(
+        map_b.edit.tool,
+        Tool::Eraser,
+        "tool carries to the next map"
+    );
+    assert_eq!(
+        map_b.edit.graphic_selected("ground"),
+        7,
+        "selected palette tile carries"
+    );
+    assert_eq!(
+        map_b.edit.shape,
+        map_doc_at(&h, &doc_a).edit.shape,
+        "brush shape carries with the tool"
+    );
+    assert_eq!(
+        map_b.edit.graphic_mix("ground"),
+        &[7, 9],
+        "random mix carries to the next map"
+    );
+    let stamp = map_b.edit.stamp(&npc_layer.key).expect("stamp");
+    assert_eq!(
+        stamp
+            .selected_record()
+            .and_then(|record| record.get(&npc_field)),
+        Some(&Value::Ref(RefValue::Key(npc_key))),
+        "entity stamp carries to the next map"
+    );
+
+    // Changing the choices on B and switching back to the already open map A
+    // carries the shared state into A as well.
+    send_layer(&mut h, &doc_b, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 12,
+        },
+    );
+    send_edit(&mut h, &doc_b, MapEditMsg::ResetShape);
+    send_edit(&mut h, &doc_b, MapEditMsg::ToggleShapeCell { dx: 0, dy: 1 });
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::ToggleGraphicMix {
+            layer: "ground".to_owned(),
+            graphic: 13,
+        },
+    );
+    send_tool(&mut h, &doc_b, Tool::Fill);
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::StampInt {
+            layer: npc_layer.key.clone(),
+            path: amount_field.clone(),
+            value: 2,
+        },
+    );
+    h.send(Msg::Document(DocumentMsg::Activate(doc_a.clone())));
+    let _ = h.render();
+    let map_a = map_doc_at(&h, &doc_a);
+    assert_eq!(
+        map_a.edit.tool,
+        Tool::Fill,
+        "switching to an already open map carries the tool"
+    );
+    assert_eq!(map_a.edit.graphic_selected("ground"), 12);
+    assert_eq!(map_a.edit.graphic_mix("ground"), &[12, 13]);
+    assert_eq!(
+        map_a.edit.shape,
+        map_doc_at(&h, &doc_b).edit.shape,
+        "switching back carries the shape"
+    );
+    assert_eq!(
+        map_a
+            .edit
+            .stamp(&npc_layer.key)
+            .and_then(|stamp| stamp.selected_record())
+            .and_then(|record| record.get(&amount_field)),
+        Some(&Value::Int(2)),
+        "switching back carries the stamp"
+    );
+
+    // Closing every document keeps the shared choices for the next map.
+    for _ in 0..8 {
+        h.send(Msg::Document(DocumentMsg::CloseAll));
+        let _ = h.render();
+        if h.app().documents.is_empty() {
+            break;
+        }
+        h.send(Msg::Document(DocumentMsg::CloseBulkPromptResult(
+            bevel::ModalResult::No,
+        )));
+        let _ = h.render();
+    }
+    assert!(h.app().documents.is_empty(), "all documents closed");
+    h.send(Msg::Document(DocumentMsg::Open(base_doc.clone())));
+    let _ = h.render();
+    let reopened = map_doc_at(&h, &base_doc);
+    assert_eq!(
+        reopened.edit.tool,
+        Tool::Fill,
+        "choices survive after the last map was closed"
+    );
+    assert_eq!(reopened.edit.graphic_selected("ground"), 12);
+    assert_eq!(reopened.edit.graphic_mix("ground"), &[12, 13]);
+    assert_eq!(
+        reopened
+            .edit
+            .stamp(&npc_layer.key)
+            .and_then(|stamp| stamp.selected_record())
+            .and_then(|record| record.get(&amount_field)),
+        Some(&Value::Int(2))
+    );
+}
+
+#[test]
+fn r2_mappaint_tab_click_ctrl_tab_and_split_press_carry_edit_choices() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-carry-dock") else {
+        eprintln!("skipping r2 tab carry test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key_a = create_small_map(&mut h, &base_doc, 5, 5);
+    let doc_a = DocKey::Map(key_a);
+    let key_b = create_small_map(&mut h, &doc_a, 5, 5);
+    let doc_b = DocKey::Map(key_b.clone());
+    let dock = h.app().dock;
+    let dock_rect = h.widget_rect(dock).expect("dock host");
+    let tab_a = h.ui()[dock].tab_rect(&doc_a.panel_id()).expect("map A tab");
+    h.click(Point::new(
+        dock_rect.x + tab_a.x + tab_a.width / 2,
+        dock_rect.y + tab_a.y + tab_a.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_a.panel_id().as_str()),
+        "real tab click activates map A"
+    );
+    send_layer(&mut h, &doc_a, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc_a,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 12,
+        },
+    );
+    send_tool(&mut h, &doc_a, Tool::Eraser);
+
+    let tab_b = h.ui()[dock].tab_rect(&doc_b.panel_id()).expect("map B tab");
+    h.click(Point::new(
+        dock_rect.x + tab_b.x + tab_b.width / 2,
+        dock_rect.y + tab_b.y + tab_b.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_b.panel_id().as_str()),
+        "real tab click activates map B"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc_b).edit.tool,
+        Tool::Eraser,
+        "a real tab click carries the tool"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc_b).edit.graphic_selected("ground"),
+        12,
+        "a real tab click carries the palette tile"
+    );
+
+    // Prepare one ground tile and then different choices on B for Ctrl+Tab.
+    send_layer(&mut h, &doc_b, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_edit(&mut h, &doc_b, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc_b, Tool::Brush);
+    click_tile(&mut h, &doc_b, (2, 2));
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &key_b), "ground", 2, 2),
+        Some(7),
+        "B has a ground tile before the split press"
+    );
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 14,
+        },
+    );
+    send_tool(&mut h, &doc_b, Tool::Fill);
+
+    h.ui().focus(dock);
+    h.press_key(InputKey::Tab, Modifiers::CTRL);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_a.panel_id().as_str()),
+        "Ctrl+Tab activates the other map"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc_a).edit.tool,
+        Tool::Fill,
+        "Ctrl+Tab carries the tool"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc_a).edit.graphic_selected("ground"),
+        14,
+        "Ctrl+Tab carries the palette tile"
+    );
+
+    // Split A and B into separate groups, leaving B active in one half and A
+    // active in the other. A now switches to Eraser; the first press in B's
+    // half must use Eraser, not B's old Fill tool.
+    h.send(Msg::Menu(MenuMsg::SplitEditor));
+    let _ = h.render();
+    assert!(h.ui()[dock].is_document_area_split());
+    assert_ne!(
+        h.ui()[dock].document_group_of(&doc_a.panel_id()),
+        h.ui()[dock].document_group_of(&doc_b.panel_id()),
+        "the two maps are in opposite split groups"
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_a.panel_id().as_str())
+    );
+    // Activate B in the left half, then A in the right half.
+    let tab_b = h.ui()[dock]
+        .tab_rect(&doc_b.panel_id())
+        .expect("B tab in split half");
+    h.click(Point::new(
+        dock_rect.x + tab_b.x + tab_b.width / 2,
+        dock_rect.y + tab_b.y + tab_b.height / 2,
+    ));
+    let _ = h.render();
+    let b_viewport = map_doc_at(&h, &doc_b).viewport;
+    let b_rect = h
+        .widget_rect(b_viewport)
+        .expect("B viewport visible in split");
+    h.send(Msg::Map(MapMsg::Resize {
+        doc: doc_b.clone(),
+        size: bevel::Size::new(b_rect.width, b_rect.height),
+    }));
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc_b.clone(),
+        tile: Some((2, 2)),
+    }));
+    let _ = h.render();
+    let tab_a = h.ui()[dock]
+        .tab_rect(&doc_a.panel_id())
+        .expect("A tab in split half");
+    h.click(Point::new(
+        dock_rect.x + tab_a.x + tab_a.width / 2,
+        dock_rect.y + tab_a.y + tab_a.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_a.panel_id().as_str())
+    );
+    send_tool(&mut h, &doc_a, Tool::Eraser);
+    let (point, rect) = m47_v1_map_tile_point(&h, &doc_b, (2, 2)).expect("B tile 2,2 point");
+    assert!(
+        rect.contains(point),
+        "B tile is visible in its split half: point {point:?} rect {rect:?}"
+    );
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc_b.panel_id().as_str()),
+        "pressing in B's split half activates B"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc_b).edit.tool,
+        Tool::Eraser,
+        "the first press in the other split half uses A's tool"
+    );
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &key_b), "ground", 2, 2),
+        None,
+        "the first press erases with the carried tool"
+    );
+}
+
+#[test]
+fn r2_mappaint_shared_edit_choices_reset_between_projects_and_on_close() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2 project reset test: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r2 project reset test: client data missing");
+        return;
+    };
+    let temp = TempDir::new("r2-mappaint-project-reset");
+    let config = temp.path.join("config");
+    let project_a = temp.path.join("project_a");
+    let project_b = temp.path.join("project_b");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project_with_client(&server, &client_dir, &project_a);
+    import_test_project_with_client(&server, &client_dir, &project_b);
+    let _hooks = TestHooks::set(Some(config), Some(project_a.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project A load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let project = h.app().open.as_ref().expect("open A").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("map A");
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .and_then(|npcs| npcs.keys().last().cloned())
+        .expect("an NPC");
+    let npc_field = npc_layer
+        .fields
+        .iter()
+        .find(|field| field.reference.is_some())
+        .expect("npc ref field")
+        .name
+        .clone();
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 12,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Eraser);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.key.clone(),
+            path: npc_field.clone(),
+            value: RefValue::Key(npc_key.clone()),
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc)
+            .edit
+            .stamp(&npc_layer.key)
+            .and_then(|stamp| stamp.selected_record())
+            .and_then(|record| record.get(&npc_field)),
+        Some(&Value::Ref(RefValue::Key(npc_key.clone()))),
+        "project A has shared choices and a project-A NPC stamp"
+    );
+
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !h
+        .app()
+        .open
+        .as_ref()
+        .is_some_and(|open| open.path == project_b)
+    {
+        assert!(Instant::now() < deadline, "project B load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let project_b_open = h.app().open.as_ref().expect("open B").project.clone();
+    let map_b = find_town_map(&project_b_open)
+        .or_else(|| find_map_with_ground(&project_b_open))
+        .expect("map B");
+    let doc_b = m47_v1_open_map(&mut h, &map_b);
+    assert_eq!(
+        map_doc_at(&h, &doc_b).edit.tool,
+        Tool::Brush,
+        "opening another project resets the carried tool"
+    );
+    assert_ne!(
+        map_doc_at(&h, &doc_b).edit.graphic_selected("ground"),
+        12,
+        "opening another project resets carried palette tiles"
+    );
+    let carried_stamp_ref = map_doc_at(&h, &doc_b)
+        .edit
+        .stamp(&npc_layer.key)
+        .and_then(|stamp| stamp.selected_record())
+        .and_then(|record| record.get(&npc_field))
+        .cloned();
+    assert_ne!(
+        carried_stamp_ref,
+        Some(Value::Ref(RefValue::Key(npc_key.clone()))),
+        "opening another project resets stamps from the old project"
+    );
+
+    // Make choices in B, close the project, and reopen it: they must reset.
+    send_layer(&mut h, &doc_b, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 14,
+        },
+    );
+    send_tool(&mut h, &doc_b, Tool::Fill);
+    send_edit(
+        &mut h,
+        &doc_b,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.key.clone(),
+            path: npc_field.clone(),
+            value: RefValue::Key(npc_key.clone()),
+        },
+    );
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    assert!(h.app().open.is_none(), "project B closed");
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project B reopen timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let reopened = h.app().open.as_ref().expect("reopened B").project.clone();
+    let map_reopened = find_town_map(&reopened)
+        .or_else(|| find_map_with_ground(&reopened))
+        .expect("reopened map");
+    let doc_reopened = m47_v1_open_map(&mut h, &map_reopened);
+    assert_eq!(
+        map_doc_at(&h, &doc_reopened).edit.tool,
+        Tool::Brush,
+        "closing the project resets the carried tool"
+    );
+    assert_ne!(
+        map_doc_at(&h, &doc_reopened)
+            .edit
+            .graphic_selected("ground"),
+        14,
+        "closing the project resets carried palette tiles"
+    );
+    assert_ne!(
+        map_doc_at(&h, &doc_reopened)
+            .edit
+            .stamp(&npc_layer.key)
+            .and_then(|stamp| stamp.selected_record())
+            .and_then(|record| record.get(&npc_field))
+            .cloned(),
+        Some(Value::Ref(RefValue::Key(npc_key))),
+        "closing the project resets stamps"
+    );
+}
+
+#[test]
+fn r2_mappaint_walkability_legend_fills_full_width_after_resize() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-legend") else {
+        eprintln!("skipping r2 legend fill test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(base_map);
+    h.send(Msg::View(ViewMsg::ToggleMapWalkability));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(map_doc_at(&h, &doc).show_walkability);
+    let legend = map_doc_at(&h, &doc)
+        .walkability_legend
+        .expect("walkability legend");
+    let face = [0xd4, 0xd0, 0xc8];
+    let check_background = |h: &mut Harness<App>, label: &str| {
+        let rect = h.widget_rect(legend).expect("legend visible");
+        let image = h.render();
+        let points = [
+            (rect.x + 4, rect.y + rect.height - 3),
+            (rect.x + rect.width - 4, rect.y + rect.height - 3),
+            (rect.x + rect.width - 4, rect.y + 2),
+        ];
+        for (x, y) in points {
+            let pixel = image.pixel(x as u32, y as u32);
+            assert_eq!(
+                [pixel[0], pixel[1], pixel[2]],
+                face,
+                "{label}: legend background at ({x},{y}) is toolbar grey across its full width {rect:?}"
+            );
+        }
+        rect
+    };
+    let before = check_background(&mut h, "initial");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1000, 680);
+    let _ = h.render();
+    let _ = h.render();
+    let after = check_background(&mut h, "after resize");
+    assert!(
+        after.width < before.width,
+        "legend follows the resized map view: {} -> {}",
+        before.width,
+        after.width
+    );
+}
+
+#[test]
+fn r2_mappaint_drag_segment_defers_dock_refresh_until_stroke_end() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-drag-refresh") else {
+        eprintln!("skipping r2 drag refresh test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key);
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Brush);
+    let _ = h.render();
+    let entity_rev = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .map(|dock| dock.revision)
+        .expect("entity list dock");
+    let props_rev = h
+        .app()
+        .properties_dock
+        .as_ref()
+        .map(|dock| dock.revision)
+        .expect("properties dock");
+    let (p1, _) = center_tile(&mut h, &doc, (2, 2));
+    h.pointer_move(p1);
+    h.pointer_down();
+    let _ = h.render();
+    let (p2, _) = m47_v1_map_tile_point(&h, &doc, (3, 2)).expect("next tile");
+    h.pointer_move(p2);
+    let _ = h.render();
+    let project_rev = h.app().open.as_ref().expect("project").project.revision();
+    assert!(project_rev > entity_rev, "the segment changed the project");
+    assert_eq!(
+        h.app().entity_list_dock.as_ref().expect("dock").revision,
+        entity_rev,
+        "Entity List is not rebuilt for a live drag segment"
+    );
+    assert_eq!(
+        h.app().properties_dock.as_ref().expect("dock").revision,
+        props_rev,
+        "Map Properties is not rebuilt for a live drag segment"
+    );
+    h.pointer_up();
+    let _ = h.render();
+    assert_eq!(
+        h.app().entity_list_dock.as_ref().expect("dock").revision,
+        project_rev,
+        "Entity List refreshes at stroke end"
+    );
+    assert_eq!(
+        h.app().properties_dock.as_ref().expect("dock").revision,
+        project_rev,
+        "Map Properties refreshes at stroke end"
+    );
+}
+
+#[test]
+fn r2_mappaint_review_screenshots_at_1024_and_1920() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2 mappaint screenshots: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r2 mappaint screenshots: client test data missing");
+        return;
+    };
+    let temp = TempDir::new("r2-mappaint-shots");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a map");
+    let schema = project.map_schema().expect("maps schema").clone();
+    let spec_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.grid_layers.first())
+        .cloned()
+        .expect("spec layer");
+    let spec_enum = schema.enum_def(&spec_layer.enum_name).expect("spec enum");
+    let wall = i32::try_from(spec_enum.value("wall").expect("wall spec")).expect("wall value");
+    let npc_boundary = i32::try_from(spec_enum.value("npc_boundary").expect("npc boundary"))
+        .expect("npc boundary value");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    for (width, height, label) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        set_startup_path_for_test(Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        while h.app().open.is_none() {
+            assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+        }
+        let doc = m47_v1_open_map(&mut h, &map_key);
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        // Wait until the minimap's background tile decode has finished so the
+        // second-review minimap screenshot shows the full sampled canvas.
+        let minimap_source = h.app().bitmaps.as_ref().expect("bitmaps").clone();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let pending = h
+                .app()
+                .minimap_dock
+                .as_ref()
+                .is_some_and(|dock| dock.pending_colors);
+            if !pending
+                && h.app()
+                    .minimap_dock
+                    .as_ref()
+                    .is_some_and(|dock| dock.draw_count > 0)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "minimap did not finish its first draw at {label}"
+            );
+            minimap_source.wait_idle();
+            h.run_timers_after(crate::map_edit::minimap::COLOR_RETRY_INTERVAL);
+            let _ = h.render();
+        }
+        save_app_screenshot(&mut h, &format!("r2-mappaint2-minimap-{label}.png"));
+        let center = map_doc_at(&h, &doc).center;
+        center_tile(&mut h, &doc, center);
+        // Paint a short wall and an NPC boundary beside the view centre so the
+        // walkability overlay shows its colours in the review screenshot.
+        send_layer(&mut h, &doc, LayerId::Grid(spec_layer.key.clone()));
+        send_edit(
+            &mut h,
+            &doc,
+            MapEditMsg::SelectGridValue {
+                layer: spec_layer.key.clone(),
+                value: wall,
+            },
+        );
+        send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+        send_tool(&mut h, &doc, Tool::Brush);
+        for dy in -3..=3 {
+            click_tile(&mut h, &doc, (center.0 + 1, center.1 + dy));
+        }
+        send_edit(
+            &mut h,
+            &doc,
+            MapEditMsg::SelectGridValue {
+                layer: spec_layer.key.clone(),
+                value: npc_boundary,
+            },
+        );
+        for dy in -2..=2 {
+            click_tile(&mut h, &doc, (center.0 + 2, center.1 + dy));
+        }
+        send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+        send_edit(
+            &mut h,
+            &doc,
+            MapEditMsg::SelectGraphicTile {
+                layer: "ground".to_owned(),
+                graphic: 7,
+            },
+        );
+        send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+        send_tool(&mut h, &doc, Tool::Brush);
+        click_tile(&mut h, &doc, center);
+        send_edit(
+            &mut h,
+            &doc,
+            MapEditMsg::ToggleGraphicMix {
+                layer: "ground".to_owned(),
+                graphic: 8,
+            },
+        );
+        send_edit(
+            &mut h,
+            &doc,
+            MapEditMsg::ToggleGraphicMix {
+                layer: "ground".to_owned(),
+                graphic: 9,
+            },
+        );
+        assert!(
+            h.app()
+                .palette_dock
+                .as_ref()
+                .expect("palette")
+                .recent_values()
+                .contains(&7),
+            "screenshot setup records a recent tile"
+        );
+        if !map_doc_at(&h, &doc).show_walkability {
+            h.send(Msg::View(ViewMsg::ToggleMapWalkability));
+        }
+        let _ = h.render();
+        h.run_timers_after(Duration::from_millis(120));
+        let _ = h.render();
+        assert!(map_doc_at(&h, &doc).show_walkability);
+        let legend = map_doc_at(&h, &doc)
+            .walkability_legend
+            .expect("walkability legend");
+        assert!(h.ui()[legend].is_visible());
+
+        save_app_screenshot(&mut h, &format!("r2-mappaint-overlay-npc-{label}.png"));
+        save_app_screenshot(&mut h, &format!("r2-mappaint2-legend-{label}.png"));
+
+        // Turn the overlay off for the painting preview screenshots so the
+        // palette/line/fill previews read clearly.
+        h.send(Msg::View(ViewMsg::ToggleMapWalkability));
+        let _ = h.render();
+        assert!(!map_doc_at(&h, &doc).show_walkability);
+
+        // A tall wall or object palette cell exercises the aspect-preserving
+        // full-bitmap hover preview.
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let source = h.app().bitmaps.as_ref().expect("bitmaps").clone();
+        let map_schema = schema.map.as_ref().expect("map schema");
+        let mut chosen = None;
+        for layer in &map_schema.graphic_layers {
+            if layer.fill_field.is_some() {
+                continue;
+            }
+            let entries = palette::graphic_palette_graphics(&project, layer);
+            for (index, graphic) in entries.iter().enumerate().take(24) {
+                let Some(resource) = i64::from(*graphic)
+                    .checked_add(i64::from(layer.resource_offset))
+                    .and_then(|resource| u32::try_from(resource).ok())
+                else {
+                    continue;
+                };
+                let gfx = layer
+                    .gfx
+                    .strip_prefix("gfx")
+                    .and_then(|digits| digits.parse::<u16>().ok());
+                let Some(gfx) = gfx else {
+                    continue;
+                };
+                let Some(image) = source.pixels(BitmapRef::new(gfx, resource)) else {
+                    continue;
+                };
+                if image.height > image.width && image.height > 36 {
+                    chosen = Some((layer.key.clone(), index, image.width, image.height));
+                    break;
+                }
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        let Some((tall_layer, tall_index, tall_width, tall_height)) = chosen else {
+            panic!("test data has a tall object or wall palette tile");
+        };
+        send_layer(&mut h, &doc, LayerId::Graphic(tall_layer));
+        let _ = h.render();
+        let palette_panel = h.app().palette_dock.as_ref().expect("palette").panel;
+        h.ui().activate_panel(palette_panel);
+        let _ = h.render();
+        let _ = h.render();
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        let canvas = palette.canvas.expect("palette canvas");
+        let recent = palette.recent_canvas.expect("recent row");
+        let palette_rect = h.widget_rect(canvas).expect("palette canvas visible");
+        assert!(
+            palette_rect.x >= 0 && palette_rect.y >= 0 && palette_rect.right() <= width as i32,
+            "palette canvas is on screen at {label}: {palette_rect:?}"
+        );
+        let recent_rect = h.widget_rect(recent).expect("recent row visible");
+        assert!(
+            recent_rect.right() <= width as i32 + 8 && recent_rect.bottom() <= height as i32 + 8,
+            "recent row is on screen at {label}: {recent_rect:?}"
+        );
+        let columns = (((palette_rect.width - 2) / 36).max(1)) as usize;
+        let col = tall_index % columns;
+        let row = tall_index / columns;
+        let point = Point::new(
+            palette_rect.x + 1 + col as i32 * 36 + 18,
+            palette_rect.y + 1 + row as i32 * 36 + 18,
+        );
+        h.pointer_move(point);
+        let _ = h.render();
+        let _ = h.render();
+        assert!(
+            h.ui()[canvas].hint_text().contains("on this map"),
+            "hovered palette tile shows its usage count at {label}: {:?}",
+            h.ui()[canvas].hint_text()
+        );
+        assert_eq!(
+            h.app()
+                .palette_dock
+                .as_ref()
+                .expect("palette")
+                .hover_preview_size(),
+            Some((tall_width, tall_height)),
+            "hover preview keeps the tall bitmap's proportions at {label}"
+        );
+        save_app_screenshot(&mut h, &format!("r2-mappaint-palette-hover-{label}.png"));
+
+        let properties_panel = h.app().properties_dock.as_ref().expect("properties").panel;
+        let anchor_canvas = h
+            .app()
+            .properties_dock
+            .as_ref()
+            .expect("properties")
+            .size
+            .as_ref()
+            .expect("size widgets")
+            .anchor;
+        h.ui().activate_panel(properties_panel);
+        let _ = h.render();
+        let _ = h.render();
+        let anchor_rect = h.widget_rect(anchor_canvas).expect("anchor grid visible");
+        assert!(
+            anchor_rect.x >= 0
+                && anchor_rect.y >= 0
+                && anchor_rect.right() <= width as i32 + 8
+                && anchor_rect.bottom() <= height as i32 + 8,
+            "resize anchor grid is on screen at {label}: {anchor_rect:?}"
+        );
+        save_app_screenshot(&mut h, &format!("r2-mappaint-resize-form-{label}.png"));
+
+        // Shift line preview without moving the pointer after Shift is held.
+        send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+        send_edit(
+            &mut h,
+            &doc,
+            MapEditMsg::SelectGraphicTile {
+                layer: "ground".to_owned(),
+                graphic: 7,
+            },
+        );
+        send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+        send_edit(&mut h, &doc, MapEditMsg::ToggleShapeCell { dx: 1, dy: 0 });
+        send_tool(&mut h, &doc, Tool::Brush);
+        let line_start = center;
+        click_tile(&mut h, &doc, line_start);
+        let line_end = (line_start.0 + 4, line_start.1 + 1);
+        let (line_point, viewport_rect) =
+            m47_v1_map_tile_point(&h, &doc, line_end).expect("line endpoint point");
+        assert!(
+            viewport_rect.contains(line_point),
+            "line endpoint is inside the map viewport at {label}: {line_point:?} in {viewport_rect:?}"
+        );
+        h.pointer_move(line_point);
+        let _ = h.render();
+        let viewport = map_doc_at(&h, &doc).viewport;
+        h.focus_widget(viewport);
+        let _ = h.render();
+        assert!(
+            h.has_focus(viewport),
+            "map viewport holds keyboard focus at {label}"
+        );
+        h.key_down(InputKey::Shift, Modifiers::SHIFT);
+        let _ = h.render();
+        let _ = h.render();
+        assert!(
+            map_doc_at(&h, &doc).edit.shift_held,
+            "Shift held reaches the map viewport at {label}"
+        );
+        save_app_screenshot(&mut h, &format!("r2-mappaint-shift-line-{label}.png"));
+        h.key_up(InputKey::Shift, Modifiers::NONE);
+        let _ = h.render();
+
+        // Fill preview covers the connected area under the pointer.
+        send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+        send_tool(&mut h, &doc, Tool::Fill);
+        let fill_tile = (line_start.0 + 1, line_start.1 - 1);
+        let (fill_point, fill_rect) =
+            m47_v1_map_tile_point(&h, &doc, fill_tile).expect("fill hover point");
+        assert!(
+            fill_rect.contains(fill_point),
+            "fill hover tile is inside the map viewport at {label}: {fill_point:?} in {fill_rect:?}"
+        );
+        h.pointer_move(fill_point);
+        let _ = h.render();
+        let _ = h.render();
+        assert!(
+            map_doc_at(&h, &doc).fill_preview_cache.is_some(),
+            "Fill hover builds the cached area preview at {label}"
+        );
+        save_app_screenshot(&mut h, &format!("r2-mappaint-fill-preview-{label}.png"));
+
+        // Crop confirmation with inbound links clamped to the edge and a relog
+        // position removed, captured at both review sizes.
+        let target_key = create_small_map(&mut h, &doc, 4, 4);
+        let target_doc = DocKey::Map(target_key.clone());
+        let source_key = create_small_map(&mut h, &target_doc, 4, 4);
+        let source_doc = DocKey::Map(source_key);
+        let warp_layer = entity_layer_by_role(&schema, "warp")
+            .expect("warp layer")
+            .clone();
+        send_layer(&mut h, &source_doc, LayerId::Entity(warp_layer.key.clone()));
+        send_edit(
+            &mut h,
+            &source_doc,
+            MapEditMsg::StampCoordSet {
+                layer: warp_layer.key.clone(),
+                map_path: "to.map".to_owned(),
+                x_path: "to.x".to_owned(),
+                y_path: "to.y".to_owned(),
+                map: RefValue::Key(target_key.clone()),
+                x: 1,
+                y: 1,
+            },
+        );
+        send_tool(&mut h, &source_doc, Tool::Brush);
+        click_tile(&mut h, &source_doc, (1, 1));
+        click_tile(&mut h, &source_doc, (2, 1));
+        h.send(Msg::Document(DocumentMsg::Activate(target_doc.clone())));
+        let _ = h.render();
+        set_relog(&mut h, &target_doc, 1, 1);
+        let (props_panel, width_spin, height_spin, anchor_canvas) = {
+            let props = h.app().properties_dock.as_ref().expect("properties");
+            let size = props.size.as_ref().expect("size widgets");
+            (props.panel, size.width, size.height, size.anchor)
+        };
+        h.ui().activate_panel(props_panel);
+        let _ = h.render();
+        let anchor_rect = h.widget_rect(anchor_canvas).expect("anchor visible");
+        h.click(Point::new(
+            anchor_rect.x + 1 + 2 * 12 + 5,
+            anchor_rect.y + 1 + 2 * 12 + 5,
+        ));
+        let _ = h.render();
+        h.ui()[width_spin].set_value(3);
+        h.ui()[height_spin].set_value(3);
+        h.send(Msg::Map(MapMsg::ResizeRequest {
+            doc: target_doc.clone(),
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        assert!(
+            h.app().map_resize_dialog.is_some(),
+            "crop confirmation opens at {label}"
+        );
+        save_app_screenshot(&mut h, &format!("r2-mappaint2-crop-confirm-{label}.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        h.run_timers_after(Duration::from_millis(300));
+        let _ = h.render();
+        drop(h);
+    }
+}
+
+#[test]
+fn r2_mappaint_walkability_npc_boundary_is_npcs_blocked_and_player_open() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-walk-npc") else {
+        eprintln!("skipping r2 walkability npc boundary test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 4, 4);
+    let doc = DocKey::Map(key.clone());
+    set_relog(&mut h, &doc, 1, 0);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let spec_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.grid_layers.first())
+        .cloned()
+        .expect("spec layer");
+    let spec_enum = schema.enum_def(&spec_layer.enum_name).expect("spec enum");
+    let wall = i32::try_from(spec_enum.value("wall").expect("wall spec")).expect("wall");
+    let npc_boundary = i32::try_from(spec_enum.value("npc_boundary").expect("npc boundary"))
+        .expect("npc boundary");
+    send_layer(&mut h, &doc, LayerId::Grid(spec_layer.key.clone()));
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGridValue {
+            layer: spec_layer.key.clone(),
+            value: wall,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Brush);
+    for y in 0..=4 {
+        click_tile(&mut h, &doc, (3, y));
+    }
+    // Replace the wall tile with an NPC boundary: players may pass, NPCs may not.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGridValue {
+            layer: spec_layer.key.clone(),
+            value: npc_boundary,
+        },
+    );
+    click_tile(&mut h, &doc, (3, 2));
+    let overlay = crate::map_edit::walkability::compute(
+        &h.app().open.as_ref().expect("open").project,
+        &key,
+        &schema,
+    );
+    let find = |tile: (i32, i32)| {
+        overlay
+            .cells
+            .iter()
+            .find(|(at, _)| *at == tile)
+            .map(|(_, kind)| *kind)
+    };
+    assert_eq!(
+        find((3, 2)),
+        Some(eostudio_render::map::WalkabilityKind::NpcsBlocked),
+        "stored 17 is tinted as NPCs blocked"
+    );
+    assert_eq!(
+        find((4, 0)),
+        None,
+        "players walk through NPC boundary tiles for reachability"
+    );
+}
+
+#[test]
+fn r2_mappaint_walkability_warp_clears_blocked_tiles() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-walk-warp") else {
+        eprintln!("skipping r2 walkability warp test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 4, 4);
+    let doc = DocKey::Map(key.clone());
+    set_relog(&mut h, &doc, 1, 0);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let spec_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.grid_layers.first())
+        .cloned()
+        .expect("spec layer");
+    let spec_enum = schema.enum_def(&spec_layer.enum_name).expect("spec enum");
+    let wall = i32::try_from(spec_enum.value("wall").expect("wall spec")).expect("wall");
+    send_layer(&mut h, &doc, LayerId::Grid(spec_layer.key.clone()));
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGridValue {
+            layer: spec_layer.key.clone(),
+            value: wall,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Brush);
+    for y in 0..=4 {
+        click_tile(&mut h, &doc, (3, y));
+    }
+    let before = crate::map_edit::walkability::compute(
+        &h.app().open.as_ref().expect("open").project,
+        &key,
+        &schema,
+    );
+    assert!(
+        before.cells.iter().any(|(tile, kind)| *tile == (4, 0)
+            && *kind == eostudio_render::map::WalkabilityKind::Unreachable),
+        "the wall blocks the right side before the warp exists"
+    );
+    let warp_layer = entity_layer_by_role(&schema, "warp").expect("warp").clone();
+    send_layer(&mut h, &doc, LayerId::Entity(warp_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(base_map),
+            x: 0,
+            y: 0,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Brush);
+    // A warp on a wall tile without a door is walkable.
+    click_tile(&mut h, &doc, (3, 2));
+    // A warp with a door can be opened: treat it as open too.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampInt {
+            layer: warp_layer.key.clone(),
+            path: "door".to_owned(),
+            value: 1,
+        },
+    );
+    click_tile(&mut h, &doc, (3, 3));
+    let overlay = crate::map_edit::walkability::compute(
+        &h.app().open.as_ref().expect("open").project,
+        &key,
+        &schema,
+    );
+    let find = |tile: (i32, i32)| {
+        overlay
+            .cells
+            .iter()
+            .find(|(at, _)| *at == tile)
+            .map(|(_, kind)| *kind)
+    };
+    assert_eq!(find((3, 2)), None, "a warp clears a wall tile's blocking");
+    assert_eq!(find((3, 3)), None, "a warp with a door is treated as open");
+    assert_eq!(
+        find((4, 0)),
+        None,
+        "the cleared warp tile reconnects the right side"
+    );
+    assert_eq!(
+        find((3, 0)),
+        Some(eostudio_render::map::WalkabilityKind::Blocked),
+        "other wall tiles stay blocked"
+    );
+}
+
+#[test]
+fn r2_mappaint_walkability_relog_and_landing_start_rules() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-walk-start") else {
+        eprintln!("skipping r2 walkability start rules test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 4, 4);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let spec_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.grid_layers.first())
+        .cloned()
+        .expect("spec layer");
+    let spec_enum = schema.enum_def(&spec_layer.enum_name).expect("spec enum");
+    let wall = i32::try_from(spec_enum.value("wall").expect("wall spec")).expect("wall");
+    send_layer(&mut h, &doc, LayerId::Grid(spec_layer.key.clone()));
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGridValue {
+            layer: spec_layer.key.clone(),
+            value: wall,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Brush);
+    for y in 0..=4 {
+        click_tile(&mut h, &doc, (3, y));
+    }
+    let unreachable = |overlay: &eostudio_render::map::WalkabilityOverlay, tile: (i32, i32)| {
+        overlay.cells.iter().any(|(at, kind)| {
+            *at == tile && *kind == eostudio_render::map::WalkabilityKind::Unreachable
+        })
+    };
+    // Default relog 0,0 is unset: only blocked tiles are shown.
+    let overlay = crate::map_edit::walkability::compute(
+        &h.app().open.as_ref().expect("open").project,
+        &key,
+        &schema,
+    );
+    assert!(
+        !overlay
+            .cells
+            .iter()
+            .any(|(_, kind)| *kind == eostudio_render::map::WalkabilityKind::Unreachable),
+        "no valid start means only blocked tiles are tinted"
+    );
+    assert!(
+        overlay.cells.iter().any(|(tile, kind)| *tile == (3, 0)
+            && *kind == eostudio_render::map::WalkabilityKind::Blocked)
+    );
+    // Relog outside the map is ignored too.
+    set_relog(&mut h, &doc, 10, 10);
+    let overlay = crate::map_edit::walkability::compute(
+        &h.app().open.as_ref().expect("open").project,
+        &key,
+        &schema,
+    );
+    assert!(!unreachable(&overlay, (4, 0)));
+    assert!(
+        !overlay
+            .cells
+            .iter()
+            .any(|(_, kind)| *kind == eostudio_render::map::WalkabilityKind::Unreachable),
+        "out-of-map relog is not a start"
+    );
+    // A relog on a blocked tile still starts the search there.
+    set_relog(&mut h, &doc, 3, 2);
+    let overlay = crate::map_edit::walkability::compute(
+        &h.app().open.as_ref().expect("open").project,
+        &key,
+        &schema,
+    );
+    assert!(
+        !overlay
+            .cells
+            .iter()
+            .any(|(_, kind)| *kind == eostudio_render::map::WalkabilityKind::Unreachable),
+        "a blocked relog start reaches the open tiles on both sides"
+    );
+    // An inbound warp landing on a wall also starts the search there.
+    set_relog(&mut h, &doc, 0, 0);
+    let warp_layer = entity_layer_by_role(&schema, "warp").expect("warp").clone();
+    let other_key = create_small_map(&mut h, &base_doc, 4, 4);
+    let other_doc = DocKey::Map(other_key);
+    send_layer(&mut h, &other_doc, LayerId::Entity(warp_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &other_doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(key.clone()),
+            x: 3,
+            y: 2,
+        },
+    );
+    send_tool(&mut h, &other_doc, Tool::Brush);
+    click_tile(&mut h, &other_doc, (1, 1));
+    let overlay = crate::map_edit::walkability::compute(
+        &h.app().open.as_ref().expect("open").project,
+        &key,
+        &schema,
+    );
+    assert!(!unreachable(&overlay, (4, 0)));
+    // A landing outside the map is ignored: with no valid starts, show blocked only.
+    let outside_key = create_small_map(&mut h, &base_doc, 4, 4);
+    let outside_doc = DocKey::Map(outside_key.clone());
+    send_layer(&mut h, &outside_doc, LayerId::Grid(spec_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &outside_doc,
+        MapEditMsg::SelectGridValue {
+            layer: spec_layer.key.clone(),
+            value: wall,
+        },
+    );
+    send_tool(&mut h, &outside_doc, Tool::Brush);
+    for y in 0..=4 {
+        click_tile(&mut h, &outside_doc, (3, y));
+    }
+    let source_key = create_small_map(&mut h, &base_doc, 4, 4);
+    let source_doc = DocKey::Map(source_key);
+    send_layer(&mut h, &source_doc, LayerId::Entity(warp_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &source_doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(outside_key.clone()),
+            x: 10,
+            y: 10,
+        },
+    );
+    send_tool(&mut h, &source_doc, Tool::Brush);
+    click_tile(&mut h, &source_doc, (1, 1));
+    let overlay = crate::map_edit::walkability::compute(
+        &h.app().open.as_ref().expect("open").project,
+        &outside_key,
+        &schema,
+    );
+    assert!(
+        !overlay
+            .cells
+            .iter()
+            .any(|(_, kind)| *kind == eostudio_render::map::WalkabilityKind::Unreachable),
+        "out-of-map landing is ignored and shows only blocked"
+    );
+}
+
+#[test]
+fn r2_mappaint_walkability_cache_recomputes_only_for_relevant_changes() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-walk-cache") else {
+        eprintln!("skipping r2 walkability cache test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key.clone());
+    set_relog(&mut h, &doc, 1, 1);
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Brush);
+    h.send(Msg::View(ViewMsg::ToggleMapWalkability));
+    let _ = h.render();
+    let after_toggle = crate::map_edit::walkability::computed_count();
+    click_tile(&mut h, &doc, (2, 2));
+    let after_ground = crate::map_edit::walkability::computed_count();
+    assert_eq!(
+        after_ground, after_toggle,
+        "painting ground tiles does not recompute the walkability overlay"
+    );
+    // Changing a spec tile recomputes the overlay.
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let spec_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.grid_layers.first())
+        .cloned()
+        .expect("spec layer");
+    let spec_enum = schema.enum_def(&spec_layer.enum_name).expect("spec enum");
+    let wall = i32::try_from(spec_enum.value("wall").expect("wall spec")).expect("wall");
+    send_layer(&mut h, &doc, LayerId::Grid(spec_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGridValue {
+            layer: spec_layer.key.clone(),
+            value: wall,
+        },
+    );
+    click_tile(&mut h, &doc, (4, 4));
+    let after_spec = crate::map_edit::walkability::computed_count();
+    assert!(
+        after_spec > after_ground,
+        "changing a spec tile recomputes the walkability overlay"
+    );
+    // Changing the relog position recomputes it as well.
+    set_relog(&mut h, &doc, 2, 2);
+    let after_relog = crate::map_edit::walkability::computed_count();
+    assert!(
+        after_relog > after_spec,
+        "moving the relog position recomputes the walkability overlay"
+    );
+    // Adding a warp also recomputes it.
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    send_layer(&mut h, &doc, LayerId::Entity(warp_layer.key.clone()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(key.clone()),
+            x: 0,
+            y: 0,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Brush);
+    click_tile(&mut h, &doc, (5, 5));
+    let after_warp = crate::map_edit::walkability::computed_count();
+    assert!(
+        after_warp > after_relog,
+        "adding a warp recomputes the walkability overlay"
+    );
+}
+
+#[test]
+fn r2_mappaint_shift_key_updates_line_preview_without_mouse_move() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-shift-key") else {
+        eprintln!("skipping r2 shift key test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 7, 7);
+    let doc = DocKey::Map(key);
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Brush);
+    click_tile(&mut h, &doc, (1, 1));
+    let (hover_point, _) = m47_v1_map_tile_point(&h, &doc, (4, 1)).expect("hover point");
+    h.pointer_move(hover_point);
+    let _ = h.render();
+    let viewport = map_doc_at(&h, &doc).viewport;
+    h.focus_widget(viewport);
+    let _ = h.render();
+    let before_sprites = h.ui()[viewport].renderer().scene().sprites.len();
+    assert_eq!(map_doc_at(&h, &doc).edit.last_painted_tile, Some((1, 1)));
+    h.key_down(InputKey::Shift, Modifiers::SHIFT);
+    let _ = h.render();
+    assert!(
+        map_doc_at(&h, &doc).edit.shift_held,
+        "pressing Shift updates the preview state without a mouse move"
+    );
+    let after_sprites = h.ui()[viewport].renderer().scene().sprites.len();
+    assert!(
+        after_sprites > before_sprites,
+        "Shift press reveals line preview sprites immediately: {before_sprites} -> {after_sprites}"
+    );
+    h.key_up(InputKey::Shift, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        !map_doc_at(&h, &doc).edit.shift_held,
+        "releasing Shift clears the line preview without a mouse move"
+    );
+    let restored_sprites = h.ui()[viewport].renderer().scene().sprites.len();
+    assert!(restored_sprites < after_sprites);
+}
+
+#[test]
+fn r2_mappaint_fill_hover_reuses_area_while_staying_inside_it() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-fill-cache") else {
+        eprintln!("skipping r2 fill hover cache test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key);
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Fill);
+    let (p1, _) = center_tile(&mut h, &doc, (2, 2));
+    h.pointer_move(p1);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc)
+            .fill_preview_cache
+            .as_ref()
+            .map(|cache| cache.computed),
+        Some(1),
+        "the first hover searches the fill area"
+    );
+    let (p2, _) = m47_v1_map_tile_point(&h, &doc, (3, 2)).expect("second hover tile");
+    h.pointer_move(p2);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc)
+            .fill_preview_cache
+            .as_ref()
+            .map(|cache| cache.computed),
+        Some(1),
+        "moving inside the same fill area reuses the cached area"
+    );
+    // A selection boundary changes the fill area and invalidates the cache.
+    send_tool(&mut h, &doc, Tool::Select);
+    w2_drag_select(&mut h, &doc, (1, 1), (3, 3));
+    send_tool(&mut h, &doc, Tool::Fill);
+    let (p3, _) = m47_v1_map_tile_point(&h, &doc, (2, 2)).expect("selection hover tile");
+    h.pointer_move(p3);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc)
+            .fill_preview_cache
+            .as_ref()
+            .map(|cache| cache.computed),
+        Some(2),
+        "a new selection boundary searches the area again"
+    );
+}
+
+#[test]
+fn r2_mappaint_hover_preview_uses_full_bitmap_proportions() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-hover-preview") else {
+        eprintln!("skipping r2 hover preview test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(base_map);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let source = h.app().bitmaps.as_ref().expect("bitmaps").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let mut chosen = None;
+    for layer in &map_schema.graphic_layers {
+        if layer.fill_field.is_some() {
+            continue;
+        }
+        let entries = palette::graphic_palette_graphics(&project, layer);
+        for (index, graphic) in entries.iter().enumerate().take(24) {
+            let Some(resource) = i64::from(*graphic)
+                .checked_add(i64::from(layer.resource_offset))
+                .and_then(|resource| u32::try_from(resource).ok())
+            else {
+                continue;
+            };
+            let gfx = layer
+                .gfx
+                .strip_prefix("gfx")
+                .and_then(|digits| digits.parse::<u16>().ok());
+            let Some(gfx) = gfx else {
+                continue;
+            };
+            let Some(image) = source.pixels(BitmapRef::new(gfx, resource)) else {
+                continue;
+            };
+            if image.height > image.width && image.height > 36 {
+                chosen = Some((layer.key.clone(), index, image.width, image.height));
+                break;
+            }
+        }
+        if chosen.is_some() {
+            break;
+        }
+    }
+    let Some((layer_key, index, width, height)) = chosen else {
+        panic!("test data has a tall object or wall palette tile");
+    };
+    send_layer(&mut h, &doc, LayerId::Graphic(layer_key));
+    let _ = h.render();
+    let palette_ui = h.app().palette_dock.as_ref().expect("palette");
+    let canvas = palette_ui.canvas.expect("palette canvas");
+    let rect = h.widget_rect(canvas).expect("palette canvas visible");
+    let columns = (((rect.width - 2) / 36).max(1)) as usize;
+    let col = index % columns;
+    let row = index / columns;
+    let point = Point::new(
+        rect.x + 1 + col as i32 * 36 + 18,
+        rect.y + 1 + row as i32 * 36 + 18,
+    );
+    h.pointer_move(point);
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .palette_dock
+            .as_ref()
+            .expect("palette")
+            .hover_preview_size(),
+        Some((width, height)),
+        "hover preview draws the full bitmap with its own proportions"
+    );
+}
+
+#[test]
+fn r2_mappaint_update_refreshes_docks_once_after_deferred_stroke() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-refresh-once") else {
+        eprintln!("skipping r2 dock refresh count test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key);
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Brush);
+    let (p1, _) = center_tile(&mut h, &doc, (2, 2));
+    h.pointer_move(p1);
+    let _ = h.render();
+    let (p2, _) = m47_v1_map_tile_point(&h, &doc, (3, 2)).expect("second tile");
+    let dock_before = h.app().dock_refresh_count;
+    let live_before = h.app().live_reference_refresh_count;
+    h.pointer_down();
+    h.pointer_move(p2);
+    h.pointer_up();
+    assert_eq!(
+        h.app().dock_refresh_count.saturating_sub(dock_before),
+        1,
+        "a finished stroke refreshes the map docks once, not twice"
+    );
+    assert_eq!(
+        h.app()
+            .live_reference_refresh_count
+            .saturating_sub(live_before),
+        1,
+        "a finished stroke refreshes live references once, not twice"
+    );
+}
+
+#[test]
+fn r2_mappaint_painting_preview_map_promotes_tab() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-preview-paint") else {
+        eprintln!("skipping r2 preview paint test: test data missing");
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let alt_key = project
+        .map_documents
+        .keys()
+        .find(|key| **key != base_map)
+        .cloned()
+        .expect("a second map");
+    let tree = h.app().project_tree;
+    let maps_root = h.ui()[tree].find("table:maps").expect("Maps root");
+    h.send(Msg::Tree(TreeMsg::Expand(maps_root)));
+    let _ = h.render();
+    let node = h.ui()[tree]
+        .find(&format!("map:{}", alt_key.as_str()))
+        .expect("map tree node");
+    h.send(Msg::Tree(TreeMsg::Preview(node)));
+    let _ = h.render();
+    let _ = h.render();
+    let doc = DocKey::Map(alt_key);
+    let index = h
+        .app()
+        .documents
+        .iter()
+        .position(|document| document.key == doc)
+        .expect("preview map document");
+    assert!(h.app().documents[index].preview);
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 7,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Brush);
+    click_tile(&mut h, &doc, (2, 2));
+    let document = &h.app().documents[doc_index(&h, &doc)];
+    assert!(
+        !document.preview,
+        "painting a preview map promotes it even when finalising adds no new revision"
+    );
+    assert!(document.dirty);
+    assert_eq!(document.undo.len(), 1);
+}
+
+#[test]
+fn r2_mappaint_properties_content_rebuild_preserves_dock_state() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-props-states") else {
+        eprintln!("skipping r2 properties state test: test data missing");
+        return;
+    };
+    let map_doc = DocKey::Map(base_map.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let original_map = project_map(&h, &base_map);
+    let width = map_model::map_width(&original_map, &schema);
+    let (layer_key, old_records, index, outside_x) = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .entity_layers
+        .iter()
+        .find_map(|layer| {
+            let records = entity_layer_records(&original_map, &layer.key).to_vec();
+            let index = records
+                .iter()
+                .position(|record| entity_coord(&layer.fields, record).is_some())?;
+            Some((layer.key.clone(), records, index, (width + 5).min(252)))
+        })
+        .expect("an entity record to move outside the map");
+    assert!(outside_x > width, "chosen coordinate is outside the map");
+    let mut new_records = old_records.clone();
+    let layer_def = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .entity_layers
+        .iter()
+        .find(|layer| layer.key == layer_key)
+        .expect("entity layer");
+    map_model::set_entity_coord(layer_def, &mut new_records[index], outside_x, 0);
+    let command = Command::SetMapEntityTiles {
+        key: base_map.clone(),
+        layer: layer_key,
+        old: old_records,
+        new: new_records,
+    };
+    let item_key = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .next()
+        .expect("an item");
+
+    let props = h.app().properties_dock.as_ref().expect("properties");
+    let props_panel = props.panel;
+    let project_panel = h.app().project_panel;
+    let host = h.app().dock;
+    let panel_id = crate::map_edit::properties::PROPERTIES_PANEL_ID;
+    // Put Map Properties on the left side beside the Project tab so the test
+    // also pins its remembered side and tab position.
+    h.ui()
+        .dock_to(props_panel, Some(project_panel), bevel::DockSide::Tabbed);
+    let _ = h.render();
+    let _ = h.render();
+
+    let layout_entry = |h: &mut Harness<App>| {
+        h.ui()
+            .dock_layout(host)
+            .expect("dock layout")
+            .panels
+            .into_iter()
+            .find(|panel| panel.id == panel_id)
+            .expect("Map Properties layout entry")
+    };
+    let placement = |entry: &bevel::DockPanelLayout| {
+        (
+            entry.side,
+            entry.group,
+            entry.order,
+            entry.closed,
+            entry.floating,
+            entry.auto_hidden,
+        )
+    };
+    let clipped_visible = |h: &mut Harness<App>| {
+        let clipped = h
+            .app()
+            .properties_dock
+            .as_ref()
+            .expect("properties")
+            .size
+            .as_ref()
+            .expect("size widgets")
+            .clipped;
+        h.ui()[clipped].is_visible()
+    };
+    let undo = |h: &mut Harness<App>| {
+        let tree = h.app().project_tree;
+        h.focus_widget(tree);
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+    };
+    let trigger_refresh = |h: &mut Harness<App>| {
+        let anchor = h.app().properties_dock.as_ref().expect("properties").anchor;
+        h.send(Msg::Map(MapMsg::ResizeAnchor {
+            doc: map_doc.clone(),
+            anchor,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+    };
+    let apply_outside = |h: &mut Harness<App>| {
+        h.send(Msg::Command(CommandMsg::ApplyProjectForTest {
+            command: command.clone(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+    };
+
+    let docked_entry = layout_entry(&mut h);
+    assert_eq!(docked_entry.side, bevel::DockSide::Left);
+    assert!(!docked_entry.closed);
+    assert!(!docked_entry.auto_hidden);
+    assert!(docked_entry.floating.is_none());
+
+    // Open a record document: map docks become hidden while the map stays
+    // open in the background.
+    let _record_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].is_panel_hidden(panel_id),
+        Some(true),
+        "record document hides the map docks"
+    );
+
+    // 1. Hidden while the map is edited in the background.
+    let hidden_before = layout_entry(&mut h);
+    assert_eq!(placement(&hidden_before), placement(&docked_entry));
+    apply_outside(&mut h);
+    trigger_refresh(&mut h);
+    assert_eq!(
+        placement(&layout_entry(&mut h)),
+        placement(&hidden_before),
+        "hidden rebuild keeps side, group and tab position"
+    );
+    assert_eq!(h.ui()[host].is_panel_hidden(panel_id), Some(true));
+    assert!(
+        clipped_visible(&mut h),
+        "hidden content rebuilt with notice"
+    );
+    undo(&mut h);
+    trigger_refresh(&mut h);
+    assert_eq!(placement(&layout_entry(&mut h)), placement(&hidden_before));
+    assert_eq!(h.ui()[host].is_panel_hidden(panel_id), Some(true));
+    assert!(
+        !clipped_visible(&mut h),
+        "hidden content rebuilt without notice"
+    );
+    assert_eq!(project_map(&h, &base_map), original_map);
+
+    // 2. Closed (programmatic: the panel is not closable from its caption).
+    h.ui().unhide_panel(props_panel);
+    let _ = h.render();
+    h.ui().close_panel(props_panel);
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_closed(panel_id), Some(true));
+    assert_eq!(h.ui()[host].is_panel_hidden(panel_id), Some(false));
+    let closed_before = layout_entry(&mut h);
+    assert!(closed_before.closed);
+    assert_eq!(
+        (
+            closed_before.side,
+            closed_before.group,
+            closed_before.order,
+            closed_before.floating,
+            closed_before.auto_hidden,
+        ),
+        (
+            docked_entry.side,
+            docked_entry.group,
+            docked_entry.order,
+            docked_entry.floating,
+            docked_entry.auto_hidden,
+        )
+    );
+    apply_outside(&mut h);
+    trigger_refresh(&mut h);
+    assert_eq!(
+        placement(&layout_entry(&mut h)),
+        placement(&closed_before),
+        "closed rebuild keeps side, group and tab position"
+    );
+    assert_eq!(h.ui()[host].is_panel_closed(panel_id), Some(true));
+    assert_eq!(h.ui()[host].is_panel_hidden(panel_id), Some(false));
+    assert!(clipped_visible(&mut h));
+    undo(&mut h);
+    trigger_refresh(&mut h);
+    assert_eq!(placement(&layout_entry(&mut h)), placement(&closed_before));
+    assert_eq!(h.ui()[host].is_panel_closed(panel_id), Some(true));
+    assert!(!clipped_visible(&mut h));
+    assert_eq!(project_map(&h, &base_map), original_map);
+
+    // Return to the map and show Map Properties again for the remaining states.
+    h.ui().show_panel(props_panel);
+    h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_closed(panel_id), Some(false));
+    assert_eq!(h.ui()[host].is_panel_hidden(panel_id), Some(false));
+
+    // 3. Auto-hidden (pinned away from its dock).
+    assert!(h.ui().set_panel_auto_hidden(props_panel, true));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::AutoHidden)
+    );
+    let auto_before = layout_entry(&mut h);
+    assert!(auto_before.auto_hidden);
+    assert_eq!(auto_before.side, bevel::DockSide::Left);
+    apply_outside(&mut h);
+    assert_eq!(
+        placement(&layout_entry(&mut h)),
+        placement(&auto_before),
+        "auto-hidden rebuild keeps side, group, tab order and auto-hide state"
+    );
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::AutoHidden)
+    );
+    assert!(clipped_visible(&mut h));
+    undo(&mut h);
+    assert_eq!(placement(&layout_entry(&mut h)), placement(&auto_before));
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::AutoHidden)
+    );
+    assert!(!clipped_visible(&mut h));
+    assert_eq!(project_map(&h, &base_map), original_map);
+    assert!(h.ui().set_panel_auto_hidden(props_panel, false));
+    let _ = h.render();
+
+    // 4. Floating in its own tool window.
+    let float_rect = bevel::Rect::new(120, 110, 340, 420);
+    h.ui().float(props_panel, float_rect);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::Floating)
+    );
+    let floating_form = h.ui().floating_form(props_panel).expect("floating form");
+    let float_before = layout_entry(&mut h);
+    let float_rect_before = h.ui()[host].floating_rect(panel_id).expect("floating rect");
+    assert_eq!(float_before.floating, Some(float_rect_before.into()));
+    apply_outside(&mut h);
+    assert_eq!(
+        placement(&layout_entry(&mut h)),
+        placement(&float_before),
+        "floating rebuild keeps floating state and rectangle"
+    );
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::Floating)
+    );
+    assert_eq!(h.ui().floating_form(props_panel), Some(floating_form));
+    assert_eq!(
+        h.ui()[host].floating_rect(panel_id),
+        Some(float_rect_before)
+    );
+    assert!(clipped_visible(&mut h));
+    undo(&mut h);
+    assert_eq!(placement(&layout_entry(&mut h)), placement(&float_before));
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::Floating)
+    );
+    assert_eq!(h.ui().floating_form(props_panel), Some(floating_form));
+    assert!(!clipped_visible(&mut h));
+    assert_eq!(project_map(&h, &base_map), original_map);
+    h.ui().redock(props_panel);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::Docked)
+    );
+}
+
+#[test]
+fn r2_mappaint_map_properties_has_no_gap_or_horizontal_scroll() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-properties-layout")
+    else {
+        eprintln!("skipping r2 properties layout test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(base_map.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let props_panel = h.app().properties_dock.as_ref().expect("properties").panel;
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    let _ = h.render();
+    let props = h.app().properties_dock.as_ref().expect("properties");
+    let size = props.size.as_ref().expect("size widgets");
+    let clipped = size.clipped;
+    let anchor = size.anchor;
+    let scroll = props.scroll;
+    let body = props.body;
+    let fill_field = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.graphic_layers.first())
+        .and_then(|layer| layer.fill_field.clone());
+    let fill_button = props.widgets.iter().find_map(|widget| match widget {
+        crate::map_edit::properties::HeaderWidget::Graphic { field, button, .. }
+            if Some(field) == fill_field.as_ref() =>
+        {
+            Some(*button)
+        }
+        _ => None,
+    });
+    let scroll_rect = h.widget_rect(scroll).expect("scroll box visible");
+    let body_rect = h.widget_rect(body).expect("properties body visible");
+    let anchor_rect = h.widget_rect(anchor).expect("anchor grid visible");
+    assert!(
+        !h.ui()[clipped].is_visible(),
+        "the removed-content line is hidden when nothing is clipped"
+    );
+    if let Some(button) = fill_button {
+        let button_rect = h.widget_rect(button).expect("fill graphic button visible");
+        assert!(
+            button_rect.y - (anchor_rect.y + anchor_rect.height) <= 10,
+            "no empty gap under the anchor: anchor bottom {} next row top {}",
+            anchor_rect.y + anchor_rect.height,
+            button_rect.y
+        );
+    }
+    assert!(
+        body_rect.width <= scroll_rect.width - 20,
+        "Map Properties fits its scroll box without a horizontal scrollbar: body {} scroll {}",
+        body_rect.width,
+        scroll_rect.width
+    );
+
+    // Moving an entity outside the map shows the removed-content notice via
+    // refresh; the panel must rebuild so the notice reserves its own row
+    // instead of covering the next field.
+    let map = project_map(&h, &base_map);
+    let width = map_model::map_width(&map, &schema);
+    let (layer_key, old_records, index, outside_x) = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .entity_layers
+        .iter()
+        .find_map(|layer| {
+            let records = entity_layer_records(&map, &layer.key).to_vec();
+            let index = records
+                .iter()
+                .position(|record| entity_coord(&layer.fields, record).is_some())?;
+            Some((layer.key.clone(), records, index, (width + 5).min(252)))
+        })
+        .expect("an entity record to move outside the map");
+    assert!(outside_x > width, "chosen coordinate is outside the map");
+    let mut new_records = old_records.clone();
+    let layer_def = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .entity_layers
+        .iter()
+        .find(|layer| layer.key == layer_key)
+        .expect("entity layer");
+    map_model::set_entity_coord(layer_def, &mut new_records[index], outside_x, 0);
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: base_map.clone(),
+            layer: layer_key,
+            old: old_records,
+            new: new_records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (rebuilt_panel, rebuilt_clipped, rebuilt_fill_button) = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let rebuilt_clipped = props.size.as_ref().expect("size widgets").clipped;
+        let rebuilt_fill_button = props.widgets.iter().find_map(|widget| match widget {
+            crate::map_edit::properties::HeaderWidget::Graphic { field, button, .. }
+                if Some(field) == fill_field.as_ref() =>
+            {
+                Some(*button)
+            }
+            _ => None,
+        });
+        (props.panel, rebuilt_clipped, rebuilt_fill_button)
+    };
+    assert_eq!(
+        rebuilt_panel, props_panel,
+        "showing the removed-content notice keeps the Map Properties dock panel"
+    );
+    assert!(
+        h.ui()[rebuilt_clipped].is_visible(),
+        "clipped entity notice appears after refresh"
+    );
+    assert_eq!(
+        h.ui()[rebuilt_clipped].caption().to_owned(),
+        "1 entity is outside the map"
+    );
+    if let Some(button) = rebuilt_fill_button {
+        let clipped_rect = h
+            .widget_rect(rebuilt_clipped)
+            .expect("clipped notice visible");
+        let button_rect = h.widget_rect(button).expect("fill button visible");
+        assert!(
+            clipped_rect.bottom() <= button_rect.y,
+            "the visible notice has its own reserved row: notice {clipped_rect:?}, next row {button_rect:?}"
+        );
+    }
+
+    // Undoing back to no clipped entities rebuilds again and removes the row.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    let (final_panel, final_clipped, final_anchor, final_fill_button) = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let size = props.size.as_ref().expect("size widgets");
+        let final_fill_button = props.widgets.iter().find_map(|widget| match widget {
+            crate::map_edit::properties::HeaderWidget::Graphic { field, button, .. }
+                if Some(field) == fill_field.as_ref() =>
+            {
+                Some(*button)
+            }
+            _ => None,
+        });
+        (props.panel, size.clipped, size.anchor, final_fill_button)
+    };
+    assert_eq!(
+        final_panel, props_panel,
+        "hiding the removed-content notice keeps the Map Properties dock panel"
+    );
+    assert!(
+        !h.ui()[final_clipped].is_visible(),
+        "clipped entity notice hides after undo"
+    );
+    let anchor_rect = h
+        .widget_rect(final_anchor)
+        .expect("new anchor grid visible");
+    if let Some(button) = final_fill_button {
+        let button_rect = h.widget_rect(button).expect("new fill button visible");
+        assert!(
+            button_rect.y - (anchor_rect.y + anchor_rect.height) <= 10,
+            "the hidden notice leaves no empty gap: anchor bottom {} next row top {}",
+            anchor_rect.y + anchor_rect.height,
+            button_rect.y
+        );
+    }
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_map_fill_hover_on_largest_map() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("perf-fill-hover") else {
+        eprintln!("skipping perf_map_fill_hover_on_largest_map: test data missing");
+        return;
+    };
+    let _ = base_map;
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1920, 1080);
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let largest = project
+        .map_documents
+        .iter()
+        .max_by_key(|(_, map)| {
+            let w = map_model::map_width(map, &schema) + 1;
+            let h = map_model::map_height(map, &schema) + 1;
+            (w.saturating_mul(h), w.max(h))
+        })
+        .map(|(key, _)| key.clone())
+        .expect("a map");
+    let doc = m47_v1_open_map(&mut h, &largest);
+    let _ = h.render();
+    let map = project_map(&h, &largest);
+    let width = map_model::map_width(&map, &schema);
+    let height = map_model::map_height(&map, &schema);
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Fill);
+    let start = ((width / 2).max(4), (height / 2).max(4));
+    center_tile(&mut h, &doc, start);
+    let points: Vec<Point> = (0..9)
+        .map(|step| {
+            let tile = (start.0 + step, start.1);
+            let map_doc = map_doc_at(&h, &doc);
+            let rect = h.widget_rect(map_doc.viewport).expect("viewport");
+            let (sx, sy) = map_doc.tile_screen_point(tile);
+            Point::new(rect.x + sx, rect.y + sy)
+        })
+        .collect();
+    let mut ms = Vec::new();
+    for point in &points {
+        let started = Instant::now();
+        h.pointer_move(*point);
+        ms.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    let avg = ms.iter().sum::<f64>() / ms.len().max(1) as f64;
+    let mut sorted = ms.clone();
+    sorted.sort_by(f64::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    let max = sorted.last().copied().unwrap_or(0.0);
+    eprintln!(
+        "perf map fill hover on largest map {largest} ({width}x{height}), area {}: avg {avg:.3} / median {median:.3} / max {max:.3} ms",
+        map_doc_at(&h, &doc)
+            .fill_preview_cache
+            .as_ref()
+            .map_or(0, |cache| cache.cells_len())
+    );
+    perf_budget("map fill hover move", median, 16.0, true);
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_map_minimap_first_draw_on_largest_map() {
+    let Some((_temp, _hooks, h, base_map)) = open_fixture("perf-minimap-first") else {
+        eprintln!("skipping perf_map_minimap_first_draw_on_largest_map: test data missing");
+        return;
+    };
+    let _ = base_map;
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let largest = project
+        .map_documents
+        .iter()
+        .max_by_key(|(_, map)| {
+            let w = map_model::map_width(map, &schema) + 1;
+            let h = map_model::map_height(map, &schema) + 1;
+            (w.saturating_mul(h), w.max(h))
+        })
+        .map(|(key, _)| key.clone())
+        .expect("a map");
+    let map = project.map_documents.get(&largest).expect("largest map");
+    let root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open")
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let source = crate::bitmap_source::AppBitmapSource::new(std::sync::Arc::new(NativeFs), root);
+    let (ms, pending) =
+        crate::map_edit::minimap::timed_base_image_build(map, &schema, (276, 224), &source);
+    source.wait_idle();
+    eprintln!(
+        "perf minimap first draw on largest map {largest}: {ms:.3} ms, pending_colors={pending}"
+    );
+    assert!(
+        pending,
+        "a cold first draw must not block on decoding ground bitmaps"
+    );
+    perf_budget("minimap first draw largest map", ms, 16.0, true);
 }
