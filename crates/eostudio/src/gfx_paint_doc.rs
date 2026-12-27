@@ -1,28 +1,34 @@
-//! Graphics paint canvas document (Wave 3).
+//! Graphics paint canvas document (Wave 3, redesigned in r3-paint).
 //!
-//! One graphics entry is edited as a small paint program: its resource
-//! bitmaps are the layers, the selected layer is drawn on a zoomable canvas
-//! with the client's colour key shown as a transparency checkerboard, and
-//! every stroke, fill or clear is one project graphics command
-//! (`SetGfxBitmap`) on the document's own undo history. The in-game preview
-//! beside the canvas uses the existing client-faithful preview helpers.
+//! One graphics entry is edited in a paint-program layout: a two-column tool
+//! strip on the left, one slim options bar on top, the canvas of ONE frame in
+//! the middle, the in-game preview / layers of that frame / colours on the
+//! right, and a frame grid strip along the bottom.
+//!
+//! Every frame is its own canvas with its own layers, zoom, pan, selection and
+//! active layer while the tab is open. Layer stacks are saved in the project
+//! next to the graphics library (`eostudio_core::gfx_layers`), while the
+//! game-facing resource PNG always stores the visible layers flattened. One
+//! undo order covers the whole tab; undoing a change in another frame switches
+//! to that frame.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use bevel::{
-    Align, Anchors, Bevel, Button, Canvas, Color, ColorRole, DockHost, DockPanel, EdgeStyle, Edit,
-    Handle, Image, Label, MouseButton, MouseKind, Panel, Point, Rect, ScrollBox, SpinEdit, Ui,
-    Viewport,
+    Align, Bevel, BorderStyle, Button, Canvas, CheckBox, Color, Cursor, DockHost, DockPanel,
+    EdgeStyle, Edit, FormId, Handle, Image, Label, ModalResult, MouseButton, MouseEvent, MouseKind,
+    Panel, Point, Rect, ScrollBox, SpinEdit, Splitter, Ui, Viewport,
 };
-use eostudio_core::edit::{Command, GfxSnapshot};
+use eostudio_core::edit::{Command, GfxLayerSnapshot, GfxLayersSnapshot, GfxSnapshot};
+use eostudio_core::gfx_layers::{self, DEFAULT_LAYER_NAME, GfxFrameLayers, GfxLayer, GfxLayerKey};
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::gfx_paint::{self, PaintInk, PaintKey, PickedPixel, pixel_at};
-use eostudio_core::gfx_sheet::{self, BodyAction, SheetRect};
+use eostudio_core::gfx_sheet::{self, SheetRect, SheetRole};
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
-use eostudio_render::{Camera, CharacterAction, Direction, NpcAction};
+use eostudio_render::{BitmapRef, BitmapSource, Camera, CharacterAction, Direction, NpcAction};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
@@ -30,14 +36,21 @@ use crate::display;
 use crate::documents::DocKey;
 use crate::gfx_doc::GfxDocKind;
 use crate::gfx_preview;
-use crate::msg::{MenuMsg, Msg, PaintAction, PaintMsg, PaintTool};
+use crate::msg::{Msg, PaintAction, PaintLayerAction, PaintMsg, PaintTool};
 use crate::shell::status;
+use eostudio::icons::{self, Icon};
 
-pub const SIDE_WIDTH: i32 = 236;
-pub const TOOLBAR_HEIGHT: i32 = 58;
+pub const TOOL_STRIP_WIDTH: i32 = 60;
+pub const SIDE_WIDTH: i32 = 228;
+pub const OPTIONS_HEIGHT: i32 = 30;
+pub const FRAME_STRIP_HEIGHT: i32 = 132;
+const LAYER_ROW: i32 = 18;
+const EYE_WIDTH: i32 = 22;
+const TOOL_BUTTON: i32 = 24;
 const ZOOM_LEVELS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
-const LAYER_ROW: i32 = 20;
 const MAX_BRUSH: i32 = 8;
+const WHEEL_ZOOM_PIXELS: f64 = 15.0;
+const PIXEL_GRID_ZOOM: u32 = 8;
 const PALETTE_COLS: usize = 14;
 const PALETTE_ROWS: usize = 2;
 const SWATCH: i32 = 14;
@@ -46,6 +59,10 @@ const SWATCH_STEP_Y: i32 = 17;
 const PALETTE_X: i32 = 2;
 const PALETTE_Y: i32 = 2;
 const RECENT_Y: i32 = 36;
+const FRAME_ROW_HEADER_W: i32 = 60;
+const FRAME_HEADER_H: i32 = 18;
+const FRAME_COL_W: i32 = 42;
+const FRAME_ROW_H: i32 = 36;
 
 /// The paint canvas swatch palette: two rows of fourteen colours from a
 /// practical pixel-art range.
@@ -80,44 +97,141 @@ pub const PALETTE: [[u8; 3]; 28] = [
     [0xf0, 0xf0, 0xf0],
 ];
 
-/// One editable resource bitmap of the painted entry.
+/// One editable layer of the current frame.
 #[derive(Debug, Clone)]
 pub struct PaintLayer {
-    pub resource: u32,
-    pub caption: String,
-    pub image: Rgba8Image,
+    pub name: String,
     pub visible: bool,
+    pub image: Rgba8Image,
+}
+
+impl PaintLayer {
+    fn to_core(&self) -> GfxLayer {
+        GfxLayer {
+            name: self.name.clone(),
+            visible: self.visible,
+            image: self.image.clone(),
+        }
+    }
+}
+
+/// Clipboard image shared across paint frames and documents (own format).
+#[derive(Debug, Clone)]
+pub(crate) struct PaintClipboard {
+    pub image: Rgba8Image,
+}
+
+#[derive(Debug, Clone)]
+struct FrameView {
+    zoom: u32,
+    pan: Point,
+    selection: Option<SheetRect>,
+    active_layer: usize,
+    last_point: Option<(i32, i32)>,
+    wheel_accum: f64,
+    fitted: bool,
+}
+
+impl Default for FrameView {
+    fn default() -> Self {
+        Self {
+            zoom: 1,
+            pan: Point::new(0, 0),
+            selection: None,
+            active_layer: 0,
+            last_point: None,
+            wheel_accum: 0.0,
+            fitted: false,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct PaintFrame {
+    pub(crate) resource: u32,
+    pub(crate) slice: usize,
+    pub(crate) rect: SheetRect,
+    pub(crate) caption: String,
+    role: SheetRole,
+    pub(crate) thumb: Option<Image>,
+    view: FrameView,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShapeKind {
+    Line,
+    Rectangle,
+    RectangleFilled,
 }
 
 #[derive(Debug)]
 enum PaintDrag {
     Stroke {
         layer: usize,
-        before: Rgba8Image,
         last: (i32, i32),
         size: u8,
         ink: PaintInk,
     },
+    Shape {
+        layer: usize,
+        before: Rgba8Image,
+        start: (i32, i32),
+        end: (i32, i32),
+        kind: ShapeKind,
+        size: u8,
+        ink: PaintInk,
+    },
+    Select {
+        start: (i32, i32),
+        end: (i32, i32),
+    },
+    MoveSelection {
+        layer: usize,
+        base: Rgba8Image,
+        floating: Rgba8Image,
+        selection: SheetRect,
+        grab: (i32, i32),
+        offset: (i32, i32),
+    },
     Pan {
-        start_scroll: Point,
+        start_pan: Point,
         start_local: Point,
-        delta: Point,
     },
 }
 
-/// The toolbar handles of a paint document.
+#[derive(Debug, Clone)]
+struct LayerDrag {
+    from: usize,
+    start_y: i32,
+    moved: bool,
+}
+
+/// The toolbar, options bar and layer button handles of a paint document.
 #[derive(Debug)]
 pub struct PaintButtons {
     pub tools: Vec<(PaintTool, Handle<Button<Msg>>)>,
-    #[allow(dead_code)]
-    pub undo: Handle<Button<Msg>>,
-    #[allow(dead_code)]
-    pub redo: Handle<Button<Msg>>,
     pub zoom_in: Handle<Button<Msg>>,
     pub zoom_out: Handle<Button<Msg>>,
     pub zoom_fit: Handle<Button<Msg>>,
-    pub zoom_actual: Handle<Button<Msg>>,
-    pub clear: Handle<Button<Msg>>,
+    pub flip_h: Handle<Button<Msg>>,
+    pub flip_v: Handle<Button<Msg>>,
+    pub onion: Handle<CheckBox<Msg>>,
+    pub layer_add: Handle<Button<Msg>>,
+    pub layer_delete: Handle<Button<Msg>>,
+    pub layer_duplicate: Handle<Button<Msg>>,
+    pub layer_rename: Handle<Button<Msg>>,
+    pub layer_up: Handle<Button<Msg>>,
+    pub layer_down: Handle<Button<Msg>>,
+    pub layer_merge: Handle<Button<Msg>>,
+}
+
+/// Rename Layer dialog state.
+#[derive(Debug)]
+pub(crate) struct PaintRenameDialog {
+    pub form: FormId,
+    pub doc: DocKey,
+    pub text: String,
+    pub original: String,
 }
 
 /// One graphics paint canvas document's state.
@@ -126,49 +240,213 @@ pub struct GfxPaintDocument {
     pub file: String,
     pub entry_id: u32,
     pub title: String,
+    pub frames: Vec<PaintFrame>,
+    pub current_frame: usize,
     pub layers: Vec<PaintLayer>,
     pub selected: usize,
     pub key: PaintKey,
-    key_ready: bool,
     pub tool: PaintTool,
     pub brush_size: u8,
     pub color: [u8; 3],
     pub recent: Vec<[u8; 3]>,
     pub zoom: u32,
+    pub onion_skin: bool,
     pub hover: Option<(i32, i32)>,
-    /// Sheet frame that opened the document: a resource and rectangle to
-    /// outline (and scroll to) on the canvas.
     pub focus: Option<(u32, SheetRect)>,
-    pending_focus_scroll: bool,
-    pending_fit: bool,
     pub view_size: (i32, i32),
-    pub canvas_view_size: (i32, i32),
+    pub canvas_size: (i32, i32),
+    preview_size: (i32, i32),
     pub layer_list_width: i32,
+    pub palette_width: i32,
     pub buttons: PaintButtons,
+    pub brush_label: Handle<Label>,
     pub brush_spin: Handle<SpinEdit<Msg>>,
-    pub info_label: Handle<Label>,
-    pub hover_label: Handle<Label>,
+    pub zoom_label: Handle<Label>,
     pub canvas: Handle<Canvas<Msg>>,
-    pub scroll: Handle<ScrollBox>,
     pub layers_canvas: Handle<Canvas<Msg>>,
     pub layers_scroll: Handle<ScrollBox>,
-    pub layers_label: Handle<Label>,
-    pub composite_label: Handle<Label>,
-    pub composite_canvas: Handle<Canvas<Msg>>,
-    pub colour_label: Handle<Label>,
+    pub frame_canvas: Handle<Canvas<Msg>>,
+    pub frame_scroll: Handle<ScrollBox>,
+    pub frame_strip: Handle<Panel>,
+    pub frame_splitter: Handle<Splitter>,
+    pub tool_strip: Handle<Panel>,
+    pub side_panel: Handle<Panel>,
     pub palette_canvas: Handle<Canvas<Msg>>,
     pub current_swatch: Handle<Canvas<Msg>>,
     pub hex_edit: Handle<Edit<Msg>>,
     pub more_button: Handle<Button<Msg>>,
     pub preview: Handle<Viewport<Msg, SceneViewport>>,
+    preview_label: Handle<Label>,
+    layers_label: Handle<Label>,
+    colour_label: Handle<Label>,
     canvas_host: Handle<Panel>,
-    side_panel: Handle<Panel>,
+    layers_buttons_panel: Handle<Panel>,
     display_cache: Option<Image>,
-    composite_cache: Option<Image>,
-    composite_dirty: bool,
-    checker_cache: Option<(u32, u32, u32, Image)>,
+    onion_cache: Option<(usize, Image)>,
+    base_resource: Option<(u32, Rgba8Image)>,
     iso_ground: Option<eostudio_render::BitmapRef>,
     drag: Option<PaintDrag>,
+    drag_before_layers: Option<Vec<PaintLayer>>,
+    drag_selection: Option<SheetRect>,
+    space_down: bool,
+    layer_drag: Option<LayerDrag>,
+    layer_drop: Option<usize>,
+    unsaved_frames: BTreeSet<(u32, usize)>,
+    thumb_invalid: BTreeSet<(u32, usize)>,
+    frame_rows: Vec<String>,
+    frame_cols: Vec<String>,
+    frame_cells: Vec<(i32, i32, i32, i32)>,
+    frame_row_of: Vec<usize>,
+    frame_col_of: Vec<usize>,
+    frame_grid_size: (i32, i32),
+    frame_hovered: Option<usize>,
+    pending_fit: bool,
+}
+
+impl GfxPaintDocument {
+    /// Number of frames shown in the frame strip.
+    #[allow(dead_code)]
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// Caption of one frame (`Walk Down 2`), when it exists.
+    pub fn frame_caption(&self, index: usize) -> Option<&str> {
+        self.frames.get(index).map(|frame| frame.caption.as_str())
+    }
+
+    /// Canvas-local point at the centre of image pixel `(x, y)`, for tests.
+    #[allow(dead_code)]
+    pub fn canvas_point_for_pixel(&self, x: u32, y: u32) -> Point {
+        let (img_w, img_h) = frame_dims(self);
+        let zoom = i32::try_from(self.zoom).unwrap_or(1).max(1);
+        let (canvas_w, canvas_h) = self.canvas_size;
+        let (pan_x, pan_y) = self
+            .frame_view()
+            .map(|view| (view.pan.x, view.pan.y))
+            .unwrap_or((0, 0));
+        let origin_x = (canvas_w - img_w as i32 * zoom) / 2 + pan_x;
+        let origin_y = (canvas_h - img_h as i32 * zoom) / 2 + pan_y;
+        Point::new(
+            origin_x + x as i32 * zoom + zoom / 2,
+            origin_y + y as i32 * zoom + zoom / 2,
+        )
+    }
+
+    /// Canvas-local point inside one frame cell, for tests.
+    #[allow(dead_code)]
+    pub fn frame_cell_center(&self, index: usize) -> Option<Point> {
+        self.frame_cells
+            .get(index)
+            .map(|(x, y, w, h)| Point::new(x + w / 2, y + h / 2))
+    }
+
+    /// Layer-list point on a layer row; `eye` clicks the visibility icon, false
+    /// clicks the name. `index` is the bottom-to-top layer index.
+    #[allow(dead_code)]
+    pub fn layer_row_point(&self, index: usize, eye: bool) -> Point {
+        let len = self.layers.len();
+        let visual = len.saturating_sub(1 + index);
+        Point::new(
+            if eye { 8 } else { 80 },
+            visual as i32 * LAYER_ROW + LAYER_ROW / 2,
+        )
+    }
+
+    /// Current frame's selection rectangle.
+    pub fn selection(&self) -> Option<SheetRect> {
+        self.frames
+            .get(self.current_frame)
+            .and_then(|frame| frame.view.selection)
+    }
+
+    /// Current frame's frame identity `(resource, slice)`.
+    #[allow(dead_code)]
+    pub fn current_frame_id(&self) -> Option<(u32, usize)> {
+        self.frames
+            .get(self.current_frame)
+            .map(|frame| (frame.resource, frame.slice))
+    }
+
+    fn frame_view(&self) -> Option<&FrameView> {
+        self.frames.get(self.current_frame).map(|frame| &frame.view)
+    }
+
+    fn frame_view_mut(&mut self) -> Option<&mut FrameView> {
+        self.frames
+            .get_mut(self.current_frame)
+            .map(|frame| &mut frame.view)
+    }
+
+    fn sync_zoom_field(&mut self) {
+        self.zoom = self
+            .frames
+            .get(self.current_frame)
+            .map_or(1, |f| f.view.zoom);
+    }
+
+    pub(crate) fn sync_zoom_field_for_switch(&mut self) {
+        self.sync_zoom_field();
+        invalidate_caches(self);
+    }
+
+    /// Switches to the frame touched by an undo/redo command in this tab.
+    pub(crate) fn focus_command_frame(
+        &mut self,
+        file: &str,
+        entry_id: u32,
+        resource: u32,
+        slice: usize,
+    ) {
+        if self.file != file || self.entry_id != entry_id {
+            return;
+        }
+        if let Some(target) = self
+            .frames
+            .iter()
+            .position(|frame| frame.resource == resource && frame.slice == slice)
+        {
+            self.current_frame = target;
+            self.sync_zoom_field_for_switch();
+            self.thumb_invalid.insert((resource, slice));
+        }
+    }
+
+    /// Mark every frame as saved (called after a successful project Save).
+    pub(crate) fn mark_saved(&mut self) {
+        self.unsaved_frames.clear();
+    }
+
+    /// Update unsaved-frame marks after an undo/redo command.
+    pub(crate) fn note_undo_redo(&mut self, command: &Command, dirty: bool) {
+        if !dirty {
+            self.unsaved_frames.clear();
+            return;
+        }
+        if let Command::SetGfxFrame {
+            entry_id,
+            resource,
+            slice,
+            ..
+        } = command
+            && *entry_id == self.entry_id
+        {
+            self.unsaved_frames.insert((*resource, *slice));
+        }
+    }
+
+    /// Invalidate every cached frame thumbnail (external file reload).
+    pub(crate) fn invalidate_thumbs(&mut self) {
+        let ids: Vec<(u32, usize)> = self
+            .frames
+            .iter()
+            .map(|frame| (frame.resource, frame.slice))
+            .collect();
+        for frame in &mut self.frames {
+            frame.thumb = None;
+        }
+        self.thumb_invalid.extend(ids);
+    }
 }
 
 /// The resource bitmaps making up an entry that can be painted.
@@ -195,64 +473,6 @@ pub fn entry_resources(project: &Project, file: &str, entry_id: u32) -> Vec<u32>
         .collect();
     resources.sort_unstable();
     resources
-}
-
-fn body_action_for_resource(resource: u32) -> Option<BodyAction> {
-    Some(match resource {
-        101 => BodyAction::Stand,
-        102 => BodyAction::Walk,
-        103 => BodyAction::Attack,
-        104 => BodyAction::Cast,
-        105 => BodyAction::ChairSit,
-        106 => BodyAction::FloorSit,
-        107 => BodyAction::Ranged,
-        108 => BodyAction::Face,
-        109 => BodyAction::Kind,
-        _ => return None,
-    })
-}
-
-fn layer_caption(file: &str, entry_id: u32, resource: u32, image: &Rgba8Image) -> String {
-    let layout = gfx_lib::library_info(file).map(|info| info.layout);
-    if layout == Some(LibraryLayout::CharacterBodies)
-        && let Some(action) = body_action_for_resource(resource)
-    {
-        return action.label().to_owned();
-    }
-    match layout {
-        Some(LibraryLayout::Sheets(SheetKind::Effect)) => {
-            return match resource.saturating_sub(101) % 3 {
-                0 => "Base".to_owned(),
-                1 => "Blend".to_owned(),
-                _ => "Solid".to_owned(),
-            };
-        }
-        Some(LibraryLayout::Sheets(SheetKind::MapItem)) => {
-            let base = gfx_lib::entry_resources(file, entry_id)
-                .into_iter()
-                .next()
-                .unwrap_or(resource);
-            return if resource.saturating_sub(base) % 2 == 1 {
-                "Inventory Icon".to_owned()
-            } else {
-                "Ground".to_owned()
-            };
-        }
-        _ => {}
-    }
-    let slice = gfx_sheet::resource_layout(file, entry_id, resource, image.width, image.height);
-    if slice.frames.len() == 1 {
-        let caption = slice.frames[0].caption.clone();
-        if !caption.is_empty() {
-            return caption;
-        }
-    }
-    match gfx_lib::library_number(file) {
-        Some(3) => "Tile".to_owned(),
-        Some(6) => "Wall".to_owned(),
-        Some(25) => "Spell Icon".to_owned(),
-        _ => "Bitmap".to_owned(),
-    }
 }
 
 fn paint_doc_ref<'a>(
@@ -287,104 +507,192 @@ fn keyed_image(image: &Rgba8Image, key: PaintKey) -> Option<Image> {
     Image::from_rgba(image.width, image.height, pixels).ok()
 }
 
-fn checker_image(image_width: u32, image_height: u32, zoom: u32) -> Option<Image> {
-    let zoom = zoom.max(1);
-    let mut cell = if zoom <= 2 {
-        8 / zoom
-    } else if zoom <= 4 {
-        2
-    } else {
-        1
-    }
-    .max(1);
-    // Keep the source checker texture bounded for unusually large bitmaps.
-    let cap_x = image_width.div_ceil(1024).max(1);
-    let cap_y = image_height.div_ceil(1024).max(1);
-    cell = cell.max(cap_x).max(cap_y);
-    let cols = image_width.div_ceil(cell).max(1);
-    let rows = image_height.div_ceil(cell).max(1);
-    let mut pixels = Vec::with_capacity((cols as usize) * (rows as usize) * 4);
-    for y in 0..rows {
-        for x in 0..cols {
-            let color = if (x + y) % 2 == 0 {
-                [238, 238, 238, 255]
-            } else {
-                [204, 204, 204, 255]
-            };
-            pixels.extend_from_slice(&color);
+fn frame_dims(doc: &GfxPaintDocument) -> (u32, u32) {
+    doc.frames
+        .get(doc.current_frame)
+        .map(|frame| (frame.rect.width, frame.rect.height))
+        .unwrap_or((0, 0))
+}
+
+fn flatten_layers(layers: &[PaintLayer], width: u32, height: u32, key: PaintKey) -> Rgba8Image {
+    let transparent = key.erase_pixel();
+    let mut pixels = transparent.repeat((width as usize) * (height as usize));
+    for layer in layers.iter().filter(|layer| layer.visible) {
+        let copy_w = layer.image.width.min(width);
+        let copy_h = layer.image.height.min(height);
+        for y in 0..copy_h {
+            for x in 0..copy_w {
+                let at = ((y as usize * layer.image.width as usize) + x as usize) * 4;
+                let Some(pixel) = layer.image.pixels.get(at..at + 4) else {
+                    continue;
+                };
+                if key.is_transparent([pixel[0], pixel[1], pixel[2], pixel[3]]) {
+                    continue;
+                }
+                let dest = ((y as usize * width as usize) + x as usize) * 4;
+                if let Some(slot) = pixels.get_mut(dest..dest + 4) {
+                    slot.copy_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+                }
+            }
         }
     }
-    Image::from_rgba(cols, rows, pixels).ok()
+    Rgba8Image {
+        width,
+        height,
+        pixels,
+    }
+}
+
+fn composite_image(doc: &GfxPaintDocument) -> Option<Image> {
+    let (width, height) = frame_dims(doc);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let flat = flatten_layers(&doc.layers, width, height, doc.key);
+    keyed_image(&flat, doc.key)
 }
 
 fn invalidate_caches(doc: &mut GfxPaintDocument) {
     doc.display_cache = None;
-    doc.composite_dirty = true;
+    doc.onion_cache = None;
 }
 
 fn ensure_display_cache(doc: &mut GfxPaintDocument) {
-    if doc.display_cache.is_none()
-        && let Some(layer) = doc.layers.get(doc.selected)
-    {
-        doc.display_cache = keyed_image(&layer.image, doc.key);
+    if doc.display_cache.is_none() {
+        doc.display_cache = composite_image(doc);
     }
 }
 
-fn ensure_composite_cache(doc: &mut GfxPaintDocument) {
-    if !doc.composite_dirty {
-        return;
+fn to_egf_image(image: &eostudio_render::Rgba8) -> Rgba8Image {
+    Rgba8Image {
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels.clone(),
     }
-    let visible: Vec<usize> = doc
-        .layers
-        .iter()
-        .enumerate()
-        .filter(|(_, layer)| layer.visible)
-        .map(|(index, _)| index)
-        .collect();
-    if visible.len() == 1 && visible[0] == doc.selected {
-        ensure_display_cache(doc);
-        doc.composite_cache = doc.display_cache.clone();
-        doc.composite_dirty = false;
-        return;
-    }
-    let layers: Vec<(&Rgba8Image, bool)> = doc
-        .layers
-        .iter()
-        .map(|layer| (&layer.image, layer.visible))
-        .collect();
-    doc.composite_cache = gfx_paint::composite_visible(&layers, doc.key)
-        .and_then(|image| keyed_image(&image, doc.key));
-    doc.composite_dirty = false;
 }
 
-fn update_paint_draft(
+fn resource_image_for(source: &AppBitmapSource, file: &str, resource: u32) -> Option<Rgba8Image> {
+    let number = gfx_lib::library_number(file).and_then(|n| u16::try_from(n).ok())?;
+    let pixels = source.pixels(BitmapRef::new(number, resource))?;
+    Some(to_egf_image(pixels.as_ref()))
+}
+
+fn load_frame_layers_for(
+    project: &Project,
+    file: &str,
+    entry_id: u32,
+    frame: &PaintFrame,
     source: &AppBitmapSource,
-    doc: &GfxPaintDocument,
-    layer_index: usize,
-    image: &Rgba8Image,
+) -> (Vec<PaintLayer>, PaintKey, Option<Rgba8Image>) {
+    let resource_image = resource_image_for(source, file, frame.resource);
+    let key = PaintKey::for_file(file, resource_image.as_ref());
+    let layer_key = GfxLayerKey::new(file.to_owned(), entry_id, frame.resource, frame.slice);
+    if let Some(saved) = project.gfx_frame_layers(&layer_key) {
+        return (
+            saved
+                .layers
+                .iter()
+                .map(|layer| PaintLayer {
+                    name: layer.name.clone(),
+                    visible: layer.visible,
+                    image: layer.image.clone(),
+                })
+                .collect(),
+            key,
+            resource_image,
+        );
+    }
+    let image = resource_image
+        .as_ref()
+        .and_then(|image| gfx_sheet::slice_image(image, frame.rect))
+        .unwrap_or_else(|| Rgba8Image {
+            width: frame.rect.width,
+            height: frame.rect.height,
+            pixels: vec![0u8; frame.rect.width as usize * frame.rect.height as usize * 4],
+        });
+    (
+        vec![PaintLayer {
+            name: DEFAULT_LAYER_NAME.to_owned(),
+            visible: true,
+            image,
+        }],
+        key,
+        resource_image,
+    )
+}
+
+fn composite_frame_from_project(
+    project: &Project,
+    file: &str,
+    entry_id: u32,
+    frame: &PaintFrame,
+    source: &AppBitmapSource,
+) -> Option<Rgba8Image> {
+    let resource = resource_image_for(source, file, frame.resource)?;
+    let key = PaintKey::for_file(file, Some(&resource));
+    let layer_key = GfxLayerKey::new(file.to_owned(), entry_id, frame.resource, frame.slice);
+    if let Some(saved) = project.gfx_frame_layers(&layer_key) {
+        return Some(gfx_layers::flatten_layers(saved, key));
+    }
+    gfx_sheet::slice_image(&resource, frame.rect)
+}
+
+fn ensure_thumb(
+    frame: &mut PaintFrame,
+    project: &Project,
+    file: &str,
+    entry_id: u32,
+    source: &AppBitmapSource,
 ) {
-    let Some(layer) = doc.layers.get(layer_index) else {
+    if frame.thumb.is_some() {
+        return;
+    }
+    let resource = match resource_image_for(source, file, frame.resource) {
+        Some(image) => image,
+        None => return,
+    };
+    let key = PaintKey::for_file(file, Some(&resource));
+    let layer_key = GfxLayerKey::new(file.to_owned(), entry_id, frame.resource, frame.slice);
+    let flat = match project.gfx_frame_layers(&layer_key) {
+        Some(saved) => gfx_layers::flatten_layers(saved, key),
+        None => match gfx_sheet::slice_image(&resource, frame.rect) {
+            Some(image) => image,
+            None => return,
+        },
+    };
+    frame.thumb = keyed_image(&flat, key);
+}
+
+fn ensure_onion_cache(doc: &mut GfxPaintDocument, project: &Project, source: &AppBitmapSource) {
+    if !doc.onion_skin || doc.current_frame == 0 {
+        doc.onion_cache = None;
+        return;
+    }
+    let previous = doc.current_frame - 1;
+    if matches!(&doc.onion_cache, Some((index, _)) if *index == previous) {
+        return;
+    }
+    let Some(frame) = doc.frames.get(previous) else {
+        doc.onion_cache = None;
         return;
     };
-    source.set_draft_image(
-        &doc.file,
-        layer.resource,
-        eostudio_render::Rgba8 {
-            width: image.width,
-            height: image.height,
-            pixels: image.pixels.clone(),
-        },
-    );
-}
-
-fn canvas_extent(doc: &GfxPaintDocument) -> Option<(i32, i32)> {
-    let layer = doc.layers.get(doc.selected)?;
-    let width = i64::from(layer.image.width) * i64::from(doc.zoom);
-    let height = i64::from(layer.image.height) * i64::from(doc.zoom);
-    Some((
-        i32::try_from(width).unwrap_or(i32::MAX).max(1),
-        i32::try_from(height).unwrap_or(i32::MAX).max(1),
-    ))
+    let Some(flat) = composite_frame_from_project(project, &doc.file, doc.entry_id, frame, source)
+    else {
+        doc.onion_cache = None;
+        return;
+    };
+    let key = doc.key;
+    let mut pixels = flat.pixels;
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        if key.is_transparent([pixel[0], pixel[1], pixel[2], pixel[3]]) {
+            pixel.copy_from_slice(&[0, 0, 0, 0]);
+        } else {
+            pixel[3] = 110;
+        }
+    }
+    doc.onion_cache = Image::from_rgba(flat.width, flat.height, pixels)
+        .ok()
+        .map(|image| (previous, image));
 }
 
 fn ellipsize(ui: &Ui<Msg>, text: &str, width: i32) -> String {
@@ -406,134 +714,516 @@ fn ellipsize(ui: &Ui<Msg>, text: &str, width: i32) -> String {
     out
 }
 
-fn draw_paint_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
+fn direction_col_key(label: &str) -> Option<(u8, Option<u32>)> {
+    let mut words = label.split_whitespace();
+    let first = words.next()?;
+    let dir = match first {
+        "Down" => 0,
+        "Left" => 1,
+        "Up" => 2,
+        "Right" => 3,
+        _ => return None,
+    };
+    let rest: Vec<&str> = words.collect();
+    let step = if rest.is_empty() {
+        None
+    } else if rest.len() == 1 {
+        Some(rest[0].parse::<u32>().ok()?)
+    } else {
+        return None;
+    };
+    Some((dir, step))
+}
+
+fn default_row_name(file: &str) -> &'static str {
+    match gfx_lib::library_info(file).map(|info| info.layout) {
+        Some(LibraryLayout::Sheets(SheetKind::Hat)) => "Hat",
+        Some(LibraryLayout::Sheets(SheetKind::MapItem)) => "Item",
+        Some(LibraryLayout::OffsetResources { .. }) => "Icon",
+        _ => "Frames",
+    }
+}
+
+fn frame_group(file: &str, caption: &str) -> (String, String) {
+    let words: Vec<&str> = caption.split_whitespace().collect();
+    if let Some(index) = words
+        .iter()
+        .position(|word| matches!(*word, "Down" | "Left" | "Up" | "Right"))
+    {
+        let row = words[..index].join(" ");
+        let col = words[index..].join(" ");
+        return (
+            if row.is_empty() {
+                default_row_name(file).to_owned()
+            } else {
+                row
+            },
+            col,
+        );
+    }
+    if words.len() >= 2
+        && let Some(last) = words.last()
+        && !last.is_empty()
+        && last.chars().all(|ch| ch.is_ascii_digit())
+    {
+        let row = words[..words.len() - 1].join(" ");
+        return (
+            if row.is_empty() {
+                default_row_name(file).to_owned()
+            } else {
+                row
+            },
+            (*last).to_owned(),
+        );
+    }
+    (default_row_name(file).to_owned(), caption.to_owned())
+}
+
+fn compute_frame_grid(ui: &Ui<Msg>, file: &str, frames: &[PaintFrame]) -> FrameGrid {
+    let mut rows: Vec<String> = Vec::new();
+    let mut raw_cols: Vec<String> = Vec::new();
+    let mut pairs: Vec<(String, String)> = Vec::with_capacity(frames.len());
+    for frame in frames {
+        let (row, col) = frame_group(file, &frame.caption);
+        if !rows.contains(&row) {
+            rows.push(row.clone());
+        }
+        if !raw_cols.contains(&col) {
+            raw_cols.push(col.clone());
+        }
+        pairs.push((row, col));
+    }
+    let mut cols = raw_cols.clone();
+    let all_dir = cols.iter().all(|col| direction_col_key(col).is_some());
+    if all_dir {
+        cols.sort_by_key(|col| direction_col_key(col).unwrap_or((u8::MAX, None)));
+    } else if cols.iter().all(|col| col.parse::<u32>().is_ok()) {
+        cols.sort_by_key(|col| col.parse::<u32>().unwrap_or(u32::MAX));
+    }
+    let row_index = |row: &str| {
+        rows.iter()
+            .position(|candidate| candidate == row)
+            .unwrap_or(0)
+    };
+    let col_index = |col: &str| {
+        cols.iter()
+            .position(|candidate| candidate == col)
+            .unwrap_or(0)
+    };
+    let row_of: Vec<usize> = pairs.iter().map(|(row, _)| row_index(row)).collect();
+    let col_of: Vec<usize> = pairs.iter().map(|(_, col)| col_index(col)).collect();
+    let col_widths: Vec<i32> = cols
+        .iter()
+        .map(|col| {
+            let text = ui.text_size(col, false).width;
+            (text + 6).clamp(FRAME_COL_W.min(36), 110)
+        })
+        .collect();
+    let mut col_x: Vec<i32> = Vec::with_capacity(cols.len());
+    let mut x = FRAME_ROW_HEADER_W + 2;
+    for width in &col_widths {
+        col_x.push(x);
+        x += *width;
+    }
+    let content_w = (x + 4).max(120);
+    let rows_h = rows.len() as i32 * FRAME_ROW_H;
+    let content_h = (FRAME_HEADER_H + rows_h + 4).max(FRAME_HEADER_H + 8);
+    let mut cells = Vec::with_capacity(frames.len());
+    for index in 0..frames.len() {
+        let r = row_of[index];
+        let c = col_of[index];
+        let cw = col_widths.get(c).copied().unwrap_or(FRAME_COL_W);
+        let cx = col_x.get(c).copied().unwrap_or(FRAME_ROW_HEADER_W + 2);
+        cells.push((
+            cx,
+            FRAME_HEADER_H + r as i32 * FRAME_ROW_H + 1,
+            (cw - 2).max(8),
+            FRAME_ROW_H - 2,
+        ));
+    }
+    let _ = ellipsize(ui, "", 0);
+    FrameGrid {
+        rows,
+        cols,
+        col_widths,
+        col_x,
+        row_of,
+        col_of,
+        cells,
+        content_size: (content_w, content_h),
+    }
+}
+
+struct FrameGrid {
+    rows: Vec<String>,
+    cols: Vec<String>,
+    col_widths: Vec<i32>,
+    col_x: Vec<i32>,
+    row_of: Vec<usize>,
+    col_of: Vec<usize>,
+    cells: Vec<(i32, i32, i32, i32)>,
+    content_size: (i32, i32),
+}
+
+fn update_frame_grid_geometry(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
+    let grid = compute_frame_grid(ui, &doc.file, &doc.frames);
+    doc.frame_rows = grid.rows;
+    doc.frame_cols = grid.cols;
+    doc.frame_cells = grid.cells;
+    doc.frame_row_of = grid.row_of;
+    doc.frame_col_of = grid.col_of;
+    doc.frame_grid_size = grid.content_size;
+    let canvas = doc.frame_canvas;
+    ui[canvas].set_bounds(0, 0, grid.content_size.0, grid.content_size.1);
+    let _ = (grid.col_widths, grid.col_x);
+    draw_frame_grid(ui, doc);
+}
+
+fn update_frame_strip_visibility(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+    let visible = doc.frames.len() > 1;
+    ui[doc.frame_strip].set_visible(visible);
+    ui[doc.frame_splitter].set_visible(visible);
+}
+
+fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+    let scheme = ui.scheme().clone();
+    let (width, height) = doc.frame_grid_size;
+    let cells = doc.frame_cells.clone();
+    let row_of = doc.frame_row_of.clone();
+    let col_of = doc.frame_col_of.clone();
+    let captions: Vec<String> = doc.frames.iter().map(|f| f.caption.clone()).collect();
+    let thumbnails: Vec<Option<Image>> = doc.frames.iter().map(|f| f.thumb.clone()).collect();
+    let row_labels: Vec<String> = doc
+        .frame_rows
+        .iter()
+        .map(|label| ellipsize(ui, label, FRAME_ROW_HEADER_W - 6))
+        .collect();
+    let col_xs = compute_col_xs(ui, doc);
+    let col_widths = compute_col_widths(ui, doc);
+    let col_labels: Vec<String> = doc
+        .frame_cols
+        .iter()
+        .enumerate()
+        .map(|(index, label)| {
+            let width = col_widths.get(index).copied().unwrap_or(FRAME_COL_W);
+            ellipsize(ui, label, (width - 4).max(8))
+        })
+        .collect();
+    let current = doc.current_frame;
+    let hovered = doc.frame_hovered;
+    let unsaved = doc.unsaved_frames.clone();
+    let canvas = doc.frame_canvas;
+    ui[canvas].draw(move |d| {
+        let full = Rect::new(0, 0, width.max(1), height.max(1));
+        d.fill_rect(full, scheme.button_face);
+        if cells.is_empty() {
+            d.text(
+                Point::new(8, 6),
+                "No frames in this graphic.",
+                scheme.gray_text,
+            );
+            return;
+        }
+        // Column headers.
+        for (index, label) in col_labels.iter().enumerate() {
+            let cx = col_xs.get(index).copied().unwrap_or(FRAME_ROW_HEADER_W);
+            let cw = col_widths.get(index).copied().unwrap_or(FRAME_COL_W);
+            d.fill_rect(Rect::new(cx, 0, cw, FRAME_HEADER_H), scheme.button_face);
+            d.text(Point::new(cx + 2, 2), label.clone(), scheme.window_text);
+        }
+        // Row headers.
+        for (row, label) in row_labels.iter().enumerate() {
+            let y = FRAME_HEADER_H + row as i32 * FRAME_ROW_H;
+            d.fill_rect(
+                Rect::new(0, y, FRAME_ROW_HEADER_W, FRAME_ROW_H),
+                scheme.button_face,
+            );
+            d.text(
+                Point::new(4, y + (FRAME_ROW_H - 12) / 2),
+                label.clone(),
+                scheme.window_text,
+            );
+        }
+        for (index, (x, y, w, h)) in cells.iter().enumerate() {
+            let cell = Rect::new(*x, *y, *w, *h);
+            let is_current = index == current;
+            d.fill_rect(
+                cell,
+                if is_current {
+                    scheme.highlight
+                } else {
+                    scheme.window
+                },
+            );
+            let image_area = cell.inset(3);
+            d.fill_rect(image_area, Color::rgb(0xf0f0f0));
+            if let Some(Some(image)) = thumbnails.get(index) {
+                let iw = (image.width() as i32).max(1);
+                let ih = (image.height() as i32).max(1);
+                let scale = (f64::from(image_area.width) / f64::from(iw))
+                    .min(f64::from(image_area.height) / f64::from(ih))
+                    .min(1.0);
+                let dw = ((f64::from(iw) * scale).round() as i32).clamp(1, image_area.width.max(1));
+                let dh =
+                    ((f64::from(ih) * scale).round() as i32).clamp(1, image_area.height.max(1));
+                let dest = Rect::new(
+                    image_area.x + (image_area.width - dw) / 2,
+                    image_area.y + (image_area.height - dh) / 2,
+                    dw,
+                    dh,
+                );
+                let source = Rect::new(0, 0, iw, ih);
+                d.image_part(dest, image, source);
+            }
+            d.frame_rect(
+                cell,
+                if is_current {
+                    scheme.window_frame
+                } else {
+                    scheme.button_shadow
+                },
+            );
+            if is_current {
+                d.frame_rect(cell.inset(1), scheme.highlight);
+            }
+            if hovered == Some(index) && !is_current {
+                d.frame_rect(cell.inset(1), scheme.hot_light);
+            }
+            if let Some((resource, slice)) = caption_frame_id(doc, index)
+                && unsaved.contains(&(resource, slice))
+            {
+                let mark = Rect::new(cell.x + cell.width - 8, cell.y + 3, 5, 5);
+                d.fill_rect(mark, Color::rgb(0xd02020));
+                d.frame_rect(mark, Color::rgb(0xffffff));
+            }
+            let _ = captions.get(index);
+        }
+        let _ = row_of;
+        let _ = col_of;
+    });
+}
+
+fn caption_frame_id(doc: &GfxPaintDocument, index: usize) -> Option<(u32, usize)> {
+    doc.frames
+        .get(index)
+        .map(|frame| (frame.resource, frame.slice))
+}
+
+fn compute_col_xs(ui: &Ui<Msg>, doc: &GfxPaintDocument) -> Vec<i32> {
+    let widths = compute_col_widths(ui, doc);
+    let mut xs = Vec::with_capacity(widths.len());
+    let mut x = FRAME_ROW_HEADER_W + 2;
+    for width in widths {
+        xs.push(x);
+        x += width;
+    }
+    xs
+}
+
+fn compute_col_widths(ui: &Ui<Msg>, doc: &GfxPaintDocument) -> Vec<i32> {
+    doc.frame_cols
+        .iter()
+        .map(|col| {
+            let text = ui.text_size(col, false).width;
+            (text + 6).clamp(36, 110)
+        })
+        .collect()
+}
+
+fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
     ensure_display_cache(doc);
     let scheme = ui.scheme().clone();
-    if let Some((width, height)) = canvas_extent(doc) {
-        let canvas = doc.canvas;
-        ui[canvas].set_bounds(0, 0, width, height);
-        let key = (
-            doc.layers[doc.selected].image.width,
-            doc.layers[doc.selected].image.height,
-            doc.zoom,
-        );
-        let needs_checker =
-            !matches!(&doc.checker_cache, Some((w, h, z, _)) if (*w, *h, *z) == key);
-        if needs_checker {
-            doc.checker_cache =
-                checker_image(key.0, key.1, key.2).map(|image| (key.0, key.1, key.2, image));
-        }
-        let checker = doc
-            .checker_cache
-            .as_ref()
-            .map(|(_, _, _, image)| image.clone());
-        let display = doc.display_cache.clone();
-        let hover = doc.hover;
-        let zoom = doc.zoom;
-        let focus = doc
-            .focus
-            .filter(|(resource, _)| {
-                doc.layers
-                    .get(doc.selected)
-                    .is_some_and(|layer| layer.resource == *resource)
-            })
-            .map(|(_, rect)| rect);
-        let empty = doc.layers.get(doc.selected).is_none();
-        ui[canvas].draw(move |d| {
-            let full = Rect::new(0, 0, width, height);
-            d.fill_rect(full, Color::rgb(0x808080));
-            if let Some(checker) = checker.as_ref() {
-                d.image_stretched(full, checker);
-            }
-            if let Some(display) = display.as_ref() {
-                d.image_stretched(full, display);
-            }
-            if let Some(rect) = focus {
-                let z = i32::try_from(zoom).unwrap_or(1);
-                let dest = Rect::new(
-                    i32::try_from(rect.x).unwrap_or(0).saturating_mul(z),
-                    i32::try_from(rect.y).unwrap_or(0).saturating_mul(z),
-                    i32::try_from(rect.width)
-                        .unwrap_or(0)
-                        .saturating_mul(z)
-                        .max(1),
-                    i32::try_from(rect.height)
-                        .unwrap_or(0)
-                        .saturating_mul(z)
-                        .max(1),
-                );
-                d.frame_rect(dest, scheme.highlight);
-                if dest.width > 2 && dest.height > 2 {
-                    d.frame_rect(dest.inset(1), scheme.window_frame);
+    let (canvas_w, canvas_h) = doc.canvas_size;
+    let (img_w, img_h) = frame_dims(doc);
+    let zoom = i32::try_from(doc.zoom).unwrap_or(1).max(1);
+    let (pan_x, pan_y) = doc
+        .frame_view()
+        .map(|view| (view.pan.x, view.pan.y))
+        .unwrap_or((0, 0));
+    let frame_w = (img_w as i32).saturating_mul(zoom);
+    let frame_h = (img_h as i32).saturating_mul(zoom);
+    let origin_x = (canvas_w - frame_w) / 2 + pan_x;
+    let origin_y = (canvas_h - frame_h) / 2 + pan_y;
+    let checker = doc.display_cache.clone();
+    let onion = doc.onion_cache.clone().map(|(_, image)| image);
+    let selection = doc.drag_selection.or_else(|| doc.selection());
+    let hover = doc.hover;
+    let empty = doc.layers.is_empty();
+    let canvas = doc.canvas;
+    ui[canvas].draw(move |d| {
+        let full = Rect::new(0, 0, canvas_w.max(1), canvas_h.max(1));
+        // Dark surround so the frame edges are unmistakable.
+        d.fill_rect(full, Color::rgb(0x2f343b));
+        if !empty && img_w > 0 && img_h > 0 {
+            let frame_rect = Rect::new(origin_x, origin_y, frame_w.max(1), frame_h.max(1));
+            d.push_clip(full);
+            // Checkerboard over the frame area, in screen pixels.
+            let cell = 8;
+            let left = origin_x.max(0);
+            let top = origin_y.max(0);
+            let right = (origin_x + frame_w).min(canvas_w);
+            let bottom = (origin_y + frame_h).min(canvas_h);
+            if right > left && bottom > top {
+                let start_col = (left - origin_x).div_euclid(cell);
+                let start_row = (top - origin_y).div_euclid(cell);
+                let end_col = (right - origin_x).div_euclid(cell) + 1;
+                let end_row = (bottom - origin_y).div_euclid(cell) + 1;
+                for row in start_row..end_row {
+                    for col in start_col..end_col {
+                        let x = origin_x + col * cell;
+                        let y = origin_y + row * cell;
+                        let color = if (row + col) % 2 == 0 {
+                            Color::rgb(0xe4e4e4)
+                        } else {
+                            Color::rgb(0xc8c8c8)
+                        };
+                        d.fill_rect(Rect::new(x, y, cell, cell), color);
+                    }
                 }
             }
+            if let Some(image) = onion.as_ref() {
+                d.image_stretched(frame_rect, image);
+            }
+            if let Some(image) = checker.as_ref() {
+                d.image_stretched(frame_rect, image);
+            }
+            if zoom >= PIXEL_GRID_ZOOM as i32 {
+                let grid_color = Color::new(60, 70, 80, 90);
+                for x in 0..=img_w as i32 {
+                    let sx = origin_x + x * zoom;
+                    if sx >= 0 && sx <= canvas_w {
+                        d.line(
+                            Point::new(sx, origin_y.max(0)),
+                            Point::new(sx, (origin_y + frame_h).min(canvas_h)),
+                            grid_color,
+                        );
+                    }
+                }
+                for y in 0..=img_h as i32 {
+                    let sy = origin_y + y * zoom;
+                    if sy >= 0 && sy <= canvas_h {
+                        d.line(
+                            Point::new(origin_x.max(0), sy),
+                            Point::new((origin_x + frame_w).min(canvas_w), sy),
+                            grid_color,
+                        );
+                    }
+                }
+            }
+            if let Some(rect) = selection {
+                let dest = Rect::new(
+                    origin_x + rect.x as i32 * zoom,
+                    origin_y + rect.y as i32 * zoom,
+                    (rect.width as i32 * zoom).max(1),
+                    (rect.height as i32 * zoom).max(1),
+                );
+                draw_marching_ants(d, dest, scheme.highlight, Color::rgb(0xffffff));
+            }
             if let Some((x, y)) = hover {
-                let z = i32::try_from(zoom).unwrap_or(1);
-                let cell = Rect::new(x.saturating_mul(z), y.saturating_mul(z), z.max(1), z.max(1));
+                let cell = Rect::new(
+                    origin_x + x * zoom,
+                    origin_y + y * zoom,
+                    zoom.max(1),
+                    zoom.max(1),
+                );
                 d.frame_rect(cell, Color::rgb(0x000000));
                 if cell.width > 2 && cell.height > 2 {
                     d.frame_rect(cell.inset(1), Color::rgb(0xffffff));
                 }
             }
-            d.edge(full, EdgeStyle::SunkenThin);
-            if empty {
-                d.text(
-                    Point::new(12, 12),
-                    "This graphic has no bitmap.",
-                    scheme.gray_text,
-                );
-            }
-        });
-    } else {
-        let canvas = doc.canvas;
-        let scheme = ui.scheme().clone();
-        ui[canvas].set_bounds(0, 0, 160, 80);
-        ui[canvas].draw(move |d| {
-            let full = Rect::new(0, 0, 160, 80);
-            d.fill_rect(full, scheme.button_face);
+            // Frame edge.
+            d.frame_rect(frame_rect, Color::rgb(0x101418));
+            d.pop_clip();
+        } else {
             d.text(
                 Point::new(12, 12),
                 "This graphic has no bitmap.",
-                scheme.gray_text,
+                Color::rgb(0xd0d0d0),
             );
-        });
+        }
+        d.edge(full, EdgeStyle::SunkenThin);
+    });
+}
+
+fn draw_marching_ants(d: &mut bevel::Drawing, rect: Rect, dark: Color, light: Color) {
+    if rect.width <= 0 || rect.height <= 0 {
+        return;
+    }
+    let dash = 4;
+    let mut x = rect.x;
+    while x < rect.right() {
+        let len = dash.min(rect.right() - x);
+        d.fill_rect(Rect::new(x, rect.y, len, 1), dark);
+        d.fill_rect(Rect::new(x, rect.bottom() - 1, len, 1), dark);
+        x += dash * 2;
+    }
+    let mut x = rect.x + dash;
+    while x < rect.right() {
+        let len = dash.min(rect.right() - x);
+        d.fill_rect(Rect::new(x, rect.y, len, 1), light);
+        d.fill_rect(Rect::new(x, rect.bottom() - 1, len, 1), light);
+        x += dash * 2;
+    }
+    let mut y = rect.y;
+    while y < rect.bottom() {
+        let len = dash.min(rect.bottom() - y);
+        d.fill_rect(Rect::new(rect.x, y, 1, len), dark);
+        d.fill_rect(Rect::new(rect.right() - 1, y, 1, len), dark);
+        y += dash * 2;
+    }
+    let mut y = rect.y + dash;
+    while y < rect.bottom() {
+        let len = dash.min(rect.bottom() - y);
+        d.fill_rect(Rect::new(rect.x, y, 1, len), light);
+        d.fill_rect(Rect::new(rect.right() - 1, y, 1, len), light);
+        y += dash * 2;
     }
 }
 
 fn draw_layers_canvas(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
-    let width = doc.layer_list_width.max(120);
+    let width = doc.layer_list_width.max(100);
     let height = (doc.layers.len() as i32 * LAYER_ROW).max(LAYER_ROW);
     let canvas = doc.layers_canvas;
     ui[canvas].set_bounds(0, 0, width, height);
     let scheme = ui.scheme().clone();
     let selected = doc.selected;
-    let captions: Vec<(String, bool)> = doc
+    let len = doc.layers.len();
+    let rows: Vec<(String, bool, bool)> = doc
         .layers
         .iter()
+        .rev()
         .map(|layer| {
             (
-                ellipsize(ui, &layer.caption, (width - 26).max(20)),
+                ellipsize(ui, &layer.name, (width - EYE_WIDTH - 6).max(20)),
                 layer.visible,
+                false,
             )
         })
         .collect();
+    let eye = icons::image(Icon::Eye);
+    let eye_hidden = icons::image(Icon::EyeHidden);
+    let drop = doc.layer_drop;
+    let drop_row = drop.map(|target| len.saturating_sub(1 + target));
     ui[canvas].draw(move |d| {
         let full = Rect::new(0, 0, width, height);
         d.fill_rect(full, scheme.window);
-        if captions.is_empty() {
-            d.text(Point::new(6, 4), "No bitmap layers", scheme.gray_text);
+        if rows.is_empty() {
+            d.text(Point::new(6, 4), "No layers", scheme.gray_text);
             return;
         }
-        for (index, (caption, visible)) in captions.iter().enumerate() {
-            let y = index as i32 * LAYER_ROW;
+        for (visual_row, (caption, visible, _)) in rows.iter().enumerate() {
+            let y = visual_row as i32 * LAYER_ROW;
+            let actual = len.saturating_sub(1 + visual_row);
+            let is_selected = actual == selected;
             let row = Rect::new(0, y, width, LAYER_ROW);
-            let is_selected = index == selected;
             if is_selected {
                 d.fill_rect(row, scheme.highlight);
             }
-            let eye = Rect::new(4, y + 4, 12, 12);
-            d.fill_rect(eye, scheme.window);
-            d.frame_rect(eye, scheme.button_shadow);
+            let eye_rect = Rect::new(2, y + 2, 16, 16);
+            d.image(
+                Point::new(eye_rect.x, eye_rect.y),
+                if *visible { &eye } else { &eye_hidden },
+            );
             let text_color = if is_selected {
                 scheme.highlight_text
             } else if *visible {
@@ -541,22 +1231,22 @@ fn draw_layers_canvas(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
             } else {
                 scheme.gray_text
             };
-            if *visible {
-                let check_color = scheme.window_text;
-                d.line(
-                    Point::new(eye.x + 2, eye.y + 6),
-                    Point::new(eye.x + 5, eye.y + 9),
-                    check_color,
-                );
-                d.line(
-                    Point::new(eye.x + 5, eye.y + 9),
-                    Point::new(eye.x + 10, eye.y + 3),
-                    check_color,
-                );
-            }
-            d.push_clip(Rect::new(20, y, (width - 22).max(1), LAYER_ROW));
-            d.text(Point::new(22, y + 3), caption.clone(), text_color);
+            d.push_clip(Rect::new(
+                EYE_WIDTH,
+                y,
+                (width - EYE_WIDTH).max(1),
+                LAYER_ROW,
+            ));
+            d.text(
+                Point::new(EYE_WIDTH + 3, y + 3),
+                caption.clone(),
+                text_color,
+            );
             d.pop_clip();
+        }
+        if let Some(row) = drop_row {
+            let y = (row as i32 * LAYER_ROW).clamp(0, height - 2);
+            d.fill_rect(Rect::new(0, y, width, 2), scheme.highlight);
         }
     });
 }
@@ -565,9 +1255,10 @@ fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let scheme = ui.scheme().clone();
     let color = doc.color;
     let recent = doc.recent.clone();
+    let width = doc.palette_width.max(180);
     let canvas = doc.palette_canvas;
     ui[canvas].draw(move |d| {
-        let full = Rect::new(0, 0, 220, 54);
+        let full = Rect::new(0, 0, width, 50);
         d.fill_rect(full, scheme.button_face);
         for (index, swatch) in PALETTE.iter().enumerate() {
             let col = (index % PALETTE_COLS) as i32;
@@ -581,10 +1272,8 @@ fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
             d.fill_rect(rect, Color::new(swatch[0], swatch[1], swatch[2], 255));
             d.frame_rect(rect, Color::rgb(0x404040));
             if *swatch == color {
+                d.frame_rect(rect.inset(-1), scheme.highlight);
                 d.frame_rect(rect, scheme.highlight);
-                if rect.width > 2 && rect.height > 2 {
-                    d.frame_rect(rect.inset(1), scheme.highlight);
-                }
             }
         }
         for (slot, swatch) in recent.iter().take(PALETTE_COLS).enumerate() {
@@ -600,13 +1289,8 @@ fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                 d.frame_rect(rect, scheme.highlight);
             }
         }
+        d.frame_rect(full, scheme.button_shadow);
     });
-}
-
-/// Keys the paint canvas handles as plain characters (tools, brush size, zoom).
-fn is_paint_shortcut_char(c: char) -> bool {
-    matches!(c.to_ascii_lowercase(), 'p' | 'b' | 'e' | 'f' | 'i')
-        || matches!(c, '[' | ']' | '+' | '=' | '-' | '_')
 }
 
 fn draw_current_swatch(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
@@ -622,129 +1306,12 @@ fn draw_current_swatch(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     });
 }
 
-fn draw_checker_rects(d: &mut bevel::Drawing, rect: Rect, scheme: &bevel::Scheme) {
-    d.fill_rect(rect, scheme.window);
-    let cell = 8;
-    let mut y = rect.y;
-    let mut row = 0;
-    while y < rect.bottom() {
-        let mut x = rect.x;
-        let mut col = 0;
-        while x < rect.right() {
-            let color = if (row + col) % 2 == 0 {
-                Color::rgb(0xeeeeee)
-            } else {
-                Color::rgb(0xcccccc)
-            };
-            d.fill_rect(
-                Rect::new(
-                    x,
-                    y,
-                    cell.min(rect.right() - x),
-                    cell.min(rect.bottom() - y),
-                ),
-                color,
-            );
-            x += cell;
-            col += 1;
-        }
-        y += cell;
-        row += 1;
-    }
-}
-
-fn draw_composite_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
-    ensure_composite_cache(doc);
-    let scheme = ui.scheme().clone();
-    let image = doc.composite_cache.clone();
-    let canvas = doc.composite_canvas;
-    ui[canvas].draw(move |d| {
-        let full = Rect::new(0, 0, 220, 54);
-        draw_checker_rects(d, full, &scheme);
-        if let Some(image) = image {
-            let iw = image.width() as i32;
-            let ih = image.height() as i32;
-            if iw > 0 && ih > 0 {
-                let scale = (f64::from(full.width) / f64::from(iw))
-                    .min(f64::from(full.height) / f64::from(ih));
-                let dw = ((f64::from(iw) * scale).round() as i32).clamp(1, full.width);
-                let dh = ((f64::from(ih) * scale).round() as i32).clamp(1, full.height);
-                let dest = Rect::new((full.width - dw) / 2, (full.height - dh) / 2, dw, dh);
-                d.image_stretched(dest, &image);
-                d.frame_rect(dest, scheme.window_frame);
-            }
-        } else {
-            d.text(Point::new(8, 20), "No visible layers", scheme.gray_text);
-        }
-        d.frame_rect(full, scheme.button_shadow);
-    });
-}
-
-fn update_paint_labels(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, project: &Project) {
-    let title = if doc.title.is_empty() {
-        display::gfx_paint_title(Some(project), &doc.file, doc.entry_id)
-    } else {
-        doc.title.clone()
-    };
-    let info = match doc.layers.get(doc.selected) {
-        Some(layer) => format!(
-            "{} \u{00b7} {} \u{00d7} {} pixels \u{00b7} {}%",
-            layer.caption,
-            layer.image.width,
-            layer.image.height,
-            doc.zoom.saturating_mul(100)
-        ),
-        None => format!("{title} \u{00b7} no bitmap"),
-    };
-    let detail = format!(
-        "{title}\nFile {} \u{00b7} graphic {}",
-        doc.file, doc.entry_id
-    );
-    ui[doc.info_label].set_caption(info);
-    ui[doc.info_label].set_hint(detail.clone());
-    let hover = doc
-        .hover
-        .and_then(|(x, y)| {
-            doc.layers
-                .get(doc.selected)
-                .and_then(|layer| pixel_at(&layer.image, x, y).map(|pixel| (x, y, pixel)))
-        })
-        .map(|(x, y, pixel)| {
-            if doc.key.is_transparent(pixel) {
-                format!("X {x}, Y {y} \u{00b7} Transparent")
-            } else {
-                format!(
-                    "X {x}, Y {y} \u{00b7} #{:02x}{:02x}{:02x}",
-                    pixel[0], pixel[1], pixel[2]
-                )
-            }
-        })
-        .unwrap_or_else(|| "Hover the canvas for pixel coordinates".to_owned());
-    ui[doc.hover_label].set_caption(hover);
-    ui[doc.hover_label].set_hint(detail);
-}
-
-fn update_paint_buttons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
-    for (tool, handle) in &doc.buttons.tools {
-        let checked = *tool == doc.tool;
-        if ui[*handle].is_checked() != checked {
-            ui[*handle].set_checked(checked);
-        }
-    }
-    if ui[doc.brush_spin].get_value() != i32::from(doc.brush_size) {
-        ui[doc.brush_spin].set_value(i32::from(doc.brush_size));
-    }
-    let has_layer = !doc.layers.is_empty();
-    let min_zoom = *ZOOM_LEVELS.first().unwrap_or(&1);
-    let max_zoom = *ZOOM_LEVELS.last().unwrap_or(&16);
-    ui[doc.buttons.zoom_in].set_enabled(has_layer && doc.zoom < max_zoom);
-    ui[doc.buttons.zoom_out].set_enabled(has_layer && doc.zoom > min_zoom);
-    ui[doc.buttons.zoom_fit].set_enabled(has_layer);
-    ui[doc.buttons.zoom_actual].set_enabled(has_layer && doc.zoom != 1);
-    ui[doc.buttons.clear].set_enabled(has_layer);
-}
-
-fn refresh_paint_preview(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, source: &AppBitmapSource) {
+fn refresh_preview_with_project(
+    ui: &mut Ui<Msg>,
+    doc: &GfxPaintDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
     let kind = GfxDocKind::for_library(&doc.file);
     let body_skin = kind == GfxDocKind::Bodies && doc.entry_id < gfx_lib::BODY_SKIN_COUNT;
     let entry = GfxEntry {
@@ -752,10 +1319,10 @@ fn refresh_paint_preview(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, source: &AppB
         resources: if body_skin {
             Vec::new()
         } else {
-            doc.layers.iter().map(|layer| layer.resource).collect()
+            entry_resources(project, &doc.file, doc.entry_id)
         },
     };
-    let mut scene = gfx_preview::entry_preview_scene(
+    let scene = gfx_preview::entry_preview_scene(
         source,
         &doc.file,
         &entry,
@@ -769,23 +1336,66 @@ fn refresh_paint_preview(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, source: &AppB
         false,
     )
     .unwrap_or_default();
-    let hidden: BTreeSet<u32> = doc
-        .layers
-        .iter()
-        .filter(|layer| !layer.visible)
-        .map(|layer| layer.resource)
-        .collect();
-    if !hidden.is_empty()
-        && let Some(number) = gfx_lib::library_number(&doc.file)
-        && let Ok(gfx) = u16::try_from(number)
-    {
-        scene
-            .sprites
-            .retain(|sprite| !(sprite.src.gfx == gfx && hidden.contains(&sprite.src.id)));
+    let (view_w, view_h) = doc.preview_size;
+    let scale = (f64::from(view_w) / 220.0)
+        .min(f64::from(view_h) / 200.0)
+        .clamp(0.25, 4.0);
+    let zoom_percent = ((scale * 100.0).round() as u16).clamp(25, 400);
+    let applied = f64::from(zoom_percent) / 100.0;
+    let camera = Camera::at(
+        -(f64::from(view_w) - 220.0 * applied) / (2.0 * applied),
+        -(f64::from(view_h) - 200.0 * applied) / (2.0 * applied),
+        zoom_percent,
+    );
+    ui[doc.preview].renderer_mut().set_scene(scene, camera);
+}
+
+fn update_paint_labels(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+    let percentage = doc.zoom.saturating_mul(100);
+    let text = format!("{percentage}%");
+    if ui[doc.zoom_label].caption() != text {
+        ui[doc.zoom_label].set_caption(text);
     }
-    ui[doc.preview]
-        .renderer_mut()
-        .set_scene(scene, Camera::identity());
+    let visible = doc.tool.uses_brush_size();
+    if ui[doc.brush_label].is_visible() != visible {
+        ui[doc.brush_label].set_visible(visible);
+        ui[doc.brush_spin].set_visible(visible);
+    }
+    if ui[doc.brush_spin].get_value() != i32::from(doc.brush_size) {
+        ui[doc.brush_spin].set_value(i32::from(doc.brush_size));
+    }
+}
+
+fn update_paint_buttons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+    for (tool, handle) in &doc.buttons.tools {
+        let checked = *tool == doc.tool;
+        if ui[*handle].is_checked() != checked {
+            ui[*handle].set_checked(checked);
+        }
+    }
+    let has_layer = !doc.layers.is_empty();
+    let min_zoom = *ZOOM_LEVELS.first().unwrap_or(&1);
+    let max_zoom = *ZOOM_LEVELS.last().unwrap_or(&16);
+    ui[doc.buttons.zoom_in].set_enabled(has_layer && doc.zoom < max_zoom);
+    ui[doc.buttons.zoom_out].set_enabled(has_layer && doc.zoom > min_zoom);
+    ui[doc.buttons.zoom_fit].set_enabled(has_layer);
+    ui[doc.buttons.flip_h].set_enabled(has_layer);
+    ui[doc.buttons.flip_v].set_enabled(has_layer);
+    if ui[doc.buttons.onion].is_checked() != doc.onion_skin {
+        ui[doc.buttons.onion].set_checked(doc.onion_skin);
+    }
+    let len = doc.layers.len();
+    ui[doc.buttons.layer_add].set_enabled(has_layer);
+    ui[doc.buttons.layer_duplicate].set_enabled(has_layer);
+    ui[doc.buttons.layer_rename].set_enabled(has_layer);
+    ui[doc.buttons.layer_delete].set_enabled(len > 1);
+    ui[doc.buttons.layer_merge].set_enabled(len > 1 && doc.selected > 0);
+    ui[doc.buttons.layer_up].set_enabled(len > 1 && doc.selected + 1 < len);
+    ui[doc.buttons.layer_down].set_enabled(len > 1 && doc.selected > 0);
+    ui[doc.hex_edit].set_text(format!(
+        "#{:02x}{:02x}{:02x}",
+        doc.color[0], doc.color[1], doc.color[2]
+    ));
 }
 
 fn refresh_paint_ui(
@@ -794,15 +1404,16 @@ fn refresh_paint_ui(
     project: &Project,
     source: &AppBitmapSource,
 ) {
-    doc.title = display::gfx_paint_title(Some(project), &doc.file, doc.entry_id);
-    update_paint_labels(ui, doc, project);
+    doc.sync_zoom_field();
+    ensure_onion_cache(doc, project, source);
+    update_paint_labels(ui, doc);
     update_paint_buttons(ui, doc);
-    draw_paint_canvas(ui, doc);
+    draw_checker_and_canvas(ui, doc);
     draw_layers_canvas(ui, doc);
     draw_palette(ui, doc);
     draw_current_swatch(ui, doc);
-    draw_composite_canvas(ui, doc);
-    refresh_paint_preview(ui, doc, source);
+    update_frame_grid_geometry(ui, doc);
+    refresh_preview_with_project(ui, doc, project, source);
 }
 
 fn refresh_paint_colour_ui(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
@@ -810,12 +1421,53 @@ fn refresh_paint_colour_ui(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     draw_current_swatch(ui, doc);
 }
 
-fn ensure_layer_visible(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+fn scroll_to_current_frame(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+    let Some((x, y, w, h)) = doc.frame_cells.get(doc.current_frame).copied() else {
+        return;
+    };
+    let Some(view) = ui.widget_rect(doc.frame_scroll) else {
+        return;
+    };
+    let (content_w, content_h) = doc.frame_grid_size;
+    let vscroll = content_h > view.height - 4;
+    let hscroll = content_w > view.width - 4 - if vscroll { 17 } else { 0 };
+    let visible_w = (view.width - 4 - if vscroll { 17 } else { 0 }).max(40);
+    let visible_h = (view.height - 4 - if hscroll { 17 } else { 0 }).max(40);
+    let pos = ui[doc.frame_scroll].position();
+    // Keep the column header (at the top) visible whenever the cell can be
+    // shown without hiding it.
+    let mut nx = pos.x;
+    let mut ny = pos.y;
+    if x < pos.x {
+        nx = x;
+    } else if x + w > pos.x + visible_w {
+        nx = (x + w - visible_w).max(0);
+    }
+    if y + h > pos.y + visible_h {
+        ny = (y + h - visible_h).max(0);
+    }
+    if y - FRAME_HEADER_H < pos.y {
+        ny = ny.min((y - FRAME_HEADER_H).max(0));
+    }
+    if y < pos.y {
+        ny = y;
+    }
+    if nx != pos.x || ny != pos.y {
+        ui[doc.frame_scroll].scroll_to(Point::new(nx.max(0), ny.max(0)));
+    }
+}
+
+fn scroll_to_current_layer(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let Some(view) = ui.widget_rect(doc.layers_scroll) else {
         return;
     };
-    let visible_h = (view.height - 6).max(LAYER_ROW);
-    let row_top = doc.selected as i32 * LAYER_ROW;
+    let visible_h = (view.height - 4).max(LAYER_ROW);
+    let len = doc.layers.len();
+    if len == 0 {
+        return;
+    }
+    let visual_row = len.saturating_sub(1 + doc.selected) as i32;
+    let row_top = visual_row * LAYER_ROW;
     let row_bottom = row_top + LAYER_ROW;
     let pos = ui[doc.layers_scroll].position();
     let mut y = pos.y;
@@ -829,51 +1481,26 @@ fn ensure_layer_visible(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     }
 }
 
-fn scroll_to_focus(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
-    let Some((_, rect)) = doc.focus else {
-        return;
-    };
-    let z = i32::try_from(doc.zoom).unwrap_or(1);
-    let frame_x = i32::try_from(rect.x).unwrap_or(0).saturating_mul(z);
-    let frame_y = i32::try_from(rect.y).unwrap_or(0).saturating_mul(z);
-    let frame_w = i32::try_from(rect.width)
-        .unwrap_or(1)
-        .saturating_mul(z)
-        .max(1);
-    let frame_h = i32::try_from(rect.height)
-        .unwrap_or(1)
-        .saturating_mul(z)
-        .max(1);
-    let view_w = (doc.canvas_view_size.0 - 16).max(40);
-    let view_h = (doc.canvas_view_size.1 - 16).max(40);
-    let x = (frame_x + frame_w / 2 - view_w / 2).max(0);
-    let y = (frame_y + frame_h / 2 - view_h / 2).max(0);
-    ui[doc.scroll].scroll_to(Point::new(x, y));
-}
-
 fn fit_zoom(doc: &GfxPaintDocument, view_w: i32, view_h: i32) -> u32 {
-    let Some(layer) = doc.layers.get(doc.selected) else {
+    let (w, h) = frame_dims(doc);
+    if w == 0 || h == 0 {
         return 1;
-    };
-    let avail_w = (view_w - 16).max(1);
-    let avail_h = (view_h - 16).max(1);
+    }
+    let avail_w = (view_w - 24).max(1);
+    let avail_h = (view_h - 24).max(1);
     let mut best = 1;
     for level in ZOOM_LEVELS {
-        let w = i64::from(layer.image.width) * i64::from(level);
-        let h = i64::from(layer.image.height) * i64::from(level);
-        if w <= i64::from(avail_w) && h <= i64::from(avail_h) {
+        let scaled_w = i64::from(w) * i64::from(level);
+        let scaled_h = i64::from(h) * i64::from(level);
+        if scaled_w <= i64::from(avail_w) && scaled_h <= i64::from(avail_h) {
             best = level;
         }
     }
     best
 }
 
-fn zoom_step(doc: &mut GfxPaintDocument, delta: i32) {
-    if delta == 0 {
-        return;
-    }
-    let current = doc.zoom;
-    doc.zoom = if delta > 0 {
+fn zoom_step_value(current: u32, delta: i32) -> u32 {
+    if delta > 0 {
         ZOOM_LEVELS
             .iter()
             .copied()
@@ -886,16 +1513,139 @@ fn zoom_step(doc: &mut GfxPaintDocument, delta: i32) {
             .copied()
             .find(|level| *level < current)
             .unwrap_or(ZOOM_LEVELS[0])
-    };
+    }
 }
 
-fn set_layer(doc: &mut GfxPaintDocument, index: usize) {
-    if index >= doc.layers.len() || doc.selected == index {
+fn zoom_step(doc: &mut GfxPaintDocument, delta: i32) {
+    if delta == 0 {
         return;
     }
-    doc.selected = index;
-    doc.hover = None;
+    let next = zoom_step_value(doc.zoom, delta);
+    if let Some(view) = doc.frame_view_mut() {
+        view.zoom = next;
+        view.pan = Point::new(0, 0);
+        view.fitted = true;
+    }
+    doc.sync_zoom_field();
     doc.display_cache = None;
+}
+
+fn zoom_to_at(doc: &mut GfxPaintDocument, target: u32, point: Option<Point>) {
+    let old_zoom = doc.zoom.max(1) as f64;
+    let (canvas_w, canvas_h) = doc.canvas_size;
+    let (img_w, img_h) = frame_dims(doc);
+    let (pan_x, pan_y) = doc
+        .frame_view()
+        .map(|view| (view.pan.x, view.pan.y))
+        .unwrap_or((0, 0));
+    let old_origin_x = ((canvas_w - img_w as i32 * doc.zoom as i32) / 2 + pan_x) as f64;
+    let old_origin_y = ((canvas_h - img_h as i32 * doc.zoom as i32) / 2 + pan_y) as f64;
+    let Some(view) = doc.frame_view_mut() else {
+        return;
+    };
+    if view.zoom == target {
+        return;
+    }
+    if let Some(point) = point {
+        let img_x = (f64::from(point.x) - old_origin_x) / old_zoom;
+        let img_y = (f64::from(point.y) - old_origin_y) / old_zoom;
+        let new_zoom = target as f64;
+        let new_origin_x = f64::from(point.x) - img_x * new_zoom;
+        let new_origin_y = f64::from(point.y) - img_y * new_zoom;
+        let centered_x = ((canvas_w - img_w as i32 * target as i32) / 2) as f64;
+        let centered_y = ((canvas_h - img_h as i32 * target as i32) / 2) as f64;
+        view.pan = Point::new(
+            (new_origin_x - centered_x).round() as i32,
+            (new_origin_y - centered_y).round() as i32,
+        );
+    }
+    view.zoom = target;
+    view.fitted = true;
+    doc.sync_zoom_field();
+    doc.display_cache = None;
+}
+
+fn image_point_at(doc: &GfxPaintDocument, point: Point) -> (i32, i32) {
+    let zoom = i32::try_from(doc.zoom).unwrap_or(1).max(1);
+    let (canvas_w, canvas_h) = doc.canvas_size;
+    let (img_w, img_h) = frame_dims(doc);
+    let (pan_x, pan_y) = doc
+        .frame_view()
+        .map(|view| (view.pan.x, view.pan.y))
+        .unwrap_or((0, 0));
+    let origin_x = (canvas_w - img_w as i32 * zoom) / 2 + pan_x;
+    let origin_y = (canvas_h - img_h as i32 * zoom) / 2 + pan_y;
+    (
+        (point.x - origin_x).div_euclid(zoom),
+        (point.y - origin_y).div_euclid(zoom),
+    )
+}
+
+fn inside_image(doc: &GfxPaintDocument, x: i32, y: i32) -> bool {
+    let (w, h) = frame_dims(doc);
+    x >= 0
+        && y >= 0
+        && u32::try_from(x).is_ok_and(|x| x < w)
+        && u32::try_from(y).is_ok_and(|y| y < h)
+}
+
+fn selection_from_points(
+    doc: &GfxPaintDocument,
+    a: (i32, i32),
+    b: (i32, i32),
+) -> Option<SheetRect> {
+    let (w, h) = frame_dims(doc);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let clamp_x = |x: i32| x.clamp(0, w as i32 - 1) as u32;
+    let clamp_y = |y: i32| y.clamp(0, h as i32 - 1) as u32;
+    let ax = clamp_x(a.0);
+    let bx = clamp_x(b.0);
+    let ay = clamp_y(a.1);
+    let by = clamp_y(b.1);
+    let x = ax.min(bx);
+    let y = ay.min(by);
+    let width = (ax.max(bx) - x) + 1;
+    let height = (ay.max(by) - y) + 1;
+    Some(SheetRect::new(x, y, width, height))
+}
+
+fn point_in_rect(point: (i32, i32), rect: SheetRect) -> bool {
+    point.0 >= rect.x as i32
+        && point.1 >= rect.y as i32
+        && point.0 < rect.x as i32 + rect.width as i32
+        && point.1 < rect.y as i32 + rect.height as i32
+}
+
+fn update_paint_draft(source: &AppBitmapSource, doc: &GfxPaintDocument) {
+    let Some(frame) = doc.frames.get(doc.current_frame) else {
+        return;
+    };
+    let Some((cached_resource, base)) = doc.base_resource.as_ref() else {
+        return;
+    };
+    if *cached_resource != frame.resource {
+        return;
+    }
+    let flat = flatten_layers(&doc.layers, frame.rect.width, frame.rect.height, doc.key);
+    let mut resource = base.clone();
+    let _ = gfx_sheet::paste_image(&mut resource, frame.rect, &flat);
+    source.set_draft_image(
+        &doc.file,
+        frame.resource,
+        eostudio_render::Rgba8 {
+            width: resource.width,
+            height: resource.height,
+            pixels: resource.pixels,
+        },
+    );
+}
+
+fn clear_paint_draft(source: &AppBitmapSource, doc: &GfxPaintDocument) {
+    if let Some(frame) = doc.frames.get(doc.current_frame) {
+        source.clear_draft_image(&doc.file, frame.resource);
+    }
 }
 
 fn push_recent(doc: &mut GfxPaintDocument, color: [u8; 3]) {
@@ -905,9 +1655,7 @@ fn push_recent(doc: &mut GfxPaintDocument, color: [u8; 3]) {
 }
 
 fn set_colour(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument, color: [u8; 3], push: bool) {
-    if doc.color != color {
-        doc.color = color;
-    }
+    doc.color = color;
     if push {
         push_recent(doc, color);
     }
@@ -963,22 +1711,160 @@ enum PaletteHit {
     Recent(usize),
 }
 
-fn image_point(doc: &GfxPaintDocument, point: Point) -> (i32, i32) {
-    let zoom = i32::try_from(doc.zoom).unwrap_or(1).max(1);
-    (point.x.div_euclid(zoom), point.y.div_euclid(zoom))
+fn layers_snapshot(
+    layers: &[PaintLayer],
+    rect: SheetRect,
+) -> Result<Option<GfxLayersSnapshot>, String> {
+    let frame = GfxFrameLayers {
+        rect,
+        layers: layers.iter().map(PaintLayer::to_core).collect(),
+    };
+    if !frame.needs_layer_file() {
+        return Ok(None);
+    }
+    let mut snapshots = Vec::with_capacity(frame.layers.len());
+    for layer in &frame.layers {
+        let png = encode_png(&layer.image)
+            .map_err(|error| format!("Could not encode layer \"{}\": {error}", layer.name))?;
+        snapshots.push(GfxLayerSnapshot {
+            name: layer.name.clone(),
+            visible: layer.visible,
+            png,
+        });
+    }
+    Ok(Some(GfxLayersSnapshot {
+        rect,
+        layers: snapshots,
+    }))
 }
 
-fn inside_image(doc: &GfxPaintDocument, x: i32, y: i32) -> bool {
-    doc.layers.get(doc.selected).is_some_and(|layer| {
-        x >= 0
-            && y >= 0
-            && u32::try_from(x).is_ok_and(|x| x < layer.image.width)
-            && u32::try_from(y).is_ok_and(|y| y < layer.image.height)
-    })
+fn paint_status_line(doc: &GfxPaintDocument) -> String {
+    let tip = format!("{}: {}", doc.tool.caption(), doc.tool.tip());
+    if let Some((x, y)) = doc.hover {
+        let pixel = doc
+            .layers
+            .get(doc.selected)
+            .and_then(|layer| pixel_at(&layer.image, x, y));
+        match pixel {
+            Some(pixel) if doc.key.is_transparent(pixel) => {
+                format!("X {x}, Y {y} \u{00b7} Transparent \u{00b7} {tip}")
+            }
+            Some(pixel) => format!(
+                "X {x}, Y {y} \u{00b7} #{:02x}{:02x}{:02x} \u{00b7} {tip}",
+                pixel[0], pixel[1], pixel[2]
+            ),
+            None => format!("X {x}, Y {y} \u{00b7} {tip}"),
+        }
+    } else if let Some(frame) = doc.frames.get(doc.current_frame) {
+        format!(
+            "{} \u{00b7} {} \u{00d7} {} \u{00b7} {}% \u{00b7} {tip}",
+            frame.caption,
+            frame.rect.width,
+            frame.rect.height,
+            doc.zoom * 100
+        )
+    } else {
+        tip
+    }
 }
 
-/// Loads or refreshes a paint document's layers from the project and redraws
-/// every widget. Keeps the selected layer, visibility toggles and tool state.
+fn update_paint_status(
+    ui: &mut Ui<Msg>,
+    app_status: Handle<bevel::StatusBar>,
+    doc: &GfxPaintDocument,
+) {
+    status::set_message(ui, app_status, paint_status_line(doc));
+}
+
+fn frame_hit_test(doc: &GfxPaintDocument, point: Point) -> Option<usize> {
+    for (index, (x, y, w, h)) in doc.frame_cells.iter().enumerate() {
+        if point.x >= *x
+            && point.y >= *y
+            && point.x < x.saturating_add(*w)
+            && point.y < y.saturating_add(*h)
+        {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn switch_frame(
+    ui: &mut Ui<Msg>,
+    doc: &mut GfxPaintDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    index: usize,
+) {
+    if index >= doc.frames.len() {
+        return;
+    }
+    if doc.current_frame != index {
+        if let Some(view) = doc.frames.get_mut(doc.current_frame).map(|f| &mut f.view) {
+            view.active_layer = doc.selected;
+        }
+        doc.current_frame = index;
+    }
+    doc.drag = None;
+    doc.drag_selection = None;
+    doc.hover = None;
+    let frame = doc.frames[index].clone_for_load();
+    let (layers, key, resource_image) =
+        load_frame_layers_for(project, &doc.file, doc.entry_id, &frame, source);
+    doc.layers = layers;
+    doc.key = key;
+    let layer_count = doc.layers.len();
+    let active = doc.frames[index].view.active_layer;
+    doc.selected = if layer_count == 0 {
+        0
+    } else {
+        active.min(layer_count - 1)
+    };
+    if let Some(view) = doc.frames.get_mut(index).map(|f| &mut f.view) {
+        view.active_layer = doc.selected;
+    }
+    doc.base_resource = resource_image.map(|image| (frame.resource, image));
+    doc.zoom = doc.frames[index].view.zoom;
+    invalidate_caches(doc);
+    if doc.pending_fit || !doc.frames[index].view.fitted {
+        let (width, height) = doc.canvas_size;
+        let fit = fit_zoom(doc, width, height);
+        if let Some(view) = doc.frames.get_mut(index).map(|f| &mut f.view) {
+            view.zoom = fit.max(1);
+            view.pan = Point::new(0, 0);
+            view.fitted = true;
+        }
+        doc.zoom = fit.max(1);
+        doc.pending_fit = false;
+    }
+    refresh_paint_ui(ui, doc, project, source);
+    scroll_to_current_frame(ui, doc);
+    scroll_to_current_layer(ui, doc);
+}
+
+impl PaintFrame {
+    fn clone_for_load(&self) -> PaintFrame {
+        PaintFrame {
+            resource: self.resource,
+            slice: self.slice,
+            rect: self.rect,
+            caption: self.caption.clone(),
+            role: self.role,
+            thumb: None,
+            view: self.view.clone(),
+        }
+    }
+}
+
+fn ensure_thumbs(doc: &mut GfxPaintDocument, project: &Project, source: &AppBitmapSource) {
+    for frame in &mut doc.frames {
+        ensure_thumb(frame, project, &doc.file, doc.entry_id, source);
+    }
+}
+
+/// Loads or refreshes a paint document's frames and current frame from the
+/// project and redraws every widget. Keeps per-frame view state and the tool
+/// and colour choices.
 pub fn reload_paint_document(
     ui: &mut Ui<Msg>,
     doc: &mut GfxPaintDocument,
@@ -986,47 +1872,59 @@ pub fn reload_paint_document(
     root: &str,
     source: &AppBitmapSource,
 ) {
-    let old_selected = doc.layers.get(doc.selected).map(|layer| layer.resource);
-    let old_selected_index = doc.selected;
-    let old_visible: HashMap<u32, bool> = doc
-        .layers
-        .iter()
-        .map(|layer| (layer.resource, layer.visible))
-        .collect();
-    let mut layers = Vec::new();
-    for resource in entry_resources(project, &doc.file, doc.entry_id) {
-        let Ok(image) = project.gfx_load_image(&NativeFs, root, &doc.file, resource) else {
-            continue;
+    let _ = root;
+    let gfx_number = gfx_lib::library_number(&doc.file).and_then(|n| u16::try_from(n).ok());
+    let stored = project.gfx_ids(&doc.file);
+    let frames = match gfx_number {
+        Some(gfx) => gfx_sheet::sheet_frames(&doc.file, doc.entry_id, &stored, &|resource| {
+            source.size(BitmapRef::new(gfx, resource))
+        }),
+        None => Vec::new(),
+    };
+    let old_current = doc
+        .frames
+        .get(doc.current_frame)
+        .map(|frame| (frame.resource, frame.slice));
+    if let Some(frame) = doc.frames.get(doc.current_frame) {
+        source.clear_draft_image(&doc.file, frame.resource);
+    }
+    let mut old_frames = std::mem::take(&mut doc.frames);
+    let mut new_frames = Vec::with_capacity(frames.len());
+    for sheet_frame in frames {
+        let id = (sheet_frame.resource, sheet_frame.slice);
+        let mut old = old_frames
+            .iter()
+            .position(|frame| (frame.resource, frame.slice) == id)
+            .map(|index| old_frames.remove(index));
+        let invalid = doc.thumb_invalid.remove(&id);
+        let view = old
+            .as_mut()
+            .map(|frame| std::mem::take(&mut frame.view))
+            .unwrap_or_default();
+        let thumb = if invalid {
+            None
+        } else {
+            old.as_ref().and_then(|frame| frame.thumb.clone())
         };
-        let caption = layer_caption(&doc.file, doc.entry_id, resource, &image);
-        let visible = old_visible.get(&resource).copied().unwrap_or(true);
-        layers.push(PaintLayer {
-            resource,
-            caption,
-            image,
-            visible,
+        new_frames.push(PaintFrame {
+            resource: sheet_frame.resource,
+            slice: sheet_frame.slice,
+            rect: sheet_frame.rect,
+            caption: sheet_frame.caption,
+            role: sheet_frame.role,
+            thumb,
+            view,
         });
     }
-    if !doc.key_ready {
-        doc.key = PaintKey::for_file(&doc.file, layers.first().map(|layer| &layer.image));
-        doc.key_ready = true;
-    }
-    doc.layers = layers;
-    if doc.layers.is_empty() {
-        doc.selected = 0;
-        doc.drag = None;
-        doc.hover = None;
-    } else {
-        doc.selected = old_selected
-            .and_then(|resource| {
-                doc.layers
-                    .iter()
-                    .position(|layer| layer.resource == resource)
-            })
-            .unwrap_or_else(|| old_selected_index.min(doc.layers.len() - 1));
-    }
-    doc.drag = None;
-    invalidate_caches(doc);
+    doc.frames = new_frames;
+    let current = old_current
+        .and_then(|id| {
+            doc.frames
+                .iter()
+                .position(|frame| (frame.resource, frame.slice) == id)
+        })
+        .unwrap_or_else(|| doc.current_frame.min(doc.frames.len().saturating_sub(1)));
+    doc.current_frame = current;
     let iso_needed = matches!(
         GfxDocKind::for_library(&doc.file),
         GfxDocKind::Npc
@@ -1039,12 +1937,47 @@ pub fn reload_paint_document(
         .then(|| crate::iso_stage::ground_tile(project, source))
         .flatten();
     doc.title = display::gfx_paint_title(Some(project), &doc.file, doc.entry_id);
+    ensure_thumbs(doc, project, source);
+    update_frame_strip_visibility(ui, doc);
+    if doc.frames.is_empty() {
+        doc.layers.clear();
+        doc.selected = 0;
+        doc.drag = None;
+        doc.drag_selection = None;
+        doc.hover = None;
+        invalidate_caches(doc);
+        refresh_paint_ui(ui, doc, project, source);
+        return;
+    }
+    // Load the current frame's layers from the project model.
+    let frame = doc.frames[doc.current_frame].clone_for_load();
+    let (layers, key, resource_image) =
+        load_frame_layers_for(project, &doc.file, doc.entry_id, &frame, source);
+    doc.layers = layers;
+    doc.key = key;
+    let active = doc.frames[doc.current_frame].view.active_layer;
+    doc.selected = active.min(doc.layers.len().saturating_sub(1));
+    doc.base_resource = resource_image.map(|image| (frame.resource, image));
+    doc.zoom = doc.frames[doc.current_frame].view.zoom;
+    if doc.pending_fit || !doc.frames[doc.current_frame].view.fitted {
+        let (width, height) = doc.canvas_size;
+        let fit = fit_zoom(doc, width, height).max(1);
+        if let Some(view) = doc.frames.get_mut(doc.current_frame).map(|f| &mut f.view) {
+            view.zoom = fit;
+            view.pan = Point::new(0, 0);
+            view.fitted = true;
+        }
+        doc.zoom = fit;
+        doc.pending_fit = false;
+    }
+    invalidate_caches(doc);
     refresh_paint_ui(ui, doc, project, source);
-    ensure_layer_visible(ui, doc);
+    scroll_to_current_frame(ui, doc);
+    scroll_to_current_layer(ui, doc);
 }
 
-/// Recomputes the canvas and side-panel layout for a body of `width` ×
-/// `height` logical pixels.
+/// Recomputes the paint document layout for a body of `width` × `height`
+/// logical pixels.
 pub fn layout_paint_document(
     ui: &mut Ui<Msg>,
     doc: &mut GfxPaintDocument,
@@ -1055,64 +1988,73 @@ pub fn layout_paint_document(
         return;
     }
     doc.view_size = (width, height);
-    let side_w = SIDE_WIDTH.min((width / 2).max(180)).min(width);
-    let canvas_w = (width - side_w).max(80);
-    doc.canvas_view_size = (canvas_w, height);
-    ui[doc.canvas_host].set_bounds(0, 0, canvas_w, height);
-    ui[doc.scroll].set_bounds(0, 0, canvas_w, height);
-    ui[doc.side_panel].set_bounds(canvas_w, 0, side_w, height);
+    let side_w = SIDE_WIDTH
+        .min((width - TOOL_STRIP_WIDTH - 80).max(160))
+        .min(width);
+    let tool_w = TOOL_STRIP_WIDTH.min(width);
+    let canvas_w = (width - tool_w - side_w).max(80);
+    doc.canvas_size = (canvas_w, height);
+    ui[doc.tool_strip].set_bounds(0, 0, tool_w, height);
+    ui[doc.side_panel].set_bounds(width - side_w, 0, side_w, height);
+    ui[doc.canvas_host].set_bounds(tool_w, 0, canvas_w, height);
+    ui[doc.canvas].set_bounds(0, 0, canvas_w, height);
 
-    let pad = 8;
-    let inner_w = (side_w - pad * 2).max(80);
-    let preview_h = (height - 330).clamp(96, 200).min((height / 2).max(80));
-    let mut y = pad;
-    ui[doc.preview].set_bounds(pad, y, inner_w, preview_h);
-    y += preview_h + 4;
-    ui[doc.layers_label].set_bounds(pad, y, inner_w, 14);
-    y += 16;
-    // Reserve room below the layer list for the composite, palette and
-    // current-colour row.
-    let below = 54 + 18 + 16 + 2 + 54 + 4 + 22 + pad;
-    let layers_h = (height - y - below).max(60);
-    ui[doc.layers_scroll].set_bounds(pad, y, inner_w, layers_h);
-    doc.layer_list_width = (inner_w - 22).max(100);
-    y += layers_h + 4;
-    ui[doc.composite_label].set_bounds(pad, y, inner_w, 14);
-    y += 16;
-    ui[doc.composite_canvas].set_bounds(pad, y, inner_w, 54);
-    y += 58;
-    ui[doc.colour_label].set_bounds(pad, y, inner_w, 14);
-    y += 16;
-    let palette_w = 220.min(inner_w);
-    ui[doc.palette_canvas].set_bounds(pad, y, palette_w, 54);
-    y += 58;
-    ui[doc.current_swatch].set_bounds(pad, y, 22, 22);
-    let hex_x = pad + 26;
-    ui[doc.hex_edit].set_bounds(hex_x, y, 76, 21);
-    let more_x = hex_x + 80;
-    ui[doc.more_button].set_bounds(more_x, y, pad + inner_w - more_x, 22);
-
-    // Toolbar info/hover labels stretch to the right of the fixed buttons.
-    let info_x = 448;
-    ui[doc.info_label].set_bounds(info_x, 5, (width - info_x - 8).max(40), 16);
-    let hover_x = 482;
-    ui[doc.hover_label].set_bounds(hover_x, 32, (width - hover_x - 8).max(40), 16);
-
-    if doc.pending_fit {
-        doc.pending_fit = false;
-        doc.zoom = fit_zoom(doc, canvas_w, height);
-        doc.display_cache = None;
+    let pad = 6;
+    let inner_w = (side_w - pad * 2).max(100);
+    let mut preview_h = (height / 3).clamp(96, 150);
+    preview_h = preview_h.max(60);
+    // Bottom-anchored colour section and layer buttons.
+    let row_y = height - pad - 22;
+    let palette_y = row_y - 3 - 50;
+    let colours_y = palette_y - 12;
+    let buttons_y = colours_y - 3 - 24;
+    let layers_bottom = buttons_y - 2;
+    let preview_label_y = pad;
+    let preview_y = preview_label_y + 12;
+    let room_for_layers = layers_bottom - (preview_y + preview_h + 3 + 12);
+    if room_for_layers < 36 {
+        preview_h = (preview_h - (36 - room_for_layers)).max(60);
     }
-    draw_paint_canvas(ui, doc);
+    let layers_label_y = preview_y + preview_h + 3;
+    let scroll_y = layers_label_y + 12;
+    let layers_h = (layers_bottom - scroll_y).max(18);
+    ui[doc.preview].set_bounds(pad, preview_y, inner_w, preview_h);
+    doc.preview_size = (inner_w, preview_h);
+    ui[doc.layers_scroll].set_bounds(pad, scroll_y, inner_w, layers_h);
+    ui[doc.layers_buttons_panel].set_bounds(pad, buttons_y, inner_w, 24);
+    doc.layer_list_width = (inner_w - 16).max(100);
+    ui[doc.palette_canvas].set_bounds(pad, palette_y, inner_w, 50);
+    ui[doc.current_swatch].set_bounds(pad, row_y, 22, 22);
+    let hex_x = pad + 26;
+    let hex_w = (inner_w - 26 - 4 - 78).clamp(52, 86);
+    ui[doc.hex_edit].set_bounds(hex_x, row_y + 1, hex_w, 21);
+    let more_x = hex_x + hex_w + 4;
+    ui[doc.more_button].set_bounds(more_x, row_y, pad + inner_w - more_x, 22);
+    doc.palette_width = inner_w;
+    // The options bar positions do not depend on width; keep the brush
+    // controls at the left and the rest after them.
+    let _ = width;
+    update_frame_grid_geometry(ui, doc);
+    draw_checker_and_canvas(ui, doc);
     draw_layers_canvas(ui, doc);
     draw_palette(ui, doc);
     draw_current_swatch(ui, doc);
-    draw_composite_canvas(ui, doc);
-    if doc.pending_focus_scroll {
-        doc.pending_focus_scroll = false;
-        scroll_to_focus(ui, doc);
+    ui[doc.preview_label].set_bounds(pad, preview_label_y, inner_w, 12);
+    ui[doc.layers_label].set_bounds(pad, layers_label_y, inner_w, 12);
+    ui[doc.colour_label].set_bounds(pad, colours_y, inner_w, 12);
+    if doc.pending_fit {
+        doc.pending_fit = false;
+        let fit = fit_zoom(doc, canvas_w, height).max(1);
+        if let Some(view) = doc.frames.get_mut(doc.current_frame).map(|f| &mut f.view) {
+            view.zoom = fit;
+            view.pan = Point::new(0, 0);
+            view.fitted = true;
+        }
+        doc.zoom = fit;
+        draw_checker_and_canvas(ui, doc);
     }
-    ensure_layer_visible(ui, doc);
+    update_paint_labels(ui, doc);
+    update_paint_buttons(ui, doc);
 }
 
 /// Builds the paint canvas document for one graphics entry.
@@ -1139,126 +2081,27 @@ pub fn build_gfx_paint_document(
             .hint(format!("File {file} \u{00b7} graphic {entry_id}")),
         content,
     );
-    let toolbar = ui.add(
+    let options = ui.add(
         content,
         Panel::new()
             .bevel_outer(Bevel::Lowered)
             .align(Align::Top)
-            .bounds(0, 0, 0, TOOLBAR_HEIGHT),
+            .bounds(0, 0, 0, OPTIONS_HEIGHT),
     );
-    let mut tool_buttons = Vec::new();
-    for tool in PaintTool::ALL {
-        let (x, w) = match tool {
-            PaintTool::Pencil => (6, 58),
-            PaintTool::Brush => (68, 52),
-            PaintTool::Eraser => (124, 58),
-            PaintTool::Fill => (186, 42),
-            PaintTool::EyeDropper => (232, 82),
-        };
-        let handle = ui.add(
-            toolbar,
-            Button::new(tool.caption())
-                .toggle(true)
-                .checked(tool == PaintTool::Pencil)
-                .accessible_name(tool.caption())
-                .hint(format!("{} ({})", tool.caption(), tool.shortcut()))
-                .bounds(x, 5, w, 22)
-                .on_click(Msg::Paint(PaintMsg::Tool {
-                    doc: doc_key.clone(),
-                    tool,
-                })),
-        );
-        tool_buttons.push((tool, handle));
-    }
-    let undo = ui.add(
-        toolbar,
-        Button::new("Undo")
-            .hint("Undo the last paint change (Ctrl+Z)")
-            .bounds(322, 5, 54, 22)
-            .on_click(Msg::Menu(MenuMsg::Undo)),
-    );
-    let redo = ui.add(
-        toolbar,
-        Button::new("Redo")
-            .hint("Redo the last undone paint change (Ctrl+Y)")
-            .bounds(382, 5, 54, 22)
-            .on_click(Msg::Menu(MenuMsg::Redo)),
-    );
-    let mut zoom_in = None;
-    let mut zoom_out = None;
-    let mut zoom_fit = None;
-    let mut zoom_actual = None;
-    let mut clear = None;
-    for (caption, hint, x, w, action) in [
-        (
-            "Zoom Out",
-            "Zoom the canvas out (-)",
-            6,
-            70,
-            PaintAction::ZoomOut,
-        ),
-        (
-            "Zoom In",
-            "Zoom the canvas in (+)",
-            80,
-            64,
-            PaintAction::ZoomIn,
-        ),
-        (
-            "Fit",
-            "Fit the image in the canvas",
-            148,
-            44,
-            PaintAction::ZoomFit,
-        ),
-        (
-            "Actual Size",
-            "Show the image at 100%",
-            196,
-            78,
-            PaintAction::ZoomActual,
-        ),
-        (
-            "Clear Layer",
-            "Clear the selected layer to transparent",
-            278,
-            82,
-            PaintAction::ClearLayer,
-        ),
-    ] {
-        let handle = ui.add(
-            toolbar,
-            Button::new(caption)
-                .hint(hint)
-                .bounds(x, 32, w, 22)
-                .on_click(Msg::Paint(PaintMsg::Action {
-                    doc: doc_key.clone(),
-                    action,
-                })),
-        );
-        match action {
-            PaintAction::ZoomIn => zoom_in = Some(handle),
-            PaintAction::ZoomOut => zoom_out = Some(handle),
-            PaintAction::ZoomFit => zoom_fit = Some(handle),
-            PaintAction::ZoomActual => zoom_actual = Some(handle),
-            PaintAction::ClearLayer => clear = Some(handle),
-        }
-    }
-    ui.add(
-        toolbar,
-        Label::new("Brush Size")
+    let brush_label = ui.add(
+        options,
+        Label::new("Size")
             .show_accel_char(false)
-            .bounds(364, 36, 62, 14),
+            .bounds(8, 8, 30, 14),
     );
     let brush_spin = ui.add(
-        toolbar,
+        options,
         SpinEdit::new()
             .range(1, MAX_BRUSH)
             .value(1)
             .step(1)
             .accessible_name("Brush Size")
-            .hint("Size of the brush and eraser in pixels")
-            .bounds(430, 32, 44, 22)
+            .bounds(40, 4, 46, 22)
             .on_change({
                 let doc = doc_key.clone();
                 move |value| {
@@ -1269,20 +2112,157 @@ pub fn build_gfx_paint_document(
                 }
             }),
     );
-    let info_label = ui.add(
-        toolbar,
-        Label::new("")
-            .show_accel_char(false)
-            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
-            .bounds(448, 5, 200, 16),
+    let zoom_out = ui.add(
+        options,
+        Button::new("")
+            .image(icons::image(Icon::ZoomOut))
+            .accessible_name("Zoom Out")
+            .hint("Zoom out (-)")
+            .bounds(96, 4, 24, 22)
+            .on_click(Msg::Paint(PaintMsg::Action {
+                doc: doc_key.clone(),
+                action: PaintAction::ZoomOut,
+            })),
     );
-    let hover_label = ui.add(
-        toolbar,
-        Label::new("Hover the canvas for pixel coordinates")
+    let zoom_label = ui.add(
+        options,
+        Label::new("100%")
             .show_accel_char(false)
-            .text_color(ColorRole::GrayText)
-            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
-            .bounds(482, 32, 180, 16),
+            .accessible_name("Zoom Level")
+            .bounds(122, 8, 42, 14),
+    );
+    let zoom_in = ui.add(
+        options,
+        Button::new("")
+            .image(icons::image(Icon::ZoomIn))
+            .accessible_name("Zoom In")
+            .hint("Zoom in (+)")
+            .bounds(166, 4, 24, 22)
+            .on_click(Msg::Paint(PaintMsg::Action {
+                doc: doc_key.clone(),
+                action: PaintAction::ZoomIn,
+            })),
+    );
+    let zoom_fit = ui.add(
+        options,
+        Button::new("")
+            .image(icons::image(Icon::Fit))
+            .accessible_name("Fit Frame")
+            .hint("Fit frame to the canvas")
+            .bounds(192, 4, 24, 22)
+            .on_click(Msg::Paint(PaintMsg::Action {
+                doc: doc_key.clone(),
+                action: PaintAction::ZoomFit,
+            })),
+    );
+    let flip_h = ui.add(
+        options,
+        Button::new("")
+            .image(icons::image(Icon::FlipHorizontal))
+            .accessible_name("Flip Horizontal")
+            .hint("Flip horizontal")
+            .bounds(228, 4, 24, 22)
+            .on_click(Msg::Paint(PaintMsg::Action {
+                doc: doc_key.clone(),
+                action: PaintAction::FlipHorizontal,
+            })),
+    );
+    let flip_v = ui.add(
+        options,
+        Button::new("")
+            .image(icons::image(Icon::FlipVertical))
+            .accessible_name("Flip Vertical")
+            .hint("Flip vertical")
+            .bounds(254, 4, 24, 22)
+            .on_click(Msg::Paint(PaintMsg::Action {
+                doc: doc_key.clone(),
+                action: PaintAction::FlipVertical,
+            })),
+    );
+    let onion = ui.add(
+        options,
+        CheckBox::new("Onion Skin")
+            .checked(false)
+            .accessible_name("Onion Skin")
+            .bounds(288, 5, 96, 20)
+            .on_change({
+                let doc = doc_key.clone();
+                move |checked| {
+                    Msg::Paint(PaintMsg::OnionSkin {
+                        doc: doc.clone(),
+                        checked,
+                    })
+                }
+            }),
+    );
+
+    let strip_panel = ui.add(
+        content,
+        Panel::new()
+            .bevel_outer(Bevel::Lowered)
+            .align(Align::Bottom)
+            .bounds(0, 0, 0, FRAME_STRIP_HEIGHT),
+    );
+    let frame_scroll = ui.add(
+        strip_panel,
+        ScrollBox::new()
+            .fill_viewport(true)
+            .align(Align::Client)
+            .bounds(0, 0, 0, 0),
+    );
+    let frame_mouse_key = doc_key.clone();
+    let frame_key_key = doc_key.clone();
+    let frame_canvas = ui.add(
+        frame_scroll,
+        Canvas::new()
+            .focusable(true)
+            .accessible_name("Frames")
+            .bounds(0, 0, 400, FRAME_HEADER_H + FRAME_ROW_H + 4)
+            .on_mouse(move |event| match event.kind {
+                MouseKind::Down(MouseButton::Left) | MouseKind::Move | MouseKind::Leave => {
+                    Some(Msg::Paint(PaintMsg::FrameMouse {
+                        doc: frame_mouse_key.clone(),
+                        event,
+                    }))
+                }
+                _ => None,
+            })
+            .on_key(move |event| {
+                if !event.pressed {
+                    return None;
+                }
+                let m = event.modifiers;
+                if m.ctrl || m.alt || m.logo {
+                    return None;
+                }
+                let handled = matches!(
+                    event.key,
+                    bevel::Key::Left
+                        | bevel::Key::Right
+                        | bevel::Key::Up
+                        | bevel::Key::Down
+                        | bevel::Key::Home
+                        | bevel::Key::End
+                        | bevel::Key::PageUp
+                        | bevel::Key::PageDown
+                        | bevel::Key::Enter
+                        | bevel::Key::Space
+                );
+                handled.then(|| {
+                    Msg::Paint(PaintMsg::FrameKey {
+                        doc: frame_key_key.clone(),
+                        event: event.clone(),
+                    })
+                })
+            }),
+    );
+    let frame_splitter = ui.add(
+        content,
+        Splitter::new()
+            .align(Align::Bottom)
+            .bounds(0, 0, 100, 3)
+            .min_size(40)
+            .auto_snap(true),
     );
 
     let body = ui.add(
@@ -1306,54 +2286,40 @@ pub fn build_gfx_paint_document(
                 })
             }),
     );
-    let canvas_host = ui.add(
+    let tool_strip = ui.add(
         body,
-        Panel::new().bevel_outer(Bevel::None).bounds(0, 0, 320, 400),
+        Panel::new()
+            .bevel_outer(Bevel::Lowered)
+            .bounds(0, 0, TOOL_STRIP_WIDTH, 400),
     );
-    let scroll = ui.add(canvas_host, ScrollBox::new().bounds(0, 0, 320, 400));
-    let mouse_key = doc_key.clone();
-    let key_key = doc_key.clone();
-    let canvas = ui.add(
-        scroll,
-        Canvas::new()
-            .focusable(true)
-            .accessible_name("Paint Canvas")
-            .hint("Left-drag paints with the current tool. P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper; [ and ] change brush size; + and - zoom; middle-drag pans; Ctrl+Z undoes.")
-            .bounds(0, 0, 300, 300)
-            .on_mouse(move |event| match event.kind {
-                MouseKind::Wheel(_)
-                | MouseKind::HorizontalWheel(_)
-                | MouseKind::WheelPixels { .. }
-                | MouseKind::Zoom { .. }
-                    if !event.modifiers.ctrl =>
-                {
-                    None
-                }
-                _ => Some(Msg::Paint(PaintMsg::Mouse {
-                    doc: mouse_key.clone(),
-                    event,
+    let mut tool_buttons = Vec::new();
+    for (index, tool) in PaintTool::ALL.iter().copied().enumerate() {
+        let col = (index % 2) as i32;
+        let row = (index / 2) as i32;
+        let handle = ui.add(
+            tool_strip,
+            Button::new("")
+                .image(icons::image(tool_icon(tool)))
+                .toggle(true)
+                .checked(tool == PaintTool::Pencil)
+                .accessible_name(tool.caption())
+                .hint(format!("{} ({})", tool.caption(), tool.shortcut_label()))
+                .bounds(4 + col * 28, 6 + row * 28, TOOL_BUTTON, TOOL_BUTTON)
+                .on_click(Msg::Paint(PaintMsg::Tool {
+                    doc: doc_key.clone(),
+                    tool,
                 })),
-            })
-            .on_key(move |event| {
-                if !event.pressed {
-                    return None;
-                }
-                let modifiers = event.modifiers;
-                if modifiers.ctrl || modifiers.alt || modifiers.logo {
-                    return None;
-                }
-                // Tool and zoom keys fall through to the paint handler.
-                match event.key {
-                    bevel::Key::Char(c) if is_paint_shortcut_char(c) => {
-                        Some(Msg::Paint(PaintMsg::Key {
-                            doc: key_key.clone(),
-                            event: event.clone(),
-                        }))
-                    }
-                    _ => None,
-                }
-            }),
+        );
+        tool_buttons.push((tool, handle));
+    }
+    let default_colour = PALETTE[9];
+    let current_swatch = ui.add(
+        tool_strip,
+        Canvas::new()
+            .accessible_name("Current Colour")
+            .bounds(12, 154, 36, 36),
     );
+
     let side_panel = ui.add(
         body,
         Panel::new()
@@ -1364,29 +2330,35 @@ pub fn build_gfx_paint_document(
         side_panel,
         Viewport::new(SceneViewport::new(source.clone()))
             .accessible_name("In Game Preview")
-            .hint("Preview of the graphic as the game draws it")
-            .bounds(8, 8, 220, 120),
+            .bounds(8, 22, 212, 110),
+    );
+    let preview_label = ui.add(
+        side_panel,
+        Label::new("Preview")
+            .show_accel_char(false)
+            .bounds(8, 8, 212, 14),
     );
     let layers_label = ui.add(
         side_panel,
-        Label::new("Layers")
+        Label::new("Layers of This Frame")
             .show_accel_char(false)
-            .bounds(8, 132, 220, 14),
+            .bounds(8, 132, 212, 14),
     );
-    let layers_scroll = ui.add(side_panel, ScrollBox::new().bounds(8, 150, 220, 100));
-    let layer_mouse = doc_key.clone();
-    let layer_key = doc_key.clone();
+    let layers_scroll = ui.add(side_panel, ScrollBox::new().bounds(8, 150, 212, 80));
+    let layer_mouse_key = doc_key.clone();
+    let layer_key_key = doc_key.clone();
     let layers_canvas = ui.add(
         layers_scroll,
         Canvas::new()
             .focusable(true)
-            .accessible_name("Layers")
-            .hint("Click a layer to paint it; click the box to show or hide it. Up and Down select, Space shows or hides.")
-            .bounds(0, 0, 210, LAYER_ROW)
+            .accessible_name("Layers of This Frame")
+            .bounds(0, 0, 196, LAYER_ROW)
             .on_mouse(move |event| match event.kind {
-                MouseKind::Down(MouseButton::Left) => Some(Msg::Paint(PaintMsg::LayerClick {
-                    doc: layer_mouse.clone(),
-                    point: event.position,
+                MouseKind::Down(MouseButton::Left)
+                | MouseKind::Move
+                | MouseKind::Up(MouseButton::Left) => Some(Msg::Paint(PaintMsg::LayerMouse {
+                    doc: layer_mouse_key.clone(),
+                    event,
                 })),
                 _ => None,
             })
@@ -1394,64 +2366,115 @@ pub fn build_gfx_paint_document(
                 if !event.pressed {
                     return None;
                 }
-                let modifiers = event.modifiers;
-                if modifiers.ctrl || modifiers.alt || modifiers.logo {
+                let m = event.modifiers;
+                if m.ctrl || m.alt || m.logo {
                     return None;
                 }
-                match event.key {
+                let handled = match event.key {
                     bevel::Key::Up
                     | bevel::Key::Down
                     | bevel::Key::Home
                     | bevel::Key::End
-                    | bevel::Key::Space => Some(Msg::Paint(PaintMsg::LayerKey {
-                        doc: layer_key.clone(),
+                    | bevel::Key::Space
+                    | bevel::Key::Enter
+                    | bevel::Key::Delete
+                    | bevel::Key::F(2) => true,
+                    bevel::Key::Char(c) => PaintTool::from_shortcut(c, m.shift).is_some(),
+                    _ => false,
+                };
+                handled.then(|| {
+                    Msg::Paint(PaintMsg::LayerKey {
+                        doc: layer_key_key.clone(),
                         event: event.clone(),
-                    })),
-                    bevel::Key::Char(c) if is_paint_shortcut_char(c) => {
-                        Some(Msg::Paint(PaintMsg::Key {
-                            doc: layer_key.clone(),
-                            event: event.clone(),
-                        }))
-                    }
-                    _ => None,
-                }
+                    })
+                })
             }),
     );
-    let composite_label = ui.add(
+    let layers_buttons_panel = ui.add(
         side_panel,
-        Label::new("Composite")
-            .show_accel_char(false)
-            .bounds(8, 254, 220, 14),
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(8, 234, 212, 24),
     );
-    let composite_canvas = ui.add(
-        side_panel,
-        Canvas::new()
-            .accessible_name("Composite Preview")
-            .hint("All visible layers combined")
-            .bounds(8, 272, 220, 54),
-    );
+    let layer_button_specs: [(&str, Icon, PaintLayerAction, &str); 7] = [
+        (
+            "Add Layer",
+            Icon::LayerAdd,
+            PaintLayerAction::Add,
+            "Add Layer",
+        ),
+        (
+            "Delete Layer",
+            Icon::Delete,
+            PaintLayerAction::Delete,
+            "Delete Layer",
+        ),
+        (
+            "Duplicate Layer",
+            Icon::Copy,
+            PaintLayerAction::Duplicate,
+            "Duplicate Layer",
+        ),
+        (
+            "Rename Layer",
+            Icon::Rename,
+            PaintLayerAction::Rename,
+            "Rename Layer (F2)",
+        ),
+        (
+            "Move Layer Up",
+            Icon::LayerUp,
+            PaintLayerAction::MoveUp,
+            "Move Layer Up",
+        ),
+        (
+            "Move Layer Down",
+            Icon::LayerDown,
+            PaintLayerAction::MoveDown,
+            "Move Layer Down",
+        ),
+        (
+            "Merge Down",
+            Icon::LayerMergeDown,
+            PaintLayerAction::MergeDown,
+            "Merge Down",
+        ),
+    ];
+    let mut layer_buttons = Vec::new();
+    for (index, (caption, icon, action, hint)) in layer_button_specs.into_iter().enumerate() {
+        let handle = ui.add(
+            layers_buttons_panel,
+            Button::new("")
+                .image(icons::image(icon))
+                .accessible_name(caption)
+                .hint(hint)
+                .bounds(1 + index as i32 * 26, 1, 24, 22)
+                .on_click(Msg::Paint(PaintMsg::LayerAction {
+                    doc: doc_key.clone(),
+                    action,
+                })),
+        );
+        layer_buttons.push(handle);
+    }
     let colour_label = ui.add(
         side_panel,
-        Label::new("Colour")
+        Label::new("Colours")
             .show_accel_char(false)
-            .bounds(8, 330, 220, 14),
+            .bounds(8, 272, 212, 14),
     );
-    let palette_mouse = doc_key.clone();
-    let palette_key = doc_key.clone();
+    let palette_mouse_key = doc_key.clone();
+    let palette_key_key = doc_key.clone();
     let palette_canvas = ui.add(
         side_panel,
         Canvas::new()
             .focusable(true)
             .accessible_name("Colour Palette")
-            .hint("Click a swatch to choose the paint colour; arrow keys move through the palette; double-click for more colours.")
-            .bounds(8, 348, 220, 54)
+            .bounds(8, 286, 212, 54)
             .on_mouse(move |event| match event.kind {
-                MouseKind::Down(MouseButton::Left) => {
-                    Some(Msg::Paint(PaintMsg::PaletteMouse {
-                        doc: palette_mouse.clone(),
-                        event,
-                    }))
-                }
+                MouseKind::Down(MouseButton::Left) => Some(Msg::Paint(PaintMsg::PaletteMouse {
+                    doc: palette_mouse_key.clone(),
+                    event,
+                })),
                 _ => None,
             })
             .on_key(move |event| {
@@ -1472,15 +2495,13 @@ pub fn build_gfx_paint_document(
                         if !modifiers.ctrl =>
                     {
                         Some(Msg::Paint(PaintMsg::PaletteKey {
-                            doc: palette_key.clone(),
+                            doc: palette_key_key.clone(),
                             event: event.clone(),
                         }))
                     }
-                    bevel::Key::Char(c)
-                        if !modifiers.ctrl && is_paint_shortcut_char(c) =>
-                    {
+                    bevel::Key::Char(c) if !modifiers.ctrl && is_paint_shortcut_char(c) => {
                         Some(Msg::Paint(PaintMsg::Key {
-                            doc: palette_key.clone(),
+                            doc: palette_key_key.clone(),
                             event: event.clone(),
                         }))
                     }
@@ -1488,21 +2509,13 @@ pub fn build_gfx_paint_document(
                 }
             }),
     );
-    let current_swatch = ui.add(
-        side_panel,
-        Canvas::new()
-            .accessible_name("Current Colour")
-            .hint("The colour the painting tools use")
-            .bounds(8, 406, 22, 22),
-    );
     let hex_edit = ui.add(
         side_panel,
         Edit::new("#ff0000")
             .max_length(7)
             .placeholder("#rrggbb")
             .accessible_name("Hex Colour")
-            .hint("Type a colour as #rrggbb")
-            .bounds(34, 406, 76, 21)
+            .bounds(34, 344, 70, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |text| {
@@ -1516,75 +2529,180 @@ pub fn build_gfx_paint_document(
     let more_button = ui.add(
         side_panel,
         Button::new("More Colours\u{2026}")
-            .hint("Choose any colour in the colour dialog")
-            .bounds(114, 406, 106, 22)
+            .accessible_name("More Colours")
+            .hint("Choose any colour")
+            .bounds(108, 344, 112, 22)
             .on_click(Msg::Paint(PaintMsg::MoreColours {
                 doc: doc_key.clone(),
             })),
     );
-    let default_colour = PALETTE[9];
+
+    let canvas_host = ui.add(
+        body,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(60, 0, 320, 400),
+    );
+    let mouse_key = doc_key.clone();
+    let key_key = doc_key.clone();
+    let canvas = ui.add(
+        canvas_host,
+        Canvas::new()
+            .focusable(true)
+            .cursor_shape(Cursor::Crosshair)
+            .accessible_name("Paint Canvas")
+            .bounds(0, 0, 320, 400)
+            .on_mouse(move |event| {
+                Some(Msg::Paint(PaintMsg::Mouse {
+                    doc: mouse_key.clone(),
+                    event,
+                }))
+            })
+            .on_key(move |event| {
+                let m = event.modifiers;
+                let handled = match event.key {
+                    bevel::Key::Space => true,
+                    bevel::Key::Escape
+                    | bevel::Key::Delete
+                    | bevel::Key::PageUp
+                    | bevel::Key::PageDown => event.pressed,
+                    bevel::Key::Char(ch) if m.ctrl && ch.eq_ignore_ascii_case(&'a') => {
+                        event.pressed
+                    }
+                    bevel::Key::Char(ch) if !m.ctrl && !m.alt && !m.logo => {
+                        event.pressed
+                            && (is_paint_shortcut_char(ch)
+                                || ch == '0'
+                                || PaintTool::from_shortcut(ch, m.shift).is_some())
+                    }
+                    _ => false,
+                };
+                handled.then(|| {
+                    Msg::Paint(PaintMsg::Key {
+                        doc: key_key.clone(),
+                        event: event.clone(),
+                    })
+                })
+            }),
+    );
+
+    let buttons = PaintButtons {
+        tools: tool_buttons,
+        zoom_in,
+        zoom_out,
+        zoom_fit,
+        flip_h,
+        flip_v,
+        onion,
+        layer_add: layer_buttons[0],
+        layer_delete: layer_buttons[1],
+        layer_duplicate: layer_buttons[2],
+        layer_rename: layer_buttons[3],
+        layer_up: layer_buttons[4],
+        layer_down: layer_buttons[5],
+        layer_merge: layer_buttons[6],
+    };
     let mut document = GfxPaintDocument {
         file: file.to_owned(),
         entry_id,
         title,
+        frames: Vec::new(),
+        current_frame: 0,
         layers: Vec::new(),
         selected: 0,
         key: PaintKey::Black,
-        key_ready: false,
         tool: PaintTool::Pencil,
         brush_size: 1,
         color: default_colour,
         recent: vec![default_colour],
         zoom: 1,
+        onion_skin: false,
         hover: None,
         focus: None,
-        pending_focus_scroll: false,
-        pending_fit: true,
         view_size: (0, 0),
-        canvas_view_size: (0, 0),
-        layer_list_width: 210,
-        buttons: PaintButtons {
-            tools: tool_buttons,
-            undo,
-            redo,
-            zoom_in: zoom_in.unwrap_or(undo),
-            zoom_out: zoom_out.unwrap_or(undo),
-            zoom_fit: zoom_fit.unwrap_or(undo),
-            zoom_actual: zoom_actual.unwrap_or(undo),
-            clear: clear.unwrap_or(undo),
-        },
+        canvas_size: (320, 400),
+        preview_size: (212, 110),
+        layer_list_width: 196,
+        palette_width: 212,
+        buttons,
+        brush_label,
         brush_spin,
-        info_label,
-        hover_label,
+        zoom_label,
         canvas,
-        scroll,
         layers_canvas,
         layers_scroll,
-        layers_label,
-        composite_label,
-        composite_canvas,
-        colour_label,
+        frame_canvas,
+        frame_scroll,
+        frame_strip: strip_panel,
+        frame_splitter,
+        tool_strip,
+        side_panel,
         palette_canvas,
         current_swatch,
         hex_edit,
         more_button,
         preview,
         canvas_host,
-        side_panel,
+        layers_buttons_panel,
         display_cache: None,
-        composite_cache: None,
-        composite_dirty: true,
-        checker_cache: None,
+        onion_cache: None,
+        base_resource: None,
         iso_ground: None,
         drag: None,
+        drag_before_layers: None,
+        drag_selection: None,
+        space_down: false,
+        layer_drag: None,
+        layer_drop: None,
+        unsaved_frames: BTreeSet::new(),
+        thumb_invalid: BTreeSet::new(),
+        frame_rows: Vec::new(),
+        frame_cols: Vec::new(),
+        frame_cells: Vec::new(),
+        frame_row_of: Vec::new(),
+        frame_col_of: Vec::new(),
+        frame_grid_size: (400, FRAME_HEADER_H + FRAME_ROW_H + 4),
+        frame_hovered: None,
+        pending_fit: true,
+        preview_label,
+        layers_label,
+        colour_label,
     };
     reload_paint_document(ui, &mut document, project, root, source);
     (panel, document)
 }
 
+/// Redraws the save marks in a paint document's frame strip.
+pub(crate) fn refresh_paint_marks(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+    draw_frame_grid(ui, doc);
+}
+
+fn tool_icon(tool: PaintTool) -> Icon {
+    match tool {
+        PaintTool::Select => Icon::Select,
+        PaintTool::Move => Icon::Move,
+        PaintTool::Pencil => Icon::Pencil,
+        PaintTool::Brush => Icon::Brush,
+        PaintTool::Eraser => Icon::Eraser,
+        PaintTool::Fill => Icon::Fill,
+        PaintTool::EyeDropper => Icon::EyeDropper,
+        PaintTool::Line => Icon::Line,
+        PaintTool::Rectangle => Icon::Rectangle,
+        PaintTool::RectangleFilled => Icon::RectangleFilled,
+    }
+}
+
+/// Keys the paint canvas handles as plain characters (tools, brush size, zoom).
+pub fn is_paint_shortcut_char(c: char) -> bool {
+    matches!(
+        c.to_ascii_lowercase(),
+        's' | 'm' | 'p' | 'b' | 'e' | 'f' | 'i' | 'l' | 'r'
+    ) || matches!(c, '[' | ']' | '+' | '=' | '-' | '_')
+}
+
 impl App {
     /// Opens the paint canvas for one graphics entry, optionally selecting a
-    /// sheet frame's resource layer and outlining its rectangle.
+    /// sheet frame by its resource and rectangle.
     pub(crate) fn open_gfx_paint(
         &mut self,
         ui: &mut Ui<Msg>,
@@ -1612,33 +2730,23 @@ impl App {
             let Some(source) = self.bitmaps.as_ref() else {
                 return;
             };
+            let project = open.project.clone();
             let Some(paint) = self.documents[index].paint.as_mut() else {
                 return;
             };
             if let Some(resource) = focus_resource {
                 paint.focus = focus_frame.map(|rect| (resource, rect));
-                if let Some(layer_index) = paint
-                    .layers
-                    .iter()
-                    .position(|layer| layer.resource == resource)
-                {
-                    if paint.selected != layer_index {
-                        paint.selected = layer_index;
-                        paint.display_cache = None;
-                        paint.hover = None;
-                        ui[paint.scroll].scroll_to(Point::new(0, 0));
-                    }
-                    paint.pending_focus_scroll = focus_frame.is_some();
+                let target = paint.frames.iter().position(|frame| {
+                    frame.resource == resource && focus_frame.is_none_or(|rect| frame.rect == rect)
+                });
+                if let Some(target) = target {
+                    switch_frame(ui, paint, &project, source, target);
                 }
             }
-            refresh_paint_ui(ui, paint, &open.project, source);
-            if paint.pending_focus_scroll && paint.view_size.0 > 0 {
-                paint.pending_focus_scroll = false;
-                scroll_to_focus(ui, paint);
-            }
-            ensure_layer_visible(ui, paint);
+            refresh_paint_ui(ui, paint, &project, source);
             let canvas = paint.canvas;
             ui.focus(canvas);
+            update_paint_status(ui, self.status, paint);
         }
     }
 
@@ -1660,71 +2768,117 @@ impl App {
         self.paint_color_form = Some(form);
     }
 
+    fn open_paint_rename_dialog(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        if let Some(old) = self.paint_rename.take() {
+            ui.close(old.form);
+        }
+        let Some(doc) = paint_doc_ref(&self.documents, key) else {
+            return;
+        };
+        let Some(layer) = doc.layers.get(doc.selected) else {
+            return;
+        };
+        let current = layer.name.clone();
+        let doc_key = key.clone();
+        let width = 340;
+        let height = 126;
+        let mut form = ui
+            .form()
+            .caption("Rename Layer")
+            .size(width, height)
+            .border(BorderStyle::Dialog)
+            .modal(self.form)
+            .centered()
+            .on_result({
+                let doc = doc_key.clone();
+                move |result| {
+                    Msg::Paint(PaintMsg::RenameResult {
+                        doc: doc.clone(),
+                        result,
+                    })
+                }
+            });
+        form.add(
+            Label::new("Layer name:")
+                .show_accel_char(false)
+                .bounds(12, 14, width - 24, 16),
+        );
+        let text_doc = doc_key.clone();
+        let edit = form.add(
+            Edit::new(current.as_str())
+                .max_length(48)
+                .accessible_name("Layer Name")
+                .bounds(12, 34, width - 24, 22)
+                .on_change(move |text| {
+                    Msg::Paint(PaintMsg::RenameText {
+                        doc: text_doc.clone(),
+                        text,
+                    })
+                }),
+        );
+        form.add(
+            Button::new("OK")
+                .default(true)
+                .modal_result(ModalResult::Ok)
+                .bounds(width - 12 - 78 - 8 - 78, height - 36, 78, 23),
+        );
+        form.add(
+            Button::new("Cancel")
+                .cancel(true)
+                .modal_result(ModalResult::Cancel)
+                .bounds(width - 12 - 78, height - 36, 78, 23),
+        );
+        let form_id = form.id();
+        form.ui().focus(edit);
+        form.ui()[edit].select_all();
+        self.paint_rename = Some(PaintRenameDialog {
+            form: form_id,
+            doc: doc_key,
+            text: current.clone(),
+            original: current,
+        });
+    }
+
     /// Dispatches messages from the graphics paint canvas document.
     pub(crate) fn handle_paint_message(&mut self, ui: &mut Ui<Msg>, message: PaintMsg) {
         match message {
             PaintMsg::Tool { doc, tool } => {
                 if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
                     paint.tool = tool;
+                    if tool != PaintTool::Pencil && tool != PaintTool::Brush {
+                        // keep brush size for the tools that use it
+                    }
+                    update_paint_labels(ui, paint);
                     update_paint_buttons(ui, paint);
+                    let line = paint_status_line(paint);
+                    status::set_message(ui, self.status, line);
+                } else {
+                    status::set_message(ui, self.status, format!("{} selected", tool.caption()));
                 }
-                status::set_message(ui, self.status, format!("{} selected", tool.caption()));
             }
             PaintMsg::BrushSize { doc, size } => {
                 let size = size.clamp(1, MAX_BRUSH) as u8;
                 if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
                     paint.brush_size = size;
-                    update_paint_buttons(ui, paint);
+                    update_paint_labels(ui, paint);
                 }
                 status::set_message(ui, self.status, format!("Brush size {size}"));
             }
-            PaintMsg::Action { doc, action } => match action {
-                PaintAction::ClearLayer => {
-                    let mut commit = None;
-                    if let Some(paint) = paint_doc_mut(&mut self.documents, &doc)
-                        && let Some(layer) = paint.layers.get(paint.selected)
-                    {
-                        let before = layer.image.clone();
-                        let mut after = before.clone();
-                        if gfx_paint::clear_image(&mut after, paint.key) && before != after {
-                            commit = Some((paint.selected, before, after, "Cleared layer"));
-                        }
-                    }
-                    if let Some((layer, before, after, verb)) = commit {
-                        commit_layer_image(self, ui, &doc, layer, &before, &after, verb);
-                    } else {
-                        status::set_message(ui, self.status, "The layer is already clear");
-                    }
-                }
-                action => {
+            PaintMsg::OnionSkin { doc, checked } => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
+                    paint.onion_skin = checked;
+                    paint.onion_cache = None;
                     let Some(open) = self.open.as_ref() else {
                         return;
                     };
-                    let project = &open.project;
-                    let Some(paint) = paint_doc_mut(&mut self.documents, &doc) else {
+                    let Some(source) = self.bitmaps.as_ref() else {
                         return;
                     };
-                    match action {
-                        PaintAction::ZoomIn => zoom_step(paint, 1),
-                        PaintAction::ZoomOut => zoom_step(paint, -1),
-                        PaintAction::ZoomFit => {
-                            paint.zoom =
-                                fit_zoom(paint, paint.canvas_view_size.0, paint.canvas_view_size.1);
-                            ui[paint.scroll].scroll_to(Point::new(0, 0));
-                        }
-                        PaintAction::ZoomActual => {
-                            paint.zoom = 1;
-                            ui[paint.scroll].scroll_to(Point::new(0, 0));
-                        }
-                        PaintAction::ClearLayer => {}
-                    }
-                    draw_paint_canvas(ui, paint);
-                    update_paint_labels(ui, paint, project);
+                    ensure_onion_cache(paint, &open.project, source);
+                    draw_checker_and_canvas(ui, paint);
                     update_paint_buttons(ui, paint);
-                    let zoom = paint.zoom.saturating_mul(100);
-                    status::set_message(ui, self.status, format!("Zoom {zoom}%"));
                 }
-            },
+            }
             PaintMsg::HexChanged { doc, text } => {
                 if let Some(color) = parse_hex_colour(&text)
                     && let Some(paint) = paint_doc_mut(&mut self.documents, &doc)
@@ -1814,129 +2968,511 @@ impl App {
                     set_colour(ui, paint, color, false);
                 }
             }
-            PaintMsg::LayerClick { doc, point } => {
-                let Some(open) = self.open.as_ref() else {
-                    return;
-                };
-                let Some(source) = self.bitmaps.as_ref() else {
-                    return;
-                };
-                let Some(paint) = paint_doc_mut(&mut self.documents, &doc) else {
-                    return;
-                };
-                let row = point.y.div_euclid(LAYER_ROW);
-                if row < 0 || row as usize >= paint.layers.len() {
-                    return;
-                }
-                let row = row as usize;
-                if point.x < 18 {
-                    paint.layers[row].visible = !paint.layers[row].visible;
-                    paint.composite_dirty = true;
-                    draw_layers_canvas(ui, paint);
-                    draw_composite_canvas(ui, paint);
-                    refresh_paint_preview(ui, paint, source);
-                } else {
-                    let old_selected = paint.selected;
-                    set_layer(paint, row);
-                    if paint.selected != old_selected {
-                        ui[paint.scroll].scroll_to(Point::new(0, 0));
-                    }
-                    refresh_paint_ui(ui, paint, &open.project, source);
-                    ensure_layer_visible(ui, paint);
-                }
-            }
-            PaintMsg::LayerKey { doc, event } => {
-                if !event.pressed {
-                    return;
-                }
-                let Some(open) = self.open.as_ref() else {
-                    return;
-                };
-                let Some(source) = self.bitmaps.as_ref() else {
-                    return;
-                };
-                let Some(paint) = paint_doc_mut(&mut self.documents, &doc) else {
-                    return;
-                };
-                if paint.layers.is_empty() {
-                    return;
-                }
-                let len = paint.layers.len();
-                match event.key {
-                    bevel::Key::Up => {
-                        let target = paint.selected.saturating_sub(1);
-                        set_layer(paint, target);
-                    }
-                    bevel::Key::Down => {
-                        let target = (paint.selected + 1).min(len - 1);
-                        set_layer(paint, target);
-                    }
-                    bevel::Key::Home => set_layer(paint, 0),
-                    bevel::Key::End => set_layer(paint, len - 1),
-                    bevel::Key::Space => {
-                        let visible = paint.layers[paint.selected].visible;
-                        paint.layers[paint.selected].visible = !visible;
-                        paint.composite_dirty = true;
-                    }
-                    _ => return,
-                }
-                ui[paint.scroll].scroll_to(Point::new(0, 0));
-                refresh_paint_ui(ui, paint, &open.project, source);
-                ensure_layer_visible(ui, paint);
+            PaintMsg::Action { doc, action } => {
+                self.handle_paint_action(ui, &doc, action);
             }
             PaintMsg::Key { doc, event } => {
-                if !event.pressed {
+                self.handle_paint_key(ui, &doc, &event);
+            }
+            PaintMsg::Mouse { doc, event } => {
+                self.handle_paint_mouse(ui, &doc, event);
+            }
+            PaintMsg::LayerMouse { doc, event } => {
+                self.handle_paint_layer_mouse(ui, &doc, event);
+            }
+            PaintMsg::LayerKey { doc, event } => {
+                self.handle_paint_layer_key(ui, &doc, &event);
+            }
+            PaintMsg::LayerAction { doc, action } => {
+                self.handle_paint_layer_action(ui, &doc, action);
+            }
+            PaintMsg::RenameText { doc, text } => {
+                if let Some(dialog) = self.paint_rename.as_mut()
+                    && dialog.doc == doc
+                {
+                    dialog.text = text;
+                }
+            }
+            PaintMsg::RenameResult { doc, result } => {
+                let Some(dialog) = self.paint_rename.take() else {
+                    return;
+                };
+                if ui.form_rect(dialog.form).is_some() {
+                    ui.close(dialog.form);
+                }
+                if dialog.doc != doc || result != ModalResult::Ok {
                     return;
                 }
+                let name = dialog.text.trim().to_owned();
+                if name.is_empty() {
+                    status::set_message(ui, self.status, "Type a layer name");
+                    return;
+                }
+                if name == dialog.original {
+                    return;
+                }
+                self.paint_rename_layer(ui, &doc, name);
+            }
+            PaintMsg::FrameMouse { doc, event } => {
+                self.handle_paint_frame_mouse(ui, &doc, event);
+            }
+            PaintMsg::FrameKey { doc, event } => {
+                self.handle_paint_frame_key(ui, &doc, &event);
+            }
+            PaintMsg::Resize { doc, width, height } => {
                 let Some(open) = self.open.as_ref() else {
                     return;
                 };
-                let Some(paint) = paint_doc_mut(&mut self.documents, &doc) else {
+                let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let mut changed_zoom = false;
-                let mut message: Option<String> = None;
-                match event.key {
-                    bevel::Key::Escape => {
-                        if let Some(drag) = paint.drag.take() {
-                            if let PaintDrag::Stroke { layer, before, .. } = drag {
-                                if let Some(state) = paint.layers.get_mut(layer) {
-                                    state.image = before;
-                                }
-                                if let Some(state) = paint.layers.get(layer)
-                                    && let Some(source) = self.bitmaps.as_ref()
-                                {
-                                    source.clear_draft_image(&paint.file, state.resource);
-                                }
-                                invalidate_caches(paint);
-                                if let Some(source) = self.bitmaps.as_ref() {
-                                    refresh_paint_preview(ui, paint, source);
-                                }
-                            }
-                            message = Some("Cancelled".to_owned());
+                let project = open.project.clone();
+                if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
+                    layout_paint_document(ui, paint, width, height);
+                    refresh_preview_with_project(ui, paint, &project, source);
+                    update_paint_labels(ui, paint);
+                    update_paint_buttons(ui, paint);
+                }
+            }
+        }
+    }
+}
+#[derive(Debug, Clone)]
+struct FrameContext {
+    resource: u32,
+    slice: usize,
+    rect: SheetRect,
+    id: (u32, usize),
+}
+
+fn current_frame_context(doc: &GfxPaintDocument) -> Option<FrameContext> {
+    doc.frames.get(doc.current_frame).map(|frame| FrameContext {
+        resource: frame.resource,
+        slice: frame.slice,
+        rect: frame.rect,
+        id: (frame.resource, frame.slice),
+    })
+}
+
+fn layers_equal(a: &[PaintLayer], b: &[PaintLayer]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(left, right)| {
+            left.name == right.name && left.visible == right.visible && left.image == right.image
+        })
+}
+
+fn commit_current_layers(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    key: &DocKey,
+    before_layers: Vec<PaintLayer>,
+    verb: &str,
+) -> bool {
+    let (after_layers, ctx, file, key_paint) = {
+        let Some(paint) = paint_doc_ref(&app.documents, key) else {
+            return false;
+        };
+        let Some(ctx) = current_frame_context(paint) else {
+            return false;
+        };
+        (paint.layers.clone(), ctx, paint.file.clone(), paint.key)
+    };
+    if layers_equal(&before_layers, &after_layers) {
+        return false;
+    }
+    let Some(open) = app.open.as_ref() else {
+        return false;
+    };
+    let project = open.project.clone();
+    let root = open.path.to_string_lossy().into_owned();
+    let before_png = match project.gfx_png_bytes(&NativeFs, &root, &file, ctx.resource) {
+        Ok(png) => png,
+        Err(error) => {
+            app.show_gfx_error(
+                ui,
+                "Graphics Error",
+                &format!("Could not read the frame bitmap: {error}"),
+            );
+            return false;
+        }
+    };
+    let Some(format) = project.gfx_format(&file, ctx.resource).cloned() else {
+        app.show_gfx_error(
+            ui,
+            "Graphics Error",
+            "The frame bitmap has no stored format.",
+        );
+        return false;
+    };
+    let mut resource_image = match project.gfx_load_image(&NativeFs, &root, &file, ctx.resource) {
+        Ok(image) => image,
+        Err(error) => {
+            app.show_gfx_error(
+                ui,
+                "Graphics Error",
+                &format!("Could not read the frame bitmap: {error}"),
+            );
+            return false;
+        }
+    };
+    let flat = flatten_layers(&after_layers, ctx.rect.width, ctx.rect.height, key_paint);
+    if let Err(error) = gfx_sheet::paste_image(&mut resource_image, ctx.rect, &flat) {
+        app.show_gfx_error(ui, "Graphics Error", &error);
+        return false;
+    }
+    let after_png = match encode_png(&resource_image) {
+        Ok(png) => png,
+        Err(error) => {
+            app.show_gfx_error(
+                ui,
+                "Graphics Error",
+                &format!("Could not encode the frame bitmap: {error}"),
+            );
+            return false;
+        }
+    };
+    let layers_before = match layers_snapshot(&before_layers, ctx.rect) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            app.show_gfx_error(ui, "Graphics Error", &error);
+            return false;
+        }
+    };
+    let layers_after = match layers_snapshot(&after_layers, ctx.rect) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            app.show_gfx_error(ui, "Graphics Error", &error);
+            return false;
+        }
+    };
+    let command = Command::SetGfxFrame {
+        file: file.clone(),
+        entry_id: {
+            let Some(paint) = paint_doc_ref(&app.documents, key) else {
+                return false;
+            };
+            paint.entry_id
+        },
+        resource: ctx.resource,
+        slice: ctx.slice,
+        bitmap_before: Some(GfxSnapshot {
+            png: before_png,
+            format: format.clone(),
+        }),
+        bitmap_after: Some(GfxSnapshot {
+            png: after_png,
+            format,
+        }),
+        layers_before,
+        layers_after,
+    };
+    if let Some(paint) = paint_doc_mut(&mut app.documents, key) {
+        paint.thumb_invalid.insert(ctx.id);
+        paint.unsaved_frames.insert(ctx.id);
+        invalidate_caches(paint);
+    }
+    match app.execute_command(ui, key, command, false) {
+        Ok(()) => {
+            status::set_message(ui, app.status, verb.to_owned());
+            true
+        }
+        Err(error) => {
+            if let Some(paint) = paint_doc_mut(&mut app.documents, key) {
+                paint.layers = before_layers;
+                paint.drag = None;
+                paint.drag_before_layers = None;
+                paint.drag_selection = None;
+                invalidate_caches(paint);
+                draw_checker_and_canvas(ui, paint);
+                draw_layers_canvas(ui, paint);
+            }
+            app.show_gfx_error(ui, "Graphics Error", &error);
+            false
+        }
+    }
+}
+
+fn set_tool_state(
+    ui: &mut Ui<Msg>,
+    app_status: Handle<bevel::StatusBar>,
+    doc: &mut GfxPaintDocument,
+    tool: PaintTool,
+) {
+    doc.tool = tool;
+    update_paint_labels(ui, doc);
+    update_paint_buttons(ui, doc);
+    status::set_message(ui, app_status, paint_status_line(doc));
+}
+
+fn unique_layer_name(layers: &[PaintLayer], base: &str) -> String {
+    let mut candidate = base.to_owned();
+    let mut number = 2;
+    while layers.iter().any(|layer| layer.name == candidate) {
+        candidate = format!("{base} {number}");
+        number += 1;
+    }
+    candidate
+}
+
+fn new_layer_name(layers: &[PaintLayer]) -> String {
+    let mut n = 1;
+    loop {
+        let candidate = format!("Layer {n}");
+        if !layers.iter().any(|layer| layer.name == candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+fn transparent_layer(width: u32, height: u32, key: PaintKey) -> Rgba8Image {
+    let pixel = key.erase_pixel();
+    Rgba8Image {
+        width,
+        height,
+        pixels: pixel.repeat((width as usize) * (height as usize)),
+    }
+}
+
+impl App {
+    fn handle_paint_action(&mut self, ui: &mut Ui<Msg>, key: &DocKey, action: PaintAction) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        match action {
+            PaintAction::ZoomIn => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    zoom_step(paint, 1);
+                    after_zoom_change(ui, paint, &project, &source);
+                    let zoom = paint.zoom.saturating_mul(100);
+                    status::set_message(ui, self.status, format!("Zoom {zoom}%"));
+                }
+            }
+            PaintAction::ZoomOut => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    zoom_step(paint, -1);
+                    after_zoom_change(ui, paint, &project, &source);
+                    let zoom = paint.zoom.saturating_mul(100);
+                    status::set_message(ui, self.status, format!("Zoom {zoom}%"));
+                }
+            }
+            PaintAction::ZoomFit => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    let (width, height) = paint.canvas_size;
+                    let fit = fit_zoom(paint, width, height).max(1);
+                    if let Some(view) = paint.frame_view_mut() {
+                        view.zoom = fit;
+                        view.pan = Point::new(0, 0);
+                        view.fitted = true;
+                    }
+                    paint.sync_zoom_field();
+                    invalidate_caches(paint);
+                    after_zoom_change(ui, paint, &project, &source);
+                    status::set_message(ui, self.status, format!("Zoom {}%", fit * 100));
+                }
+            }
+            PaintAction::ZoomActual => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    if let Some(view) = paint.frame_view_mut() {
+                        view.zoom = 1;
+                        view.pan = Point::new(0, 0);
+                        view.fitted = true;
+                    }
+                    paint.sync_zoom_field();
+                    invalidate_caches(paint);
+                    after_zoom_change(ui, paint, &project, &source);
+                    status::set_message(ui, self.status, "Zoom 100%");
+                }
+            }
+            PaintAction::ClearLayer => {
+                let before = {
+                    let Some(paint) = paint_doc_ref(&self.documents, key) else {
+                        return;
+                    };
+                    let Some(layer) = paint.layers.get(paint.selected) else {
+                        return;
+                    };
+                    let _ = layer;
+                    paint.layers.clone()
+                };
+                {
+                    let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+                        return;
+                    };
+                    let (width, height) = frame_dims(paint);
+                    let clear = transparent_layer(width, height, paint.key);
+                    if let Some(layer) = paint.layers.get_mut(paint.selected) {
+                        layer.image = clear;
+                    }
+                    invalidate_caches(paint);
+                    update_paint_draft(&source, paint);
+                    draw_checker_and_canvas(ui, paint);
+                    refresh_preview_with_project(ui, paint, &project, &source);
+                }
+                let changed = commit_current_layers(self, ui, key, before, "Cleared layer");
+                if !changed {
+                    status::set_message(ui, self.status, "The layer is already clear");
+                }
+            }
+            PaintAction::FlipHorizontal | PaintAction::FlipVertical => {
+                let horizontal = action == PaintAction::FlipHorizontal;
+                let before = {
+                    let Some(paint) = paint_doc_ref(&self.documents, key) else {
+                        return;
+                    };
+                    paint.layers.clone()
+                };
+                {
+                    let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+                        return;
+                    };
+                    for layer in &mut paint.layers {
+                        if let Some(flipped) = gfx_layers::flip_image(&layer.image, horizontal) {
+                            layer.image = flipped;
                         }
                     }
-                    bevel::Key::Char(ch) => match ch.to_ascii_lowercase() {
-                        'p' => {
-                            paint.tool = PaintTool::Pencil;
-                            message = Some("Pencil selected".to_owned());
+                    if let Some(view) = paint.frame_view_mut() {
+                        view.selection = None;
+                    }
+                    paint.drag_selection = None;
+                    invalidate_caches(paint);
+                    update_paint_draft(&source, paint);
+                    draw_checker_and_canvas(ui, paint);
+                    draw_layers_canvas(ui, paint);
+                    refresh_preview_with_project(ui, paint, &project, &source);
+                }
+                commit_current_layers(
+                    self,
+                    ui,
+                    key,
+                    before,
+                    if horizontal {
+                        "Flipped frame horizontally"
+                    } else {
+                        "Flipped frame vertically"
+                    },
+                );
+            }
+            PaintAction::SelectAll => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    let (width, height) = frame_dims(paint);
+                    if width > 0 && height > 0 {
+                        if let Some(view) = paint.frame_view_mut() {
+                            view.selection = Some(SheetRect::new(0, 0, width, height));
                         }
-                        'b' => {
-                            paint.tool = PaintTool::Brush;
-                            message = Some("Brush selected".to_owned());
+                        draw_checker_and_canvas(ui, paint);
+                        status::set_message(ui, self.status, "Selected the whole frame");
+                    }
+                }
+            }
+            PaintAction::ClearSelection => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    if let Some(view) = paint.frame_view_mut() {
+                        view.selection = None;
+                    }
+                    paint.drag_selection = None;
+                    draw_checker_and_canvas(ui, paint);
+                    status::set_message(ui, self.status, "Selection cleared");
+                }
+            }
+            PaintAction::DeleteSelection => {
+                self.paint_delete_selection(ui, key);
+            }
+            PaintAction::CopySelection => {
+                self.paint_copy_selection(ui, key, false);
+            }
+            PaintAction::CutSelection => {
+                self.paint_copy_selection(ui, key, true);
+            }
+            PaintAction::Paste => {
+                self.paint_paste_clipboard(ui, key);
+            }
+            PaintAction::PreviousFrame | PaintAction::NextFrame => {
+                let delta = if action == PaintAction::NextFrame {
+                    1
+                } else {
+                    -1
+                };
+                self.paint_switch_relative(ui, key, delta);
+            }
+        }
+    }
+
+    fn handle_paint_key(&mut self, ui: &mut Ui<Msg>, key: &DocKey, event: &bevel::KeyEvent) {
+        if event.key == bevel::Key::Space {
+            if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                paint.space_down = event.pressed;
+            }
+            return;
+        }
+        if !event.pressed {
+            return;
+        }
+        let modifiers = event.modifiers;
+        match event.key {
+            bevel::Key::Escape => {
+                let mut restored = false;
+                let mut cleared = false;
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    if paint.drag.take().is_some() {
+                        if let Some(before) = paint.drag_before_layers.take() {
+                            paint.layers = before;
+                            restored = true;
                         }
-                        'e' => {
-                            paint.tool = PaintTool::Eraser;
-                            message = Some("Eraser selected".to_owned());
+                        paint.drag_selection = None;
+                        paint.space_down = false;
+                        invalidate_caches(paint);
+                        if let Some(source) = self.bitmaps.as_ref() {
+                            clear_paint_draft(source, paint);
                         }
-                        'f' => {
-                            paint.tool = PaintTool::Fill;
-                            message = Some("Fill selected".to_owned());
-                        }
-                        'i' => {
-                            paint.tool = PaintTool::EyeDropper;
-                            message = Some("Eye Dropper selected".to_owned());
-                        }
+                        draw_checker_and_canvas(ui, paint);
+                        draw_layers_canvas(ui, paint);
+                    } else if let Some(view) = paint.frame_view_mut()
+                        && view.selection.take().is_some()
+                    {
+                        cleared = true;
+                        paint.drag_selection = None;
+                        draw_checker_and_canvas(ui, paint);
+                    }
+                }
+                if restored {
+                    status::set_message(ui, self.status, "Cancelled");
+                } else if cleared {
+                    status::set_message(ui, self.status, "Selection cleared");
+                }
+            }
+            bevel::Key::Delete => {
+                self.handle_paint_action(ui, key, PaintAction::DeleteSelection);
+            }
+            bevel::Key::PageUp => {
+                self.handle_paint_action(ui, key, PaintAction::PreviousFrame);
+            }
+            bevel::Key::PageDown => {
+                self.handle_paint_action(ui, key, PaintAction::NextFrame);
+            }
+            bevel::Key::Char(ch) if modifiers.ctrl && ch.eq_ignore_ascii_case(&'a') => {
+                self.handle_paint_action(ui, key, PaintAction::SelectAll);
+            }
+            bevel::Key::Char(ch) if !modifiers.ctrl && !modifiers.alt && !modifiers.logo => {
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.clone() else {
+                    return;
+                };
+                if let Some(tool) = PaintTool::from_shortcut(ch, modifiers.shift) {
+                    if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                        set_tool_state(ui, self.status, paint, tool);
+                    }
+                    return;
+                }
+                let mut changed_zoom = false;
+                let mut message: Option<String> = None;
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    match ch {
                         '[' => {
                             paint.brush_size = paint.brush_size.saturating_sub(1).max(1);
                             message = Some(format!("Brush size {}", paint.brush_size));
@@ -1956,155 +3492,1074 @@ impl App {
                             changed_zoom = true;
                             message = Some(format!("Zoom {}%", paint.zoom.saturating_mul(100)));
                         }
+                        '0' => {
+                            let (width, height) = paint.canvas_size;
+                            let fit = fit_zoom(paint, width, height).max(1);
+                            if let Some(view) = paint.frame_view_mut() {
+                                view.zoom = fit;
+                                view.pan = Point::new(0, 0);
+                                view.fitted = true;
+                            }
+                            paint.sync_zoom_field();
+                            invalidate_caches(paint);
+                            changed_zoom = true;
+                            message = Some(format!("Zoom {}%", fit * 100));
+                        }
                         _ => {}
-                    },
-                    _ => {}
-                }
-                if changed_zoom {
-                    draw_paint_canvas(ui, paint);
-                    update_paint_labels(ui, paint, &open.project);
-                } else {
-                    update_paint_buttons(ui, paint);
-                    draw_paint_canvas(ui, paint);
-                    update_paint_labels(ui, paint, &open.project);
-                    draw_composite_canvas(ui, paint);
+                    }
+                    if changed_zoom {
+                        after_zoom_change(ui, paint, &project, &source);
+                    } else {
+                        update_paint_labels(ui, paint);
+                    }
                 }
                 if let Some(message) = message {
                     status::set_message(ui, self.status, message);
                 }
             }
-            PaintMsg::Resize { doc, width, height } => {
-                let Some(open) = self.open.as_ref() else {
-                    return;
-                };
-                let Some(paint) = paint_doc_mut(&mut self.documents, &doc) else {
-                    return;
-                };
-                layout_paint_document(ui, paint, width, height);
-                update_paint_labels(ui, paint, &open.project);
-                update_paint_buttons(ui, paint);
+            _ => {}
+        }
+    }
+
+    fn handle_paint_frame_key(&mut self, ui: &mut Ui<Msg>, key: &DocKey, event: &bevel::KeyEvent) {
+        if !event.pressed {
+            return;
+        }
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+            return;
+        };
+        let len = paint.frames.len();
+        if len == 0 {
+            return;
+        }
+        let current = paint.current_frame;
+        let target = match event.key {
+            bevel::Key::Left | bevel::Key::Right | bevel::Key::Up | bevel::Key::Down => {
+                frame_neighbour(paint, current, event.key)
             }
-            PaintMsg::Mouse { doc, event } => {
-                let mut commit: Option<(usize, Rgba8Image, Rgba8Image, &'static str)> = None;
-                let mut picked: Option<[u8; 3]> = None;
-                let mut picked_transparent = false;
-                let mut clear_draft: Option<u32> = None;
-                let source = self.bitmaps.clone();
+            bevel::Key::Home => Some(0),
+            bevel::Key::End => Some(len - 1),
+            bevel::Key::PageUp => current.checked_sub(1),
+            bevel::Key::PageDown => (current + 1 < len).then_some(current + 1),
+            bevel::Key::Enter | bevel::Key::Space => Some(current),
+            _ => None,
+        };
+        if let Some(index) = target {
+            if index != current {
+                switch_frame(ui, paint, &project, &source, index);
+            } else {
+                refresh_paint_ui(ui, paint, &project, &source);
+            }
+            scroll_to_current_frame(ui, paint);
+            update_paint_status(ui, self.status, paint);
+        }
+    }
+
+    fn handle_paint_frame_mouse(&mut self, ui: &mut Ui<Msg>, key: &DocKey, event: MouseEvent) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        match event.kind {
+            MouseKind::Down(MouseButton::Left) => {
+                let target = paint_doc_ref(&self.documents, key)
+                    .and_then(|paint| frame_hit_test(paint, event.position));
+                if let Some(index) = target
+                    && let Some(paint) = paint_doc_mut(&mut self.documents, key)
                 {
-                    let Some(open) = self.open.as_ref() else {
+                    switch_frame(ui, paint, &project, &source, index);
+                    scroll_to_current_frame(ui, paint);
+                    let line = paint_status_line(paint);
+                    status::set_message(ui, self.status, line);
+                }
+            }
+            MouseKind::Move => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    let hovered = frame_hit_test(paint, event.position);
+                    if paint.frame_hovered != hovered {
+                        paint.frame_hovered = hovered;
+                        draw_frame_grid(ui, paint);
+                    }
+                    if let Some(index) = hovered
+                        && let Some(caption) = paint.frame_caption(index)
+                    {
+                        status::set_message(ui, self.status, format!("Frame {caption}"));
+                    }
+                }
+            }
+            MouseKind::Leave => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key)
+                    && paint.frame_hovered.take().is_some()
+                {
+                    draw_frame_grid(ui, paint);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn paint_switch_relative(&mut self, ui: &mut Ui<Msg>, key: &DocKey, delta: i32) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+            let len = paint.frames.len();
+            if len <= 1 {
+                status::set_message(ui, self.status, "This graphic has one frame");
+                return;
+            }
+            let current = paint.current_frame as i32;
+            let target = (current + delta).clamp(0, len as i32 - 1) as usize;
+            if target == paint.current_frame {
+                status::set_message(
+                    ui,
+                    self.status,
+                    if delta < 0 {
+                        "Already at the first frame"
+                    } else {
+                        "Already at the last frame"
+                    },
+                );
+                return;
+            }
+            switch_frame(ui, paint, &project, &source, target);
+            scroll_to_current_frame(ui, paint);
+            let line = paint_status_line(paint);
+            status::set_message(ui, self.status, line);
+        }
+    }
+
+    fn handle_paint_layer_mouse(&mut self, ui: &mut Ui<Msg>, key: &DocKey, event: MouseEvent) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        match event.kind {
+            MouseKind::Down(MouseButton::Left) => {
+                let mut toggle = None;
+                let mut open_rename = false;
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    let len = paint.layers.len();
+                    if len == 0 {
+                        return;
+                    }
+                    let row = event.position.y.div_euclid(LAYER_ROW);
+                    if row < 0 || row as usize >= len {
+                        return;
+                    }
+                    let actual = len - 1 - row as usize;
+                    if event.position.x < EYE_WIDTH {
+                        toggle = Some(actual);
+                    } else {
+                        if paint.selected != actual {
+                            paint.selected = actual;
+                            if let Some(view) = paint.frame_view_mut() {
+                                view.active_layer = actual;
+                            }
+                            draw_layers_canvas(ui, paint);
+                            update_paint_buttons(ui, paint);
+                            scroll_to_current_layer(ui, paint);
+                        }
+                        paint.layer_drag = Some(LayerDrag {
+                            from: actual,
+                            start_y: event.position.y,
+                            moved: false,
+                        });
+                        paint.layer_drop = None;
+                        if event.clicks >= 2 {
+                            open_rename = true;
+                        }
+                    }
+                }
+                if let Some(index) = toggle {
+                    self.paint_toggle_layer(ui, key, index);
+                } else if open_rename {
+                    self.open_paint_rename_dialog(ui, key);
+                }
+            }
+            MouseKind::Move => {
+                let mut redraw = false;
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key)
+                    && let Some(drag) = paint.layer_drag.as_mut()
+                {
+                    if !drag.moved && (event.position.y - drag.start_y).abs() > 4 {
+                        drag.moved = true;
+                    }
+                    if drag.moved {
+                        let len = paint.layers.len().max(1);
+                        let row = event
+                            .position
+                            .y
+                            .div_euclid(LAYER_ROW)
+                            .clamp(0, len as i32 - 1) as usize;
+                        let target = len - 1 - row;
+                        let new_drop = (target != drag.from).then_some(target);
+                        if paint.layer_drop != new_drop {
+                            paint.layer_drop = new_drop;
+                            redraw = true;
+                        }
+                    }
+                }
+                if redraw && let Some(paint) = paint_doc_ref(&self.documents, key) {
+                    let _ = paint;
+                }
+                let _ = project;
+                let _ = source;
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    draw_layers_canvas(ui, paint);
+                }
+            }
+            MouseKind::Up(MouseButton::Left) => {
+                let move_layers = {
+                    let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
                         return;
                     };
-                    let project = &open.project;
-                    let Some(source) = source.as_ref() else {
+                    let target = paint.layer_drop.take();
+                    let drag = paint.layer_drag.take();
+                    paint.layer_drop = None;
+                    drag.and_then(|drag| {
+                        if drag.moved {
+                            target.map(|to| (drag.from, to))
+                        } else {
+                            None
+                        }
+                    })
+                };
+                if let Some((from, to)) = move_layers {
+                    self.paint_move_layer_to(ui, key, from, to);
+                } else if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    draw_layers_canvas(ui, paint);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_paint_layer_key(&mut self, ui: &mut Ui<Msg>, key: &DocKey, event: &bevel::KeyEvent) {
+        if !event.pressed {
+            return;
+        }
+        let modifiers = event.modifiers;
+        if modifiers.ctrl || modifiers.alt || modifiers.logo {
+            return;
+        }
+        if let bevel::Key::Char(ch) = event.key
+            && let Some(tool) = PaintTool::from_shortcut(ch, modifiers.shift)
+        {
+            if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                set_tool_state(ui, self.status, paint, tool);
+            }
+            return;
+        }
+        match event.key {
+            bevel::Key::Up | bevel::Key::Down | bevel::Key::Home | bevel::Key::End => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    let len = paint.layers.len();
+                    if len == 0 {
                         return;
+                    }
+                    let target = match event.key {
+                        bevel::Key::Up => (paint.selected + 1).min(len - 1),
+                        bevel::Key::Down => paint.selected.saturating_sub(1),
+                        bevel::Key::Home => len - 1,
+                        bevel::Key::End => 0,
+                        _ => paint.selected,
                     };
-                    let Some(paint) = self
-                        .documents
-                        .iter_mut()
-                        .find(|document| document.key == doc)
-                        .and_then(|document| document.paint.as_mut())
-                    else {
-                        return;
-                    };
-                    match event.kind {
-                        MouseKind::Enter | MouseKind::Move => {
-                            let (ix, iy) = image_point(paint, event.position);
-                            let new_hover = inside_image(paint, ix, iy).then_some((ix, iy));
-                            let hover_changed = paint.hover != new_hover;
-                            paint.hover = new_hover;
-                            match paint.drag.take() {
-                                Some(PaintDrag::Stroke {
-                                    layer,
-                                    before,
-                                    last,
-                                    size,
-                                    ink,
-                                }) => {
-                                    let mut draft = None;
-                                    if let Some(state) = paint.layers.get_mut(layer) {
+                    if target != paint.selected {
+                        paint.selected = target;
+                        if let Some(view) = paint.frame_view_mut() {
+                            view.active_layer = target;
+                        }
+                        draw_layers_canvas(ui, paint);
+                        update_paint_buttons(ui, paint);
+                        scroll_to_current_layer(ui, paint);
+                        let line = paint_status_line(paint);
+                        status::set_message(ui, self.status, line);
+                    }
+                }
+            }
+            bevel::Key::Space | bevel::Key::Enter => {
+                let index = paint_doc_ref(&self.documents, key).map(|paint| paint.selected);
+                if let Some(index) = index {
+                    self.paint_toggle_layer(ui, key, index);
+                }
+            }
+            bevel::Key::F(2) => {
+                self.open_paint_rename_dialog(ui, key);
+            }
+            bevel::Key::Delete => {
+                self.handle_paint_layer_action(ui, key, PaintLayerAction::Delete);
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_paint_layer_action(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        action: PaintLayerAction,
+    ) {
+        if action == PaintLayerAction::Rename {
+            self.open_paint_rename_dialog(ui, key);
+            return;
+        }
+        self.paint_apply_layer_action(ui, key, action);
+    }
+
+    fn paint_toggle_layer(&mut self, ui: &mut Ui<Msg>, key: &DocKey, index: usize) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let before = {
+            let Some(paint) = paint_doc_ref(&self.documents, key) else {
+                return;
+            };
+            if index >= paint.layers.len() {
+                return;
+            }
+            paint.layers.clone()
+        };
+        let verb = {
+            let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+                return;
+            };
+            paint.layers[index].visible = !paint.layers[index].visible;
+            let verb = if paint.layers[index].visible {
+                "Showed layer"
+            } else {
+                "Hid layer"
+            };
+            invalidate_caches(paint);
+            update_paint_draft(&source, paint);
+            draw_checker_and_canvas(ui, paint);
+            draw_layers_canvas(ui, paint);
+            refresh_preview_with_project(ui, paint, &project, &source);
+            verb
+        };
+        commit_current_layers(self, ui, key, before, verb);
+    }
+
+    fn paint_rename_layer(&mut self, ui: &mut Ui<Msg>, key: &DocKey, name: String) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let before = {
+            let Some(paint) = paint_doc_ref(&self.documents, key) else {
+                return;
+            };
+            paint.layers.clone()
+        };
+        {
+            let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+                return;
+            };
+            let Some(layer) = paint.layers.get_mut(paint.selected) else {
+                return;
+            };
+            layer.name = name;
+            draw_layers_canvas(ui, paint);
+        }
+        commit_current_layers(self, ui, key, before, "Renamed layer");
+        let _ = (project, source);
+    }
+
+    fn paint_move_layer_to(&mut self, ui: &mut Ui<Msg>, key: &DocKey, from: usize, to: usize) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let before = {
+            let Some(paint) = paint_doc_ref(&self.documents, key) else {
+                return;
+            };
+            if from >= paint.layers.len() || to >= paint.layers.len() || from == to {
+                return;
+            }
+            paint.layers.clone()
+        };
+        {
+            let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+                return;
+            };
+            if from >= paint.layers.len() || to >= paint.layers.len() {
+                return;
+            }
+            let layer = paint.layers.remove(from);
+            paint.layers.insert(to, layer);
+            paint.selected = to;
+            if let Some(view) = paint.frame_view_mut() {
+                view.active_layer = to;
+            }
+            paint.layer_drop = None;
+            invalidate_caches(paint);
+            update_paint_draft(&source, paint);
+            draw_checker_and_canvas(ui, paint);
+            draw_layers_canvas(ui, paint);
+            refresh_preview_with_project(ui, paint, &project, &source);
+        }
+        commit_current_layers(self, ui, key, before, "Reordered layers");
+    }
+
+    fn paint_apply_layer_action(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        action: PaintLayerAction,
+    ) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let Some(before) = paint_doc_ref(&self.documents, key).map(|paint| paint.layers.clone())
+        else {
+            return;
+        };
+        let mut verb = "";
+        let mut message: Option<String> = None;
+        {
+            let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+                return;
+            };
+            let len = paint.layers.len();
+            if len == 0 {
+                return;
+            }
+            let selected = paint.selected.min(len - 1);
+            match action {
+                PaintLayerAction::Add => {
+                    let new_image = transparent_layer(
+                        paint.layers[0].image.width,
+                        paint.layers[0].image.height,
+                        paint.key,
+                    );
+                    let name = new_layer_name(&paint.layers);
+                    let insert = (selected + 1).min(len);
+                    paint.layers.insert(
+                        insert,
+                        PaintLayer {
+                            name,
+                            visible: true,
+                            image: new_image,
+                        },
+                    );
+                    paint.selected = insert;
+                    verb = "Added layer";
+                }
+                PaintLayerAction::Delete => {
+                    if len <= 1 {
+                        message = Some("A frame needs at least one layer".to_owned());
+                    } else {
+                        paint.layers.remove(selected);
+                        paint.selected = selected.min(paint.layers.len() - 1);
+                        verb = "Deleted layer";
+                    }
+                }
+                PaintLayerAction::Duplicate => {
+                    let copy = paint.layers[selected].clone();
+                    let name = unique_layer_name(&paint.layers, &format!("{} copy", copy.name));
+                    let insert = (selected + 1).min(len);
+                    paint.layers.insert(
+                        insert,
+                        PaintLayer {
+                            name,
+                            visible: copy.visible,
+                            image: copy.image,
+                        },
+                    );
+                    paint.selected = insert;
+                    verb = "Duplicated layer";
+                }
+                PaintLayerAction::Rename => {}
+                PaintLayerAction::MoveUp => {
+                    if selected + 1 >= len {
+                        message = Some("The layer is already at the top".to_owned());
+                    } else {
+                        paint.layers.swap(selected, selected + 1);
+                        paint.selected = selected + 1;
+                        verb = "Moved layer up";
+                    }
+                }
+                PaintLayerAction::MoveDown => {
+                    if selected == 0 {
+                        message = Some("The layer is already at the bottom".to_owned());
+                    } else {
+                        paint.layers.swap(selected, selected - 1);
+                        paint.selected = selected - 1;
+                        verb = "Moved layer down";
+                    }
+                }
+                PaintLayerAction::MergeDown => {
+                    if selected == 0 {
+                        message = Some("The bottom layer cannot merge down".to_owned());
+                    } else {
+                        let above = paint.layers[selected].clone();
+                        let below = paint.layers.get(selected - 1).cloned();
+                        if let Some(mut below) = below {
+                            let key_paint = paint.key;
+                            for y in 0..below.image.height {
+                                for x in 0..below.image.width {
+                                    let Some(pixel) = pixel_at(&above.image, x as i32, y as i32)
+                                    else {
+                                        continue;
+                                    };
+                                    if key_paint.is_transparent(pixel) {
+                                        continue;
+                                    }
+                                    let at = ((y as usize * below.image.width as usize)
+                                        + x as usize)
+                                        * 4;
+                                    if let Some(slot) = below.image.pixels.get_mut(at..at + 4) {
+                                        slot.copy_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+                                    }
+                                }
+                            }
+                            below.visible = below.visible || above.visible;
+                            paint.layers[selected - 1] = below;
+                            paint.layers.remove(selected);
+                            paint.selected = selected - 1;
+                            verb = "Merged layer down";
+                        }
+                    }
+                }
+            }
+            if !verb.is_empty() {
+                let new_selected = paint.selected;
+                if let Some(view) = paint.frame_view_mut() {
+                    view.active_layer = new_selected;
+                }
+                invalidate_caches(paint);
+                update_paint_draft(&source, paint);
+                draw_checker_and_canvas(ui, paint);
+                draw_layers_canvas(ui, paint);
+                refresh_preview_with_project(ui, paint, &project, &source);
+                scroll_to_current_layer(ui, paint);
+            }
+        }
+        if let Some(message) = message {
+            status::set_message(ui, self.status, message);
+            return;
+        }
+        if verb.is_empty() {
+            return;
+        }
+        commit_current_layers(self, ui, key, before, verb);
+    }
+
+    fn paint_delete_selection(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let (before, selection) = {
+            let Some(paint) = paint_doc_ref(&self.documents, key) else {
+                return;
+            };
+            let Some(selection) = paint.selection() else {
+                status::set_message(ui, self.status, "Select an area first");
+                return;
+            };
+            (paint.layers.clone(), selection)
+        };
+        {
+            let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+                return;
+            };
+            if let Some(layer) = paint.layers.get_mut(paint.selected) {
+                gfx_paint::clear_rect(
+                    &mut layer.image,
+                    selection.x as i32,
+                    selection.y as i32,
+                    selection.width,
+                    selection.height,
+                    paint.key,
+                );
+            }
+            invalidate_caches(paint);
+            update_paint_draft(&source, paint);
+            draw_checker_and_canvas(ui, paint);
+            refresh_preview_with_project(ui, paint, &project, &source);
+        }
+        commit_current_layers(self, ui, key, before, "Deleted selection");
+    }
+
+    fn paint_copy_selection(&mut self, ui: &mut Ui<Msg>, key: &DocKey, cut: bool) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let (before, selection, key_paint, copied, layer_index) = {
+            let Some(paint) = paint_doc_ref(&self.documents, key) else {
+                return;
+            };
+            let Some(layer) = paint.layers.get(paint.selected) else {
+                return;
+            };
+            let (width, height) = frame_dims(paint);
+            let current_selection = paint.selection();
+            if cut && current_selection.is_none() {
+                status::set_message(ui, self.status, "Select an area first");
+                return;
+            }
+            let selection =
+                current_selection.unwrap_or_else(|| SheetRect::new(0, 0, width, height));
+            let Some(image) = gfx_paint::copy_rect(
+                &layer.image,
+                selection.x as i32,
+                selection.y as i32,
+                selection.width,
+                selection.height,
+                paint.key,
+            ) else {
+                status::set_message(ui, self.status, "Nothing to copy");
+                return;
+            };
+            (
+                paint.layers.clone(),
+                selection,
+                paint.key,
+                image,
+                paint.selected,
+            )
+        };
+        self.paint_clipboard = Some(PaintClipboard { image: copied });
+        if !cut {
+            status::set_message(ui, self.status, "Copied selection");
+            return;
+        }
+        {
+            let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+                return;
+            };
+            if let Some(layer) = paint.layers.get_mut(layer_index) {
+                gfx_paint::clear_rect(
+                    &mut layer.image,
+                    selection.x as i32,
+                    selection.y as i32,
+                    selection.width,
+                    selection.height,
+                    key_paint,
+                );
+            }
+            invalidate_caches(paint);
+            update_paint_draft(&source, paint);
+            draw_checker_and_canvas(ui, paint);
+            refresh_preview_with_project(ui, paint, &project, &source);
+        }
+        let verb = "Cut selection";
+        if !commit_current_layers(self, ui, key, before, verb) {
+            status::set_message(ui, self.status, "Copied selection");
+        }
+    }
+
+    fn paint_paste_clipboard(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        let Some(clipboard) = self.paint_clipboard.clone() else {
+            status::set_message(ui, self.status, "Nothing to paste");
+            return;
+        };
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let (before, selected, x, y, width, height) = {
+            let Some(paint) = paint_doc_ref(&self.documents, key) else {
+                return;
+            };
+            if paint.layers.get(paint.selected).is_none() {
+                return;
+            }
+            let (fw, fh) = frame_dims(paint);
+            let selection = paint.selection();
+            let (x, y) = selection
+                .map(|sel| (sel.x as i32, sel.y as i32))
+                .unwrap_or((0, 0));
+            (paint.layers.clone(), paint.selected, x, y, fw, fh)
+        };
+        let pasted = {
+            let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+                return;
+            };
+            let key_paint = paint.key;
+            let mut changed = false;
+            if let Some(layer) = paint.layers.get_mut(selected) {
+                changed =
+                    gfx_paint::paste_clip(&mut layer.image, x, y, &clipboard.image, key_paint);
+            }
+            if changed {
+                let left = x.clamp(0, width as i32 - 1) as u32;
+                let top = y.clamp(0, height as i32 - 1) as u32;
+                let right =
+                    (x + clipboard.image.width as i32).clamp(left as i32 + 1, width as i32) as u32;
+                let bottom =
+                    (y + clipboard.image.height as i32).clamp(top as i32 + 1, height as i32) as u32;
+                if let Some(view) = paint.frame_view_mut() {
+                    view.selection = Some(SheetRect::new(left, top, right - left, bottom - top));
+                }
+                invalidate_caches(paint);
+                update_paint_draft(&source, paint);
+                draw_checker_and_canvas(ui, paint);
+                refresh_preview_with_project(ui, paint, &project, &source);
+            }
+            changed
+        };
+        let _ = project;
+        if !pasted {
+            status::set_message(ui, self.status, "Pasted pixels are outside the frame");
+            return;
+        }
+        commit_current_layers(self, ui, key, before, "Pasted selection");
+    }
+
+    fn handle_paint_mouse(&mut self, ui: &mut Ui<Msg>, key: &DocKey, event: MouseEvent) {
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let mut commit_before: Option<Vec<PaintLayer>> = None;
+        let mut commit_verb: &'static str = "Painted";
+        {
+            let Some(paint) = paint_doc_mut(&mut self.documents, key) else {
+                return;
+            };
+            match event.kind {
+                MouseKind::Enter | MouseKind::Move => {
+                    let (ix, iy) = image_point_at(paint, event.position);
+                    let new_hover = inside_image(paint, ix, iy).then_some((ix, iy));
+                    let hover_changed = paint.hover != new_hover;
+                    paint.hover = new_hover;
+                    let mut live = false;
+                    let mut panning = false;
+                    if let Some(mut drag) = paint.drag.take() {
+                        match &mut drag {
+                            PaintDrag::Stroke {
+                                layer,
+                                last,
+                                size,
+                                ink,
+                            } => {
+                                if let Some(state) = paint.layers.get_mut(*layer) {
+                                    gfx_paint::stroke(
+                                        &mut state.image,
+                                        *last,
+                                        (ix, iy),
+                                        *size,
+                                        *ink,
+                                        paint.key,
+                                    );
+                                }
+                                *last = (ix, iy);
+                                live = true;
+                                commit_verb = if *ink == PaintInk::Erase {
+                                    "Erased"
+                                } else {
+                                    "Painted"
+                                };
+                            }
+                            PaintDrag::Shape {
+                                layer,
+                                before,
+                                start,
+                                end,
+                                kind,
+                                size,
+                                ink,
+                            } => {
+                                *end = (ix, iy);
+                                if let Some(state) = paint.layers.get_mut(*layer) {
+                                    state.image = before.clone();
+                                    draw_shape(
+                                        &mut state.image,
+                                        *start,
+                                        *end,
+                                        *kind,
+                                        *size,
+                                        *ink,
+                                        paint.key,
+                                    );
+                                }
+                                live = true;
+                                commit_verb = match *kind {
+                                    ShapeKind::Line => "Drew line",
+                                    ShapeKind::Rectangle | ShapeKind::RectangleFilled => {
+                                        "Drew rectangle"
+                                    }
+                                };
+                            }
+                            PaintDrag::Select { start, end } => {
+                                *end = (ix, iy);
+                                paint.drag_selection = selection_from_points(paint, *start, *end);
+                            }
+                            PaintDrag::MoveSelection {
+                                layer,
+                                base,
+                                floating,
+                                selection,
+                                grab,
+                                offset,
+                            } => {
+                                let (w, h) = frame_dims(paint);
+                                let raw = (ix - grab.0, iy - grab.1);
+                                let min_dx = -(selection.x as i32);
+                                let max_dx = w as i32 - selection.x as i32 - selection.width as i32;
+                                let min_dy = -(selection.y as i32);
+                                let max_dy =
+                                    h as i32 - selection.y as i32 - selection.height as i32;
+                                let clamped = (
+                                    raw.0.clamp(min_dx, max_dx.max(min_dx)),
+                                    raw.1.clamp(min_dy, max_dy.max(min_dy)),
+                                );
+                                *offset = clamped;
+                                if let Some(state) = paint.layers.get_mut(*layer) {
+                                    state.image = base.clone();
+                                    gfx_paint::paste_clip(
+                                        &mut state.image,
+                                        selection.x as i32 + clamped.0,
+                                        selection.y as i32 + clamped.1,
+                                        floating,
+                                        paint.key,
+                                    );
+                                }
+                                paint.drag_selection = Some(SheetRect::new(
+                                    (selection.x as i32 + clamped.0).max(0) as u32,
+                                    (selection.y as i32 + clamped.1).max(0) as u32,
+                                    selection.width,
+                                    selection.height,
+                                ));
+                                live = true;
+                                commit_verb = "Moved selection";
+                            }
+                            PaintDrag::Pan {
+                                start_pan,
+                                start_local,
+                            } => {
+                                let new_pan = Point::new(
+                                    start_pan.x + event.position.x - start_local.x,
+                                    start_pan.y + event.position.y - start_local.y,
+                                );
+                                if let Some(view) = paint.frame_view_mut() {
+                                    view.pan = new_pan;
+                                }
+                                panning = true;
+                            }
+                        }
+                        paint.drag = Some(drag);
+                    }
+                    if live {
+                        paint.display_cache = None;
+                        update_paint_draft(&source, paint);
+                        draw_checker_and_canvas(ui, paint);
+                        refresh_preview_with_project(ui, paint, &project, &source);
+                    } else if panning {
+                        draw_checker_and_canvas(ui, paint);
+                    }
+                    if hover_changed {
+                        draw_checker_and_canvas(ui, paint);
+                        update_paint_status(ui, self.status, paint);
+                    }
+                }
+                MouseKind::Leave => {
+                    let changed = paint.hover.take().is_some();
+                    if changed {
+                        draw_checker_and_canvas(ui, paint);
+                        update_paint_status(ui, self.status, paint);
+                    }
+                }
+                MouseKind::Down(MouseButton::Middle) => {
+                    if let Some(view) = paint.frame_view() {
+                        paint.drag = Some(PaintDrag::Pan {
+                            start_pan: view.pan,
+                            start_local: event.position,
+                        });
+                    }
+                }
+                MouseKind::Down(MouseButton::Right) => {
+                    let tool = paint.tool;
+                    if !matches!(tool, PaintTool::Select | PaintTool::Move) {
+                        let (ix, iy) = image_point_at(paint, event.position);
+                        if inside_image(paint, ix, iy)
+                            && let Some(layer) = paint.layers.get(paint.selected)
+                            && let Some(pixel) = pixel_at(&layer.image, ix, iy)
+                        {
+                            if paint.key.is_transparent(pixel) {
+                                status::set_message(ui, self.status, "Picked transparent pixel");
+                            } else {
+                                set_colour(ui, paint, [pixel[0], pixel[1], pixel[2]], true);
+                                status::set_message(
+                                    ui,
+                                    self.status,
+                                    format!(
+                                        "Picked #{:02x}{:02x}{:02x}",
+                                        pixel[0], pixel[1], pixel[2]
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+                MouseKind::Down(MouseButton::Left) => {
+                    if paint.space_down {
+                        if let Some(view) = paint.frame_view() {
+                            paint.drag = Some(PaintDrag::Pan {
+                                start_pan: view.pan,
+                                start_local: event.position,
+                            });
+                        }
+                    } else {
+                        let tool = paint.tool;
+                        let (ix, iy) = image_point_at(paint, event.position);
+                        let inside = inside_image(paint, ix, iy);
+                        paint.hover = inside.then_some((ix, iy));
+                        match tool {
+                            PaintTool::Select if inside => {
+                                paint.drag = Some(PaintDrag::Select {
+                                    start: (ix, iy),
+                                    end: (ix, iy),
+                                });
+                                paint.drag_selection =
+                                    Some(SheetRect::new(ix as u32, iy as u32, 1, 1));
+                                draw_checker_and_canvas(ui, paint);
+                            }
+                            PaintTool::Select => {
+                                if let Some(view) = paint.frame_view_mut() {
+                                    view.selection = None;
+                                }
+                                paint.drag_selection = None;
+                                draw_checker_and_canvas(ui, paint);
+                            }
+                            PaintTool::Move => {
+                                let selection = paint.selection();
+                                let Some(selection) = selection else {
+                                    status::set_message(ui, self.status, "Select an area first");
+                                    return;
+                                };
+                                if !point_in_rect((ix, iy), selection) {
+                                    status::set_message(
+                                        ui,
+                                        self.status,
+                                        "Click inside the selection to move it",
+                                    );
+                                    return;
+                                }
+                                let Some(layer_index) =
+                                    paint.layers.get(paint.selected).map(|_| paint.selected)
+                                else {
+                                    return;
+                                };
+                                let before_layers = paint.layers.clone();
+                                let before_image = paint.layers[layer_index].image.clone();
+                                let floating = gfx_paint::copy_rect(
+                                    &before_image,
+                                    selection.x as i32,
+                                    selection.y as i32,
+                                    selection.width,
+                                    selection.height,
+                                    paint.key,
+                                );
+                                let Some(floating) = floating else {
+                                    return;
+                                };
+                                let mut base = before_image.clone();
+                                gfx_paint::clear_rect(
+                                    &mut base,
+                                    selection.x as i32,
+                                    selection.y as i32,
+                                    selection.width,
+                                    selection.height,
+                                    paint.key,
+                                );
+                                let mut image = base.clone();
+                                gfx_paint::paste_clip(
+                                    &mut image,
+                                    selection.x as i32,
+                                    selection.y as i32,
+                                    &floating,
+                                    paint.key,
+                                );
+                                paint.layers[layer_index].image = image;
+                                paint.drag_before_layers = Some(before_layers);
+                                paint.drag = Some(PaintDrag::MoveSelection {
+                                    layer: layer_index,
+                                    base,
+                                    floating,
+                                    selection,
+                                    grab: (ix, iy),
+                                    offset: (0, 0),
+                                });
+                                paint.drag_selection = Some(selection);
+                            }
+                            PaintTool::Pencil | PaintTool::Brush | PaintTool::Eraser => {
+                                if !inside {
+                                    return;
+                                }
+                                let size = paint.brush_size.max(1);
+                                let ink = if tool == PaintTool::Eraser {
+                                    PaintInk::Erase
+                                } else {
+                                    PaintInk::Color(paint.color)
+                                };
+                                let layer_index = paint.selected;
+                                let shift_from = event
+                                    .modifiers
+                                    .shift
+                                    .then(|| paint.frame_view().and_then(|v| v.last_point))
+                                    .flatten();
+                                if let Some(last) = shift_from {
+                                    let before_layers = paint.layers.clone();
+                                    let key_paint = paint.key;
+                                    if let Some(state) = paint.layers.get_mut(layer_index) {
                                         gfx_paint::stroke(
                                             &mut state.image,
                                             last,
                                             (ix, iy),
                                             size,
                                             ink,
-                                            paint.key,
+                                            key_paint,
                                         );
-                                        draft = Some(state.image.clone());
                                     }
-                                    if let Some(image) = draft {
-                                        update_paint_draft(source, paint, layer, &image);
+                                    commit_before = Some(before_layers);
+                                    commit_verb = "Drew line";
+                                    if let Some(view) = paint.frame_view_mut() {
+                                        view.last_point = Some((ix, iy));
                                     }
-                                    paint.drag = Some(PaintDrag::Stroke {
-                                        layer,
-                                        before,
-                                        last: (ix, iy),
-                                        size,
-                                        ink,
-                                    });
-                                    paint.display_cache = None;
-                                    paint.composite_dirty = true;
-                                    draw_paint_canvas(ui, paint);
-                                    update_paint_labels(ui, paint, project);
-                                    draw_composite_canvas(ui, paint);
-                                    refresh_paint_preview(ui, paint, source);
-                                }
-                                Some(PaintDrag::Pan {
-                                    start_scroll,
-                                    start_local,
-                                    delta,
-                                }) => {
-                                    let new_delta = Point::new(
-                                        delta.x + event.position.x - start_local.x,
-                                        delta.y + event.position.y - start_local.y,
-                                    );
-                                    let target = Point::new(
-                                        start_scroll.x - new_delta.x,
-                                        start_scroll.y - new_delta.y,
-                                    );
-                                    ui[paint.scroll].scroll_to(target);
-                                    paint.drag = Some(PaintDrag::Pan {
-                                        start_scroll,
-                                        start_local,
-                                        delta: new_delta,
-                                    });
-                                }
-                                other => paint.drag = other,
-                            }
-                            if hover_changed && paint.drag.is_none() {
-                                draw_paint_canvas(ui, paint);
-                                update_paint_labels(ui, paint, project);
-                            }
-                        }
-                        MouseKind::Leave => {
-                            paint.hover = None;
-                            draw_paint_canvas(ui, paint);
-                            update_paint_labels(ui, paint, project);
-                        }
-                        MouseKind::Down(MouseButton::Left) => {
-                            let (ix, iy) = image_point(paint, event.position);
-                            let inside = inside_image(paint, ix, iy);
-                            paint.hover = inside.then_some((ix, iy));
-                            let tool = paint.tool;
-                            match tool {
-                                PaintTool::Pencil | PaintTool::Brush | PaintTool::Eraser
-                                    if inside =>
-                                {
-                                    let layer_index = paint.selected;
-                                    let size = if tool == PaintTool::Pencil {
-                                        1
-                                    } else {
-                                        paint.brush_size.max(1)
-                                    };
-                                    let ink = if tool == PaintTool::Eraser {
-                                        PaintInk::Erase
-                                    } else {
-                                        PaintInk::Color(paint.color)
-                                    };
-                                    let mut draft = None;
+                                    invalidate_caches(paint);
+                                    update_paint_draft(&source, paint);
+                                    draw_checker_and_canvas(ui, paint);
+                                    refresh_preview_with_project(ui, paint, &project, &source);
+                                } else {
+                                    let before_layers = paint.layers.clone();
                                     if let Some(state) = paint.layers.get_mut(layer_index) {
-                                        let before = state.image.clone();
-                                        let _ = gfx_paint::stamp(
+                                        gfx_paint::stamp(
                                             &mut state.image,
                                             ix,
                                             iy,
@@ -2112,241 +4567,388 @@ impl App {
                                             ink,
                                             paint.key,
                                         );
-                                        draft = Some(state.image.clone());
+                                        paint.drag_before_layers = Some(before_layers);
                                         paint.drag = Some(PaintDrag::Stroke {
                                             layer: layer_index,
-                                            before,
                                             last: (ix, iy),
                                             size,
                                             ink,
                                         });
+                                        if let Some(view) = paint.frame_view_mut() {
+                                            view.last_point = Some((ix, iy));
+                                        }
+                                        commit_verb = if ink == PaintInk::Erase {
+                                            "Erased"
+                                        } else {
+                                            "Painted"
+                                        };
                                         paint.display_cache = None;
-                                        paint.composite_dirty = true;
-                                    }
-                                    if let Some(image) = draft {
-                                        update_paint_draft(source, paint, layer_index, &image);
-                                        draw_composite_canvas(ui, paint);
-                                        refresh_paint_preview(ui, paint, source);
+                                        update_paint_draft(&source, paint);
+                                        draw_checker_and_canvas(ui, paint);
+                                        refresh_preview_with_project(ui, paint, &project, &source);
+                                        update_paint_status(ui, self.status, paint);
                                     }
                                 }
-                                PaintTool::Fill if inside => {
-                                    if let Some(state) = paint.layers.get_mut(paint.selected) {
-                                        let before = state.image.clone();
-                                        let mut after = before.clone();
-                                        if gfx_paint::flood_fill(
-                                            &mut after,
+                            }
+                            PaintTool::Fill if inside => {
+                                let before_layers = paint.layers.clone();
+                                let layer_index = paint.selected;
+                                let key_paint = paint.key;
+                                let color = paint.color;
+                                let changed =
+                                    paint.layers.get_mut(layer_index).is_some_and(|state| {
+                                        gfx_paint::flood_fill(
+                                            &mut state.image,
                                             ix,
                                             iy,
-                                            PaintInk::Color(paint.color),
-                                            paint.key,
-                                        ) && before != after
-                                        {
-                                            state.image = after.clone();
-                                            paint.display_cache = None;
-                                            paint.composite_dirty = true;
-                                            commit = Some((
-                                                paint.selected,
-                                                before,
-                                                after,
-                                                "Filled layer",
-                                            ));
-                                        }
+                                            PaintInk::Color(color),
+                                            key_paint,
+                                        )
+                                    });
+                                if changed {
+                                    paint.drag_before_layers = Some(before_layers);
+                                    commit_before = paint.drag_before_layers.take();
+                                    commit_verb = "Filled area";
+                                    if let Some(view) = paint.frame_view_mut() {
+                                        view.last_point = Some((ix, iy));
                                     }
-                                }
-                                PaintTool::EyeDropper if inside => {
-                                    if let Some(state) = paint.layers.get(paint.selected) {
-                                        match gfx_paint::pick_pixel(&state.image, ix, iy, paint.key)
-                                        {
-                                            PickedPixel::Color(rgb) => {
-                                                set_colour(ui, paint, rgb, true);
-                                                picked = Some(rgb);
-                                            }
-                                            PickedPixel::Transparent => {
-                                                picked_transparent = true;
-                                            }
-                                            PickedPixel::Outside => {}
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
-                            draw_paint_canvas(ui, paint);
-                            update_paint_labels(ui, paint, project);
-                        }
-                        MouseKind::Down(MouseButton::Middle) => {
-                            let start_scroll = ui[paint.scroll].position();
-                            paint.drag = Some(PaintDrag::Pan {
-                                start_scroll,
-                                start_local: event.position,
-                                delta: Point::new(0, 0),
-                            });
-                        }
-                        MouseKind::Up(MouseButton::Left) => {
-                            if let Some(PaintDrag::Stroke {
-                                layer,
-                                before,
-                                last: _,
-                                size: _,
-                                ink: _,
-                            }) = paint.drag.take()
-                                && let Some(state) = paint.layers.get(layer)
-                            {
-                                let after = state.image.clone();
-                                if before != after {
-                                    commit = Some((layer, before, after, "Painted"));
+                                    invalidate_caches(paint);
+                                    update_paint_draft(&source, paint);
+                                    draw_checker_and_canvas(ui, paint);
+                                    refresh_preview_with_project(ui, paint, &project, &source);
                                 } else {
-                                    clear_draft = Some(state.resource);
+                                    status::set_message(ui, self.status, "Nothing to fill");
                                 }
                             }
-                            draw_paint_canvas(ui, paint);
-                            update_paint_labels(ui, paint, project);
-                        }
-                        MouseKind::Up(MouseButton::Middle) => {
-                            if matches!(paint.drag, Some(PaintDrag::Pan { .. })) {
-                                paint.drag = None;
+                            PaintTool::EyeDropper if inside => {
+                                if let Some(layer) = paint.layers.get(paint.selected)
+                                    && let Some(pixel) = pixel_at(&layer.image, ix, iy)
+                                {
+                                    match gfx_paint::pick_pixel(&layer.image, ix, iy, paint.key) {
+                                        PickedPixel::Color(rgb) => {
+                                            set_colour(ui, paint, rgb, true);
+                                            status::set_message(
+                                                ui,
+                                                self.status,
+                                                format!(
+                                                    "Picked #{:02x}{:02x}{:02x}",
+                                                    rgb[0], rgb[1], rgb[2]
+                                                ),
+                                            );
+                                        }
+                                        PickedPixel::Transparent => {
+                                            status::set_message(
+                                                ui,
+                                                self.status,
+                                                "Picked transparent pixel",
+                                            );
+                                        }
+                                        PickedPixel::Outside => {}
+                                    }
+                                    let _ = pixel;
+                                }
                             }
+                            PaintTool::Line | PaintTool::Rectangle | PaintTool::RectangleFilled => {
+                                if !inside {
+                                    return;
+                                }
+                                let kind = match tool {
+                                    PaintTool::Line => ShapeKind::Line,
+                                    PaintTool::Rectangle => ShapeKind::Rectangle,
+                                    _ => ShapeKind::RectangleFilled,
+                                };
+                                let size = paint.brush_size.max(1);
+                                let ink = PaintInk::Color(paint.color);
+                                if event.modifiers.shift
+                                    && tool == PaintTool::Line
+                                    && let Some(last) =
+                                        paint.frame_view().and_then(|v| v.last_point)
+                                {
+                                    let before_layers = paint.layers.clone();
+                                    let layer_index = paint.selected;
+                                    let key_paint = paint.key;
+                                    if let Some(state) = paint.layers.get_mut(layer_index) {
+                                        gfx_paint::stroke(
+                                            &mut state.image,
+                                            last,
+                                            (ix, iy),
+                                            size,
+                                            ink,
+                                            key_paint,
+                                        );
+                                    }
+                                    if let Some(view) = paint.frame_view_mut() {
+                                        view.last_point = Some((ix, iy));
+                                    }
+                                    commit_before = Some(before_layers);
+                                    commit_verb = "Drew line";
+                                    invalidate_caches(paint);
+                                    update_paint_draft(&source, paint);
+                                    draw_checker_and_canvas(ui, paint);
+                                    refresh_preview_with_project(ui, paint, &project, &source);
+                                } else {
+                                    let before_layers = paint.layers.clone();
+                                    let Some(state) = paint.layers.get(paint.selected) else {
+                                        return;
+                                    };
+                                    let before_image = state.image.clone();
+                                    paint.drag_before_layers = Some(before_layers);
+                                    paint.drag = Some(PaintDrag::Shape {
+                                        layer: paint.selected,
+                                        before: before_image,
+                                        start: (ix, iy),
+                                        end: (ix, iy),
+                                        kind,
+                                        size,
+                                        ink,
+                                    });
+                                    paint.display_cache = None;
+                                    draw_checker_and_canvas(ui, paint);
+                                }
+                            }
+                            _ => {}
                         }
-                        MouseKind::Wheel(lines) if event.modifiers.ctrl && lines != 0 => {
-                            zoom_step(paint, if lines > 0 { 1 } else { -1 });
-                            draw_paint_canvas(ui, paint);
-                            update_paint_labels(ui, paint, project);
-                            update_paint_buttons(ui, paint);
-                            status::set_message(
-                                ui,
-                                self.status,
-                                format!("Zoom {}%", paint.zoom.saturating_mul(100)),
-                            );
+                    }
+                    draw_checker_and_canvas(ui, paint);
+                    update_paint_status(ui, self.status, paint);
+                }
+                MouseKind::Up(MouseButton::Left) => {
+                    if let Some(drag) = paint.drag.take() {
+                        match drag {
+                            PaintDrag::Stroke { .. } => {
+                                commit_before = paint.drag_before_layers.take();
+                                commit_verb = if paint.tool == PaintTool::Eraser {
+                                    "Erased"
+                                } else {
+                                    "Painted"
+                                };
+                                let last = image_point_at(paint, event.position);
+                                if let Some(view) = paint.frame_view_mut() {
+                                    view.last_point = Some(last);
+                                }
+                            }
+                            PaintDrag::Shape { kind, .. } => {
+                                commit_before = paint.drag_before_layers.take();
+                                commit_verb = match kind {
+                                    ShapeKind::Line => "Drew line",
+                                    ShapeKind::Rectangle | ShapeKind::RectangleFilled => {
+                                        "Drew rectangle"
+                                    }
+                                };
+                                let last = image_point_at(paint, event.position);
+                                if let Some(view) = paint.frame_view_mut() {
+                                    view.last_point = Some(last);
+                                }
+                            }
+                            PaintDrag::Select { start, end } => {
+                                paint.drag_selection = None;
+                                let moved = start != end;
+                                let selection = if moved {
+                                    selection_from_points(paint, start, end)
+                                } else {
+                                    None
+                                };
+                                if let Some(view) = paint.frame_view_mut() {
+                                    view.selection = selection;
+                                }
+                                draw_checker_and_canvas(ui, paint);
+                                update_paint_status(ui, self.status, paint);
+                            }
+                            PaintDrag::MoveSelection {
+                                selection, offset, ..
+                            } if offset != (0, 0) => {
+                                let moved = SheetRect::new(
+                                    (selection.x as i32 + offset.0).max(0) as u32,
+                                    (selection.y as i32 + offset.1).max(0) as u32,
+                                    selection.width,
+                                    selection.height,
+                                );
+                                if let Some(view) = paint.frame_view_mut() {
+                                    view.selection = Some(moved);
+                                }
+                                paint.drag_selection = None;
+                                commit_before = paint.drag_before_layers.take();
+                                commit_verb = "Moved selection";
+                            }
+                            PaintDrag::MoveSelection { .. } => {
+                                paint.drag_selection = None;
+                                if let Some(before) = paint.drag_before_layers.take() {
+                                    paint.layers = before;
+                                }
+                                invalidate_caches(paint);
+                                draw_checker_and_canvas(ui, paint);
+                            }
+                            PaintDrag::Pan { .. } => {}
                         }
-                        MouseKind::WheelPixels { y, .. }
-                            if event.modifiers.ctrl && y.abs() > 0.01 =>
-                        {
-                            zoom_step(paint, if y > 0.0 { 1 } else { -1 });
-                            draw_paint_canvas(ui, paint);
-                            update_paint_labels(ui, paint, project);
-                            update_paint_buttons(ui, paint);
-                        }
-                        MouseKind::Zoom { delta, .. }
-                            if event.modifiers.ctrl && delta.abs() > 0.01 =>
-                        {
-                            zoom_step(paint, if delta > 0.0 { 1 } else { -1 });
-                            draw_paint_canvas(ui, paint);
-                            update_paint_labels(ui, paint, project);
-                            update_paint_buttons(ui, paint);
-                        }
-                        _ => {}
                     }
                 }
-                if let Some(rgb) = picked {
+                MouseKind::Up(MouseButton::Middle) => {
+                    if matches!(paint.drag, Some(PaintDrag::Pan { .. })) {
+                        paint.drag = None;
+                    }
+                }
+                MouseKind::Wheel(lines) if lines != 0 => {
+                    let steps = (lines.abs() / 3).max(1);
+                    let dir = if lines > 0 { 1 } else { -1 };
+                    for _ in 0..steps {
+                        let target = zoom_step_value(paint.zoom, dir);
+                        zoom_to_at(paint, target, Some(event.position));
+                    }
+                    after_zoom_change(ui, paint, &project, &source);
                     status::set_message(
                         ui,
                         self.status,
-                        format!("Picked #{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]),
+                        format!("Zoom {}%", paint.zoom.saturating_mul(100)),
                     );
-                } else if picked_transparent {
-                    status::set_message(ui, self.status, "Picked transparent pixel");
                 }
-                if let Some(resource) = clear_draft
-                    && let Some(source) = self.bitmaps.as_ref()
-                {
-                    let file = {
-                        let Some(paint) = paint_doc_ref(&self.documents, &doc) else {
-                            return;
-                        };
-                        paint.file.clone()
-                    };
-                    source.clear_draft_image(&file, resource);
+                MouseKind::WheelPixels { y, .. } if y.abs() > 0.01 => {
+                    let mut steps = Vec::new();
+                    if let Some(view) = paint.frame_view_mut() {
+                        view.wheel_accum += y;
+                        while view.wheel_accum <= -WHEEL_ZOOM_PIXELS {
+                            view.wheel_accum += WHEEL_ZOOM_PIXELS;
+                            steps.push(1);
+                        }
+                        while view.wheel_accum >= WHEEL_ZOOM_PIXELS {
+                            view.wheel_accum -= WHEEL_ZOOM_PIXELS;
+                            steps.push(-1);
+                        }
+                    }
+                    if !steps.is_empty() {
+                        for dir in steps {
+                            let target = zoom_step_value(paint.zoom, dir);
+                            zoom_to_at(paint, target, Some(event.position));
+                        }
+                        after_zoom_change(ui, paint, &project, &source);
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("Zoom {}%", paint.zoom.saturating_mul(100)),
+                        );
+                    }
                 }
-                if let Some((layer, before, after, verb)) = commit {
-                    commit_layer_image(self, ui, &doc, layer, &before, &after, verb);
+                MouseKind::Zoom { delta, .. } if delta.abs() > 0.01 => {
+                    let mut steps = Vec::new();
+                    if let Some(view) = paint.frame_view_mut() {
+                        view.wheel_accum += delta * WHEEL_ZOOM_PIXELS;
+                        while view.wheel_accum <= -WHEEL_ZOOM_PIXELS {
+                            view.wheel_accum += WHEEL_ZOOM_PIXELS;
+                            steps.push(1);
+                        }
+                        while view.wheel_accum >= WHEEL_ZOOM_PIXELS {
+                            view.wheel_accum -= WHEEL_ZOOM_PIXELS;
+                            steps.push(-1);
+                        }
+                    }
+                    if !steps.is_empty() {
+                        for dir in steps {
+                            let target = zoom_step_value(paint.zoom, dir);
+                            zoom_to_at(paint, target, Some(event.position));
+                        }
+                        after_zoom_change(ui, paint, &project, &source);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(before) = commit_before {
+            let moved_or_painted = commit_current_layers(self, ui, key, before, commit_verb);
+            if let Some(source) = self.bitmaps.as_ref()
+                && let Some(paint) = paint_doc_ref(&self.documents, key)
+                && !moved_or_painted
+            {
+                clear_paint_draft(source, paint);
+                if let Some(paint) = paint_doc_mut(&mut self.documents, key) {
+                    invalidate_caches(paint);
+                    draw_checker_and_canvas(ui, paint);
                 }
             }
         }
     }
 }
 
-fn prepare_paint_commit(
-    app: &App,
-    key: &DocKey,
-    layer_index: usize,
-) -> Result<(String, u32, eostudio_egf::bitmap::BitmapFormat, Vec<u8>), String> {
-    let Some(open) = app.open.as_ref() else {
-        return Err("No project open".to_owned());
-    };
-    let root = open.path.to_string_lossy().into_owned();
-    let Some(paint) = app
-        .documents
-        .iter()
-        .find(|document| &document.key == key)
-        .and_then(|document| document.paint.as_ref())
-    else {
-        return Err("The paint document is not open".to_owned());
-    };
-    let Some(layer) = paint.layers.get(layer_index) else {
-        return Err("The selected layer no longer exists".to_owned());
-    };
-    let file = paint.file.clone();
-    let resource = layer.resource;
-    let Some(format) = open.project.gfx_format(&file, resource).cloned() else {
-        return Err("The bitmap has no stored format".to_owned());
-    };
-    let before_png = open
-        .project
-        .gfx_png_bytes(&NativeFs, &root, &file, resource)
-        .map_err(|error| format!("Could not read the bitmap: {error}"))?;
-    Ok((file, resource, format, before_png))
+fn draw_shape(
+    image: &mut Rgba8Image,
+    start: (i32, i32),
+    end: (i32, i32),
+    kind: ShapeKind,
+    size: u8,
+    ink: PaintInk,
+    key: PaintKey,
+) {
+    match kind {
+        ShapeKind::Line => {
+            gfx_paint::stroke(image, start, end, size, ink, key);
+        }
+        ShapeKind::Rectangle => {
+            gfx_paint::rectangle_outline(image, start, end, size, ink, key);
+        }
+        ShapeKind::RectangleFilled => {
+            gfx_paint::fill_rectangle(image, start.0, start.1, end.0, end.1, ink, key);
+        }
+    }
 }
 
-fn commit_layer_image(
-    app: &mut App,
+fn after_zoom_change(
     ui: &mut Ui<Msg>,
-    key: &DocKey,
-    layer_index: usize,
-    before: &Rgba8Image,
-    after: &Rgba8Image,
-    verb: &str,
-) -> bool {
-    if before == after {
-        return false;
+    doc: &mut GfxPaintDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    ensure_onion_cache(doc, project, source);
+    update_paint_labels(ui, doc);
+    update_paint_buttons(ui, doc);
+    draw_checker_and_canvas(ui, doc);
+    refresh_preview_with_project(ui, doc, project, source);
+}
+
+fn frame_neighbour(doc: &GfxPaintDocument, current: usize, key: bevel::Key) -> Option<usize> {
+    let row = *doc.frame_row_of.get(current)?;
+    let col = *doc.frame_col_of.get(current)?;
+    match key {
+        bevel::Key::Left => (0..current)
+            .rev()
+            .find(|index| doc.frame_row_of[*index] == row && doc.frame_col_of[*index] < col)
+            .or_else(|| {
+                (current + 1..doc.frames.len())
+                    .find(|index| doc.frame_row_of[*index] == row)
+                    .filter(|index| doc.frame_col_of[*index] < col)
+            }),
+        bevel::Key::Right => (current + 1..doc.frames.len())
+            .find(|index| doc.frame_row_of[*index] == row && doc.frame_col_of[*index] > col)
+            .or_else(|| {
+                (0..current)
+                    .rev()
+                    .find(|index| doc.frame_row_of[*index] == row)
+                    .filter(|index| doc.frame_col_of[*index] > col)
+            }),
+        bevel::Key::Up => {
+            let rows = doc.frame_rows.len();
+            if rows == 0 {
+                None
+            } else {
+                let target_row = if row == 0 { rows - 1 } else { row - 1 };
+                best_frame_in_row(doc, target_row, col)
+            }
+        }
+        bevel::Key::Down => {
+            let rows = doc.frame_rows.len();
+            if rows == 0 {
+                None
+            } else {
+                let target_row = (row + 1) % rows;
+                best_frame_in_row(doc, target_row, col)
+            }
+        }
+        _ => None,
     }
-    let (file, resource, format, before_png) = match prepare_paint_commit(app, key, layer_index) {
-        Ok(prepared) => prepared,
-        Err(message) => {
-            status::set_message(ui, app.status, "Could not paint the bitmap");
-            app.show_gfx_error(ui, "Graphics Error", &message);
-            return false;
-        }
-    };
-    let after_png = match encode_png(after) {
-        Ok(png) => png,
-        Err(error) => {
-            app.show_gfx_error(
-                ui,
-                "Graphics Error",
-                &format!("Could not encode PNG: {error}"),
-            );
-            return false;
-        }
-    };
-    let command = Command::SetGfxBitmap {
-        file,
-        id: resource,
-        before: Some(GfxSnapshot {
-            png: before_png,
-            format: format.clone(),
-        }),
-        after: Some(GfxSnapshot {
-            png: after_png,
-            format,
-        }),
-    };
-    match app.execute_command(ui, key, command, false) {
-        Ok(()) => {
-            status::set_message(ui, app.status, verb.to_owned());
-            true
-        }
-        Err(error) => {
-            app.show_gfx_error(ui, "Graphics Error", &error);
-            false
-        }
-    }
+}
+
+fn best_frame_in_row(doc: &GfxPaintDocument, row: usize, col: usize) -> Option<usize> {
+    (0..doc.frames.len())
+        .filter(|index| doc.frame_row_of.get(*index) == Some(&row))
+        .min_by_key(|index| {
+            let candidate_col = doc.frame_col_of.get(*index).copied().unwrap_or(0);
+            (candidate_col as i32 - col as i32).unsigned_abs()
+        })
 }

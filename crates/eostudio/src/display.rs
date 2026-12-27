@@ -387,7 +387,20 @@ pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
             eostudio_git::PathKind::Manifest => {
                 return project.manifest.name.clone();
             }
-            eostudio_git::PathKind::Graphics | eostudio_git::PathKind::Passthrough => {
+            eostudio_git::PathKind::Graphics => {
+                if let Some(key) = mapping.key.as_deref()
+                    && let Some((file, leaf)) = key.split_once('/')
+                {
+                    if let Some(layer_rest) = leaf.strip_prefix("layers/")
+                        && let Some(entry) = layer_rest.split('/').next()
+                        && let Ok(entry_id) = entry.parse::<u32>()
+                    {
+                        return gfx_sheet_title(Some(project), file, entry_id);
+                    }
+                    return key.to_owned();
+                }
+            }
+            eostudio_git::PathKind::Passthrough => {
                 if let Some(key) = mapping.key.as_deref() {
                     return key.to_owned();
                 }
@@ -442,6 +455,12 @@ pub fn changed_path_title(project: Option<&Project>, path: &str) -> String {
                     return project
                         .map(|project| project.gfx_display_name(file))
                         .unwrap_or_else(|| gfx_entry_noun(file).to_owned());
+                }
+                if let Some(layer_rest) = leaf.strip_prefix("layers/")
+                    && let Some(entry) = layer_rest.split('/').next()
+                    && let Ok(entry_id) = entry.parse::<u32>()
+                {
+                    return gfx_sheet_title(project, file, entry_id);
                 }
                 if let Ok(resource) = leaf.parse::<u32>() {
                     let entry = eostudio_core::gfx_lib::entry_id_for_resource(file, resource);

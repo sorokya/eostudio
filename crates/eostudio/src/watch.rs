@@ -837,6 +837,12 @@ fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport) {
                     .unwrap_or_default();
                 gfx_reloads.entry(file.clone()).or_default().extend(ids);
             }
+            ReloadChange::GfxLayers { file, resource, .. } => {
+                gfx_reloads
+                    .entry(file.clone())
+                    .or_default()
+                    .insert(*resource);
+            }
             _ => {}
         }
     }
