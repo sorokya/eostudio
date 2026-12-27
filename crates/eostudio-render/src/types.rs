@@ -1,10 +1,16 @@
 //! Scene types shared by scene builders and both renderers (M4 Wave 2).
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// The client clears the game view to RGB (8, 8, 8)
 /// (`Gfx_game.cpp:82`; `TMainForm.cpp:1543`, `docs/rendering/map.md` §5.1).
 pub const CLIENT_CLEAR: [u8; 3] = [8, 8, 8];
+
+/// Synthetic graphics library used for CPU-composed sprite cells (player
+/// sheets, see [`ComposeCache`]). Real EGF libraries are numbered from 0 to
+/// a few dozen, so `u16::MAX` never collides with a project bitmap.
+pub const CHARACTER_CELL_GFX: u16 = u16::MAX;
 
 /// Identifies one bitmap in a graphics file: `gfx` is the EGF library number
 /// (`gfx021` is `21`) and `id` is the resource id inside it.
@@ -23,7 +29,7 @@ impl BitmapRef {
 /// An integer rectangle with top-left `(x, y)` and positive extents when
 /// non-empty. Source and destination rectangles use `[x, x + width)` and
 /// `[y, y + height)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct IRect {
     pub x: i32,
     pub y: i32,
@@ -109,7 +115,7 @@ impl Rgba8 {
 }
 
 /// The three client blend modes (M4 Wave 2; `docs/rendering/map.md` §5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Blend {
     /// `BlitClipped` / `DDBLTFAST_SRCCOLORKEY`: pure black is skipped and every
     /// other pixel is copied opaque (`map.md` §5.1, `Gfx_game.cpp:410-429`).
@@ -121,10 +127,17 @@ pub enum Blend {
     /// `BlitClippedHalfBlend`: black is skipped; per channel
     /// `(d >> 1) + (s >> 1)` (`map.md` §5.3, `Gfx_alpha.cpp:3162-3185`).
     Half,
-    /// `DrawFrontLayerPixelKeyed` / `DrawBackLayerPixelKeyed`: the hat layers are
-    /// transparent on the source bitmap's pixel `(1, 32)` instead of pure black
-    /// (`docs/rendering/actors.md` §0.1, §2.2; `K/Gfx_player.cpp:123-159`;
-    /// `K/Gfxtransfers.cpp:49-59`). Every other pixel is copied opaque.
+    /// Per-layer sheet composition rule used when the hat layer is copied onto
+    /// the hidden 68x84 player sheet: the source bitmap's pixel `(1, 32)` is
+    /// skipped instead of pure black, while every other pixel (including pure
+    /// black) is copied opaque (`K/Gfx_player.cpp:123-159`,
+    /// `K/Gfxtransfers.cpp:49-59`, `docs/rendering/actors.md` §0.1, §2.2).
+    ///
+    /// The finished sheet cell is not drawn with this mode: the client blits
+    /// the composed cell with the black source colour key (`Blend::Keyed`,
+    /// `Blend::Alpha` or `Blend::Half`), so black pixels in the hat cut away
+    /// what is underneath instead of showing a black box (`K/Gfx_player.cpp:
+    /// 78-83`, `K/Gfx_global_sprites.cpp:1239-1300`).
     PixelKeyed,
 }
 
@@ -287,6 +300,234 @@ impl Default for Camera {
     }
 }
 
+/// One layer of a CPU-composed sprite cell. The layer is blitted onto an
+/// opaque black `width` x `height` cell in order; `pixel_keyed` uses the
+/// source bitmap's `(1, 32)` colour as the transparent key, otherwise pure
+/// black is the key. Every non-keyed pixel, including pure black in a
+/// pixel-keyed layer, overwrites the cell opaque (the client's player sheet
+/// compositor, `docs/rendering/actors.md` §2.2).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ComposeLayer {
+    pub src: BitmapRef,
+    pub src_rect: Option<IRect>,
+    pub dst: (i32, i32),
+    pub pixel_keyed: bool,
+}
+
+impl ComposeLayer {
+    pub const fn new(
+        src: BitmapRef,
+        src_rect: Option<IRect>,
+        dst: (i32, i32),
+        pixel_keyed: bool,
+    ) -> Self {
+        Self {
+            src,
+            src_rect,
+            dst,
+            pixel_keyed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ComposeKey {
+    width: u32,
+    height: u32,
+    layers: Vec<ComposeLayer>,
+}
+
+#[derive(Debug)]
+struct CachedCompose {
+    id: u32,
+    inputs: Vec<Option<Arc<Rgba8>>>,
+}
+
+/// CPU cache of composed sprite cells, keyed by their layer list and the
+/// current source image identities. Reusing the same layers while none of
+/// their source bitmaps changed returns the same synthetic [`BitmapRef`] and
+/// avoids rebuilding; editing one of the layers allocates a fresh id so GPU
+/// atlas entries and scene equality notice the new pixels.
+#[derive(Debug, Default)]
+pub struct ComposeCache {
+    entries: HashMap<ComposeKey, CachedCompose>,
+    images: HashMap<u32, Arc<Rgba8>>,
+    order: VecDeque<u32>,
+    next_id: u32,
+}
+
+impl ComposeCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns a stable synthetic bitmap reference for the composed cell,
+    /// rebuilding it only when its layers or any input bitmap changed.
+    pub fn resolve(
+        &mut self,
+        width: u32,
+        height: u32,
+        layers: &[ComposeLayer],
+        inputs: &[Option<Arc<Rgba8>>],
+    ) -> Option<BitmapRef> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let key = ComposeKey {
+            width,
+            height,
+            layers: layers.to_vec(),
+        };
+        if let Some(existing) = self.entries.get(&key)
+            && existing.inputs.len() == inputs.len()
+            && existing
+                .inputs
+                .iter()
+                .zip(inputs)
+                .all(|(old, new)| match (old, new) {
+                    (None, None) => true,
+                    (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+                    _ => false,
+                })
+            && self.images.contains_key(&existing.id)
+        {
+            return Some(BitmapRef::new(CHARACTER_CELL_GFX, existing.id));
+        }
+        let image = Arc::new(compose_cell_image(width, height, layers, inputs));
+        self.next_id = self.next_id.wrapping_add(1);
+        if self.next_id == 0 {
+            self.next_id = 1;
+        }
+        while self.images.contains_key(&self.next_id) {
+            self.next_id = self.next_id.wrapping_add(1);
+            if self.next_id == 0 {
+                self.next_id = 1;
+            }
+        }
+        let id = self.next_id;
+        self.images.insert(id, image);
+        self.order.push_back(id);
+        self.entries.insert(
+            key,
+            CachedCompose {
+                id,
+                inputs: inputs.to_vec(),
+            },
+        );
+        // Keep old ids available briefly for viewports still holding an old
+        // scene, while bounding the memory used by long paint sessions.
+        while self.images.len() > 512 {
+            let Some(old_id) = self.order.pop_front() else {
+                break;
+            };
+            if old_id == id {
+                self.order.push_back(old_id);
+                break;
+            }
+            if self.images.remove(&old_id).is_some() {
+                self.entries.retain(|_, entry| entry.id != old_id);
+            }
+        }
+        Some(BitmapRef::new(CHARACTER_CELL_GFX, id))
+    }
+
+    /// Looks up one previously composed cell image.
+    pub fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
+        if r.gfx != CHARACTER_CELL_GFX {
+            return None;
+        }
+        self.images.get(&r.id).cloned()
+    }
+
+    /// Size of one previously composed cell image.
+    pub fn size(&self, r: BitmapRef) -> Option<(u32, u32)> {
+        self.pixels(r).map(|image| (image.width, image.height))
+    }
+}
+
+fn compose_cell_image(
+    width: u32,
+    height: u32,
+    layers: &[ComposeLayer],
+    inputs: &[Option<Arc<Rgba8>>],
+) -> Rgba8 {
+    let mut cell = Rgba8::filled(width, height, [0, 0, 0, 255]);
+    for (layer, input) in layers.iter().zip(inputs) {
+        let Some(source) = input else {
+            continue;
+        };
+        let (rect_x, rect_y, rect_w, rect_h) = match layer.src_rect {
+            Some(rect) => (rect.x, rect.y, rect.width, rect.height),
+            None => (
+                0,
+                0,
+                i32::try_from(source.width).unwrap_or(i32::MAX),
+                i32::try_from(source.height).unwrap_or(i32::MAX),
+            ),
+        };
+        if rect_w <= 0 || rect_h <= 0 {
+            continue;
+        }
+        let key = if layer.pixel_keyed {
+            source_pixel_key(source)
+        } else {
+            [0, 0, 0]
+        };
+        let src_w = source.width as i64;
+        let src_h = source.height as i64;
+        let dst_x = i64::from(layer.dst.0);
+        let dst_y = i64::from(layer.dst.1);
+        let y_start = dst_y.max(0);
+        let y_end = (dst_y + i64::from(rect_h)).min(i64::from(height));
+        let x_start = dst_x.max(0);
+        let x_end = (dst_x + i64::from(rect_w)).min(i64::from(width));
+        if x_start >= x_end || y_start >= y_end {
+            continue;
+        }
+        for dy in y_start..y_end {
+            let local_y = dy - dst_y;
+            let src_y = i64::from(rect_y) + local_y;
+            if src_y < 0 || src_y >= src_h {
+                continue;
+            }
+            for dx in x_start..x_end {
+                let local_x = dx - dst_x;
+                let src_x = i64::from(rect_x) + local_x;
+                if src_x < 0 || src_x >= src_w {
+                    continue;
+                }
+                let at = ((src_y as usize * source.width as usize) + src_x as usize) * 4;
+                let Some(pixel) = source.pixels.get(at..at + 4) else {
+                    continue;
+                };
+                let keyed = pixel[0] == key[0] && pixel[1] == key[1] && pixel[2] == key[2];
+                if keyed {
+                    continue;
+                }
+                let dst_at = ((dy as usize * width as usize) + dx as usize) * 4;
+                if let Some(slot) = cell.pixels.get_mut(dst_at..dst_at + 4) {
+                    slot.copy_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+                }
+            }
+        }
+    }
+    cell
+}
+
+/// The client's `PixelKeyed` transparent colour: the source bitmap's pixel
+/// `(1, 32)`, or pure black when the bitmap is smaller than 2 x 33
+/// (`docs/rendering/actors.md` §0.1, `K/Gfx_player.cpp:123-159`).
+pub fn source_pixel_key(image: &Rgba8) -> [u8; 3] {
+    if image.width > 1 && image.height > 32 {
+        image
+            .pixel(1, 32)
+            .map(|pixel| [pixel[0], pixel[1], pixel[2]])
+            .unwrap_or([0, 0, 0])
+    } else {
+        [0, 0, 0]
+    }
+}
+
 /// Source of decoded bitmaps for the rasteriser and scene builders.
 ///
 /// `size` is called for anchors and source clipping; `pixels` returns the
@@ -300,6 +541,20 @@ pub trait BitmapSource {
     /// (preserving aspect ratio) for editor entity markers. Sources that do
     /// not generate fitted marker bitmaps return `None`.
     fn fitted_marker(&self, _r: BitmapRef, _max_width: u32, _max_height: u32) -> Option<BitmapRef> {
+        None
+    }
+
+    /// Composes `layers` onto an opaque black `width` x `height` cell and
+    /// returns a synthetic bitmap reference whose pixels are served by
+    /// [`BitmapSource::pixels`]. Sources cache the result by layer list and
+    /// input pixels; the default returns `None` for sources that only serve
+    /// decoded files.
+    fn compose_cell(
+        &self,
+        _width: u32,
+        _height: u32,
+        _layers: &[ComposeLayer],
+    ) -> Option<BitmapRef> {
         None
     }
 }

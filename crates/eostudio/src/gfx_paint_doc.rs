@@ -71,6 +71,10 @@ const FRAME_COL_W: i32 = 50;
 const FRAME_ROW_H: i32 = 42;
 const FRAME_THUMB_INSET: i32 = 4;
 const FRAME_GRID_CHECKER: i32 = 8;
+const DARK_CHECKER_A: [u8; 3] = [0x5c, 0x62, 0x6a];
+const DARK_CHECKER_B: [u8; 3] = [0x3e, 0x44, 0x4b];
+const DARK_CHECKER_CELL: i32 = 8;
+const THUMB_CUTOUT_CELL: u32 = 4;
 
 /// The paint canvas swatch palette: two rows of fourteen colours from a
 /// practical pixel-art range.
@@ -227,7 +231,6 @@ pub struct PaintButtons {
     pub layer_add: Handle<Button<Msg>>,
     pub layer_delete: Handle<Button<Msg>>,
     pub layer_duplicate: Handle<Button<Msg>>,
-    pub layer_rename: Handle<Button<Msg>>,
     pub layer_up: Handle<Button<Msg>>,
     pub layer_down: Handle<Button<Msg>>,
     pub layer_merge: Handle<Button<Msg>>,
@@ -290,6 +293,7 @@ pub struct GfxPaintDocument {
     canvas_host: Handle<Panel>,
     layers_buttons_panel: Handle<Panel>,
     display_cache: Option<Image>,
+    cutout_cache: Option<(u32, Option<Image>)>,
     onion_cache: Option<(usize, Image)>,
     base_resource: Option<(u32, Rgba8Image)>,
     iso_ground: Option<eostudio_render::BitmapRef>,
@@ -526,16 +530,42 @@ fn paint_doc_mut<'a>(
         .and_then(|document| document.paint.as_mut())
 }
 
-fn keyed_image(image: &Rgba8Image, key: PaintKey) -> Option<Image> {
+fn keyed_image(image: &Rgba8Image, key: PaintKey, style: CutoutStyle) -> Option<Image> {
+    let width = image.width;
     let mut pixels = image.pixels.clone();
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        if key.is_transparent([pixel[0], pixel[1], pixel[2], pixel[3]]) {
+    for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let transparent = key.is_transparent([pixel[0], pixel[1], pixel[2], pixel[3]]);
+        let cutout = key.is_cutout([pixel[0], pixel[1], pixel[2], pixel[3]]);
+        if transparent {
             pixel.copy_from_slice(&[0, 0, 0, 0]);
+        } else if cutout {
+            match style {
+                CutoutStyle::Transparent => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                CutoutStyle::DarkChecker => {
+                    let x = index as u32 % width;
+                    let y = index as u32 / width;
+                    let cell = (x / THUMB_CUTOUT_CELL) + (y / THUMB_CUTOUT_CELL);
+                    let color = if cell.is_multiple_of(2) {
+                        DARK_CHECKER_A
+                    } else {
+                        DARK_CHECKER_B
+                    };
+                    pixel.copy_from_slice(&[color[0], color[1], color[2], 255]);
+                }
+            }
         } else {
             pixel[3] = 255;
         }
     }
     Image::from_rgba(image.width, image.height, pixels).ok()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CutoutStyle {
+    /// The canvas draws a screen-space dark checker overlay for cut-out pixels.
+    Transparent,
+    /// Thumbnails bake a darker checker into cut-out pixels.
+    DarkChecker,
 }
 
 fn frame_dims(doc: &GfxPaintDocument) -> (u32, u32) {
@@ -580,11 +610,12 @@ fn composite_image(doc: &GfxPaintDocument) -> Option<Image> {
         return None;
     }
     let flat = flatten_layers(&doc.layers, width, height, doc.key);
-    keyed_image(&flat, doc.key)
+    keyed_image(&flat, doc.key, CutoutStyle::Transparent)
 }
 
 fn invalidate_caches(doc: &mut GfxPaintDocument) {
     doc.display_cache = None;
+    doc.cutout_cache = None;
     doc.onion_cache = None;
 }
 
@@ -592,6 +623,70 @@ fn ensure_display_cache(doc: &mut GfxPaintDocument) {
     if doc.display_cache.is_none() {
         doc.display_cache = composite_image(doc);
     }
+}
+
+/// Dark checkerboard overlay for black pixels on a pixel-keyed hat sheet.
+/// The regular display image makes key-coloured and cut-out pixels alpha 0;
+/// this overlay fills only the cut-out pixels with a clearly darker checker so
+/// they look transparent while still distinct from the see-through key holes.
+fn ensure_cutout_overlay(doc: &mut GfxPaintDocument) -> Option<Image> {
+    if !doc.key.has_cutout() {
+        return None;
+    }
+    let zoom = doc.zoom.max(1);
+    if let Some((cached_zoom, cached)) = &doc.cutout_cache
+        && *cached_zoom == zoom
+    {
+        return cached.clone();
+    }
+    let (width, height) = frame_dims(doc);
+    if width == 0 || height == 0 {
+        doc.cutout_cache = Some((zoom, None));
+        return None;
+    }
+    let flat = flatten_layers(&doc.layers, width, height, doc.key);
+    let out_w = width.checked_mul(zoom)?;
+    let out_h = height.checked_mul(zoom)?;
+    let mut pixels = vec![0u8; out_w as usize * out_h as usize * 4];
+    let mut any = false;
+    let zoom_i = i32::try_from(zoom).ok()?;
+    for y in 0..height {
+        for x in 0..width {
+            let at = ((y as usize * width as usize) + x as usize) * 4;
+            let Some(pixel) = flat.pixels.get(at..at + 4) else {
+                continue;
+            };
+            if !doc.key.is_cutout([pixel[0], pixel[1], pixel[2], pixel[3]]) {
+                continue;
+            }
+            any = true;
+            let base_x = x as i32 * zoom_i;
+            let base_y = y as i32 * zoom_i;
+            for dy in 0..zoom_i {
+                for dx in 0..zoom_i {
+                    let px = base_x + dx;
+                    let py = base_y + dy;
+                    let cell = px.div_euclid(DARK_CHECKER_CELL) + py.div_euclid(DARK_CHECKER_CELL);
+                    let color = if cell.rem_euclid(2) == 0 {
+                        DARK_CHECKER_A
+                    } else {
+                        DARK_CHECKER_B
+                    };
+                    let dst = ((py as u32 * out_w + px as u32) * 4) as usize;
+                    if let Some(slot) = pixels.get_mut(dst..dst + 4) {
+                        slot.copy_from_slice(&[color[0], color[1], color[2], 255]);
+                    }
+                }
+            }
+        }
+    }
+    let image = if any {
+        Image::from_rgba(out_w, out_h, pixels).ok()
+    } else {
+        None
+    };
+    doc.cutout_cache = Some((zoom, image.clone()));
+    image
 }
 
 fn to_egf_image(image: &eostudio_render::Rgba8) -> Rgba8Image {
@@ -691,7 +786,7 @@ fn ensure_thumb(
             None => return,
         },
     };
-    frame.thumb = keyed_image(&flat, key);
+    frame.thumb = keyed_image(&flat, key, CutoutStyle::DarkChecker);
 }
 
 fn ensure_onion_cache(doc: &mut GfxPaintDocument, project: &Project, source: &AppBitmapSource) {
@@ -1216,6 +1311,7 @@ fn caption_frame_id(doc: &GfxPaintDocument, index: usize) -> Option<(u32, usize)
 
 fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
     ensure_display_cache(doc);
+    let cutout = ensure_cutout_overlay(doc);
     let scheme = ui.scheme().clone();
     let (canvas_w, canvas_h) = doc.canvas_size;
     let (img_w, img_h) = frame_dims(doc);
@@ -1229,6 +1325,7 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
     let origin_x = (canvas_w - frame_w) / 2 + pan_x;
     let origin_y = (canvas_h - frame_h) / 2 + pan_y;
     let checker = doc.display_cache.clone();
+    let cutout = cutout.clone();
     let onion = doc.onion_cache.clone().map(|(_, image)| image);
     let selection = doc.drag_selection.or_else(|| doc.selection());
     let hover = doc.hover;
@@ -1271,6 +1368,9 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
                 d.image_stretched(frame_rect, image);
             }
             if let Some(image) = checker.as_ref() {
+                d.image_stretched(frame_rect, image);
+            }
+            if let Some(image) = cutout.as_ref() {
                 d.image_stretched(frame_rect, image);
             }
             if zoom >= PIXEL_GRID_ZOOM as i32 {
@@ -1593,7 +1693,6 @@ fn update_paint_buttons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let len = doc.layers.len();
     ui[doc.buttons.layer_add].set_enabled(has_layer);
     ui[doc.buttons.layer_duplicate].set_enabled(has_layer);
-    ui[doc.buttons.layer_rename].set_enabled(has_layer);
     ui[doc.buttons.layer_delete].set_enabled(len > 1);
     ui[doc.buttons.layer_merge].set_enabled(len > 1 && doc.selected > 0);
     ui[doc.buttons.layer_up].set_enabled(len > 1 && doc.selected + 1 < len);
@@ -1734,6 +1833,7 @@ fn zoom_step(doc: &mut GfxPaintDocument, delta: i32) {
     }
     doc.sync_zoom_field();
     doc.display_cache = None;
+    doc.cutout_cache = None;
 }
 
 fn zoom_to_at(doc: &mut GfxPaintDocument, target: u32, point: Option<Point>) {
@@ -1769,6 +1869,7 @@ fn zoom_to_at(doc: &mut GfxPaintDocument, target: u32, point: Option<Point>) {
     view.fitted = true;
     doc.sync_zoom_field();
     doc.display_cache = None;
+    doc.cutout_cache = None;
 }
 
 fn image_point_at(doc: &GfxPaintDocument, point: Point) -> (i32, i32) {
@@ -1961,7 +2062,10 @@ fn paint_status_line(doc: &GfxPaintDocument) -> String {
             .and_then(|layer| pixel_at(&layer.image, x, y));
         match pixel {
             Some(pixel) if doc.key.is_transparent(pixel) => {
-                format!("X {x}, Y {y} \u{00b7} Transparent \u{00b7} {tip}")
+                format!("X {x}, Y {y} \u{00b7} See-through \u{00b7} {tip}")
+            }
+            Some(pixel) if doc.key.is_cutout(pixel) => {
+                format!("X {x}, Y {y} \u{00b7} Hides the hair \u{00b7} {tip}")
             }
             Some(pixel) => format!(
                 "X {x}, Y {y} \u{00b7} #{:02x}{:02x}{:02x} \u{00b7} {tip}",
@@ -2646,7 +2750,7 @@ pub fn build_gfx_paint_document(
             .bevel_outer(Bevel::None)
             .bounds(8, 234, 212, 24),
     );
-    let layer_button_specs: [(&str, Icon, PaintLayerAction, &str); 7] = [
+    let layer_button_specs: [(&str, Icon, PaintLayerAction, &str); 6] = [
         (
             "Add Layer",
             Icon::LayerAdd,
@@ -2683,14 +2787,8 @@ pub fn build_gfx_paint_document(
             PaintLayerAction::MergeDown,
             "Merge Down",
         ),
-        (
-            "Rename Layer",
-            Icon::Rename,
-            PaintLayerAction::Rename,
-            "Rename Layer (F2)",
-        ),
     ];
-    let layer_button_x = [1, 27, 53, 83, 109, 139, 165];
+    let layer_button_x = [1, 27, 53, 83, 109, 139];
     for separator_x in [79, 135] {
         ui.add(
             layers_buttons_panel,
@@ -2859,7 +2957,6 @@ pub fn build_gfx_paint_document(
         layer_up: layer_buttons[3],
         layer_down: layer_buttons[4],
         layer_merge: layer_buttons[5],
-        layer_rename: layer_buttons[6],
     };
     let mut document = GfxPaintDocument {
         file: file.to_owned(),
@@ -2904,6 +3001,7 @@ pub fn build_gfx_paint_document(
         canvas_host,
         layers_buttons_panel,
         display_cache: None,
+        cutout_cache: None,
         onion_cache: None,
         base_resource: None,
         iso_ground: None,

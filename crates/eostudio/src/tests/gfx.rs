@@ -1066,11 +1066,21 @@ fn m46_g1_character_bodies_and_screenshot() {
         assert!(!scene.lines.is_empty(), "action {row} uses iso stage");
         assert!(scene.sprites.iter().any(|sprite| sprite.src == ground));
         assert!(
-            scene
-                .sprites
-                .iter()
-                .any(|sprite| { sprite.src == BitmapRef::new(8, body_resource) }),
-            "action {row} draws gfx008 body sheet {body_resource}"
+            source.size(BitmapRef::new(8, body_resource)).is_some(),
+            "action {row} body sheet resource {body_resource} exists"
+        );
+        assert!(
+            scene.sprites.iter().any(|sprite| {
+                sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX
+                    && source.pixels(sprite.src).is_some_and(|cell| {
+                        cell.pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .any(|pixel| pixel[..3] != [0, 0, 0])
+                    })
+            }),
+            "action {row} draws the composed character cell"
         );
     }
 
@@ -1114,7 +1124,30 @@ fn m46_g1_character_bodies_and_screenshot() {
     assert_ne!(down_scene, male_scene, "male and female bodies differ");
 
     // Kind skins (0.3.29K skins 8, 9, 11) include the kind layer from
-    // resource 109; older art has only rows 0..6.
+    // resource 109; older art has only rows 0..6. The composed character cell
+    // changes when that layer is present.
+    let cell_pixels = |scene: &eostudio_render::Scene| -> Vec<u8> {
+        let sprite = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+            .expect("composed character cell");
+        source
+            .pixels(sprite.src)
+            .expect("composed cell pixels")
+            .pixels
+            .clone()
+    };
+    let normal_scene = crate::gfx_preview::body_scene(
+        &source,
+        Some(ground),
+        0,
+        false,
+        Direction::Down,
+        eostudio_render::CharacterAction::Stand,
+        0,
+    );
+    let normal_cell = cell_pixels(&normal_scene);
     for kind_skin in [8u32, 9, 11] {
         let kind_scene = crate::gfx_preview::body_scene(
             &source,
@@ -1125,30 +1158,12 @@ fn m46_g1_character_bodies_and_screenshot() {
             eostudio_render::CharacterAction::Stand,
             0,
         );
-        assert!(
-            kind_scene
-                .sprites
-                .iter()
-                .any(|sprite| sprite.src == BitmapRef::new(8, 109)),
-            "kind skin {kind_skin} draws the kind sheet layer"
+        assert_ne!(
+            cell_pixels(&kind_scene),
+            normal_cell,
+            "kind skin {kind_skin} draws the kind sheet layer into the cell"
         );
     }
-    let normal_scene = crate::gfx_preview::body_scene(
-        &source,
-        Some(ground),
-        0,
-        false,
-        Direction::Down,
-        eostudio_render::CharacterAction::Stand,
-        0,
-    );
-    assert!(
-        !normal_scene
-            .sprites
-            .iter()
-            .any(|sprite| sprite.src == BitmapRef::new(8, 109)),
-        "normal skins have no kind layer"
-    );
 
     // Resources toggle keeps raw bitmaps reachable for resource actions.
     h.send(Msg::Gfx(GfxMsg::DocResources {

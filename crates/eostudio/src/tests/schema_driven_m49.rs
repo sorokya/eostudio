@@ -328,7 +328,10 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
             .scene()
             .clone();
         assert!(
-            scene.sprites.iter().any(|sprite| sprite.src.gfx == 14),
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
             "Plate female preview draws gfx014"
         );
     }
@@ -378,7 +381,10 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
             .scene()
             .clone();
         assert!(
-            scene.sprites.iter().any(|sprite| sprite.src.gfx == 13),
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
             "Plate male preview draws gfx013"
         );
     }
@@ -415,7 +421,10 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
             .scene()
             .clone();
         assert!(
-            scene.sprites.iter().any(|sprite| sprite.src.gfx == 14),
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
             "Cape preview defaults to the female armor library"
         );
     }

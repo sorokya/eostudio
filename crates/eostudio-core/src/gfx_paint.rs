@@ -52,6 +52,24 @@ impl PaintKey {
         }
     }
 
+    /// Whether a stored pixel is pure black on a pixel-keyed hat: when the
+    /// layer is copied onto the character sheet it overwrites what is under
+    /// it, and after the finished sheet is blitted with the black key it cuts
+    /// a hole through the hair/skin to the map (`K/Gfx_player.cpp:53-83,
+    /// 123-159`, `K/Gfx_global_sprites.cpp:1226-1300`).
+    pub fn is_cutout(self, pixel: [u8; 4]) -> bool {
+        match self {
+            Self::Pixel(key) => key != [0, 0, 0] && pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0,
+            Self::None | Self::Black => false,
+        }
+    }
+
+    /// Whether this key distinguishes pure black cut-outs from the see-through
+    /// key colour (pixel-keyed hat sheets).
+    pub fn has_cutout(self) -> bool {
+        matches!(self, Self::Pixel(key) if key != [0, 0, 0])
+    }
+
     /// The stored pixel an eraser writes (transparent when keyed).
     pub fn erase_pixel(self) -> [u8; 4] {
         match self {

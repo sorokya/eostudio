@@ -578,6 +578,7 @@ pub fn paperdoll_scene(
         action,
         frame,
         character_stage_anchor(stage.anchor),
+        source,
     );
     iso_stage::with_sprites(stage, sparse)
 }
@@ -608,6 +609,7 @@ pub fn body_scene(
         action,
         frame,
         character_stage_anchor(stage.anchor),
+        source,
     );
     iso_stage::with_sprites(stage, sprites)
 }

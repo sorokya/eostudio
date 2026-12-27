@@ -2724,50 +2724,183 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
     let paint_key = eostudio_core::gfx_paint::PaintKey::for_file("gfx015", Some(&image));
     assert!(
         paint_key.is_transparent(key_pixel),
-        "the (1,32) colour is transparent"
+        "the (1,32) colour is See-through"
     );
     assert!(
         !paint_key.is_transparent([0, 0, 0, 255]),
         "hats key only pixel (1,32); pure black is opaque (K/Gfx_player.cpp:123-159, K/Gfxtransfers.cpp:49-59)"
     );
-    // The preview scene already uses the client's PixelKeyed blend for hats.
-    let source = h.app().bitmaps.clone().expect("bitmap source");
+    assert!(
+        paint_key.is_cutout([0, 0, 0, 255]),
+        "pure black on a hat is a cut-out that hides the hair"
+    );
+
+    // The preview composes the character into one hidden sheet cell and blits
+    // it with the black key, not as separate PixelKeyed layer sprites.
     let preview = paint_doc(&h, &key).preview;
     let scene = h.ui()[preview].renderer().scene().clone();
     assert!(
-        scene.sprites.iter().any(|sprite| {
-            sprite.src.gfx == 15 && matches!(sprite.blend, eostudio_render::Blend::PixelKeyed)
-        }),
-        "hat preview sprites use PixelKeyed"
-    );
-    let preview_rgba = eostudio_render::rasterise(&scene, &source, 220, 200, Camera::identity());
-    assert!(
-        preview_rgba
-            .pixels
-            .as_chunks::<4>()
-            .0
+        scene
+            .sprites
             .iter()
-            .any(|p| p[..3] == [0, 0, 0] && p[3] == 255),
-        "preview draws the black background opaque like the client"
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
+        "hat preview draws the composed character cell"
     );
-    // Canvas shows the same pure black background opaque (not transparent).
-    let shot = h.render();
-    let (canvas_rect, local, zoom) = {
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .all(|sprite| !matches!(sprite.blend, eostudio_render::Blend::PixelKeyed)),
+        "the finished cell uses the black key, not PixelKeyed layers"
+    );
+
+    // Black from the palette paints the cut-out; the eraser paints the (1,32)
+    // see-through key colour.
+    let frame_index = paint_doc(&h, &key).current_frame;
+    let (frame_w, frame_h) = {
         let paint = paint_doc(&h, &key);
-        (
-            h.widget_rect(paint.canvas).expect("canvas rect"),
-            paint.canvas_point_for_pixel(0, 0),
-            paint.zoom as i32,
-        )
+        let rect = paint.frames[frame_index].rect;
+        (rect.width, rect.height)
     };
-    let origin_x = canvas_rect.x + local.x - zoom / 2;
-    let origin_y = canvas_rect.y + local.y - zoom / 2;
-    let at =
-        (((origin_y + zoom / 2) as u32 * shot.width + (origin_x + zoom / 2) as u32) * 4) as usize;
+    assert!(
+        frame_w >= 6 && frame_h >= 4,
+        "hat frame {frame_w}x{frame_h}"
+    );
+    let cutout_at = (2u32, 2u32);
+    let see_at = (4u32, 2u32);
+    h.send(Msg::Paint(PaintMsg::PaletteMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            Point::new(9, 9),
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).color, [0, 0, 0], "palette black chosen");
+    paint_pixel_click(&mut h, &key, cutout_at.0, cutout_at.1);
+    let key_pixel_stored = paint_key.erase_pixel();
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::Eraser,
+    }));
+    let _ = h.render();
+    paint_pixel_click(&mut h, &key, see_at.0, see_at.1);
+    let pixel_of_layer = |h: &Harness<App>, at: (u32, u32)| {
+        let layer = &paint_doc(h, &key).layers[0];
+        eostudio_core::gfx_paint::pixel_at(&layer.image, at.0 as i32, at.1 as i32)
+            .expect("painted pixel")
+    };
     assert_eq!(
-        &shot.pixels[at..at + 3],
-        &[0, 0, 0],
-        "canvas shows opaque black where the preview/client do"
+        pixel_of_layer(&h, cutout_at),
+        [0, 0, 0, 255],
+        "black from the palette paints the cut-out"
+    );
+    assert!(paint_key.is_cutout(pixel_of_layer(&h, cutout_at)));
+    assert_eq!(
+        pixel_of_layer(&h, see_at),
+        key_pixel_stored,
+        "the eraser paints the key colour"
+    );
+    assert!(paint_key.is_transparent(pixel_of_layer(&h, see_at)));
+
+    // Status bar names both kinds of nothing.
+    let status = h.app().status;
+    let local_cutout = paint_doc(&h, &key).canvas_point_for_pixel(cutout_at.0, cutout_at.1);
+    h.send(Msg::Paint(PaintMsg::Mouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Move,
+            local_cutout,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    let status_text = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        status_text.contains("Hides the hair"),
+        "status names the black cut-out: {status_text:?}"
+    );
+    let local_see = paint_doc(&h, &key).canvas_point_for_pixel(see_at.0, see_at.1);
+    h.send(Msg::Paint(PaintMsg::Mouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Move,
+            local_see,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    let status_text = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        status_text.contains("See-through"),
+        "status names the key-colour hole: {status_text:?}"
+    );
+    // Remove the hover outline before sampling the canvas.
+    h.send(Msg::Paint(PaintMsg::Mouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Leave,
+            Point::new(0, 0),
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: key.clone(),
+        action: PaintAction::ZoomActual,
+    }));
+    let _ = h.render();
+    let shot = h.render();
+    let sample = |x: i32, y: i32| -> [u8; 3] {
+        let at = ((y as u32 * shot.width + x as u32) * 4) as usize;
+        [shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2]]
+    };
+    let canvas_rect = h
+        .widget_rect(paint_doc(&h, &key).canvas)
+        .expect("canvas rect");
+    let local_cutout = paint_doc(&h, &key).canvas_point_for_pixel(cutout_at.0, cutout_at.1);
+    let local_see = paint_doc(&h, &key).canvas_point_for_pixel(see_at.0, see_at.1);
+    let cutout_color = sample(
+        canvas_rect.x + local_cutout.x,
+        canvas_rect.y + local_cutout.y,
+    );
+    let see_color = sample(canvas_rect.x + local_see.x, canvas_rect.y + local_see.y);
+    let dark = [[0x5c, 0x62, 0x6a], [0x3e, 0x44, 0x4b]];
+    let light = [[0xe4, 0xe4, 0xe4], [0xc8, 0xc8, 0xc8]];
+    assert!(
+        dark.contains(&cutout_color),
+        "canvas shows black as a dark checkerboard: {cutout_color:?}"
+    );
+    assert!(
+        light.contains(&see_color),
+        "canvas shows the key colour as the usual light checkerboard: {see_color:?}"
+    );
+
+    // The frame thumbnail makes the same distinction: key pixels are
+    // transparent and cut-out pixels carry the darker checker.
+    let thumb = paint_doc(&h, &key).frames[frame_index]
+        .thumb
+        .clone()
+        .expect("frame thumbnail");
+    let thumb_pixel = |x: u32, y: u32| -> [u8; 4] {
+        let at = ((y * thumb.width() + x) * 4) as usize;
+        let rgba = thumb.rgba();
+        [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]]
+    };
+    let cutout_thumb = thumb_pixel(cutout_at.0, cutout_at.1);
+    assert!(
+        dark.iter()
+            .any(|color| cutout_thumb == [color[0], color[1], color[2], 255]),
+        "thumbnail shows the cut-out as a dark checker: {cutout_thumb:?}"
+    );
+    assert_eq!(
+        thumb_pixel(see_at.0, see_at.1)[3],
+        0,
+        "thumbnail leaves the see-through key transparent"
     );
     let _ = frame_resource;
 }
