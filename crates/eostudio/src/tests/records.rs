@@ -102,7 +102,7 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
     h.type_text(&class_name.to_lowercase());
     assert_eq!(h.ui()[pick].filter(), class_name.to_lowercase());
     assert!(
-        h.ui()[pick].len() > 0,
+        !h.ui()[pick].is_empty(),
         "the filtered picker has matching rows"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);

@@ -116,7 +116,9 @@ pub struct BulkEditDialog {
     pub filter_text: String,
     #[allow(dead_code)] // exposed to app tests
     pub filter: Handle<Edit<Msg>>,
+    #[allow(dead_code)] // exposed to app tests
     pub type_filter: Handle<ComboBox<Msg>>,
+    #[allow(dead_code)] // exposed to app tests
     pub level_filter: Handle<Edit<Msg>>,
     pub list: Handle<ListView<Msg>>,
     pub count_label: Handle<Label>,
@@ -399,8 +401,8 @@ pub(crate) fn show_bulk_edit_dialog(
         right_group,
         Memo::new("")
             .read_only(true)
-            .word_wrap(false)
-            .scroll_bars(ScrollBars::Both)
+            .word_wrap(true)
+            .scroll_bars(ScrollBars::Vertical)
             .bounds(12, 326, 568, 116),
     );
 
@@ -551,7 +553,7 @@ pub(crate) fn show_bulk_edit_dialog(
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
                         .max_length(max_length)
-                        .bounds(178, y, 270, 21)
+                        .bounds(178, y, 250, 21)
                         .on_change({
                             let path = path.clone();
                             move |text| {
@@ -570,7 +572,7 @@ pub(crate) fn show_bulk_edit_dialog(
                     CheckBox::new("")
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
-                        .bounds(178, y + 2, 270, 17)
+                        .bounds(178, y + 2, 250, 17)
                         .on_change({
                             let path = path.clone();
                             move |value| {
@@ -589,7 +591,7 @@ pub(crate) fn show_bulk_edit_dialog(
                     CheckBox::new("")
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
-                        .bounds(178, y + 2, 270, 17)
+                        .bounds(178, y + 2, 250, 17)
                         .on_state({
                             let path = path.clone();
                             move |state| {
@@ -610,7 +612,7 @@ pub(crate) fn show_bulk_edit_dialog(
                         .style(ComboStyle::DropDownList)
                         .items(labels.clone())
                         .hint(help.clone())
-                        .bounds(178, y, 270, 21)
+                        .bounds(178, y, 250, 21)
                         .on_change({
                             let path = path.clone();
                             move |row| {
@@ -635,7 +637,7 @@ pub(crate) fn show_bulk_edit_dialog(
                         .style(ComboStyle::DropDownList)
                         .items(labels.clone())
                         .hint(help.clone())
-                        .bounds(178, y, 270, 21)
+                        .bounds(178, y, 250, 21)
                         .on_change({
                             let path = path.clone();
                             move |row| {
@@ -659,14 +661,14 @@ pub(crate) fn show_bulk_edit_dialog(
                     Label::new("(none)")
                         .show_accel_char(false)
                         .hint(help.clone())
-                        .bounds(178, y + 3, 184, 14),
+                        .bounds(178, y + 3, 180, 14),
                 );
                 let button = ui.add(
                     scroll,
                     Button::new("Choose\u{2026}")
                         .accessible_name(format!("Choose {full_label}"))
                         .hint(format!("Choose the {full_label} for all chosen records"))
-                        .bounds(370, y, 78, 21)
+                        .bounds(366, y, 74, 21)
                         .on_click(Msg::Bulk(BulkMsg::OpenRef { path: path.clone() })),
                 );
                 BulkWidget::Ref {
@@ -681,7 +683,7 @@ pub(crate) fn show_bulk_edit_dialog(
             Label::new("")
                 .show_accel_char(false)
                 .text_color(ColorRole::GrayText)
-                .bounds(436, y + 3, 126, 14),
+                .bounds(444, y + 3, 118, 14),
         );
         let error = ui.add(
             scroll,
@@ -1371,7 +1373,7 @@ fn refresh_preview(ui: &mut Ui<Msg>, dialog: &BulkEditDialog, project: &Project,
         let name = display::record_name(project, &dialog.table, &change.key);
         let old = preview_value_text(project, &dialog.schema, row, &change.old);
         let new = preview_value_text(project, &dialog.schema, row, &change.new);
-        lines.push(format!("{name}: {}  {old} \u{2192} {new}", change.label));
+        lines.push(format!("{name}: {}  {old} -> {new}", change.label));
     }
     if lines.is_empty() {
         lines.push("Edit a field to preview the before and after values.".to_owned());

@@ -830,7 +830,7 @@ pub(crate) fn handle_grid_open(
         report(
             app,
             ui,
-            "Reference has no target table for this record type".to_owned(),
+            crate::display::no_reference_target_message(&project, &info.target, &cell_path),
         );
         return;
     };
@@ -1753,7 +1753,8 @@ fn prepare_grid_paste(
                         text: text.clone(),
                         slot: slot.clone(),
                         kind: PasteIssueKind::BadValue {
-                            reason: "no target table for this reference".to_owned(),
+                            reason: "This record type has no destination for this reference."
+                                .to_owned(),
                         },
                     });
                     continue;
@@ -1917,7 +1918,7 @@ fn prepare_grid_paste(
                             text: text.clone(),
                             slot: slot.clone(),
                             kind: PasteIssueKind::BadValue {
-                                reason: format!("`{}` is not a boolean", text.trim()),
+                                reason: "Enter Yes or No.".to_owned(),
                             },
                         });
                         None

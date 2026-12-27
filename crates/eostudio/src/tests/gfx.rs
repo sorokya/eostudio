@@ -514,8 +514,8 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         "selected cell is centred (band {band}, top {top}, page {page})"
     );
     assert!(
-        h.has_focus(picker_list),
-        "picker grid has keyboard focus so the selection draws active"
+        h.has_focus(h.app().gfx_picker.as_ref().expect("picker").filter_edit),
+        "the filter box takes the initial keyboard focus so typing filters"
     );
     save_app_screenshot(&mut h, "m46-g1-picker-preselect.png");
     h.press_key(InputKey::Enter, Modifiers::NONE);

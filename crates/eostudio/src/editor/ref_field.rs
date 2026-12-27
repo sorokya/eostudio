@@ -719,16 +719,16 @@ fn disabled_reason(project: &Project, target: &RecordRef, path: &FieldPath) -> S
             _ => None,
         });
     let Some(by) = discriminator else {
-        return "no target table".to_owned();
+        return "No linked record for this field".to_owned();
     };
     let sibling = match path.as_str().rsplit_once('.') {
         Some((prefix, _)) => FieldPath::new(format!("{prefix}.{by}")),
-        None => FieldPath::new(by.clone()),
+        None => FieldPath::new(by),
     };
     match edit::value_at(project, target, &sibling) {
-        Ok(Value::Enum(variant)) => format!("no table for type {variant}"),
-        Ok(Value::Int(number)) => format!("no table for value {number}"),
-        _ => format!("no table for `{by}`"),
+        Ok(Value::Enum(variant)) => format!("Not used for {variant}"),
+        Ok(Value::Int(_)) => "Not used for this value".to_owned(),
+        _ => "Not used for this record".to_owned(),
     }
 }
 
@@ -799,13 +799,8 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
 
 /// The link's caption is icon + name only; the raw id is available in the
 /// link's tooltip (appended to the field help when there is one).
-fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, id: Option<u32>) {
-    let help = field.help.borrow();
-    let hint = match (help.is_empty(), id) {
-        (_, None) => help.clone(),
-        (true, Some(id)) => format!("#{id}"),
-        (false, Some(id)) => format!("{help} (#{id})"),
-    };
+fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, _id: Option<u32>) {
+    let hint = field.help.borrow().clone();
     if ui[field.link].hint_text() != hint {
         ui[field.link].set_hint(hint);
     }
@@ -885,7 +880,6 @@ impl RecordPicker {
     }
 
     /// Opens the picker for `table`, anchored at `anchor` in form-client coordinates.
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     pub fn open(
         &mut self,
@@ -1183,11 +1177,7 @@ fn entry_matches_filter(entry: &PickerEntry, query: &str) -> bool {
             text.to_lowercase().contains(query)
         }
     };
-    contains(&entry.label)
-        || entry
-            .detail
-            .as_deref()
-            .is_some_and(|detail| contains(detail))
+    contains(&entry.label) || entry.detail.as_deref().is_some_and(contains)
 }
 
 fn picker_table_creatable(project: &Project, table: &str) -> bool {
@@ -1687,7 +1677,7 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    "Reference has no target table for this record type",
+                    crate::display::no_reference_target_message(&open.project, &target, &cell_path),
                 );
                 return;
             };
@@ -1833,11 +1823,9 @@ impl App {
                         };
                         self.focus_document(ui, &doc);
                     }
-                    None => status::set_message(
-                        ui,
-                        self.status,
-                        "Reference has no target table for this record type",
-                    ),
+                    None => {
+                        status::set_message(ui, self.status, "No linked record for this field.")
+                    }
                 },
                 Value::Ref(RefValue::None) => {
                     status::set_message(ui, self.status, "No reference set");
@@ -1918,7 +1906,7 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    "Reference has no target table for this record type",
+                    crate::display::no_reference_target_message(&open.project, &target, &path),
                 );
                 return;
             };

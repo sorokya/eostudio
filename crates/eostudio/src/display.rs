@@ -241,6 +241,22 @@ fn record_duplicate_facts(project: &Project, table: &str, key: &Key) -> Duplicat
     facts
 }
 
+/// Plain message when a polymorphic reference field has no destination record
+/// for the record's current type (no raw table, field or key names).
+pub fn no_reference_target_message(
+    project: &Project,
+    target: &eostudio_core::edit::RecordRef,
+    path: &eostudio_core::edit::FieldPath,
+) -> String {
+    let field = eostudio_core::edit::type_at(project, target, path)
+        .ok()
+        .and_then(|info| info.reference)
+        .map(field_label)
+        .unwrap_or_else(|| field_path_label(project.schema(&target.table), path.as_str()));
+    let record = record_name(project, &target.table, &target.key);
+    format!("No linked record for {field} of {record}.")
+}
+
 /// Short readable details for a record picker row, derived from schema roles:
 /// the type, level or price that helps tell same-named records apart. Never a
 /// raw key; rows without such fields have no detail.

@@ -6314,6 +6314,7 @@ impl App {
         ui: &mut Ui<Msg>,
         effects: &[ProjectEffect],
     ) -> Option<String> {
+        let remap_project = self.open.as_ref().map(|open| open.project.clone());
         let tree_had_focus = self.tree_or_filter_focused(ui);
         let mut active_key = self.active_document_key(ui);
         let mut notice: Option<String> = None;
@@ -6351,7 +6352,9 @@ impl App {
                 }
                 ProjectEffect::RecordRenamed { table, old, new } => {
                     for document in &mut self.documents {
-                        document.undo.remap_record(table, old, new);
+                        document
+                            .undo
+                            .remap_record(remap_project.as_deref(), table, old, new);
                         if let DocKey::Record {
                             table: doc_table,
                             key: doc_key,
@@ -6388,8 +6391,12 @@ impl App {
                         }
                     }
                     if total > 0 {
+                        let noun = crate::display::table_singular_title(table);
+                        let name =
+                            crate::display::record_name_opt(remap_project.as_deref(), table, key);
                         notice = Some(format!(
-                            "Dropped {total} undo step(s) targeting deleted {table}/{key}"
+                            "Removed {total} undo step{} for deleted {noun} {name}",
+                            if total == 1 { "" } else { "s" }
                         ));
                     }
                     if matches!(
@@ -6418,7 +6425,9 @@ impl App {
                 }
                 ProjectEffect::MapRenamed { old, new } => {
                     for document in &mut self.documents {
-                        document.undo.remap_record("maps", old, new);
+                        document
+                            .undo
+                            .remap_record(remap_project.as_deref(), "maps", old, new);
                         if let DocKey::Map(key) = &mut document.key
                             && key == old
                         {
@@ -6447,8 +6456,13 @@ impl App {
                         }
                     }
                     if total > 0 {
+                        let name = remap_project
+                            .as_deref()
+                            .map(|project| crate::display::map_name(project, key))
+                            .unwrap_or_else(|| eostudio_core::keys::plain_map_name(key));
                         notice = Some(format!(
-                            "Dropped {total} undo step(s) targeting deleted maps/{key}"
+                            "Removed {total} undo step{} for deleted map {name}",
+                            if total == 1 { "" } else { "s" }
                         ));
                     }
                     if matches!(&active_key, Some(DocKey::Map(active)) if active == key) {
@@ -6553,7 +6567,9 @@ impl App {
                     }
                     if dropped_total > 0 {
                         let message = format!(
-                            "Dropped {dropped_total} undo step(s) touching changed schema fields in {table}"
+                            "Removed {dropped_total} undo step{} for changed {} schema fields",
+                            if dropped_total == 1 { "" } else { "s" },
+                            crate::display::table_title(table)
                         );
                         notice = Some(message);
                     }
@@ -7515,15 +7531,13 @@ impl App {
                     self.open_record_ref(ui, &table, &key);
                     return;
                 }
-                let result = {
-                    let Some(open) = self.open.as_ref() else {
-                        return;
-                    };
-                    let Some(target) = record_target_for(&doc) else {
-                        return;
-                    };
-                    edit::reference_info(&open.project, &target, &path)
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
                 };
+                let Some(target) = record_target_for(&doc) else {
+                    return;
+                };
+                let result = edit::reference_info(&project, &target, &path);
                 match result {
                     Ok(Some(info)) => match info.value {
                         Value::Ref(RefValue::Key(key)) => match info.table {
@@ -7531,7 +7545,9 @@ impl App {
                             None => status::set_message(
                                 ui,
                                 self.status,
-                                "Reference has no target table for this record type",
+                                crate::display::no_reference_target_message(
+                                    &project, &target, &path,
+                                ),
                             ),
                         },
                         Value::Ref(RefValue::None) => {
@@ -10173,7 +10189,7 @@ fn parse_cell_value(spec: &GridColumnSpec, text: &str) -> Result<Value, String> 
             } else if matches!(lower.as_str(), "false" | "no" | "n" | "0" | "off") {
                 Ok(Value::Bool(false))
             } else {
-                Err(format!("`{}` is not a boolean", text.trim()))
+                Err("Enter Yes or No.".to_owned())
             }
         }
         FieldType::Enum { name: _ } => {

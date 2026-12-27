@@ -107,7 +107,6 @@ const SECTION_COLUMN_MIN_WIDTH: i32 = 620;
 const REFERENCES_HEADING_HEIGHT: i32 = 14;
 const REFERENCES_LIST_TOP: i32 = 17;
 const REFERENCES_ATTACH_HEIGHT: i32 = 21;
-const REFERENCES_ATTACH_GAP: i32 = 3;
 const REFERENCES_ROW_HEIGHT: i32 = 20;
 const REFERENCES_GROUP_HEADING_HEIGHT: i32 = 16;
 const REFERENCES_MAX_LIST_HEIGHT: i32 = 104;
@@ -836,6 +835,9 @@ pub struct RecordEditor {
     pub(crate) references_revision: u64,
     /// Field paths with kept invalid input and the inline reason to show.
     pub(crate) field_errors: BTreeMap<FieldPath, String>,
+    /// The kept invalid text per field path, so a master-detail row keeps its
+    /// typed value when you select another row and return.
+    pub(crate) field_error_texts: BTreeMap<FieldPath, String>,
     /// Remembered field, grid cell, caret and scroll per editor tab.
     pub(crate) tab_memory: BTreeMap<usize, FocusMemory>,
     /// Whether the initial first-field focus for this document happened.
@@ -4434,6 +4436,7 @@ pub fn build_record_editor(
         ref_list_modal: None,
         references_revision: project.revision(),
         field_errors: BTreeMap::new(),
+        field_error_texts: BTreeMap::new(),
         tab_memory: BTreeMap::new(),
         initial_focus_done: Cell::new(false),
     };
@@ -7408,11 +7411,7 @@ fn join_source_label(name: String, what: String) -> String {
 /// the empty note or the link/heading rows, capped at five rows of links so
 /// longer lists scroll inside the panel.
 fn references_attach_extra(widget: &ReferencesWidget) -> i32 {
-    if widget.attach_button.is_some() {
-        REFERENCES_ATTACH_HEIGHT + REFERENCES_ATTACH_GAP
-    } else {
-        0
-    }
+    if widget.attach_button.is_some() { 6 } else { 0 }
 }
 
 fn references_list_top(widget: &ReferencesWidget) -> i32 {
@@ -7482,18 +7481,13 @@ pub(crate) fn build_references_list(
                     "Choose the {} that opens this record",
                     crate::display::table_singular_title(&spec.source_table)
                 ))
-                .bounds(4, REFERENCES_LIST_TOP, 232, REFERENCES_ATTACH_HEIGHT)
+                .bounds(240 - 4 - 116, 0, 116, REFERENCES_ATTACH_HEIGHT)
                 .on_click(Msg::Editor(EditorMsg::AttachSource {
                     doc: doc_key.clone(),
                 })),
         )
     });
-    let list_top = REFERENCES_LIST_TOP
-        + if attach_button.is_some() {
-            REFERENCES_ATTACH_HEIGHT + REFERENCES_ATTACH_GAP
-        } else {
-            0
-        };
+    let list_top = REFERENCES_LIST_TOP + if attach_button.is_some() { 6 } else { 0 };
     let scroll = ui.add(
         panel,
         ScrollBox::new()
@@ -7671,12 +7665,22 @@ pub(crate) fn layout_references_list(
     let height = height.max(REFERENCES_MIN_PANEL_HEIGHT);
     widget.layout_bounds.set(Some((x, y, width, height)));
     ui[widget.panel].set_bounds(x, y, width, height);
-    ui[widget.heading].set_bounds(0, 0, width, REFERENCES_HEADING_HEIGHT);
+    let attach_width = if widget.attach_button.is_some() {
+        (width - 8).clamp(20, 116)
+    } else {
+        0
+    };
+    let heading_width = if attach_width > 0 {
+        (width - attach_width - 10).max(20)
+    } else {
+        width
+    };
+    ui[widget.heading].set_bounds(0, 0, heading_width, REFERENCES_HEADING_HEIGHT);
     if let Some(button) = widget.attach_button {
         ui[button].set_bounds(
-            4,
-            REFERENCES_LIST_TOP,
-            (width - 8).max(20),
+            width - 4 - attach_width,
+            0,
+            attach_width,
             REFERENCES_ATTACH_HEIGHT,
         );
     }
@@ -8563,6 +8567,9 @@ pub fn refresh_record_editor(
     refresh_dynamic_presentation(ui, editor, project);
     let paths: Vec<FieldPath> = editor.fields.keys().cloned().collect();
     for path in &paths {
+        if editor.fields.contains_key(path) {
+            restore_field_error_text(ui, editor, path);
+        }
         if let Some(binding) = editor.fields.get(path) {
             let invalid = editor.field_errors.contains_key(path);
             refresh_binding(ui, &editor.target, project, path, binding, thumbs, invalid);
@@ -8605,6 +8612,9 @@ pub fn refresh_fields(
     refresh_dynamic_presentation(ui, editor, project);
     let paths: Vec<FieldPath> = editor.fields.keys().cloned().collect();
     for path in &paths {
+        if editor.fields.contains_key(path) {
+            restore_field_error_text(ui, editor, path);
+        }
         if let Some(binding) = editor.fields.get(path) {
             let invalid = editor.field_errors.contains_key(path);
             refresh_binding(ui, &editor.target, project, path, binding, thumbs, invalid);
@@ -9111,6 +9121,39 @@ fn binding_caret(ui: &Ui<Msg>, binding: &FieldBinding) -> Option<usize> {
     }
 }
 
+fn binding_text(ui: &Ui<Msg>, binding: &FieldBinding) -> Option<String> {
+    match binding {
+        FieldBinding::IntSpin { widget } => Some(ui[*widget].text().to_owned()),
+        FieldBinding::IntEdit { widget } | FieldBinding::Str { widget } => {
+            Some(ui[*widget].text().to_owned())
+        }
+        _ => None,
+    }
+}
+
+fn set_binding_text(ui: &mut Ui<Msg>, binding: &FieldBinding, text: &str) {
+    match binding {
+        FieldBinding::IntSpin { widget } => ui[*widget].set_text(text),
+        FieldBinding::IntEdit { widget } | FieldBinding::Str { widget } => {
+            ui[*widget].set_text(text);
+        }
+        _ => {}
+    }
+}
+
+fn restore_field_error_text(ui: &mut Ui<Msg>, editor: &RecordEditor, path: &FieldPath) {
+    if !editor.field_errors.contains_key(path) {
+        return;
+    }
+    let (Some(binding), Some(text)) = (
+        editor.fields.get(path).cloned(),
+        editor.field_error_texts.get(path).cloned(),
+    ) else {
+        return;
+    };
+    set_binding_text(ui, &binding, &text);
+}
+
 fn set_binding_caret(ui: &mut Ui<Msg>, binding: &FieldBinding, caret: usize) {
     match binding {
         FieldBinding::IntSpin { widget } => {
@@ -9421,9 +9464,19 @@ pub(crate) fn set_field_error(
 ) {
     let had = editor.field_errors.remove(path).is_some();
     if let Some(message) = message {
+        if let Some(text) = editor
+            .fields
+            .get(path)
+            .and_then(|binding| binding_text(ui, binding))
+        {
+            editor.field_error_texts.insert(path.clone(), text);
+        }
         editor.field_errors.insert(path.clone(), message);
-    } else if had {
-        refresh_dynamic_presentation(ui, editor, project);
+    } else {
+        editor.field_error_texts.remove(path);
+        if had {
+            refresh_dynamic_presentation(ui, editor, project);
+        }
     }
     refresh_error_ui(ui, editor, project);
     let width = editor.width.get();
@@ -9481,7 +9534,29 @@ pub(crate) fn clear_grid_errors(editor: &mut RecordEditor, path: &FieldPath) {
     }
 }
 
+fn master_detail_row_for_path(
+    editor: &RecordEditor,
+    path: &FieldPath,
+) -> Option<(FieldPath, usize)> {
+    let text = path.as_str();
+    for list_path in editor.master_details.keys() {
+        let prefix = format!("{}[", list_path.as_str());
+        let Some(rest) = text.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some((row, _)) = rest.split_once(']') else {
+            continue;
+        };
+        let Ok(row) = row.parse::<usize>() else {
+            continue;
+        };
+        return Some((list_path.clone(), row));
+    }
+    None
+}
+
 /// Focuses the first field or grid cell holding an invalid value, switching
+/// to its tab and revealing it. Returns whether one was focused./// Focuses the first field or grid cell holding an invalid value, switching
 /// to its tab and revealing it. Returns whether one was focused.
 pub(crate) fn focus_first_invalid(
     ui: &mut Ui<Msg>,
@@ -9498,11 +9573,58 @@ pub(crate) fn focus_first_invalid(
         if !editor.field_errors.contains_key(&path) {
             continue;
         }
+        if let Some((list_path, row)) = master_detail_row_for_path(editor, &path) {
+            let current = editor
+                .master_details
+                .get(&list_path)
+                .map(|detail| detail.bound_row.get());
+            if current != Some(row) {
+                select_master_detail_row(editor, &list_path, row);
+                if let Some(grid) = editor.grids.get(&list_path).map(|grid| grid.grid) {
+                    ui[grid].select(Some((row, 0)));
+                }
+                let names: Vec<String> = editor
+                    .master_details
+                    .get(&list_path)
+                    .map(|detail| detail.detail_names.clone())
+                    .unwrap_or_default();
+                let bindings: Vec<(FieldPath, FieldBinding)> = names
+                    .iter()
+                    .filter_map(|name| {
+                        let field_path =
+                            FieldPath::new(format!("{}[{row}].{name}", list_path.as_str()));
+                        editor
+                            .fields
+                            .get(&field_path)
+                            .cloned()
+                            .map(|binding| (field_path, binding))
+                    })
+                    .collect();
+                for (field_path, binding) in bindings {
+                    let invalid = editor.field_errors.contains_key(&field_path);
+                    if invalid {
+                        restore_field_error_text(ui, editor, &field_path);
+                    } else {
+                        refresh_binding(
+                            ui,
+                            &editor.target,
+                            project,
+                            &field_path,
+                            &binding,
+                            None,
+                            false,
+                        );
+                    }
+                }
+                refresh_error_ui(ui, editor, project);
+            }
+        }
         if let Some(tab) = editor.field_tabs.get(&path).copied()
             && editor.active_tab != tab
         {
             select_tab(ui, editor, project, tab);
         }
+        restore_field_error_text(ui, editor, &path);
         let binding = editor.fields.get(&path).cloned();
         if let Some(binding) = binding {
             let scroll = if editor.field_tabs.contains_key(&path) {
@@ -10770,14 +10892,13 @@ pub(crate) fn open_ref_list_modal(
             }
         });
     let form_id = form.id();
-    let slot_word = if slots == 4 {
-        "four".to_owned()
-    } else {
-        slots.to_string()
-    };
+    let target_title = crate::display::table_title(&table);
+    let target_title_lower = target_title.to_lowercase();
+    let target_singular = crate::display::table_singular_title(&table);
     form.add(
         Label::new(format!(
-            "Pick up to {slot_word} spells a character must already know."
+            "Choose up to {slots} {} a character must already know.",
+            target_title_lower
         ))
         .show_accel_char(false)
         .bounds(16, 14, client_width - 32, 16),
@@ -10789,8 +10910,8 @@ pub(crate) fn open_ref_list_modal(
     );
     let filter = form.add(
         Edit::new("")
-            .accessible_name("Filter spells")
-            .placeholder("Filter spells\u{2026}")
+            .accessible_name(format!("Filter {target_title_lower}"))
+            .placeholder(format!("Filter {target_title_lower}\u{2026}"))
             .bounds(54, 36, client_width - 70, 21)
             .on_change({
                 let doc = doc.clone();
@@ -10805,13 +10926,13 @@ pub(crate) fn open_ref_list_modal(
     let list_width = client_width - 32;
     let list = form.add(
         ListView::new()
-            .accessible_name("Spells")
+            .accessible_name(target_title.clone())
             .style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .show_header(true)
             .images(list_images.clone())
-            .column(Column::new("Spell").width(list_width - 24))
+            .column(Column::new(target_singular).width(list_width - 24))
             .bounds(16, 64, list_width, list_height)
             .on_toggle({
                 let doc = doc.clone();

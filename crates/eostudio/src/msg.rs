@@ -696,6 +696,8 @@ pub enum GfxMsg {
     OpenPicker { doc: DocKey, path: FieldPath },
     /// The picker's filter box changed.
     PickerFilter(String),
+    /// The picker's "Unused only" filter check box changed.
+    PickerUnusedOnly(bool),
     /// A picker row was selected.
     PickerSelect(usize),
     /// The pointer moved over a picker row (or left the rows: `None`).
@@ -835,6 +837,7 @@ impl GfxMsg {
             | Self::SheetFilesDropped { doc, .. }
             | Self::SheetFitResult { doc, .. } => Some(doc),
             Self::PickerFilter(_)
+            | Self::PickerUnusedOnly(_)
             | Self::PickerSelect(_)
             | Self::PickerHover(_)
             | Self::PickerActivate(_)

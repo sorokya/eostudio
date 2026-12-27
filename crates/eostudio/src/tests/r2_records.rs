@@ -1049,7 +1049,7 @@ fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
         };
         let preview = h.ui()[preview_handle].text().to_owned();
         assert!(
-            preview.contains("\u{2192} 4"),
+            preview.contains("-> 4"),
             "preview shows the clamped after value: {preview}"
         );
         assert!(
@@ -1114,7 +1114,7 @@ fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
         let preview_handle = h.app().bulk_edit_dialog.as_ref().expect("dialog").preview;
         let preview = h.ui()[preview_handle].text().to_owned();
         assert!(
-            preview.contains(&format!("{old_str} \u{2192} {expected_percent}")),
+            preview.contains(&format!("{old_str} -> {expected_percent}")),
             "percent preview shows before and after: {preview}"
         );
     }
@@ -1131,7 +1131,7 @@ fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
         let preview_handle = h.app().bulk_edit_dialog.as_ref().expect("dialog").preview;
         let preview = h.ui()[preview_handle].text().to_owned();
         assert!(
-            preview.contains(&format!("{old_str} \u{2192} 0")),
+            preview.contains(&format!("{old_str} -> 0")),
             "subtract clamps at the lower limit: {preview}"
         );
     }
@@ -1162,7 +1162,7 @@ fn r2_records_bulk_applies_fields_from_the_edited_record() {
     let FieldType::Enum { name: enum_name } = &type_field.ty else {
         panic!("npc type enum field");
     };
-    let variants = display::enum_variants(&npc_schema, enum_name);
+    let variants = display::enum_variants(npc_schema, enum_name);
     let target_variant = variants
         .iter()
         .enumerate()
@@ -1260,4 +1260,542 @@ fn r2_records_bulk_applies_fields_from_the_edited_record() {
         Some(&Value::Int(new_hp)),
         "the field made applicable by the edited type applied in the same step"
     );
+}
+
+#[test]
+fn r2_records_master_detail_invalid_row_stays_findable_with_typed_text() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-md-invalid", 1100, 720) else {
+        eprintln!(
+            "skipping r2_records_master_detail_invalid_row_stays_findable_with_typed_text: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let Some((master_key, _)) = project.tables.get("skill_masters").and_then(|records| {
+        records.iter().find_map(|(key, record)| {
+            let count = match record.get("skills") {
+                Some(Value::List(rows)) => rows.len(),
+                _ => 0,
+            };
+            (count >= 2).then(|| (key.clone(), count))
+        })
+    }) else {
+        eprintln!(
+            "skipping r2_records_master_detail_invalid_row_stays_findable_with_typed_text: no skill master with two skills"
+        );
+        return;
+    };
+    let doc = DocKey::Record {
+        table: "skill_masters".to_owned(),
+        key: master_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let list_path = FieldPath::new("skills");
+    let price_path = FieldPath::new("skills[0].price");
+    let (grid, price_spin) = {
+        let editor = w2_editor(&h, &doc);
+        let grid = editor.grids.get(&list_path).expect("skills grid").grid;
+        let price = match editor.fields.get(&price_path) {
+            Some(FieldBinding::IntSpin { widget }) => *widget,
+            other => panic!("price binding: {other:?}"),
+        };
+        (grid, price)
+    };
+    h.focus_widget(price_spin);
+    h.ui()[price_spin].set_text("abc");
+    h.send(Msg::Editor(EditorMsg::SpinText {
+        doc: doc.clone(),
+        path: price_path.clone(),
+        text: "abc".to_owned(),
+    }));
+    settle(&mut h);
+    assert!(
+        w2_editor(&h, &doc).field_errors.contains_key(&price_path),
+        "invalid text in the first skill's row is recorded"
+    );
+
+    // Select the second skill row: the error must stay with row 0.
+    h.ui()[grid].select(Some((1, 0)));
+    h.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: doc.clone(),
+        path: list_path.clone(),
+        row: 1,
+    }));
+    settle(&mut h);
+    assert!(crate::editor::record::has_invalid_input(&w2_editor(
+        &h, &doc
+    )));
+    assert_eq!(h.ui()[grid].caret().map(|(row, _)| row), Some(1));
+
+    // Save focuses the invalid row and restores its typed invalid text.
+    h.send(Msg::Menu(MenuMsg::Save));
+    settle(&mut h);
+    let editor = w2_editor(&h, &doc);
+    assert_eq!(
+        h.ui()[grid].caret().map(|(row, _)| row),
+        Some(0),
+        "saving jumps back to the invalid skill row"
+    );
+    let price_path0 = FieldPath::new("skills[0].price");
+    let (widget_id, text) = match editor.fields.get(&price_path0) {
+        Some(FieldBinding::IntSpin { widget }) => (widget.id(), h.ui()[*widget].text().to_owned()),
+        other => panic!("restored price binding: {other:?}"),
+    };
+    assert_eq!(
+        h.ui().focused(),
+        Some(widget_id),
+        "the first invalid detail field is focused"
+    );
+    assert_eq!(text, "abc", "the kept invalid text comes back with its row");
+}
+
+#[test]
+fn r2_records_renaming_a_key_keeps_undo_references_valid() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-rename-undo", 1024, 768) else {
+        eprintln!(
+            "skipping r2_records_renaming_a_key_keeps_undo_references_valid: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let Some((item_key, old_class, new_class)) = project.tables.get("items").and_then(|items| {
+        items.iter().find_map(|(item_key, record)| {
+            let Some(Value::Ref(RefValue::Key(old_class))) = record.get("class_requirement") else {
+                return None;
+            };
+            let new_class = project
+                .tables
+                .get("classes")?
+                .keys()
+                .find(|key| *key != old_class)
+                .cloned()?;
+            Some((item_key.clone(), old_class.clone(), new_class))
+        })
+    }) else {
+        eprintln!(
+            "skipping r2_records_renaming_a_key_keeps_undo_references_valid: no item class reference"
+        );
+        return;
+    };
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    let target = RecordRef::new("items", item_key.clone());
+    let class_path = FieldPath::new("class_requirement");
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    // Change the reference from the old class to the new class in the item.
+    h.send(Msg::Ref(RefMsg::OpenPicker {
+        doc: doc.clone(),
+        path: class_path.clone(),
+        filter: None,
+    }));
+    settle(&mut h);
+    let entries = h
+        .app()
+        .ref_ui
+        .picker
+        .entries()
+        .expect("class picker entries")
+        .to_vec();
+    let row = entries
+        .iter()
+        .position(|entry| entry.key.as_ref() == Some(&new_class))
+        .expect("new class listed");
+    h.send(Msg::Ref(RefMsg::Picked(row)));
+    settle(&mut h);
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().unwrap().project,
+            &target,
+            &class_path
+        )
+        .unwrap(),
+        Value::Ref(RefValue::Key(new_class.clone()))
+    );
+
+    // Rename the old class key, then undo the reference change.
+    let renamed = Key::new(format!("{}_renamed", old_class.as_str())).expect("valid key");
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameKey,
+        node_key: format!("record:classes:{}", old_class.as_str()),
+    }));
+    settle(&mut h);
+    let dialog = h.app().rename_key_dialog.as_ref().expect("rename dialog");
+    let edit_handle = dialog.edit;
+    let ok = dialog.ok;
+    h.focus_widget(edit_handle);
+    h.ui()[edit_handle].select_all();
+    h.ui()[edit_handle].set_text(renamed.as_str());
+    h.send(Msg::Tree(TreeMsg::RenameKeyText(renamed.to_string())));
+    settle(&mut h);
+    h.click_widget(ok);
+    settle(&mut h);
+    assert!(!h.app().open.as_ref().unwrap().project.tables["classes"].contains_key(&old_class));
+
+    // Focus the item document and undo the last item edit.
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    settle(&mut h);
+    h.focus_widget(match w2_editor(&h, &doc).fields.get(&class_path) {
+        Some(FieldBinding::Ref { field }) => field.focus,
+        other => panic!("class ref binding: {other:?}"),
+    });
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    settle(&mut h);
+    let value = edit::value_at(
+        &h.app().open.as_ref().unwrap().project,
+        &target,
+        &class_path,
+    )
+    .unwrap();
+    assert_eq!(
+        value,
+        Value::Ref(RefValue::Key(renamed.clone())),
+        "undo uses the renamed key instead of bringing back the old key"
+    );
+}
+
+#[test]
+fn r2_records_reference_focus_typing_and_plain_wording() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-focus-wording", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r2_records_reference_focus_typing_and_plain_wording: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let shop_key = project
+        .tables
+        .get("shops")
+        .and_then(|records| records.keys().next())
+        .expect("a shop")
+        .clone();
+    let npc_key = first_npc_key(&project);
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    h.send(Msg::Editor(EditorMsg::Enum {
+        doc: doc.clone(),
+        path: FieldPath::new("type"),
+        row: enum_row(&project, "npcs", "NpcType", "Shop"),
+    }));
+    settle(&mut h);
+    let field = ref_field_binding(h.app(), &doc, &FieldPath::new("behavior_id"));
+    assert!(
+        !h.ui()[field.link].hint_text().contains('#'),
+        "link tooltip has no raw id: {}",
+        h.ui()[field.link].hint_text()
+    );
+    h.focus_widget(field.focus);
+    h.press_key(InputKey::Down, Modifiers::ALT);
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open());
+    let entries = h
+        .app()
+        .ref_ui
+        .picker
+        .entries()
+        .expect("shop entries")
+        .to_vec();
+    let row = entries
+        .iter()
+        .position(|entry| entry.key.as_ref() == Some(&shop_key))
+        .expect("shop listed");
+    h.send(Msg::Ref(RefMsg::Picked(row)));
+    settle(&mut h);
+    assert!(
+        h.has_focus(field.focus),
+        "focus returns to the reference field frame, not the link"
+    );
+    h.press_key(InputKey::Char('a'), Modifiers::NONE);
+    assert!(
+        h.ui()[pick].is_open(),
+        "typing after a pick opens the picker again"
+    );
+    assert_eq!(h.ui()[pick].filter(), "a");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.has_focus(field.focus));
+
+    // A polymorphic field with no target names the field and record without raw jargon.
+    h.send(Msg::Editor(EditorMsg::Enum {
+        doc: doc.clone(),
+        path: FieldPath::new("type"),
+        row: enum_row(&project, "npcs", "NpcType", "Friendly"),
+    }));
+    settle(&mut h);
+    let field = ref_field_binding(h.app(), &doc, &FieldPath::new("behavior_id"));
+    let reason = h.ui()[field.none].caption().to_owned();
+    assert!(
+        reason.contains("Friendly"),
+        "reason names the type: {reason}"
+    );
+    for raw in ["no table", "type", "behavior_id"] {
+        assert!(
+            !reason.to_lowercase().contains(raw),
+            "disabled reason has no developer wording ({raw}): {reason}"
+        );
+    }
+}
+
+#[test]
+fn r2_records_graphic_picker_filter_focus_no_preselection_and_unused_only() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-gfx-picker", 1024, 768) else {
+        eprintln!(
+            "skipping r2_records_graphic_picker_filter_focus_no_preselection_and_unused_only: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let Some(item_key) = project.tables.get("items").and_then(|items| {
+        items.iter().find_map(|(key, record)| {
+            matches!(record.get("graphic_id"), None | Some(Value::Int(0))).then(|| key.clone())
+        })
+    }) else {
+        eprintln!(
+            "skipping r2_records_graphic_picker_filter_focus_no_preselection_and_unused_only: no item with unset graphic"
+        );
+        return;
+    };
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key,
+    };
+    let path = FieldPath::new("graphic_id");
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    h.send(Msg::Gfx(GfxMsg::OpenPicker { doc, path }));
+    settle(&mut h);
+    let (filter_edit, list, checkbox) = {
+        let picker = h.app().gfx_picker.as_ref().expect("picker open");
+        (picker.filter_edit, picker.list, picker.unused_only_check)
+    };
+    assert!(
+        h.has_focus(filter_edit),
+        "typing goes to the picker filter box"
+    );
+    assert!(
+        h.ui()[list].selection().is_none(),
+        "an unset graphic starts with nothing preselected"
+    );
+    h.type_text("1");
+    settle(&mut h);
+    {
+        let (filter, list) = {
+            let picker = h.app().gfx_picker.as_ref().expect("picker open");
+            (picker.filter.clone(), picker.list)
+        };
+        assert_eq!(filter, "1", "typing filters the picker");
+        assert!(
+            h.ui()[list].selection().is_none(),
+            "filtering with nothing selected does not preselect the first row"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::PickerFilter(String::new())));
+    settle(&mut h);
+    h.click_widget(checkbox);
+    settle(&mut h);
+    let ids = project.gfx_ids("gfx023");
+    let entries = gfx_lib::group_entries("gfx023", &ids);
+    let mut cache = MapUsageCache::new();
+    let usage = crate::gfx_doc::usage_map(&project, "gfx023", &mut cache);
+    let unused_count = entries
+        .iter()
+        .filter(|entry| !usage.contains_key(&entry.id))
+        .count();
+    {
+        let (unused_only, list) = {
+            let picker = h.app().gfx_picker.as_ref().expect("picker open");
+            (picker.unused_only, picker.list)
+        };
+        assert!(unused_only, "Unused only toggles on");
+        assert_eq!(
+            h.ui()[list].len(),
+            unused_count,
+            "Unused only shows just graphics no record uses"
+        );
+    }
+}
+
+#[test]
+#[ignore] // review screenshots at the two required resolutions
+fn r2_records_review_screenshots() {
+    for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some(server) = eostudio_testdata::server() else {
+            eprintln!("skipping r2_records_review_screenshots: test data is missing");
+            return;
+        };
+        let Some(client_dir) = eostudio_testdata::client() else {
+            eprintln!("skipping r2_records_review_screenshots: client test data is missing");
+            return;
+        };
+        let temp = TempDir::new(&format!("r2-records-shots-{size}"));
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        fs::create_dir_all(&config).expect("create config");
+        let mut project = import_test_project_with_client(&server, &client_dir, &project_dir);
+        let drops_schema = project.schema("drops").expect("drops schema").clone();
+        let drops_field = drops_schema
+            .fields
+            .iter()
+            .find(|field| matches!(field.ty, eostudio_core::schema::FieldType::List { .. }))
+            .expect("drops list field");
+        let (empty_drops_npc, some_npc, hosted_shop) = {
+            let npcs = project.tables.get("npcs").expect("npcs");
+            let empty_drops_npc = npcs
+                .iter()
+                .find_map(|(key, record)| {
+                    (drops_field.applies_to(record)
+                        && project
+                            .attached
+                            .get("drops")
+                            .and_then(|owners| owners.get(key))
+                            .and_then(|records| records.first())
+                            .and_then(|record| record.get("drops"))
+                            .is_none_or(
+                                |value| matches!(value, Value::List(rows) if rows.is_empty()),
+                            ))
+                    .then(|| key.clone())
+                })
+                .unwrap_or_else(|| npcs.keys().next().expect("an NPC").clone());
+            let some_npc = npcs.keys().next().expect("an NPC").clone();
+            let hosted_shop = npcs
+                .iter()
+                .find_map(|(_, record)| match record.get("behavior_id") {
+                    Some(Value::Ref(RefValue::Key(key)))
+                        if project
+                            .tables
+                            .get("shops")
+                            .is_some_and(|shops| shops.contains_key(key)) =>
+                    {
+                        Some(key.clone())
+                    }
+                    _ => None,
+                })
+                .or_else(|| {
+                    project
+                        .tables
+                        .get("shops")
+                        .and_then(|shops| shops.keys().next().cloned())
+                })
+                .expect("a shop");
+            (empty_drops_npc, some_npc, hosted_shop)
+        };
+        project.set_attached("drops", &empty_drops_npc, Vec::new());
+        let graphic_item = project
+            .tables
+            .get("items")
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find_map(|(key, record)| {
+                        matches!(record.get("graphic_id"), Some(Value::Int(value)) if *value > 0)
+                            .then(|| key.clone())
+                    })
+                    .or_else(|| items.keys().next().cloned())
+            })
+            .expect("an item");
+        let root = project_dir.to_string_lossy().into_owned();
+        project
+            .save(&NativeFs, &root)
+            .expect("save screenshot project");
+        drop(project);
+        let _hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().open.is_none() {
+            assert!(Instant::now() < deadline, "project load timed out");
+            let _ = h.wait_for_message(Duration::from_millis(100));
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width, height);
+        settle(&mut h);
+
+        // 1. Reference picker with a Create row for a typed missing shop name.
+        let npc_doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: some_npc,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+        settle(&mut h);
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        h.send(Msg::Editor(EditorMsg::Enum {
+            doc: npc_doc.clone(),
+            path: FieldPath::new("type"),
+            row: enum_row(&project, "npcs", "NpcType", "Shop"),
+        }));
+        settle(&mut h);
+        let field = ref_field_binding(h.app(), &npc_doc, &FieldPath::new("behavior_id"));
+        h.focus_widget(field.focus);
+        h.press_key(InputKey::Down, Modifiers::ALT);
+        settle(&mut h);
+        h.type_text("Test Bazaar");
+        settle(&mut h);
+        save_app_screenshot(&mut h, &format!("r2-records-picker-create-{size}.png"));
+        h.send(Msg::Ref(RefMsg::Cancelled));
+        settle(&mut h);
+
+        // 2. Drops tab of an NPC without drops.
+        let drops_doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: empty_drops_npc,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(drops_doc.clone())));
+        settle(&mut h);
+        select_doc_tab(&mut h, &drops_doc, "Drops");
+        settle(&mut h);
+        save_app_screenshot(&mut h, &format!("r2-records-drops-{size}.png"));
+
+        // 3. Attach to NPC... beside the references panel on a shop.
+        let shop_doc = DocKey::Record {
+            table: "shops".to_owned(),
+            key: hosted_shop,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(shop_doc)));
+        settle(&mut h);
+        save_app_screenshot(&mut h, &format!("r2-records-attach-to-npc-{size}.png"));
+
+        // 4. Bulk edit with a before/after preview.
+        open_bulk(&mut h, "classes");
+        h.send(Msg::Bulk(BulkMsg::ClearSelection));
+        settle(&mut h);
+        for row in 0..2 {
+            h.send(Msg::Bulk(BulkMsg::ToggleRow { row, checked: true }));
+        }
+        h.send(Msg::Bulk(BulkMsg::IntOp {
+            path: FieldPath::new("str"),
+            op: BulkNumberOp::Add,
+        }));
+        h.send(Msg::Bulk(BulkMsg::IntText {
+            path: FieldPath::new("str"),
+            text: "5".to_owned(),
+        }));
+        settle(&mut h);
+        save_app_screenshot(&mut h, &format!("r2-records-bulk-preview-{size}.png"));
+        close_bulk(&mut h);
+
+        // 5. Graphic picker with the filter focused and Unused only available.
+        let item_doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: graphic_item,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+        settle(&mut h);
+        h.send(Msg::Gfx(GfxMsg::OpenPicker {
+            doc: item_doc,
+            path: FieldPath::new("graphic_id"),
+        }));
+        settle(&mut h);
+        w2_settle_thumbs(&mut h);
+        settle(&mut h);
+        save_app_screenshot(&mut h, &format!("r2-records-graphic-picker-{size}.png"));
+        h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+        settle(&mut h);
+    }
 }

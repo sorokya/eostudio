@@ -5991,11 +5991,11 @@ impl UndoStack {
         hash
     }
 
-    /// Rewrites record targets in this stack after `table/old` was renamed to
-    /// `table/new` (or back).
-    pub fn remap_record(&mut self, table: &str, old: &Key, new: &Key) {
+    /// Rewrites record targets and stored reference values in this stack after
+    /// `table/old` was renamed to `table/new` (or back).
+    pub fn remap_record(&mut self, project: Option<&Project>, table: &str, old: &Key, new: &Key) {
         for entry in &mut self.entries {
-            remap_command_record(&mut entry.command, table, old, new);
+            remap_command_record(&mut entry.command, project, table, old, new);
         }
     }
 
@@ -6091,7 +6091,56 @@ impl UndoStack {
     }
 }
 
-fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key) {
+fn remap_value_refs(value: &mut Value, table: &str, old: &Key, new: &Key) {
+    match value {
+        Value::Ref(RefValue::Key(key)) if key == old => *key = new.clone(),
+        Value::List(items) => {
+            for item in items {
+                remap_value_refs(item, table, old, new);
+            }
+        }
+        Value::Struct(record) => {
+            for item in record.values_mut() {
+                remap_value_refs(item, table, old, new);
+            }
+        }
+        _ => {}
+    }
+    let _ = table;
+}
+
+fn command_path_refers_to_table(
+    project: Option<&Project>,
+    target: &RecordRef,
+    path: &FieldPath,
+    table: &str,
+) -> bool {
+    let Some(project) = project else {
+        return true;
+    };
+    if let Ok(Some(info)) = reference_info(project, target, path) {
+        return info.table.as_deref() == Some(table);
+    }
+    let Ok(type_info) = type_at(project, target, path) else {
+        return false;
+    };
+    match type_info
+        .reference
+        .and_then(|field| field.reference.as_ref())
+    {
+        Some(FieldRef::Table(target_table)) => target_table == table,
+        Some(FieldRef::Polymorphic { map, .. }) => map.values().any(|value| value == table),
+        None => false,
+    }
+}
+
+fn remap_command_record(
+    command: &mut Command,
+    project: Option<&Project>,
+    table: &str,
+    old: &Key,
+    new: &Key,
+) {
     let remap = |target: &mut RecordRef| {
         if target.table == table && target.key == *old {
             target.key = new.clone();
@@ -6103,16 +6152,45 @@ fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key
         }
     };
     match command {
-        Command::SetValue { target, .. }
-        | Command::InsertListItem { target, .. }
-        | Command::RemoveListItem { target, .. }
-        | Command::MoveListItem { target, .. }
-        | Command::InsertAttachedRecord { target, .. } => remap(target),
+        Command::SetValue {
+            target,
+            path,
+            old: old_value,
+            new: new_value,
+        } => {
+            let is_ref = command_path_refers_to_table(project, target, path, table);
+            remap(target);
+            if is_ref {
+                remap_value_refs(old_value, table, old, new);
+                remap_value_refs(new_value, table, old, new);
+            }
+        }
+        Command::InsertListItem {
+            target,
+            path,
+            value,
+            ..
+        }
+        | Command::RemoveListItem {
+            target,
+            path,
+            value,
+            ..
+        } => {
+            let is_ref = command_path_refers_to_table(project, target, path, table);
+            remap(target);
+            if is_ref {
+                remap_value_refs(value, table, old, new);
+            }
+        }
+        Command::MoveListItem { target, .. } | Command::InsertAttachedRecord { target, .. } => {
+            remap(target)
+        }
         Command::WithCreatedAttached {
             target, command, ..
         } => {
             remap(target);
-            remap_command_record(command, table, old, new);
+            remap_command_record(command, project, table, old, new);
         }
         Command::SetMapHeader { map, .. }
         | Command::SetMapEntity { map, .. }
@@ -6120,7 +6198,7 @@ fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key
         | Command::RemoveMapEntity { map, .. } => remap_map(map),
         Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
             for command in commands {
-                remap_command_record(command, table, old, new);
+                remap_command_record(command, project, table, old, new);
             }
         }
         _ => {}
@@ -7288,6 +7366,67 @@ mod tests {
     }
 
     #[test]
+    fn remap_record_rewrites_stored_reference_values_in_undo_commands() {
+        let mut project = Project::from_preset("0.3.x", "Remap").unwrap();
+        let classes = project.schema("classes").unwrap().clone();
+        let items = project.schema("items").unwrap().clone();
+        let class_a = key("class_a");
+        let class_b = key("class_b");
+        let class_a2 = key("class_a2");
+        project.insert_record(
+            "classes",
+            class_a.clone(),
+            record_with(&classes, &[("name", Value::Str("A".into()))]),
+        );
+        project.insert_record(
+            "classes",
+            class_b.clone(),
+            record_with(&classes, &[("name", Value::Str("B".into()))]),
+        );
+        let item_key = key("item");
+        project.insert_record(
+            "items",
+            item_key.clone(),
+            record_with(
+                &items,
+                &[
+                    ("name", Value::Str("Sword".into())),
+                    ("type", Value::Enum("Weapon".into())),
+                    (
+                        "class_requirement",
+                        Value::Ref(RefValue::Key(class_a.clone())),
+                    ),
+                ],
+            ),
+        );
+        let mut refs = RefIndex::build(&project);
+        let target = RecordRef::new("items", item_key);
+        let path = FieldPath::new("class_requirement");
+        let edit_command = Command::SetValue {
+            target: target.clone(),
+            path: path.clone(),
+            old: Value::Ref(RefValue::Key(class_a.clone())),
+            new: Value::Ref(RefValue::Key(class_b.clone())),
+        };
+        edit_command.validate(&project).unwrap();
+        edit_command.apply(&mut project, &mut refs).unwrap();
+        let mut stack = UndoStack::new();
+        stack.push(edit_command, false);
+        let rename = rename_key_command(&project, "classes", &class_a, &class_a2).unwrap();
+        rename.validate(&project).unwrap();
+        rename.apply(&mut project, &mut refs).unwrap();
+        stack.remap_record(Some(&project), "classes", &class_a, &class_a2);
+        assert!(stack.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            value_at(&project, &target, &path).unwrap(),
+            Value::Ref(RefValue::Key(class_a2)),
+            "undo restores the renamed key, not the old missing key"
+        );
+        assert_eq!(project.tables["classes"].len(), 2);
+        assert!(!project.tables["classes"].contains_key(&class_a));
+    }
+
+    #[test]
     fn undo_stack_remaps_and_drops_record_targets() {
         let (mut project, mut refs, npc, _item) = setup();
         let mut stack = UndoStack::new();
@@ -7309,7 +7448,7 @@ mod tests {
         };
         second.apply(&mut project, &mut refs).unwrap();
         stack.push(second, false);
-        stack.remap_record("npcs", &npc.key, &key("npc_new"));
+        stack.remap_record(Some(&project), "npcs", &npc.key, &key("npc_new"));
         let mut renamed = npc.clone();
         renamed.key = key("npc_new");
         assert_eq!(
