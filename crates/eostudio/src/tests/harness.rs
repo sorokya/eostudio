@@ -1090,6 +1090,7 @@ pub(super) fn scan_equipment_item(
             eostudio_render::CharacterAction::Stand,
             0,
             (0, 0),
+            source,
         );
         if sprites
             .iter()

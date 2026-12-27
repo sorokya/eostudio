@@ -772,6 +772,7 @@ fn external_png_change_then_use_disk_reloads_bitmap_undo_and_caches() {
             id: 101,
             before: Some(before),
             after: Some(after),
+            layers_before: Vec::new(),
         },
         coalesce: false,
     }));
@@ -858,11 +859,7 @@ fn external_png_change_then_use_disk_reloads_bitmap_undo_and_caches() {
         .paint
         .as_ref()
         .expect("paint doc");
-    let base = paint
-        .layers
-        .iter()
-        .find(|layer| layer.resource == 101)
-        .expect("base layer");
+    let base = paint.layers.first().expect("base layer");
     assert_eq!(&base.image.pixels[..4], &[10, 200, 30, 255]);
 }
 
@@ -1998,5 +1995,120 @@ fn reading_changed_png_before_the_batch_does_not_hide_the_change() {
     assert!(
         h.app().watch.reload_count > before_reload,
         "reading changed PNG bytes before the batch must not hide the external change"
+    );
+}
+
+#[test]
+fn external_bitmap_replacement_drops_stale_paint_layers_with_a_message() {
+    use crate::msg::{PaintLayerAction, PaintMsg};
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project_full("r3-paint-watch-layers")
+    else {
+        return;
+    };
+    let key = DocKey::GfxPaint {
+        file: "gfx021".to_owned(),
+        id: 7,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(key.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (frame_resource, frame_slice, frame_rect) = {
+        let index = doc_index(&h, &key);
+        let frame = &h.app().documents[index]
+            .paint
+            .as_ref()
+            .expect("paint")
+            .frames[0];
+        (frame.resource, frame.slice, frame.rect)
+    };
+    let layer_key =
+        eostudio_core::gfx_layers::GfxLayerKey::new("gfx021", 7, frame_resource, frame_slice);
+    h.send(Msg::Paint(PaintMsg::LayerAction {
+        doc: key.clone(),
+        action: PaintLayerAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let toml_rel = eostudio_core::gfx_layers::layer_toml_path(&layer_key);
+    let png_rel = eostudio_core::gfx_layers::layer_png_path(&layer_key, 1);
+    let root = h.app().open.as_ref().expect("open").path.to_path_buf();
+    assert!(root.join(&toml_rel).exists());
+    assert!(root.join(&png_rel).exists());
+
+    // Another program replaces the flattened frame bitmap.
+    let original = {
+        let open = h.app().open.as_ref().expect("open");
+        let root = open.path.to_string_lossy().into_owned();
+        open.project
+            .gfx_load_image(&NativeFs, &root, "gfx021", frame_resource)
+            .expect("bitmap")
+    };
+    let replacement = eostudio_egf::bitmap::Rgba8Image::new(
+        original.width,
+        original.height,
+        [20, 30, 40, 255].repeat((original.width * original.height) as usize),
+    )
+    .expect("replacement");
+    fs::write(
+        root.join(format!("gfx/gfx021/{frame_resource}.png")),
+        eostudio_egf::png::encode_png(&replacement).expect("png"),
+    )
+    .expect("write external bitmap");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            let project_layers_gone = app
+                .open
+                .as_ref()
+                .is_some_and(|open| open.project.gfx_frame_layers(&layer_key).is_none());
+            let document_reloaded = app
+                .documents
+                .iter()
+                .find(|document| document.key == key)
+                .and_then(|document| document.paint.as_ref())
+                .is_some_and(|paint| paint.layers.len() == 1);
+            project_layers_gone && document_reloaded
+        }),
+        "stale layers were not dropped after the external bitmap replacement"
+    );
+    let expected = {
+        let open = h.app().open.as_ref().expect("open");
+        let subject = crate::display::gfx_subject_title(Some(&open.project), "gfx021", 7);
+        format!(
+            "The picture of {subject} was changed outside Paint, so its saved layers no longer fit. They will be removed when you save."
+        )
+    };
+    let matching: Vec<&String> = h
+        .app()
+        .output_lines
+        .iter()
+        .filter(|line| line.contains("picture of"))
+        .collect();
+    assert_eq!(
+        matching.len(),
+        1,
+        "one plain Output entry for the frame group: {:?}",
+        h.app().output_lines
+    );
+    assert_eq!(
+        matching[0], &expected,
+        "plain stale-layer message in Output"
+    );
+    assert!(
+        !matching[0].contains("gfx021") && !matching[0].to_ascii_lowercase().contains("stale"),
+        "Output has no raw id or jargon: {matching:?}"
+    );
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(!root.join(&toml_rel).exists());
+    assert!(!root.join(&png_rel).exists());
+    let root_text = root.to_string_lossy().into_owned();
+    let loaded = Project::load(&NativeFs, &root_text).expect("reloaded project");
+    assert_eq!(
+        loaded
+            .gfx_load_image(&NativeFs, &root_text, "gfx021", frame_resource)
+            .expect("flattened wins")
+            .pixels[((frame_rect.y * replacement.width + frame_rect.x) * 4) as usize..][..4],
+        [20, 30, 40, 255]
     );
 }

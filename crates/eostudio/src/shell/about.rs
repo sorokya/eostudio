@@ -88,7 +88,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
 }
 
 const HELP_WIDTH: i32 = 520;
-const HELP_HEIGHT: i32 = 669;
+const HELP_HEIGHT: i32 = 707;
 
 /// Shows the F1 Help summary: what the main areas do and the core shortcuts.
 pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
@@ -165,6 +165,14 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         (
             "Esc",
             "Close a cell editor, restore an invalid cell, then leave",
+        ),
+        (
+            "S/M/P/B/E/F/I/L/R",
+            "Paint tools (Shift+R filled rectangle)",
+        ),
+        (
+            "[ ]  + -  PgUp/PgDn",
+            "Paint brush size, zoom, previous/next frame",
         ),
     ];
     let mut y = 116;

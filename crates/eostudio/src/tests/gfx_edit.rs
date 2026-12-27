@@ -1631,6 +1631,7 @@ fn w7_graphics_document_undo_histories_are_separate_and_isolated_from_records() 
             png: make_png(3, 3, |_, _| [210, 30, 30, 255]),
             format: project.gfx_common_format("gfx003"),
         }),
+        layers_before: Vec::new(),
     };
     let cmd_b = edit::Command::SetGfxBitmap {
         file: "gfx025".to_owned(),
@@ -1640,6 +1641,7 @@ fn w7_graphics_document_undo_histories_are_separate_and_isolated_from_records() 
             png: make_png(2, 2, |_, _| [30, 30, 210, 255]),
             format: project.gfx_common_format("gfx025"),
         }),
+        layers_before: Vec::new(),
     };
     h.send(Msg::Command(CommandMsg::Apply {
         doc: doc_a.clone(),

@@ -68,6 +68,13 @@ pub enum ReloadChange {
     GfxMeta {
         file: String,
     },
+    GfxLayers {
+        file: String,
+        entry_id: u32,
+        resource: u32,
+        slice: usize,
+        removed: bool,
+    },
     ClientFile {
         relative: String,
         removed: bool,
@@ -94,6 +101,7 @@ impl ReloadChange {
                 | Self::Quest { removed: true, .. }
                 | Self::QuestMeta { removed: true, .. }
                 | Self::GfxBitmap { removed: true, .. }
+                | Self::GfxLayers { removed: true, .. }
                 | Self::ClientFile { removed: true, .. }
                 | Self::Passthrough { removed: true, .. }
         )
@@ -127,6 +135,16 @@ impl ReloadChange {
                 if *removed { "Removed" } else { "Reloaded" }
             ),
             Self::GfxMeta { file } => format!("Reloaded graphics metadata {file}"),
+            Self::GfxLayers {
+                file,
+                entry_id: _,
+                resource: _,
+                slice: _,
+                removed,
+            } => format!(
+                "{} frame layers in {file}",
+                if *removed { "Removed" } else { "Reloaded" }
+            ),
             Self::ClientFile { relative, removed } => format!(
                 "{} client file {relative}",
                 if *removed { "Removed" } else { "Reloaded" }
@@ -366,6 +384,11 @@ impl Project {
             FORMULAS_FILE => return self.dirty.formulas,
             _ => {}
         }
+        if self.dirty.gfx_layer_files.contains(&relative)
+            || self.dirty.deleted_gfx_layer_files.contains(&relative)
+        {
+            return true;
+        }
         if let Some(rest) = relative.strip_prefix(&format!("{SCHEMA_DIR}/"))
             && !rest.contains('/')
             && let Some(table) = rest.strip_suffix(".toml")
@@ -516,11 +539,16 @@ impl Project {
     ) -> ReloadReport {
         let mut report = ReloadReport::default();
         let mut overlay: BTreeMap<String, Option<Vec<u8>>> = BTreeMap::new();
+        let mut layer_items: BTreeMap<String, Option<Vec<u8>>> = BTreeMap::new();
         let mut utf8_quests: Vec<(String, Key, QuestDialect, String)> = Vec::new();
         for item in items {
             let Some(relative) = normalize_relative(&item.path) else {
                 continue;
             };
+            if crate::gfx_layers::parse_layer_path(&relative).is_some() {
+                layer_items.insert(relative, item.bytes.clone());
+                continue;
+            }
             if let Some(rest) = relative.strip_prefix("gfx/")
                 && let Some((_file, leaf)) = rest.split_once('/')
                 && let Some(stem) = leaf.strip_suffix(".png")
@@ -593,6 +621,9 @@ impl Project {
             if failed.contains(&relative) {
                 continue;
             }
+            if crate::gfx_layers::parse_layer_path(&relative).is_some() {
+                continue;
+            }
             if let Some(rest) = relative.strip_prefix("gfx/")
                 && let Some((file, leaf)) = rest.split_once('/')
                 && let Some(stem) = leaf.strip_suffix(".png")
@@ -613,6 +644,7 @@ impl Project {
             }
             self.mark_restored_dirty(&relative, item.bytes.is_some());
         }
+        self.restore_layer_items(fs, root, &layer_items, &mut report);
         for item in items {
             let Some(relative) = normalize_relative(&item.path) else {
                 continue;
@@ -625,6 +657,167 @@ impl Project {
             self.set_disk_baseline_hash(&relative, item.base_hash.clone());
         }
         report
+    }
+
+    fn restore_layer_items(
+        &mut self,
+        fs: &dyn super::Fs,
+        root: &str,
+        layer_items: &BTreeMap<String, Option<Vec<u8>>>,
+        report: &mut ReloadReport,
+    ) {
+        let mut grouped: BTreeMap<
+            crate::gfx_layers::GfxLayerKey,
+            BTreeMap<String, Option<Vec<u8>>>,
+        > = BTreeMap::new();
+        for (path, bytes) in layer_items {
+            let Some(parsed) = crate::gfx_layers::parse_layer_path(path) else {
+                continue;
+            };
+            let key = match parsed {
+                crate::gfx_layers::LayerPath::Toml(key) => key,
+                crate::gfx_layers::LayerPath::Png { key, .. } => key,
+            };
+            grouped
+                .entry(key)
+                .or_default()
+                .insert(path.clone(), bytes.clone());
+        }
+        for (key, files) in grouped {
+            let toml_path = crate::gfx_layers::layer_toml_path(&key);
+            let Some(toml_item) = files.get(&toml_path) else {
+                continue;
+            };
+            let Some(toml_bytes) = toml_item else {
+                self.gfx_layers.shift_remove(&key);
+                for (path, bytes) in &files {
+                    self.dirty.gfx_layer_files.remove(path);
+                    if bytes.is_none() {
+                        self.dirty.deleted_gfx_layer_files.insert(path.clone());
+                    }
+                }
+                self.touch();
+                continue;
+            };
+            let text = match String::from_utf8(toml_bytes.clone()) {
+                Ok(text) => text,
+                Err(error) => {
+                    report.error(
+                        toml_path,
+                        format!("recovered layer file is not UTF-8: {error}"),
+                    );
+                    continue;
+                }
+            };
+            let (rect, meta) = match crate::gfx_layers::parse_layers_toml(&key, &text) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    report.error(
+                        toml_path,
+                        format!("recovered layer file is invalid: {error}"),
+                    );
+                    continue;
+                }
+            };
+            let mut layers = Vec::with_capacity(meta.len());
+            let mut failed = false;
+            for (index, (name, visible)) in meta.into_iter().enumerate() {
+                let png_path = crate::gfx_layers::layer_png_path(&key, index);
+                let Some(Some(bytes)) = files.get(&png_path) else {
+                    report.error(png_path, "a recovered layer PNG is missing".to_owned());
+                    failed = true;
+                    break;
+                };
+                match eostudio_egf::png::decode_png(bytes) {
+                    Ok(image) if image.width == rect.width && image.height == rect.height => {
+                        layers.push(crate::gfx_layers::GfxLayer {
+                            name,
+                            visible,
+                            image,
+                        });
+                    }
+                    Ok(image) => {
+                        report.error(
+                            png_path,
+                            format!(
+                                "a recovered layer is {} \u{00d7} {}, expected {} \u{00d7} {}",
+                                image.width, image.height, rect.width, rect.height
+                            ),
+                        );
+                        failed = true;
+                        break;
+                    }
+                    Err(error) => {
+                        report.error(
+                            png_path,
+                            format!("a recovered layer PNG is invalid: {error}"),
+                        );
+                        failed = true;
+                        break;
+                    }
+                }
+            }
+            if failed {
+                continue;
+            }
+            let frame = crate::gfx_layers::GfxFrameLayers { rect, layers };
+            let resource_bytes = match self.gfx_png_bytes(fs, root, &key.file, key.resource) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    report.error(toml_path, format!("the frame picture is missing: {error}"));
+                    continue;
+                }
+            };
+            let resource_image = match eostudio_egf::png::decode_png(&resource_bytes) {
+                Ok(image) => image,
+                Err(error) => {
+                    report.error(
+                        toml_path,
+                        format!("the frame picture is unreadable: {error}"),
+                    );
+                    continue;
+                }
+            };
+            let layout = crate::gfx_sheet::resource_layout(
+                &key.file,
+                key.entry_id,
+                key.resource,
+                resource_image.width,
+                resource_image.height,
+            );
+            let matches = layout.frames.get(key.slice).is_some_and(|slice| {
+                slice.rect == frame.rect
+                    && crate::gfx_sheet::slice_image(&resource_image, slice.rect).is_some_and(
+                        |pixels| {
+                            crate::gfx_layers::flatten_layers(
+                                &frame,
+                                crate::gfx_paint::PaintKey::for_file(
+                                    &key.file,
+                                    Some(&resource_image),
+                                ),
+                            ) == pixels
+                        },
+                    )
+            });
+            if !matches {
+                report.error(
+                    toml_path.clone(),
+                    "the recovered layers no longer match the frame picture".to_owned(),
+                );
+                continue;
+            }
+            self.gfx_layers.insert(key, frame);
+            for (path, bytes) in &files {
+                if bytes.is_some() {
+                    self.dirty.deleted_gfx_layer_files.remove(path);
+                    self.dirty.gfx_layer_files.insert(path.clone());
+                } else {
+                    self.dirty.gfx_layer_files.remove(path);
+                    self.dirty.deleted_gfx_layer_files.insert(path.clone());
+                }
+            }
+            self.touch();
+        }
     }
 
     fn mark_restored_dirty(&mut self, relative: &str, present: bool) {
@@ -780,6 +973,10 @@ impl Project {
                     self.reload_passthrough(fs, &full, rest, report);
                     return;
                 }
+                if crate::gfx_layers::parse_layer_path(relative).is_some() {
+                    self.reload_gfx_layers_file(fs, root, relative, report);
+                    return;
+                }
                 if let Some(rest) = relative.strip_prefix("gfx/")
                     && let Some((file, leaf)) = rest.split_once('/')
                     && !leaf.contains('/')
@@ -808,11 +1005,16 @@ impl Project {
                                 id,
                                 meta.as_ref(),
                             ) {
-                                Ok((true, removed)) => report.change(ReloadChange::GfxBitmap {
-                                    file: file.to_owned(),
-                                    id,
-                                    removed,
-                                }),
+                                Ok((true, removed)) => {
+                                    report.change(ReloadChange::GfxBitmap {
+                                        file: file.to_owned(),
+                                        id,
+                                        removed,
+                                    });
+                                    self.revalidate_layers_after_bitmap(
+                                        fs, root, file, id, removed, report,
+                                    );
+                                }
                                 Ok((false, _)) => {}
                                 Err(error) => report.error(relative, error.to_string()),
                             },
@@ -828,6 +1030,119 @@ impl Project {
                 {
                     self.reload_record(fs, root, table, key, report);
                 }
+            }
+        }
+    }
+
+    fn revalidate_layers_after_bitmap(
+        &mut self,
+        fs: &dyn super::Fs,
+        root: &str,
+        file: &str,
+        id: u32,
+        removed: bool,
+        report: &mut ReloadReport,
+    ) {
+        let keys = self.gfx_layer_keys_for_resource(file, id);
+        for key in keys {
+            let problem = if removed {
+                Some("the frame picture was removed".to_owned())
+            } else {
+                match super::graphics::read_frame_layers(fs, root, &self.graphics, &key) {
+                    super::graphics::LoadedFrameLayers::Valid { .. } => None,
+                    super::graphics::LoadedFrameLayers::Stale(reason) => Some(reason),
+                    super::graphics::LoadedFrameLayers::Malformed(message) => Some(message),
+                }
+            };
+            let Some(reason) = problem else {
+                continue;
+            };
+            if self.drop_gfx_layers_for_key(&key, &reason) {
+                report.change(ReloadChange::GfxLayers {
+                    file: file.to_owned(),
+                    entry_id: key.entry_id,
+                    resource: key.resource,
+                    slice: key.slice,
+                    removed: true,
+                });
+            }
+        }
+    }
+
+    fn reload_gfx_layers_file(
+        &mut self,
+        fs: &dyn super::Fs,
+        root: &str,
+        relative: &str,
+        report: &mut ReloadReport,
+    ) {
+        let Some(parsed) = crate::gfx_layers::parse_layer_path(relative) else {
+            return;
+        };
+        let key = match parsed {
+            crate::gfx_layers::LayerPath::Toml(key) => key,
+            crate::gfx_layers::LayerPath::Png { key, .. } => key,
+        };
+        let toml_relative = crate::gfx_layers::layer_toml_path(&key);
+        let toml_full = join(root, &toml_relative);
+        if !fs.exists(&toml_full).unwrap_or(false) {
+            let existed = self.gfx_layers.shift_remove(&key).is_some();
+            let prefix = format!(
+                "gfx/{}/layers/{}/{}-{}-",
+                key.file, key.entry_id, key.resource, key.slice
+            );
+            self.dirty
+                .gfx_layer_files
+                .retain(|path| path != &toml_relative && !path.starts_with(&prefix));
+            self.dirty
+                .deleted_gfx_layer_files
+                .retain(|path| path != &toml_relative && !path.starts_with(&prefix));
+            if existed {
+                self.touch();
+                report.change(ReloadChange::GfxLayers {
+                    file: key.file.clone(),
+                    entry_id: key.entry_id,
+                    resource: key.resource,
+                    slice: key.slice,
+                    removed: true,
+                });
+            }
+            return;
+        }
+        match super::graphics::read_frame_layers(fs, root, &self.graphics, &key) {
+            super::graphics::LoadedFrameLayers::Valid { frame, .. } => {
+                let changed = self.gfx_layers.get(&key) != Some(&frame);
+                let paths = crate::gfx_layers::layer_stack_paths(&key, frame.layers.len());
+                if changed {
+                    self.gfx_layers.insert(key.clone(), frame);
+                    self.touch();
+                    report.change(ReloadChange::GfxLayers {
+                        file: key.file.clone(),
+                        entry_id: key.entry_id,
+                        resource: key.resource,
+                        slice: key.slice,
+                        removed: false,
+                    });
+                }
+                for path in paths {
+                    self.dirty.gfx_layer_files.remove(&path);
+                    self.dirty.deleted_gfx_layer_files.remove(&path);
+                }
+            }
+            super::graphics::LoadedFrameLayers::Stale(reason) => {
+                let existed = self.drop_gfx_layers_for_key(&key, &reason);
+                if existed {
+                    report.change(ReloadChange::GfxLayers {
+                        file: key.file.clone(),
+                        entry_id: key.entry_id,
+                        resource: key.resource,
+                        slice: key.slice,
+                        removed: true,
+                    });
+                }
+            }
+            super::graphics::LoadedFrameLayers::Malformed(message) => {
+                report.error(relative, message);
             }
         }
     }
@@ -2017,5 +2332,122 @@ _high_water = 2
             Some(&Value::Str("Disk".to_owned()))
         );
         assert!(project.save_conflicts(&fs, "proj").is_empty());
+    }
+
+    #[test]
+    fn gfx_frame_layers_reload_save_and_drop_when_stale() {
+        use crate::gfx_layers::{self, GfxFrameLayers, GfxLayer, GfxLayerKey};
+        use crate::gfx_paint::PaintKey;
+        use crate::gfx_sheet::SheetRect;
+        use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image};
+        use eostudio_egf::png::encode_png;
+
+        let fs = MemoryFs::new();
+        let mut project = Project::from_preset("0.3.x", "Layers").unwrap();
+        let format = BitmapFormat::default_new();
+        let key = GfxLayerKey::new("gfx003", 7, 7, 0);
+        let rect = SheetRect::new(0, 0, 2, 2);
+        let bottom = Rgba8Image::new(
+            2,
+            2,
+            vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
+        )
+        .unwrap();
+        let top = Rgba8Image::new(
+            2,
+            2,
+            vec![0, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
+        )
+        .unwrap();
+        let frame = GfxFrameLayers {
+            rect,
+            layers: vec![
+                GfxLayer {
+                    name: "Background".to_owned(),
+                    visible: true,
+                    image: bottom,
+                },
+                GfxLayer {
+                    name: "Top".to_owned(),
+                    visible: true,
+                    image: top,
+                },
+            ],
+        };
+        let flat = gfx_layers::flatten_layers(&frame, PaintKey::Black);
+        project
+            .gfx_insert_image("gfx003", 7, &flat, format.clone())
+            .unwrap();
+        project.set_gfx_frame_layers(key.clone(), Some(frame.clone()));
+        project.save(&fs, "proj").unwrap();
+        let mut project = Project::load(&fs, "proj").unwrap();
+        assert_eq!(project.gfx_frame_layers(&key), Some(&frame));
+        assert!(!project.is_dirty());
+
+        // External layer-file edit reloads the layer stack without dirtying.
+        let mut renamed = frame.clone();
+        renamed.layers[1].name = "Shading".to_owned();
+        let toml_path = path(&gfx_layers::layer_toml_path(&key));
+        fs.write(
+            &toml_path,
+            gfx_layers::layers_toml(&key, &renamed).as_bytes(),
+        )
+        .unwrap();
+        let report = project.reload_changed(&fs, "proj", &[gfx_layers::layer_toml_path(&key)]);
+        assert_eq!(report.errors, Vec::new());
+        assert!(
+            report
+                .changes
+                .iter()
+                .any(|change| matches!(change, ReloadChange::GfxLayers { removed: false, .. }))
+        );
+        assert_eq!(
+            project
+                .gfx_frame_layers(&key)
+                .map(|saved| saved.layers[1].name.as_str()),
+            Some("Shading")
+        );
+        assert!(!project.is_dirty());
+
+        // External replacement of the flattened picture makes the layer files
+        // stale: the flattened picture wins and the files are deleted on save.
+        let replacement = Rgba8Image::new(2, 2, [10, 20, 30, 255].repeat(4)).unwrap();
+        fs.write(
+            &path("gfx/gfx003/7.png"),
+            &encode_png(&replacement).unwrap(),
+        )
+        .unwrap();
+        let report = project.reload_changed(&fs, "proj", &["gfx/gfx003/7.png".to_owned()]);
+        assert_eq!(report.errors, Vec::new());
+        assert!(
+            report
+                .changes
+                .iter()
+                .any(|change| matches!(change, ReloadChange::GfxLayers { removed: true, .. }))
+        );
+        assert!(
+            report.notes.iter().all(|note| !note.contains("stale")),
+            "stale-layer notices are formatted with display names in the app: {:?}",
+            report.notes
+        );
+        let notices = project.take_gfx_layer_notices();
+        assert!(
+            notices.contains(&("gfx003".to_owned(), 7)),
+            "dropped layer group recorded for app notice: {notices:?}"
+        );
+        assert!(project.gfx_frame_layers(&key).is_none());
+        assert!(project.is_dirty());
+        project.save(&fs, "proj").unwrap();
+        assert!(!fs.exists(&toml_path).unwrap());
+        assert!(
+            !fs.exists(&path(&gfx_layers::layer_png_path(&key, 1)))
+                .unwrap()
+        );
+        let clean = Project::load(&fs, "proj").unwrap();
+        assert!(!clean.is_dirty());
+        assert_eq!(
+            clean.gfx_load_image(&fs, "proj", "gfx003", 7).unwrap(),
+            replacement
+        );
     }
 }

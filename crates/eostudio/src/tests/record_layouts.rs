@@ -1455,7 +1455,10 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         "spell preview has iso ground tiles"
     );
     assert!(
-        spell_scene.sprites.iter().any(|sprite| sprite.src.gfx == 8),
+        spell_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
         "spell preview draws a target character body"
     );
     assert!(
@@ -1468,7 +1471,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     let character_index = spell_scene
         .sprites
         .iter()
-        .position(|sprite| sprite.src.gfx == 8)
+        .position(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
         .expect("character sprite");
     let last_effect_index = spell_scene
         .sprites

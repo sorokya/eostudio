@@ -799,3 +799,78 @@ fn w7_item_equipment_preview_screenshots_both_sizes() {
         save_app_screenshot(&mut h, &format!("w7-graphics-{label}-item.png"));
     }
 }
+
+#[test]
+fn r3_paint_hat_item_with_hair_style_preview_screenshot() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r3-paint-hat-item-hair", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r3_paint_hat_item_with_hair_style_preview_screenshot: test data is missing"
+        );
+        return;
+    };
+    let schema = project.schema("items").expect("items schema");
+    let mut candidates: Vec<(eostudio_core::keys::Key, eostudio_render::DollGraphic)> = Vec::new();
+    for (key, record) in project
+        .tables
+        .get("items")
+        .into_iter()
+        .flat_map(|items| items.iter())
+    {
+        let Some(kind) = project.item_paperdoll(record) else {
+            continue;
+        };
+        let Some(slot) = eostudio_render::EquipSlot::from_sheet_kind(kind) else {
+            continue;
+        };
+        if slot != eostudio_render::EquipSlot::Hat {
+            continue;
+        }
+        let Some(doll) = eostudio_render::doll_from_item(record, schema, slot) else {
+            continue;
+        };
+        candidates.push((key.clone(), doll));
+    }
+    assert!(
+        !candidates.is_empty(),
+        "the test project has a hat equipment item"
+    );
+    candidates.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
+    let (item_key, doll) = candidates
+        .iter()
+        .find(|(_, doll)| !doll.hair_hidden() && !doll.hair_over_hat())
+        .cloned()
+        .unwrap_or_else(|| candidates[0].clone());
+    assert_eq!(doll.slot, Some(eostudio_render::EquipSlot::Hat));
+    let doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let _ = h.render();
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    h.send(Msg::Preview(PreviewMsg::ItemHair {
+        doc: doc.clone(),
+        style: 1,
+    }));
+    h.send(Msg::Preview(PreviewMsg::ItemHairColour {
+        doc: doc.clone(),
+        colour: 1,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let editor = w2_editor(&h, &doc);
+    let RecordPreview::Item(preview) = editor.preview.as_ref().expect("item preview") else {
+        panic!("item preview");
+    };
+    let scene = h.ui()[preview.character_viewport]
+        .renderer()
+        .scene()
+        .clone();
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
+        "the item preview draws the composed character cell"
+    );
+    save_app_screenshot(&mut h, "r3-paint-hat-item-hair.png");
+}

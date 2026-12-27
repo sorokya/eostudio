@@ -24,8 +24,9 @@ pub mod testing;
 pub use actors::{
     ActorPreview, Appearance, CharacterAction, Direction, DollGraphic, EquipSlot, Equipment,
     Gender, NPC_PREVIEW_TRANSLUCENT_ALPHA, NpcAction, NpcGraphicInfo, character_frame_for,
-    character_scene, character_sprites, doll_from_item, npc_frame_for, npc_graphic_info,
-    npc_preview_alpha, npc_preview_sprites, npc_scene, npc_sprites, npc_sprites_with_size,
+    character_scene, character_sprites, character_sprites_with_blend, doll_from_item,
+    npc_frame_for, npc_graphic_info, npc_preview_alpha, npc_preview_sprites, npc_scene,
+    npc_sprites, npc_sprites_with_size,
 };
 pub use clock::{Clock, EffectTiming, effect_timing};
 pub use effects::effect_preview_start_frame;
@@ -35,7 +36,8 @@ pub use map::{
 };
 pub use raster::{RasterStats, rasterise, rasterise_with_stats};
 pub use types::{
-    BitmapRef, BitmapSource, Blend, CLIENT_CLEAR, Camera, IRect, Line, Rgba8, Scene, Sprite,
+    BitmapRef, BitmapSource, Blend, CHARACTER_CELL_GFX, CLIENT_CLEAR, Camera, ComposeCache,
+    ComposeLayer, IRect, Line, Rgba8, Scene, Sprite,
 };
 
 #[cfg(test)]
