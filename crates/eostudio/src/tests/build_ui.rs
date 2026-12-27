@@ -17,7 +17,8 @@ fn wait_for_open(h: &mut Harness<App>) {
 }
 
 fn wait_until(h: &mut Harness<App>, label: &str, mut done: impl FnMut(&App) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(120);
+    // A whole import and four builds: slow when other builds share the machine.
+    let deadline = Instant::now() + Duration::from_secs(600);
     while !done(h.app()) {
         assert!(Instant::now() < deadline, "timed out waiting for {label}");
         let _ = h.wait_for_message(Duration::from_millis(50));
