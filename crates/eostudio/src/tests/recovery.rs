@@ -1557,3 +1557,135 @@ fn r2_recovery_perf_edit_during_snapshot_and_quest_keystroke() {
     drop(hooks);
     drop(temp);
 }
+
+#[test]
+fn recovery_restores_paint_layers_as_unsaved_edits_and_save_writes_them() {
+    let Some((mut h, temp, hooks, _project)) = g1_import_project("r3-paint-recovery") else {
+        eprintln!(
+            "skipping recovery_restores_paint_layers_as_unsaved_edits_and_save_writes_them: test data is missing"
+        );
+        return;
+    };
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    let key = DocKey::GfxPaint {
+        file: "gfx021".to_owned(),
+        id: 7,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(key.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (frame_resource, frame_slice) = {
+        let index = doc_index(&h, &key);
+        let frame = &h.app().documents[index]
+            .paint
+            .as_ref()
+            .expect("paint")
+            .frames[0];
+        (frame.resource, frame.slice)
+    };
+    let layer_key =
+        eostudio_core::gfx_layers::GfxLayerKey::new("gfx021", 7, frame_resource, frame_slice);
+    h.send(Msg::Paint(crate::msg::PaintMsg::LayerAction {
+        doc: key.clone(),
+        action: crate::msg::PaintLayerAction::Add,
+    }));
+    let _ = h.render();
+    let local = {
+        let index = doc_index(&h, &key);
+        h.app().documents[index]
+            .paint
+            .as_ref()
+            .expect("paint")
+            .canvas_point_for_pixel(2, 2)
+    };
+    let mouse = |kind: bevel::MouseKind| bevel::MouseEvent {
+        kind,
+        position: local,
+        buttons: bevel::MouseButtons {
+            left: true,
+            ..bevel::MouseButtons::default()
+        },
+        modifiers: Modifiers::NONE,
+        clicks: 1,
+    };
+    h.send(Msg::Paint(crate::msg::PaintMsg::Mouse {
+        doc: key.clone(),
+        event: mouse(bevel::MouseKind::Down(MouseButton::Left)),
+    }));
+    h.send(Msg::Paint(crate::msg::PaintMsg::Mouse {
+        doc: key.clone(),
+        event: mouse(bevel::MouseKind::Up(MouseButton::Left)),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.app().documents[doc_index(&h, &key)]
+            .paint
+            .as_ref()
+            .expect("paint")
+            .layers
+            .len(),
+        2
+    );
+    crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
+    let session = crate::recovery::session_dirs_for_test(&project_dir)
+        .into_iter()
+        .next()
+        .expect("session dir");
+    let state = newest_state_text(&session);
+    let toml_rel = eostudio_core::gfx_layers::layer_toml_path(&layer_key);
+    let png_rel = eostudio_core::gfx_layers::layer_png_path(&layer_key, 1);
+    assert!(
+        state.contains(&toml_rel),
+        "snapshot misses {toml_rel}: {state}"
+    );
+    assert!(
+        state.contains(&png_rel),
+        "snapshot misses {png_rel}: {state}"
+    );
+    assert!(
+        state.contains(&format!("gfx/gfx021/{frame_resource}.png")),
+        "snapshot misses the flattened bitmap: {state}"
+    );
+    crash(&mut h);
+    drop(h);
+    drop(hooks);
+
+    let (mut h2, hooks2) = reopen(&config, &project_dir);
+    let _ = h2.render();
+    assert!(h2.app().recovery_has_offer());
+    h2.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h2.render();
+    wait_until(&mut h2, "paint layers restored", |app| {
+        !app.recovery_has_offer()
+            && app.open.as_ref().is_some_and(|open| {
+                open.project
+                    .gfx_frame_layers(&layer_key)
+                    .is_some_and(|frame| {
+                        frame.layers.len() == 2
+                            && frame.layers[1].name == "Layer 1"
+                            && frame.layers[1].image.pixels
+                                [((2 * frame.rect.width + 2) * 4) as usize..][..4]
+                                == [255, 0, 0, 255]
+                    })
+            })
+    });
+    // Nothing is written until Save.
+    let disk_toml = project_dir.join(&toml_rel);
+    let disk_png = project_dir.join(&png_rel);
+    assert!(!disk_toml.exists());
+    assert!(!disk_png.exists());
+    h2.send(Msg::Menu(MenuMsg::Save));
+    let _ = h2.render();
+    assert!(disk_toml.exists());
+    assert!(disk_png.exists());
+    let root = project_dir.to_string_lossy().into_owned();
+    let saved = Project::load(&NativeFs, &root).expect("reload saved");
+    assert_eq!(
+        saved
+            .gfx_frame_layers(&layer_key)
+            .map(|frame| frame.layers.len()),
+        Some(2)
+    );
+    drop(hooks2);
+}
