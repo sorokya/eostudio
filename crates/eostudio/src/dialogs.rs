@@ -373,6 +373,7 @@ pub struct NewQuestDialog {
     pub amount_edit: Handle<Edit<Msg>>,
     pub validation: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
+    pub cancel: Handle<Button<Msg>>,
     pub picker: Handle<bevel::PickList<Msg>>,
     pub dialect: QuestDialect,
     pub title: String,
@@ -385,6 +386,8 @@ pub struct NewQuestDialog {
     pub pick_field: Option<usize>,
     pub pick_choices: Vec<(Key, String)>,
     pub pick_icons: Vec<Option<eostudio::thumbs::ThumbKey>>,
+    pub width: i32,
+    pub height: i32,
 }
 
 pub const DEFAULT_MAP_WIDTH: i32 = 50;
@@ -1065,7 +1068,7 @@ pub fn show_new_quest_dialog(
     service: Option<&ThumbService>,
 ) -> NewQuestDialog {
     let width = 460;
-    let height = 286;
+    let height = 202;
     let mut form = ui
         .form()
         .caption("New Quest")
@@ -1159,13 +1162,13 @@ pub fn show_new_quest_dialog(
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+            .bounds(width - 12 - 75 - 8 - 78, 0, 75, 23),
     );
-    form.add(
+    let cancel = form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 12 - 78, 0, 78, 23),
     );
     let picker = form.add(
         bevel::PickList::new()
@@ -1190,6 +1193,7 @@ pub fn show_new_quest_dialog(
         amount_edit,
         validation,
         ok,
+        cancel,
         picker,
         dialect: QuestDialect::Original,
         title: "New Quest".to_owned(),
@@ -1202,14 +1206,17 @@ pub fn show_new_quest_dialog(
         pick_field: None,
         pick_choices: Vec::new(),
         pick_icons: Vec::new(),
+        width,
+        height,
     };
     let _ = (project, service);
     update_new_quest_dialog(ui, &mut dialog);
     ui.focus(title_edit);
+    ui[title_edit].select_all();
     dialog
 }
 
-/// Updates the New Quest dialog's visible fields, button captions and OK state.
+/// Updates the New Quest dialog's visible fields, button captions, layout and OK state.
 pub fn update_new_quest_dialog(ui: &mut Ui<Msg>, dialog: &mut NewQuestDialog) {
     let point = dialog.template;
     let needs_npc = point.needs_npc();
@@ -1221,12 +1228,36 @@ pub fn update_new_quest_dialog(ui: &mut Ui<Msg>, dialog: &mut NewQuestDialog) {
     ui[dialog.item_button].set_visible(needs_item);
     ui[dialog.amount_label].set_visible(needs_amount);
     ui[dialog.amount_edit].set_visible(needs_amount);
+    // Reflow the visible rows so hiding a field leaves no empty band in the dialog.
+    let width = dialog.width;
+    let mut y = 108;
+    if needs_npc {
+        ui[dialog.npc_label].set_bounds(12, y + 4, 42, 14);
+        ui[dialog.npc_button].set_bounds(56, y, width - 68, 22);
+        y += 28;
+    }
+    if needs_item {
+        ui[dialog.item_label].set_bounds(12, y + 4, 42, 14);
+        ui[dialog.item_button].set_bounds(56, y, width - 68, 22);
+        y += 28;
+    }
+    if needs_amount {
+        ui[dialog.amount_label].set_bounds(12, y + 4, 56, 14);
+        ui[dialog.amount_edit].set_bounds(70, y, 70, 21);
+        y += 28;
+    }
+    let validation_height = 32;
+    ui[dialog.validation].set_bounds(12, y, width - 24, validation_height);
+    let buttons_y = y + validation_height + 9;
+    ui[dialog.ok].set_bounds(width - 12 - 75 - 8 - 78, buttons_y, 75, 23);
+    ui[dialog.cancel].set_bounds(width - 12 - 78, buttons_y, 78, 23);
+    let height = buttons_y + 23 + 30;
+    if dialog.height != height {
+        ui.set_form_size(dialog.form, width, height);
+        dialog.height = height;
+    }
     let npc_caption = if dialog.npc_name.trim().is_empty() {
-        if point.npc_behavior() {
-            "Choose Quest NPC\u{2026}"
-        } else {
-            "Choose NPC\u{2026}"
-        }
+        "Choose NPC\u{2026}"
     } else {
         dialog.npc_name.as_str()
     };
@@ -1249,7 +1280,11 @@ pub fn update_new_quest_dialog(ui: &mut Ui<Msg>, dialog: &mut NewQuestDialog) {
     } else if needs_npc && dialog.npc.is_none() {
         valid = false;
         message = if point.npc_behavior() {
-            "Choose a quest NPC with a quest behaviour id.".to_owned()
+            // Keep the NPC filter: a new quest has no locked numeric id until a build
+            // assigns one, and the project lock is not part of the undoable edit model,
+            // so a quest number cannot be assigned to the NPC in this step (see
+            // eostudio_core::quest::npc_behavior_number and eostudio-formats build ids).
+            "Choose the NPC who gives the quest. Only NPCs with a quest number are shown; new quests get one when built, so set it in the NPC editor.".to_owned()
         } else {
             "Choose the NPC to kill.".to_owned()
         };
@@ -1272,7 +1307,9 @@ pub fn update_new_quest_dialog(ui: &mut Ui<Msg>, dialog: &mut NewQuestDialog) {
                 "Kill the chosen monsters and report back when done.".to_owned()
             }
             QuestStartingPoint::Fetch => "Collect the chosen item, then hand it in.".to_owned(),
-            QuestStartingPoint::Deliver => "Talk to the NPC and bring the chosen item.".to_owned(),
+            QuestStartingPoint::Deliver => {
+                "Talk to the NPC, collect the item, then return to the NPC.".to_owned()
+            }
         };
     }
     ui[dialog.validation].set_caption(&message);
@@ -1323,7 +1360,7 @@ pub fn open_new_quest_picker(
     }
     if pick_rows.is_empty() {
         ui[dialog.validation].set_caption(if behavior_only {
-            "No NPC in this project has a quest behaviour id."
+            "No NPC has a quest number yet. Set one in the NPC editor."
         } else if field == 0 {
             "No NPCs are in this project."
         } else {

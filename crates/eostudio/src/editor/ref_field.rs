@@ -16,6 +16,7 @@
 //! later. Picking emits an edit through the normal per-document undo stack.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -829,7 +830,8 @@ pub struct PickerEntry {
     /// The row's primary text.
     #[allow(dead_code)] // read by picker tests
     pub label: String,
-    /// The row's right-aligned detail text (the record's stable key, dimmed).
+    /// The row's right-aligned detail text: what differs from same-named records,
+    /// else empty. Never the raw key.
     #[allow(dead_code)] // read by picker tests
     pub detail: Option<String>,
 }
@@ -996,31 +998,70 @@ pub(crate) fn build_picker_rows(
         label: "(none)".to_owned(),
         detail: None,
     }];
-    let mut rows = vec![PickRow::new("(none)")];
     for record in table_records(project, table) {
-        // The row's primary text is the record's name (for maps, the map
-        // name); the dimmed right column is its stable key, never a raw id.
-        let detail = Some(record.key.as_str().to_owned());
-        let image = match (&record.icon_key, service) {
-            (Some(key), Some(service)) => service
-                .request(key.clone())
-                .unwrap_or_else(|| fallback.clone()),
-            _ => fallback.clone(),
-        };
-        let mut row = PickRow::new(record.name.clone()).image(image);
-        if let Some(detail) = &detail {
-            row = row.detail(detail.clone());
-        }
-        rows.push(row);
         entries.push(PickerEntry {
             key: Some(record.key),
             value: None,
             icon_key: record.icon_key,
             label: record.name,
-            detail,
+            detail: None,
         });
     }
+    assign_duplicate_details(project, table, &mut entries);
+    let mut rows = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        if entry.key.is_none() {
+            rows.push(PickRow::new("(none)"));
+            continue;
+        }
+        let image = match (&entry.icon_key, service) {
+            (Some(key), Some(service)) => service
+                .request(key.clone())
+                .unwrap_or_else(|| fallback.clone()),
+            _ => fallback.clone(),
+        };
+        let mut row = PickRow::new(entry.label.clone()).image(image);
+        if let Some(detail) = &entry.detail {
+            row = row.detail(detail.clone());
+        }
+        rows.push(row);
+    }
     (entries, rows)
+}
+
+/// Gives equal-named picker rows the differing detail from
+/// `display::duplicate_details`; unique rows keep an empty right column so no
+/// raw key is shown.
+fn assign_duplicate_details(project: &Project, table: &str, entries: &mut [PickerEntry]) {
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.key.is_some() {
+            groups
+                .entry(entry.label.to_lowercase())
+                .or_default()
+                .push(index);
+        }
+    }
+    for indices in groups.into_values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let items: Vec<_> = indices
+            .iter()
+            .filter_map(|&index| {
+                entries[index]
+                    .key
+                    .as_ref()
+                    .map(|key| crate::display::duplicate_item(table, key))
+            })
+            .collect();
+        for (index, detail) in indices
+            .into_iter()
+            .zip(crate::display::duplicate_details(project, &items))
+        {
+            entries[index].detail = (!detail.is_empty()).then_some(detail);
+        }
+    }
 }
 
 fn build_lookup_rows(
@@ -1036,8 +1077,31 @@ fn build_lookup_rows(
         label: "(none)".to_owned(),
         detail: None,
     }];
-    let mut rows = vec![PickRow::new("(none)")];
-    for choice in eostudio_core::map_model::lookup_entries(project, lookup) {
+    let choices = eostudio_core::map_model::lookup_entries(project, lookup);
+    let mut labels: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, choice) in choices.iter().enumerate() {
+        labels
+            .entry(choice.label.to_lowercase())
+            .or_default()
+            .push(index);
+    }
+    let mut details = vec![None; choices.len()];
+    for indices in labels.into_values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let items: Vec<_> = indices
+            .iter()
+            .map(|&index| crate::display::duplicate_item(&lookup.table, &choices[index].key))
+            .collect();
+        for (index, detail) in indices
+            .into_iter()
+            .zip(crate::display::duplicate_details(project, &items))
+        {
+            details[index] = (!detail.is_empty()).then_some(detail);
+        }
+    }
+    for (index, choice) in choices.iter().enumerate() {
         let icon_key = project
             .tables
             .get(&lookup.table)
@@ -1047,25 +1111,31 @@ fn build_lookup_rows(
                 key.size = ThumbSize::Small16;
                 key
             });
-        let image = match (&icon_key, service) {
+        entries.push(PickerEntry {
+            key: Some(choice.key.clone()),
+            value: Some(choice.value),
+            icon_key,
+            label: choice.label.clone(),
+            detail: details[index].clone(),
+        });
+    }
+    let mut rows = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        if entry.key.is_none() {
+            rows.push(PickRow::new("(none)"));
+            continue;
+        }
+        let image = match (&entry.icon_key, service) {
             (Some(key), Some(service)) => service
                 .request(key.clone())
                 .unwrap_or_else(|| fallback.clone()),
             _ => fallback.clone(),
         };
-        let detail = Some(choice.key.as_str().to_owned());
-        let mut row = PickRow::new(choice.label.clone()).image(image);
-        if let Some(detail) = &detail {
+        let mut row = PickRow::new(entry.label.clone()).image(image);
+        if let Some(detail) = &entry.detail {
             row = row.detail(detail.clone());
         }
         rows.push(row);
-        entries.push(PickerEntry {
-            key: Some(choice.key),
-            value: Some(choice.value),
-            icon_key,
-            label: choice.label,
-            detail,
-        });
     }
     (entries, rows)
 }

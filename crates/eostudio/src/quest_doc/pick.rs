@@ -186,7 +186,7 @@ pub fn open_change_chip(app: &mut App, ui: &mut Ui<Msg>, doc: &DocKey, chip_inde
     let Some(chip) = quest.chip_refs.get(chip_index).cloned() else {
         return;
     };
-    let anchor = super::reference_anchor(ui, quest, chip.span.start);
+    let anchor = super::reference_anchor(ui, app.form, quest, chip.span.start);
     open_change(
         app,
         ui,
@@ -210,7 +210,7 @@ pub fn open_insert_reference(app: &mut App, ui: &mut Ui<Msg>, doc: &DocKey) {
         return;
     };
     let byte = ui[quest.memo].caret_byte();
-    let anchor = super::reference_anchor(ui, quest, byte);
+    let anchor = super::reference_anchor(ui, app.form, quest, byte);
     let Some(open) = app.open.as_ref() else {
         return;
     };
@@ -421,17 +421,23 @@ pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, ready: &eostudio::thum
 
 /// The form-client rectangle around a byte offset in the source memo, used to anchor the
 /// picker below the reference.
-pub fn anchor_from_memo(ui: &Ui<Msg>, quest: &super::QuestDoc, byte: usize) -> Rect {
+pub fn anchor_from_memo(
+    ui: &Ui<Msg>,
+    form: bevel::FormId,
+    quest: &super::QuestDoc,
+    byte: usize,
+) -> Rect {
     let char_index = super::char_index_for_byte(&quest.current, byte);
     let widget = ui
         .widget_rect(quest.memo)
-        .unwrap_or_else(|| Rect::new(100, 100, 400, 200));
+        .unwrap_or_else(|| Rect::new(100, 100, 1, 1));
+    let offset = super::client_offset(ui, form);
     let caret = ui[quest.memo]
         .caret_rect_at(char_index)
         .unwrap_or_else(|| Rect::new(0, 0, 1, 16));
     Rect::new(
-        widget.x + caret.x,
-        widget.y + caret.y + caret.height + 2,
+        widget.x + offset.x + caret.x,
+        widget.y + offset.y + caret.y + caret.height + 2,
         1,
         1,
     )

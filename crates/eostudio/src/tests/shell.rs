@@ -2733,15 +2733,16 @@ fn ux_shell_header_strips_use_plain_language() {
         let doc_key = DocKey::Quest(key);
         h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
         let _ = h.render();
-        let (quest_title, quest_dialect) = h
+        let (quest_title, quest_edit, quest_dialect) = h
             .app()
             .documents
             .iter()
             .find(|document| document.key == doc_key)
             .and_then(|document| document.quest.as_ref())
-            .map(|quest| (quest.title_label, quest.dialect_label))
+            .map(|quest| (quest.title_label, quest.title_edit, quest.dialect_label))
             .expect("quest document");
-        assert!(!h.ui()[quest_title].caption().is_empty());
+        assert_eq!(h.ui()[quest_title].caption(), "Title:");
+        assert!(!h.ui()[quest_edit].text().is_empty());
         let detail = h.ui()[quest_dialect].caption().to_owned();
         assert!(
             detail.contains("quest format"),

@@ -383,27 +383,26 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
     failures.extend(visible_captions_problems(&mut h, "item editor"));
     m47_v1_close_all_docs(&mut h);
 
-    // Quest header shows only the display name, no "(quest_NNNN)".
+    // Quest header shows one title: the "Title:" label and edit box with the display name.
     if let Some(key) = project.quests.keys().next().cloned() {
         let doc = DocKey::Quest(key.clone());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
         settle(&mut h);
-        let (title_label, panel) = {
+        let (title_label, title_edit, panel) = {
             let document = h
                 .app()
                 .documents
                 .iter()
                 .find(|document| document.key == doc)
                 .expect("quest document");
-            (
-                document.quest.as_ref().expect("quest state").title_label,
-                document.panel,
-            )
+            let quest = document.quest.as_ref().expect("quest state");
+            (quest.title_label, quest.title_edit, document.panel)
         };
         let display_name = display::quest_name(&project, &key);
-        assert_eq!(h.ui()[title_label].caption(), display_name);
+        assert_eq!(h.ui()[title_label].caption(), "Title:");
+        assert_eq!(h.ui()[title_edit].text(), display_name);
         assert_eq!(h.ui()[panel].title(), display_name);
-        assert!(!h.ui()[title_label].caption().contains(key.as_str()));
+        assert!(!h.ui()[title_edit].text().contains(key.as_str()));
         let memo = h
             .app()
             .documents

@@ -883,7 +883,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
             )
         };
         assert_eq!(h.ui()[label].caption(), "Original quest format (.oqf)");
-        assert_eq!(h.ui()[heading].caption(), "Alpha Title");
+        assert_eq!(h.ui()[heading].caption(), "Title:");
         assert_eq!(h.ui()[title].text(), "Alpha Title");
         assert_eq!(h.ui()[translate].caption(), "Translate to EO+\u{2026}");
     }
@@ -1639,7 +1639,9 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
         "Original quest format (.oqf)"
     );
     let title_label = quest_doc_state(&h, &doc).title_label;
-    assert_eq!(h.ui()[title_label].caption(), "Final Tour");
+    let title_edit = quest_doc_state(&h, &doc).title_edit;
+    assert_eq!(h.ui()[title_label].caption(), "Title:");
+    assert_eq!(h.ui()[title_edit].text(), "Final Tour");
     let status = h.app().status;
     assert_eq!(
         h.ui()[status].text(0).map(str::to_owned),
@@ -1684,7 +1686,9 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
         "Original quest format (.oqf)"
     );
     let title_label = quest_doc_state(&h, &doc_meta).title_label;
-    assert_eq!(h.ui()[title_label].caption(), "Meta Title");
+    let title_edit = quest_doc_state(&h, &doc_meta).title_edit;
+    assert_eq!(h.ui()[title_label].caption(), "Title:");
+    assert_eq!(h.ui()[title_edit].text(), "Meta Title");
     let status = h.app().status;
     assert_eq!(
         h.ui()[status].text(0).map(str::to_owned),
@@ -1832,7 +1836,7 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         "Final Tour",
         "the Title box shows the source questname when no override is set"
     );
-    assert_eq!(h.ui()[title_label].caption(), "Final Tour");
+    assert_eq!(h.ui()[title_label].caption(), "Title:");
     assert_eq!(
         h.ui()[dialect_label].caption(),
         "Original quest format (.oqf)"
@@ -1843,6 +1847,28 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
             .contains("questname in the source"),
         "the Title tooltip explains that it overrides the source name"
     );
+    let (side_button, translate_button) = {
+        let quest = quest_doc_state(&h, &doc);
+        (quest.side_button, quest.translate_button)
+    };
+    let _ = h.render();
+    let label_rect = h.widget_rect(title_label).expect("Title: label");
+    let edit_rect = h.widget_rect(title_edit).expect("title edit");
+    let format_rect = h.widget_rect(dialect_label).expect("format label");
+    let side_rect = h.widget_rect(side_button).expect("panel toggle");
+    let translate_rect = h.widget_rect(translate_button).expect("translate button");
+    assert!(
+        label_rect.right() <= edit_rect.x
+            && edit_rect.right() <= format_rect.x
+            && format_rect.right() <= side_rect.x
+            && side_rect.right() <= translate_rect.x,
+        "header order is Title:, edit, format, then buttons: {label_rect:?} {edit_rect:?} {format_rect:?} {side_rect:?} {translate_rect:?}"
+    );
+    assert!(
+        edit_rect.width >= 120,
+        "title edit is wide enough for real titles: {edit_rect:?}"
+    );
+    assert_eq!(h.ui()[side_button].caption(), "Used in This Quest");
 
     // Editing the title overrides it; clearing the box falls back to the source.
     h.ui()[title_edit].set_text("Harbor Tour");
@@ -1851,7 +1877,8 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         text: "Harbor Tour".to_owned(),
     }));
     let _ = h.render();
-    assert_eq!(h.ui()[title_label].caption(), "Harbor Tour");
+    assert_eq!(h.ui()[title_label].caption(), "Title:");
+    assert_eq!(h.ui()[title_edit].text(), "Harbor Tour");
     assert_eq!(
         h.app()
             .open
@@ -2806,6 +2833,33 @@ state Done\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
     );
     let selected = h.ui()[states_list].selection();
     assert_eq!(selected, Some(1), "the state at the caret is marked");
+    let panel_rect = h.widget_rect(side).expect("side panel rect");
+    let states_group = quest_doc_state(&h, &doc).side.states_group;
+    let group_rect = h.widget_rect(states_group).expect("states group rect");
+    assert!(
+        group_rect.height <= panel_rect.height / 3,
+        "the states list is at most a third of the panel: {:?} in {:?}",
+        group_rect,
+        panel_rect
+    );
+    let tree_rect = h.widget_rect(used_tree).expect("used tree rect");
+    assert!(
+        group_rect.height < 110 && tree_rect.height > panel_rect.height / 2,
+        "states take only the height their rows need and Used in This Quest gets the rest: {:?}, {:?}",
+        group_rect,
+        tree_rect
+    );
+    let image = h.render();
+    let states_rect = h.widget_rect(states_list).expect("states list rect");
+    let border = h.ui().theme_metrics().field_border.max(0);
+    let x = (states_rect.right() - border - 4).max(0) as u32;
+    let unselected_y = (states_rect.y + border + 9).max(0) as u32;
+    let selected_y = (states_rect.y + border + 18 + 9).max(0) as u32;
+    assert_ne!(
+        image.pixel(x, unselected_y),
+        image.pixel(x, selected_y),
+        "the selected state row is highlighted across the list's whole width"
+    );
     // Clicking Done jumps to its definition.
     h.send(Msg::Quest(QuestMsg::StateClick {
         doc: doc.clone(),
@@ -2931,29 +2985,55 @@ fn r3_quest_references_are_live_in_text() {
     // Right-click offers the reference commands and the normal edit commands.
     h.right_click(center);
     let _ = h.render();
-    let items = h.menu_items();
+    let items = h.menu_items_with_shortcuts();
     let captions: Vec<String> = items
         .iter()
         .map(|(caption, _)| caption.replace('&', ""))
         .collect();
     for expected in [
-        "Open",
-        "Change…",
-        "Find All Uses in This Quest",
-        "Show in Project Tree",
-        "Insert Reference…",
-        "Undo",
-        "Cut",
-        "Copy",
-        "Paste",
-        "Delete",
-        "Select All",
+        format!("Open {item_name}"),
+        "Change…".to_owned(),
+        format!("Find All Uses of {item_name} in This Quest"),
+        format!("Show {item_name} in Project Tree"),
+        "Insert Reference…".to_owned(),
+        "Undo".to_owned(),
+        "Cut".to_owned(),
+        "Copy".to_owned(),
+        "Paste".to_owned(),
+        "Delete".to_owned(),
+        "Select All".to_owned(),
     ] {
         assert!(
-            captions.iter().any(|caption| caption.contains(expected)),
+            captions.iter().any(|caption| caption == &expected),
             "context menu has {expected}: {captions:?}"
         );
     }
+    assert!(
+        !captions
+            .iter()
+            .any(|caption| caption.contains("Go to Definition")),
+        "chip menu does not duplicate Open with Go to Definition: {captions:?}"
+    );
+    let shortcut_for = |caption: &str| {
+        items
+            .iter()
+            .find(|(text, _)| text.replace('&', "") == caption)
+            .and_then(|(_, shortcut)| shortcut.clone())
+    };
+    assert_eq!(
+        shortcut_for(&format!("Open {item_name}")).as_deref(),
+        Some(bevel::Shortcut::key(InputKey::F(12)).to_string().as_str()),
+        "Open shows F12"
+    );
+    assert_eq!(
+        shortcut_for("Change…").as_deref(),
+        Some(
+            bevel::Shortcut::new(InputKey::Enter, Modifiers::CTRL)
+                .to_string()
+                .as_str()
+        ),
+        "Change shows its key"
+    );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
 
@@ -3678,6 +3758,363 @@ fn r3_typing_indent_comments_undo_and_crlf_line_endings() {
 }
 
 #[test]
+fn r3_duplicate_names_show_what_differs_in_completion_picker_panel_and_hover() {
+    let Some((mut h, _temp, _hooks, project, (key, item_key))) = load_fixture_sized(
+        "r3-duplicates",
+        1920,
+        1080,
+        |project| {
+            let template = project
+                .tables
+                .get("items")
+                .and_then(|records| records.values().next())
+                .cloned()
+                .expect("an item record");
+            let mut first = None;
+            for (key_text, level, id) in
+                [("ancient_plate_a", 3, 9001), ("ancient_plate_b", 7, 9002)]
+            {
+                let key = Key::new(key_text).expect("item key");
+                let mut record = template.clone();
+                record.insert(
+                    "name".into(),
+                    eostudio_core::record::Value::Str("R3 Test Plate".into()),
+                );
+                record.insert(
+                    "type".into(),
+                    eostudio_core::record::Value::Enum("Weapon".into()),
+                );
+                record.insert(
+                    "level_requirement".into(),
+                    eostudio_core::record::Value::Int(level),
+                );
+                project.insert_record("items", key.clone(), record);
+                project
+                    .lock
+                    .insert_if_missing("items", key.clone(), id)
+                    .expect("lock duplicate item id");
+                if first.is_none() {
+                    first = Some(key);
+                }
+            }
+            let item_key = first.expect("first duplicate");
+            let source = "Main\n{\n\tquestname \"Duplicates\"\n\tversion 2\n}\n\nstate Begin\n{\n\taction GiveItem(@item:ancient_plate_a, 1)\n\taction End()\n}\n";
+            let key = insert_quest(project, "r3_duplicates", source);
+            (key, item_key)
+        },
+    ) else {
+        eprintln!("skipping r3_duplicate_names_show_what_differs: test data is missing");
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+    let source = quest_current(&h, &doc);
+    let _ = h.render();
+
+    // Completion: equal names carry their differing level, and no row repeats the kind word
+    // when every row is an item.
+    let data = {
+        let quest = quest_doc_state(&h, &doc);
+        (quest.data.clone(), quest.memo)
+    };
+    let _ = data.1;
+    let completion = crate::quest_doc::completion_source(key.clone(), Dialect::Original, data.0);
+    let text =
+        "Main\n{\n\tquestname \"D\"\n\tversion 2\n}\nstate Begin\n{\n\taction GiveItem(@item:";
+    let context = bevel::CompletionContext {
+        text,
+        caret: text.chars().count(),
+        prefix: "",
+        receiver: None,
+        trigger: bevel::CompletionTrigger::Explicit,
+    };
+    let items = completion(&context);
+    let plates: Vec<_> = items
+        .iter()
+        .filter(|item| item.text == "R3 Test Plate")
+        .collect();
+    assert_eq!(plates.len(), 2, "both duplicate items complete by name");
+    let mut details: Vec<_> = plates
+        .iter()
+        .filter_map(|item| item.detail.clone())
+        .collect();
+    details.sort();
+    assert_eq!(
+        details,
+        ["Level 3".to_owned(), "Level 7".to_owned()],
+        "equal completion names show what differs"
+    );
+    assert!(
+        items
+            .iter()
+            .all(|item| item.detail.as_deref() != Some("Item")),
+        "the kind word is not repeated on every completion row"
+    );
+    assert!(
+        items
+            .iter()
+            .filter(|item| item.text != "R3 Test Plate")
+            .any(|item| item.detail.is_none()),
+        "unique names leave the detail column empty"
+    );
+
+    // Picker rows use the same duplicate details and no raw keys.
+    let entries = crate::editor::ref_field::build_picker_rows(&project, "items", None).0;
+    let plate_entries: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.label == "R3 Test Plate")
+        .collect();
+    assert_eq!(plate_entries.len(), 2);
+    let mut picker_details: Vec<_> = plate_entries
+        .iter()
+        .filter_map(|entry| entry.detail.clone())
+        .collect();
+    picker_details.sort();
+    assert_eq!(picker_details, ["Level 3".to_owned(), "Level 7".to_owned()]);
+    let mut label_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for entry in entries.iter().filter(|entry| entry.key.is_some()) {
+        *label_counts.entry(entry.label.as_str()).or_default() += 1;
+    }
+    assert!(
+        entries
+            .iter()
+            .filter(|entry| entry.key.is_some() && label_counts[entry.label.as_str()] == 1)
+            .all(|entry| entry.detail.is_none()),
+        "the picker right column stays empty for unique names"
+    );
+
+    // Side panel caption says what differs.
+    let side_panel = quest_doc_state(&h, &doc).side.panel;
+    let mut shown = false;
+    for _ in 0..10 {
+        let _ = h.render();
+        h.run_timers_after(Duration::from_millis(20));
+        if h.ui()[side_panel].is_visible() {
+            shown = true;
+            break;
+        }
+    }
+    assert!(shown, "side panel is visible at 1920");
+    let used_tree = quest_doc_state(&h, &doc).side.used_tree;
+    let record_node = quest_doc_state(&h, &doc)
+        .side
+        .nodes
+        .iter()
+        .find_map(|(node, info)| match info {
+            crate::quest_doc::side::UsedNode::Record { kind, key, .. }
+                if *kind == eostudio_quest::RefKind::Item && key == item_key.as_str() =>
+            {
+                Some(*node)
+            }
+            _ => None,
+        })
+        .expect("duplicate item in side panel");
+    let caption = h.ui()[used_tree]
+        .caption(record_node)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        caption.contains("R3 Test Plate") && caption.contains("Level 3"),
+        "side panel names the duplicate's differing fact: {caption:?}"
+    );
+
+    // Hover card names the record and what differs.
+    let token = "@item:ancient_plate_a";
+    let center = chip_center(&mut h, memo, &source, token);
+    h.ui().set_tooltip_options(TooltipOptions {
+        initial: Duration::ZERO,
+        reshow: Duration::ZERO,
+        autopop: Duration::ZERO,
+        max_width: 0,
+    });
+    h.pointer_move(center);
+    h.fire_due_timers();
+    let card = h.ui().tooltip_text().unwrap_or("").to_owned();
+    assert!(
+        card.contains("R3 Test Plate") && card.contains("Level 3"),
+        "hover card shows the duplicate detail: {card}"
+    );
+    h.pointer_leave();
+    let _ = h.render();
+}
+
+#[test]
+fn r3_quest_references_have_chip_picker_panel_group_completion_and_hover() {
+    let Some((mut h, _temp, _hooks, _project, (key, helper_key))) = load_fixture_sized(
+        "r3-quest-ref",
+        1920,
+        1080,
+        |project| {
+            let helper_key = Key::new("r3_helper").expect("helper key");
+            let helper_source = "Main\n{\n\tquestname \"Helper Quest\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Help\"\n\taction End()\n}\n";
+            insert_quest(project, "r3_helper", helper_source);
+            project
+                .lock
+                .insert_if_missing("quests", helper_key.clone(), 9100)
+                .expect("lock helper quest");
+            let source = "Main\n{\n\tquestname \"Caller Quest\"\n\tversion 2\n}\n\nstate Begin\n{\n\taction StartQuest(@quest:r3_helper)\n\taction End()\n}\n";
+            let key = insert_quest(project, "r3_caller", source);
+            (key, helper_key)
+        },
+    ) else {
+        eprintln!(
+            "skipping r3_quest_references_have_chip_picker_panel_group_completion_and_hover: test data is missing"
+        );
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+    let source = quest_current(&h, &doc);
+    let _ = h.render();
+    let token = "@quest:r3_helper";
+    let chips = h.ui()[memo].chips();
+    let byte = source.find(token).expect("quest token in source");
+    let line = source[..byte].matches('\n').count();
+    let line_start = source[..byte].rfind('\n').map_or(0, |index| index + 1);
+    let start_col = source[line_start..byte].chars().count();
+    let end_col = start_col + token.chars().count();
+    let chip = chips
+        .iter()
+        .find(|chip| chip.label.as_deref() == Some("Helper Quest"))
+        .expect("quest reference has a chip with the quest's display name");
+    assert_eq!(
+        chip.range,
+        (line, start_col, end_col),
+        "chip covers the @quest token"
+    );
+    let refs = quest_doc_state(&h, &doc).chip_refs.clone();
+    assert!(
+        refs.iter()
+            .any(|r| r.kind == eostudio_quest::RefKind::Quest && r.key == helper_key.as_str()),
+        "quest reference metadata is present: {refs:?}"
+    );
+    let center = chip_center(&mut h, memo, &source, token);
+
+    // Hover card is the quest's record card.
+    h.ui().set_tooltip_options(TooltipOptions {
+        initial: Duration::ZERO,
+        reshow: Duration::ZERO,
+        autopop: Duration::ZERO,
+        max_width: 0,
+    });
+    h.pointer_move(center);
+    h.fire_due_timers();
+    let card = h.ui().tooltip_text().unwrap_or("").to_owned();
+    assert!(
+        card.contains("Helper Quest"),
+        "quest chip hover shows the quest card: {card}"
+    );
+    h.pointer_leave();
+
+    // Chip menu names the quest.
+    h.right_click(center);
+    let _ = h.render();
+    let captions: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    assert!(
+        captions
+            .iter()
+            .any(|caption| caption == "Open Helper Quest"),
+        "quest chip menu names the quest: {captions:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Chip picker lists quests and selects the referenced quest.
+    h.double_click(center);
+    let _ = h.render();
+    let session = h
+        .app()
+        .quest_pick_session
+        .clone()
+        .expect("quest picker opened from a @quest chip");
+    let row = session
+        .rows
+        .iter()
+        .position(|row| {
+            row.as_ref().is_some_and(|choice| {
+                choice.kind == eostudio_quest::RefKind::Quest && choice.key == helper_key
+            })
+        })
+        .expect("helper quest row");
+    let pick = h.app().quest_pick;
+    assert_eq!(h.ui()[pick].selected(), Some(row));
+    h.send(Msg::Quest(QuestMsg::PickCancelled));
+    let _ = h.render();
+
+    // Side panel has a Quests group with the quest's display name.
+    let side_panel = quest_doc_state(&h, &doc).side.panel;
+    for _ in 0..10 {
+        let _ = h.render();
+        h.run_timers_after(Duration::from_millis(20));
+        if h.ui()[side_panel].is_visible() {
+            break;
+        }
+    }
+    let used_tree = quest_doc_state(&h, &doc).side.used_tree;
+    let (group, has_record) = {
+        let side = &quest_doc_state(&h, &doc).side;
+        let group = side
+            .nodes
+            .iter()
+            .find_map(|(node, info)| {
+                matches!(
+                    info,
+                    crate::quest_doc::side::UsedNode::Group(eostudio_quest::RefKind::Quest)
+                )
+                .then_some(*node)
+            })
+            .expect("Quests group in the side panel");
+        let has_record = side.nodes.values().any(|info| {
+            matches!(
+                info,
+                crate::quest_doc::side::UsedNode::Record { kind, key, display, .. }
+                    if *kind == eostudio_quest::RefKind::Quest
+                        && key == helper_key.as_str()
+                        && display == "Helper Quest"
+            )
+        });
+        (group, has_record)
+    };
+    assert_eq!(
+        h.ui()[used_tree].caption(group),
+        Some("Quests"),
+        "quest references are grouped under Quests"
+    );
+    assert!(
+        has_record,
+        "quest record appears in the Used in This Quest tree"
+    );
+
+    // Completion offers the quest by display name.
+    let data = quest_doc_state(&h, &doc).data.clone();
+    let completion = crate::quest_doc::completion_source(key.clone(), Dialect::Original, data);
+    let text =
+        "Main\n{\n\tquestname \"C\"\n\tversion 2\n}\nstate Begin\n{\n\taction StartQuest(@quest:";
+    let context = bevel::CompletionContext {
+        text,
+        caret: text.chars().count(),
+        prefix: "",
+        receiver: None,
+        trigger: bevel::CompletionTrigger::Explicit,
+    };
+    let items = completion(&context);
+    let quest_item = items
+        .iter()
+        .find(|item| item.text == "Helper Quest")
+        .unwrap_or_else(|| panic!("quest completion row missing: {items:?}"));
+    assert_eq!(quest_item.insert.as_deref(), Some(token));
+    assert!(quest_item.image.is_some(), "quest completion has an icon");
+    assert_eq!(
+        quest_item.detail, None,
+        "single-kind rows omit the kind word"
+    );
+}
+
+#[test]
 fn r3_new_quest_templates_and_dialog() {
     let Some((mut h, _temp, _hooks, project, (item_key, npc_key, npc_name, item_name))) =
         load_fixture("r3-new-quest", |project| {
@@ -3727,6 +4164,79 @@ fn r3_new_quest_templates_and_dialog() {
                 dialect,
                 analysis.diagnostics
             );
+            let state_section = |name: &str| -> String {
+                let name = if dialect == Dialect::EoPlus {
+                    name.to_ascii_lowercase()
+                } else {
+                    name.to_owned()
+                };
+                let marker = format!("state {name}\n");
+                let start = source.find(&marker).unwrap_or_else(|| {
+                    panic!("{} in {:?} lacks {marker:?}", point.label(), dialect)
+                });
+                let body = &source[start + marker.len()..];
+                let end = body.find("\n}\n").unwrap_or(body.len() - 2);
+                body[..end].to_owned()
+            };
+            // A state with dialogue text must wait for the player to talk in that state; it
+            // must not also run End or RemoveItem when the state is entered.
+            let mut section = String::new();
+            for line in source.split_inclusive('\n') {
+                if line.starts_with("state ") {
+                    section.clear();
+                    section.push_str(line);
+                } else {
+                    section.push_str(line);
+                }
+                if line.starts_with('}') && section.contains("AddNpcText") {
+                    assert!(
+                        !section.contains("action End()") && !section.contains("action RemoveItem"),
+                        "{} in {:?} puts dialogue in a state that ends at once:\n{section}",
+                        point.label(),
+                        dialect
+                    );
+                    assert!(
+                        section.contains("TalkedToNpc") || section.contains("InputNpc"),
+                        "{} in {:?} dialogue state has no talk rule:\n{section}",
+                        point.label(),
+                        dialect
+                    );
+                }
+            }
+            if point == crate::quest_doc::new_quest::QuestStartingPoint::Deliver {
+                let begin = state_section("Begin");
+                assert!(
+                    begin.contains("AddNpcText") && begin.contains("AddNpcInput"),
+                    "Deliver talks to the giver first: {begin}"
+                );
+                assert!(
+                    begin.contains("TalkedToNpc") && begin.contains("InputNpc"),
+                    "Deliver accepts from either OK or a link: {begin}"
+                );
+                assert!(!begin.contains("GotItems"), "begin does not need the items");
+                let collect = state_section("Collect");
+                assert!(
+                    collect.contains("GotItems(")
+                        && !collect.contains("action End()")
+                        && !collect.contains("RemoveItem"),
+                    "Collect waits for the items and does not hand them in yet: {collect}"
+                );
+                let deliver = state_section("Deliver");
+                assert!(
+                    deliver.contains("AddNpcText")
+                        && deliver.contains("TalkedToNpc")
+                        && !deliver.contains("action End()")
+                        && !deliver.contains("RemoveItem"),
+                    "Deliver shows thanks only when talking to the NPC again: {deliver}"
+                );
+                let done = state_section("Done");
+                assert!(
+                    done.contains("RemoveItem(")
+                        && done.contains("action End()")
+                        && !done.contains("AddNpcText"),
+                    "Done gives the items and ends after the thanks was read: {done}"
+                );
+            }
         }
     }
 
@@ -3736,7 +4246,66 @@ fn r3_new_quest_templates_and_dialog() {
         node_key: "table:quests".to_owned(),
     }));
     let _ = h.render();
-    assert!(h.app().new_quest_dialog.is_some());
+    let dialog = h.app().new_quest_dialog.as_ref().expect("dialog open");
+    let title_edit = dialog.title_edit;
+    let validation = dialog.validation;
+    let ok = dialog.ok;
+    let cancel = dialog.cancel;
+    let form = dialog.form;
+    let blank_height = h.form_rect(form).expect("form rect").height;
+    assert!(h.has_focus(title_edit), "title starts focused");
+    assert_eq!(
+        h.ui()[title_edit].selection(),
+        (0, "New Quest".chars().count()),
+        "the default title is selected so typing replaces it"
+    );
+    let validation_rect = h.widget_rect(validation).expect("validation visible");
+    let ok_rect = h.widget_rect(ok).expect("OK visible");
+    assert!(ok_rect.y > validation_rect.y);
+    let form_rect = h.form_rect(form).expect("form rect");
+    assert!(
+        form_rect.bottom() - ok_rect.bottom() <= 40,
+        "Blank dialog has no empty gap under its fields: form {form_rect:?}, OK {ok_rect:?}"
+    );
+    let _ = cancel;
+    h.send(Msg::Tree(TreeMsg::NewQuestTemplate(
+        crate::quest_doc::new_quest::QuestStartingPoint::Talk.index(),
+    )));
+    let _ = h.render();
+    let dialog = h.app().new_quest_dialog.as_ref().unwrap();
+    let talk_height = h.form_rect(dialog.form).unwrap().height;
+    assert!(
+        talk_height > blank_height,
+        "dialog height follows visible fields: blank {blank_height}, talk {talk_height}"
+    );
+    let message = h.ui()[validation].caption().to_owned();
+    assert!(
+        message.contains("Choose the NPC who gives the quest."),
+        "plain New Quest NPC message: {message}"
+    );
+    assert!(
+        message.contains("quest number"),
+        "the kept NPC filter explains itself: {message}"
+    );
+    h.send(Msg::Tree(TreeMsg::NewQuestPick(0)));
+    let _ = h.render();
+    let choices = h
+        .app()
+        .new_quest_dialog
+        .as_ref()
+        .unwrap()
+        .pick_choices
+        .clone();
+    assert!(!choices.is_empty(), "the quest NPC picker lists NPCs");
+    assert!(
+        choices
+            .iter()
+            .all(|(key, _)| eostudio_core::quest::npc_behavior_number(&project, key).is_some()),
+        "the picker lists NPCs with a quest number"
+    );
+    h.send(Msg::Tree(TreeMsg::NewQuestPickCancelled));
+    let _ = h.render();
+
     h.send(Msg::Tree(TreeMsg::NewQuestDialect(1)));
     h.send(Msg::Tree(TreeMsg::NewQuestTitle("Rat Hunt".to_owned())));
     h.send(Msg::Tree(TreeMsg::NewQuestTemplate(
@@ -3794,6 +4363,65 @@ fn r3_new_quest_templates_and_dialog() {
 }
 
 #[test]
+fn r3_new_quest_dialog_focuses_selects_title_and_enter_confirms() {
+    let Some((mut h, _temp, _hooks, _project, ())) = load_fixture("r3-new-quest-enter", |_| ())
+    else {
+        eprintln!(
+            "skipping r3_new_quest_dialog_focuses_selects_title_and_enter_confirms: test data is missing"
+        );
+        return;
+    };
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:quests".to_owned(),
+    }));
+    let _ = h.render();
+    let (title_edit, form) = {
+        let dialog = h.app().new_quest_dialog.as_ref().expect("New Quest dialog");
+        (dialog.title_edit, dialog.form)
+    };
+    assert!(h.has_focus(title_edit), "the title box starts focused");
+    assert_eq!(
+        h.ui()[title_edit].selection(),
+        (0, "New Quest".chars().count()),
+        "the default title is selected"
+    );
+    // Typing replaces the selected title, the way the focused selection implies.
+    h.type_text("Enter Quest");
+    let _ = h.render();
+    assert_eq!(h.ui()[title_edit].text(), "Enter Quest");
+    assert_eq!(
+        h.app()
+            .new_quest_dialog
+            .as_ref()
+            .map(|dialog| dialog.title.clone()),
+        Some("Enter Quest".to_owned())
+    );
+    // Enter in the title box clicks the default OK button.
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.app().new_quest_dialog.is_none(),
+        "Enter closes the dialog instead of leaving it open"
+    );
+    let _ = form;
+    let created = h
+        .app()
+        .open
+        .as_ref()
+        .expect("project open")
+        .project
+        .quests
+        .values()
+        .find(|source| source.text.contains("questname \"Enter Quest\""))
+        .cloned();
+    assert!(
+        created.is_some(),
+        "Enter on the default OK button creates the quest"
+    );
+}
+
+#[test]
 fn r3_graph_click_links_and_minus_hint() {
     let Some((mut h, _temp, _hooks, _project, (key, npc_key, npc_name))) =
         load_fixture("r3-graph-links", |project| {
@@ -3828,7 +4456,8 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
         index: 1,
     }));
     wait_graph_ready(&mut h, &doc);
-    // The graph hint uses an ASCII minus sign the UI font can draw.
+    // The graph hint uses the real middle dot and minus sign, and its zoom controls use
+    // the same icon buttons as the map editor.
     let hint_labels: Vec<String> = h
         .widgets::<Label>()
         .into_iter()
@@ -3836,16 +4465,30 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
         .filter(|caption| caption.contains("Drag to move"))
         .collect();
     assert!(
-        hint_labels
-            .iter()
-            .any(|caption| caption.contains("+ and - to zoom")),
-        "graph hint minus sign: {hint_labels:?}"
+        hint_labels.iter().any(|caption| {
+            caption == "Read-only overview \u{00b7} Drag to move, + and \u{2212} to zoom"
+        }),
+        "graph hint text: {hint_labels:?}"
     );
-    assert!(
-        !hint_labels
-            .iter()
-            .any(|caption| caption.contains('\u{2212}'))
-    );
+    let buttons: Vec<(String, String)> = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .map(|button| {
+            (
+                h.ui()[button].caption().to_owned(),
+                h.ui()[button].hint_text().to_owned(),
+            )
+        })
+        .collect();
+    for expected in ["Zoom out", "Zoom in", "Fit the state graph"] {
+        assert!(
+            buttons.iter().any(|(caption, hint)| caption.is_empty()
+                && hint
+                    .to_ascii_lowercase()
+                    .contains(&expected.to_ascii_lowercase())),
+            "graph zoom icon button '{expected}': {buttons:?}"
+        );
+    }
 
     // Switch to the graph tab; its label has a link to the NPC.
     let tab = h
@@ -4009,6 +4652,75 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
 }
 
 #[test]
+fn r3_long_real_quest_screenshots_at_both_sizes() {
+    for (width, height) in [(1024u32, 768u32), (1920, 1080)] {
+        let Some((mut h, _temp, _hooks, project, ())) =
+            load_fixture_sized(&format!("r3-long-{width}"), width, height, |_| ())
+        else {
+            eprintln!(
+                "skipping r3_long_real_quest_screenshots_at_both_sizes: test data is missing"
+            );
+            continue;
+        };
+        let long_key = project
+            .quests
+            .iter()
+            .filter_map(|(key, source)| {
+                let dialect = match source.dialect {
+                    QuestDialect::Original => Dialect::Original,
+                    QuestDialect::EoPlus => Dialect::EoPlus,
+                };
+                let parsed = eostudio_quest::parse(&source.text, dialect);
+                let states = parsed.ast.states.len();
+                (states >= 10).then_some((states, key.clone()))
+            })
+            .max_by_key(|(states, _)| *states)
+            .map(|(_, key)| key);
+        let Some(long_key) = long_key else {
+            eprintln!(
+                "skipping r3_long_real_quest_screenshots_at_both_sizes: no quest with 10+ states"
+            );
+            continue;
+        };
+        let doc = open_quest(&mut h, &long_key);
+        let memo = quest_memo(&h, &doc);
+        let _ = h.render();
+        let side_panel = quest_doc_state(&h, &doc).side.panel;
+        for _ in 0..8 {
+            let _ = h.render();
+            h.run_timers_after(Duration::from_millis(20));
+        }
+        if !h.ui()[side_panel].is_visible() {
+            h.send(Msg::Quest(QuestMsg::ToggleSide { doc: doc.clone() }));
+            for _ in 0..4 {
+                let _ = h.render();
+                h.run_timers_after(Duration::from_millis(20));
+            }
+        }
+        let target_byte = quest_doc_state(&h, &doc)
+            .analysis
+            .ast()
+            .states
+            .get(5)
+            .map(|state| state.name_span.start)
+            .unwrap_or(0);
+        h.focus_widget(memo);
+        h.ui()[memo].set_caret_byte(target_byte);
+        let caret = h.ui()[memo].caret();
+        h.send(Msg::Quest(QuestMsg::CaretMoved {
+            doc: doc.clone(),
+            caret,
+        }));
+        let _ = h.render();
+        assert!(
+            h.ui()[side_panel].is_visible(),
+            "side panel is shown for the long quest screenshot"
+        );
+        save_app_screenshot(&mut h, &format!("r3-quest-long-{width}x{height}.png"));
+    }
+}
+
+#[test]
 fn r3_quest_screenshots_at_both_sizes() {
     for (width, height) in [(1024u32, 768u32), (1920, 1080)] {
         let Some((mut h, _temp, _hooks, _project, (key, item_key, npc_key, map_key, known_id))) =
@@ -4126,6 +4838,16 @@ state Done\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
         h.send(Msg::Quest(QuestMsg::QuickFix { doc: doc.clone() }));
         let _ = h.render();
         assert!(!h.menu_items().is_empty(), "quick-fix menu open");
+        let widget = h.widget_rect(memo).expect("memo visible");
+        let form = h.app().form;
+        let origin = h.ui().form_client_origin(form).expect("form client origin");
+        let caret = h.ui()[memo].caret_rect_at(number_char).expect("caret rect");
+        let menu_rect = h.ui().popup_rect(0).expect("quick-fix menu rect");
+        assert_eq!(
+            menu_rect.y,
+            widget.y - origin.y + caret.y + caret.height,
+            "quick-fix menu opens directly under the caret's line, not another line"
+        );
         save_app_screenshot(&mut h, &format!("r3-quest-squiggle-{width}x{height}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
         let _ = h.render();
