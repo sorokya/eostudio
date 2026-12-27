@@ -1185,7 +1185,7 @@ pub fn import_selected(
             .map(|file| file.source_path.clone())
             .next()
             .unwrap_or_else(|| source.clone());
-        let map_report = vanilla::import_with_policy(&files, project, policy)
+        let map_report = vanilla::import_with_policy_mode(&files, project, policy, false)
             .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
         add_counts(&mut report.counts, map_report.counts);
         extend_import_warnings(&mut report.warnings, &map_report.warnings);
@@ -1254,8 +1254,9 @@ pub fn import_selected(
                         bytes: file.bytes.clone(),
                     })
                     .collect();
-                let vanilla_report = vanilla::import_with_policy(&files, project, policy)
-                    .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
+                let vanilla_report =
+                    vanilla::import_with_policy_mode(&files, project, policy, false)
+                        .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
                 add_counts(&mut report.counts, vanilla_report.counts);
                 extend_import_warnings(&mut report.warnings, &vanilla_report.warnings);
                 merge_sub_link(&mut report, &vanilla_report.link);
@@ -1271,7 +1272,7 @@ pub fn import_selected(
                         bytes: file.bytes.clone(),
                     })
                     .collect();
-                let deep_report = deep::import_with_policy(&files, project, policy)
+                let deep_report = deep::import_with_policy_mode(&files, project, policy, false)
                     .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
                 add_counts(&mut report.counts, deep_report.counts);
                 extend_import_warnings(&mut report.warnings, &deep_report.warnings);
@@ -1289,7 +1290,7 @@ pub fn import_selected(
                         bytes: file.bytes.clone(),
                     })
                     .collect();
-                let eoserv_report = eoserv::import_with_policy(&files, project, policy)
+                let eoserv_report = eoserv::import_with_policy_mode(&files, project, policy, false)
                     .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
                 add_counts(&mut report.counts, eoserv_report.counts);
                 extend_import_warnings(&mut report.warnings, &eoserv_report.warnings);
@@ -1307,7 +1308,7 @@ pub fn import_selected(
                         bytes: file.bytes.clone(),
                     })
                     .collect();
-                let eoserv_report = eoserv::import_with_policy(&files, project, policy)
+                let eoserv_report = eoserv::import_with_policy_mode(&files, project, policy, false)
                     .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
                 add_counts(&mut report.counts, eoserv_report.counts);
                 extend_import_warnings(&mut report.warnings, &eoserv_report.warnings);
@@ -1365,7 +1366,7 @@ pub fn import_selected(
             .map(|file| file.source_path.clone())
             .next()
             .unwrap_or_else(|| source.clone());
-        let client_report = client::import_with_policy(&files, project, policy)
+        let client_report = client::import_with_policy_mode(&files, project, policy, false)
             .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
         add_counts(&mut report.counts, client_report.counts);
         extend_import_warnings(&mut report.warnings, &client_report.warnings);

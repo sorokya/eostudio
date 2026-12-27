@@ -536,7 +536,7 @@ fn print_import_report(report: &vanilla::ImportReport) {
         println!("  passthrough {path}");
     }
     if !report.link.is_empty() {
-        println!("linked: {}", report.link.summary());
+        println!("{}", report.link.summary());
     }
     println!("dangling refs: {}", report.dangling_refs.len());
     println!("warnings: {}", report.warnings.len());
@@ -1199,7 +1199,7 @@ fn import_eoserv(
 
 fn print_import_link(report: &eostudio_core::link::LinkReport) {
     if !report.is_empty() {
-        println!("linked: {}", report.summary());
+        println!("{}", report.summary());
     }
     if !report.dangling_refs.is_empty() {
         println!("dangling refs: {}", report.dangling_refs.len());

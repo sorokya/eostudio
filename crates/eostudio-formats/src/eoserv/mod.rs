@@ -219,6 +219,17 @@ pub fn import_with_policy(
     project: &mut Project,
     policy: crate::ConflictPolicy,
 ) -> Result<EoservImportReport, EoservError> {
+    import_with_policy_mode(files, project, policy, true)
+}
+
+/// Like [`import_with_policy`] but without the project-wide link pass when
+/// `link` is false (used by selective import, which links once at the end).
+pub(crate) fn import_with_policy_mode(
+    files: &[EoservFile],
+    project: &mut Project,
+    policy: crate::ConflictPolicy,
+    link: bool,
+) -> Result<EoservImportReport, EoservError> {
     let mut report = EoservImportReport {
         losses: LossReport::new("import", "eoserv", "project"),
         ..EoservImportReport::default()
@@ -314,10 +325,12 @@ pub fn import_with_policy(
 
     project.mark_manifest_dirty();
     project.mark_lock_dirty();
-    let link = eostudio_core::link::link_project(project);
-    report.dangling_refs = link.dangling_refs.clone();
-    report.warnings.extend(link.dangling_warnings.clone());
-    report.link = link;
+    if link {
+        let link = eostudio_core::link::link_project(project);
+        report.dangling_refs = link.dangling_refs.clone();
+        report.warnings.extend(link.dangling_warnings.clone());
+        report.link = link;
+    }
     Ok(report)
 }
 
