@@ -4630,7 +4630,7 @@ impl App {
         else {
             return;
         };
-        if let Some(editor) = document.editor.as_ref() {
+        if let Some(editor) = document.editor.as_mut() {
             record_editor::refresh_grid_field(
                 ui,
                 editor,
@@ -4740,6 +4740,112 @@ impl App {
             ui.set_panel_title(panel, title);
         }
         self.refresh_window_menu(ui);
+    }
+
+    /// Applies one edited grid cell through the checked path, including the
+    /// slot coupling rule (setting an item in an empty slot sets amount 1 and
+    /// clearing the item clears the amount) in the same undo step.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_grid_cell_checked(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        list_path: &FieldPath,
+        row: usize,
+        col: usize,
+        new: Value,
+        coalesce: bool,
+    ) -> Result<(), String> {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == key)
+        else {
+            return Err("Document is not open".to_owned());
+        };
+        let Some(open) = self.open.as_ref() else {
+            return Err("No project open".to_owned());
+        };
+        let Some(editor) = self.documents[index].editor.as_ref() else {
+            return Err("Not a record editor".to_owned());
+        };
+        let target = editor.target.clone();
+        let Some(spec) = editor
+            .grids
+            .get(list_path)
+            .and_then(|grid| grid.columns.get(col))
+            .cloned()
+        else {
+            return Err("The grid cell no longer exists".to_owned());
+        };
+        let cell_path = spec.cell_path(list_path, row);
+        let old = edit::value_at(&open.project, &target, &cell_path)
+            .map_err(|error| format!("Edit failed: {error}"))?;
+        if old == new {
+            return Ok(());
+        }
+        let mut commands = Vec::new();
+        let dependents =
+            edit::polymorphic_dependent_changes(&open.project, &target, &cell_path, &new);
+        commands.push(Command::SetValue {
+            target: target.clone(),
+            path: cell_path,
+            old: old.clone(),
+            new: new.clone(),
+        });
+        for (dependent_path, dependent_new) in dependents {
+            let Ok(dependent_old) = edit::value_at(&open.project, &target, &dependent_path) else {
+                continue;
+            };
+            if dependent_old == dependent_new {
+                continue;
+            }
+            commands.push(Command::SetValue {
+                target: target.clone(),
+                path: dependent_path,
+                old: dependent_old,
+                new: dependent_new,
+            });
+        }
+        if let Some(slot) = &spec.slot
+            && slot.is_item
+            && let Some(amount_steps) = slot.amount_path()
+        {
+            let empty = |value: &Value| match value {
+                Value::Ref(RefValue::None) => true,
+                Value::Ref(RefValue::Key(key)) => key.as_str().is_empty(),
+                Value::Int(0) => true,
+                _ => false,
+            };
+            let old_empty = empty(&old);
+            let new_empty = empty(&new);
+            let amount_path = record_editor::path_for_row_steps(list_path, row, &amount_steps);
+            let old_amount =
+                edit::value_at(&open.project, &target, &amount_path).unwrap_or(Value::Int(0));
+            let desired = if new_empty {
+                Some(0)
+            } else if old_empty {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(desired) = desired
+                && old_amount != Value::Int(desired)
+            {
+                commands.push(Command::SetValue {
+                    target: target.clone(),
+                    path: amount_path,
+                    old: old_amount,
+                    new: Value::Int(desired),
+                });
+            }
+        }
+        let command = if commands.len() == 1 {
+            commands.pop().unwrap_or(Command::Composite(Vec::new()))
+        } else {
+            Command::Composite(commands)
+        };
+        self.execute_command(ui, key, command, coalesce)
     }
 
     pub(crate) fn apply_new_value(
@@ -6471,10 +6577,6 @@ impl App {
                 let Some((Some(spec), schema_table, grid_handle)) = grid_info else {
                     return;
                 };
-                let cell_path = match &spec.field {
-                    Some(field) => path.clone().index(row).field(&field.name),
-                    None => path.clone().index(row),
-                };
                 let refuse = |app: &mut Self, ui: &mut Ui<Msg>, text: &str, message: String| {
                     let inline = message
                         .strip_prefix("Invalid value: ")
@@ -6539,7 +6641,7 @@ impl App {
                                 }
                             }
                         }
-                        match self.apply_new_value_checked(ui, &doc, cell_path, new, false) {
+                        match self.apply_grid_cell_checked(ui, &doc, &path, row, col, new, false) {
                             Ok(()) => {
                                 self.clear_grid_cell_error(&doc, &path, row, col);
                                 self.refresh_fields_for_doc(ui, &doc);
@@ -6718,6 +6820,19 @@ impl App {
                         self.settings.set_tabs(&key, tabs);
                         self.save_settings(ui);
                     }
+                }
+            }
+            EditorMsg::SectionTab { doc, tab, section } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                if let Some(editor) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                {
+                    record_editor::select_section_tab(ui, editor, &open.project, tab, section);
                 }
             }
             EditorMsg::Resize { doc, width } => {

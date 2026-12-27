@@ -17,7 +17,10 @@ use eostudio_core::schema::{Field, FieldType, Schema};
 use crate::app::{App, GridClipboard, RecordGridContext};
 use crate::documents::DocKey;
 use crate::editor::coord_picker;
-use crate::editor::record::{ComputedColumn, GridColumnSpec, grid_column_key};
+use crate::editor::record::{
+    ComputedColumn, GridColumnSpec, RowPathStep, grid_column_key, grid_column_reference_table,
+    set_row_value_at,
+};
 use crate::msg::{EditorMsg, Msg, RefMsg};
 use crate::shell::status;
 
@@ -779,20 +782,10 @@ fn column_target_table(
     spec: &GridColumnSpec,
     row: usize,
 ) -> Option<String> {
-    if let Some(field) = &spec.field {
-        let schema = schema?;
-        let record = match info.rows.get(row) {
-            Some(Value::Struct(record)) => record,
-            _ => {
-                return schema
-                    .field(&field.name)
-                    .and_then(|field| match &field.reference {
-                        Some(eostudio_core::schema::FieldRef::Table(table)) => Some(table.clone()),
-                        _ => None,
-                    });
-            }
-        };
-        edit::field_reference_table(field, &info.item_fields, schema, record)
+    if spec.field.is_some() {
+        info.rows.get(row).and_then(|row_value| {
+            grid_column_reference_table(schema, &info.item_fields, spec, row_value)
+        })
     } else {
         spec.ref_table.clone()
     }
@@ -821,9 +814,9 @@ pub(crate) fn handle_grid_open(
         return;
     };
     let schema = project.schema(&info.schema_table);
-    let table = if let Some(field) = &spec.field {
+    let cell_path = spec.cell_path(&path, row);
+    let table = if spec.field.is_some() {
         column_target_table(schema, &info, &spec, row).or_else(|| {
-            let cell_path = path.index(row).field(&field.name);
             edit::reference_info(&project, &info.target, &cell_path)
                 .ok()
                 .flatten()
@@ -839,10 +832,6 @@ pub(crate) fn handle_grid_open(
             "Reference has no target table for this record type".to_owned(),
         );
         return;
-    };
-    let cell_path = match &spec.field {
-        Some(field) => path.index(row).field(&field.name),
-        None => path.index(row),
     };
     let value =
         edit::value_at(&project, &info.target, &cell_path).unwrap_or(Value::Ref(RefValue::None));
@@ -1091,11 +1080,12 @@ const MAX_PASTE_CELLS: usize = 50_000;
 #[derive(Debug, Clone)]
 struct PasteSlot {
     row: usize,
-    /// Path for an existing row update (also used to resolve the schema field
-    /// for new rows).
+    /// Full path for an existing row update (also used to resolve the schema
+    /// field for new rows).
     field_path: FieldPath,
-    /// Field name when the row is a struct and the value is a struct field.
-    field_name: Option<String>,
+    /// Relative path inside the row value (empty replaces a primitive row,
+    /// `[Field(name)]` a struct field, or a slot path a nested slot field).
+    row_path: Vec<RowPathStep>,
     /// The empty value written when a reference is left empty.
     empty: Value,
 }
@@ -1143,13 +1133,7 @@ impl GridPastePlan {
         let Some(new_row) = self.new_rows.get_mut(index) else {
             return;
         };
-        if let Some(field_name) = &slot.field_name {
-            if let Value::Struct(record) = new_row {
-                record.insert(field_name.clone(), value);
-            }
-        } else {
-            *new_row = value;
-        }
+        set_row_value_at(new_row, &slot.row_path, value);
     }
 }
 
@@ -1160,13 +1144,7 @@ fn assign_plan_value(
     value: Value,
 ) {
     if let Some(working) = working_rows.get_mut(slot.row) {
-        if let Some(field_name) = &slot.field_name {
-            if let Value::Struct(record) = working {
-                record.insert(field_name.clone(), value.clone());
-            }
-        } else {
-            *working = value.clone();
-        }
+        set_row_value_at(working, &slot.row_path, value.clone());
     }
     plan.assign(slot, value);
 }
@@ -1373,7 +1351,7 @@ fn cell_slot(spec: &GridColumnSpec, row: usize, field_path: FieldPath, empty: Va
     PasteSlot {
         row,
         field_path,
-        field_name: spec.field.as_ref().map(|field| field.name.clone()),
+        row_path: spec.row_path.clone(),
         empty,
     }
 }
@@ -1404,6 +1382,105 @@ fn preview_cell_value(schema: Option<&Schema>, spec: &GridColumnSpec, text: &str
         }
         FieldType::List { .. } | FieldType::Struct(_) => None,
     }
+}
+
+fn path_with_row_steps(list_path: &FieldPath, row: usize, steps: &[RowPathStep]) -> FieldPath {
+    let mut path = list_path.index(row);
+    for step in steps {
+        path = match step {
+            RowPathStep::Field(name) => path.field(name),
+            RowPathStep::Index(index) => path.index(*index),
+        };
+    }
+    path
+}
+
+fn reference_value_is_empty(value: &Value) -> bool {
+    match value {
+        Value::Ref(RefValue::None) => true,
+        Value::Ref(RefValue::Key(key)) => key.as_str().is_empty(),
+        Value::Int(0) => true,
+        _ => false,
+    }
+}
+
+fn value_at_row_steps<'a>(row: &'a Value, steps: &[RowPathStep]) -> Option<&'a Value> {
+    let mut current = row;
+    for step in steps {
+        current = match step {
+            RowPathStep::Field(name) => match current {
+                Value::Struct(record) => record.get(name)?,
+                _ => return None,
+            },
+            RowPathStep::Index(index) => match current {
+                Value::List(items) => items.get(*index)?,
+                _ => return None,
+            },
+        };
+    }
+    Some(current)
+}
+
+/// Keeps a slot's amount column in step when its item column is picked or
+/// cleared: setting an item in an empty slot makes the amount 1, and clearing
+/// the item clears the amount. Writes both as part of the same paste plan or
+/// command.
+#[allow(clippy::too_many_arguments)]
+fn couple_slot_amount_on_item_change(
+    plan: &mut GridPastePlan,
+    working_rows: &mut [Value],
+    project: &Project,
+    target: &RecordRef,
+    list_path: &FieldPath,
+    columns: &[GridColumnSpec],
+    spec: &GridColumnSpec,
+    target_row: usize,
+    old_item: Option<&Value>,
+    new_item: &Value,
+    pasted_columns: &BTreeSet<usize>,
+) {
+    let Some(slot) = &spec.slot else {
+        return;
+    };
+    if !slot.is_item {
+        return;
+    }
+    let Some(amount_field) = slot.amount_field.as_ref() else {
+        return;
+    };
+    let Some(amount_steps) = slot.amount_path() else {
+        return;
+    };
+    let amount_col = columns.iter().position(|column| {
+        column
+            .slot
+            .as_ref()
+            .is_some_and(|candidate| candidate.prefix == slot.prefix && candidate.is_amount)
+    });
+    if amount_col.is_some_and(|col| pasted_columns.contains(&col)) {
+        return;
+    }
+    let old_empty = old_item.is_none_or(reference_value_is_empty);
+    let desired = if reference_value_is_empty(new_item) {
+        0
+    } else if old_empty {
+        1
+    } else {
+        return;
+    };
+    let amount_path = path_with_row_steps(list_path, target_row, &amount_steps);
+    let old_amount = edit::value_at(project, target, &amount_path).unwrap_or(Value::Int(0));
+    if old_amount == Value::Int(desired) {
+        return;
+    }
+    let amount_slot = PasteSlot {
+        row: target_row,
+        field_path: amount_path,
+        row_path: amount_steps,
+        empty: Value::Int(0),
+    };
+    let _ = amount_field;
+    assign_plan_value(plan, working_rows, &amount_slot, Value::Int(desired));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1494,17 +1571,10 @@ fn prepare_grid_paste(
                 if spec.computed.is_some() || spec.reference || cell_text.is_empty() {
                     continue;
                 }
-                let Some(field) = &spec.field else {
-                    continue;
-                };
                 let Some(value) = preview_cell_value(schema, spec, cell_text) else {
                     continue;
                 };
-                if let Value::Struct(record) = working {
-                    record.insert(field.name.clone(), value);
-                } else {
-                    *working = value;
-                }
+                set_row_value_at(working, &spec.row_path, value);
             }
         }
         let stored_present: BTreeSet<String> = row_cells
@@ -1521,14 +1591,17 @@ fn prepare_grid_paste(
                 spec.field.as_ref().map(|field| field.name.clone())
             })
             .collect();
+        let pasted_columns: BTreeSet<usize> = row_cells
+            .iter()
+            .enumerate()
+            .filter(|(_, text)| !text.is_empty())
+            .map(|(paste_col, _)| start_col + paste_col)
+            .collect();
         for (paste_col, text) in row_cells.iter().enumerate() {
             let col = start_col + paste_col;
             let spec = &columns[col];
             let column_label = spec.label.clone();
-            let field_path = match &spec.field {
-                Some(field) => path.index(target_row).field(&field.name),
-                None => path.index(target_row),
-            };
+            let field_path = spec.cell_path(path, target_row);
             let slot = cell_slot(
                 spec,
                 target_row,
@@ -1536,6 +1609,57 @@ fn prepare_grid_paste(
                 empty_value_for_column(spec),
             );
             if text.is_empty() {
+                if let Some(slot_info) = &spec.slot {
+                    if slot_info.is_item {
+                        let old_item = working_rows
+                            .get(target_row)
+                            .and_then(|row| value_at_row_steps(row, &spec.row_path))
+                            .cloned();
+                        let old_amount = spec.slot.as_ref().and_then(|slot_info| {
+                            let amount_steps = slot_info.amount_path()?;
+                            working_rows
+                                .get(target_row)
+                                .and_then(|row| value_at_row_steps(row, &amount_steps))
+                                .cloned()
+                        });
+                        if old_item
+                            .as_ref()
+                            .is_some_and(|value| !reference_value_is_empty(value))
+                        {
+                            let empty = slot.empty.clone();
+                            assign_plan_value(&mut plan, &mut working_rows, &slot, empty.clone());
+                            let _ = old_amount;
+                        }
+                        if let Some(amount_steps) = slot_info.amount_path() {
+                            let amount_path = path_with_row_steps(path, target_row, &amount_steps);
+                            let old_amount = edit::value_at(project, target, &amount_path)
+                                .unwrap_or(Value::Int(0));
+                            if old_amount != Value::Int(0) {
+                                let amount_slot = PasteSlot {
+                                    row: target_row,
+                                    field_path: amount_path,
+                                    row_path: amount_steps,
+                                    empty: Value::Int(0),
+                                };
+                                assign_plan_value(
+                                    &mut plan,
+                                    &mut working_rows,
+                                    &amount_slot,
+                                    Value::Int(0),
+                                );
+                            }
+                        }
+                    } else if slot_info.is_amount {
+                        let old = working_rows
+                            .get(target_row)
+                            .and_then(|row| value_at_row_steps(row, &spec.row_path))
+                            .cloned();
+                        if old.is_some() && old != Some(Value::Int(0)) {
+                            assign_plan_value(&mut plan, &mut working_rows, &slot, Value::Int(0));
+                        }
+                    }
+                    continue;
+                }
                 if spec.computed.is_none()
                     && !spec.reference
                     && matches!(spec.ty, FieldType::String { .. })
@@ -1563,7 +1687,7 @@ fn prepare_grid_paste(
                     let rate_slot = PasteSlot {
                         row: target_row,
                         field_path: path.index(target_row).field(field),
-                        field_name: Some(field.clone()),
+                        row_path: vec![RowPathStep::Field(field.clone())],
                         empty: Value::Int(0),
                     };
                     match eostudio_core::drops::parse_percent_text(text) {
@@ -1592,12 +1716,23 @@ fn prepare_grid_paste(
             }
             if spec.reference {
                 let row_record = working_rows.get(target_row).cloned();
-                let table = if let Some(field) = &spec.field {
+                let table = if spec.field.is_some() {
                     match (schema, row_record.as_ref()) {
-                        (Some(schema), Some(Value::Struct(record))) => {
-                            edit::field_reference_table(field, item_fields, schema, record)
+                        (Some(schema), Some(row_value)) => {
+                            grid_column_reference_table(Some(schema), item_fields, spec, row_value)
                         }
-                        _ => spec.ref_table.clone(),
+                        _ => spec.row_path.last().and_then(|step| match step {
+                            RowPathStep::Field(_) => match &spec.field {
+                                Some(field) => match &field.reference {
+                                    Some(eostudio_core::schema::FieldRef::Table(table)) => {
+                                        Some(table.clone())
+                                    }
+                                    _ => None,
+                                },
+                                None => None,
+                            },
+                            RowPathStep::Index(_) => None,
+                        }),
                     }
                 } else {
                     spec.ref_table.clone()
@@ -1614,18 +1749,50 @@ fn prepare_grid_paste(
                     });
                     continue;
                 };
+                let old_item = working_rows
+                    .get(target_row)
+                    .and_then(|row| value_at_row_steps(row, &spec.row_path))
+                    .cloned();
                 if let Some(stored) = copied_references
                     .and_then(|block| block.get(paste_row))
                     .and_then(|row| row.get(paste_col))
                     .and_then(|entry| entry.as_ref())
                     .filter(|entry| entry.table == table)
                 {
-                    assign_plan_value(&mut plan, &mut working_rows, &slot, stored.value.clone());
+                    let value = stored.value.clone();
+                    assign_plan_value(&mut plan, &mut working_rows, &slot, value.clone());
+                    couple_slot_amount_on_item_change(
+                        &mut plan,
+                        &mut working_rows,
+                        project,
+                        target,
+                        path,
+                        columns,
+                        spec,
+                        target_row,
+                        old_item.as_ref(),
+                        &value,
+                        &pasted_columns,
+                    );
                     continue;
                 }
                 let trimmed = text.trim();
                 if trimmed == "(none)" {
-                    assign_plan_value(&mut plan, &mut working_rows, &slot, slot.empty.clone());
+                    let value = slot.empty.clone();
+                    assign_plan_value(&mut plan, &mut working_rows, &slot, value.clone());
+                    couple_slot_amount_on_item_change(
+                        &mut plan,
+                        &mut working_rows,
+                        project,
+                        target,
+                        path,
+                        columns,
+                        spec,
+                        target_row,
+                        old_item.as_ref(),
+                        &value,
+                        &pasted_columns,
+                    );
                     continue;
                 }
                 let refs = ref_cache
@@ -1635,7 +1802,20 @@ fn prepare_grid_paste(
                 if matches.len() == 1 {
                     let entry = &refs.entries[matches[0]];
                     let value = reference_value_for_column(project, spec, &table, &entry.key);
-                    assign_plan_value(&mut plan, &mut working_rows, &slot, value);
+                    assign_plan_value(&mut plan, &mut working_rows, &slot, value.clone());
+                    couple_slot_amount_on_item_change(
+                        &mut plan,
+                        &mut working_rows,
+                        project,
+                        target,
+                        path,
+                        columns,
+                        spec,
+                        target_row,
+                        old_item.as_ref(),
+                        &value,
+                        &pasted_columns,
+                    );
                     continue;
                 }
                 let candidate_indices = if matches.is_empty() {
@@ -1878,12 +2058,20 @@ fn collect_copied_references(
                 line.push(None);
                 continue;
             }
-            let table = if let Some(field) = &spec.field {
+            let table = if spec.field.is_some() {
                 match (schema, ctx.rows.get(row)) {
-                    (Some(schema), Some(Value::Struct(record))) => {
-                        edit::field_reference_table(field, &ctx.item_fields, schema, record)
+                    (Some(schema), Some(row_value)) => {
+                        grid_column_reference_table(Some(schema), &ctx.item_fields, spec, row_value)
                     }
-                    _ => spec.ref_table.clone(),
+                    _ => match &spec.field {
+                        Some(field) => match &field.reference {
+                            Some(eostudio_core::schema::FieldRef::Table(table)) => {
+                                Some(table.clone())
+                            }
+                            _ => None,
+                        },
+                        None => None,
+                    },
                 }
             } else {
                 spec.ref_table.clone()
@@ -1892,10 +2080,7 @@ fn collect_copied_references(
                 line.push(None);
                 continue;
             };
-            let path = match &spec.field {
-                Some(field) => ctx.path.index(row).field(&field.name),
-                None => ctx.path.index(row),
-            };
+            let path = spec.cell_path(&ctx.path, row);
             let Ok(value) = edit::value_at(project, &ctx.target, &path) else {
                 line.push(None);
                 continue;

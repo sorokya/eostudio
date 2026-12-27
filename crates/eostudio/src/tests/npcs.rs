@@ -841,10 +841,10 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         .and_then(|document| document.editor.as_ref())
         .expect("NPC editor")
         .help_text();
-    assert_eq!(
-        chance_help,
-        (String::new(), String::new()),
-        "computed column with no schema field shows no help"
+    assert_eq!(chance_help.0, "Drops");
+    assert!(
+        chance_help.1.contains("Each time this NPC spawns"),
+        "a focused grid with a computed column shows the list help: {chance_help:?}"
     );
     let rate_index = columns
         .iter()
@@ -2100,8 +2100,8 @@ fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
                 .iter()
                 .filter(|text| text.contains("Each time this NPC spawns"))
                 .count(),
-            1,
-            "{size}: the drops tab has one clear explanation line"
+            0,
+            "{size}: the drops help paragraph moved from above the grid to the help strip"
         );
 
         let simulate = h
@@ -2174,8 +2174,8 @@ fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
             };
         let total: i32 = widths.iter().sum();
         assert!(
-            total >= usable - 2 && total <= usable + 1,
-            "{size}: stretched drops columns fill the grid with no filler: total={total} usable={usable} widths={widths:?}"
+            total <= usable + 1,
+            "{size}: drops columns take what they need without sideways scrolling: total={total} usable={usable} widths={widths:?}"
         );
         save_app_screenshot(&mut h, &format!("w1-layout-{size}-npc-drops.png"));
     }

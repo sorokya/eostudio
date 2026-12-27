@@ -112,8 +112,7 @@ pub fn duplicate_details(project: &Project, items: &[DuplicateItem]) -> Vec<Stri
     let mut varying: Vec<String> = keys
         .into_iter()
         .filter(|key| {
-            let values: Vec<Option<&str>> =
-                facts.iter().map(|fact| fact.attribute(key)).collect();
+            let values: Vec<Option<&str>> = facts.iter().map(|fact| fact.attribute(key)).collect();
             values.iter().all(Option::is_some) && values.windows(2).any(|pair| pair[0] != pair[1])
         })
         .collect();
@@ -209,10 +208,7 @@ fn record_duplicate_facts(project: &Project, table: &str, key: &Key) -> Duplicat
         let Some(value) = record.get(&field.name) else {
             continue;
         };
-        if matches!(
-            field.ty,
-            FieldType::List { .. } | FieldType::Struct(_)
-        ) {
+        if matches!(field.ty, FieldType::List { .. } | FieldType::Struct(_)) {
             continue;
         }
         if is_empty_duplicate_value(value) {
@@ -376,7 +372,7 @@ pub fn record_choice_labels(project: &Project, table: &str, keys: &[Key]) -> Vec
                 } else {
                     let suffix = format!(" \u{00b7} {plain_ordinal}");
                     let base = detail.strip_suffix(&suffix).unwrap_or(&detail);
-                    format!("{name} \u{2014} {base} ({plain_ordinal})")
+                    format!("{name} ({plain_ordinal}) \u{2014} {base}")
                 };
                 out.push((key.clone(), label));
             }

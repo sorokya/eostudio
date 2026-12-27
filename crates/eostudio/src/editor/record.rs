@@ -29,7 +29,8 @@ use bevel::{
     Align, Alignment, Anchors, Bevel, BorderStyle, Button, Canvas, CheckBox, ColorRole, Column,
     ComboBox, ComboStyle, Edit, FormId, Grid, GridColumn, GridEdit, GroupBox, Handle, Image,
     ImageList, Label, LinkLabel, ListItem, ListView, ListViewStyle, ModalResult, PageControl,
-    Panel, Parent, Point, Rect, ScrollBox, SpinEdit, TabSheet, TextColor, Ui, Widget, WidgetId,
+    Panel, Parent, Point, Rect, ScrollBox, SpinEdit, TabControl, TabSheet, TextColor, Ui, Widget,
+    WidgetId,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, fit_image_height, record_icon};
@@ -158,10 +159,65 @@ pub enum FieldBinding {
     },
 }
 
+/// One step from an outer list row value to a cell's stored value. A normal
+/// struct field is one `Field` step; a fixed-slot nested list cell adds the
+/// nested field, the slot index and the inner field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowPathStep {
+    Field(String),
+    Index(usize),
+}
+
+impl RowPathStep {
+    fn append_to(&self, path: FieldPath) -> FieldPath {
+        match self {
+            Self::Field(name) => path.field(name),
+            Self::Index(index) => path.index(*index),
+        }
+    }
+}
+
+/// Coupling metadata for a column that edits one slot of a short fixed nested
+/// list inside an outer list row (for example a craft ingredient slot).
+#[derive(Debug, Clone)]
+pub struct SlotColumn {
+    /// Path from the outer row to the nested list field and slot, e.g.
+    /// `ingredients[2]`.
+    pub prefix: Vec<RowPathStep>,
+    /// The slot's reference field, when it has one.
+    pub item_field: Option<Field>,
+    /// The slot's amount field, when it has one.
+    pub amount_field: Option<Field>,
+    /// Every simple field of the slot (used to resolve schema presentation).
+    pub scope_fields: Vec<Field>,
+    /// Whether this column edits the reference field of the slot.
+    pub is_item: bool,
+    /// Whether this column edits the amount field of the slot.
+    pub is_amount: bool,
+}
+
+impl SlotColumn {
+    /// Path from the outer row to the slot's reference field.
+    pub fn item_path(&self) -> Option<Vec<RowPathStep>> {
+        let field = self.item_field.as_ref()?;
+        let mut path = self.prefix.clone();
+        path.push(RowPathStep::Field(field.name.clone()));
+        Some(path)
+    }
+
+    /// Path from the outer row to the slot's amount field.
+    pub fn amount_path(&self) -> Option<Vec<RowPathStep>> {
+        let field = self.amount_field.as_ref()?;
+        let mut path = self.prefix.clone();
+        path.push(RowPathStep::Field(field.name.clone()));
+        Some(path)
+    }
+}
+
 /// One column of a generated list grid.
 #[derive(Debug, Clone)]
 pub struct GridColumnSpec {
-    /// The struct field, or `None` for a list of primitives or a computed column.
+    /// The schema field, or `None` for a list of primitives or a computed column.
     pub field: Option<Field>,
     pub label: String,
     pub ty: FieldType,
@@ -170,6 +226,126 @@ pub struct GridColumnSpec {
     pub ref_table: Option<String>,
     /// A computed, read-only hint column (for example drop chance as a percentage).
     pub computed: Option<ComputedColumn>,
+    /// Path from an outer list row value to this cell's stored value. Empty for
+    /// a primitive list element (the row value itself), `[Field(name)]` for a
+    /// struct field, and a slot path for a fixed-slot nested list cell.
+    pub row_path: Vec<RowPathStep>,
+    /// Slot metadata when this column edits a fixed-slot nested list.
+    pub slot: Option<SlotColumn>,
+}
+
+impl GridColumnSpec {
+    /// The full field path of this cell for outer list row `row`.
+    pub(crate) fn cell_path(&self, list_path: &FieldPath, row: usize) -> FieldPath {
+        let mut path = list_path.index(row);
+        for step in &self.row_path {
+            path = step.append_to(path);
+        }
+        path
+    }
+
+    /// The stored value of this cell inside one outer list row value.
+    pub(crate) fn row_value<'a>(&self, row: &'a Value) -> Option<&'a Value> {
+        row_value_at(row, &self.row_path)
+    }
+
+    /// The struct value containing this cell (the outer row for a normal
+    /// column, the slot struct for a slot column).
+    pub(crate) fn owner_record<'a>(&self, row: &'a Value) -> Option<&'a Record> {
+        let parent = match self.row_path.split_last() {
+            Some((RowPathStep::Field(_), prefix)) => row_value_at(row, prefix)?,
+            Some((RowPathStep::Index(_), _)) | None => row,
+        };
+        match parent {
+            Value::Struct(record) => Some(record),
+            _ => None,
+        }
+    }
+
+    /// Schema fields in scope for a reference lookup on this cell.
+    pub(crate) fn scope_fields<'a>(&'a self, item_fields: &'a [Field]) -> &'a [Field] {
+        match &self.slot {
+            Some(slot) => &slot.scope_fields,
+            None => item_fields,
+        }
+    }
+}
+
+/// Builds a full list-row field path from relative row steps.
+pub(crate) fn path_for_row_steps(
+    list_path: &FieldPath,
+    row: usize,
+    steps: &[RowPathStep],
+) -> FieldPath {
+    let mut path = list_path.index(row);
+    for step in steps {
+        path = step.append_to(path);
+    }
+    path
+}
+
+/// Reads a value inside a row value by relative index/field steps.
+pub(crate) fn row_value_at<'a>(value: &'a Value, steps: &[RowPathStep]) -> Option<&'a Value> {
+    let mut current = value;
+    for step in steps {
+        match step {
+            RowPathStep::Field(name) => match current {
+                Value::Struct(record) => current = record.get(name)?,
+                _ => return None,
+            },
+            RowPathStep::Index(index) => match current {
+                Value::List(items) => current = items.get(*index)?,
+                _ => return None,
+            },
+        }
+    }
+    Some(current)
+}
+
+/// Writes a value inside a mutable row value by relative index/field steps.
+/// Returns false when the path does not exist.
+pub(crate) fn set_row_value_at(value: &mut Value, steps: &[RowPathStep], new_value: Value) -> bool {
+    let Some((last, prefix)) = steps.split_last() else {
+        *value = new_value;
+        return true;
+    };
+    let mut current = value;
+    for step in prefix {
+        match step {
+            RowPathStep::Field(name) => match current {
+                Value::Struct(record) => {
+                    let Some(next) = record.get_mut(name) else {
+                        return false;
+                    };
+                    current = next;
+                }
+                _ => return false,
+            },
+            RowPathStep::Index(index) => match current {
+                Value::List(items) => {
+                    let Some(next) = items.get_mut(*index) else {
+                        return false;
+                    };
+                    current = next;
+                }
+                _ => return false,
+            },
+        }
+    }
+    match (last, current) {
+        (RowPathStep::Field(name), Value::Struct(record)) => {
+            record.insert(name.clone(), new_value);
+            true
+        }
+        (RowPathStep::Index(index), Value::List(items)) => {
+            let Some(slot) = items.get_mut(*index) else {
+                return false;
+            };
+            *slot = new_value;
+            true
+        }
+        _ => false,
+    }
 }
 
 /// A generic computed grid column keyed by schema information, never by widget.
@@ -388,16 +564,18 @@ struct NestedCell {
 /// One list field's layout handles inside a tab.
 #[derive(Debug, Clone)]
 pub(crate) struct ListCell {
-    path: FieldPath,
+    pub(crate) path: FieldPath,
     field: Field,
     explanation: Option<Handle<Label>>,
-    grid: Handle<Grid<Msg>>,
+    pub(crate) grid: Handle<Grid<Msg>>,
     columns: Vec<GridColumnSpec>,
     user_widths: Rc<RefCell<BTreeSet<String>>>,
-    buttons: Vec<Handle<Button<Msg>>>,
+    pub(crate) buttons: Vec<Handle<Button<Msg>>>,
     summary: Option<Handle<Label>>,
     simulate: Option<Handle<Button<Msg>>>,
     nested: Vec<NestedCell>,
+    /// Helpful explanation shown inside the grid when the list is empty.
+    pub(crate) empty_label: Option<Handle<Label>>,
 }
 
 /// A fixed-count list of primitive references inside a master-detail row
@@ -495,6 +673,8 @@ pub(crate) enum TabItem {
 #[derive(Debug, Clone)]
 pub(crate) struct SectionLayout {
     pub(crate) caption: String,
+    /// The schema caption without the dynamic row count.
+    pub(crate) base_caption: String,
     pub(crate) group: Handle<GroupBox>,
     pub(crate) items: Vec<TabItem>,
     /// Hidden dim line shown in place of the group when every field in the
@@ -563,6 +743,13 @@ pub(crate) struct TabLayout {
     pub(crate) master_detail: Option<FieldPath>,
     /// The class derived-stat curve page (no field sections; a canvas chart).
     pub(crate) stat_curve: bool,
+    /// Tabs shown instead of side-by-side panels when a page has several
+    /// single-list sections and the window is too narrow to show them together.
+    pub(crate) section_tabs: Option<Handle<TabControl<Msg>>>,
+    /// Indices of the sections represented by `section_tabs`.
+    pub(crate) section_tab_indices: Vec<usize>,
+    /// Selected tab among `section_tab_indices`.
+    pub(crate) active_section_tab: Cell<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -1390,6 +1577,44 @@ fn field_help_with_encoding(
     }
 }
 
+/// One short line for a widget tooltip: the encoding limit when there is one,
+/// otherwise the first sentence of the help trimmed to a short line. Full help
+/// text lives in the help strip, never in a large yellow tooltip.
+fn short_single_line(text: &str) -> String {
+    let line = text.lines().next().unwrap_or("").trim();
+    if line.is_empty() {
+        return String::new();
+    }
+    let sentence = line
+        .split_once(". ")
+        .map(|(first, _)| first.trim_end_matches('.'))
+        .unwrap_or(line.trim_end_matches('.'));
+    const MAX_CHARS: usize = 62;
+    let count = sentence.chars().count();
+    let mut out: String = sentence.chars().take(MAX_CHARS).collect();
+    if count > MAX_CHARS {
+        out.pop();
+        out.push('\u{2026}');
+    }
+    out
+}
+
+fn field_tooltip_text(
+    help: &str,
+    field: &Field,
+    bounds: Option<(i64, i64)>,
+    is_reference: bool,
+) -> String {
+    match &field.ty {
+        FieldType::Int { min, max } if !is_reference => {
+            let (min, max) = bounds.unwrap_or((*min, *max));
+            format!("Range {}", format_range(min, max))
+        }
+        FieldType::String { max_length } => format!("Max length {max_length}"),
+        _ => short_single_line(help),
+    }
+}
+
 /// Formats one range bound with thousands separators (`64008` -> `64,008`).
 /// The same rule is used everywhere a range is shown so bounds read the same
 /// in editors, tooltips and map entity forms.
@@ -1905,6 +2130,23 @@ pub(crate) fn create_page(
         (None, scroll)
     };
     let container = ui.add(scroll, Panel::new().bounds(0, 0, GROUP_WIDTH, 48));
+    let tab_index = editor.tab_layouts.len();
+    let tab_doc = doc_key.clone();
+    let section_tabs = ui.add(
+        container,
+        TabControl::new()
+            .accessible_name("List tabs")
+            .tabs(Vec::<String>::new())
+            .visible(false)
+            .bounds(0, 0, 100, 100)
+            .on_change(move |position| {
+                Msg::Editor(EditorMsg::SectionTab {
+                    doc: tab_doc.clone(),
+                    tab: tab_index,
+                    section: position,
+                })
+            }),
+    );
     let disabled_overlay = sheet.map(|_| {
         ui.add(
             editor.root,
@@ -1926,6 +2168,9 @@ pub(crate) fn create_page(
         disabled_overlay,
         master_detail: None,
         stat_curve: false,
+        section_tabs: Some(section_tabs),
+        section_tab_indices: Vec::new(),
+        active_section_tab: Cell::new(0),
     });
     index
 }
@@ -1969,6 +2214,7 @@ pub(crate) fn add_section(
     let section_index = editor.tab_layouts[page_index].sections.len();
     editor.tab_layouts[page_index].sections.push(SectionLayout {
         caption: caption.to_owned(),
+        base_caption: caption.to_owned(),
         group,
         items: Vec::new(),
         collapsed_label,
@@ -2248,13 +2494,20 @@ fn build_scalar_cell_with_path(
         format!("{full_label}:")
     };
     let raw_help = presentation_help(field, &initial_presentation);
+    let is_reference = initial_presentation.reference.is_some()
+        || field.reference.is_some()
+        || field.element_reference.is_some();
     let help = field_help_with_encoding(
         &raw_help,
         field,
         initial_presentation.int_bounds(),
-        initial_presentation.reference.is_some()
-            || field.reference.is_some()
-            || field.element_reference.is_some(),
+        is_reference,
+    );
+    let tooltip = field_tooltip_text(
+        &raw_help,
+        field,
+        initial_presentation.int_bounds(),
+        is_reference,
     );
     let unit_text = presentation_unit(field, &initial_presentation);
     let value = record.get(&field.name);
@@ -2266,7 +2519,7 @@ fn build_scalar_cell_with_path(
     let label = ui.add(
         group,
         Label::new(label_caption)
-            .hint(help.clone())
+            .hint(tooltip.clone())
             .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14),
     );
 
@@ -2297,7 +2550,7 @@ fn build_scalar_cell_with_path(
             let widget = SpinEdit::new()
                 .range(min_i32, max_i32)
                 .value(number as i32)
-                .hint(help.clone())
+                .hint(tooltip.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2325,7 +2578,7 @@ fn build_scalar_cell_with_path(
             variants.int_spin = Some(ui.add(group, widget));
         } else {
             let widget = Edit::new(number.to_string())
-                .hint(help.clone())
+                .hint(tooltip.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2380,7 +2633,7 @@ fn build_scalar_cell_with_path(
         let mut combo = ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(labels.clone())
-            .hint(help.clone())
+            .hint(tooltip.clone())
             .on_change({
                 let doc = doc_key.clone();
                 let source = path_source.clone();
@@ -2403,7 +2656,7 @@ fn build_scalar_cell_with_path(
     if field_can_have_checkbox(field) {
         let widget = CheckBox::new("")
             .checked(number != 0)
-            .hint(help.clone())
+            .hint(tooltip.clone())
             .on_change({
                 let doc = doc_key.clone();
                 let source = path_source.clone();
@@ -2428,7 +2681,7 @@ fn build_scalar_cell_with_path(
             };
             let widget = Edit::new(&text)
                 .max_length(*max_length as usize)
-                .hint(help.clone())
+                .hint(tooltip.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2449,7 +2702,7 @@ fn build_scalar_cell_with_path(
             let checked = matches!(value, Some(Value::Bool(true)));
             let widget = CheckBox::new("")
                 .checked(checked)
-                .hint(help.clone())
+                .hint(tooltip.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2477,7 +2730,7 @@ fn build_scalar_cell_with_path(
             let mut combo = ComboBox::new()
                 .style(ComboStyle::DropDownList)
                 .items(items)
-                .hint(help.clone())
+                .hint(tooltip.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -3072,7 +3325,7 @@ fn build_list_cell(
     let (columns, item_fields) = columns_for_item(field, item);
     let nested_fields: Vec<Field> = item_fields
         .iter()
-        .filter(|field| matches!(field.ty, FieldType::List { .. }))
+        .filter(|field| matches!(field.ty, FieldType::List { .. }) && !is_slot_list_field(field))
         .cloned()
         .collect();
     let fixed_len = fixed_list_len(&field.ty);
@@ -3132,7 +3385,7 @@ fn build_list_cell(
         ui.add(
             group,
             Button::new("Simulate Drops")
-                .hint("Run 100,000 simulated kills with the server's drop roll and show each row's chance.")
+                .hint("Run 100,000 simulated kills and show each row's chance.")
                 .bounds(0, 0, SIMULATE_BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::SimulateDrops {
                     doc: doc_key.clone(),
@@ -3282,6 +3535,22 @@ fn build_list_cell(
         }
     }
 
+    let empty_text = if help.is_empty() {
+        "No rows yet. Use Add or paste rows from a spreadsheet to add one.".to_owned()
+    } else {
+        format!("{help}\nUse Add or paste rows from a spreadsheet to add one.")
+    };
+    let empty_label = Some(
+        ui.add(
+            group,
+            Label::new(empty_text)
+                .word_wrap(true)
+                .show_accel_char(false)
+                .text_color(ColorRole::GrayText)
+                .bounds(0, 0, 300, 30)
+                .visible(false),
+        ),
+    );
     ListCell {
         path: list_path.clone(),
         field: field.clone(),
@@ -3293,6 +3562,7 @@ fn build_list_cell(
         summary,
         simulate,
         nested: nested_cells,
+        empty_label,
     }
 }
 
@@ -3381,6 +3651,8 @@ fn column_for_struct_field(field: &Field) -> GridColumnSpec {
                 amount_field,
                 target_table,
             }),
+            row_path: Vec::new(),
+            slot: None,
         };
     }
     let label = if let Some(short) = field
@@ -3400,6 +3672,8 @@ fn column_for_struct_field(field: &Field) -> GridColumnSpec {
         reference: field.reference.is_some(),
         ref_table: None,
         computed: None,
+        row_path: vec![RowPathStep::Field(field.name.clone())],
+        slot: None,
     }
 }
 
@@ -3427,6 +3701,8 @@ fn master_detail_columns(list_field: &Field, item_fields: &[Field]) -> Vec<GridC
             reference: false,
             ref_table: None,
             computed: Some(ComputedColumn::StatRequirementsSummary),
+            row_path: Vec::new(),
+            slot: None,
         });
     }
     if let Some(field) = item_fields
@@ -3446,9 +3722,114 @@ fn master_detail_columns(list_field: &Field, item_fields: &[Field]) -> Vec<GridC
             computed: Some(ComputedColumn::RefListCount {
                 field: field.name.clone(),
             }),
+            row_path: Vec::new(),
+            slot: None,
         });
     }
     columns
+}
+
+const MAX_SLOT_COLUMNS: usize = 8;
+
+/// A short fixed nested list of one or two simple fields is shown as slot
+/// columns in the outer grid (for example four craft ingredient slots) rather
+/// than as a separate nested grid.
+fn slot_columns_for_field(field: &Field) -> Option<Vec<GridColumnSpec>> {
+    let FieldType::List {
+        item,
+        min_items,
+        max_items,
+    } = &field.ty
+    else {
+        return None;
+    };
+    if min_items != max_items || *min_items == 0 || *min_items as usize > MAX_SLOT_COLUMNS {
+        return None;
+    }
+    let slots = *min_items as usize;
+    let FieldType::Struct(fields) = item.as_ref() else {
+        return None;
+    };
+    let inner_fields: Vec<Field> = fields
+        .iter()
+        .filter(|field| !hidden_field(field, false))
+        .cloned()
+        .collect();
+    if inner_fields.is_empty()
+        || inner_fields.len() > 2
+        || inner_fields
+            .iter()
+            .any(|field| matches!(field.ty, FieldType::List { .. } | FieldType::Struct(_)))
+    {
+        return None;
+    }
+    let item_field = inner_fields
+        .iter()
+        .find(|field| field.reference.is_some() || field.role(&Role::Ref))
+        .cloned();
+    let amount_field = inner_fields
+        .iter()
+        .find(|field| field.role(&Role::Amount))
+        .or_else(|| {
+            inner_fields.iter().find(|field| {
+                matches!(field.ty, FieldType::Int { .. }) && item_field.as_ref() != Some(*field)
+            })
+        })
+        .cloned();
+    let short_label = |field: &Field| {
+        field
+            .hints
+            .short_label
+            .clone()
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| field_label(field))
+    };
+    let mut columns = Vec::with_capacity(slots * inner_fields.len());
+    for slot in 0..slots {
+        let prefix = vec![
+            RowPathStep::Field(field.name.clone()),
+            RowPathStep::Index(slot),
+        ];
+        for inner in &inner_fields {
+            let is_item = item_field
+                .as_ref()
+                .is_some_and(|item| item.name == inner.name);
+            let is_amount = amount_field
+                .as_ref()
+                .is_some_and(|amount| amount.name == inner.name);
+            let label = if inner_fields.len() == 1 || is_item {
+                format!("{} {}", field_label(inner), slot + 1)
+            } else if is_amount {
+                short_label(inner)
+            } else {
+                format!("{} {}", field_label(inner), slot + 1)
+            };
+            let mut row_path = prefix.clone();
+            row_path.push(RowPathStep::Field(inner.name.clone()));
+            columns.push(GridColumnSpec {
+                field: Some(inner.clone()),
+                label,
+                ty: inner.ty.clone(),
+                reference: inner.reference.is_some(),
+                ref_table: None,
+                computed: None,
+                row_path,
+                slot: Some(SlotColumn {
+                    prefix: prefix.clone(),
+                    item_field: item_field.clone(),
+                    amount_field: amount_field.clone(),
+                    scope_fields: inner_fields.clone(),
+                    is_item,
+                    is_amount,
+                }),
+            });
+        }
+    }
+    Some(columns)
+}
+
+fn is_slot_list_field(field: &Field) -> bool {
+    slot_columns_for_field(field).is_some()
 }
 
 fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec>, Vec<Field>) {
@@ -3461,24 +3842,32 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                 .collect();
             let mut columns: Vec<GridColumnSpec> = Vec::new();
             for field in &item_fields {
-                if let FieldType::List { item: inner, .. } = &field.ty
-                    && let Some((reference_field, amount_field, target_table)) =
-                        nested_list_summary(inner)
-                {
-                    columns.push(GridColumnSpec {
-                        field: None,
-                        label: field_label(field),
-                        ty: field.ty.clone(),
-                        reference: false,
-                        ref_table: None,
-                        computed: Some(ComputedColumn::NestedListSummary {
-                            field: field.name.clone(),
-                            reference_field,
-                            amount_field,
-                            target_table,
-                        }),
-                    });
-                    continue;
+                if matches!(field.ty, FieldType::List { .. }) {
+                    if let Some(slot_columns) = slot_columns_for_field(field) {
+                        columns.extend(slot_columns);
+                        continue;
+                    }
+                    if let FieldType::List { item: inner, .. } = &field.ty
+                        && let Some((reference_field, amount_field, target_table)) =
+                            nested_list_summary(inner)
+                    {
+                        columns.push(GridColumnSpec {
+                            field: None,
+                            label: field_label(field),
+                            ty: field.ty.clone(),
+                            reference: false,
+                            ref_table: None,
+                            computed: Some(ComputedColumn::NestedListSummary {
+                                field: field.name.clone(),
+                                reference_field,
+                                amount_field,
+                                target_table,
+                            }),
+                            row_path: Vec::new(),
+                            slot: None,
+                        });
+                        continue;
+                    }
                 }
                 columns.push(GridColumnSpec {
                     field: Some(field.clone()),
@@ -3487,6 +3876,8 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                     reference: field.reference.is_some(),
                     ref_table: None,
                     computed: None,
+                    row_path: vec![RowPathStep::Field(field.name.clone())],
+                    slot: None,
                 });
             }
             if let Some(rate_field) = drop_rate_field(&item_fields) {
@@ -3499,6 +3890,8 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                     computed: Some(ComputedColumn::DropRatePercent {
                         field: rate_field.name.clone(),
                     }),
+                    row_path: Vec::new(),
+                    slot: None,
                 });
                 columns.push(GridColumnSpec {
                     field: None,
@@ -3507,6 +3900,8 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                     reference: false,
                     ref_table: None,
                     computed: Some(ComputedColumn::SimulatedDropPercent),
+                    row_path: Vec::new(),
+                    slot: None,
                 });
             }
             (columns, item_fields)
@@ -3529,6 +3924,8 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                     reference: ref_table.is_some(),
                     ref_table,
                     computed: None,
+                    row_path: Vec::new(),
+                    slot: None,
                 }],
                 Vec::new(),
             )
@@ -3804,6 +4201,34 @@ fn build_master_detail_page(
     editor.tab_layouts[page_index].master_detail = Some(list_path.clone());
     editor.field_tabs.insert(list_path, page_index);
     let _ = &editor.tab_layouts[page_index].scroll;
+}
+
+/// Gives a page whose sections are all single lists (for example a shop's
+/// Trades and Crafts) the section indices its already-created tab strip uses
+/// when the window is too narrow to show them side by side.
+fn prepare_section_tabs(_ui: &mut Ui<Msg>, editor: &mut RecordEditor, _doc_key: &DocKey) {
+    for tab_index in 0..editor.tab_layouts.len() {
+        let tab = &mut editor.tab_layouts[tab_index];
+        if tab.master_detail.is_some() || tab.stat_curve || tab.sections.len() < 2 {
+            tab.section_tab_indices.clear();
+            continue;
+        }
+        let Some(indices) = tab
+            .sections
+            .iter()
+            .enumerate()
+            .map(|(index, section)| {
+                (section.items.len() == 1 && matches!(section.items[0], TabItem::List(_)))
+                    .then_some(index)
+            })
+            .collect::<Option<Vec<usize>>>()
+        else {
+            tab.section_tab_indices.clear();
+            continue;
+        };
+        tab.section_tab_indices = indices;
+        tab.active_section_tab.set(0);
+    }
 }
 
 /// Builds the generated record editor inside the dock document's root panel.
@@ -4362,6 +4787,7 @@ pub fn build_record_editor(
     if let Some(first) = editor.tab_layouts.first() {
         editor.scroll = first.scroll;
     }
+    prepare_section_tabs(ui, &mut editor, doc_key);
     refresh_record_editor(ui, &mut editor, project, thumbs);
     layout_editor(ui, &mut editor, FALLBACK_WIDTH);
     editor
@@ -4580,23 +5006,29 @@ pub fn layout_editor_in(
         (0, (width - HEADER_RIGHT_MARGIN).max(1))
     };
     let header_cells = editor.header_layout.cells.clone();
-    let header_label_width = header_cells
+    let header_label_widths: Vec<i32> = header_cells
         .iter()
-        .map(|cell| measured_label_width(ui, cell))
-        .max()
-        .unwrap_or(0)
-        .max(1);
+        .map(|cell| measured_label_width(ui, cell).max(1))
+        .collect();
+    let header_label_width = header_label_widths.iter().copied().max().unwrap_or(0);
     let inner_identity_w = (identity_w - 2 * TAB_MARGIN).max(1);
-    let header_required = header_cells
+    let cell_required_widths: Vec<i32> = header_cells
         .iter()
-        .map(|cell| {
-            header_label_width
+        .enumerate()
+        .map(|(index, cell)| {
+            header_label_widths.get(index).copied().unwrap_or(0)
                 + FIELD_GAP
                 + cell_natural_input_width(editor, cell)
                 + cell_trailing_width(ui, editor, cell)
         })
-        .max()
-        .unwrap_or(0);
+        .collect();
+    let cell_required_sum: i32 = cell_required_widths.iter().sum();
+    let header_required = cell_required_widths.iter().copied().max().unwrap_or(0);
+    let all_in_one_required = if header_cells.is_empty() {
+        0
+    } else {
+        cell_required_sum + HEADER_COLUMN_GAP * (header_cells.len() as i32 - 1)
+    };
     let pad_bottom = if stacked {
         HEADER_PAD_BOTTOM_STACKED
     } else {
@@ -4609,16 +5041,18 @@ pub fn layout_editor_in(
     };
 
     // Put the references list to the right of the header fields when the
-    // fields still fit in one column; otherwise stack it under them inside the
+    // fields still fit in one row; otherwise stack it under them inside the
     // Record panel.
-    let preferred_ref_w = (identity_w * 28 / 100)
-        .clamp(200, 320)
+    let preferred_ref_w = (identity_w * 24 / 100)
+        .clamp(160, 260)
         .min(inner_identity_w);
     let fields_width_side = inner_identity_w - REFERENCES_GAP - preferred_ref_w;
     let references_side = if header_cells.is_empty() {
         inner_identity_w >= 260
     } else {
-        inner_identity_w >= 360 && preferred_ref_w >= 180 && fields_width_side >= header_required
+        inner_identity_w >= 320
+            && preferred_ref_w >= 160
+            && fields_width_side >= all_in_one_required
     };
     let (fields_width, refs_x, refs_w) = if references_side {
         (
@@ -4631,52 +5065,65 @@ pub fn layout_editor_in(
     };
     let header_available = fields_width.max(1);
     let is_wide_header = |cell: &ScalarCell| matches!(cell.field.ty, FieldType::String { .. });
-    let narrow_header_count = header_cells
-        .iter()
-        .filter(|cell| !is_wide_header(cell))
-        .count()
-        .max(1);
-    let mut header_cols = 1;
-    for candidate in (1..=narrow_header_count).rev() {
-        let cell_w =
-            (header_available - HEADER_COLUMN_GAP * (candidate as i32 - 1)) / candidate as i32;
-        if cell_w >= header_required {
-            header_cols = candidate;
-            break;
+    // One compact row when every header field fits side by side.
+    let mut placements: Vec<(usize, i32, usize, i32, i32)> = Vec::new();
+    let mut header_row_count = 1usize;
+    if !header_cells.is_empty() && all_in_one_required <= header_available {
+        let mut widths = cell_required_widths.clone();
+        let spare = header_available - all_in_one_required;
+        if spare > 0
+            && let Some(wide) = header_cells.iter().position(is_wide_header)
+        {
+            widths[wide] += spare;
         }
-    }
-    let cell_w = ((header_available - HEADER_COLUMN_GAP * (header_cols as i32 - 1))
-        / header_cols as i32)
-        .max(1);
-    // A wide text field (the record name or chant) takes its own full row;
-    // the remaining header fields flow in equal columns below it.
-    let mut placements: Vec<(usize, i32, usize, i32)> = Vec::new();
-    let mut row = 0usize;
-    let mut col = 0i32;
-    let header_cols_i32 = header_cols as i32;
-    for (index, cell) in header_cells.iter().enumerate() {
-        if is_wide_header(cell) {
-            if col > 0 {
-                row += 1;
-                col = 0;
+        for (index, width) in widths.into_iter().enumerate() {
+            placements.push((index, index as i32, 0, 1, width));
+        }
+    } else if !header_cells.is_empty() {
+        let narrow_header_count = header_cells
+            .iter()
+            .filter(|cell| !is_wide_header(cell))
+            .count()
+            .max(1);
+        let mut header_cols = 1;
+        for candidate in (1..=narrow_header_count).rev() {
+            let cell_w =
+                (header_available - HEADER_COLUMN_GAP * (candidate as i32 - 1)) / candidate as i32;
+            if cell_w >= header_required {
+                header_cols = candidate;
+                break;
             }
-            placements.push((index, 0, row, header_cols_i32));
+        }
+        let cell_w = ((header_available - HEADER_COLUMN_GAP * (header_cols as i32 - 1))
+            / header_cols as i32)
+            .max(1);
+        let mut row = 0usize;
+        let mut col = 0i32;
+        let header_cols_i32 = header_cols as i32;
+        for (index, cell) in header_cells.iter().enumerate() {
+            if is_wide_header(cell) {
+                if col > 0 {
+                    row += 1;
+                    col = 0;
+                }
+                placements.push((index, 0, row, header_cols_i32, header_available));
+                row += 1;
+            } else {
+                placements.push((index, col, row, 1, cell_w));
+                col += 1;
+                if col >= header_cols_i32 {
+                    col = 0;
+                    row += 1;
+                }
+            }
+        }
+        if col > 0 {
             row += 1;
-        } else {
-            placements.push((index, col, row, 1));
-            col += 1;
-            if col >= header_cols_i32 {
-                col = 0;
-                row += 1;
-            }
         }
+        header_row_count = row.max(1);
     }
-    if col > 0 {
-        row += 1;
-    }
-    let header_row_count = row.max(1);
     let mut header_metrics: Vec<(i32, i32)> = vec![(ROW_HEIGHT, 21); header_row_count];
-    for (index, _, cell_row, _) in &placements {
+    for (index, _, cell_row, _, _) in &placements {
         let cell = &header_cells[*index];
         let height = cell_row_height(ui, editor, cell);
         let metrics = &mut header_metrics[*cell_row];
@@ -4701,25 +5148,33 @@ pub fn layout_editor_in(
         header_tops.push(cursor_y);
         cursor_y += height;
     }
-    for (index, col, cell_row, span) in &placements {
+    for (index, col, cell_row, span, placement_width) in &placements {
         let cell = &header_cells[*index];
-        let x = TAB_MARGIN + *col * (cell_w + HEADER_COLUMN_GAP);
+        let x = if *span > 1 || *col == 0 {
+            TAB_MARGIN
+        } else {
+            let mut x = TAB_MARGIN;
+            for earlier in placements
+                .iter()
+                .filter(|(_, _, row, _, _)| row == cell_row)
+            {
+                if earlier.1 < *col {
+                    x += earlier.4 + HEADER_COLUMN_GAP;
+                }
+            }
+            x
+        };
         let y = header_tops.get(*cell_row).copied().unwrap_or(fields_y);
         let row_height = header_metrics
             .get(*cell_row)
             .map(|(height, _)| *height)
             .unwrap_or(ROW_HEIGHT);
-        let width = if *span > 1 { header_available } else { cell_w };
-        layout_scalar_at(
-            ui,
-            editor,
-            cell,
-            x,
-            y,
-            width,
-            header_label_width,
-            row_height,
-        );
+        let width = *placement_width;
+        let label_width = header_label_widths
+            .get(*index)
+            .copied()
+            .unwrap_or(header_label_width);
+        layout_scalar_at(ui, editor, cell, x, y, width, label_width, row_height);
     }
     let fields_bottom = match (header_tops.last(), header_metrics.last()) {
         (Some(top), Some((_, bottom))) => top + bottom,
@@ -4826,6 +5281,128 @@ pub fn layout_editor_in(
     update_help(ui, editor);
 }
 
+/// Natural and minimum widths of one grid column, from its header caption and
+/// displayed cell text. Reference and string columns cap their desired width
+/// at a sensible name width; `natural` is the uncapped text width so spare
+/// space can go where text is cut.
+struct GridColumnWidths {
+    mins: Vec<i32>,
+    desired: Vec<i32>,
+    natural: Vec<i32>,
+    flexible: Vec<bool>,
+}
+
+fn grid_column_widths(
+    ui: &Ui<Msg>,
+    grid: Handle<Grid<Msg>>,
+    columns: &[GridColumnSpec],
+) -> GridColumnWidths {
+    let captions: Vec<String> = ui[grid]
+        .columns()
+        .iter()
+        .map(|column| column.caption().to_owned())
+        .collect();
+    let rows = ui[grid].rows();
+    let count = columns.len();
+    let mut mins = vec![0i32; count];
+    let mut desired = vec![0i32; count];
+    let mut natural = vec![0i32; count];
+    let mut flexible = vec![false; count];
+    for col in 0..count {
+        let caption = captions.get(col).map(String::as_str).unwrap_or("");
+        let header_width = ui.text_size(caption, false).width + 14;
+        let column = &columns[col];
+        let decoration = if column.reference { 8 + 20 + 17 } else { 8 };
+        let mut cell_width = 0;
+        for row in 0..rows {
+            let text = ui[grid].cell(row, col);
+            if text.is_empty() {
+                continue;
+            }
+            cell_width = cell_width.max(ui.text_size(&text, false).width + decoration);
+        }
+        let is_amount = column.slot.as_ref().is_some_and(|slot| slot.is_amount);
+        let raw = header_width.max(cell_width);
+        let (min_width, cap) = if is_amount {
+            (34.max(header_width), 52)
+        } else if column.reference {
+            (86.max(header_width), 230)
+        } else if matches!(column.ty, FieldType::String { .. } | FieldType::Enum { .. }) {
+            (76.max(header_width), 230)
+        } else if column.computed.is_some() {
+            (54.max(header_width), 180)
+        } else {
+            (48.max(header_width), 150)
+        };
+        mins[col] = min_width;
+        desired[col] = raw.clamp(min_width, cap.max(min_width));
+        natural[col] = raw.max(min_width);
+        flexible[col] = !is_amount
+            && (column.reference
+                || matches!(column.ty, FieldType::String { .. } | FieldType::Enum { .. }));
+    }
+    // The first reference (name) column stays at least as wide as every other
+    // column's minimum so shrinking never makes a name column narrower than a
+    // numeric or summary column.
+    if columns.first().is_some_and(|column| column.reference) {
+        let widest_other = mins.iter().skip(1).copied().max().unwrap_or(0);
+        if mins[0] < widest_other {
+            mins[0] = widest_other;
+            desired[0] = desired[0].max(mins[0]);
+            natural[0] = natural[0].max(mins[0]);
+        }
+    }
+    GridColumnWidths {
+        mins,
+        desired,
+        natural,
+        flexible,
+    }
+}
+
+/// Shrinks eligible columns towards their minimum widths until their total
+/// falls by `target` (or they cannot shrink further).
+fn shrink_widths(widths: &mut [i32], mins: &[i32], eligible: &[usize], target: i32) {
+    let mut remaining = target;
+    let mut cap_total: i32 = eligible
+        .iter()
+        .map(|&index| (widths[index] - mins[index]).max(0))
+        .sum();
+    let total_eligible = eligible.len();
+    for (position, &index) in eligible.iter().enumerate() {
+        if remaining <= 0 {
+            break;
+        }
+        let cap = (widths[index] - mins[index]).max(0);
+        if cap <= 0 {
+            continue;
+        }
+        let share = if position + 1 == total_eligible {
+            remaining.min(cap)
+        } else if cap_total > 0 {
+            ((cap as i64 * remaining as i64) / cap_total as i64) as i32
+        } else {
+            0
+        }
+        .min(cap)
+        .min(remaining);
+        widths[index] -= share;
+        remaining -= share;
+        cap_total -= cap;
+    }
+    // Rounding can leave one or two pixels; take them from any eligible column
+    // that still has room.
+    for &index in eligible.iter().rev() {
+        if remaining <= 0 {
+            break;
+        }
+        let cap = (widths[index] - mins[index]).max(0);
+        let take = cap.min(remaining);
+        widths[index] -= take;
+        remaining -= take;
+    }
+}
+
 fn fit_record_grid_columns(
     ui: &mut Ui<Msg>,
     grid: Handle<Grid<Msg>>,
@@ -4839,66 +5416,9 @@ fn fit_record_grid_columns(
     if count == 0 || count != columns.len() {
         return;
     }
-    let captions: Vec<String> = ui[grid]
-        .columns()
-        .iter()
-        .map(|column| column.caption().to_owned())
-        .collect();
-    let rows = ui[grid].rows();
-    let mut widths = vec![0i32; count];
-    let mut widest_first_text = 0;
-    let mut widest_first_chars = 0usize;
-    for (col, caption) in captions.iter().enumerate() {
-        // Header text is inset 6 px left and 7 px right in the theme; add 1
-        // px so the ellipsize measurement never drops a trailing glyph.
-        let header_width = ui.text_size(caption, false).width + 14;
-        let decoration = if columns[col].reference {
-            8 + 20 + 17
-        } else {
-            8
-        };
-        let mut cell_width = 0;
-        for row in 0..rows {
-            let text = ui[grid].cell(row, col);
-            if text.is_empty() {
-                continue;
-            }
-            let text_width = ui.text_size(&text, false).width;
-            if col == 0 && text_width >= widest_first_text {
-                widest_first_text = text_width;
-                widest_first_chars = text.chars().count();
-            }
-            cell_width = cell_width.max(text_width + decoration);
-        }
-        widths[col] = header_width.max(cell_width);
-    }
-    if columns[0].reference {
-        let decoration = 8 + 20 + 17;
-        let min_text = if widest_first_chars >= 2 {
-            (widest_first_text * 12 + widest_first_chars as i32 - 1) / widest_first_chars as i32
-        } else {
-            ui.text_size("nnnnnnnnnnnn", false).width
-        };
-        widths[0] = widths[0].max(decoration + min_text);
-    }
-    for (col, column) in columns.iter().enumerate() {
-        if matches!(
-            column.computed,
-            Some(ComputedColumn::StatRequirementsSummary)
-        ) {
-            widths[col] = widths[col].max(ui.text_size("INT 8, WIS 10", false).width + 8);
-        }
-    }
-    let metrics = ui.theme_metrics();
-    let border = metrics.field_border.max(0) * 2;
-    let inner_h = (grid_height - border).max(0);
-    let vbar = rows as i32 * 24 > (inner_h - 24).max(0);
-    let bar = if vbar {
-        metrics.scrollbar_size.max(0)
-    } else {
-        0
-    };
-    let usable = (grid_width - border - bar).max(160);
+    // Master-detail skill grids (with a stat requirement summary) keep the
+    // original behaviour: natural widths, then spare width shared across all
+    // columns so every column participates in the extra room.
     let distribute = columns.iter().any(|column| {
         matches!(
             column.computed,
@@ -4906,6 +5426,49 @@ fn fit_record_grid_columns(
         )
     });
     if distribute {
+        let mut widths = vec![0i32; count];
+        let captions: Vec<String> = ui[grid]
+            .columns()
+            .iter()
+            .map(|c| c.caption().to_owned())
+            .collect();
+        let rows = ui[grid].rows();
+        for (col, caption) in captions.iter().enumerate() {
+            let header_width = ui.text_size(caption, false).width + 14;
+            let decoration = if columns[col].reference {
+                8 + 20 + 17
+            } else {
+                8
+            };
+            let mut cell_width = 0;
+            for row in 0..rows {
+                let text = ui[grid].cell(row, col);
+                if text.is_empty() {
+                    continue;
+                }
+                cell_width = cell_width.max(ui.text_size(&text, false).width + decoration);
+            }
+            widths[col] = header_width.max(cell_width);
+        }
+        for (col, column) in columns.iter().enumerate() {
+            if matches!(
+                column.computed,
+                Some(ComputedColumn::StatRequirementsSummary)
+            ) {
+                widths[col] = widths[col].max(ui.text_size("INT 8, WIS 10", false).width + 8);
+            }
+        }
+        let metrics = ui.theme_metrics();
+        let border = metrics.field_border.max(0) * 2;
+        let inner_h = (grid_height - border).max(0);
+        let rows = ui[grid].rows();
+        let vbar = rows as i32 * 24 > (inner_h - 24).max(0);
+        let bar = if vbar {
+            metrics.scrollbar_size.max(0)
+        } else {
+            0
+        };
+        let usable = (grid_width - border - bar).max(160);
         let total: i32 = widths.iter().sum();
         if total > 0 && total < usable {
             let spare = usable - total;
@@ -4920,21 +5483,119 @@ fn fit_record_grid_columns(
                 assigned += share;
             }
         }
+        let user = user_widths.borrow();
+        for (col, width) in widths.into_iter().enumerate() {
+            if user.contains(&grid_column_key(path, &columns[col])) {
+                continue;
+            }
+            if ui[grid].columns()[col].get_width() != width {
+                ui[grid].set_column_width(col, width);
+            }
+        }
+        return;
+    }
+    let GridColumnWidths {
+        mins,
+        desired,
+        natural,
+        flexible,
+    } = grid_column_widths(ui, grid, columns);
+    let mut widths = desired.clone();
+    let metrics = ui.theme_metrics();
+    let border = metrics.field_border.max(0) * 2;
+    let inner_h = (grid_height - border).max(0);
+    let rows = ui[grid].rows();
+    let vbar = rows as i32 * 24 > (inner_h - 24).max(0);
+    let bar = if vbar {
+        metrics.scrollbar_size.max(0)
     } else {
-        let fixed: i32 = widths[1..].iter().sum();
-        if fixed + widths[0] <= usable {
-            widths[0] = usable - fixed;
+        0
+    };
+    let usable = (grid_width - border - bar).max(120);
+    let user = user_widths.borrow();
+    let is_user = |col: usize| user.contains(&grid_column_key(path, &columns[col]));
+    // User-set widths stay fixed; the other columns use the remaining space.
+    let mut fixed_width = 0;
+    let mut transformable: Vec<usize> = Vec::new();
+    for col in 0..count {
+        if is_user(col) {
+            let current = ui[grid].columns()[col].get_width().max(mins[col]);
+            widths[col] = current;
+            fixed_width += current;
+        } else {
+            transformable.push(col);
         }
     }
-    let user_widths = user_widths.borrow();
+    let usable_for_transform = (usable - fixed_width).max(80);
+    let sum: i32 = transformable.iter().map(|&col| widths[col]).sum();
+    if sum > usable_for_transform {
+        let mut deficit = sum - usable_for_transform;
+        let flex: Vec<usize> = transformable
+            .iter()
+            .copied()
+            .filter(|&col| flexible[col] && widths[col] > mins[col])
+            .collect();
+        let cap: i32 = flex
+            .iter()
+            .map(|&col| widths[col] - mins[col])
+            .sum::<i32>()
+            .max(0);
+        let take = deficit.min(cap);
+        shrink_widths(&mut widths, &mins, &flex, take);
+        deficit -= take;
+        if deficit > 0 {
+            let rest: Vec<usize> = transformable
+                .iter()
+                .copied()
+                .filter(|&col| widths[col] > mins[col])
+                .collect();
+            shrink_widths(&mut widths, &mins, &rest, deficit);
+        }
+    } else {
+        let spare = usable_for_transform - sum;
+        const MAX_STRETCH_WIDTH: i32 = 360;
+        // First give spare to columns whose full text was cut by the sensible
+        // name cap, up to that cap.
+        let cut: Vec<usize> = transformable
+            .iter()
+            .copied()
+            .filter(|&col| natural[col] > widths[col] && widths[col] < MAX_STRETCH_WIDTH)
+            .collect();
+        if spare > 0 && !cut.is_empty() {
+            let need: i32 = cut
+                .iter()
+                .map(|&col| natural[col].min(MAX_STRETCH_WIDTH) - widths[col])
+                .sum();
+            let give = spare.min(need);
+            let mut given = 0;
+            for (position, &col) in cut.iter().enumerate() {
+                let cap = (natural[col].min(MAX_STRETCH_WIDTH) - widths[col]).max(0);
+                let share = if position + 1 == cut.len() {
+                    (give - given).min(cap)
+                } else {
+                    ((i64::from(give) * i64::from(cap) / i64::from(need.max(1))) as i32).min(cap)
+                };
+                widths[col] += share;
+                given += share;
+            }
+            let _ = given;
+        }
+    }
     for (col, width) in widths.into_iter().enumerate() {
-        if user_widths.contains(&grid_column_key(path, &columns[col])) {
+        if is_user(col) {
             continue;
         }
         if ui[grid].columns()[col].get_width() != width {
             ui[grid].set_column_width(col, width);
         }
     }
+}
+
+/// Necessary width for a grid to show its columns without cutting sensible
+/// names, used to split side-by-side list sections by need.
+fn grid_needed_width(ui: &Ui<Msg>, grid: Handle<Grid<Msg>>, columns: &[GridColumnSpec]) -> i32 {
+    let widths = grid_column_widths(ui, grid, columns);
+    widths.desired.iter().sum::<i32>() + 2 * FIELD_X + 14
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5153,8 +5814,8 @@ fn layout_master_detail(
 }
 
 /// Lays out a page made only of list sections (for example a shop's Trades and
-/// Crafts tables): side by side on wide windows, stacked on narrow ones, with
-/// the grids filling the available height instead of clustering at the top.
+/// Crafts tables): side by side on wide windows (split by the width each grid
+/// needs), or as a tab strip showing one full-editor list on narrow windows.
 fn layout_list_sections_page(
     ui: &mut Ui<Msg>,
     editor: &mut RecordEditor,
@@ -5163,80 +5824,118 @@ fn layout_list_sections_page(
     available: i32,
     max_tab_height: i32,
 ) -> i32 {
-    const LIST_SECTION_MIN_WIDTH: i32 = 520;
     let gap = COLUMN_GAP;
     let visible_height = max_tab_height.max(160);
-    let side_by_side = tab.sections.len() == 2 && available >= 2 * LIST_SECTION_MIN_WIDTH + gap;
+    let needs: Vec<i32> = tab
+        .sections
+        .iter()
+        .map(|section| match section.items.first() {
+            Some(TabItem::List(cell)) => grid_needed_width(ui, cell.grid, &cell.columns),
+            _ => 320,
+        })
+        .collect();
+    let total_need: i32 = needs.iter().sum::<i32>().max(1);
+    let side_by_side = tab.sections.len() == 2 && available >= total_need + gap;
     if side_by_side {
-        let col_width = ((available - gap) / 2).max(1);
-        let fill = (visible_height - 4).max(140);
-        let mut max_height = 60;
-        for (index, section) in tab.sections.iter().enumerate() {
-            let height =
-                layout_section_with(ui, editor, section, col_width, 3, Some(fill), true, None);
-            let x = TAB_MARGIN + index as i32 * (col_width + gap);
-            ui[section.group].set_bounds(x, 0, col_width, height);
-            place_collapsed_label(ui, section, x, 0, col_width, height);
-            max_height = max_height.max(height);
+        if let Some(control) = tab.section_tabs {
+            ui[control].set_visible(false);
         }
-        let height = (max_height + TAB_BOTTOM).max(60);
-        ui[tab.container].set_bounds(0, 0, content_width, height);
-        return height;
-    }
-    let count = tab.sections.len() as i32;
-    let gap = 8;
-    let share = ((visible_height - gap * (count - 1) - TAB_BOTTOM) / count).max(120);
-    let mut heights = Vec::with_capacity(tab.sections.len());
-    if tab.sections.len() == 2 {
-        // Give both stacked lists an equal share (the second keeps a little
-        // extra for its nested ingredients), so neither collapses to a single
-        // row just because the other measured taller.
-        let second = layout_section_with(
-            ui,
-            editor,
-            &tab.sections[1],
-            available,
-            3,
-            Some(share),
-            true,
-            Some(72),
-        );
-        heights.push(0);
-        heights.push(second);
-        let remaining = (visible_height - gap - TAB_BOTTOM - second)
-            .max(120)
-            .max(share);
-        heights[0] = layout_section_with(
-            ui,
-            editor,
-            &tab.sections[0],
-            available,
-            3,
-            Some(remaining),
-            true,
-            Some(72),
-        );
-    } else {
-        for section in &tab.sections {
-            heights.push(layout_section_with(
+        let usable = available - gap;
+        let mut widths = Vec::with_capacity(tab.sections.len());
+        let mut used = 0;
+        for (index, need) in needs.iter().enumerate() {
+            let width = if index + 1 == needs.len() {
+                (usable - used).max(*need)
+            } else {
+                ((i64::from(usable) * i64::from(*need) / i64::from(total_need)) as i32).max(*need)
+            };
+            widths.push(width);
+            used += width;
+        }
+        let mut x = TAB_MARGIN;
+        let mut max_height = 60;
+        for (section, width) in tab.sections.iter().zip(widths) {
+            let height = layout_section_with(
                 ui,
                 editor,
                 section,
-                available,
+                width,
                 3,
-                Some(share),
+                Some(visible_height),
                 true,
-                Some(72),
-            ));
+                Some(80),
+            );
+            ui[section.group].set_bounds(x, 0, width, height.min(visible_height));
+            ui[section.group].set_visible(!section.collapsed.get());
+            place_collapsed_label(ui, section, x, 0, width, height.min(visible_height));
+            max_height = max_height.max(height.min(visible_height));
+            x += width + gap;
         }
+        let height = (max_height + TAB_BOTTOM).max(60).min(visible_height);
+        ui[tab.container].set_bounds(0, 0, content_width, height);
+        return height;
     }
-    let mut y = 0;
-    for (section, height) in tab.sections.iter().zip(heights) {
-        ui[section.group].set_bounds(TAB_MARGIN, y, available, height);
-        place_collapsed_label(ui, section, TAB_MARGIN, y, available, height);
-        y += height + gap;
+    // Narrow window: one tab per list section fills the whole editor.
+    let show_tabs =
+        tab.sections.len() > 1 && !tab.section_tab_indices.is_empty() && tab.section_tabs.is_some();
+    let metrics = ui.theme_metrics();
+    let inset = metrics.tab_page_inset.max(0);
+    let (page_top, group_w) = if show_tabs {
+        let control = tab.section_tabs.expect("section tabs");
+        ui[control].set_visible(true);
+        ui[control].set_bounds(TAB_MARGIN, 0, available, visible_height);
+        (
+            (metrics.tab_top + metrics.tab_height + inset + 1).max(0),
+            (available - 2 * inset).max(1),
+        )
+    } else {
+        (0, available)
+    };
+    let indices: Vec<usize> = if tab.section_tab_indices.is_empty() {
+        (0..tab.sections.len()).collect()
+    } else {
+        tab.section_tab_indices.clone()
+    };
+    let active_tab = if show_tabs {
+        tab.active_section_tab
+            .get()
+            .min(indices.len().saturating_sub(1))
+    } else {
+        0
+    };
+    let active_section = indices.get(active_tab).copied().unwrap_or(0);
+    let group_x = if show_tabs {
+        TAB_MARGIN + inset
+    } else {
+        TAB_MARGIN
+    };
+    let group_y = page_top;
+    let group_h = (visible_height - group_y).max(80);
+    let mut height = visible_height;
+    for (index, section) in tab.sections.iter().enumerate() {
+        let active = !show_tabs || index == active_section;
+        if !active {
+            ui[section.group].set_visible(false);
+            ui[section.collapsed_label].set_visible(false);
+            continue;
+        }
+        let section_height = layout_section_with(
+            ui,
+            editor,
+            section,
+            group_w,
+            3,
+            Some(group_h),
+            true,
+            Some(80),
+        );
+        let section_height = section_height.min(group_h);
+        ui[section.group].set_bounds(group_x, group_y, group_w, section_height);
+        ui[section.group].set_visible(!section.collapsed.get());
+        place_collapsed_label(ui, section, group_x, group_y, group_w, section_height);
+        height = group_y + section_height;
     }
-    let height = (y - gap + TAB_BOTTOM).max(60);
+    let height = height.max(60).min(visible_height);
     ui[tab.container].set_bounds(0, 0, content_width, height);
     height
 }
@@ -5552,9 +6251,10 @@ fn layout_section_with(
         }
     }
     let mut y = top;
+    let is_list_section = scalars.is_empty() && !lists.is_empty();
     if let Some(help) = section.group_help {
         let text = ui[help].caption().to_owned();
-        if skip_group_help || text.trim().is_empty() {
+        if skip_group_help || is_list_section || text.trim().is_empty() {
             ui[help].set_visible(false);
         } else {
             let height = wrapped_label_height(ui, &text, inner_width).max(14);
@@ -5936,81 +6636,45 @@ fn layout_list_cell_filtered(
     max_height: Option<i32>,
     list_fill_floor: Option<i32>,
 ) -> i32 {
+    let _ = list_fill_floor;
     let mut cursor = y;
     if let Some(explanation) = cell.explanation {
-        let text = ui[explanation].caption().to_owned();
-        let height = wrapped_label_height(ui, &text, width);
-        ui[explanation].set_bounds(x, cursor, width, height);
-        cursor += height + 1;
+        ui[explanation].set_visible(false);
     }
     let has_buttons = !cell.buttons.is_empty();
-    let side_by_side = !cell.nested.is_empty() && max_height.is_some() && width >= 620;
     let summary_height = if cell.summary.is_some() { 15 } else { 0 };
     let simulate_height = if cell.simulate.is_some() { 23 } else { 0 };
-    // Simulate drops sits with Add/Remove/Up/Down in the right-hand button
-    // column, so the summary and the whole grid stay visible at 1024x768.
-    let right_button_width = if cell.simulate.is_some() {
-        BUTTON_WIDTH.max(SIMULATE_BUTTON_WIDTH)
-    } else {
-        BUTTON_WIDTH
-    };
-    let right_column_width = right_button_width + BUTTON_GAP;
-    let horizontal_buttons = has_buttons
-        && !side_by_side
-        && max_height.is_some_and(|height| {
-            cursor + buttons_height(cell.buttons.len()) + summary_height + simulate_height + 8
-                > height
-        });
-    let left_total = ((width - COLUMN_GAP) * 55 / 100).max(300);
-    let grid_width = if side_by_side {
-        if has_buttons {
-            (left_total - right_column_width).max(1)
-        } else {
-            left_total
-        }
-    } else if has_buttons && !horizontal_buttons {
-        (width - right_column_width).max(1)
-    } else {
-        width
-    };
-    let nested_available = if side_by_side {
-        (width - left_total - COLUMN_GAP).max(120)
-    } else if has_buttons && !horizontal_buttons {
-        grid_width
-    } else {
-        width
-    };
-    let nested_total: i32 = if side_by_side {
-        0
-    } else {
-        cell.nested
-            .iter()
-            .map(|nested| nested_cell_height(ui, nested, nested_available) + 6)
-            .sum()
-    };
+    let grid_width = width.max(1);
     let rows = ui[cell.grid].rows();
-    let grid_height = if let Some(max_height) = max_height {
-        if side_by_side {
-            (max_height - cursor - TAB_BOTTOM - 2).max(80)
-        } else {
-            let reserve = summary_height
-                + nested_total
-                + 1
-                + 4
-                + TAB_BOTTOM
-                + if horizontal_buttons {
-                    21 + 2 + simulate_height
-                } else {
-                    0
-                };
-            // A filled single-list tab keeps room for its rows instead of
-            // collapsing to the grid header when the tab is short.
-            let natural_floor = grid_height_for_rows(rows);
-            let floor = list_fill_floor.map_or(natural_floor, |floor| natural_floor.min(floor));
-            (max_height - cursor - reserve).max(floor)
-        }
+    let nested_total: i32 = cell
+        .nested
+        .iter()
+        .map(|nested| nested_cell_height(ui, nested, width) + 6)
+        .sum();
+    let buttons_area = if has_buttons || cell.simulate.is_some() {
+        23
+    } else {
+        0
+    };
+    let bottom_reserve = 8;
+    let empty_needed = if rows == 0 {
+        cell.empty_label
+            .map(|label| {
+                let caption = ui[label].caption().to_owned();
+                wrapped_label_height(ui, &caption, (grid_width - 16).max(40)) + 24 + 8
+            })
+            .unwrap_or(56)
     } else {
         grid_height_for_rows(rows)
+    };
+    let grid_height = if let Some(max_height) = max_height {
+        let reserve =
+            summary_height + simulate_height + nested_total + buttons_area + bottom_reserve;
+        let natural_floor = empty_needed.max(56);
+        let available = max_height - cursor - reserve;
+        available.max(natural_floor.min(max_height - cursor).max(40))
+    } else {
+        empty_needed
     };
     let grid_y = cursor;
     ui[cell.grid].set_bounds(x, grid_y, grid_width, grid_height);
@@ -6023,75 +6687,68 @@ fn layout_list_cell_filtered(
         &cell.columns,
         &cell.user_widths,
     );
-    let right_x = x + grid_width + BUTTON_GAP;
-    if has_buttons && !horizontal_buttons {
-        layout_buttons(ui, &cell.buttons, right_x, grid_y);
+    if let Some(label) = cell.empty_label {
+        let empty = rows == 0;
+        ui[label].set_visible(empty);
+        if empty {
+            let caption = ui[label].caption().to_owned();
+            let label_x = x + 8;
+            let label_y = grid_y + 24 + 2;
+            let label_w = (grid_width - 16).max(40);
+            let max_label_h = (grid_y + grid_height - label_y - 3).max(14);
+            let label_h = wrapped_label_height(ui, &caption, label_w)
+                .max(14)
+                .min(max_label_h);
+            ui[label].set_bounds(label_x, label_y, label_w, label_h);
+        }
     }
+    // Buttons always sit in one horizontal row under the grid, at every size.
     let mut left_cursor = grid_y + grid_height + 1;
     if let Some(summary) = cell.summary {
         ui[summary].set_bounds(x, left_cursor, grid_width, 14);
         left_cursor += 15;
     }
-    let mut right_bottom = if has_buttons && !horizontal_buttons {
-        grid_y + buttons_height(cell.buttons.len())
-    } else {
-        grid_y
-    };
+    let mut buttons_y = left_cursor + 2;
+    if has_buttons {
+        layout_buttons_horizontal(ui, &cell.buttons, x, buttons_y);
+    }
     if let Some(simulate) = cell.simulate {
-        if has_buttons && !horizontal_buttons {
-            let simulate_y = grid_y + cell.buttons.len() as i32 * 24;
-            ui[simulate].set_bounds(
-                right_x,
-                simulate_y,
-                right_button_width.max(SIMULATE_BUTTON_WIDTH),
-                21,
-            );
-            right_bottom = right_bottom.max(simulate_y + 21);
-        } else if !has_buttons {
-            ui[simulate].set_bounds(x, left_cursor, SIMULATE_BUTTON_WIDTH, 21);
-            left_cursor += 23;
-        }
+        let simulate_x = x
+            + cell.buttons.len() as i32 * (BUTTON_WIDTH + BUTTON_GAP)
+            + if has_buttons { 4 } else { 0 };
+        ui[simulate].set_bounds(simulate_x, buttons_y, SIMULATE_BUTTON_WIDTH, 21);
     }
-    cursor = left_cursor.max(right_bottom);
-    if horizontal_buttons {
-        cursor += 2;
-        let buttons_y = cursor;
-        layout_buttons_horizontal(ui, &cell.buttons, x, cursor);
-        if let Some(simulate) = cell.simulate {
-            let simulate_x = x + cell.buttons.len() as i32 * (BUTTON_WIDTH + BUTTON_GAP);
-            ui[simulate].set_bounds(simulate_x, buttons_y, SIMULATE_BUTTON_WIDTH, 21);
-        }
-        cursor += 21;
+    if has_buttons || cell.simulate.is_some() {
+        buttons_y += 21;
     }
-    if side_by_side {
-        let nested_x = x + left_total + COLUMN_GAP;
-        let mut nested_cursor = grid_y;
+    cursor = if has_buttons || cell.simulate.is_some() {
+        buttons_y
+    } else {
+        left_cursor
+    };
+    if !cell.nested.is_empty() {
+        cursor += 6;
         for nested in &cell.nested {
             let heading = ui[nested.label].caption().to_owned();
-            let heading_height = wrapped_label_height(ui, &heading, nested_available).max(16);
-            ui[nested.label].set_bounds(nested_x, nested_cursor, nested_available, heading_height);
-            nested_cursor += heading_height + 1;
+            let heading_height = wrapped_label_height(ui, &heading, width).max(16);
+            ui[nested.label].set_bounds(x, cursor, width, heading_height);
+            cursor += heading_height + 1;
             if let Some(explanation) = nested.explanation {
                 let text = ui[explanation].caption().to_owned();
-                let height = wrapped_label_height(ui, &text, nested_available);
-                ui[explanation].set_bounds(nested_x, nested_cursor, nested_available, height);
-                nested_cursor += height + 1;
+                let height = wrapped_label_height(ui, &text, width);
+                ui[explanation].set_bounds(x, cursor, width, height);
+                cursor += height + 1;
             }
             let nested_buttons = !nested.buttons.is_empty();
             let nested_width = if nested_buttons {
-                (nested_available - BUTTON_COLUMN).max(1)
+                (width - BUTTON_COLUMN).max(1)
             } else {
-                nested_available
+                width
             };
             let rows = ui[nested.grid].rows();
-            let max_available = max_height
-                .map(|height| (height - nested_cursor - 4).max(56))
-                .unwrap_or(NESTED_GRID_HEIGHT);
-            let nested_height = (((rows as i32) + 1) * 24 + 4)
-                .clamp(56, NESTED_GRID_HEIGHT)
-                .min(max_available);
-            let nested_y = nested_cursor;
-            ui[nested.grid].set_bounds(nested_x, nested_y, nested_width, nested_height);
+            let nested_height = (((rows as i32) + 1) * 24 + 4).clamp(56, NESTED_GRID_HEIGHT);
+            let nested_y = cursor;
+            ui[nested.grid].set_bounds(x, nested_y, nested_width, nested_height);
             fit_record_grid_columns(
                 ui,
                 nested.grid,
@@ -6102,78 +6759,21 @@ fn layout_list_cell_filtered(
                 &nested.user_widths,
             );
             if nested_buttons {
-                layout_buttons(
-                    ui,
-                    &nested.buttons,
-                    nested_x + nested_width + BUTTON_GAP,
-                    nested_y,
-                );
+                layout_buttons(ui, &nested.buttons, x + nested_width + BUTTON_GAP, nested_y);
             }
-            let mut left = nested_y + nested_height + 1;
+            let mut left_cursor = nested_y + nested_height + 1;
             if let Some(summary) = nested.summary {
-                ui[summary].set_bounds(nested_x, left, nested_width, 14);
-                left += 15;
+                ui[summary].set_bounds(x, left_cursor, nested_width, 14);
+                left_cursor += 15;
             }
-            let right = if nested_buttons {
+            let right_bottom = if nested_buttons {
                 nested_y + buttons_height(nested.buttons.len())
             } else {
                 nested_y
             };
-            nested_cursor = left.max(right);
+            cursor = left_cursor.max(right_bottom);
             let _ = &nested.field_name;
         }
-        return cursor.max(nested_cursor);
-    }
-    if !cell.nested.is_empty() {
-        cursor += 6;
-    }
-    // Nested lists stay to the left of the outer button column so the hint
-    // text, heading and grid can never be painted under Add/Remove/Up/Down.
-    for nested in &cell.nested {
-        let heading = ui[nested.label].caption().to_owned();
-        let heading_height = wrapped_label_height(ui, &heading, nested_available).max(16);
-        ui[nested.label].set_bounds(x, cursor, nested_available, heading_height);
-        cursor += heading_height + 1;
-        if let Some(explanation) = nested.explanation {
-            let text = ui[explanation].caption().to_owned();
-            let height = wrapped_label_height(ui, &text, nested_available);
-            ui[explanation].set_bounds(x, cursor, nested_available, height);
-            cursor += height + 1;
-        }
-        let nested_buttons = !nested.buttons.is_empty();
-        let nested_width = if nested_buttons {
-            (nested_available - BUTTON_COLUMN).max(1)
-        } else {
-            nested_available
-        };
-        let rows = ui[nested.grid].rows();
-        let nested_height = (((rows as i32) + 1) * 24 + 4).clamp(56, NESTED_GRID_HEIGHT);
-        let nested_y = cursor;
-        ui[nested.grid].set_bounds(x, nested_y, nested_width, nested_height);
-        fit_record_grid_columns(
-            ui,
-            nested.grid,
-            nested_width,
-            nested_height,
-            &nested.path,
-            &nested.columns,
-            &nested.user_widths,
-        );
-        if nested_buttons {
-            layout_buttons(ui, &nested.buttons, x + nested_width + BUTTON_GAP, nested_y);
-        }
-        let mut left_cursor = nested_y + nested_height + 1;
-        if let Some(summary) = nested.summary {
-            ui[summary].set_bounds(x, left_cursor, nested_width, 14);
-            left_cursor += 15;
-        }
-        let right_bottom = if nested_buttons {
-            nested_y + buttons_height(nested.buttons.len())
-        } else {
-            nested_y
-        };
-        cursor = left_cursor.max(right_bottom);
-        let _ = &nested.field_name;
     }
     let _ = (&cell.path, &cell.field);
     cursor
@@ -6361,26 +6961,47 @@ pub fn refresh_help_for_focus(
     if focused.is_none() {
         for grid in editor.grids.values() {
             if grid.tab_index == editor.active_tab && focused_id == Some(grid.grid.id()) {
+                let list_cell = editor.tab_layouts.get(grid.tab_index).and_then(|tab| {
+                    tab.sections.iter().find_map(|section| {
+                        section.items.iter().find_map(|item| match item {
+                            TabItem::List(cell) if cell.path == grid.path => Some((cell, section)),
+                            _ => None,
+                        })
+                    })
+                });
+                let list_help = list_cell.map(|(cell, section)| {
+                    let field_help_text = field_help(&cell.field);
+                    let group_help_text = section
+                        .group_help
+                        .map(|help| ui[help].caption().to_owned())
+                        .unwrap_or_default();
+                    let body = if !field_help_text.trim().is_empty() {
+                        field_help_text
+                    } else {
+                        group_help_text
+                    };
+                    (field_label(&cell.field), body)
+                });
                 let column = ui[grid.grid]
                     .selection()
                     .map(|((_, col), _)| col)
                     .or_else(|| ui[grid.grid].caret().map(|(_, col)| col));
-                if let Some(column) = column
-                    && let Some(spec) = grid.columns.get(column)
-                    && let Some(field) = &spec.field
-                {
-                    focused = Some((
-                        field_label(field),
-                        field_help_with_encoding(
+                let column_help = column
+                    .and_then(|column| grid.columns.get(column))
+                    .and_then(|spec| {
+                        let field = spec.field.as_ref()?;
+                        let text = field_help_with_encoding(
                             &field_help(field),
                             field,
                             None,
                             spec.reference
                                 || field.reference.is_some()
                                 || field.element_reference.is_some(),
-                        ),
-                    ));
-                }
+                        );
+                        Some((field_label(field), text))
+                    })
+                    .filter(|(_, text)| !text.trim().is_empty());
+                focused = column_help.or(list_help);
                 break;
             }
         }
@@ -6495,7 +7116,21 @@ pub(crate) fn path_without_indexes(path: &FieldPath) -> String {
 /// Stable key of a generated grid column: its list path without indexes plus
 /// the schema field or computed column key, used per table in settings.
 pub(crate) fn grid_column_key(path: &FieldPath, column: &GridColumnSpec) -> String {
-    let column = if let Some(field) = &column.field {
+    let column = if !column.row_path.is_empty() {
+        let mut key = String::new();
+        for (index, step) in column.row_path.iter().enumerate() {
+            match step {
+                RowPathStep::Field(name) => {
+                    if index > 0 {
+                        key.push('.');
+                    }
+                    key.push_str(name);
+                }
+                RowPathStep::Index(slot) => key.push_str(&format!("[{slot}]")),
+            }
+        }
+        key
+    } else if let Some(field) = &column.field {
         field.name.clone()
     } else {
         match &column.computed {
@@ -7195,14 +7830,11 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         let raw_help = presentation_help(field, &presentation);
         let range_bounds = coord_picker::coord_axis_bounds(project, &schema_fields, &record, field)
             .or_else(|| presentation.int_bounds());
-        let help = field_help_with_encoding(
-            &raw_help,
-            field,
-            range_bounds,
-            presentation.reference.is_some()
-                || field.reference.is_some()
-                || field.element_reference.is_some(),
-        );
+        let is_reference = presentation.reference.is_some()
+            || field.reference.is_some()
+            || field.element_reference.is_some();
+        let help = field_help_with_encoding(&raw_help, field, range_bounds, is_reference);
+        let tooltip = field_tooltip_text(&raw_help, field, range_bounds, is_reference);
         let label = presentation_label(field, &presentation);
 
         let (ref_table, ref_int_id) = match &presentation.reference {
@@ -7212,7 +7844,7 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         if let Some(reference) = &cell.variants.reference {
             reference.set_field_enabled(applies);
             reference.set_presentation(ref_table, ref_int_id);
-            reference.set_help(ui, help.clone());
+            reference.set_help(ui, tooltip.clone());
         }
         hide_scalar_variants(ui, &cell.variants);
         let active = binding_for_presentation(
@@ -7243,7 +7875,7 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
 
         let value = edit::value_at(project, &editor.target, &cell.path).ok();
         let warning = out_of_range_warning(field, value.as_ref(), range_bounds);
-        set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&help));
+        set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&tooltip));
         if let Some(range) = cell.range
             && let Some(text) = field_range_label(field, range_bounds)
         {
@@ -7252,7 +7884,7 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         }
         mark_scalar_range_warning(ui, cell, warning.as_deref());
         ui[cell.label].set_caption(format!("{label}:"));
-        ui[cell.label].set_hint(help.clone());
+        ui[cell.label].set_hint(tooltip.clone());
         ui[cell.label].set_enabled(applies);
 
         if let Some(unit) = cell.unit {
@@ -7484,14 +8116,11 @@ fn refresh_master_detail_presentation(
             let range_bounds =
                 coord_picker::coord_axis_bounds(project, &scope_fields, &condition_record, field)
                     .or_else(|| presentation.int_bounds());
-            let help = field_help_with_encoding(
-                &raw_help,
-                field,
-                range_bounds,
-                presentation.reference.is_some()
-                    || field.reference.is_some()
-                    || field.element_reference.is_some(),
-            );
+            let is_reference = presentation.reference.is_some()
+                || field.reference.is_some()
+                || field.element_reference.is_some();
+            let help = field_help_with_encoding(&raw_help, field, range_bounds, is_reference);
+            let tooltip = field_tooltip_text(&raw_help, field, range_bounds, is_reference);
             let full_label = presentation_label(field, &presentation);
             let compact = compact_label_caption(&full_label);
             let (ref_table, ref_int_id) = match &presentation.reference {
@@ -7501,7 +8130,7 @@ fn refresh_master_detail_presentation(
             if let Some(reference) = &cell.variants.reference {
                 reference.set_field_enabled(applies);
                 reference.set_presentation(ref_table, ref_int_id);
-                reference.set_help(ui, help.clone());
+                reference.set_help(ui, tooltip.clone());
             }
             hide_scalar_variants(ui, &cell.variants);
             let active = binding_for_presentation(
@@ -7519,7 +8148,7 @@ fn refresh_master_detail_presentation(
             );
             let value = edit::value_at(project, &target, &cell.path).ok();
             let warning = out_of_range_warning(field, value.as_ref(), range_bounds);
-            set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&help));
+            set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&tooltip));
             if let Some(range) = cell.range
                 && let Some(text) = field_range_label(field, range_bounds)
             {
@@ -7528,7 +8157,7 @@ fn refresh_master_detail_presentation(
             }
             mark_scalar_range_warning(ui, cell, warning.as_deref());
             ui[cell.label].set_caption(compact);
-            ui[cell.label].set_hint(help.clone());
+            ui[cell.label].set_hint(tooltip.clone());
             ui[cell.label].set_enabled(applies);
             if let Some(unit) = cell.unit {
                 let text = presentation_unit(field, &presentation).unwrap_or_default();
@@ -7636,6 +8265,86 @@ pub(crate) fn refresh_master_detail_ui(ui: &mut Ui<Msg>, editor: &RecordEditor) 
     }
 }
 
+/// Updates list section captions and section tab captions with the current
+/// row counts (`Trades (55)`, `Crafts (12)`).
+pub(crate) fn refresh_list_titles(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project) {
+    let target = editor.target.clone();
+    let mut updates: Vec<(usize, usize, String)> = Vec::new();
+    for (tab_index, tab) in editor.tab_layouts.iter().enumerate() {
+        for (section_index, section) in tab.sections.iter().enumerate() {
+            if section.items.len() != 1 {
+                continue;
+            }
+            let TabItem::List(cell) = &section.items[0] else {
+                continue;
+            };
+            let count = match edit::value_at(project, &target, &cell.path) {
+                Ok(Value::List(rows)) => rows.len(),
+                _ => 0,
+            };
+            let caption = format!("{} ({count})", section.base_caption);
+            if caption != section.caption {
+                updates.push((tab_index, section_index, caption));
+            }
+        }
+    }
+    for (tab_index, section_index, caption) in updates {
+        if let Some(section) = editor
+            .tab_layouts
+            .get_mut(tab_index)
+            .and_then(|tab| tab.sections.get_mut(section_index))
+        {
+            section.caption = caption.clone();
+            ui[section.group].set_caption(caption);
+        }
+    }
+    for tab in &mut editor.tab_layouts {
+        let Some(control) = tab.section_tabs else {
+            continue;
+        };
+        if tab.section_tab_indices.is_empty() {
+            continue;
+        }
+        let captions: Vec<String> = tab
+            .section_tab_indices
+            .iter()
+            .filter_map(|index| tab.sections.get(*index))
+            .map(|section| section.caption.clone())
+            .collect();
+        let active = tab
+            .active_section_tab
+            .get()
+            .min(captions.len().saturating_sub(1));
+        if ui[control].tab_index() != active {
+            ui[control].set_tab_index(active);
+        }
+        ui[control].set_tabs(captions);
+    }
+}
+
+/// Switches a list section tab on a narrow page.
+pub fn select_section_tab(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+    tab_index: usize,
+    section_index: usize,
+) {
+    let Some(tab) = editor.tab_layouts.get_mut(tab_index) else {
+        return;
+    };
+    if section_index >= tab.section_tab_indices.len() {
+        return;
+    }
+    tab.active_section_tab.set(section_index);
+    if let Some(control) = tab.section_tabs {
+        ui[control].set_tab_index(section_index);
+    }
+    let width = editor.width.get();
+    layout_editor_in(ui, editor, width, None);
+    refresh_help(ui, editor, project);
+}
+
 /// Updates every bound widget from the current project model.
 pub fn refresh_record_editor(
     ui: &mut Ui<Msg>,
@@ -7673,6 +8382,7 @@ pub fn refresh_record_editor(
     }
     refresh_error_ui(ui, editor, project);
     let width = editor.width.get();
+    refresh_list_titles(ui, editor, project);
     layout_editor(ui, editor, width);
     refresh_help(ui, editor, project);
 }
@@ -7711,6 +8421,7 @@ pub fn refresh_fields(
     }
     refresh_error_ui(ui, editor, project);
     let width = editor.width.get();
+    refresh_list_titles(ui, editor, project);
     layout_editor(ui, editor, width);
     refresh_help(ui, editor, project);
 }
@@ -7737,7 +8448,7 @@ pub fn refresh_field(
 /// whose display depends on it.
 pub fn refresh_grid_field(
     ui: &mut Ui<Msg>,
-    editor: &RecordEditor,
+    editor: &mut RecordEditor,
     project: &Project,
     path: &FieldPath,
     thumbs: Option<&ThumbService>,
@@ -7771,6 +8482,7 @@ pub fn refresh_grid_field(
         }
     }
     refresh_master_detail_ui(ui, editor);
+    refresh_list_titles(ui, editor, project);
     // Fitting the grid columns to the new cell text (for example the Simulated
     // column after Simulate drops) must also re-run the stretch-name-column
     // layout so no empty filler column is left beside the last column.
@@ -8647,6 +9359,115 @@ fn value_is_empty(value: Option<&Value>) -> bool {
     }
 }
 
+/// Resolves the target table of a grid reference column, including a nested
+/// slot field or a polymorphic reference.
+pub(crate) fn grid_column_reference_table(
+    schema: Option<&Schema>,
+    item_fields: &[Field],
+    column: &GridColumnSpec,
+    row: &Value,
+) -> Option<String> {
+    let field = column.field.as_ref()?;
+    if let Some(FieldRef::Table(table)) = &field.reference {
+        return Some(table.clone());
+    }
+    let schema = schema?;
+    let scope = column.scope_fields(item_fields);
+    let owner = column.owner_record(row);
+    if let Some(record) = owner {
+        edit::field_reference_table(field, scope, schema, record)
+    } else {
+        None
+    }
+}
+
+/// Whether the item reference of a slot column is empty (the slot is unused).
+fn slot_item_is_empty(column: &GridColumnSpec, row: &Value) -> bool {
+    let Some(slot) = &column.slot else {
+        return false;
+    };
+    let Some(path) = slot.item_path() else {
+        return false;
+    };
+    row_value_at(row, &path).is_none_or(|value| value_is_empty(Some(value)))
+}
+
+/// Same-named reference labels for one grid refresh, built lazily per table so
+/// duplicate record names are told apart everywhere with the shared helper.
+struct ChoiceLabelCache<'a> {
+    project: &'a Project,
+    tables: HashMap<String, HashMap<Key, String>>,
+}
+
+impl<'a> ChoiceLabelCache<'a> {
+    fn new(project: &'a Project) -> Self {
+        Self {
+            project,
+            tables: HashMap::new(),
+        }
+    }
+
+    fn ensure(&mut self, table: &str) {
+        if self.tables.contains_key(table) {
+            return;
+        }
+        let keys: Vec<Key> = match table {
+            "maps" => self.project.map_documents.keys().cloned().collect(),
+            "quests" => self.project.quests.keys().cloned().collect(),
+            _ => self
+                .project
+                .tables
+                .get(table)
+                .map(|records| records.keys().cloned().collect())
+                .unwrap_or_default(),
+        };
+        let mut names: HashMap<String, Vec<Key>> = HashMap::new();
+        for key in &keys {
+            let name = crate::display::record_name(self.project, table, key).to_lowercase();
+            names.entry(name).or_default().push(key.clone());
+        }
+        let mut labels: HashMap<Key, String> = HashMap::with_capacity(keys.len());
+        for group in names.into_values() {
+            if group.len() <= 1 {
+                if let Some(key) = group.first() {
+                    labels.insert(
+                        key.clone(),
+                        crate::display::record_name(self.project, table, key),
+                    );
+                }
+            } else {
+                for (key, label) in
+                    crate::display::record_choice_labels(self.project, table, &group)
+                {
+                    labels.insert(key, label);
+                }
+            }
+        }
+        self.tables.insert(table.to_owned(), labels);
+    }
+
+    fn label(&mut self, table: &str, key: &Key) -> String {
+        self.ensure(table);
+        self.tables
+            .get(table)
+            .and_then(|labels| labels.get(key))
+            .cloned()
+            .unwrap_or_else(|| record_display_name(self.project, table, key))
+    }
+
+    fn label_for_value(&mut self, table: &str, value: Option<&Value>) -> Option<String> {
+        match value? {
+            Value::Ref(RefValue::Key(key)) => Some(self.label(table, key)),
+            Value::Int(number) if *number > 0 => {
+                let id = u32::try_from(*number).ok()?;
+                let key = self.project.lock.table(table)?.key_of(id)?.clone();
+                Some(self.label(table, &key))
+            }
+            _ => None,
+        }
+    }
+}
+
 pub(crate) fn refresh_grid(
     ui: &mut Ui<Msg>,
     target: &RecordRef,
@@ -8710,6 +9531,7 @@ pub(crate) fn refresh_grid(
         }
         stored.as_ref().map(|saved| saved.result.clone())
     };
+    let mut label_cache = ChoiceLabelCache::new(project);
     let mut cells: Vec<Vec<String>> = Vec::with_capacity(rows.len());
     let mut icons: Vec<Vec<Option<ThumbKey>>> = Vec::with_capacity(rows.len());
     let mut images: Vec<Vec<Option<bevel::Image>>> = Vec::with_capacity(rows.len());
@@ -8825,26 +9647,60 @@ pub(crate) fn refresh_grid(
                         };
                     }
                 }
-            } else if let Some(field) = &column.field
-                && let Value::Struct(record) = row
-            {
-                let value = record.get(&field.name);
+            } else if let Some(field) = &column.field {
+                let value = column.row_value(row);
+                let owner = column.owner_record(row);
                 let target_table = if column.reference {
-                    schema.and_then(|schema| {
-                        edit::field_reference_table(field, &grid.item_fields, schema, record)
-                    })
+                    grid_column_reference_table(schema, &grid.item_fields, column, row)
                 } else {
                     None
                 };
                 if column.reference {
-                    let cell = grid_ref_cell(project, target_table.as_deref(), value, thumbs);
-                    text = cell.text;
-                    icon_key = cell.icon_key;
-                    image = cell.image;
-                    error = cell.error;
+                    let quiet = column.slot.as_ref().is_some_and(|slot| {
+                        (slot.is_item && value_is_empty(value))
+                            || (slot.is_amount && slot_item_is_empty(column, row))
+                    });
+                    if quiet {
+                        text = String::new();
+                    } else {
+                        let label = target_table
+                            .as_deref()
+                            .and_then(|table| label_cache.label_for_value(table, value));
+                        let cell =
+                            grid_ref_cell(project, target_table.as_deref(), value, thumbs, label);
+                        text = cell.text;
+                        icon_key = cell.icon_key;
+                        image = cell.image;
+                        error = cell.error;
+                    }
                 } else {
-                    text = format_grid_value(project, &column.ty, false, None, value, schema);
-                    let presentation = field.presentation_for(record);
+                    let presentation = owner
+                        .map(|record| field.presentation_for(record))
+                        .unwrap_or_else(|| field.presentation_for(&Record::default()));
+                    let quiet_amount = column.slot.as_ref().is_some_and(|slot| slot.is_amount)
+                        && slot_item_is_empty(column, row);
+                    if quiet_amount {
+                        text = String::new();
+                    } else if let Some(Value::Int(0)) = value {
+                        if presentation
+                            .roles
+                            .iter()
+                            .any(|role| matches!(role, Role::BuyPrice))
+                        {
+                            text = "Not sold".to_owned();
+                        } else if presentation
+                            .roles
+                            .iter()
+                            .any(|role| matches!(role, Role::SellPrice))
+                        {
+                            text = "Not bought".to_owned();
+                        } else {
+                            text =
+                                format_grid_value(project, &column.ty, false, None, value, schema);
+                        }
+                    } else {
+                        text = format_grid_value(project, &column.ty, false, None, value, schema);
+                    }
                     if let Some(message) =
                         out_of_range_warning(field, value, presentation.int_bounds())
                     {
@@ -8853,7 +9709,17 @@ pub(crate) fn refresh_grid(
                     }
                 }
             } else if column.reference {
-                let cell = grid_ref_cell(project, column.ref_table.as_deref(), Some(row), thumbs);
+                let label = column
+                    .ref_table
+                    .as_deref()
+                    .and_then(|table| label_cache.label_for_value(table, Some(row)));
+                let cell = grid_ref_cell(
+                    project,
+                    column.ref_table.as_deref(),
+                    Some(row),
+                    thumbs,
+                    label,
+                );
                 text = cell.text;
                 icon_key = cell.icon_key;
                 image = cell.image;
@@ -9020,6 +9886,7 @@ fn grid_ref_cell(
     table: Option<&str>,
     value: Option<&Value>,
     thumbs: Option<&ThumbService>,
+    label: Option<String>,
 ) -> GridRefCell {
     let fallback = table_icon(table.unwrap_or(""));
     let value = value.cloned().unwrap_or(Value::Ref(RefValue::None));
@@ -9036,11 +9903,17 @@ fn grid_ref_cell(
                         icon.size = eostudio::thumbs::ThumbSize::Small16;
                         icon
                     });
-                    (record_display_name(project, table, key), false)
+                    (
+                        label.unwrap_or_else(|| record_display_name(project, table, key)),
+                        false,
+                    )
                 } else if (table == "maps" || table == "quests")
                     && record_exists(project, table, key)
                 {
-                    (record_display_name(project, table, key), false)
+                    (
+                        label.unwrap_or_else(|| record_display_name(project, table, key)),
+                        false,
+                    )
                 } else {
                     ("missing reference".to_owned(), true)
                 }
@@ -9062,7 +9935,10 @@ fn grid_ref_cell(
                     icon.size = eostudio::thumbs::ThumbSize::Small16;
                     icon
                 });
-                (record_display_name(project, table, key), false)
+                (
+                    label.unwrap_or_else(|| record_display_name(project, table, key)),
+                    false,
+                )
             } else {
                 (format!("id {number}"), true)
             }
@@ -9979,6 +10855,7 @@ mod tests {
             Some("items"),
             Some(&Value::Ref(RefValue::Key(key("ghost")))),
             None,
+            None,
         );
         assert_eq!(missing.text, "missing reference");
         assert!(
@@ -9989,6 +10866,7 @@ mod tests {
             &project,
             Some("items"),
             Some(&Value::Ref(RefValue::Dangling(42))),
+            None,
             None,
         );
         assert_eq!(dangling.text, "dangling #42");

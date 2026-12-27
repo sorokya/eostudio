@@ -1699,6 +1699,12 @@ pub enum EditorMsg {
     },
     /// The user (or focus navigation) selected an editor tab.
     TabSelected { doc: DocKey, index: usize },
+    /// The user picked a list section tab on a narrow multi-list page.
+    SectionTab {
+        doc: DocKey,
+        tab: usize,
+        section: usize,
+    },
     /// The record editor's root panel was laid out at this width.
     Resize { doc: DocKey, width: i32 },
     /// The form focus moved to another widget (Tab, click, arrow key or accelerator).

@@ -419,9 +419,13 @@ fn scale_to_fit(image: &Rgba8Image, target: u32, background: [u8; 4]) -> (u32, u
                 // columns. Average the covered source box instead, keeping
                 // any visible pixel opaque so thin weapons stay readable.
                 let sx0 = (u64::from(x) * sw / dw) as u32;
-                let sx1 = (((u64::from(x) + 1) * sw + dw - 1) / dw).clamp(sx0 as u64 + 1, sw) as u32;
+                let sx1 = ((u64::from(x) + 1) * sw)
+                    .div_ceil(dw)
+                    .clamp(sx0 as u64 + 1, sw) as u32;
                 let sy0 = (u64::from(y) * sh / dh) as u32;
-                let sy1 = (((u64::from(y) + 1) * sh + dh - 1) / dh).clamp(sy0 as u64 + 1, sh) as u32;
+                let sy1 = ((u64::from(y) + 1) * sh)
+                    .div_ceil(dh)
+                    .clamp(sy0 as u64 + 1, sh) as u32;
                 box_sample(image, sx0, sx1, sy0, sy1, background)
             } else {
                 let source_y = ((u64::from(y) * 2 + 1) * sh / (dh * 2)) as u32;

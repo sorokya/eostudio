@@ -16,6 +16,7 @@
 //! later. Picking emits an edit through the normal per-document undo stack.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -756,7 +757,7 @@ fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, id: Option<u32>) {
     let hint = match (help.is_empty(), id) {
         (_, None) => help.clone(),
         (true, Some(id)) => format!("#{id}"),
-        (false, Some(id)) => format!("{help}\n#{id}"),
+        (false, Some(id)) => format!("{help} (#{id})"),
     };
     if ui[field.link].hint_text() != hint {
         ui[field.link].set_hint(hint);
@@ -952,9 +953,18 @@ fn build_picker_rows(
         detail: None,
     }];
     let mut rows = vec![PickRow::new("(none)")];
-    for record in table_records(project, table) {
-        // The row's primary text is the record's name (for maps, the map
-        // name); the dimmed right column is its stable key, never a raw id.
+    let records = table_records(project, table);
+    let keys: Vec<Key> = records.iter().map(|record| record.key.clone()).collect();
+    let labels: HashMap<Key, String> = crate::display::record_choice_labels(project, table, &keys)
+        .into_iter()
+        .collect();
+    for record in records {
+        // The row's primary text is the shared disambiguated record label;
+        // the dimmed right column is its stable key, never a raw id.
+        let label = labels
+            .get(&record.key)
+            .cloned()
+            .unwrap_or_else(|| record.name.clone());
         let detail = Some(record.key.as_str().to_owned());
         let image = match (&record.icon_key, service) {
             (Some(key), Some(service)) => service
@@ -962,7 +972,7 @@ fn build_picker_rows(
                 .unwrap_or_else(|| fallback.clone()),
             _ => fallback.clone(),
         };
-        let mut row = PickRow::new(record.name.clone()).image(image);
+        let mut row = PickRow::new(label.clone()).image(image);
         if let Some(detail) = &detail {
             row = row.detail(detail.clone());
         }
@@ -971,7 +981,7 @@ fn build_picker_rows(
             key: Some(record.key),
             value: None,
             icon_key: record.icon_key,
-            label: record.name,
+            label,
             detail,
         });
     }
@@ -1267,11 +1277,33 @@ impl App {
                     return;
                 }
                 let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
-                self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
                 if let Some(grid_path) = grid_path {
-                    self.refresh_grid_for_doc(ui, &session.doc, &grid_path);
+                    let cell = self.find_grid_cell(&session.doc, &grid_path, ui, &session.path);
+                    if let Some((row, col)) = cell {
+                        match self.apply_grid_cell_checked(
+                            ui,
+                            &session.doc,
+                            &grid_path,
+                            row,
+                            col,
+                            value,
+                            false,
+                        ) {
+                            Ok(()) => {
+                                self.refresh_fields_for_doc(ui, &session.doc);
+                                self.refresh_grid_for_doc(ui, &session.doc, &grid_path);
+                            }
+                            Err(message) => {
+                                status::set_message(ui, self.status, message);
+                            }
+                        }
+                    } else {
+                        self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
+                        self.refresh_grid_for_doc(ui, &session.doc, &grid_path);
+                    }
                     self.focus_grid_for_doc(ui, &session.doc, &grid_path);
                 } else {
+                    self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
                     self.focus_ref_field(ui, &session.doc, &session.path);
                 }
             }
@@ -1354,12 +1386,8 @@ impl App {
                 if !column.reference {
                     return None;
                 }
-                if let Some(field) = column.field.as_ref() {
-                    Some((
-                        editor.target.clone(),
-                        path.clone().index(row).field(&field.name),
-                        None,
-                    ))
+                if column.field.is_some() {
+                    Some((editor.target.clone(), column.cell_path(&path, row), None))
                 } else {
                     let table = column.ref_table.clone()?;
                     Some((editor.target.clone(), path.clone().index(row), Some(table)))
@@ -1441,6 +1469,30 @@ impl App {
             .cloned()
     }
 
+    fn find_grid_cell(
+        &self,
+        doc: &DocKey,
+        grid_path: &FieldPath,
+        ui: &Ui<Msg>,
+        cell_path: &FieldPath,
+    ) -> Option<(usize, usize)> {
+        let document = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)?;
+        let editor = document.editor.as_ref()?;
+        let grid = editor.grids.get(grid_path)?;
+        let rows = ui[grid.grid].rows();
+        for row in 0..rows {
+            for (col, spec) in grid.columns.iter().enumerate() {
+                if spec.cell_path(grid_path, row) == *cell_path {
+                    return Some((row, col));
+                }
+            }
+        }
+        None
+    }
+
     fn focus_grid_for_doc(&self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
         let Some(grid) = self
             .documents
@@ -1498,10 +1550,10 @@ impl App {
                     if !column.reference {
                         break 'search;
                     }
-                    let Some(field) = column.field.as_ref() else {
+                    if column.field.is_none() {
                         break 'search;
-                    };
-                    let cell_path = grid.path.clone().index(row).field(&field.name);
+                    }
+                    let cell_path = column.cell_path(&grid.path, row);
                     let target = editor.target.clone();
                     let info = edit::reference_info(&open.project, &target, &cell_path);
                     found = Some(info);
