@@ -5,6 +5,7 @@ use super::harness::*;
 fn seed_recent_settings(config: &Path, recent: &[String]) {
     let settings = Settings {
         recent_projects: recent.to_vec(),
+        reopen_last_project: false,
         ..Settings::default()
     };
     fs::write(
@@ -141,6 +142,15 @@ fn opens_imported_project_lists_problems_and_opens_document() {
     // clears the saved custom layout.
     let output_id = crate::shell::dock::OUTPUT_ID;
     let output_panel = h.app().output_panel;
+    h.send(Msg::View(crate::msg::ViewMsg::TogglePanel(
+        crate::msg::PanelKind::Output,
+    )));
+    assert_eq!(
+        h.ui()[dock].is_panel_active(output_id),
+        Some(true),
+        "reaching a hidden panel brings it to the front"
+    );
+    assert_eq!(h.ui()[dock].is_panel_closed(output_id), Some(false));
     h.send(Msg::View(crate::msg::ViewMsg::TogglePanel(
         crate::msg::PanelKind::Output,
     )));
@@ -395,9 +405,10 @@ fn project_tree_expands_filters_and_opens_record() {
         .skip(1)
         .map(|node| h.ui()[tree].detail(*node).unwrap_or("").to_owned())
         .collect();
-    assert!(
-        visible_details.iter().all(String::is_empty),
-        "no raw #id details in filtered rows: {visible_details:?}"
+    assert_eq!(
+        visible_details,
+        ["1 of 2".to_owned(), "2 of 2".to_owned()],
+        "duplicate display names are numbered in words, without the kind or raw keys"
     );
 
     // A broad one-letter query is the worst case; time it too, then Esc clears.
@@ -531,7 +542,9 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     // The Problems count equals validate() after load: 22 errors (including a quest
     // unknown-state; quest NPC behaviour ids no longer need to match a quest record),
     // 27 help warnings + 20 quest raw-number warnings + 12 grouped entity-requires
-    // warnings (chest items without a Chest spec) and 4 info.
+    // warnings (chest items without a Chest spec) and 7 info. The 7 info problems are
+    // the previous 4 plus three "never drops" drop rows: Rat's gold drop and Yeti's
+    // baru and baruta drops have minimum amount 0.
     // (KilledNpcs now converts its NPC record ids, so 14 fewer raw numbers remain.)
     let (expected, validate_us, full_validate_us, names_by_key) = {
         let open = h.app().open.as_ref().expect("project open");
@@ -587,7 +600,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         |severity: Severity| expected.iter().filter(|p| p.severity == severity).count();
     assert_eq!(counts_with(Severity::Error), 22);
     assert_eq!(counts_with(Severity::Warning), 59);
-    assert_eq!(counts_with(Severity::Info), 4);
+    assert_eq!(counts_with(Severity::Info), 7);
     eprintln!(
         "loaded problems: {} total ({} errors, {} warnings, {} info)",
         expected.len(),
@@ -603,7 +616,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     };
     assert_eq!(h.ui()[error_button].caption(), "Errors (22)");
     assert_eq!(h.ui()[warning_button].caption(), "Warnings (59)");
-    assert_eq!(h.ui()[info_button].caption(), "Info (4)");
+    assert_eq!(h.ui()[info_button].caption(), "Info (7)");
     assert!(h.ui()[error_button].is_checked());
     assert!(h.ui()[warning_button].is_checked());
     assert!(h.ui()[info_button].is_checked());
@@ -616,7 +629,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     let total_rows = h.ui()[list].len();
     h.click_widget(info_button);
     assert!(!h.ui()[info_button].is_checked());
-    assert_eq!(h.ui()[list].len(), total_rows - 4);
+    assert_eq!(h.ui()[list].len(), total_rows - 7);
     h.click_widget(info_button);
     assert!(h.ui()[info_button].is_checked());
     assert_eq!(h.ui()[list].len(), total_rows);
@@ -1142,7 +1155,10 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
     import_test_project_with_client(&server, &client_dir, &project_dir);
 
     let _hooks = TestHooks::set(Some(config), None);
-    let mut settings = Settings::default();
+    let mut settings = Settings {
+        reopen_last_project: false,
+        ..Settings::default()
+    };
     settings.add_recent("/projects/example/other-project");
     settings.add_recent(&project_dir.to_string_lossy());
     settings.save().expect("seed recent projects");
@@ -3810,6 +3826,45 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
 
+    // The row context menu numbers the same places from 1, matching the button menu.
+    h.send(Msg::Problems(ProblemsMsg::ContextMenu {
+        row: grouped,
+        point: Point::new(8, 8),
+    }));
+    let _ = h.render();
+    let context_items: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption)
+        .collect();
+    let place_submenu = context_items
+        .iter()
+        .position(|caption| caption.contains("Place"))
+        .unwrap_or_else(|| panic!("context menu has a place submenu: {context_items:?}"));
+    for _ in 0..=place_submenu {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+        let _ = h.render();
+    }
+    h.press_key(InputKey::Right, Modifiers::NONE);
+    let _ = h.render();
+    let place_items: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption)
+        .collect();
+    assert!(
+        place_items.iter().any(|caption| caption.starts_with("1. ")),
+        "context menu places start at 1: {place_items:?}"
+    );
+    assert!(
+        place_items
+            .iter()
+            .all(|caption| !caption.starts_with("0. ")),
+        "context menu places have no 0 index: {place_items:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
     // A project with no findings shows "No problems found".
     let empty_temp = TempDir::new("w4-problems-empty");
     let config = empty_temp.path.join("config");
@@ -4169,4 +4224,817 @@ fn ux_shell_maximised_window_fills_desktop_and_keeps_status_bar_inside() {
             "the capture is exactly the {width}x{height} desktop"
         );
     }
+}
+
+#[test]
+fn r2_find_search_best_matches_words_exact_name_and_loose_commands_last() {
+    let temp = TempDir::new("r2-search-rank");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let mut project = Project::from_preset("0.3.x", "Search Test").expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+    let name_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .expect("name role")
+        .name
+        .clone();
+    for (key_text, name) in [
+        ("wolf", "Wolf"),
+        ("cave_wolf", "Cave of the Wolf"),
+        ("wolf_fang", "Wolf Fang"),
+        ("cave_bear", "Cave Bear"),
+        ("openf", "Openf"),
+        ("open", "Open"),
+    ] {
+        let mut record = eostudio_core::project::blank_record(&schema);
+        record.insert(name_field.clone(), Value::Str(name.to_owned()));
+        project.insert_record("items", Key::new(key_text).expect("key"), record);
+    }
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+
+    let query = |h: &mut Harness<App>, text: &str| -> Vec<String> {
+        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        let _ = h.render();
+        h.type_text(text);
+        let _ = h.render();
+        let state = &h.app().search_state;
+        let titles: Vec<String> = state
+            .shown
+            .iter()
+            .map(|&index| state.entries[index].text.clone())
+            .collect();
+        assert!(
+            matches!(
+                state.rows.first(),
+                Some(crate::shell::search::SearchRow::Heading(title)) if title == "Best Matches"
+            ),
+            "query {text:?} starts with Best Matches: {:?}",
+            state.rows
+        );
+        titles
+    };
+
+    // Each word matches on its own in any order, and all words must match.
+    let titles = query(&mut h, "wolf cave");
+    assert!(
+        titles.iter().any(|title| title == "Cave of the Wolf"),
+        "words match in any order: {titles:?}"
+    );
+    assert!(
+        !titles.iter().any(|title| title == "Cave Bear"),
+        "every word must match: {titles:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // An exact name always comes first, even in palette mode where commands are first.
+    let titles = query(&mut h, "open");
+    assert_eq!(
+        titles.first().map(String::as_str),
+        Some("Open"),
+        "exact name comes first: {titles:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Loose command matches come after direct matches.
+    let titles = query(&mut h, "openf");
+    let direct = titles
+        .iter()
+        .position(|title| title == "Openf")
+        .expect("direct record match");
+    let loose = titles
+        .iter()
+        .position(|title| title == "Open Formulas")
+        .expect("loose command match");
+    assert!(
+        direct < loose,
+        "loose command comes last after direct matches: {titles:?}"
+    );
+    assert_eq!(
+        titles.last().map(String::as_str),
+        Some("Open Formulas"),
+        "the loose command is the last row: {titles:?}"
+    );
+}
+
+#[test]
+fn r2_find_start_reopens_last_project_with_map_position() {
+    let temp = TempDir::new("r2-start-reopen");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Start Test").expect("preset");
+    let schema = project.map_schema().expect("maps schema").clone();
+    let mut map = eostudio_core::map_model::MapDocument::empty(&schema);
+    eostudio_core::map_model::set_map_name(&mut map, &schema, "Home");
+    eostudio_core::map_model::set_map_size(&mut map, &schema, 20, 20);
+    project.insert_map_document(Key::new("home").expect("key"), map);
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save");
+    let settings = Settings {
+        recent_projects: vec![project_dir.to_string_lossy().into_owned()],
+        ..Settings::default()
+    };
+    assert!(settings.reopen_last_project, "reopen is on by default");
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&settings).expect("settings toml"),
+    )
+    .expect("seed settings");
+    let map_key = Key::new("home").expect("key");
+    {
+        let _hooks = TestHooks::set(Some(config.clone()), None);
+        let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().open.is_none() {
+            assert!(Instant::now() < deadline, "startup load timed out");
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        let _ = h.render();
+        let doc = m47_v1_open_map(&mut h, &map_key);
+        let _ = h.render();
+        h.send(Msg::Map(MapMsg::SetZoom {
+            doc: doc.clone(),
+            zoom: 200,
+        }));
+        h.send(Msg::Map(MapMsg::CenterOn {
+            doc: doc.clone(),
+            tile: Some((7, 9)),
+        }));
+        let _ = h.render();
+        let index = doc_index(&h, &doc);
+        let map_state = h.app().documents[index].map.as_ref().expect("map document");
+        assert_eq!(map_state.zoom, 200);
+        assert_eq!(map_state.center, (7, 9));
+        h.send(Msg::Menu(MenuMsg::CloseProject));
+        let _ = h.render();
+        assert!(h.app().open.is_none(), "project closed");
+        let saved = Settings::load();
+        let workspace = saved.workspace_for(&Settings::project_key(&project_dir));
+        assert!(
+            workspace
+                .map_positions
+                .values()
+                .any(|position| position.center == (7, 9) && position.zoom == 200),
+            "workspace saved the map position and zoom"
+        );
+    }
+
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "auto-open load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let reopened = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == DocKey::Map(map_key.clone()))
+        .expect("map tab restored");
+    let map_state = reopened.map.as_ref().expect("map state");
+    assert_eq!(map_state.center, (7, 9), "map centre restored");
+    assert_eq!(map_state.zoom, 200, "map zoom restored");
+}
+
+#[test]
+fn r2_find_failed_auto_open_falls_back_to_welcome_without_retry() {
+    let temp = TempDir::new("r2-start-fail");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let missing = temp.path.join("missing_project");
+    let settings = Settings {
+        recent_projects: vec![missing.to_string_lossy().into_owned()],
+        ..Settings::default()
+    };
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&settings).expect("settings toml"),
+    )
+    .expect("seed settings");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.app().welcome_panel.is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "failed auto-open did not fall back to the welcome page"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    assert!(h.app().open.is_none());
+    let attempts = h
+        .app()
+        .output_lines
+        .iter()
+        .filter(|line| line.starts_with("Opening project:"))
+        .count();
+    assert_eq!(attempts, 1, "the failed project is not opened again");
+    h.run_timers();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .output_lines
+            .iter()
+            .filter(|line| line.starts_with("Opening project:"))
+            .count(),
+        1,
+        "no retry loop after the failed auto-open"
+    );
+}
+
+#[test]
+fn r2_find_shortcuts_toolbar_view_and_problem_navigation() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r2-shortcuts") else {
+        eprintln!("skipping r2_find_shortcuts_toolbar_view: test data is missing");
+        return;
+    };
+    use crate::shell::commands::{CommandId, spec_for};
+    assert_eq!(
+        spec_for(CommandId::BuildProject).shortcut,
+        Some(bevel::Shortcut::key(InputKey::F(7)))
+    );
+    assert_eq!(
+        spec_for(CommandId::NextProblem).shortcut,
+        Some(bevel::Shortcut::key(InputKey::F(8)))
+    );
+    assert_eq!(
+        spec_for(CommandId::PreviousProblem).shortcut,
+        Some(bevel::Shortcut::new(InputKey::F(8), Modifiers::SHIFT))
+    );
+    assert_eq!(
+        spec_for(CommandId::GitCommit).shortcut,
+        None,
+        "Ctrl+Enter is handled by focus, not by the menu shortcut"
+    );
+    assert_eq!(
+        spec_for(CommandId::ReopenClosedTab).shortcut,
+        Some(bevel::Shortcut::new(
+            InputKey::Char('t'),
+            Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Modifiers::NONE
+            }
+        ))
+    );
+    let toolbar = h.app().toolbar;
+    for (index, needle) in [
+        (crate::shell::toolbar::SEARCH, "Find"),
+        (crate::shell::toolbar::BUILD, "Build"),
+    ] {
+        assert!(
+            h.ui()[toolbar].is_button_visible(index),
+            "toolbar button {index} is visible"
+        );
+        let hint = h.ui()[toolbar].button_hint(index).unwrap_or("");
+        assert!(
+            hint.contains(needle),
+            "toolbar hint names {needle}: {hint:?}"
+        );
+    }
+    let menu = crate::shell::menus::main_menu(&[], &[]);
+    let view_items: Vec<String> = menu
+        .items()
+        .iter()
+        .find(|item| item.caption() == "&View")
+        .and_then(bevel::MenuItem::submenu)
+        .map(|view| {
+            view.items()
+                .iter()
+                .map(|item| item.caption().replace('&', ""))
+                .collect()
+        })
+        .unwrap_or_default();
+    for expected in ["Find", "Git"] {
+        assert!(
+            view_items.iter().any(|caption| caption == expected),
+            "View menu lists {expected}: {view_items:?}"
+        );
+    }
+    let view_menu = menu
+        .items()
+        .iter()
+        .find(|item| item.caption() == "&View")
+        .and_then(bevel::MenuItem::submenu)
+        .expect("View submenu");
+    for panel in ["&Project", "Pro&blems", "&Output", "&Find", "&Git"] {
+        let item = view_menu
+            .items()
+            .iter()
+            .find(|item| item.caption() == panel)
+            .unwrap_or_else(|| panic!("View menu has {panel}"));
+        assert_eq!(
+            item.image_index(),
+            None,
+            "View panel toggle {panel} uses the check mark, not an icon"
+        );
+        assert!(
+            item.is_checked(),
+            "panel starts open in a fresh menu: {panel}"
+        );
+    }
+    click_toolbar_button(&mut h, crate::shell::toolbar::SEARCH);
+    let _ = h.render();
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].is_panel_active(crate::shell::dock::FIND_ID),
+        Some(true),
+        "Search opens Find Results"
+    );
+    assert_eq!(
+        h.ui()[dock].is_panel_closed(crate::shell::dock::FIND_ID),
+        Some(false),
+        "Search shows the Find panel instead of closing it"
+    );
+
+    h.press_key(InputKey::F(7), Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.app().build_dialog.is_some(), "F7 opens Build");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    let output_panel = h.app().output_panel;
+    let problems_panel = h.app().problems_panel;
+    h.ui().activate_panel(output_panel);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].is_panel_active(crate::shell::dock::PROBLEMS_ID),
+        Some(false)
+    );
+    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems)));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].is_panel_active(crate::shell::dock::PROBLEMS_ID),
+        Some(true),
+        "View > Problems brings the hidden panel to the front"
+    );
+    assert_eq!(
+        h.ui()[dock].is_panel_closed(crate::shell::dock::PROBLEMS_ID),
+        Some(false),
+        "the first View toggle does not close it"
+    );
+    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems)));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].is_panel_closed(crate::shell::dock::PROBLEMS_ID),
+        Some(true),
+        "View > Problems closes it when already in front"
+    );
+    h.ui().show_panel(problems_panel);
+
+    assert!(
+        h.app().problem_state.view.len() > 1,
+        "fixture has several problem rows"
+    );
+    let list = h.app().problems_list;
+    let tree = h.app().project_tree;
+    h.ui().focus(tree);
+    h.press_key(InputKey::F(8), Modifiers::NONE);
+    let _ = h.render();
+    let first = h.ui()[list].selection().expect("F8 selects a problem");
+    h.press_key(InputKey::F(8), Modifiers::NONE);
+    let _ = h.render();
+    let second = h.ui()[list].selection().expect("F8 advances");
+    assert_ne!(first, second, "F8 moves to the next problem");
+    h.press_key(InputKey::F(8), Modifiers::SHIFT);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[list].selection(),
+        Some(first),
+        "Shift+F8 goes back to the previous problem"
+    );
+}
+
+#[test]
+fn r2_find_validation_reruns_after_stale_edit() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-valid-rerun") else {
+        eprintln!("skipping r2_find_validation_reruns: test data is missing");
+        return;
+    };
+    use crate::msg::ProblemsMsg;
+    let key = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .next()
+        .expect("an item");
+    let doc = m47_v1_open_record(&mut h, "items", &key);
+    let stale_token = h.app().problem_state.generation;
+    let status = h.app().status;
+    crate::shell::status::set_message(h.ui(), status, "Validating project\u{2026}");
+    // An edit while a background validation is running moves the generation on.
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc,
+        path: FieldPath::new("name"),
+        value: "Validation Edit".to_owned(),
+        coalesce: false,
+    }));
+    assert_ne!(
+        h.app().problem_state.generation,
+        stale_token,
+        "the edit bumped the validation generation"
+    );
+    let expected_problems = h.app().problem_state.all.len();
+    h.send(Msg::Problems(ProblemsMsg::FullReady {
+        linkable_numbers: 0,
+        token: stale_token,
+        problems: vec![],
+        validate_ms: 60,
+        announce: true,
+    }));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let _ = h.render();
+        let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+        if message.starts_with("Validated project:") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "a stale validation result never re-ran: {message:?}"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.starts_with("Validated project:"),
+        "a stale validation result runs again and replaces the status: {message:?}"
+    );
+    assert_eq!(
+        h.app().problem_state.all.len(),
+        expected_problems,
+        "the rerun validates the current project instead of dropping the result"
+    );
+    assert!(
+        h.app().problem_state.timer.is_none(),
+        "no stale debounce timer is left pending"
+    );
+}
+
+#[test]
+#[ignore = "r2-find review screenshots at 1024x768 and 1920x1080"]
+fn r2_find_review_screenshots_both_sizes() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2_find_review_screenshots: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r2_find_review_screenshots: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("r2-find-shots");
+    let project_dir = temp.path.join("project");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_keys = m47_v1_sorted_keys(&project, "items");
+    assert!(item_keys.len() >= 2, "fixture has item rows");
+
+    for (width, height) in [(1024, 768), (1920, 1080)] {
+        let config = temp.path.join(format!("config-{width}"));
+        fs::create_dir_all(&config).expect("config dir");
+        let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        w4_wait_project(&mut h);
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+
+        let doc1 = m47_v1_open_record(&mut h, "items", &item_keys[0]);
+        let doc2 = m47_v1_open_record(&mut h, "items", &item_keys[1]);
+        let _ = h.render();
+
+        // Expanded tree with duplicate detail and Ctrl multi-selection.
+        let tree = h.app().project_tree;
+        let items_node = h.ui()[tree].find("table:items").expect("Items node");
+        h.send(Msg::Tree(TreeMsg::Expand(items_node)));
+        let _ = h.render();
+        let tree = h.app().project_tree;
+        let rows = h.ui()[tree]
+            .children(items_node)
+            .expect("expanded Items rows")
+            .to_vec();
+        assert!(rows.len() >= 2, "fixture has visible item rows");
+        let row1 = fb5_tree_label_point(&mut h, rows[0]).expect("first visible row point");
+        let row2 = fb5_tree_label_point(&mut h, rows[1]).expect("second visible row point");
+        h.click(row1);
+        h.hold(Modifiers::CTRL);
+        h.click(row2);
+        h.hold(Modifiers::NONE);
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-find-tree-multi-{width}.png"));
+
+        // F2 edits the tree label in place; Esc leaves it unchanged.
+        let tree = h.app().project_tree;
+        h.focus_widget(tree);
+        h.press_key(InputKey::F(2), Modifiers::NONE);
+        let _ = h.render();
+        let tree = h.app().project_tree;
+        assert!(
+            h.ui()[tree].editing().is_some(),
+            "F2 opens the inline label editor"
+        );
+        save_app_screenshot(&mut h, &format!("r2-find-inline-rename-{width}.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        // Duplicate names in the Project tree and Search show plain schema words.
+        h.send(Msg::Tree(TreeMsg::FilterChanged("leather".to_owned())));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-fix-tree-duplicate-{width}.png"));
+        h.send(Msg::Tree(TreeMsg::FilterChanged(String::new())));
+        let _ = h.render();
+        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        let _ = h.render();
+        h.type_text("leather");
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-fix-search-duplicate-{width}.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        // Tab context menu with Show in Project Tree, Close Others and Reopen.
+        let dock = h.app().dock;
+        let panel_id = doc2.panel_id();
+        let host_rect = h.widget_rect(dock).expect("dock host");
+        let tab = h.ui()[dock].tab_rect(&panel_id).expect("active tab");
+        let point = Point::new(
+            host_rect.x + tab.x + tab.width / 2,
+            host_rect.y + tab.y + tab.height / 2,
+        );
+        h.right_click(point);
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-find-tab-menu-{width}.png"));
+        m47_v1_close_menus(&mut h);
+        let _ = h.render();
+
+        // View menu with Find and Git entries.
+        h.press_key(InputKey::Char('v'), Modifiers::ALT);
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-fix-view-menu-{width}.png"));
+        save_app_screenshot(&mut h, &format!("r2-find-view-menu-{width}.png"));
+        m47_v1_close_menus(&mut h);
+        let _ = h.render();
+
+        // Options dialog with "Reopen last project on start".
+        h.send(Msg::Menu(MenuMsg::Options));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-find-options-{width}.png"));
+        let cancel = h
+            .widgets::<bevel::Button<Msg>>()
+            .into_iter()
+            .find(|button| {
+                h.widget_rect(*button).is_some()
+                    && h.ui()[*button].caption().replace('&', "") == "Cancel"
+            })
+            .expect("Options Cancel button");
+        h.click_widget(cancel);
+        let _ = h.render();
+
+        // Close All prompt listing both unsaved records.
+        for (index, doc) in [&doc1, &doc2].into_iter().enumerate() {
+            h.send(Msg::Editor(EditorMsg::Str {
+                doc: doc.clone(),
+                path: FieldPath::new("name"),
+                value: format!("Unsaved {index}"),
+                coalesce: false,
+            }));
+        }
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::CloseAllDocuments));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r2-find-close-all-{width}.png"));
+        h.send(Msg::Document(DocumentMsg::CloseBulkPromptResult(
+            bevel::ModalResult::Cancel,
+        )));
+        let _ = h.render();
+
+        // Validation Errors build dialog with display helpers and Show Problems.
+        h.send(Msg::Menu(MenuMsg::BuildProject));
+        let _ = h.render();
+        let deep_row = h
+            .app()
+            .build_dialog
+            .as_ref()
+            .and_then(|dialog| dialog.names.iter().position(|name| name == "deep"))
+            .expect("deep target");
+        h.send(Msg::Work(crate::dialogs::messages::WorkMsg::BuildSelect(
+            deep_row,
+        )));
+        let _ = h.render();
+        let ok = h.app().build_dialog.as_ref().expect("build dialog").ok;
+        h.click_widget(ok);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let _ = h.render();
+            let found = h.widgets::<bevel::Button<Msg>>().into_iter().any(|button| {
+                h.widget_rect(button).is_some()
+                    && h.ui()[button].caption().replace('&', "") == "Build Anyway"
+            });
+            if found {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Validation Errors dialog did not open"
+            );
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        save_app_screenshot(&mut h, &format!("r2-find-build-validation-{width}.png"));
+    }
+}
+
+#[test]
+fn r2_fix_interrupted_auto_open_shows_welcome_and_clears_after_open() {
+    let temp = TempDir::new("r2-fix-crash-marker");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Marker Project").expect("preset");
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let settings = Settings {
+        recent_projects: vec![project_dir.to_string_lossy().into_owned()],
+        reopen_last_project: true,
+        auto_open_in_progress: true,
+        ..Settings::default()
+    };
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&settings).expect("settings toml"),
+    )
+    .expect("seed settings");
+    let _hooks = TestHooks::set(Some(config.clone()), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("GPU adapter");
+    let _ = h.render();
+    assert!(
+        h.app().open.is_none(),
+        "a leftover in-progress marker prevents auto-opening again"
+    );
+    assert!(h.app().welcome_panel.is_some(), "Welcome page is shown");
+    let visible_labels: Vec<Handle<Label>> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: String = visible_labels
+        .iter()
+        .map(|label| h.ui()[*label].caption().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        labels.contains("did not finish opening"),
+        "Welcome explains why the project was not reopened: {labels:?}"
+    );
+    assert!(
+        Settings::load().auto_open_in_progress,
+        "marker stays set until a project actually loads"
+    );
+
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "manual open timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    assert!(h.app().welcome_panel.is_none());
+    assert!(
+        !Settings::load().auto_open_in_progress,
+        "loading the project clears the marker"
+    );
+}
+
+#[test]
+fn r2_fix_cli_project_wins_over_reopen_and_clears_marker() {
+    let temp = TempDir::new("r2-fix-cli-precedence");
+    let config = temp.path.join("config");
+    let recent_dir = temp.path.join("recent");
+    let cli_dir = temp.path.join("cli");
+    fs::create_dir_all(&config).expect("config dir");
+    for (dir, name) in [(&recent_dir, "Recent Project"), (&cli_dir, "CLI Project")] {
+        let mut project = Project::from_preset("0.3.x", name).expect("preset");
+        project
+            .save(&NativeFs, &dir.to_string_lossy())
+            .expect("save project");
+    }
+    let settings = Settings {
+        recent_projects: vec![recent_dir.to_string_lossy().into_owned()],
+        reopen_last_project: true,
+        auto_open_in_progress: true,
+        ..Settings::default()
+    };
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&settings).expect("settings toml"),
+    )
+    .expect("seed settings");
+    let _hooks = TestHooks::set(Some(config), Some(cli_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "CLI project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let open = h.app().open.as_ref().expect("project open");
+    assert_eq!(open.path, cli_dir, "command-line project opens");
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .all(|line| !line.contains(&recent_dir.to_string_lossy().into_owned())),
+        "the recent project is not auto-opened when a CLI project is given"
+    );
+    assert!(
+        !Settings::load().auto_open_in_progress,
+        "loading the CLI project clears the marker"
+    );
+}
+
+#[test]
+fn r2_fix2_exit_while_auto_open_loading_clears_marker() {
+    let temp = TempDir::new("r2-fix2-exit-loading");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Slow Load Project").expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+    for index in 0..400u32 {
+        let mut record = eostudio_core::project::blank_record(&schema);
+        record.insert("name".to_owned(), Value::Str(format!("Item {index}")));
+        project.insert_record(
+            "items",
+            Key::new(format!("item_{index:04}")).expect("key"),
+            record,
+        );
+    }
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let settings = Settings {
+        recent_projects: vec![project_dir.to_string_lossy().into_owned()],
+        reopen_last_project: true,
+        auto_open_in_progress: false,
+        ..Settings::default()
+    };
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&settings).expect("settings toml"),
+    )
+    .expect("seed settings");
+    let _hooks = TestHooks::set(Some(config.clone()), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("GPU adapter");
+    assert!(
+        h.app().open.is_none() && h.app().pending_load.is_some(),
+        "the automatic open is still in progress"
+    );
+    assert!(
+        Settings::load().auto_open_in_progress,
+        "the in-progress marker was saved before loading"
+    );
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    assert!(
+        !Settings::load().auto_open_in_progress,
+        "a normal exit while loading clears the in-progress marker"
+    );
+    drop(h);
+
+    let mut next = Settings::load();
+    next.reopen_last_project = false;
+    next.save().expect("save next settings");
+    let _hooks2 = TestHooks::set(Some(config), None);
+    let mut h2 = Harness::<App>::new(1100, 720).expect("GPU adapter");
+    let _ = h2.render();
+    assert!(h2.app().welcome_panel.is_some());
+    let visible_labels: Vec<Handle<Label>> = h2
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h2.widget_rect(*label).is_some())
+        .collect();
+    let labels: String = visible_labels
+        .iter()
+        .map(|label| h2.ui()[*label].caption().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !labels.contains("did not finish opening"),
+        "next start does not claim the project failed to open: {labels:?}"
+    );
 }

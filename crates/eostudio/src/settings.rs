@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::map_doc::MapViewState;
+use crate::map_doc::{MapPosition, MapViewState};
 
 /// Maximum number of recent projects remembered.
 pub const RECENT_LIMIT: usize = 10;
@@ -48,10 +48,17 @@ pub struct ProjectWorkspace {
     /// Expanded Project tree section ids (`items`, `maps`, ...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tree_expanded: Vec<String>,
+    /// Saved map view centre and zoom by encoded document key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub map_positions: BTreeMap<String, MapPosition>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// The user's settings file contents.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// Project directory paths, most recent first.
     #[serde(default)]
@@ -61,16 +68,28 @@ pub struct Settings {
     /// sync with the last saved project layout for compatibility with older settings.
     #[serde(default)]
     pub dock_layout: Option<String>,
+    /// Dock host client size when `dock_layout` was captured, so restoring it in
+    /// a smaller window can limit panel sizes to what fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dock_layout_size: Option<(i32, i32)>,
     /// Saved dock host layouts by canonical project path (RON text). Layouts are
     /// per project but stored with the user's settings, never inside the project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_layouts: BTreeMap<String, String>,
+    /// Dock host client size when each project layout was captured.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_layout_sizes: BTreeMap<String, (i32, i32)>,
     /// Remembered record-editor tab captions per canonical project path and table.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_tabs: BTreeMap<String, BTreeMap<String, String>>,
     /// Remembered list-column widths per canonical project path and panel id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_columns: BTreeMap<String, BTreeMap<String, Vec<i32>>>,
+    /// Remembered record-grid column widths per canonical project path, record
+    /// table and column key. Columns present here are user-set and never
+    /// overwritten by autosize.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_grid_columns: BTreeMap<String, BTreeMap<String, BTreeMap<String, i32>>>,
     /// Reopenable document tabs, active document and tree expansion per project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_workspace: BTreeMap<String, ProjectWorkspace>,
@@ -90,6 +109,41 @@ pub struct Settings {
     /// Default folder offered by the Export dialog.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_export_folder: String,
+    /// Reopen the most recent project when the app starts.
+    #[serde(default = "default_true")]
+    pub reopen_last_project: bool,
+    /// Set just before an automatic startup open; cleared when the project
+    /// loads or fails cleanly. A leftover value means the previous start
+    /// crashed or hung while opening the recent project.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto_open_in_progress: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            recent_projects: Vec::new(),
+            dock_layout: None,
+            dock_layout_size: None,
+            project_layouts: BTreeMap::new(),
+            project_layout_sizes: BTreeMap::new(),
+            project_tabs: BTreeMap::new(),
+            project_columns: BTreeMap::new(),
+            project_grid_columns: BTreeMap::new(),
+            project_workspace: BTreeMap::new(),
+            problems_dock_height: None,
+            map_view: MapViewState::default(),
+            default_projects_folder: String::new(),
+            default_import_folder: String::new(),
+            default_export_folder: String::new(),
+            reopen_last_project: true,
+            auto_open_in_progress: false,
+        }
+    }
 }
 
 impl Settings {
@@ -185,25 +239,56 @@ impl Settings {
 
     /// The saved layout for `project`, falling back to the default layout.
     pub fn layout_for(&self, project: Option<&str>) -> Option<&str> {
-        project
-            .and_then(|key| self.project_layouts.get(key).map(String::as_str))
-            .or(self.dock_layout.as_deref())
+        self.layout_with_size(project).map(|(layout, _)| layout)
+    }
+
+    /// The saved layout for `project` and the dock host size where it was captured.
+    pub fn layout_with_size(&self, project: Option<&str>) -> Option<(&str, Option<(i32, i32)>)> {
+        if let Some(key) = project
+            && let Some(text) = self.project_layouts.get(key)
+        {
+            return Some((
+                text,
+                self.project_layout_sizes
+                    .get(key)
+                    .copied()
+                    .or(self.dock_layout_size),
+            ));
+        }
+        self.dock_layout
+            .as_deref()
+            .map(|text| (text, self.dock_layout_size))
     }
 
     /// Saves (or clears) a layout for `project`. The default layout follows the most
     /// recent project layout so new projects inherit the user's arrangement; clearing
     /// a project layout also clears the default fallback.
-    pub fn set_layout(&mut self, project: Option<&str>, layout: Option<String>) {
+    pub fn set_layout(
+        &mut self,
+        project: Option<&str>,
+        layout: Option<String>,
+        size: Option<(i32, i32)>,
+    ) {
         if let Some(key) = project {
             match &layout {
                 Some(text) => {
                     self.project_layouts.insert(key.to_owned(), text.clone());
+                    match size {
+                        Some(size) => {
+                            self.project_layout_sizes.insert(key.to_owned(), size);
+                        }
+                        None => {
+                            self.project_layout_sizes.remove(key);
+                        }
+                    }
                 }
                 None => {
                     self.project_layouts.remove(key);
+                    self.project_layout_sizes.remove(key);
                 }
             }
         }
+        self.dock_layout_size = if layout.is_some() { size } else { None };
         self.dock_layout = layout;
     }
 
@@ -244,6 +329,41 @@ impl Settings {
             self.project_columns.remove(project);
         } else {
             self.project_columns.insert(project.to_owned(), columns);
+        }
+    }
+
+    /// Remembered record-grid column widths for `project`, keyed by table then
+    /// column key.
+    pub fn grid_columns_for(&self, project: &str) -> BTreeMap<String, BTreeMap<String, i32>> {
+        self.project_grid_columns
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Remembers one record-grid column's width for a project's table.
+    pub fn set_grid_column_width(&mut self, project: &str, table: &str, column: &str, width: i32) {
+        let entry = self
+            .project_grid_columns
+            .entry(project.to_owned())
+            .or_default();
+        let table = entry.entry(table.to_owned()).or_default();
+        *table.entry(column.to_owned()).or_insert(width) = width;
+    }
+
+    /// Forgets one record-grid column's width so it autosizes again.
+    pub fn remove_grid_column_width(&mut self, project: &str, table: &str, column: &str) {
+        let Some(entry) = self.project_grid_columns.get_mut(project) else {
+            return;
+        };
+        if let Some(columns) = entry.get_mut(table) {
+            columns.remove(column);
+            if columns.is_empty() {
+                entry.remove(table);
+            }
+        }
+        if entry.is_empty() {
+            self.project_grid_columns.remove(project);
         }
     }
 }

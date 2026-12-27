@@ -9,7 +9,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::drops::effective_drop_rates;
+use crate::drops::{effective_drop_rates, format_percent};
 use crate::edit::RecordRef;
 use crate::index::{FieldPath, RefIndex, Source};
 use crate::keys::Key;
@@ -2089,6 +2089,7 @@ fn validate_map_ref(
 
 struct DropEntry {
     rate: i64,
+    min_amount: Option<i64>,
     path: FieldPath,
     item: Option<String>,
 }
@@ -2141,25 +2142,33 @@ fn validate_unreachable_drops_for_owner(
         .zip(stored.iter().zip(effective.iter()))
         .enumerate()
     {
-        if effective_rate >= stored_rate {
-            continue;
-        }
         let number = drop_index + 1;
         let item = entry
             .item
             .as_ref()
             .map(|item| format!(" (item {item})"))
             .unwrap_or_default();
-        let message = if effective_rate == 0 {
-            format!("drop {number}{item} never drops: earlier drops already cover 100%")
+        let message = if effective_rate < stored_rate {
+            if effective_rate == 0 {
+                format!("drop {number}{item} never drops: earlier drops already cover 100%")
+            } else {
+                let covered: u64 = stored[..drop_index]
+                    .iter()
+                    .map(|&rate| u64::from(rate))
+                    .sum();
+                format!(
+                    "drop {number}{item} drops at {} instead of {}: the rows above already use {}",
+                    format_percent(i64::from(effective_rate)),
+                    format_percent(i64::from(stored_rate)),
+                    format_percent(covered as i64)
+                )
+            }
+        } else if stored_rate == 0 {
+            format!("drop {number}{item} never drops: its chance is 0")
+        } else if entry.min_amount.is_some_and(|min| min <= 0) {
+            format!("drop {number}{item} never drops: its minimum amount is 0")
         } else {
-            let covered: u64 = stored[..drop_index]
-                .iter()
-                .map(|&rate| u64::from(rate))
-                .sum();
-            format!(
-                "drop {number}{item} drops at {effective_rate}/64000, not {stored_rate}/64000: earlier drops cover {covered}/64000"
-            )
+            continue;
         };
         let location = Origin::Attached {
             owner_table: attachment.table.clone(),
@@ -2188,10 +2197,18 @@ fn collect_drops(
     if let Some(rate_field) = fields.iter().find(|field| field.role(&Role::DropRate))
         && let Some(Value::Int(rate)) = record.get(&rate_field.name)
     {
+        let min_amount = fields
+            .iter()
+            .find(|field| field.role(&Role::MinAmount))
+            .and_then(|field| match record.get(&field.name) {
+                Some(Value::Int(value)) => Some(*value),
+                _ => None,
+            });
         out.push((
             record_index,
             DropEntry {
                 rate: *rate,
+                min_amount,
                 path: prefix.field(&rate_field.name),
                 item: drop_item_label(fields, record),
             },
@@ -3051,7 +3068,7 @@ mod tests {
         assert!(unreachable.iter().all(|p| p.severity == Severity::Info));
         assert_eq!(
             unreachable[0].message,
-            "drop 2 (item `coin`) drops at 9600/64000, not 20000/64000: earlier drops cover 54400/64000"
+            "drop 2 (item `coin`) drops at 15.00% instead of 31.25%: the rows above already use 85.00%"
         );
         assert_eq!(
             unreachable[0].location,
@@ -3076,6 +3093,51 @@ mod tests {
                 index: 0,
                 path: FieldPath::new("drops[2].rate"),
             }
+        );
+    }
+
+    #[test]
+    fn zero_chance_and_zero_minimum_drop_rows_are_reported() {
+        let mut project = project();
+        insert_item(&mut project, "gold", "Gold");
+        insert_item(&mut project, "coin", "Coin");
+        let npc_schema = project.schema("npcs").unwrap().clone();
+        let drops_schema = project.schema("drops").unwrap().clone();
+        project.insert_record("npcs", key("goblin"), {
+            let mut npc = blank_record(&npc_schema);
+            npc.insert("name".to_owned(), Value::Str("Goblin".to_owned()));
+            npc
+        });
+        let mut drops = blank_record(&drops_schema);
+        drops.insert(
+            "npc_id".to_owned(),
+            Value::Ref(RefValue::Key(key("goblin"))),
+        );
+        let row = |item: &str, min: i64, rate: i64| {
+            let mut row = Record::new();
+            row.insert("item_id".to_owned(), Value::Ref(RefValue::Key(key(item))));
+            row.insert("min_amount".to_owned(), Value::Int(min));
+            row.insert("max_amount".to_owned(), Value::Int(min));
+            row.insert("rate".to_owned(), Value::Int(rate));
+            Value::Struct(row)
+        };
+        drops.insert(
+            "drops".to_owned(),
+            Value::List(vec![row("coin", 1, 0), row("gold", 0, 100)]),
+        );
+        project.set_attached("drops", &key("goblin"), vec![drops]);
+        let found = problems(&project);
+        let messages: Vec<&str> = found
+            .iter()
+            .filter(|p| p.code == UNREACHABLE_DROP)
+            .map(|p| p.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "drop 1 (item `coin`) never drops: its chance is 0",
+                "drop 2 (item `gold`) never drops: its minimum amount is 0"
+            ]
         );
     }
 

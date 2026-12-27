@@ -1121,6 +1121,10 @@ pub enum Role {
     MapWidth,
     /// Map header field holding the stored height.
     MapHeight,
+    /// Map header field holding the relog (reappear) X coordinate.
+    MapRelogX,
+    /// Map header field holding the relog (reappear) Y coordinate.
+    MapRelogY,
     /// Map header struct field holding the music track and control.
     MapMusic,
     /// Facing direction value (0 Down, 1 Left, 2 Up, 3 Right). Used on the
@@ -1211,6 +1215,8 @@ pub const ROLE_NAMES: &[&str] = &[
     "talk_message",
     "map_width",
     "map_height",
+    "map_relog_x",
+    "map_relog_y",
     "map_music",
     "direction",
     "stats.str",
@@ -1264,6 +1270,8 @@ impl Role {
             "talk_message" => Some(Self::TalkMessage),
             "map_width" => Some(Self::MapWidth),
             "map_height" => Some(Self::MapHeight),
+            "map_relog_x" => Some(Self::MapRelogX),
+            "map_relog_y" => Some(Self::MapRelogY),
             "map_music" => Some(Self::MapMusic),
             "direction" => Some(Self::Direction),
             _ => {
@@ -1338,6 +1346,8 @@ impl fmt::Display for Role {
             Self::TalkMessage => f.write_str("talk_message"),
             Self::MapWidth => f.write_str("map_width"),
             Self::MapHeight => f.write_str("map_height"),
+            Self::MapRelogX => f.write_str("map_relog_x"),
+            Self::MapRelogY => f.write_str("map_relog_y"),
             Self::MapMusic => f.write_str("map_music"),
             Self::Direction => f.write_str("direction"),
         }

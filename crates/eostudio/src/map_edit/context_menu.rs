@@ -115,6 +115,7 @@ struct ContextTarget {
     tile: (i32, i32),
     current_tool: Tool,
     selection: Option<crate::map_edit::select::Selection>,
+    paste_active: bool,
 }
 
 /// Opens the tile context menu when `point` (form client coordinates) lies
@@ -148,6 +149,7 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
             tile,
             current_tool: state.edit.tool,
             selection: state.edit.selection,
+            paste_active: state.edit.paste_preview.is_some(),
         });
         break;
     }
@@ -157,12 +159,18 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
         tile,
         current_tool,
         selection,
+        paste_active,
     }) = target
     else {
         return false;
     };
+    if paste_active {
+        crate::map_edit::clipboard::cancel_paste_preview(app, ui, &doc_key);
+        return true;
+    }
     let has_clipboard = app.clipboard.is_some();
     let clipboard_scope = app.clipboard_scope;
+    let paste_exact = app.paste_exact_replace;
     let Some(open) = app.open.as_ref() else {
         return false;
     };
@@ -210,6 +218,30 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
                     .shortcut(Shortcut::new(BevelKey::Delete, Modifiers::NONE))
                     .on_click(edit(MapEditMsg::DeleteSelection)),
             )
+            .item(
+                MenuItem::new("Mirror Left-Right")
+                    .image(icon::SELECT)
+                    .shortcut(Shortcut::new(
+                        BevelKey::Char('h'),
+                        Modifiers {
+                            shift: true,
+                            ..Modifiers::CTRL
+                        },
+                    ))
+                    .on_click(edit(MapEditMsg::MirrorLeftRight)),
+            )
+            .item(
+                MenuItem::new("Mirror Top-Bottom")
+                    .image(icon::SELECT)
+                    .shortcut(Shortcut::new(
+                        BevelKey::Char('j'),
+                        Modifiers {
+                            shift: true,
+                            ..Modifiers::CTRL
+                        },
+                    ))
+                    .on_click(edit(MapEditMsg::MirrorTopBottom)),
+            )
             .item(MenuItem::new("Clipboard Layers").enabled(false))
             .item(
                 MenuItem::new("Visible Layers")
@@ -244,6 +276,16 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
                         },
                     })),
             )
+            .item(
+                MenuItem::new("Exact Replace")
+                    .checked(paste_exact)
+                    .on_click(Msg::Map(MapMsg::Edit {
+                        doc: doc_key.clone(),
+                        edit: MapEditMsg::SetPasteExactReplace {
+                            exact: !paste_exact,
+                        },
+                    })),
+            )
             .separator();
     }
     for tool in Tool::ALL {
@@ -271,6 +313,7 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
     }
 
     let warp_here = map_doc::warp_at(map, schema, tile).is_some();
+    let return_warp = crate::map_edit::warps::warp_at(&open.project, schema, map, tile);
     let warp_target = map_doc::activation_entries(&open.project, map, tile)
         .into_iter()
         .find(|entry| matches!(entry.target, map_doc::TileTarget::Map { .. }))
@@ -295,7 +338,7 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
         }
     }
 
-    if warp_here || !copy_entries.is_empty() {
+    if warp_here || return_warp.is_some() || !copy_entries.is_empty() {
         menu = menu.separator();
     }
     if warp_here {
@@ -310,7 +353,17 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
                 })),
         );
     }
-    if warp_here && !copy_entries.is_empty() {
+    if return_warp.is_some() {
+        menu = menu.item(
+            MenuItem::new("Create Return Warp")
+                .image(icon::MAPS)
+                .on_click(Msg::Map(MapMsg::CreateReturnWarp {
+                    doc: doc_key.clone(),
+                    tile,
+                })),
+        );
+    }
+    if (warp_here || return_warp.is_some()) && !copy_entries.is_empty() {
         menu = menu.separator();
     }
     for (layer, label) in copy_entries {

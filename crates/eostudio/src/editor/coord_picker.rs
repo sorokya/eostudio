@@ -8,8 +8,8 @@
 //! tile click fills map + X + Y as one composite undoable edit.
 
 use bevel::{
-    Align, Anchors, Bevel, BorderStyle, Button, FormId, GroupBox, Handle, Label, LinkLabel, Menu,
-    MenuItem, ModalResult, Panel, PickList, Point, Ui,
+    Align, Anchors, Bevel, BorderStyle, Button, FormId, GroupBox, Handle, Label, LinkLabel,
+    MenuItem, ModalResult, Panel, PickList, Ui,
 };
 use eostudio::thumbs::{ThumbService, table_icon};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
@@ -591,6 +591,7 @@ pub(crate) fn open(
     y_bounds: (i64, i64),
     refresh_path: Option<FieldPath>,
     forced_map: Option<Key>,
+    preferred_map: Option<Key>,
 ) -> Option<CoordPicker> {
     let purpose = CoordPickPurpose::Record {
         target,
@@ -600,7 +601,17 @@ pub(crate) fn open(
         refresh_path,
     };
     open_purpose(
-        ui, owner, project, source, thumbs, doc, purpose, x_bounds, y_bounds, forced_map,
+        ui,
+        owner,
+        project,
+        source,
+        thumbs,
+        doc,
+        purpose,
+        x_bounds,
+        y_bounds,
+        forced_map,
+        preferred_map,
     )
 }
 
@@ -634,6 +645,7 @@ pub(crate) fn open_quest(
         (0, i64::from(i32::MAX)),
         (0, i64::from(i32::MAX)),
         None,
+        None,
     )
 }
 
@@ -649,6 +661,7 @@ fn open_purpose(
     x_bounds: (i64, i64),
     y_bounds: (i64, i64),
     forced_map: Option<Key>,
+    preferred_map: Option<Key>,
 ) -> Option<CoordPicker> {
     let (map_entries, map_rows) = ref_field::map_picker_rows(project, thumbs);
     if map_entries.is_empty() {
@@ -687,6 +700,11 @@ fn open_purpose(
     let map_key = forced_map
         .filter(|key| project.map_documents.contains_key(key.as_str()))
         .or(stored_map.clone())
+        .or_else(|| {
+            preferred_map
+                .clone()
+                .filter(|key| project.map_documents.contains_key(key.as_str()))
+        })
         .or_else(|| {
             map_entries
                 .iter()
@@ -925,37 +943,22 @@ pub(crate) fn handle_mouse(
 /// Shows the coordinate context menu for a list-grid row whose struct carries a
 /// coordinate triple. Returns whether a menu was shown.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn show_grid_context_menu(
-    ui: &mut Ui<Msg>,
-    form: FormId,
+pub(crate) fn grid_coordinate_items(
     project: &Project,
     editor: &RecordEditor,
     doc: &DocKey,
     path: &FieldPath,
     row: usize,
-    _col: usize,
-    point: Point,
-) -> bool {
+) -> Vec<MenuItem<Msg>> {
     let Some(grid) = editor.grids.get(path) else {
-        return false;
+        return Vec::new();
     };
     let base = path.index(row);
     let Ok(Value::Struct(row_record)) = edit::value_at(project, &editor.target, &base) else {
-        return false;
+        return Vec::new();
     };
     let triples = triples_for_fields(&grid.item_fields, &row_record);
-    if triples.is_empty() {
-        return false;
-    }
-    let grid_handle = grid.grid;
-    let Some(rect) = ui.widget_rect(grid_handle) else {
-        return false;
-    };
-    let Some(origin) = ui.form_client_origin(form) else {
-        return false;
-    };
-    let client_point = Point::new(rect.x - origin.x + point.x, rect.y - origin.y + point.y);
-    let mut menu = Menu::new();
+    let mut items = Vec::new();
     for triple in &triples {
         let map_path = base.field(&triple.map.name);
         let x_path = base.field(&triple.x.name);
@@ -976,35 +979,33 @@ pub(crate) fn show_grid_context_menu(
             field_bounds(triple.x, &row_record),
             field_bounds(triple.y, &row_record),
         );
-        menu = menu
-            .item(
-                MenuItem::new(format!("Pick on Map\u{2026}{suffix}")).on_click(Msg::Editor(
-                    EditorMsg::PickOnMap {
-                        doc: doc.clone(),
-                        map_path: map_path.clone(),
-                        x_path: x_path.clone(),
-                        y_path: y_path.clone(),
-                        master_list: None,
-                        x_bounds,
-                        y_bounds,
-                        refresh_path: Some(path.clone()),
-                    },
-                )),
-            )
-            .item(
-                MenuItem::new(format!("Show on Map{suffix}")).on_click(Msg::Editor(
-                    EditorMsg::ShowOnMap {
-                        doc: doc.clone(),
-                        map_path,
-                        x_path,
-                        y_path,
-                        master_list: None,
-                    },
-                )),
-            );
+        items.push(
+            MenuItem::new(format!("Pick on Map\u{2026}{suffix}")).on_click(Msg::Editor(
+                EditorMsg::PickOnMap {
+                    doc: doc.clone(),
+                    map_path: map_path.clone(),
+                    x_path: x_path.clone(),
+                    y_path: y_path.clone(),
+                    master_list: None,
+                    x_bounds,
+                    y_bounds,
+                    refresh_path: Some(path.clone()),
+                },
+            )),
+        );
+        items.push(
+            MenuItem::new(format!("Show on Map{suffix}")).on_click(Msg::Editor(
+                EditorMsg::ShowOnMap {
+                    doc: doc.clone(),
+                    map_path,
+                    x_path,
+                    y_path,
+                    master_list: None,
+                },
+            )),
+        );
     }
-    ui.popup_menu(form, menu, client_point);
-    true
+    items
 }
 
 impl App {
@@ -1066,6 +1067,7 @@ impl App {
             y_bounds,
             refresh_path,
             None,
+            self.last_picked_map.clone(),
         );
         match picker {
             Some(picker) => self.coord_picker = Some(picker),
@@ -1093,7 +1095,9 @@ impl App {
             status::set_message(ui, self.status, "Outside the map");
             return;
         }
+        let map_name = map_display_name(&picker.map_key, map, schema);
         let doc = picker.doc.clone();
+        self.last_picked_map = Some(picker.map_key.clone());
         match &picker.purpose {
             CoordPickPurpose::Quest { .. } => {
                 crate::quest_doc::finish_coord_picker(self, ui, &doc, &picker.map_key, tile);
@@ -1106,6 +1110,33 @@ impl App {
                 y_path,
                 ..
             } => {
+                let editing_warp = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.map.as_ref())
+                    .and_then(|map| map.edit.editing.as_ref())
+                    .is_some_and(|editing| editing.layer == *layer);
+                if editing_warp {
+                    if crate::map_edit::warps::destination_picked(
+                        self,
+                        ui,
+                        &doc,
+                        layer,
+                        map_path,
+                        x_path,
+                        y_path,
+                        &picker.map_key,
+                        tile,
+                    ) {
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("Picked tile ({}, {}) on {map_name}", tile.0, tile.1),
+                        );
+                    }
+                    return;
+                }
                 let edit = MapEditMsg::StampCoordSet {
                     layer: layer.clone(),
                     map_path: map_path.clone(),
@@ -1119,7 +1150,7 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    format!("Picked tile ({}, {}) on {}", tile.0, tile.1, picker.map_key),
+                    format!("Picked tile ({}, {}) on {map_name}", tile.0, tile.1),
                 );
                 return;
             }
@@ -1141,7 +1172,7 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    format!("Picked tile ({}, {}) on {}", tile.0, tile.1, picker.map_key),
+                    format!("Picked tile ({}, {}) on {map_name}", tile.0, tile.1),
                 );
             }
             Err(message) => status::set_message(ui, self.status, message),
@@ -1190,6 +1221,7 @@ impl App {
                 if key == picker.map_key {
                     return;
                 }
+                self.last_picked_map = Some(key.clone());
                 let Some(old) = self.close_coord_picker_form(ui) else {
                     return;
                 };
@@ -1210,6 +1242,7 @@ impl App {
                     old.x_bounds,
                     old.y_bounds,
                     Some(key),
+                    None,
                 );
                 self.coord_picker = reopened;
             }
@@ -1411,6 +1444,10 @@ impl App {
             start_x,
             start_y,
         };
+        let preferred = self.last_picked_map.clone().or_else(|| match doc {
+            DocKey::Map(key) => Some(key.clone()),
+            _ => None,
+        });
         let picker = open_purpose(
             ui,
             self.form,
@@ -1422,6 +1459,7 @@ impl App {
             x_bounds,
             y_bounds,
             None,
+            preferred,
         );
         match picker {
             Some(picker) => self.coord_picker = Some(picker),

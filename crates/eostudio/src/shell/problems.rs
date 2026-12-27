@@ -669,7 +669,19 @@ impl App {
                 validate_ms,
                 announce,
             } => {
-                if token != self.problem_state.generation || self.open.is_none() {
+                if self.open.is_none() {
+                    return;
+                }
+                if token != self.problem_state.generation {
+                    // Another edit landed while validation ran: run a fresh
+                    // full pass on the current project so Problems never stays
+                    // on "Validating project…" or shows stale findings.
+                    if let Some(timer) = self.problem_state.timer.take() {
+                        ui.kill_timer(timer);
+                    }
+                    self.problem_state.pending_records.clear();
+                    self.problem_state.pending_full = false;
+                    self.start_full_validation(ui, announce);
                     return;
                 }
                 self.problem_state.last_full_ms = validate_ms;
@@ -803,6 +815,26 @@ impl App {
         }
     }
 
+    /// F8 / Shift+F8: go to the next or previous validation problem.
+    pub(crate) fn problem_next(&mut self, ui: &mut Ui<Msg>, forward: bool) {
+        let count = self.problem_state.view.len();
+        if count == 0 {
+            status::set_message(ui, self.status, "No problems");
+            return;
+        }
+        let list = self.problem_state.list;
+        let current = ui[list].selection();
+        let target = match (current, forward) {
+            (None, true) => 0,
+            (None, false) => count - 1,
+            (Some(current), true) => (current + 1) % count,
+            (Some(current), false) => (current + count - 1) % count,
+        };
+        ui[list].select(Some(target));
+        self.refresh_problem_buttons(ui);
+        self.activate_problem_row_mode(ui, target, false);
+    }
+
     fn run_pending_validation(&mut self, ui: &mut Ui<Msg>) {
         if let Some(timer) = self.problem_state.timer.take() {
             ui.kill_timer(timer);
@@ -860,8 +892,8 @@ impl App {
         let project_arc = Arc::clone(&open.project);
         let refs_arc = Arc::clone(&open.refs);
         if self.problem_state.last_full_ms > SLOW_FULL_VALIDATION_MS {
-            let project = (*project_arc).clone();
-            let refs = refs_arc;
+            let project = open.project.clone();
+            let refs = open.refs.clone();
             ui.spawn(async move {
                 let start = Instant::now();
                 let problems = validate::validate(&project, &refs);
@@ -1150,7 +1182,7 @@ impl App {
         if entry.count > 1 {
             let mut places = Menu::new();
             for (index, place) in entry.places.iter().enumerate() {
-                places = places.item(MenuItem::new(format!("{index}. {place}")).on_click(
+                places = places.item(MenuItem::new(format!("{}. {place}", index + 1)).on_click(
                     Msg::Problems(ProblemsMsg::ContextAction {
                         row,
                         action: ProblemAction::GoToPlace(index),

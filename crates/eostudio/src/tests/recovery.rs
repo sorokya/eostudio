@@ -1557,3 +1557,41 @@ fn r2_recovery_perf_edit_during_snapshot_and_quest_keystroke() {
     drop(hooks);
     drop(temp);
 }
+
+#[test]
+fn r2_fix_interrupted_auto_open_still_offers_recovery_when_opened_manually() {
+    let (mut h, _temp, config, project_dir, hooks) = open_fixture("r2-fix-recovery-marker");
+    open_item(&mut h, "Recovered Sword");
+    crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
+    crash(&mut h);
+    drop(h);
+    drop(hooks);
+
+    let hooks2 = TestHooks::set(Some(config.clone()), None);
+    let mut settings = Settings::load();
+    settings.recent_projects = vec![project_dir.to_string_lossy().into_owned()];
+    settings.reopen_last_project = true;
+    settings.auto_open_in_progress = true;
+    settings.save().expect("seed settings");
+    let mut h2 = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    let _ = h2.render();
+    assert!(
+        h2.app().open.is_none(),
+        "interrupted marker stops auto-open"
+    );
+    assert!(h2.app().welcome_panel.is_some());
+    assert!(
+        !h2.app().recovery_has_offer(),
+        "no recovery offer before the project is open"
+    );
+
+    h2.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+    wait_until(&mut h2, "manual project open", |app| app.open.is_some());
+    let _ = h2.render();
+    assert!(
+        h2.app().recovery_has_offer(),
+        "recovery's offer still appears when the user opens the project"
+    );
+    assert!(dialog_button(&mut h2, "Restore").is_some());
+    drop(hooks2);
+}

@@ -14,12 +14,15 @@
 //! their own tabs.
 //!
 //! Reference cells in list grids are app-driven (`GridEdit::App`): F2, Enter,
-//! a double-click, the drop button or Alt+Down opens the shared `RecordPicker`
-//! at the cell rectangle, and typing opens it pre-filtered. F12 on a focused
-//! reference cell is "Go to definition": it opens the referenced record.
+//! a double-click, the drop button or typing opens the shared `RecordPicker`
+//! at the cell rectangle, pre-filtered while typing. F12 on a focused reference
+//! cell is "Go to definition": it opens the referenced record. Grids use
+//! spreadsheet entry mode (Tab/Shift+Tab move cells, Enter commits and moves
+//! down, Tab past the last cell or Down on the last row adds a row) and
+//! Alt+Up/Down move the selected rows.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use bevel::{
@@ -220,6 +223,9 @@ pub(crate) struct GridBinding {
     pub schema_table: String,
     pub item_fields: Vec<Field>,
     pub columns: Vec<GridColumnSpec>,
+    /// Column keys the user has set a width for (kept across refreshes and saved
+    /// in settings per table and column).
+    pub user_widths: Rc<RefCell<BTreeSet<String>>>,
     /// Thumbnail key for each reference cell, so `ThumbReady` can fill in an
     /// arrived icon with `set_cell_image` without resetting the selection.
     pub cell_icons: RefCell<Vec<Vec<Option<ThumbKey>>>>,
@@ -371,10 +377,12 @@ pub(crate) struct ScalarCell {
 #[derive(Debug, Clone)]
 struct NestedCell {
     field_name: String,
+    path: FieldPath,
     label: Handle<Label>,
     explanation: Option<Handle<Label>>,
     grid: Handle<Grid<Msg>>,
     columns: Vec<GridColumnSpec>,
+    user_widths: Rc<RefCell<BTreeSet<String>>>,
     buttons: Vec<Handle<Button<Msg>>>,
     summary: Option<Handle<Label>>,
 }
@@ -387,6 +395,7 @@ pub(crate) struct ListCell {
     explanation: Option<Handle<Label>>,
     grid: Handle<Grid<Msg>>,
     columns: Vec<GridColumnSpec>,
+    user_widths: Rc<RefCell<BTreeSet<String>>>,
     buttons: Vec<Handle<Button<Msg>>>,
     summary: Option<Handle<Label>>,
     simulate: Option<Handle<Button<Msg>>>,
@@ -1759,10 +1768,6 @@ fn hint_kind(_schema_table: &str, field: &Field) -> Option<HintKind> {
     }
 }
 
-fn format_drop_percent(rate: i64) -> String {
-    format!("{:.2}%", rate as f64 * 100.0 / 64_000.0)
-}
-
 fn format_thousands(value: u64) -> String {
     let raw = value.to_string();
     let mut out = String::with_capacity(raw.len() + raw.len() / 3);
@@ -1782,7 +1787,7 @@ fn compute_hint(kind: &HintKind, value: Option<&Value>) -> Option<FieldHint> {
     let value = *value;
     match kind {
         HintKind::DropRate => Some(FieldHint {
-            text: format_drop_percent(value),
+            text: drops::format_percent(value),
             warn: false,
         }),
         HintKind::TalkRate => {
@@ -2726,6 +2731,83 @@ fn build_list_grid(
         .hide_selection(false)
         .row_resize(false)
         .indicator(false)
+        .entry_mode(true)
+        .on_append_row({
+            let doc = doc_key.clone();
+            let source = source.clone();
+            move || {
+                Msg::Editor(EditorMsg::KeyboardAddRow {
+                    doc: doc.clone(),
+                    path: source.current(),
+                })
+            }
+        })
+        .on_insert_row({
+            let doc = doc_key.clone();
+            let source = source.clone();
+            move || {
+                Msg::Editor(EditorMsg::InsertRow {
+                    doc: doc.clone(),
+                    path: source.current(),
+                })
+            }
+        })
+        .on_duplicate_row({
+            let doc = doc_key.clone();
+            let source = source.clone();
+            move || {
+                Msg::Editor(EditorMsg::DuplicateRow {
+                    doc: doc.clone(),
+                    path: source.current(),
+                })
+            }
+        })
+        .on_move_row({
+            let doc = doc_key.clone();
+            let source = source.clone();
+            move |delta| {
+                Msg::Editor(EditorMsg::MoveRow {
+                    doc: doc.clone(),
+                    path: source.current(),
+                    delta,
+                })
+            }
+        })
+        .on_escape({
+            let doc = doc_key.clone();
+            let source = source.clone();
+            move |row, col| {
+                Msg::Editor(EditorMsg::GridEscape {
+                    doc: doc.clone(),
+                    path: source.current(),
+                    row,
+                    col,
+                })
+            }
+        })
+        .on_column_resized({
+            let doc = doc_key.clone();
+            let source = source.clone();
+            move |col, width| {
+                Msg::Editor(EditorMsg::GridColumnResized {
+                    doc: doc.clone(),
+                    path: source.current(),
+                    col,
+                    width,
+                })
+            }
+        })
+        .on_column_autosize({
+            let doc = doc_key.clone();
+            let source = source.clone();
+            move |col| {
+                Msg::Editor(EditorMsg::GridColumnAutosize {
+                    doc: doc.clone(),
+                    path: source.current(),
+                    col,
+                })
+            }
+        })
         .on_edit({
             let doc = doc_key.clone();
             let source = source.clone();
@@ -2808,7 +2890,14 @@ fn build_list_grid(
             } else {
                 Alignment::Left
             });
-        grid_column = if column.computed.is_some() {
+        grid_column = if matches!(
+            column.computed,
+            Some(ComputedColumn::DropRatePercent { .. })
+        ) {
+            // The chance column is typed as a percentage; the cell handler converts it
+            // to the stored 1/64000 rate field on that row.
+            grid_column.edit(GridEdit::Text)
+        } else if column.computed.is_some() {
             grid_column.read_only()
         } else {
             match &column.ty {
@@ -2852,6 +2941,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Add")
+                .hint("Add a row")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::NestedAddRow {
                     doc: doc_key.clone(),
@@ -2863,6 +2953,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Add")
+                .hint("Add a row")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::AddRow {
                     doc: doc_key.clone(),
@@ -2875,6 +2966,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Remove")
+                .hint("Remove the selected rows (Delete)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::NestedRemoveRow {
                     doc: doc_key.clone(),
@@ -2886,6 +2978,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Remove")
+                .hint("Remove the selected rows (Delete)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::RemoveRow {
                     doc: doc_key.clone(),
@@ -2898,6 +2991,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Up")
+                .hint("Move the selected rows up (Alt+Up)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::NestedMoveRow {
                     doc: doc_key.clone(),
@@ -2910,6 +3004,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Up")
+                .hint("Move the selected rows up (Alt+Up)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::MoveRow {
                     doc: doc_key.clone(),
@@ -2923,6 +3018,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Down")
+                .hint("Move the selected rows down (Alt+Down)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::NestedMoveRow {
                     doc: doc_key.clone(),
@@ -2935,6 +3031,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Down")
+                .hint("Move the selected rows down (Alt+Down)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::MoveRow {
                     doc: doc_key.clone(),
@@ -3041,6 +3138,7 @@ fn build_list_cell(
                 .find(|field| matches!(field.ty, FieldType::String { .. }))
         })
         .cloned();
+    let user_widths = Rc::new(RefCell::new(BTreeSet::new()));
     editor.grids.insert(
         list_path.clone(),
         GridBinding {
@@ -3049,6 +3147,7 @@ fn build_list_cell(
             schema_table: schema_table.to_owned(),
             item_fields: item_fields.clone(),
             columns: columns.clone(),
+            user_widths: user_widths.clone(),
             cell_icons: RefCell::new(Vec::new()),
             parent: None,
             tab_index,
@@ -3133,10 +3232,11 @@ fn build_list_cell(
                 path.clone(),
                 GridBinding {
                     grid,
-                    path,
+                    path: path.clone(),
                     schema_table: schema_table.to_owned(),
                     item_fields,
                     columns: columns.clone(),
+                    user_widths: user_widths.clone(),
                     cell_icons: RefCell::new(Vec::new()),
                     parent: Some(NestedListBinding {
                         outer_path: list_path.clone(),
@@ -3159,10 +3259,12 @@ fn build_list_cell(
             );
             nested_cells.push(NestedCell {
                 field_name: nested_field.name.clone(),
+                path: path.clone(),
                 label,
                 explanation,
                 grid,
                 columns: columns.clone(),
+                user_widths: user_widths.clone(),
                 buttons,
                 summary,
             });
@@ -3175,6 +3277,7 @@ fn build_list_cell(
         explanation,
         grid,
         columns: columns.clone(),
+        user_widths,
         buttons,
         summary,
         simulate,
@@ -3514,10 +3617,11 @@ fn build_master_detail_page(
     let list_buttons = if fixed_list_len(&field.ty).is_some() {
         Vec::new()
     } else {
-        let mut button = |caption: &str, message: EditorMsg| {
+        let mut button = |caption: &str, hint: &str, message: EditorMsg| {
             ui.add(
                 list_group,
                 Button::new(caption)
+                    .hint(hint)
                     .bounds(0, 0, MD_LIST_BUTTON_WIDTH, 21)
                     .on_click(Msg::Editor(message)),
             )
@@ -3525,6 +3629,7 @@ fn build_master_detail_page(
         vec![
             button(
                 "&Add",
+                "Add a row",
                 EditorMsg::AddRow {
                     doc: doc_key.clone(),
                     path: list_path.clone(),
@@ -3532,6 +3637,7 @@ fn build_master_detail_page(
             ),
             button(
                 "&Remove",
+                "Remove the selected rows (Delete)",
                 EditorMsg::RemoveRow {
                     doc: doc_key.clone(),
                     path: list_path.clone(),
@@ -3539,6 +3645,7 @@ fn build_master_detail_page(
             ),
             button(
                 "&Up",
+                "Move the selected rows up (Alt+Up)",
                 EditorMsg::MoveRow {
                     doc: doc_key.clone(),
                     path: list_path.clone(),
@@ -3547,6 +3654,7 @@ fn build_master_detail_page(
             ),
             button(
                 "&Down",
+                "Move the selected rows down (Alt+Down)",
                 EditorMsg::MoveRow {
                     doc: doc_key.clone(),
                     path: list_path.clone(),
@@ -3563,6 +3671,7 @@ fn build_master_detail_page(
             schema_table: schema.table.clone(),
             item_fields: item_fields.clone(),
             columns: columns.clone(),
+            user_widths: Rc::new(RefCell::new(BTreeSet::new())),
             cell_icons: RefCell::new(Vec::new()),
             parent: None,
             tab_index: page_index,
@@ -4722,7 +4831,9 @@ fn fit_record_grid_columns(
     grid: Handle<Grid<Msg>>,
     grid_width: i32,
     grid_height: i32,
+    path: &FieldPath,
     columns: &[GridColumnSpec],
+    user_widths: &Rc<RefCell<BTreeSet<String>>>,
 ) {
     let count = ui[grid].columns().len();
     if count == 0 || count != columns.len() {
@@ -4815,7 +4926,11 @@ fn fit_record_grid_columns(
             widths[0] = usable - fixed;
         }
     }
+    let user_widths = user_widths.borrow();
     for (col, width) in widths.into_iter().enumerate() {
+        if user_widths.contains(&grid_column_key(path, &columns[col])) {
+            continue;
+        }
         if ui[grid].columns()[col].get_width() != width {
             ui[grid].set_column_width(col, width);
         }
@@ -4884,7 +4999,20 @@ fn layout_master_detail(
     let grid_height = (buttons_y - 22 - 6).max(80);
     let grid_width = (left_width - 2 * 8).max(80);
     ui[list_grid].set_bounds(8, 22, grid_width, grid_height);
-    fit_record_grid_columns(ui, list_grid, grid_width, grid_height, &columns);
+    let list_user_widths = editor
+        .grids
+        .get(list_path)
+        .map(|grid| grid.user_widths.clone())
+        .unwrap_or_default();
+    fit_record_grid_columns(
+        ui,
+        list_grid,
+        grid_width,
+        grid_height,
+        list_path,
+        &columns,
+        &list_user_widths,
+    );
     for (index, button) in list_buttons.iter().enumerate() {
         ui[*button].set_bounds(
             8 + index as i32 * (MD_LIST_BUTTON_WIDTH + MD_LIST_BUTTON_GAP),
@@ -5886,7 +6014,15 @@ fn layout_list_cell_filtered(
     };
     let grid_y = cursor;
     ui[cell.grid].set_bounds(x, grid_y, grid_width, grid_height);
-    fit_record_grid_columns(ui, cell.grid, grid_width, grid_height, &cell.columns);
+    fit_record_grid_columns(
+        ui,
+        cell.grid,
+        grid_width,
+        grid_height,
+        &cell.path,
+        &cell.columns,
+        &cell.user_widths,
+    );
     let right_x = x + grid_width + BUTTON_GAP;
     if has_buttons && !horizontal_buttons {
         layout_buttons(ui, &cell.buttons, right_x, grid_y);
@@ -5961,7 +6097,9 @@ fn layout_list_cell_filtered(
                 nested.grid,
                 nested_width,
                 nested_height,
+                &nested.path,
                 &nested.columns,
+                &nested.user_widths,
             );
             if nested_buttons {
                 layout_buttons(
@@ -6017,7 +6155,9 @@ fn layout_list_cell_filtered(
             nested.grid,
             nested_width,
             nested_height,
+            &nested.path,
             &nested.columns,
+            &nested.user_widths,
         );
         if nested_buttons {
             layout_buttons(ui, &nested.buttons, x + nested_width + BUTTON_GAP, nested_y);
@@ -6325,6 +6465,63 @@ pub fn select_tab_by_caption(
     }
     select_tab(ui, editor, project, index);
     true
+}
+
+/// A list path without its row indexes (`crafts[0].ingredients` -> `crafts.ingredients`).
+pub(crate) fn path_without_indexes(path: &FieldPath) -> String {
+    let mut out = String::new();
+    let mut chars = path.as_str().chars();
+    while let Some(ch) = chars.next() {
+        if ch == '[' {
+            for next in chars.by_ref() {
+                if next == ']' {
+                    break;
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Stable key of a generated grid column: its list path without indexes plus
+/// the schema field or computed column key, used per table in settings.
+pub(crate) fn grid_column_key(path: &FieldPath, column: &GridColumnSpec) -> String {
+    let column = if let Some(field) = &column.field {
+        field.name.clone()
+    } else {
+        match &column.computed {
+            Some(ComputedColumn::DropRatePercent { field }) => format!("{field}.percent"),
+            Some(ComputedColumn::SimulatedDropPercent) => "simulated".to_owned(),
+            Some(ComputedColumn::NestedListSummary { field, .. }) => field.clone(),
+            Some(ComputedColumn::StatRequirementsSummary) => "stat_requirements".to_owned(),
+            Some(ComputedColumn::RefListCount { field }) => format!("{field}.count"),
+            None => column.label.clone(),
+        }
+    };
+    format!("{}.{column}", path_without_indexes(path))
+}
+
+/// Applies saved user column widths to every grid in the editor, marking those
+/// columns as touched so autosize leaves them alone.
+pub(crate) fn apply_saved_grid_widths(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    widths: &BTreeMap<String, BTreeMap<String, i32>>,
+) {
+    for grid in editor.grids.values() {
+        let Some(table_widths) = widths.get(&grid.schema_table) else {
+            continue;
+        };
+        for (col, spec) in grid.columns.iter().enumerate() {
+            let key = grid_column_key(&grid.path, spec);
+            if let Some(&width) = table_widths.get(&key) {
+                ui[grid.grid].set_column_width(col, width);
+                grid.user_widths.borrow_mut().insert(key);
+            }
+        }
+    }
 }
 
 fn column_width(ty: &FieldType, reference: bool) -> i32 {
@@ -7409,7 +7606,15 @@ pub(crate) fn refresh_master_detail_ui(ui: &mut Ui<Msg>, editor: &RecordEditor) 
         if let Some(rect) = ui.widget_rect(detail.list_grid)
             && let Some(grid) = editor.grids.get(&detail.list_path)
         {
-            fit_record_grid_columns(ui, detail.list_grid, rect.width, rect.height, &grid.columns);
+            fit_record_grid_columns(
+                ui,
+                detail.list_grid,
+                rect.width,
+                rect.height,
+                &detail.list_path,
+                &grid.columns,
+                &grid.user_widths,
+            );
         }
     }
 }
@@ -7557,7 +7762,15 @@ pub fn refresh_grid_field(
             && rect.width > 0
             && rect.height > 0
         {
-            fit_record_grid_columns(ui, grid.grid, rect.width, rect.height, &grid.columns);
+            fit_record_grid_columns(
+                ui,
+                grid.grid,
+                rect.width,
+                rect.height,
+                &grid.path,
+                &grid.columns,
+                &grid.user_widths,
+            );
         }
     }
     refresh_help(ui, editor, project);
@@ -8460,6 +8673,25 @@ pub(crate) fn refresh_grid(
     };
     let schema = project.schema(&grid.schema_table);
     let rules = drop_rules(&grid.item_fields, &rows);
+    let has_drop_chance = grid.columns.iter().any(|column| {
+        matches!(
+            column.computed,
+            Some(ComputedColumn::DropRatePercent { .. })
+        )
+    });
+    let effective_rates = if has_drop_chance {
+        let stored: Vec<u32> = rules
+            .iter()
+            .map(|rule| rule.rate.clamp(0, i64::from(u32::MAX)) as u32)
+            .collect();
+        drops::effective_drop_rates(&stored)
+    } else {
+        Vec::new()
+    };
+    let has_min_amount_role = grid
+        .item_fields
+        .iter()
+        .any(|field| field.role(&Role::MinAmount));
     let simulation = {
         let mut stored = grid.simulated.borrow_mut();
         if stored.as_ref().is_some_and(|saved| saved.rules != rules) {
@@ -8478,6 +8710,34 @@ pub(crate) fn refresh_grid(
         let mut row_images = Vec::with_capacity(grid.columns.len());
         let mut row_errors = Vec::with_capacity(grid.columns.len());
         let mut row_warnings = Vec::with_capacity(grid.columns.len());
+        let drop_issue = if has_drop_chance && let Some(rule) = rules.get(row_index) {
+            let effective = effective_rates
+                .get(row_index)
+                .copied()
+                .map(i64::from)
+                .unwrap_or(rule.rate);
+            if effective < rule.rate {
+                if effective == 0 {
+                    Some("This row never drops: earlier drops already cover 100%.".to_owned())
+                } else {
+                    let covered: i64 = rules[..row_index].iter().map(|rule| rule.rate).sum();
+                    Some(format!(
+                        "Drops at {} instead of {}: the rows above already use {}.",
+                        drops::format_percent(effective),
+                        drops::format_percent(rule.rate),
+                        drops::format_percent(covered)
+                    ))
+                }
+            } else if rule.rate <= 0 {
+                Some("This row never drops: its chance is 0.".to_owned())
+            } else if has_min_amount_role && rule.min_amount <= 0 {
+                Some("This row never drops: its minimum amount is 0.".to_owned())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         if grid.fixed_len.is_some() && row_is_empty(&grid.item_fields, row) {
             for index in 0..grid.columns.len() {
                 row_text.push(if index == 0 {
@@ -8508,7 +8768,14 @@ pub(crate) fn refresh_grid(
                     ComputedColumn::DropRatePercent { field } => {
                         text = match row {
                             Value::Struct(record) => match record.get(field) {
-                                Some(Value::Int(rate)) => format_drop_percent(*rate),
+                                Some(Value::Int(rate)) => {
+                                    let shown = effective_rates
+                                        .get(row_index)
+                                        .copied()
+                                        .map(i64::from)
+                                        .unwrap_or(*rate);
+                                    drops::format_percent(shown)
+                                }
                                 _ => String::new(),
                             },
                             _ => String::new(),
@@ -8609,6 +8876,15 @@ pub(crate) fn refresh_grid(
             row_errors.push(error);
             row_warnings.push(warning);
         }
+        if let Some(issue) = &drop_issue {
+            let has_range_warning = row_warnings.iter().any(Option::is_some);
+            for (col, warning) in row_warnings.iter_mut().enumerate() {
+                if !has_range_warning && warning.is_none() {
+                    *warning = Some(issue.clone());
+                }
+                row_errors[col] = true;
+            }
+        }
         cells.push(row_text);
         icons.push(row_icons);
         images.push(row_images);
@@ -8617,8 +8893,12 @@ pub(crate) fn refresh_grid(
     }
     // Size columns to fit the header caption and the widest cell (with a
     // reasonable cap); narrower grids get a horizontal scroll bar instead of
-    // clipped captions.
+    // clipped captions. Columns whose width the user set stay untouched.
+    let user_widths = grid.user_widths.borrow();
     for (col, spec) in grid.columns.iter().enumerate() {
+        if user_widths.contains(&grid_column_key(&grid.path, spec)) {
+            continue;
+        }
         let header_width = ui.text_size(&spec.label, false).width + 18;
         let cell_width = cells
             .iter()
@@ -8668,6 +8948,13 @@ pub(crate) fn refresh_grid(
             );
         }
     }
+    for (row, row_warnings) in warnings.iter().enumerate() {
+        for (col, warning) in row_warnings.iter().enumerate() {
+            if let Some(warning) = warning {
+                ui[grid.grid].set_cell_hint(row, col, Some(warning.clone()));
+            }
+        }
+    }
     *grid.cell_icons.borrow_mut() = icons;
     let cell_errors = grid.errors.borrow().clone();
     for (&(row, col), error) in &cell_errors {
@@ -8714,7 +9001,7 @@ pub(crate) fn refresh_grid(
                 _ => None,
             })
             .sum();
-        let percent = format_drop_percent(total);
+        let percent = drops::format_percent(total);
         let mut caption = format!("Total drop chance: {percent}");
         if let Some(result) = &simulation {
             caption.push_str(&format!(

@@ -5,10 +5,12 @@ use std::sync::{Arc, Mutex};
 
 use bevel::{
     Align, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit, FormBuilder,
-    Handle, ListView, Memo, Panel, ScrollBars, TreeView, Ui,
+    Handle, Key, ListView, Memo, Menu, MenuItem, Modifiers, Panel, Point, ScrollBars, Shortcut,
+    TreeView, Ui,
 };
 
-use crate::msg::{DockMsg, Msg, TreeMsg};
+use crate::app::App;
+use crate::msg::{DockMsg, MenuMsg, Msg, TreeMsg};
 use crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT;
 use crate::shell::find::{self, FindWidgets};
 use crate::shell::git_panel::{self, GitWidgets};
@@ -202,5 +204,177 @@ pub(crate) fn set_bottom_height(
     }
     layout.sizes.bottom = height;
     ui.apply_dock_layout(host, &layout);
+    true
+}
+
+/// Smallest central document area a saved layout must leave when it is restored
+/// in a smaller window. 470 px leaves room for the document frame/tab strip plus
+/// a stacked item preview header (176 px preview + 260 px stack rule) at 900x700.
+const MIN_DOCUMENT_WIDTH: i32 = 600;
+const MIN_DOCUMENT_HEIGHT: i32 = 470;
+/// Room for the two surrounding splitters (3 px each, worst case).
+const ZONE_SPLITTERS: i32 = 6;
+
+/// Limits a saved layout's zone sizes to the current dock host size when the
+/// window is smaller than the one that captured `saved_size`, leaving room for
+/// the central document area. Sizes from a larger window are capped or scaled
+/// down proportionally rather than squeezing the editor off a smaller window.
+pub(crate) fn limit_layout_to_host(
+    ui: &Ui<Msg>,
+    host: Handle<DockHost<Msg>>,
+    layout: &mut DockLayout,
+    saved_size: Option<(i32, i32)>,
+) {
+    let Some((saved_width, saved_height)) = saved_size else {
+        return;
+    };
+    let Some(rect) = ui.widget_rect(host) else {
+        return;
+    };
+    if rect.width <= 40 || rect.height <= 40 {
+        return;
+    }
+    let zone_used = |side: DockSide| {
+        layout.panels.iter().any(|panel| {
+            !panel.closed && !panel.auto_hidden && panel.floating.is_none() && panel.side == side
+        })
+    };
+    let (left, right, top, bottom) = (
+        zone_used(DockSide::Left),
+        zone_used(DockSide::Right),
+        zone_used(DockSide::Top),
+        zone_used(DockSide::Bottom),
+    );
+    if rect.width < saved_width {
+        limit_axis_pair(
+            &mut layout.sizes.left,
+            left,
+            &mut layout.sizes.right,
+            right,
+            rect.width,
+            MIN_DOCUMENT_WIDTH,
+        );
+    }
+    if rect.height < saved_height {
+        limit_axis_pair(
+            &mut layout.sizes.top,
+            top,
+            &mut layout.sizes.bottom,
+            bottom,
+            rect.height,
+            MIN_DOCUMENT_HEIGHT,
+        );
+    }
+}
+
+fn limit_axis_pair(
+    first: &mut i32,
+    first_used: bool,
+    second: &mut i32,
+    second_used: bool,
+    available: i32,
+    minimum_document: i32,
+) {
+    let max_zones = (available - minimum_document - ZONE_SPLITTERS).max(0);
+    if !first_used && !second_used {
+        return;
+    }
+    let first_size = if first_used { (*first).max(0) } else { 0 };
+    let second_size = if second_used { (*second).max(0) } else { 0 };
+    let total = first_size.saturating_add(second_size);
+    if total <= max_zones {
+        return;
+    }
+    let usable = max_zones.max(80);
+    if first_used && second_used && total > 0 {
+        let scaled = (i64::from(first_size) * i64::from(usable) / i64::from(total)) as i32;
+        let first_new = scaled.clamp(40, (usable - 40).max(40));
+        *first = first_new;
+        *second = (usable - first_new).max(40);
+    } else if first_used {
+        *first = first_size.min(usable).max(40);
+    } else {
+        *second = second_size.min(usable).max(40);
+    }
+}
+
+/// Opens the document tab context menu when `point` (form client coordinates)
+/// lands on a document tab.
+pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
+    let dock = app.dock;
+    let Some(origin) = ui.form_client_origin(app.form) else {
+        return false;
+    };
+    let Some(dock_rect) = ui.widget_rect(dock) else {
+        return false;
+    };
+    let host_x = dock_rect.x - origin.x;
+    let host_y = dock_rect.y - origin.y;
+    let hit = app
+        .documents
+        .iter()
+        .filter(|document| document.open)
+        .find_map(|document| {
+            let panel_id = document.key.panel_id();
+            let tab = ui[dock].tab_rect(&panel_id)?;
+            let rect = bevel::Rect::new(host_x + tab.x, host_y + tab.y, tab.width, tab.height);
+            rect.contains(point)
+                .then(|| (document.key.clone(), document.panel))
+        });
+    let Some((key, panel)) = hit else {
+        return false;
+    };
+    if app.active_document_key(ui).as_ref() != Some(&key) {
+        ui.activate_panel(panel);
+    }
+    let count = app
+        .documents
+        .iter()
+        .filter(|document| document.open)
+        .count();
+    let show_shortcut = Shortcut::new(
+        Key::Char('l'),
+        Modifiers {
+            shift: true,
+            ..Modifiers::CTRL
+        },
+    );
+    let reopen_shortcut = Shortcut::new(
+        Key::Char('t'),
+        Modifiers {
+            shift: true,
+            ..Modifiers::CTRL
+        },
+    );
+    let panel_id = key.panel_id();
+    let menu = Menu::new()
+        .item(
+            MenuItem::new("&Show in Project Tree")
+                .shortcut(show_shortcut)
+                .on_click(Msg::Menu(MenuMsg::ShowInProjectTree)),
+        )
+        .separator()
+        .item(
+            MenuItem::new("&Close")
+                .shortcut(Shortcut::command('w'))
+                .on_click(Msg::Dock(DockMsg::CloseRequested(panel_id))),
+        )
+        .item(
+            MenuItem::new("Close &Others")
+                .enabled(count > 1)
+                .on_click(Msg::Menu(MenuMsg::CloseOthers)),
+        )
+        .item(
+            MenuItem::new("Close &All Documents")
+                .enabled(count > 0)
+                .on_click(Msg::Menu(MenuMsg::CloseAllDocuments)),
+        )
+        .separator()
+        .item(
+            MenuItem::new("&Reopen Closed Tab")
+                .shortcut(reopen_shortcut)
+                .on_click(Msg::Menu(MenuMsg::ReopenClosedTab)),
+        );
+    ui.popup_menu(app.form, menu, point);
     true
 }

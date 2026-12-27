@@ -549,6 +549,13 @@ fn r2_maps_coordinate_picker_accepts_last_tile_and_reports_outside() {
         record_value(&h, "items", &teleport_key, "spec3"),
         Value::Int(i64::from(last_tile.1))
     );
+    let map_name = crate::display::map_name(&project, &picker_map_key);
+    let status = h.app().status;
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains(&map_name) && !message.contains(picker_map_key.as_str()),
+        "picker status uses the map name, not the raw key: {message:?}"
+    );
 
     // A rejected click tells the user why.
     open_teleport_picker(&mut h, &doc, "spec1");

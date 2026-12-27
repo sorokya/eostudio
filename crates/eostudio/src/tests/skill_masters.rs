@@ -465,10 +465,10 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     assert!(help_rect.bottom() <= detail_rect.bottom());
     save_app_screenshot(&mut h, "m48-c-skill-master-1600.png");
 
-    // The Spell cell opens the shared spell picker; picking changes the row.
+    // The Spell cell opens the shared spell picker with F2; picking changes the row.
     h.focus_widget(skills_grid);
     let _ = h.render();
-    h.press_key(InputKey::Down, Modifiers::ALT);
+    h.press_key(InputKey::F(2), Modifiers::NONE);
     let _ = h.render();
     let pick = h.app().ref_ui.picker.pick_list();
     assert!(h.ui()[pick].is_open(), "Spell cell opens the spell picker");

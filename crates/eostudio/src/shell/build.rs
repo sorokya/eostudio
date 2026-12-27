@@ -659,6 +659,7 @@ impl App {
         is_export: bool,
     ) -> Option<u64> {
         let committed = self.commit_focused_edit(ui);
+        crate::editor::grid_ops::finish_pending_row(self, ui);
         if self.block_save_if_invalid(ui) || !committed {
             return None;
         }
@@ -800,6 +801,7 @@ impl App {
                 result,
             } => self.finish_build_job(ui, token, names, result),
             WorkMsg::BuildOverrideResult(result) => {
+                self.build_blocked_form = None;
                 let Some((request, is_export)) = self.build_state.pending_override.take() else {
                     return;
                 };
@@ -820,6 +822,17 @@ impl App {
                 } else {
                     self.finish_override_cancelled(ui, is_export);
                 }
+            }
+            WorkMsg::BuildShowProblems => {
+                if let Some(form) = self.build_blocked_form.take() {
+                    ui.close(form);
+                }
+                if let Some((_, is_export)) = self.build_state.pending_override.take() {
+                    self.finish_override_cancelled(ui, is_export);
+                }
+                ui.show_panel(self.problems_panel);
+                ui.activate_panel(self.problems_panel);
+                status::set_message(ui, self.status, "Showing problems");
             }
             _ => {}
         }
@@ -970,10 +983,15 @@ impl App {
                             .unwrap_or_else(|| name.clone())
                     })
                     .collect();
-                let text = validation_prompt_text(&labels, &summary);
+                let text = {
+                    let project = self.open.as_ref().map(|open| open.project.as_ref());
+                    validation_prompt_text(project, &labels, &summary)
+                };
                 self.log_output(ui, format!("Build blocked: {}", summary));
                 status::set_message(ui, self.status, "Build blocked: validation errors");
-                crate::dialogs::build::show_build_blocked_dialog(ui, self.form, &text);
+                self.build_blocked_form = Some(crate::dialogs::build::show_build_blocked_dialog(
+                    ui, self.form, &text,
+                ));
             }
             Err(BuildJobFail::Cancelled) => unreachable!("cancelled handled above"),
             Err(BuildJobFail::Error(error)) => {
@@ -1157,7 +1175,11 @@ impl App {
     }
 }
 
-fn validation_prompt_text(names: &[String], summary: &ValidationSummary) -> String {
+fn validation_prompt_text(
+    project: Option<&eostudio_core::project::Project>,
+    names: &[String],
+    summary: &ValidationSummary,
+) -> String {
     let mut text = format!(
         "Validation reported {} error(s), {} warning(s), {} info.\n",
         summary.errors, summary.warnings, summary.info
@@ -1171,7 +1193,9 @@ fn validation_prompt_text(names: &[String], summary: &ValidationSummary) -> Stri
         .filter(|problem| problem.severity == eostudio_core::validate::Severity::Error)
         .collect();
     for problem in errors.iter().take(6) {
-        text.push_str(&format!("- {}: {}\n", problem.location, problem.message));
+        let location = crate::display::problem_location(project, problem);
+        let message = crate::display::problem_message(project, problem);
+        text.push_str(&format!("- {location}: {message}\n"));
     }
     if errors.len() > 6 {
         text.push_str(&format!(

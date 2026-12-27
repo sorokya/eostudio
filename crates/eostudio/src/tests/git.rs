@@ -3532,3 +3532,106 @@ fn git_panel_ignores_temporary_save_files() {
         "Git status ignores temporary files"
     );
 }
+
+#[test]
+fn ctrl_enter_commits_only_inside_git_panel() {
+    let temp = TempDir::new("git-ctrl-enter");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    edit_working_tree(&mut project);
+    save_project(&mut project, &repo);
+    let (_hooks, mut h) = start_app(&repo, &config);
+
+    h.send(Msg::Git(GitMsg::StageAll));
+    wait_git_idle(&mut h);
+    wait_until(&mut h, "all staged", |app| {
+        app.git.status_task.is_none()
+            && app
+                .git
+                .status
+                .iter()
+                .all(|entry| entry.staged.is_some() && !entry.untracked)
+    });
+    h.send(Msg::Git(GitMsg::CommitMessage("Key commit".to_owned())));
+    let _ = h.render();
+
+    // Outside the Git panel Ctrl+Enter neither commits nor moves focus to the
+    // commit message box.
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    let _ = h.render();
+    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    let _ = h.render();
+    assert!(h.has_focus(tree), "focus stays outside the Git panel");
+    let message_edit = h.app().git.widgets.message_edit;
+    assert!(!h.has_focus(message_edit));
+    let repo_open = GitRepo::open(&repo).expect("open repo");
+    assert_eq!(
+        repo_open.history(Some(5)).expect("history").len(),
+        1,
+        "Ctrl+Enter outside the Git panel does not commit"
+    );
+
+    // The message box is inside the Git panel: Ctrl+Enter commits.
+    let git_panel = h.app().git_panel;
+    h.ui().activate_panel(git_panel);
+    let _ = h.render();
+    h.focus_widget(message_edit);
+    let _ = h.render();
+    assert!(h.has_focus(message_edit), "message box has focus");
+    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    wait_until(&mut h, "ctrl+enter commit", |app| {
+        app.git.status_task.is_none()
+            && app.git.status.is_empty()
+            && app.git.notice.starts_with("Committed ")
+    });
+    let history = repo_open.history(Some(5)).expect("history");
+    assert_eq!(history[0].summary, "Key commit");
+    assert_eq!(history.len(), 2);
+    assert_eq!(h.ui()[message_edit].text(), "");
+}
+
+#[test]
+fn ctrl_enter_commits_from_any_git_panel_control() {
+    let temp = TempDir::new("git-ctrl-enter-panel");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    edit_working_tree(&mut project);
+    save_project(&mut project, &repo);
+    let (_hooks, mut h) = start_app(&repo, &config);
+    h.send(Msg::Git(GitMsg::StageAll));
+    wait_git_idle(&mut h);
+    wait_until(&mut h, "all staged", |app| {
+        app.git.status_task.is_none()
+            && app
+                .git
+                .status
+                .iter()
+                .all(|entry| entry.staged.is_some() && !entry.untracked)
+    });
+    h.send(Msg::Git(GitMsg::CommitMessage("Panel commit".to_owned())));
+    let git_panel = h.app().git_panel;
+    h.ui().activate_panel(git_panel);
+    let _ = h.render();
+    let list = h.app().git.widgets.list;
+    h.focus_widget(list);
+    let _ = h.render();
+    assert!(h.has_focus(list), "git list has focus");
+    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    wait_until(&mut h, "ctrl+enter from git list", |app| {
+        app.git.status_task.is_none()
+            && app.git.status.is_empty()
+            && app.git.notice.starts_with("Committed ")
+    });
+    let repo_open = GitRepo::open(&repo).expect("open repo");
+    assert_eq!(
+        repo_open.history(Some(5)).expect("history")[0].summary,
+        "Panel commit"
+    );
+}

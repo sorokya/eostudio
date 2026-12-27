@@ -907,6 +907,10 @@ pub enum MapMsg {
         doc: DocKey,
         visible: bool,
     },
+    ToggleWalkability {
+        doc: DocKey,
+        visible: bool,
+    },
     CenterOn {
         doc: DocKey,
         tile: Option<(i32, i32)>,
@@ -922,9 +926,11 @@ pub enum MapMsg {
         doc: DocKey,
         edit: MapEditMsg,
     },
-    /// The pointer moved over a palette cell; sets the palette canvas tooltip.
+    /// The pointer moved over a palette cell; sets the palette canvas tooltip
+    /// and the larger preview strip's hovered value.
     PaletteHint {
         hint: String,
+        value: Option<i32>,
     },
     /// The Brush Shape dialog closed (clears its stored cell handles).
     BrushShapeResult {
@@ -944,6 +950,25 @@ pub enum MapMsg {
     EntityActivate {
         doc: DocKey,
         node: Option<NodeId>,
+    },
+    /// An Entity List row was opened with Enter or a double-click.
+    EntityOpen {
+        doc: DocKey,
+        node: NodeId,
+    },
+    /// A Map Properties "Leads Here" row was clicked.
+    LeadActivate {
+        doc: DocKey,
+        row: usize,
+    },
+    /// The context menu asked for a return warp for the warp at `tile`.
+    CreateReturnWarp {
+        doc: DocKey,
+        tile: (i32, i32),
+    },
+    /// The Create Return Warp prompt/conflict dialog closed.
+    ReturnWarpResult {
+        result: ModalResult,
     },
     /// A stacked Entity List row was expanded.
     EntityExpand {
@@ -972,7 +997,19 @@ pub enum MapMsg {
         doc: DocKey,
         width: i32,
         height: i32,
+        anchor: eostudio_core::edit::MapResizeAnchor,
         result: ModalResult,
+    },
+    /// An anchor cell was clicked in Map Properties.
+    ResizeAnchor {
+        doc: DocKey,
+        anchor: eostudio_core::edit::MapResizeAnchor,
+    },
+    /// Arrow keys moved the resize anchor focus cell.
+    ResizeAnchorMove {
+        doc: DocKey,
+        dx: i32,
+        dy: i32,
     },
     /// A Map Properties door-key grid cell was selected.
     DoorKeySelect {
@@ -1208,6 +1245,9 @@ pub enum MenuMsg {
     Paste,
     Delete,
     SelectNone,
+    SelectAll,
+    MirrorLeftRight,
+    MirrorTopBottom,
     Find,
     FindNext,
     FindPrevious,
@@ -1235,6 +1275,15 @@ pub enum MenuMsg {
     ShowPalette,
     /// Window > Close All Documents.
     CloseAllDocuments,
+    /// Window > Close Others: close every other unpinned document.
+    CloseOthers,
+    /// Window > Reopen Closed Tab.
+    ReopenClosedTab,
+    /// Window > Show in Project Tree: select the active document in the tree.
+    ShowInProjectTree,
+    /// Next / previous validation problem.
+    NextProblem,
+    PreviousProblem,
     /// Create a new record in `table` (registry-driven "Add <record>" commands).
     AddRecord(String),
     /// Open the multi-record bulk editor for `table`.
@@ -1304,6 +1353,8 @@ pub enum DocumentMsg {
     CloseAll,
     /// The "Save changes?" prompt for a dirty document was answered.
     ClosePromptResult(ModalResult),
+    /// The "Save changes?" prompt for Close All or Close Others was answered.
+    CloseBulkPromptResult(ModalResult),
     /// The unsaved-changes prompt for Close Project was answered.
     ProjectClosePromptResult(ModalResult),
     /// The unsaved-changes prompt for Exit was answered.
@@ -1316,6 +1367,8 @@ pub enum PanelKind {
     Project,
     Problems,
     Output,
+    Find,
+    Git,
 }
 
 /// View menu and main-toolbar actions.
@@ -1329,6 +1382,7 @@ pub enum ViewMsg {
     ToggleMapGrid,
     ToggleMapSpecs,
     ToggleMapMinimap,
+    ToggleMapWalkability,
     ToggleMapAnimate,
     ToggleMapOverlays,
     /// Main toolbar map tool radio buttons.
@@ -1531,6 +1585,9 @@ pub enum CommandMsg {
         command: Command,
         coalesce: bool,
     },
+    /// Test hook: apply a project-wide command on the project undo stack.
+    #[cfg(test)]
+    ApplyProjectForTest { command: Command, coalesce: bool },
 }
 
 /// Events from the generated record form.
@@ -1583,6 +1640,60 @@ pub enum EditorMsg {
         col: usize,
         text: String,
     },
+    /// The grid's entry mode asked for a new row at the end (Tab past the last
+    /// cell or Down on the last row). Unlike the Add button, an untouched row
+    /// added this way is removed when the user leaves it.
+    KeyboardAddRow { doc: DocKey, path: FieldPath },
+    /// Duplicate every selected row after the selection (Ctrl+D).
+    DuplicateRow { doc: DocKey, path: FieldPath },
+    /// Insert as many blank rows above the selection as it has rows (Insert).
+    InsertRow { doc: DocKey, path: FieldPath },
+    /// Esc in a focused grid with no cell editor open: the app restores an
+    /// invalid cell or moves focus out of the grid.
+    GridEscape {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+    },
+    /// Open the reference picker for a grid cell (context menu Pick).
+    GridPick {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+    },
+    /// Open the record a reference grid cell points at (context menu Open).
+    GridOpen {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+    },
+    /// The user finished resizing a record grid column; remember the width per
+    /// table, list path and column.
+    GridColumnResized {
+        doc: DocKey,
+        path: FieldPath,
+        col: usize,
+        width: i32,
+    },
+    /// The user double-clicked a record grid divider; autosize the column and
+    /// forget its remembered width.
+    GridColumnAutosize {
+        doc: DocKey,
+        path: FieldPath,
+        col: usize,
+    },
+    /// The paste-from-spreadsheet dialog picked a candidate for one unresolved
+    /// reference cell (`choice` indexes its list, 0 leaves the cell empty).
+    GridPasteChoice {
+        doc: DocKey,
+        issue: usize,
+        choice: usize,
+    },
+    /// The paste-from-spreadsheet dialog closed with OK or Cancel.
+    GridPasteResult { doc: DocKey, result: ModalResult },
     /// Simulate kills with the server's drop roll for a drops grid (view only).
     SimulateDrops { doc: DocKey, path: FieldPath },
     /// Add a row to the grid's list.
@@ -1705,12 +1816,19 @@ pub enum TreeMsg {
         node_key: String,
     },
     Selected(Option<NodeId>),
+    /// An in-place tree label edit committed new text for a node.
+    LabelEdit {
+        node: NodeId,
+        text: String,
+    },
     RenameGfxText(String),
     RenameGfxResult(ModalResult),
     /// Delete / F2 / Ctrl+N pressed with the tree focused.
     KeyDelete,
     KeyRename,
     KeyNew,
+    /// The Open Many confirmation for more than ten selected rows closed.
+    OpenManyResult(ModalResult),
     /// The D17 delete confirmation dialog closed.
     DeleteResult(ModalResult),
     /// A reference link in the delete dialog was clicked; opens the project

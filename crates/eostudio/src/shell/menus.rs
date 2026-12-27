@@ -46,13 +46,17 @@ pub mod file {
 /// Window submenu item indices.
 pub mod window {
     pub const CLOSE_ALL: usize = 0;
-    pub const NEXT: usize = 2;
-    pub const PREVIOUS: usize = 3;
-    pub const SPLIT_EDITOR: usize = 5;
-    pub const CLOSE_SPLIT: usize = 6;
-    pub const MOVE_TAB_OTHER_GROUP: usize = 7;
-    pub const PIN_TAB: usize = 9;
-    pub const UNPIN_TAB: usize = 10;
+    pub const CLOSE_OTHERS: usize = 1;
+    #[allow(dead_code)]
+    pub const REOPEN_CLOSED: usize = 2;
+    pub const NEXT: usize = 4;
+    pub const PREVIOUS: usize = 5;
+    pub const SHOW_IN_TREE: usize = 7;
+    pub const SPLIT_EDITOR: usize = 9;
+    pub const CLOSE_SPLIT: usize = 10;
+    pub const MOVE_TAB_OTHER_GROUP: usize = 11;
+    pub const PIN_TAB: usize = 13;
+    pub const UNPIN_TAB: usize = 14;
 }
 
 /// Edit submenu item indices.
@@ -64,10 +68,13 @@ pub mod edit {
     pub const PASTE: usize = 5;
     pub const DELETE: usize = 6;
     pub const SELECT_NONE: usize = 7;
-    pub const FIND: usize = 9;
-    pub const FIND_NEXT: usize = 10;
-    pub const FIND_PREVIOUS: usize = 11;
-    pub const GOTO: usize = 13;
+    pub const SELECT_ALL: usize = 8;
+    pub const MIRROR_LEFT_RIGHT: usize = 9;
+    pub const MIRROR_TOP_BOTTOM: usize = 10;
+    pub const FIND: usize = 12;
+    pub const FIND_NEXT: usize = 13;
+    pub const FIND_PREVIOUS: usize = 14;
+    pub const GOTO: usize = 16;
 }
 
 /// View submenu item indices.
@@ -75,16 +82,25 @@ pub mod view {
     pub const PROJECT: usize = 0;
     pub const PROBLEMS: usize = 1;
     pub const OUTPUT: usize = 2;
-    pub const ZOOM_IN: usize = 6;
-    pub const ZOOM_OUT: usize = 7;
-    pub const ACTUAL_SIZE: usize = 8;
-    pub const ISO_GRID: usize = 10;
-    pub const SPECS_LAYER: usize = 11;
-    pub const MINIMAP: usize = 12;
+    pub const FIND: usize = 3;
+    pub const GIT: usize = 4;
     #[allow(dead_code)]
-    pub const COMMAND_PALETTE: usize = 14;
-    pub const BACK: usize = 16;
-    pub const FORWARD: usize = 17;
+    pub const RESET_LAYOUT: usize = 6;
+    pub const ZOOM_IN: usize = 8;
+    pub const ZOOM_OUT: usize = 9;
+    pub const ACTUAL_SIZE: usize = 10;
+    pub const ISO_GRID: usize = 12;
+    pub const SPECS_LAYER: usize = 13;
+    pub const MINIMAP: usize = 14;
+    pub const WALKABILITY: usize = 15;
+    #[allow(dead_code)]
+    pub const NEXT_PROBLEM: usize = 17;
+    #[allow(dead_code)]
+    pub const PREVIOUS_PROBLEM: usize = 18;
+    #[allow(dead_code)]
+    pub const COMMAND_PALETTE: usize = 20;
+    pub const BACK: usize = 22;
+    pub const FORWARD: usize = 23;
 }
 
 /// Project submenu item indices.
@@ -130,11 +146,18 @@ pub fn window_menu(documents: &[(DocKey, String)]) -> Menu<Msg> {
             CommandId::CloseAllDocuments,
             !documents.is_empty(),
         ))
+        .item(command_with(CommandId::CloseOthers, documents.len() > 1))
+        .item(command_with(CommandId::ReopenClosedTab, true))
         .separator()
         .item(command_with(CommandId::NextDocument, documents.len() > 1))
         .item(command_with(
             CommandId::PreviousDocument,
             documents.len() > 1,
+        ))
+        .separator()
+        .item(command_with(
+            CommandId::ShowInProjectTree,
+            !documents.is_empty(),
         ))
         .separator()
         .item(command(CommandId::SplitEditor))
@@ -181,6 +204,9 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(command(CommandId::Paste))
                 .item(command(CommandId::Delete))
                 .item(command(CommandId::SelectNone))
+                .item(command(CommandId::SelectAll))
+                .item(command(CommandId::MirrorLeftRight))
+                .item(command(CommandId::MirrorTopBottom))
                 .separator()
                 .item(command(CommandId::Find))
                 .item(command(CommandId::FindNext))
@@ -194,6 +220,8 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(command(CommandId::ViewProject))
                 .item(command(CommandId::ViewProblems))
                 .item(command(CommandId::ViewOutput))
+                .item(command(CommandId::ViewFind))
+                .item(command(CommandId::ViewGit))
                 .separator()
                 .item(command(CommandId::ResetLayout))
                 .separator()
@@ -204,6 +232,10 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(command(CommandId::IsoGrid))
                 .item(command(CommandId::SpecsLayer))
                 .item(command(CommandId::Minimap))
+                .item(command(CommandId::Walkability))
+                .separator()
+                .item(command(CommandId::NextProblem))
+                .item(command(CommandId::PreviousProblem))
                 .separator()
                 .item(command(CommandId::CommandPalette))
                 .separator()
@@ -355,8 +387,10 @@ pub fn set_document_commands(ui: &mut Ui<Msg>, form: FormId, count: usize) {
     {
         for (index, enabled) in [
             (window::CLOSE_ALL, count > 0),
+            (window::CLOSE_OTHERS, count > 1),
             (window::NEXT, count > 1),
             (window::PREVIOUS, count > 1),
+            (window::SHOW_IN_TREE, count > 0),
         ] {
             if let Some(item) = window.items_mut().get_mut(index) {
                 item.set_enabled(enabled);
@@ -420,6 +454,11 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
         }
         if let Some(item) = items.items_mut().get_mut(project::EXPORT) {
             item.set_enabled(enabled);
+            if let Some(submenu) = item.submenu_mut() {
+                for child in submenu.items_mut() {
+                    child.set_enabled(enabled);
+                }
+            }
         }
         if let Some(item) = items.items_mut().get_mut(project::UPDATE_SCHEMAS) {
             item.set_enabled(enabled);
@@ -488,6 +527,8 @@ pub fn set_view_check(ui: &mut Ui<Msg>, form: FormId, kind: PanelKind, checked: 
         PanelKind::Project => view::PROJECT,
         PanelKind::Problems => view::PROBLEMS,
         PanelKind::Output => view::OUTPUT,
+        PanelKind::Find => view::FIND,
+        PanelKind::Git => view::GIT,
     };
     if let Some(items) = ui
         .menu_mut(form)
@@ -513,6 +554,7 @@ pub fn set_map_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
             view::ISO_GRID,
             view::SPECS_LAYER,
             view::MINIMAP,
+            view::WALKABILITY,
         ] {
             if let Some(item) = items.items_mut().get_mut(index) {
                 item.set_enabled(enabled);
@@ -528,6 +570,7 @@ pub fn set_map_view_checks(
     iso_grid: bool,
     specs: bool,
     minimap: bool,
+    walkability: bool,
 ) {
     if let Some(items) = ui
         .menu_mut(form)
@@ -543,11 +586,15 @@ pub fn set_map_view_checks(
         if let Some(item) = items.items_mut().get_mut(view::MINIMAP) {
             item.set_checked(minimap);
         }
+        if let Some(item) = items.items_mut().get_mut(view::WALKABILITY) {
+            item.set_checked(walkability);
+        }
     }
 }
 
 /// Enables or disables the Edit menu's selection/clipboard commands from the
 /// focused widget/grid/map capability.
+#[allow(clippy::too_many_arguments)]
 pub fn set_edit_selection_commands(
     ui: &mut Ui<Msg>,
     form: FormId,
@@ -556,6 +603,8 @@ pub fn set_edit_selection_commands(
     paste: bool,
     delete: bool,
     select_none: bool,
+    select_all: bool,
+    mirror: bool,
 ) {
     if let Some(items) = ui
         .menu_mut(form)
@@ -568,6 +617,9 @@ pub fn set_edit_selection_commands(
             (edit::PASTE, paste),
             (edit::DELETE, delete),
             (edit::SELECT_NONE, select_none),
+            (edit::SELECT_ALL, select_all),
+            (edit::MIRROR_LEFT_RIGHT, mirror),
+            (edit::MIRROR_TOP_BOTTOM, mirror),
         ] {
             if let Some(item) = items.items_mut().get_mut(index) {
                 item.set_enabled(enabled);
