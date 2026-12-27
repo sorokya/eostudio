@@ -165,6 +165,8 @@ pub struct GridColumnSpec {
     pub reference: bool,
     /// Target table for a primitive list element reference column.
     pub ref_table: Option<String>,
+    /// A primitive list element column holding quest NPC behaviour ids.
+    pub quest_behavior: bool,
     /// A computed, read-only hint column (for example drop chance as a percentage).
     pub computed: Option<ComputedColumn>,
 }
@@ -3259,6 +3261,7 @@ fn column_for_struct_field(field: &Field) -> GridColumnSpec {
             ty: field.ty.clone(),
             reference: false,
             ref_table: None,
+            quest_behavior: false,
             computed: Some(ComputedColumn::NestedListSummary {
                 field: field.name.clone(),
                 reference_field,
@@ -3283,6 +3286,7 @@ fn column_for_struct_field(field: &Field) -> GridColumnSpec {
         ty: field.ty.clone(),
         reference: field.reference.is_some(),
         ref_table: None,
+        quest_behavior: false,
         computed: None,
     }
 }
@@ -3310,6 +3314,7 @@ fn master_detail_columns(list_field: &Field, item_fields: &[Field]) -> Vec<GridC
             ty: FieldType::String { max_length: 64 },
             reference: false,
             ref_table: None,
+            quest_behavior: false,
             computed: Some(ComputedColumn::StatRequirementsSummary),
         });
     }
@@ -3327,6 +3332,7 @@ fn master_detail_columns(list_field: &Field, item_fields: &[Field]) -> Vec<GridC
             },
             reference: false,
             ref_table: None,
+            quest_behavior: false,
             computed: Some(ComputedColumn::RefListCount {
                 field: field.name.clone(),
             }),
@@ -3355,6 +3361,7 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                         ty: field.ty.clone(),
                         reference: false,
                         ref_table: None,
+                        quest_behavior: false,
                         computed: Some(ComputedColumn::NestedListSummary {
                             field: field.name.clone(),
                             reference_field,
@@ -3370,6 +3377,7 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                     ty: field.ty.clone(),
                     reference: field.reference.is_some(),
                     ref_table: None,
+                    quest_behavior: false,
                     computed: None,
                 });
             }
@@ -3380,6 +3388,7 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                     ty: FieldType::String { max_length: 32 },
                     reference: false,
                     ref_table: None,
+                    quest_behavior: false,
                     computed: Some(ComputedColumn::DropRatePercent {
                         field: rate_field.name.clone(),
                     }),
@@ -3390,6 +3399,7 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                     ty: FieldType::String { max_length: 32 },
                     reference: false,
                     ref_table: None,
+                    quest_behavior: false,
                     computed: Some(ComputedColumn::SimulatedDropPercent),
                 });
             }
@@ -3400,6 +3410,8 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                 Some(FieldRef::Table(table)) => Some(table.clone()),
                 _ => None,
             };
+            let quest_behavior =
+                eostudio_core::quest::is_quest_behavior(&list_field.roles, ref_table.as_deref());
             let label = if ref_table.is_some() {
                 field_label(list_field)
             } else {
@@ -3412,6 +3424,7 @@ fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec
                     ty: other.clone(),
                     reference: ref_table.is_some(),
                     ref_table,
+                    quest_behavior,
                     computed: None,
                 }],
                 Vec::new(),
@@ -6985,9 +6998,11 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
             Some(FieldRef::Table(table)) => (Some(table.clone()), field.reference.is_none()),
             Some(FieldRef::Polymorphic { .. }) | None => (None, false),
         };
+        let ref_quest_behavior =
+            eostudio_core::quest::is_quest_behavior(&presentation.roles, ref_table.as_deref());
         if let Some(reference) = &cell.variants.reference {
             reference.set_field_enabled(applies);
-            reference.set_presentation(ref_table, ref_int_id);
+            reference.set_presentation(ref_table, ref_int_id, ref_quest_behavior);
             reference.set_help(ui, help.clone());
         }
         hide_scalar_variants(ui, &cell.variants);
@@ -7267,9 +7282,11 @@ fn refresh_master_detail_presentation(
                 Some(FieldRef::Table(table)) => (Some(table.clone()), field.reference.is_none()),
                 Some(FieldRef::Polymorphic { .. }) | None => (None, false),
             };
+            let ref_quest_behavior =
+                eostudio_core::quest::is_quest_behavior(&presentation.roles, ref_table.as_deref());
             if let Some(reference) = &cell.variants.reference {
                 reference.set_field_enabled(applies);
-                reference.set_presentation(ref_table, ref_int_id);
+                reference.set_presentation(ref_table, ref_int_id, ref_quest_behavior);
                 reference.set_help(ui, help.clone());
             }
             hide_scalar_variants(ui, &cell.variants);
@@ -8371,7 +8388,13 @@ fn outer_row_caption(
     };
     let path = parent.outer_path.index(row).field(&field.name);
     if let Ok(Some(info)) = edit::reference_info(project, target, &path) {
-        return format_ref_value(project, info.table.as_deref(), &info.value).0;
+        return format_ref_value(
+            project,
+            info.table.as_deref(),
+            &info.value,
+            info.quest_behavior,
+        )
+        .0;
     }
     match edit::value_at(project, target, &path) {
         Ok(Value::Str(text)) if !text.is_empty() => text,
@@ -8536,13 +8559,24 @@ pub(crate) fn refresh_grid(
                     None
                 };
                 if column.reference {
-                    let cell = grid_ref_cell(project, target_table.as_deref(), value, thumbs);
+                    let quest_behavior = eostudio_core::quest::is_quest_behavior(
+                        field.roles_for(record),
+                        target_table.as_deref(),
+                    );
+                    let cell = grid_ref_cell(
+                        project,
+                        target_table.as_deref(),
+                        value,
+                        quest_behavior,
+                        thumbs,
+                    );
                     text = cell.text;
                     icon_key = cell.icon_key;
                     image = cell.image;
                     error = cell.error;
                 } else {
-                    text = format_grid_value(project, &column.ty, false, None, value, schema);
+                    text =
+                        format_grid_value(project, &column.ty, false, None, value, schema, false);
                     let presentation = field.presentation_for(record);
                     if let Some(message) =
                         out_of_range_warning(field, value, presentation.int_bounds())
@@ -8552,13 +8586,20 @@ pub(crate) fn refresh_grid(
                     }
                 }
             } else if column.reference {
-                let cell = grid_ref_cell(project, column.ref_table.as_deref(), Some(row), thumbs);
+                let cell = grid_ref_cell(
+                    project,
+                    column.ref_table.as_deref(),
+                    Some(row),
+                    column.quest_behavior,
+                    thumbs,
+                );
                 text = cell.text;
                 icon_key = cell.icon_key;
                 image = cell.image;
                 error = cell.error;
             } else if column.field.is_none() {
-                text = format_grid_value(project, &column.ty, false, None, Some(row), schema);
+                text =
+                    format_grid_value(project, &column.ty, false, None, Some(row), schema, false);
             } else {
                 text = String::new();
             }
@@ -8698,6 +8739,7 @@ fn grid_ref_cell(
     project: &Project,
     table: Option<&str>,
     value: Option<&Value>,
+    quest_behavior: bool,
     thumbs: Option<&ThumbService>,
 ) -> GridRefCell {
     let fallback = table_icon(table.unwrap_or(""));
@@ -8727,10 +8769,10 @@ fn grid_ref_cell(
             None => ("missing reference".to_owned(), true),
         },
         Value::Ref(RefValue::Dangling(id)) => {
-            if table == Some("quests") {
+            if quest_behavior {
                 (format!("{id} (no quest with this number)"), false)
             } else {
-                (format!("dangling #{id}"), true)
+                (format!("missing (number {id})"), true)
             }
         }
         Value::Ref(RefValue::None) | Value::Int(0) => ("(none)".to_owned(), false),
@@ -8881,9 +8923,21 @@ fn ref_list_count(row: &Value, field: &str) -> usize {
         .count()
 }
 
+/// Canonical stored value for one fixed reference-list slot id.
+fn ref_value_for_id(project: &Project, table: &str, id: i64) -> Value {
+    if id <= 0 {
+        return Value::Ref(RefValue::None);
+    }
+    let Ok(id) = u32::try_from(id) else {
+        return Value::Int(id);
+    };
+    match project.lock.table(table).and_then(|lock| lock.key_of(id)) {
+        Some(key) => Value::Ref(RefValue::Key(key.clone())),
+        None => Value::Ref(RefValue::Dangling(id)),
+    }
+}
+
 /// Numeric id shown by the fixed reference-list dialog for one stored slot.
-/// Presets keep element reference ids as numbers, but resolved keys and
-/// dangling ids from older or custom schemas are accepted too.
 fn ref_list_value_id(project: &Project, table: &str, value: &Value) -> i64 {
     match value {
         Value::Int(number) => *number,
@@ -8921,12 +8975,13 @@ pub(crate) fn format_grid_value(
     target_table: Option<&str>,
     value: Option<&Value>,
     schema: Option<&Schema>,
+    quest_behavior: bool,
 ) -> String {
     let Some(value) = value else {
         return String::new();
     };
     if reference {
-        return format_ref_value(project, target_table, value).0;
+        return format_ref_value(project, target_table, value, quest_behavior).0;
     }
     match (ty, value) {
         (FieldType::Int { .. }, Value::Int(number)) => number.to_string(),
@@ -8971,14 +9026,15 @@ pub(crate) fn format_ref_value(
     project: &Project,
     table: Option<&str>,
     value: &Value,
+    quest_behavior: bool,
 ) -> (String, bool, bool) {
     match value {
         Value::Ref(RefValue::None) => ("(none)".to_owned(), false, false),
         Value::Ref(RefValue::Dangling(id)) => {
-            if table == Some("quests") {
+            if quest_behavior {
                 (format!("{id} (no quest with this number)"), false, false)
             } else {
-                (format!("missing (id {id})"), true, false)
+                (format!("missing (number {id})"), true, false)
             }
         }
         Value::Ref(RefValue::Key(key)) => {
@@ -9403,7 +9459,7 @@ pub(crate) fn finish_ref_list_modal(
             Ok(value) => value,
             Err(_) => continue,
         };
-        let new = Value::Int(*new_value);
+        let new = ref_value_for_id(project, &modal.table, *new_value);
         if old != new {
             commands.push(Command::SetValue {
                 target: target.clone(),
@@ -9669,6 +9725,7 @@ mod tests {
             &project,
             Some("items"),
             Some(&Value::Ref(RefValue::Key(key("ghost")))),
+            false,
             None,
         );
         assert_eq!(missing.text, "missing reference");
@@ -9680,9 +9737,10 @@ mod tests {
             &project,
             Some("items"),
             Some(&Value::Ref(RefValue::Dangling(42))),
+            false,
             None,
         );
-        assert_eq!(dangling.text, "dangling #42");
+        assert_eq!(dangling.text, "missing (number 42)");
         assert!(
             dangling.error,
             "dangling reference cells use the error colour"

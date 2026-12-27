@@ -1073,7 +1073,12 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
     let expected_count = match &after_ok {
         Value::List(items) => items
             .iter()
-            .filter(|item| matches!(item, Value::Int(value) if *value != 0))
+            .filter(|item| match item {
+                Value::Int(value) => *value != 0,
+                Value::Ref(RefValue::None) => false,
+                Value::Ref(_) => true,
+                _ => false,
+            })
             .count(),
         _ => 0,
     };

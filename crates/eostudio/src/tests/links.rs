@@ -230,3 +230,503 @@ fn r3_link_numbers_command_links_everything_in_one_undo_step() {
         "undo returns the project to its saved state"
     );
 }
+
+/// Writes a small project whose NPC behaviour, item class and quest argument
+/// are all still numeric and ready to link.
+fn write_link_undo_fixture(config: &Path, project_dir: &Path) {
+    fs::create_dir_all(config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Link Undo").expect("preset");
+    for (table, key_name, id) in [
+        ("classes", "priest", 2),
+        ("shops", "witch", 14),
+        ("quests", "tutorial", 7),
+        ("quests", "caller", 9),
+    ] {
+        project
+            .lock
+            .insert_if_missing(table, Key::new(key_name).unwrap(), id)
+            .unwrap();
+    }
+    let classes = project.schema("classes").unwrap().clone();
+    let mut priest = eostudio_core::project::blank_record(&classes);
+    priest.insert("name".into(), Value::Str("Priest".into()));
+    project.insert_record("classes", Key::new("priest").unwrap(), priest);
+
+    let shops = project.schema("shops").unwrap().clone();
+    let mut shop = eostudio_core::project::blank_record(&shops);
+    shop.insert("name".into(), Value::Str("Witch Shop".into()));
+    project.insert_record("shops", Key::new("witch").unwrap(), shop);
+
+    let npcs = project.schema("npcs").unwrap().clone();
+    let mut npc = eostudio_core::project::blank_record(&npcs);
+    npc.insert("name".into(), Value::Str("Witch".into()));
+    npc.insert("type".into(), Value::Enum("Shop".into()));
+    npc.insert("behavior_id".into(), Value::Int(14));
+    project.insert_record("npcs", Key::new("witch").unwrap(), npc);
+
+    let items = project.schema("items").unwrap().clone();
+    let mut sword = eostudio_core::project::blank_record(&items);
+    sword.insert("name".into(), Value::Str("Sword".into()));
+    sword.insert("class_requirement".into(), Value::Int(2));
+    project.insert_record("items", Key::new("sword").unwrap(), sword);
+
+    let tutorial = Key::new("tutorial").unwrap();
+    project.insert_quest(
+        tutorial,
+        eostudio_core::project::QuestSource {
+            dialect: eostudio_core::project::QuestDialect::EoPlus,
+            text: "main\n{\n\tquestname \"Tutorial\"\n}\n\nstate begin\n{\n\taction End()\n}\n"
+                .to_owned(),
+        },
+    );
+    let caller = Key::new("caller").unwrap();
+    project.insert_quest(
+        caller,
+        eostudio_core::project::QuestSource {
+            dialect: eostudio_core::project::QuestDialect::EoPlus,
+            text: "main\n{\n\tquestname \"Caller\"\n}\n\nstate begin\n{\n\taction StartQuest( 7 )\n\taction End()\n}\n"
+                .to_owned(),
+        },
+    );
+    let root = project_dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save project");
+}
+
+fn open_link_undo_fixture(
+    label: &str,
+    size: (u32, u32),
+) -> (Harness<App>, TempDir, TestHooks, DocKey, DocKey) {
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(size.0, size.1).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, size.0 as i32, size.1 as i32);
+    let _ = h.render();
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: Key::new("witch").unwrap(),
+    };
+    let quest_doc = DocKey::Quest(Key::new("caller").unwrap());
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    settle(&mut h);
+    select_doc_tab(&mut h, &npc_doc, "General");
+    h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
+    settle(&mut h);
+    (h, temp, hooks, npc_doc, quest_doc)
+}
+
+fn link_once(h: &mut Harness<App>) {
+    h.send(Msg::Menu(MenuMsg::LinkNumbers));
+    settle(h);
+}
+
+fn quest_text(h: &Harness<App>) -> String {
+    h.app().open.as_ref().expect("open").project.quests[&Key::new("caller").unwrap()]
+        .text
+        .clone()
+}
+
+#[test]
+fn r3_link_undo_from_tree_keeps_edits_made_after_linking() {
+    let (mut h, _temp, _hooks, _npc_doc, quest_doc) =
+        open_link_undo_fixture("r3-undo-tree", (1100, 720));
+    link_once(&mut h);
+    assert!(quest_text(&h).contains("StartQuest( @quest:tutorial )"));
+
+    // User types in an open quest document after linking.
+    let edited = quest_text(&h).replace("Caller", "Caller Edited");
+    h.send(Msg::Quest(crate::msg::QuestMsg::TextChanged {
+        doc: quest_doc.clone(),
+        text: edited.clone(),
+    }));
+    settle(&mut h);
+    assert_eq!(quest_text(&h), edited);
+
+    // Undo Link Numbers from the project tree: unmodified linked fields revert,
+    // while the later quest edit is not overwritten.
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+
+    let open = h.app().open.as_ref().expect("open project");
+    assert_eq!(
+        open.project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+        Value::Ref(RefValue::Dangling(14)),
+        "the unedited NPC link was undone"
+    );
+    assert_eq!(
+        open.project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Dangling(2)),
+        "the unedited item link was undone"
+    );
+    assert_eq!(
+        quest_text(&h),
+        edited,
+        "the quest edit made after linking is kept"
+    );
+    assert!(quest_text(&h).contains("StartQuest( @quest:tutorial )"));
+    assert!(
+        open.project.is_dirty(),
+        "the kept user edit keeps the project dirty"
+    );
+}
+
+#[test]
+fn r3_link_undo_from_open_npc_tab_preserves_later_quest_edit() {
+    let (mut h, _temp, _hooks, npc_doc, quest_doc) =
+        open_link_undo_fixture("r3-undo-npc-tab", (1100, 720));
+    link_once(&mut h);
+
+    // Edit the quest after linking, then undo from the open NPC tab.
+    let edited = quest_text(&h).replace("Caller", "Caller Edited");
+    h.send(Msg::Quest(crate::msg::QuestMsg::TextChanged {
+        doc: quest_doc.clone(),
+        text: edited.clone(),
+    }));
+    settle(&mut h);
+
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc.clone())));
+    settle(&mut h);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+
+    assert_eq!(
+        quest_text(&h),
+        edited,
+        "the quest edit survives the project undo"
+    );
+    let open = h.app().open.as_ref().expect("open project");
+    assert_eq!(
+        open.project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+        Value::Ref(RefValue::Dangling(14)),
+        "the NPC link was undone from its open tab"
+    );
+    assert_eq!(
+        open.project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Dangling(2)),
+        "other unedited links were undone too"
+    );
+}
+
+#[test]
+fn r3_link_undo_from_open_quest_tab_preserves_later_npc_edit() {
+    let (mut h, _temp, _hooks, npc_doc, quest_doc) =
+        open_link_undo_fixture("r3-undo-quest-tab", (1100, 720));
+    link_once(&mut h);
+
+    // Edit the NPC name after linking, then undo from the open quest tab.
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: npc_doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Witch Renamed".into(),
+        coalesce: false,
+    }));
+    settle(&mut h);
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["npcs"][&Key::new("witch").unwrap()]["name"],
+        Value::Str("Witch Renamed".into())
+    );
+
+    h.send(Msg::Document(DocumentMsg::Activate(quest_doc.clone())));
+    settle(&mut h);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+
+    let open = h.app().open.as_ref().expect("open project");
+    assert_eq!(
+        open.project.tables["npcs"][&Key::new("witch").unwrap()]["name"],
+        Value::Str("Witch Renamed".into()),
+        "the NPC edit made after linking survives"
+    );
+    assert_eq!(
+        open.project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+        Value::Ref(RefValue::Dangling(14)),
+        "the NPC behaviour link was undone from the open quest tab"
+    );
+    assert!(
+        quest_text(&h).contains("StartQuest( 7 )"),
+        "the quest link was undone too: {}",
+        quest_text(&h)
+    );
+}
+
+#[test]
+fn r3_link_undo_in_open_quest_tab_after_quest_typing_does_not_mix_edits() {
+    let (mut h, _temp, _hooks, _npc_doc, quest_doc) =
+        open_link_undo_fixture("r3-undo-quest-typing", (1100, 720));
+    link_once(&mut h);
+    let linked = quest_text(&h);
+    assert!(linked.contains("StartQuest( @quest:tutorial )"));
+
+    // Typing in the quest document is the newest edit; the first Undo in that
+    // tab takes back only the typing.
+    let edited = linked.replace("Caller", "Caller Edited");
+    h.send(Msg::Quest(crate::msg::QuestMsg::TextChanged {
+        doc: quest_doc.clone(),
+        text: edited,
+    }));
+    settle(&mut h);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(quest_text(&h), linked, "the typed quest edit was undone");
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+        Value::Ref(RefValue::Key(Key::new("witch").unwrap())),
+        "the link was not undone by the quest edit's undo"
+    );
+
+    // The next Undo from the quest tab undoes Link Numbers itself.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert!(quest_text(&h).contains("StartQuest( 7 )"));
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+        Value::Ref(RefValue::Dangling(14))
+    );
+}
+
+#[test]
+fn r3_problems_linkable_hint_double_click_links_and_disappears() {
+    let (mut h, _temp, _hooks, _npc_doc, _quest_doc) =
+        open_link_undo_fixture("r3-problems-hint", (1100, 720));
+    let row = {
+        let view = &h.app().problem_state.view;
+        let row = view
+            .iter()
+            .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
+            .expect("linkable numbers info row");
+        assert_eq!(view[row].category, "Link numbers");
+        assert_eq!(view[row].location, "Project");
+        assert_eq!(
+            view[row].message,
+            "3 numbers can be linked to their records"
+        );
+        row
+    };
+
+    h.send(Msg::Problems(ProblemsMsg::Activate(row)));
+    settle(&mut h);
+
+    assert!(
+        !h.app()
+            .problem_state
+            .view
+            .iter()
+            .any(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS),
+        "the hint disappears after linking"
+    );
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+        Value::Ref(RefValue::Key(Key::new("witch").unwrap()))
+    );
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Key(Key::new("priest").unwrap()))
+    );
+    assert!(quest_text(&h).contains("StartQuest( @quest:tutorial )"));
+}
+
+#[test]
+fn r3_problems_linkable_hint_context_action_links() {
+    let (mut h, _temp, _hooks, _npc_doc, _quest_doc) =
+        open_link_undo_fixture("r3-problems-context", (1100, 720));
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
+        .expect("linkable numbers info row");
+    h.send(Msg::Problems(ProblemsMsg::ContextAction {
+        row,
+        action: ProblemAction::LinkNumbers,
+    }));
+    settle(&mut h);
+    assert!(
+        !h.app()
+            .problem_state
+            .view
+            .iter()
+            .any(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
+    );
+    assert!(quest_text(&h).contains("StartQuest( @quest:tutorial )"));
+}
+
+#[test]
+fn r3_links_problems_line_screenshots_both_sizes() {
+    for (width, height) in [(1024u32, 768u32), (1920, 1080)] {
+        let label = format!("{width}x{height}");
+        let (_h, _temp, _hooks, _npc_doc, _quest_doc) =
+            open_link_undo_fixture(&format!("r3-problems-shot-{label}"), (width, height));
+        let mut h = _h;
+        let row = h
+            .app()
+            .problem_state
+            .view
+            .iter()
+            .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
+            .expect("linkable numbers hint row");
+        let list = h.app().problem_state.list;
+        h.ui()[list].select(Some(row));
+        let _ = h.render();
+        save_app_screenshot(
+            &mut h,
+            &format!("r3-links-problems-line-{width}x{height}.png"),
+        );
+    }
+}
+
+#[test]
+fn r3_links_npc_free_quest_number_screenshots_both_sizes() {
+    for (width, height) in [(1024u32, 768u32), (1920, 1080)] {
+        let temp = TempDir::new(&format!("r3-npc-free-shot-{width}"));
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        fs::create_dir_all(&config).expect("config dir");
+        let mut project = Project::from_preset("0.3.x", "Free Number").expect("preset");
+        let npcs = project.schema("npcs").unwrap().clone();
+        let mut npc = eostudio_core::project::blank_record(&npcs);
+        npc.insert("name".into(), Value::Str("Hermit".into()));
+        npc.insert("type".into(), Value::Enum("Quest".into()));
+        npc.insert("behavior_id".into(), Value::Ref(RefValue::Dangling(3)));
+        let npc_key = Key::new("hermit").unwrap();
+        project.insert_record("npcs", npc_key.clone(), npc);
+        project
+            .save(&NativeFs, &project_dir.to_string_lossy())
+            .expect("save project");
+        let _hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        while h.app().open.is_none() {
+            assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        let doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: npc_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        settle(&mut h);
+        select_doc_tab(&mut h, &doc, "General");
+        let field = {
+            let editor = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.editor.as_ref())
+                .expect("NPC editor");
+            match editor
+                .fields
+                .get(&FieldPath::new("behavior_id"))
+                .expect("behaviour field")
+            {
+                FieldBinding::Ref { field } => field.clone(),
+                other => panic!("behaviour field is a reference: {other:?}"),
+            }
+        };
+        assert!(h.ui()[field.none].is_visible());
+        assert_eq!(
+            h.ui()[field.none].caption(),
+            "3 (no quest with this number)"
+        );
+        assert!(!h.ui()[field.broken].is_visible());
+        let _ = h.render();
+        save_app_screenshot(
+            &mut h,
+            &format!("r3-links-npc-free-number-{width}x{height}.png"),
+        );
+    }
+}
+
+#[test]
+fn r3_links_import_summary_screenshots_both_sizes() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r3_links_import_summary_screenshots: server test data is missing");
+        return;
+    };
+    for (width, height) in [(1024u32, 768u32), (1920, 1080)] {
+        let label = format!("{width}x{height}");
+        let temp = TempDir::new(&format!("r3-import-summary-shot-{width}"));
+        let config = temp.path.join("config");
+        fs::create_dir_all(&config).expect("config dir");
+        let target = temp.path.join("imported");
+        let _hooks = TestHooks::set(Some(config), None);
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        h.send(Msg::Menu(MenuMsg::ImportProject));
+        let _ = h.render();
+        let (target_edit, name_edit, ok) = {
+            let dialog = h.app().import_dialog.as_ref().expect("import dialog");
+            (dialog.target_edit, dialog.name_edit, dialog.ok)
+        };
+        let target_text = target.to_string_lossy().into_owned();
+        h.ui()[target_edit].set_text(&target_text);
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::ImportProjectFolder(target_text),
+        ));
+        h.ui()[name_edit].set_text("Imported World");
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::ImportProjectName("Imported World".to_owned()),
+        ));
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::ImportAddPaths(vec![server.clone()]),
+        ));
+        let _ = h.render();
+        h.click_widget(ok);
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !(h
+            .app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.path == target)
+            && h.app().import_dialog.is_none()
+            && h.app().build_state.active_token.is_none())
+        {
+            assert!(Instant::now() < deadline, "{label}: import did not finish");
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !h
+            .app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::LossReport && document.loss.is_some())
+        {
+            assert!(
+                Instant::now() < deadline,
+                "{label}: import report did not open"
+            );
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        let loss = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::LossReport)
+            .and_then(|document| document.loss.as_ref())
+            .expect("loss report");
+        assert!(
+            loss.content
+                .notes
+                .iter()
+                .any(|note| note.starts_with("Linked ")),
+            "{label}: import report has linked summary: {:?}",
+            loss.content.notes
+        );
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(
+            &mut h,
+            &format!("r3-links-import-summary-{width}x{height}.png"),
+        );
+    }
+}

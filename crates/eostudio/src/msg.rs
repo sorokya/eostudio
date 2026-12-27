@@ -1755,9 +1755,12 @@ pub enum ProblemsMsg {
     FullReady {
         token: u64,
         problems: Vec<Problem>,
+        linkable_numbers: usize,
         validate_ms: u64,
         announce: bool,
     },
+    /// A background count of unresolved numbers that can be linked finished.
+    LinkableReady { token: u64, count: usize },
     /// Show or hide one severity in the list.
     SetSeverity(Severity, bool),
     /// Filter by one rule/category row (`None` or 0 is all rules).
@@ -1794,6 +1797,7 @@ pub enum ProblemAction {
     CopyMessage,
     OpenFile,
     OpenFolder,
+    LinkNumbers,
 }
 
 /// Events from the unified search picker (Ctrl+P and Ctrl+,).

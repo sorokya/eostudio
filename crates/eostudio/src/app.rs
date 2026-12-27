@@ -61,6 +61,7 @@ pub struct OpenProject {
     pub project: Arc<Project>,
     pub refs: Arc<RefIndex>,
     pub problems: Vec<Problem>,
+    pub linkable_numbers: usize,
     pub load_ms: u64,
     pub validate_ms: u64,
 }
@@ -1932,6 +1933,7 @@ impl App {
                         .elapsed()
                         .as_millis()
                         .min(u128::from(u64::MAX)) as u64;
+                    let linkable_numbers = eostudio_core::link::linkable_count(&project);
                     let elapsed = start.elapsed().as_millis();
                     let load_ms = elapsed.min(u128::from(u64::MAX)) as u64;
                     Ok(Box::new(OpenProject {
@@ -1939,6 +1941,7 @@ impl App {
                         project: Arc::new(project),
                         refs: Arc::new(refs),
                         problems,
+                        linkable_numbers,
                         load_ms,
                         validate_ms,
                     }))
@@ -1987,6 +1990,7 @@ impl App {
         self.project_undo = UndoStack::new();
         let name = open.project.manifest.name.clone();
         let problems = open.problems.clone();
+        let linkable_numbers = open.linkable_numbers;
         let load_ms = open.load_ms;
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
@@ -2068,7 +2072,7 @@ impl App {
         self.search_project_loaded(ui);
         self.find_project_loaded(ui);
         status::set_project(ui, self.status, name);
-        self.load_problems(ui, problems, validate_ms);
+        self.load_problems(ui, problems, validate_ms, linkable_numbers);
         self.restore_workspace_documents(ui, &workspace);
         self.refresh_window_menu(ui);
         let loaded = format!("Loaded project in {load_ms} ms");
@@ -2421,7 +2425,7 @@ impl App {
 
     /// Links every unresolved reference number in the whole project to its
     /// record key as one undoable step, refreshing open documents.
-    fn link_numbers_to_records(&mut self, ui: &mut Ui<Msg>) {
+    pub(crate) fn link_numbers_to_records(&mut self, ui: &mut Ui<Msg>) {
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
         let Some(open) = self.open.as_ref() else {
@@ -2430,6 +2434,7 @@ impl App {
         let (command, report) = eostudio_core::link::link_command(&open.project);
         let summary = report.summary();
         let Some(command) = command else {
+            self.set_linkable_numbers(ui, 0);
             status::set_message(ui, self.status, summary);
             return;
         };
@@ -2440,6 +2445,7 @@ impl App {
                 }
                 self.log_output(ui, summary.clone());
                 status::set_message(ui, self.status, summary);
+                self.set_linkable_numbers(ui, 0);
             }
             Err(error) => {
                 status::set_message(ui, self.status, format!("Link failed: {error}"));
@@ -7047,10 +7053,10 @@ impl App {
                             status::set_message(ui, self.status, "No reference set");
                         }
                         Value::Ref(RefValue::Dangling(id)) => {
-                            let message = if info.table.as_deref() == Some("quests") {
+                            let message = if info.quest_behavior {
                                 format!("{id} (no quest with this number)")
                             } else {
-                                format!("That record no longer exists (id {id})")
+                                format!("That record no longer exists (number {id})")
                             };
                             status::set_message(ui, self.status, message);
                         }
@@ -9420,6 +9426,9 @@ fn project_command_touches_doc(command: &Command, document: &DocKey) -> bool {
             document,
             DocKey::Record { table, key } if table == &target.table && key == &target.key
         ),
+        Command::SetQuestSource { key, .. } | Command::SetQuestMeta { key, .. } => {
+            matches!(document, DocKey::Quest(quest) if quest == key)
+        }
         Command::SetMapHeader { map, .. }
         | Command::SetMapEntity { map, .. }
         | Command::InsertMapEntity { map, .. }

@@ -691,7 +691,7 @@ fn broken_reference_form_and_grid_use_error_text_and_snapshot() {
         h.ui()[field.broken].is_visible(),
         "the broken reference label is shown in the form"
     );
-    assert_eq!(h.ui()[field.broken].caption(), "missing (id 251)");
+    assert_eq!(h.ui()[field.broken].caption(), "missing (number 251)");
     let grid = h
         .app()
         .documents
