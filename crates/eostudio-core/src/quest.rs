@@ -35,6 +35,7 @@ pub fn table_for_ref_kind(kind: RefKind) -> &'static str {
         RefKind::Map => "maps",
         RefKind::Class => "classes",
         RefKind::Spell => "spells",
+        RefKind::Quest => "quests",
     }
 }
 
@@ -46,6 +47,7 @@ pub fn ref_kind_for_table(table: &str) -> Option<RefKind> {
         "maps" => Some(RefKind::Map),
         "classes" => Some(RefKind::Class),
         "spells" => Some(RefKind::Spell),
+        "quests" => Some(RefKind::Quest),
         _ => None,
     }
 }
@@ -154,6 +156,21 @@ fn record_display_name(project: &Project, table: &str, key: &Key) -> Option<Stri
         let schema = project.map_schema()?;
         return Some(crate::map_model::map_display_name(key, map, schema));
     }
+    if table == "quests" {
+        let source = project.quests.get(key)?;
+        if let Some(title) = project
+            .quest_meta
+            .get(key)
+            .map(|meta| meta.title.trim())
+            .filter(|title| !title.is_empty())
+        {
+            return Some(title.to_owned());
+        }
+        return Some(
+            quest_source_name(&source.text)
+                .unwrap_or_else(|| crate::keys::plain_record_name("quests", key)),
+        );
+    }
     let record = project.tables.get(table)?.get(key)?;
     let schema = project.schema(table)?;
     let name = schema
@@ -209,6 +226,8 @@ impl QuestEnv for ProjectQuestEnv<'_> {
         let table = table_for_ref_kind(kind);
         let mut keys: Vec<Key> = if kind == RefKind::Map {
             self.project.map_documents.keys().cloned().collect()
+        } else if kind == RefKind::Quest {
+            self.project.quests.keys().cloned().collect()
         } else if param == ParamType::NpcBehavior {
             // Only quest NPCs have a quest behaviour id (D20).
             self.project
@@ -247,6 +266,8 @@ impl QuestEnv for ProjectQuestEnv<'_> {
         let table = table_for_ref_kind(kind);
         let exists = if kind == RefKind::Map {
             self.project.map_documents.contains_key(&key)
+        } else if kind == RefKind::Quest {
+            self.project.quests.contains_key(&key)
         } else if param == ParamType::NpcBehavior {
             npc_behavior_number(self.project, &key).is_some()
         } else {
@@ -349,7 +370,9 @@ pub fn quest_reference_sites_parsed(
     out
 }
 
-fn entry_calls_with_role(entry: &eostudio_quest::Entry) -> Vec<(&eostudio_quest::Call, CallKind)> {
+pub(crate) fn entry_calls_with_role(
+    entry: &eostudio_quest::Entry,
+) -> Vec<(&eostudio_quest::Call, CallKind)> {
     match entry.kind {
         eostudio_quest::EntryKind::Action | eostudio_quest::EntryKind::Else => entry
             .action
@@ -380,6 +403,17 @@ pub fn convert_numbers_to_refs(
     catalog: &Catalog,
     env: &dyn QuestEnv,
 ) -> String {
+    convert_numbers_to_refs_counted(source, dialect, catalog, env).0
+}
+
+/// Converts typed numeric arguments to symbolic references and returns the new
+/// source together with the number of arguments that changed.
+pub fn convert_numbers_to_refs_counted(
+    source: &str,
+    dialect: Dialect,
+    catalog: &Catalog,
+    env: &dyn QuestEnv,
+) -> (String, usize) {
     let parsed = parse(source, dialect);
     let mut edits: Vec<TextEdit> = Vec::new();
     for state in &parsed.ast.states {
@@ -408,9 +442,10 @@ pub fn convert_numbers_to_refs(
         }
     }
     if edits.is_empty() {
-        source.to_owned()
+        (source.to_owned(), 0)
     } else {
-        TextEdit::apply_all(source, &edits)
+        let count = edits.len();
+        (TextEdit::apply_all(source, &edits), count)
     }
 }
 
@@ -930,5 +965,193 @@ mod tests {
         assert_eq!(sites[0].line, 3);
         assert_eq!(sites[1].reference.key, "missing");
         assert_eq!(sites[1].line, 4);
+    }
+
+    #[test]
+    fn quest_references_use_the_quest_kind_for_conversion_export_and_rename() {
+        let mut project = quest_project();
+        let other = key("caller");
+        project
+            .lock
+            .insert_if_missing("quests", other.clone(), 9)
+            .unwrap();
+        project.insert_quest(
+            other.clone(),
+            QuestSource {
+                dialect: QuestDialect::EoPlus,
+                text: "main\n{\n\tquestname \"Caller\"\n\tversion 2\n}\n\nstate begin\n{\n\taction StartQuest( 7, \"begin\" )\n\taction ResetQuest(7)\n\taction SetQuestState( 7, \"begin\" )\n\taction End()\n}\n".to_owned(),
+            },
+        );
+        let env = project.quest_env();
+        let catalog = &project.quest_catalog;
+        let start = catalog
+            .entry(CallKind::Action, "StartQuest")
+            .expect("StartQuest in catalogue");
+        let quest_param = start.param(0).expect("quest parameter").ty;
+        assert_eq!(
+            quest_param.name(),
+            "quest",
+            "quest parameter is a quest reference"
+        );
+        assert!(quest_param.is_reference());
+        assert_eq!(
+            env.format_ref(quest_param, 7),
+            Some(SymbolicRef::new(
+                SymbolicRef::parse("@quest:tutorial")
+                    .expect("@quest parses")
+                    .kind,
+                "tutorial"
+            ))
+        );
+        assert_eq!(
+            env.list_keys(quest_param)
+                .into_iter()
+                .map(|candidate| candidate.key)
+                .collect::<Vec<_>>(),
+            vec!["caller".to_owned(), "tutorial".to_owned()]
+        );
+        assert_eq!(
+            env.resolve_ref(&SymbolicRef::parse("@quest:tutorial").unwrap(), quest_param),
+            Some(7)
+        );
+
+        let raw = project.quests[&other].text.clone();
+        let converted = convert_numbers_to_refs(&raw, Dialect::EoPlus, catalog, &env);
+        assert!(
+            converted.contains("StartQuest( @quest:tutorial, \"begin\" )"),
+            "{converted}"
+        );
+        assert!(
+            converted.contains("ResetQuest(@quest:tutorial)"),
+            "{converted}"
+        );
+        assert!(
+            converted.contains("SetQuestState( @quest:tutorial, \"begin\" )"),
+            "{converted}"
+        );
+        assert_eq!(
+            convert_numbers_to_refs(&converted, Dialect::EoPlus, catalog, &env),
+            converted,
+            "conversion is idempotent"
+        );
+
+        let source = QuestSource {
+            dialect: QuestDialect::EoPlus,
+            text: converted.clone(),
+        };
+        let exported = export_quest_text(&source, &project).unwrap();
+        assert!(
+            exported.contains("StartQuest( 7, \"begin\" )"),
+            "{exported}"
+        );
+        assert!(exported.contains("ResetQuest(7)"), "{exported}");
+        assert!(
+            exported.contains("SetQuestState( 7, \"begin\" )"),
+            "{exported}"
+        );
+
+        // Renumbering the quest's locked id changes the exported number while
+        // the source stays symbolic.
+        project.lock.remove("quests", &key("tutorial"));
+        project
+            .lock
+            .insert_if_missing("quests", key("tutorial"), 55)
+            .unwrap();
+        let renumbered = export_quest_text(&source, &project).unwrap();
+        assert!(
+            renumbered.contains("StartQuest( 55, \"begin\" )"),
+            "{renumbered}"
+        );
+        project.lock.remove("quests", &key("tutorial"));
+        project
+            .lock
+            .insert_if_missing("quests", key("tutorial"), 7)
+            .unwrap();
+
+        let renamed = rename_ref_in_source(
+            &converted,
+            Dialect::EoPlus,
+            "quests",
+            &key("tutorial"),
+            &key("renamed"),
+        );
+        assert!(
+            renamed.contains("StartQuest( @quest:renamed, \"begin\" )"),
+            "{renamed}"
+        );
+        assert!(
+            renamed.contains("SetQuestState( @quest:renamed, \"begin\" )"),
+            "{renamed}"
+        );
+
+        project.insert_quest(
+            other.clone(),
+            QuestSource {
+                dialect: QuestDialect::EoPlus,
+                text: converted,
+            },
+        );
+        let refs = crate::index::RefIndex::build(&project);
+        let sites = refs.refs_to("quests", &key("tutorial"));
+        let quest_sites: Vec<_> = sites
+            .iter()
+            .filter(|site| {
+                matches!(
+                    &site.source,
+                    crate::index::Source::Quest { key } if key == &other
+                )
+            })
+            .collect();
+        assert_eq!(quest_sites.len(), 3, "{sites:?}");
+        assert!(
+            quest_sites
+                .iter()
+                .any(|site| site.path.as_str().contains("StartQuest"))
+        );
+        assert!(
+            quest_sites
+                .iter()
+                .any(|site| site.path.as_str().contains("ResetQuest"))
+        );
+        assert!(
+            quest_sites
+                .iter()
+                .any(|site| site.path.as_str().contains("SetQuestState"))
+        );
+    }
+
+    #[test]
+    fn a_quest_behaviour_number_without_a_quest_file_keeps_working() {
+        let mut project = quest_project();
+        // Quest NPC whose behaviour number 3 has no quest file; 3 is not in
+        // the quest lock, but the quest text still resolves it to this NPC.
+        add_npc(
+            &mut project,
+            "quest_giver",
+            "Quest Giver",
+            Some(Value::Ref(RefValue::Dangling(3))),
+            Some(40),
+        );
+        let env = project.quest_env();
+        let catalogs = &project.quest_catalog;
+        let raw = "state Begin\n{\n\taction AddNpcText( 3, \"hi\" )\n\trule TalkedToNpc( 3 ) goto Begin\n}\n";
+        let converted = convert_numbers_to_refs(raw, Dialect::Original, catalogs, &env);
+        assert!(
+            converted.contains("AddNpcText( @npc:merchant, \"hi\" )")
+                || converted.contains("AddNpcText( @npc:quest_giver, \"hi\" )"),
+            "behaviour number without a quest still becomes @npc: {converted}"
+        );
+        assert!(
+            converted.contains("TalkedToNpc( @npc:merchant )")
+                || converted.contains("TalkedToNpc( @npc:quest_giver )"),
+            "{converted}"
+        );
+        let source = QuestSource {
+            dialect: QuestDialect::Original,
+            text: converted,
+        };
+        let exported = export_quest_text(&source, &project).unwrap();
+        assert!(exported.contains("AddNpcText( 3, \"hi\" )"), "{exported}");
+        assert!(exported.contains("TalkedToNpc( 3 )"), "{exported}");
     }
 }

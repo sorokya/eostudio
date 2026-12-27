@@ -52,6 +52,8 @@ pub enum ParamType {
     Class,
     /// A spell id; symbolic form `@spell:key`.
     Spell,
+    /// A quest id; symbolic form `@quest:key`.
+    Quest,
     CoordX,
     CoordY,
 }
@@ -68,6 +70,7 @@ impl ParamType {
             "map" => Some(Self::Map),
             "class" => Some(Self::Class),
             "spell" => Some(Self::Spell),
+            "quest" => Some(Self::Quest),
             "coord_x" | "x" => Some(Self::CoordX),
             "coord_y" | "y" => Some(Self::CoordY),
             _ => None,
@@ -86,6 +89,7 @@ impl ParamType {
             Self::Map => "map",
             Self::Class => "class",
             Self::Spell => "spell",
+            Self::Quest => "quest",
             Self::CoordX => "coord_x",
             Self::CoordY => "coord_y",
         }
@@ -100,6 +104,7 @@ impl ParamType {
             RefKind::Map => Self::Map,
             RefKind::Class => Self::Class,
             RefKind::Spell => Self::Spell,
+            RefKind::Quest => Self::Quest,
         }
     }
 
@@ -111,6 +116,7 @@ impl ParamType {
             Self::Map => Some(RefKind::Map),
             Self::Class => Some(RefKind::Class),
             Self::Spell => Some(RefKind::Spell),
+            Self::Quest => Some(RefKind::Quest),
             Self::Int | Self::String | Self::State | Self::CoordX | Self::CoordY => None,
         }
     }

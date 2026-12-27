@@ -84,6 +84,10 @@ pub struct DeepImportReport {
     pub passthrough: Vec<String>,
     pub losses: LossReport,
     pub conflicts: crate::ConflictCounts,
+    /// References that still point at no record after the linking pass.
+    pub dangling_refs: Vec<eostudio_core::link::DanglingRef>,
+    /// What the project-wide linking pass linked and what is still dangling.
+    pub link: eostudio_core::link::LinkReport,
 }
 
 /// Files and loss report produced by a Deep export.
@@ -337,6 +341,10 @@ pub fn import_with_policy(
 
     project.mark_manifest_dirty();
     project.mark_lock_dirty();
+    let link = eostudio_core::link::link_project(project);
+    report.dangling_refs = link.dangling_refs.clone();
+    report.warnings.extend(link.dangling_warnings.clone());
+    report.link = link;
     Ok(report)
 }
 

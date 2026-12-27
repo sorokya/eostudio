@@ -269,6 +269,9 @@ pub enum Command {
     Schema(Box<SchemaCommand>),
     /// A group of commands applied in order and reverted in reverse.
     Composite(Vec<Command>),
+    /// One project-wide linking pass that turns unresolved reference numbers
+    /// into record keys, applied and reverted as one undo step.
+    LinkNumbers { changes: Vec<Command> },
 }
 
 impl Command {
@@ -307,7 +310,9 @@ impl Command {
             | Self::SetQuestSource { .. }
             | Self::SetQuestMeta { .. }
             | Self::Schema(_) => None,
-            Self::Composite(commands) => commands.iter().find_map(Self::target),
+            Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
+                commands.iter().find_map(Self::target)
+            }
         }
     }
 
@@ -319,7 +324,9 @@ impl Command {
             | Self::SetMapEntity { map, .. }
             | Self::InsertMapEntity { map, .. }
             | Self::RemoveMapEntity { map, .. } => Some(map),
-            Self::Composite(commands) => commands.iter().find_map(Self::map_target),
+            Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
+                commands.iter().find_map(Self::map_target)
+            }
             _ => None,
         }
     }
@@ -407,6 +414,7 @@ impl Command {
             Self::SetQuestSource { key, .. } => format!("Translate quest {key}"),
             Self::SetQuestMeta { key, .. } => format!("Edit quest metadata {key}"),
             Self::Schema(command) => command.label(),
+            Self::LinkNumbers { .. } => "Link Numbers to Records".to_owned(),
             Self::Composite(commands) => commands
                 .first()
                 .map(Self::label)
@@ -681,7 +689,7 @@ impl Command {
                 }
             }
             Self::Schema(_) => Ok(()),
-            Self::Composite(commands) => {
+            Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 for command in commands {
                     command.validate(project)?;
                 }
@@ -939,7 +947,7 @@ impl Command {
                 .apply(project, refs)
                 .map(|_| ())
                 .map_err(|error| EditError::Schema(error.to_string())),
-            Self::Composite(commands) => {
+            Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 for (index, command) in commands.iter().enumerate() {
                     if let Err(error) = command.apply(project, refs) {
                         for previous in commands[..index].iter().rev() {
@@ -1209,7 +1217,7 @@ impl Command {
             Self::Schema(command) => command
                 .revert(project, refs)
                 .map_err(|error| EditError::Schema(error.to_string())),
-            Self::Composite(commands) => {
+            Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 for (index, command) in commands.iter().rev().enumerate() {
                     if let Err(error) = command.revert(project, refs) {
                         // Best-effort: re-apply the commands already reverted.
@@ -1235,7 +1243,7 @@ impl Command {
         refs: &mut RefIndex,
     ) -> Result<bool, EditError> {
         match self {
-            Self::Composite(commands) => {
+            Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 let mut changed = false;
                 for command in commands.iter().rev() {
                     changed |= command.revert_guarded(project, refs)?;
@@ -1266,7 +1274,7 @@ impl Command {
     /// whether anything was actually changed.
     fn apply_guarded(&self, project: &mut Project, refs: &mut RefIndex) -> Result<bool, EditError> {
         match self {
-            Self::Composite(commands) => {
+            Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 let mut changed = false;
                 for command in commands {
                     changed |= command.apply_guarded(project, refs)?;
@@ -4817,7 +4825,7 @@ fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key
         | Command::SetMapEntity { map, .. }
         | Command::InsertMapEntity { map, .. }
         | Command::RemoveMapEntity { map, .. } => remap_map(map),
-        Command::Composite(commands) => {
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
             for command in commands {
                 remap_command_record(command, table, old, new);
             }
@@ -4829,7 +4837,7 @@ fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key
 fn command_targets_quest_meta(command: &Command, key: &Key) -> bool {
     match command {
         Command::SetQuestMeta { key: target, .. } => target == key,
-        Command::Composite(commands) => commands
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => commands
             .iter()
             .any(|command| command_targets_quest_meta(command, key)),
         _ => false,
@@ -4846,7 +4854,7 @@ fn command_targets_record(command: &Command, table: &str, key: &Key) -> bool {
         | Command::SetMapEntity { map, .. }
         | Command::InsertMapEntity { map, .. }
         | Command::RemoveMapEntity { map, .. } => table == "maps" && *map == *key,
-        Command::Composite(commands) => commands
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => commands
             .iter()
             .any(|command| command_targets_record(command, table, key)),
         _ => false,
@@ -4895,7 +4903,7 @@ fn command_targets_schema_field(command: &Command, table: &str, prefixes: &[Vec<
                     .any(|prefix| path_has_prefix(path.as_str(), prefix))
         }
         Command::InsertMapEntity { .. } | Command::RemoveMapEntity { .. } => table == "maps",
-        Command::Composite(commands) => commands
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => commands
             .iter()
             .any(|command| command_targets_schema_field(command, table, prefixes)),
         _ => false,

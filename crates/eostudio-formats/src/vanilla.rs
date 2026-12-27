@@ -28,7 +28,7 @@ use eostudio_core::record::{
     record_to_toml_table, refs_to_ids,
 };
 use eostudio_core::schema::presets;
-use eostudio_core::schema::{Field, FieldType, HeaderRole, Role, ScalarEncoding, Schema};
+use eostudio_core::schema::{HeaderRole, Role, ScalarEncoding, Schema};
 use eostudio_core::text::{decode_cp1252, encode_cp1252};
 use thiserror::Error;
 
@@ -50,13 +50,7 @@ pub struct VanillaFile {
 }
 
 /// A dangling numeric reference found while importing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DanglingRef {
-    pub table: String,
-    pub key: String,
-    pub path: String,
-    pub id: u32,
-}
+pub use eostudio_core::link::DanglingRef;
 
 /// What an import did (M1.8).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -69,6 +63,8 @@ pub struct ImportReport {
     pub passthrough: Vec<String>,
     pub warnings: Vec<String>,
     pub conflicts: crate::ConflictCounts,
+    /// What the project-wide linking pass linked and what is still dangling.
+    pub link: eostudio_core::link::LinkReport,
 }
 
 /// Errors from Vanilla import/export.
@@ -657,17 +653,6 @@ pub fn import_with_policy(
                 })?;
         for (key, raw) in pending.entries {
             let record = ids_to_refs(&raw, &schema, &lookup_to_key);
-            let mut dangling = Vec::new();
-            collect_record_dangling(
-                &record,
-                &schema.fields,
-                &schema,
-                &pending.table,
-                key.as_str(),
-                "",
-                &mut dangling,
-            );
-            report.dangling_refs.extend(dangling);
             project.insert_record(&pending.table, key, record);
         }
     }
@@ -716,17 +701,6 @@ pub fn import_with_policy(
             let owner_key = id_to_key.get(&(owner_table.clone(), owner_id)).cloned();
             source_owner_ids.push(owner_id);
             let converted = ids_to_refs(raw, schema, &lookup_to_key);
-            let mut dangling = Vec::new();
-            collect_record_dangling(
-                &converted,
-                &schema.fields,
-                schema,
-                &table,
-                owner_key.as_ref().map(Key::as_str).unwrap_or("standalone"),
-                "",
-                &mut dangling,
-            );
-            report.dangling_refs.extend(dangling);
             if let Some(owner_key) = owner_key
                 && project
                     .tables
@@ -831,9 +805,6 @@ pub fn import_with_policy(
             })?;
     for (key, raw_map) in pending_maps {
         let map = raw_map.ids_to_refs(&maps_schema, &lookup_to_key);
-        let mut dangling = Vec::new();
-        collect_map_dangling(&maps_schema, &map, &key, &mut dangling);
-        report.dangling_refs.extend(dangling);
         project.insert_map_document(key, map);
     }
 
@@ -870,67 +841,11 @@ pub fn import_with_policy(
     }
     project.mark_manifest_dirty();
     project.mark_lock_dirty();
+    let link = eostudio_core::link::link_project(project);
+    report.dangling_refs = link.dangling_refs.clone();
+    report.warnings.extend(link.dangling_warnings.clone());
+    report.link = link;
     Ok(report)
-}
-
-fn join_path(prefix: &str, name: &str) -> String {
-    if prefix.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{prefix}.{name}")
-    }
-}
-
-fn collect_record_dangling(
-    record: &Record,
-    fields: &[Field],
-    schema: &Schema,
-    table: &str,
-    key: &str,
-    prefix: &str,
-    out: &mut Vec<DanglingRef>,
-) {
-    for field in fields {
-        let Some(value) = record.get(&field.name) else {
-            continue;
-        };
-        let path = join_path(prefix, &field.name);
-        if field.reference.is_some() && matches!(field.ty, FieldType::Int { .. }) {
-            if let Value::Ref(RefValue::Dangling(id)) = value {
-                out.push(DanglingRef {
-                    table: table.to_owned(),
-                    key: key.to_owned(),
-                    path: path.clone(),
-                    id: *id,
-                });
-            }
-            continue;
-        }
-        collect_value_dangling(value, &field.ty, schema, table, key, &path, out);
-    }
-}
-
-fn collect_value_dangling(
-    value: &Value,
-    ty: &FieldType,
-    schema: &Schema,
-    table: &str,
-    key: &str,
-    path: &str,
-    out: &mut Vec<DanglingRef>,
-) {
-    match (ty, value) {
-        (FieldType::Struct(fields), Value::Struct(record)) => {
-            collect_record_dangling(record, fields, schema, table, key, path, out);
-        }
-        (FieldType::List { item, .. }, Value::List(values)) => {
-            for (index, element) in values.iter().enumerate() {
-                let element_path = format!("{path}[{index}]");
-                collect_value_dangling(element, item, schema, table, key, &element_path, out);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn document_name(map: &MapDocument, schema: &Schema) -> String {
@@ -944,36 +859,6 @@ fn document_name(map: &MapDocument, schema: &Schema) -> String {
         return name.clone();
     }
     String::new()
-}
-
-fn collect_map_dangling(schema: &Schema, map: &MapDocument, key: &Key, out: &mut Vec<DanglingRef>) {
-    collect_record_dangling(
-        &map.header,
-        &schema.fields,
-        schema,
-        "maps",
-        key.as_str(),
-        "map",
-        out,
-    );
-    if let Some(map_schema) = &schema.map {
-        for layer in &map_schema.entity_layers {
-            let Some(records) = map.entity_layers.get(&layer.key) else {
-                continue;
-            };
-            for (index, record) in records.iter().enumerate() {
-                collect_record_dangling(
-                    record,
-                    &layer.fields,
-                    schema,
-                    "maps",
-                    key.as_str(),
-                    &format!("{}[{index}]", layer.key),
-                    out,
-                );
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1959,5 +1844,172 @@ mod tests {
             .find(|file| file.path == "quests/00007.txt")
             .expect("exported quest");
         assert_eq!(file.bytes, raw, "CRLF quest bytes round-trip unchanged");
+    }
+
+    #[test]
+    fn later_vanilla_imports_link_already_imported_records_and_quests() {
+        use crate::emf::encode_map;
+        let header = CodecHeader {
+            magic: None,
+            checksums: Vec::new(),
+            record_count: None,
+            version: None,
+        };
+        let mut project = Project::from_preset("0.3.x", "Late Links").unwrap();
+
+        // Items first: class requirement 2 has no class record yet.
+        let items_schema = project.schema("items").unwrap().clone();
+        let mut sword = raw_blank(&items_schema);
+        sword.insert("name".into(), Value::Str("Sword".into()));
+        sword.insert("class_requirement".into(), Value::Int(2));
+        let item_bytes = codec_encode(&items_schema, VANILLA_LAYOUT, &header, &[sword]).unwrap();
+        let first_report = import(
+            &[VanillaFile {
+                path: "pub/dat001.eif".into(),
+                bytes: item_bytes,
+            }],
+            &mut project,
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+                Value::Ref(RefValue::Dangling(2))
+            ),
+            "the class does not exist yet"
+        );
+        let warning = first_report
+            .warnings
+            .iter()
+            .find(|warning| warning.starts_with("dangling reference"))
+            .unwrap_or_else(|| panic!("still-dangling warning: {:?}", first_report.warnings));
+        assert!(warning.contains("Sword"), "{warning}");
+        assert!(warning.contains("class"), "{warning}");
+        assert!(warning.contains('2'), "{warning}");
+        assert!(!warning.contains("class_requirement"), "{warning}");
+        assert!(!warning.contains("items[sword]"), "{warning}");
+        assert_eq!(first_report.dangling_refs.len(), 1);
+
+        // NPCs next: shop behaviour 1 has no shop record yet.
+        let npcs_schema = project.schema("npcs").unwrap().clone();
+        let mut witch = raw_blank(&npcs_schema);
+        witch.insert("name".into(), Value::Str("Witch".into()));
+        witch.insert("type".into(), Value::Enum("Shop".into()));
+        witch.insert("behavior_id".into(), Value::Int(1));
+        let npc_bytes = codec_encode(&npcs_schema, VANILLA_LAYOUT, &header, &[witch]).unwrap();
+        import(
+            &[VanillaFile {
+                path: "pub/dtn001.enf".into(),
+                bytes: npc_bytes,
+            }],
+            &mut project,
+        )
+        .unwrap();
+
+        // Quest first: map 1 does not exist yet.
+        import(
+            &[VanillaFile {
+                path: "quests/00001.txt".into(),
+                bytes: b"state Begin\n{\n\trule EnterMap( 1 ) goto Begin\n}\n".to_vec(),
+            }],
+            &mut project,
+        )
+        .unwrap();
+        let quest_key = Key::new("quest_0001").unwrap();
+        assert!(project.quests[&quest_key].text.contains("EnterMap( 1 )"));
+
+        // Classes arrive later and link the item's class requirement.
+        let classes_schema = project.schema("classes").unwrap().clone();
+        let mut alpha = raw_blank(&classes_schema);
+        alpha.insert("name".into(), Value::Str("Alpha".into()));
+        let mut beta = raw_blank(&classes_schema);
+        beta.insert("name".into(), Value::Str("Beta".into()));
+        let class_bytes =
+            codec_encode(&classes_schema, VANILLA_LAYOUT, &header, &[alpha, beta]).unwrap();
+        let classes_report = import(
+            &[VanillaFile {
+                path: "pub/dat001.ecf".into(),
+                bytes: class_bytes,
+            }],
+            &mut project,
+        )
+        .unwrap();
+        assert_eq!(
+            project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+            Value::Ref(RefValue::Key(Key::new("beta").unwrap()))
+        );
+        assert!(
+            !classes_report
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("Sword")),
+            "the linked class no longer warns: {:?}",
+            classes_report.warnings
+        );
+        assert_eq!(classes_report.link.linked_count("items"), 1);
+        assert!(
+            classes_report
+                .link
+                .dangling_refs
+                .iter()
+                .all(|dangling| dangling.table == "npcs"),
+            "only the not-yet-imported shop warning remains"
+        );
+
+        // Shops arrive later and link the NPC behaviour id.
+        let shops_schema = project.schema("shops").unwrap().clone();
+        let mut shop = raw_blank(&shops_schema);
+        shop.insert("behavior_id".into(), Value::Int(1));
+        shop.insert("name".into(), Value::Str("Witch Shop".into()));
+        let shop_bytes = codec_encode(&shops_schema, VANILLA_LAYOUT, &header, &[shop]).unwrap();
+        import(
+            &[VanillaFile {
+                path: "pub/dts001.esf".into(),
+                bytes: shop_bytes,
+            }],
+            &mut project,
+        )
+        .unwrap();
+        assert_eq!(
+            project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+            Value::Ref(RefValue::Key(Key::new("witch_shop").unwrap()))
+        );
+
+        // A map imported last links the quest that was imported earlier.
+        let maps_schema = project.schema("maps").unwrap().clone();
+        let mut map = eostudio_core::map_model::MapDocument::empty(&maps_schema);
+        eostudio_core::map_model::set_map_name(&mut map, &maps_schema, "Aeven");
+        eostudio_core::map_model::set_map_size(&mut map, &maps_schema, 10, 10);
+        let map_bytes = encode_map(&maps_schema, crate::emf::EMF_LAYOUT, "maps/00001.emf", &map)
+            .expect("encode map");
+        let map_report = import(
+            &[VanillaFile {
+                path: "maps/00001.emf".into(),
+                bytes: map_bytes,
+            }],
+            &mut project,
+        )
+        .unwrap();
+        assert!(
+            project.quests[&quest_key]
+                .text
+                .contains("EnterMap( @map:aeven )"),
+            "{}",
+            project.quests[&quest_key].text
+        );
+        assert_eq!(map_report.link.quest_entries, 1);
+        assert!(
+            map_report.link.dangling_refs.is_empty(),
+            "{:?}",
+            map_report.link.dangling_refs
+        );
+        assert!(
+            !map_report
+                .warnings
+                .iter()
+                .any(|warning| warning.starts_with("dangling reference")),
+            "{:?}",
+            map_report.warnings
+        );
     }
 }
