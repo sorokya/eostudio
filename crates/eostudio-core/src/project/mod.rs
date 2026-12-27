@@ -652,8 +652,9 @@ pub struct Project {
     /// Stale layer stacks found at load, reported in Problems and cleared when
     /// Save removes their files.
     pub stale_gfx_layers: Vec<crate::gfx_layers::StaleGfxLayer>,
-    /// Plain-language notices from dropping stale layers, drained by the app.
-    gfx_layer_notices: Vec<String>,
+    /// Graphics entries whose saved layers were dropped, drained by the app to
+    /// log one plain-language message per entry.
+    gfx_layer_notices: Vec<(String, u32)>,
     pub lock: IdLock,
     /// Project formulas and class stat groups (`formulas.toml`).
     pub formulas: Formulas,

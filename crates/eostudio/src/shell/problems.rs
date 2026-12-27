@@ -413,6 +413,7 @@ fn problem_group_key(project: Option<&Project>, problem: &Problem) -> String {
                 .map_or(path.as_str(), |(file, _)| file);
             format!("file:{base}")
         }
+        Location::Gfx { file, entry_id } => format!("gfx:{file}:{entry_id}"),
     };
     let message = crate::display::problem_message(project, problem);
     format!("{}|{}|{message}", problem.code, identity)
@@ -469,11 +470,16 @@ fn build_problem_rows(project: Option<&Project>, problems: &[Problem]) -> Vec<Pr
             } else {
                 format!("{} ({count} places)", location_text(project, &first))
             };
+            let detail = if matches!(&first.location, Location::Gfx { .. }) {
+                String::new()
+            } else {
+                first.location.to_string()
+            };
             ProblemRow {
                 problem: first.clone(),
                 category,
                 location,
-                detail: first.location.to_string(),
+                detail,
                 message,
                 count,
                 places,
@@ -1160,6 +1166,10 @@ impl App {
                 };
                 let key = key.clone();
                 self.reveal_map_at(ui, &key, tile, preview);
+            }
+            Location::Gfx { file, entry_id } => {
+                let _ = preview;
+                self.open_gfx_sheet(ui, file, *entry_id);
             }
             Location::File { path } => {
                 let (file_part, line) = split_file_line(path);

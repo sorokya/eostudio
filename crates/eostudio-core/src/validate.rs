@@ -4,7 +4,7 @@
 //! their schema roles and references, never by hard-coded field names. The
 //! stable problem codes are documented in `docs/validation.md`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -162,6 +162,9 @@ pub enum Location {
     },
     /// A project file (reserved for file-level problems).
     File { path: String },
+    /// One graphics entry (a frame group of one library), named by display
+    /// title in the app rather than exposing raw ids or file names.
+    Gfx { file: String, entry_id: u32 },
 }
 
 impl fmt::Display for Location {
@@ -198,6 +201,7 @@ impl fmt::Display for Location {
                 Ok(())
             }
             Self::File { path } => f.write_str(path),
+            Self::Gfx { .. } => f.write_str("Graphics"),
         }
     }
 }
@@ -236,18 +240,19 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
         );
     }
 
+    // One finding per frame group (graphics entry), even when several of its
+    // frames have saved layers that no longer match the flattened pictures.
+    let mut stale_groups: BTreeMap<(String, u32), ()> = BTreeMap::new();
     for stale in &project.stale_gfx_layers {
+        stale_groups.insert((stale.key.file.clone(), stale.key.entry_id), ());
+    }
+    for (file, entry_id) in stale_groups.into_keys() {
         push(
             &mut problems,
             Severity::Warning,
             STALE_LAYERS,
-            Location::File {
-                path: crate::gfx_layers::layer_toml_path(&stale.key),
-            },
-            format!(
-                "Stale layer files will be removed on Save: {}",
-                stale.reason
-            ),
+            Location::Gfx { file, entry_id },
+            "the saved layers no longer fit the picture",
         );
     }
 
@@ -591,7 +596,7 @@ pub fn problem_record(problem: &Problem) -> Option<RecordRef> {
             ..
         } => Some(RecordRef::new(owner_table.clone(), owner_key.clone())),
         Location::Map { key, .. } => Some(RecordRef::new("maps".to_owned(), key.clone())),
-        Location::File { .. } => None,
+        Location::File { .. } | Location::Gfx { .. } => None,
     }
 }
 

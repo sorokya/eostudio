@@ -1058,9 +1058,6 @@ impl Project {
                 continue;
             };
             if self.drop_gfx_layers_for_key(&key, &reason) {
-                report.notes.push(format!(
-                    "Dropped stale layers for a frame in {file}: {reason}"
-                ));
                 report.change(ReloadChange::GfxLayers {
                     file: file.to_owned(),
                     entry_id: key.entry_id,
@@ -1134,10 +1131,6 @@ impl Project {
             }
             super::graphics::LoadedFrameLayers::Stale(reason) => {
                 let existed = self.drop_gfx_layers_for_key(&key, &reason);
-                report.notes.push(format!(
-                    "Dropped stale layers for a frame in {}: {reason}",
-                    key.file
-                ));
                 if existed {
                     report.change(ReloadChange::GfxLayers {
                         file: key.file.clone(),
@@ -2433,12 +2426,14 @@ _high_water = 2
                 .any(|change| matches!(change, ReloadChange::GfxLayers { removed: true, .. }))
         );
         assert!(
-            report
-                .notes
-                .iter()
-                .any(|note| note.contains("Dropped stale layers")),
-            "{:?}",
+            report.notes.iter().all(|note| !note.contains("stale")),
+            "stale-layer notices are formatted with display names in the app: {:?}",
             report.notes
+        );
+        let notices = project.take_gfx_layer_notices();
+        assert!(
+            notices.contains(&("gfx003".to_owned(), 7)),
+            "dropped layer group recorded for app notice: {notices:?}"
         );
         assert!(project.gfx_frame_layers(&key).is_none());
         assert!(project.is_dirty());

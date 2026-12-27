@@ -2556,7 +2556,6 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
         .expect("bitmap");
     let root = project_dir.to_string_lossy().into_owned();
     project.save(&NativeFs, &root).expect("save project");
-    let key = eostudio_core::gfx_layers::GfxLayerKey::new("gfx003", 7, 7, 0);
     let frame = eostudio_core::gfx_layers::GfxFrameLayers {
         rect: eostudio_core::gfx_sheet::SheetRect::new(0, 0, 2, 2),
         layers: vec![eostudio_core::gfx_layers::GfxLayer {
@@ -2565,14 +2564,24 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
             image: Rgba8Image::new(2, 2, [200, 0, 0, 255].repeat(4)).expect("layer"),
         }],
     };
+    // Two stale frame layer files for the same graphics entry: Problems and
+    // Output must combine them into one entry for that frame group.
+    let key = eostudio_core::gfx_layers::GfxLayerKey::new("gfx003", 7, 7, 0);
+    let key_slice = eostudio_core::gfx_layers::GfxLayerKey::new("gfx003", 7, 7, 1);
     let toml_path = project_dir.join(eostudio_core::gfx_layers::layer_toml_path(&key));
     let png_path = project_dir.join(eostudio_core::gfx_layers::layer_png_path(&key, 0));
+    let second_toml = project_dir.join(eostudio_core::gfx_layers::layer_toml_path(&key_slice));
     fs::create_dir_all(toml_path.parent().expect("parent")).expect("layers dir");
     fs::write(
         &toml_path,
         eostudio_core::gfx_layers::layers_toml(&key, &frame),
     )
     .expect("write toml");
+    fs::write(
+        &second_toml,
+        eostudio_core::gfx_layers::layers_toml(&key_slice, &frame),
+    )
+    .expect("write second toml");
     fs::write(
         &png_path,
         eostudio_egf::png::encode_png(&frame.layers[0].image).expect("encode"),
@@ -2587,36 +2596,101 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     let _ = h.render();
-    let title = {
+    let (subject, title, expected) = {
         let open = h.app().open.as_ref().expect("open");
-        crate::display::gfx_sheet_title(Some(&open.project), "gfx003", 7)
+        let subject = crate::display::gfx_subject_title(Some(&open.project), "gfx003", 7);
+        let title = crate::display::gfx_sheet_title(Some(&open.project), "gfx003", 7);
+        let expected = format!(
+            "The picture of {subject} was changed outside Paint, so its saved layers no longer fit. They will be removed when you save."
+        );
+        (subject, title, expected)
     };
     assert!(
-        h.app()
-            .output_lines
-            .iter()
-            .any(|line| line.contains(&title) && line.to_ascii_lowercase().contains("stale")),
-        "Output names the graphic and stale layers: {:?}",
+        !subject.contains("gfx"),
+        "subject is a display name: {subject:?}"
+    );
+    let matching_output: Vec<&String> = h
+        .app()
+        .output_lines
+        .iter()
+        .filter(|line| line.contains("picture of"))
+        .collect();
+    assert_eq!(
+        matching_output.len(),
+        1,
+        "one Output entry per frame group: {:?}",
         h.app().output_lines
     );
-    let problems = &h.app().problem_state.all;
+    assert_eq!(matching_output[0], &expected, "Output uses plain wording");
     assert!(
-        problems.iter().any(|problem| {
-            problem.code == eostudio_core::validate::STALE_LAYERS
-                && crate::display::problem_location(
-                    h.app().open.as_ref().map(|open| open.project.as_ref()),
-                    problem,
-                ) == title
-        }),
-        "Problems lists the stale layers for {title}: {problems:?}"
+        !matching_output[0].contains("gfx")
+            && !matching_output[0].to_ascii_lowercase().contains("stale"),
+        "Output has no raw ids, file names or jargon: {matching_output:?}"
     );
+
+    let problems = h.app().problem_state.all.clone();
+    let stale_problems: Vec<_> = problems
+        .iter()
+        .filter(|problem| problem.code == eostudio_core::validate::STALE_LAYERS)
+        .collect();
+    assert_eq!(
+        stale_problems.len(),
+        1,
+        "one Problems entry per frame group: {problems:?}"
+    );
+    let problem = stale_problems[0];
+    let project = h.app().open.as_ref().map(|open| open.project.as_ref());
+    let location = crate::display::problem_location(project, problem);
+    let message = crate::display::problem_message(project, problem);
+    assert_eq!(message, expected, "Problems uses the same plain sentence");
+    assert_eq!(
+        location, title,
+        "Problems names the graphic as the tree does"
+    );
+    assert!(
+        !location.contains("gfx")
+            && !message.contains("gfx")
+            && !message.to_ascii_lowercase().contains("stale"),
+        "Problems row has no raw ids, file names or jargon: {location:?} {message:?}"
+    );
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|row| row.problem.code == eostudio_core::validate::STALE_LAYERS)
+        .expect("stale Layers row");
+    assert_eq!(h.app().problem_state.view[row].message, expected);
+    assert!(h.app().problem_state.view[row].detail.is_empty());
+
+    // Double-clicking the problem opens the graphic's frame-grid document.
+    h.send(Msg::Problems(crate::msg::ProblemsMsg::Activate(row)));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::GfxSheet {
+                    file: "gfx003".to_owned(),
+                    id: 7,
+                }
+                && document.open
+        }),
+        "activating the problem opens the graphic"
+    );
+
     assert!(toml_path.exists(), "stale toml is not deleted before Save");
     assert!(png_path.exists(), "stale png is not deleted before Save");
+    assert!(
+        second_toml.exists(),
+        "second stale toml is not deleted before Save"
+    );
 
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();
     assert!(!toml_path.exists(), "Save removes the stale toml");
     assert!(!png_path.exists(), "Save removes the stale png");
+    assert!(!second_toml.exists(), "Save removes the second stale toml");
     assert!(
         h.app()
             .open

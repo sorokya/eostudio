@@ -2071,13 +2071,32 @@ fn external_bitmap_replacement_drops_stale_paint_layers_with_a_message() {
         }),
         "stale layers were not dropped after the external bitmap replacement"
     );
-    assert!(
-        h.app()
-            .output_lines
-            .iter()
-            .any(|line| line.contains("Dropped stale layers")),
-        "stale drop message in Output: {:?}",
+    let expected = {
+        let open = h.app().open.as_ref().expect("open");
+        let subject = crate::display::gfx_subject_title(Some(&open.project), "gfx021", 7);
+        format!(
+            "The picture of {subject} was changed outside Paint, so its saved layers no longer fit. They will be removed when you save."
+        )
+    };
+    let matching: Vec<&String> = h
+        .app()
+        .output_lines
+        .iter()
+        .filter(|line| line.contains("picture of"))
+        .collect();
+    assert_eq!(
+        matching.len(),
+        1,
+        "one plain Output entry for the frame group: {:?}",
         h.app().output_lines
+    );
+    assert_eq!(
+        matching[0], &expected,
+        "plain stale-layer message in Output"
+    );
+    assert!(
+        !matching[0].contains("gfx021") && !matching[0].to_ascii_lowercase().contains("stale"),
+        "Output has no raw id or jargon: {matching:?}"
     );
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();

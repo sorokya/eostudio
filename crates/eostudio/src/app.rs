@@ -2479,19 +2479,19 @@ impl App {
             .open
             .as_ref()
             .map(|open| {
+                let mut seen = BTreeSet::new();
                 open.project
                     .stale_gfx_layers
                     .iter()
-                    .map(|stale| {
-                        format!(
-                            "Dropped stale layers for {}: {}",
-                            crate::display::gfx_sheet_title(
+                    .filter_map(|stale| {
+                        let group = (stale.key.file.clone(), stale.key.entry_id);
+                        seen.insert(group.clone()).then(|| {
+                            crate::display::gfx_layers_stale_message(
                                 Some(&open.project),
-                                &stale.key.file,
-                                stale.key.entry_id,
-                            ),
-                            stale.reason
-                        )
+                                &group.0,
+                                group.1,
+                            )
+                        })
                     })
                     .collect()
             })
@@ -6148,12 +6148,23 @@ impl App {
         let notices = self
             .edit_project(|project, _| project.take_gfx_layer_notices())
             .unwrap_or_default();
-        for note in notices {
-            self.log_output(ui, note.clone());
-            status::set_message(ui, self.status, note);
-        }
+        self.log_gfx_layer_notices(ui, notices);
         self.schedule_validation(ui, None, false);
         None
+    }
+
+    fn log_gfx_layer_notices(&mut self, ui: &mut Ui<Msg>, notices: Vec<(String, u32)>) {
+        let mut seen = BTreeSet::new();
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        for (file, entry_id) in notices {
+            if !seen.insert((file.clone(), entry_id)) {
+                continue;
+            }
+            let message =
+                crate::display::gfx_layers_stale_message(project.as_deref(), &file, entry_id);
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
+        }
     }
 
     /// Applies document/tree refreshes after a project command was applied,
@@ -6540,6 +6551,10 @@ impl App {
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
+        let notices = self
+            .edit_project(|project, _| project.take_gfx_layer_notices())
+            .unwrap_or_default();
+        self.log_gfx_layer_notices(ui, notices);
         self.schedule_validation(ui, None, false);
         notice
     }

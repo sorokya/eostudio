@@ -562,21 +562,40 @@ pub fn gfx_sheet_title(project: Option<&Project>, file: &str, entry_id: u32) -> 
     format!("{subject} \u{2014} {}", gfx_usage_noun(file))
 }
 
+/// The plain subject name of a graphic, as the tree and record lists show it
+/// (`Goat`, `Fierce Rat and 2 more`), falling back to the graphics caption
+/// (`NPC graphic 1`). Never includes raw ids or file names.
+pub fn gfx_subject_title(project: Option<&Project>, file: &str, entry_id: u32) -> String {
+    let Some(project) = project else {
+        return gfx_entry_caption(file, entry_id);
+    };
+    let usages = gfx_sheet_usages(project, file, entry_id);
+    let Some(first) = usages.first() else {
+        return gfx_entry_caption(file, entry_id);
+    };
+    match usages.len() {
+        1 => first.name.clone(),
+        count => format!("{} and {} more", first.name, count - 1),
+    }
+}
+
+/// Plain-language notice shown when saved paint layers no longer match a
+/// graphic that changed outside Paint. Names the graphic as the tree does and
+/// never includes raw ids or file names.
+pub fn gfx_layers_stale_message(project: Option<&Project>, file: &str, entry_id: u32) -> String {
+    let subject = gfx_subject_title(project, file, entry_id);
+    format!(
+        "The picture of {subject} was changed outside Paint, so its saved layers no longer fit. They will be removed when you save."
+    )
+}
+
 /// Plain title of a paint canvas tab: the graphic's subject and "Paint"
 /// (`Goat — Paint`, `NPC graphic 1 — Paint`). Never includes raw ids.
 pub fn gfx_paint_title(project: Option<&Project>, file: &str, entry_id: u32) -> String {
-    let subject = match project {
-        Some(project) => {
-            let usages = gfx_sheet_usages(project, file, entry_id);
-            match usages.first() {
-                Some(first) if usages.len() == 1 => first.name.clone(),
-                Some(first) => format!("{} and {} more", first.name, usages.len() - 1),
-                None => gfx_entry_caption(file, entry_id),
-            }
-        }
-        None => gfx_entry_caption(file, entry_id),
-    };
-    format!("{subject} \u{2014} Paint")
+    format!(
+        "{} \u{2014} Paint",
+        gfx_subject_title(project, file, entry_id)
+    )
 }
 
 /// Plain humanised text for a key-like slug (`getting_started` -> `Getting
@@ -1952,7 +1971,7 @@ pub fn problem_category(code: &str) -> String {
     let category = match code {
         DANGLING_REF | MISSING_REF => "Missing reference",
         UNREADABLE_REF | BROKEN_FILE => "File can't be read",
-        STALE_LAYERS => "Stale layers",
+        STALE_LAYERS => "Saved layers don't fit",
         MERGE_CONFLICT => "Merge conflict",
         VALUE_OUT_OF_BOUNDS => "Value out of bounds",
         VALUE_OUT_OF_RANGE => "Value out of range",
@@ -2002,6 +2021,7 @@ pub fn problem_location(project: Option<&Project>, problem: &Problem) -> String 
             }
         }
         Location::File { path } => file_location_label(project, path),
+        Location::Gfx { file, entry_id } => gfx_sheet_title(project, file, *entry_id),
     }
 }
 
@@ -2051,6 +2071,14 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
 pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
     let raw = problem.message.trim();
     match problem.code {
+        STALE_LAYERS => {
+            return match &problem.location {
+                Location::Gfx { file, entry_id } => {
+                    gfx_layers_stale_message(project, file, *entry_id)
+                }
+                _ => "The picture was changed outside Paint, so its saved layers no longer fit. They will be removed when you save.".to_owned(),
+            };
+        }
         DANGLING_REF => {
             if let Some((id, table)) = parse_dangling(raw) {
                 let subject = problem_subject(project, &problem.location);
@@ -2143,6 +2171,7 @@ fn problem_subject(project: Option<&Project>, location: &Location) -> String {
             }
         }
         Location::File { path } => file_location_label(project, path),
+        Location::Gfx { file, entry_id } => gfx_sheet_title(project, file, *entry_id),
     }
 }
 

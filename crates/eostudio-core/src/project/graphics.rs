@@ -1133,8 +1133,9 @@ impl Project {
             self.dirty.gfx_layer_files.remove(&path);
             self.dirty.deleted_gfx_layer_files.insert(path);
         }
+        let _ = reason;
         self.gfx_layer_notices
-            .push(format!("Dropped stale layers: {reason}"));
+            .push((key.file.clone(), key.entry_id));
         self.touch();
         true
     }
@@ -1206,8 +1207,8 @@ impl Project {
         }
     }
 
-    /// Notices produced by dropping stale layers since the last call.
-    pub fn take_gfx_layer_notices(&mut self) -> Vec<String> {
+    /// Graphics entries whose saved layers were dropped since the last call.
+    pub fn take_gfx_layer_notices(&mut self) -> Vec<(String, u32)> {
         std::mem::take(&mut self.gfx_layer_notices)
     }
 }
