@@ -753,6 +753,9 @@ fn desired_entries(
                                 Value::Ref(eostudio_core::record::RefValue::Dangling(id)) => {
                                     i64::from(*id)
                                 }
+                                Value::Ref(eostudio_core::record::RefValue::Key(key)) => {
+                                    ids.id_of("spells", key).map(i64::from).unwrap_or(0)
+                                }
                                 _ => 0,
                             };
                         }

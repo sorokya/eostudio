@@ -82,7 +82,7 @@ impl QuestEnvData {
         for kind in RefKind::ALL {
             let table = table_for_kind(kind);
             generic.insert(kind, table_icon(table));
-            if kind == RefKind::Map {
+            if matches!(kind, RefKind::Map | RefKind::Quest) {
                 continue;
             }
             let Some(records) = project.tables.get(table) else {

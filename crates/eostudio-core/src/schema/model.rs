@@ -897,8 +897,9 @@ pub struct Field {
     pub roles: Vec<Role>,
     pub reference: Option<FieldRef>,
     /// Reference target for each primitive element of a list field
-    /// (`of = { type = "int", ref = "spells" }`). Keeps element values as
-    /// numeric ids while giving the editor record pickers.
+    /// (`of = { type = "int", ref = "spells" }`). Element values use the same
+    /// reference representation as other reference fields: a resolved key,
+    /// `None` for id 0, or a dangling number kept from import.
     pub element_reference: Option<FieldRef>,
     pub hints: EditorHints,
     pub default: Option<DefaultValue>,

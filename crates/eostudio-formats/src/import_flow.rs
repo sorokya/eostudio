@@ -351,6 +351,8 @@ pub struct FlowReport {
     pub losses: LossReport,
     pub conflicts: ConflictCounts,
     pub imported: usize,
+    /// What the linking pass linked during this import and what is still dangling.
+    pub link: eostudio_core::link::LinkReport,
 }
 
 #[derive(Debug, Error)]
@@ -1093,6 +1095,20 @@ fn priority(id: &DataSetId, format: DetectedFormat) -> (u8, u32, String) {
     }
 }
 
+fn extend_import_warnings(target: &mut Vec<String>, source: &[String]) {
+    // Dangling-reference warnings are reported once, from the final pass over
+    // the whole project, never from a partial data-set import.
+    for warning in source {
+        if !warning.starts_with("dangling reference") {
+            target.push(warning.clone());
+        }
+    }
+}
+
+fn merge_sub_link(report: &mut FlowReport, sub: &eostudio_core::link::LinkReport) {
+    report.link.merge_linked(sub);
+}
+
 fn add_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
     for (table, count) in source {
         if count > 0 {
@@ -1169,16 +1185,11 @@ pub fn import_selected(
             .map(|file| file.source_path.clone())
             .next()
             .unwrap_or_else(|| source.clone());
-        let map_report = vanilla::import_with_policy(&files, project, policy)
+        let map_report = vanilla::import_with_policy_mode(&files, project, policy, false)
             .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
         add_counts(&mut report.counts, map_report.counts);
-        report.warnings.extend(map_report.warnings);
-        for dangling in &map_report.dangling_refs {
-            report.warnings.push(format!(
-                "dangling reference {}[{}].{} -> id {}",
-                dangling.table, dangling.key, dangling.path, dangling.id
-            ));
-        }
+        extend_import_warnings(&mut report.warnings, &map_report.warnings);
+        merge_sub_link(&mut report, &map_report.link);
         report.passthrough.extend(map_report.passthrough);
         report.conflicts.merge(map_report.conflicts);
         report.imported += maps.len();
@@ -1243,16 +1254,12 @@ pub fn import_selected(
                         bytes: file.bytes.clone(),
                     })
                     .collect();
-                let vanilla_report = vanilla::import_with_policy(&files, project, policy)
-                    .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
+                let vanilla_report =
+                    vanilla::import_with_policy_mode(&files, project, policy, false)
+                        .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
                 add_counts(&mut report.counts, vanilla_report.counts);
-                report.warnings.extend(vanilla_report.warnings);
-                for dangling in &vanilla_report.dangling_refs {
-                    report.warnings.push(format!(
-                        "dangling reference {}[{}].{} -> id {}",
-                        dangling.table, dangling.key, dangling.path, dangling.id
-                    ));
-                }
+                extend_import_warnings(&mut report.warnings, &vanilla_report.warnings);
+                merge_sub_link(&mut report, &vanilla_report.link);
                 report.passthrough.extend(vanilla_report.passthrough);
                 report.conflicts.merge(vanilla_report.conflicts);
             }
@@ -1265,10 +1272,11 @@ pub fn import_selected(
                         bytes: file.bytes.clone(),
                     })
                     .collect();
-                let deep_report = deep::import_with_policy(&files, project, policy)
+                let deep_report = deep::import_with_policy_mode(&files, project, policy, false)
                     .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
                 add_counts(&mut report.counts, deep_report.counts);
-                report.warnings.extend(deep_report.warnings);
+                extend_import_warnings(&mut report.warnings, &deep_report.warnings);
+                merge_sub_link(&mut report, &deep_report.link);
                 report.passthrough.extend(deep_report.passthrough);
                 report.losses.extend(deep_report.losses);
                 report.conflicts.merge(deep_report.conflicts);
@@ -1282,10 +1290,11 @@ pub fn import_selected(
                         bytes: file.bytes.clone(),
                     })
                     .collect();
-                let eoserv_report = eoserv::import_with_policy(&files, project, policy)
+                let eoserv_report = eoserv::import_with_policy_mode(&files, project, policy, false)
                     .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
                 add_counts(&mut report.counts, eoserv_report.counts);
-                report.warnings.extend(eoserv_report.warnings);
+                extend_import_warnings(&mut report.warnings, &eoserv_report.warnings);
+                merge_sub_link(&mut report, &eoserv_report.link);
                 report.passthrough.extend(eoserv_report.passthrough);
                 report.losses.extend(eoserv_report.losses);
                 report.conflicts.merge(eoserv_report.conflicts);
@@ -1299,10 +1308,11 @@ pub fn import_selected(
                         bytes: file.bytes.clone(),
                     })
                     .collect();
-                let eoserv_report = eoserv::import_with_policy(&files, project, policy)
+                let eoserv_report = eoserv::import_with_policy_mode(&files, project, policy, false)
                     .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
                 add_counts(&mut report.counts, eoserv_report.counts);
-                report.warnings.extend(eoserv_report.warnings);
+                extend_import_warnings(&mut report.warnings, &eoserv_report.warnings);
+                merge_sub_link(&mut report, &eoserv_report.link);
                 report.losses.extend(eoserv_report.losses);
                 report.conflicts.merge(eoserv_report.conflicts);
             }
@@ -1356,10 +1366,11 @@ pub fn import_selected(
             .map(|file| file.source_path.clone())
             .next()
             .unwrap_or_else(|| source.clone());
-        let client_report = client::import_with_policy(&files, project, policy)
+        let client_report = client::import_with_policy_mode(&files, project, policy, false)
             .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
         add_counts(&mut report.counts, client_report.counts);
-        report.warnings.extend(client_report.warnings);
+        extend_import_warnings(&mut report.warnings, &client_report.warnings);
+        merge_sub_link(&mut report, &client_report.link);
         report.passthrough.extend(client_report.passthrough);
         report.conflicts.merge(client_report.conflicts);
         for skipped in client_report.skipped {
@@ -1375,6 +1386,13 @@ pub fn import_selected(
         );
     }
     let _ = processed;
+    // Link every unresolved number in the whole project after all data sets:
+    // a map imported today also links quests and inns imported last week.
+    let final_link = eostudio_core::link::link_project(project);
+    report.link.merge_linked(&final_link);
+    report.link.dangling_refs = final_link.dangling_refs.clone();
+    report.link.dangling_warnings = final_link.dangling_warnings.clone();
+    report.warnings.extend(final_link.dangling_warnings);
     progress("Importing complete", 85);
     Ok(report)
 }
@@ -1689,5 +1707,633 @@ mod tests {
             "tooltip keeps the full source path: {}",
             row.tooltip(1)
         );
+    }
+
+    use eostudio_core::keys::Key;
+
+    fn selection_files(
+        files: &[InputFile],
+        rows: &[DiscoveryRow],
+        keep: impl Fn(&DataSetId) -> bool,
+    ) -> Vec<SelectedDataset> {
+        rows.iter()
+            .filter(|row| row.skipped_reason.is_none() && row.selectable() && keep(&row.id))
+            .map(|row| {
+                let candidate = &row.candidates[row.default_candidate];
+                let selected_files = candidate
+                    .files
+                    .iter()
+                    .map(|entry| {
+                        let input = files
+                            .iter()
+                            .find(|input| input.path == entry.source_path)
+                            .unwrap_or_else(|| panic!("source file {}", entry.source_path));
+                        SelectedFile {
+                            source_path: entry.source_path.clone(),
+                            import_path: entry.import_path.clone(),
+                            bytes: input.bytes.clone(),
+                        }
+                    })
+                    .collect();
+                SelectedDataset {
+                    id: row.id.clone(),
+                    label: row.label.clone(),
+                    format: candidate.format,
+                    replace_existing: true,
+                    files: selected_files,
+                }
+            })
+            .collect()
+    }
+
+    fn saved_project_bytes(project: &mut Project) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let fs = eostudio_core::project::MemoryFs::new();
+        project.save_bulk(&fs, "p").expect("save project");
+        fs.snapshot()
+            .into_iter()
+            .map(|(path, bytes)| (path.strip_prefix("p/").unwrap_or(&path).to_owned(), bytes))
+            .collect()
+    }
+
+    fn reference_target(
+        field: &eostudio_core::schema::Field,
+        fields: &[eostudio_core::schema::Field],
+        schema: &eostudio_core::schema::Schema,
+        record: &eostudio_core::record::Record,
+    ) -> Option<String> {
+        let presentation = field.presentation_for(record);
+        match presentation.reference.or_else(|| field.reference.clone())? {
+            eostudio_core::schema::FieldRef::Table(table) => Some(table),
+            eostudio_core::schema::FieldRef::Polymorphic { by, map } => {
+                let by_field = fields.iter().find(|candidate| candidate.name == by)?;
+                let eostudio_core::schema::FieldType::Enum { name } = &by_field.ty else {
+                    return None;
+                };
+                let variant = match record.get(&by)? {
+                    eostudio_core::record::Value::Enum(label) => label.clone(),
+                    eostudio_core::record::Value::Int(number) => {
+                        schema.enum_def(name)?.variant(*number)?.to_owned()
+                    }
+                    _ => return None,
+                };
+                map.get(&variant).cloned()
+            }
+        }
+    }
+
+    fn target_record_exists(
+        project: &Project,
+        table: &str,
+        key: &eostudio_core::keys::Key,
+    ) -> bool {
+        match table {
+            "maps" => project.map_documents.contains_key(key),
+            "quests" => project.quests.contains_key(key),
+            _ => project
+                .tables
+                .get(table)
+                .is_some_and(|records| records.contains_key(key)),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assert_value_linked(
+        project: &Project,
+        value: &eostudio_core::record::Value,
+        ty: &eostudio_core::schema::FieldType,
+        fields: &[eostudio_core::schema::Field],
+        schema: &eostudio_core::schema::Schema,
+        record: &eostudio_core::record::Record,
+        field: Option<&eostudio_core::schema::Field>,
+        path: &str,
+    ) {
+        use eostudio_core::record::{RefValue, Value};
+        use eostudio_core::schema::FieldType;
+        if let Some(field) = field
+            && matches!(ty, FieldType::Int { .. })
+            && field.reference.is_some()
+            && let Some(table) = reference_target(field, fields, schema, record)
+        {
+            let id = match value {
+                Value::Ref(RefValue::Dangling(id)) => Some(*id),
+                Value::Int(id) if *id > 0 => u32::try_from(*id).ok(),
+                _ => None,
+            };
+            if let Some(id) = id
+                && let Some(key) = project.lock.table(&table).and_then(|lock| lock.key_of(id))
+                && target_record_exists(project, &table, key)
+            {
+                panic!(
+                    "{path}: reference to {table} id {id} (`{key}`) is still an unresolved number: {value:?}"
+                );
+            }
+            return;
+        }
+        match (ty, value) {
+            (FieldType::List { item, .. }, Value::List(values)) => {
+                for (index, element) in values.iter().enumerate() {
+                    assert_value_linked(
+                        project,
+                        element,
+                        item,
+                        fields,
+                        schema,
+                        record,
+                        None,
+                        &format!("{path}[{index}]"),
+                    );
+                }
+            }
+            (FieldType::Struct(subfields), Value::Struct(inner)) => {
+                assert_record_linked(project, schema, subfields, inner, path);
+            }
+            _ => {}
+        }
+    }
+
+    fn assert_record_linked(
+        project: &Project,
+        schema: &eostudio_core::schema::Schema,
+        fields: &[eostudio_core::schema::Field],
+        record: &eostudio_core::record::Record,
+        prefix: &str,
+    ) {
+        for field in fields {
+            let Some(value) = record.get(&field.name) else {
+                continue;
+            };
+            let path = if prefix.is_empty() {
+                field.name.clone()
+            } else {
+                format!("{prefix}.{}", field.name)
+            };
+            assert_value_linked(
+                project,
+                value,
+                &field.ty,
+                fields,
+                schema,
+                record,
+                Some(field),
+                &path,
+            );
+        }
+    }
+
+    fn assert_project_linked(project: &Project) {
+        for (table, records) in &project.tables {
+            let Some(schema) = project.schema(table) else {
+                continue;
+            };
+            for (key, record) in records {
+                assert_record_linked(
+                    project,
+                    schema,
+                    &schema.fields,
+                    record,
+                    &format!("{table}/{key}"),
+                );
+            }
+        }
+        for (table, by_owner) in &project.attached {
+            let Some(schema) = project.schema(table) else {
+                continue;
+            };
+            for (owner, records) in by_owner {
+                for (index, record) in records.iter().enumerate() {
+                    assert_record_linked(
+                        project,
+                        schema,
+                        &schema.fields,
+                        record,
+                        &format!("{table}/{owner}[{index}]"),
+                    );
+                }
+            }
+        }
+        if let Some(schema) = project.map_schema() {
+            for (key, map) in &project.map_documents {
+                assert_record_linked(
+                    project,
+                    schema,
+                    &schema.fields,
+                    &map.header,
+                    &format!("maps/{key}.map"),
+                );
+                if let Some(map_schema) = &schema.map {
+                    for layer in &map_schema.entity_layers {
+                        if let Some(records) = map.entity_layers.get(&layer.key) {
+                            for (index, record) in records.iter().enumerate() {
+                                assert_record_linked(
+                                    project,
+                                    schema,
+                                    &layer.fields,
+                                    record,
+                                    &format!("maps/{key}.{}[{index}]", layer.key),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Every typed numeric quest argument whose record exists must be a
+        // symbolic reference already.
+        let env = project.quest_env();
+        for (key, source) in &project.quests {
+            let dialect = eostudio_core::quest::language_dialect(source.dialect);
+            let parsed = eostudio_quest::parse(&source.text, dialect);
+            for state in &parsed.ast.states {
+                for entry in &state.entries {
+                    for call in entry.calls() {
+                        let role = if entry
+                            .condition
+                            .as_ref()
+                            .is_some_and(|condition| std::ptr::eq(condition, call))
+                        {
+                            eostudio_quest::CallKind::Rule
+                        } else {
+                            eostudio_quest::CallKind::Action
+                        };
+                        let definition = match project
+                            .quest_catalog
+                            .classify_call(&call.name, role, dialect)
+                        {
+                            eostudio_quest::catalog::CallClassification::Valid(definition) => {
+                                definition
+                            }
+                            _ => continue,
+                        };
+                        for (index, arg) in call.args.iter().enumerate() {
+                            let Some(param) = definition.param(index) else {
+                                break;
+                            };
+                            if param.ty.ref_kind().is_none() {
+                                continue;
+                            }
+                            if let eostudio_quest::ArgValue::Int(id) = &arg.value
+                                && eostudio_quest::QuestEnv::format_ref(&env, param.ty, *id)
+                                    .is_some()
+                            {
+                                panic!(
+                                    "quest {key} call {} has raw {id} in {} argument ({}); expected a symbolic reference",
+                                    call.raw_name,
+                                    param.name,
+                                    param.ty.name()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn import_selections(selections: &[SelectedDataset], name: &str) -> Result<Project, FlowError> {
+        let mut project = Project::from_preset("0.3.x", name).expect("preset");
+        import_selected(selections, &mut project, &mut |_, _| {})?;
+        Ok(project)
+    }
+
+    #[test]
+    fn real_data_import_links_every_reference_in_every_order() {
+        let Some(server) = eostudio_testdata::server() else {
+            eprintln!(
+                "skipping real_data_import_links_every_reference_in_every_order: missing test data"
+            );
+            return;
+        };
+        let files = read_tree(&server);
+        let discovery = detect(&files);
+        let all = selection_files(&files, &discovery.rows, |_| true);
+        assert!(!all.is_empty(), "detected selections");
+        assert!(
+            all.iter().any(
+                |selection| matches!(selection.id, DataSetId::Table(ref table) if table == "shops")
+            ),
+            "shops detected"
+        );
+
+        // One-shot vanilla import of the same files is the reference result.
+        let vanilla_files: Vec<vanilla::VanillaFile> = all
+            .iter()
+            .flat_map(|selection| {
+                selection.files.iter().map(|file| vanilla::VanillaFile {
+                    path: file.import_path.clone(),
+                    bytes: file.bytes.clone(),
+                })
+            })
+            .collect();
+        let mut base = Project::from_preset("0.3.x", "Links").expect("preset");
+        vanilla::import(&vanilla_files, &mut base).expect("one-shot vanilla import");
+        assert_project_linked(&base);
+        let base_bytes = saved_project_bytes(&mut base);
+
+        let all_bytes = saved_project_bytes(&mut import_selections(&all, "Links").expect("all"));
+        assert_eq!(
+            all_bytes, base_bytes,
+            "import_selected one-shot matches vanilla::import"
+        );
+        assert!(
+            all_bytes.keys().any(|path| path.starts_with("npcs/")),
+            "project has NPC records"
+        );
+
+        let mut reversed = all.clone();
+        reversed.reverse();
+        let reversed_bytes =
+            saved_project_bytes(&mut import_selections(&reversed, "Links").expect("reversed"));
+        assert_eq!(
+            reversed_bytes, base_bytes,
+            "selection order does not change the project"
+        );
+
+        // Everything but maps, then maps in a later import.
+        let without_maps: Vec<SelectedDataset> = all
+            .iter()
+            .filter(|selection| !matches!(selection.id, DataSetId::Map(_)))
+            .cloned()
+            .collect();
+        let only_maps: Vec<SelectedDataset> = all
+            .iter()
+            .filter(|selection| matches!(selection.id, DataSetId::Map(_)))
+            .cloned()
+            .collect();
+        let mut split = Project::from_preset("0.3.x", "Links").expect("preset");
+        import_selected(&without_maps, &mut split, &mut |_, _| {}).expect("first import");
+        import_selected(&only_maps, &mut split, &mut |_, _| {}).expect("maps import");
+        assert_project_linked(&split);
+        let split_bytes = saved_project_bytes(&mut split);
+        assert_eq!(
+            split_bytes, base_bytes,
+            "maps imported later still link quests and inns"
+        );
+
+        // Quests first, then everything else.
+        let only_quests: Vec<SelectedDataset> = all
+            .iter()
+            .filter(|selection| matches!(selection.id, DataSetId::Quest(_)))
+            .cloned()
+            .collect();
+        let without_quests: Vec<SelectedDataset> = all
+            .iter()
+            .filter(|selection| !matches!(selection.id, DataSetId::Quest(_)))
+            .cloned()
+            .collect();
+        let mut quests_first = Project::from_preset("0.3.x", "Links").expect("preset");
+        import_selected(&only_quests, &mut quests_first, &mut |_, _| {}).expect("quests import");
+        import_selected(&without_quests, &mut quests_first, &mut |_, _| {}).expect("rest import");
+        assert_project_linked(&quests_first);
+        let quests_first_bytes = saved_project_bytes(&mut quests_first);
+        assert_eq!(
+            quests_first_bytes, base_bytes,
+            "quests imported before their targets still link"
+        );
+    }
+
+    fn encode_pub_bytes(
+        preset: &str,
+        table: &str,
+        magic: &str,
+        records: &[eostudio_core::record::Record],
+    ) -> Vec<u8> {
+        let schema = presets::load_table(preset, table).expect("schema");
+        let header = codec::Header {
+            magic: Some(magic.to_owned()),
+            checksums: Vec::new(),
+            record_count: None,
+            version: None,
+        };
+        codec::encode(&schema, vanilla::VANILLA_LAYOUT, &header, records).expect("encode pub")
+    }
+
+    fn blank(schema: &eostudio_core::schema::Schema) -> eostudio_core::record::Record {
+        let blank = eostudio_core::record::default_record(schema);
+        eostudio_core::record::refs_to_ids(&blank, schema, &|_, _| None).expect("raw blank")
+    }
+
+    fn minimal_map_bytes(preset: &str, name: &str) -> Vec<u8> {
+        let schema = presets::load_table(preset, "maps").expect("maps schema");
+        let mut map = eostudio_core::map_model::MapDocument::empty(&schema);
+        eostudio_core::map_model::set_map_name(&mut map, &schema, name);
+        eostudio_core::map_model::set_map_size(&mut map, &schema, 10, 10);
+        crate::emf::encode_map(&schema, EMF_LAYOUT, "maps/00001.emf", &map).expect("encode map")
+    }
+
+    fn synthetic_link_files(preset: &str) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        // First import: only the caller quest, before every target exists.
+        let quest_caller = "main\n{\n\tquestname \"Caller\"\n\tversion 2\n}\n\nstate begin\n{\n\taction GiveItem( 1 )\n\taction SetMap( 1, 2, 3 )\n\taction AddNpcText( 1, \"hi\" )\n\taction StartQuest( 2 )\n\taction End()\n}\n"
+            .as_bytes()
+            .to_vec();
+        let first = vec![quest_caller];
+
+        // Second import: item + class, NPC + shop, map, target quest.
+        let items_schema = presets::load_table(preset, "items").unwrap();
+        let mut sword = blank(&items_schema);
+        sword.insert(
+            "name".into(),
+            eostudio_core::record::Value::Str("Sword".into()),
+        );
+        sword.insert(
+            "class_requirement".into(),
+            eostudio_core::record::Value::Int(2),
+        );
+        let item = encode_pub_bytes(preset, "items", "EIF", &[sword]);
+
+        let classes_schema = presets::load_table(preset, "classes").unwrap();
+        let mut alpha = blank(&classes_schema);
+        alpha.insert(
+            "name".into(),
+            eostudio_core::record::Value::Str("Alpha".into()),
+        );
+        let mut beta = blank(&classes_schema);
+        beta.insert(
+            "name".into(),
+            eostudio_core::record::Value::Str("Beta".into()),
+        );
+        let classes = encode_pub_bytes(preset, "classes", "ECF", &[alpha, beta]);
+
+        let npcs_schema = presets::load_table(preset, "npcs").unwrap();
+        let mut witch = blank(&npcs_schema);
+        witch.insert(
+            "name".into(),
+            eostudio_core::record::Value::Str("Witch".into()),
+        );
+        witch.insert(
+            "type".into(),
+            eostudio_core::record::Value::Enum("Shop".into()),
+        );
+        witch.insert("behavior_id".into(), eostudio_core::record::Value::Int(1));
+        let mut ayla = blank(&npcs_schema);
+        ayla.insert(
+            "name".into(),
+            eostudio_core::record::Value::Str("Ayla".into()),
+        );
+        ayla.insert(
+            "type".into(),
+            eostudio_core::record::Value::Enum("Quest".into()),
+        );
+        ayla.insert("behavior_id".into(), eostudio_core::record::Value::Int(1));
+        let npcs = encode_pub_bytes(preset, "npcs", "ENF", &[witch, ayla]);
+
+        let map = minimal_map_bytes(preset, "Aeven");
+        let quest_target = "main\n{\n\tquestname \"Target\"\n\tversion 2\n}\n\nstate begin\n{\n\taction End()\n}\n"
+            .as_bytes()
+            .to_vec();
+
+        let shops_schema = presets::load_table(preset, "shops").unwrap();
+        let mut shop = blank(&shops_schema);
+        shop.insert("behavior_id".into(), eostudio_core::record::Value::Int(1));
+        shop.insert(
+            "name".into(),
+            eostudio_core::record::Value::Str("Witch Shop".into()),
+        );
+        let deep_header = codec::Header {
+            magic: Some("ESF".to_owned()),
+            checksums: Vec::new(),
+            record_count: None,
+            version: None,
+        };
+        let deep_shop = codec::encode(&shops_schema, deep::DEEP_LAYOUT, &deep_header, &[shop])
+            .expect("encode deep shop");
+
+        let second = vec![
+            item,
+            classes,
+            npcs,
+            map,
+            quest_target,
+            deep_shop,
+            b"Version = 2\n1.name = Witch Shop\n".to_vec(),
+        ];
+        (first, second)
+    }
+
+    fn assert_synthetic_links(project: &Project) {
+        use eostudio_core::record::{RefValue, Value};
+        assert_eq!(
+            project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+            Value::Ref(RefValue::Key(Key::new("beta").unwrap()))
+        );
+        assert_eq!(
+            project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+            Value::Ref(RefValue::Key(Key::new("witch_shop").unwrap()))
+        );
+        assert_eq!(
+            project.tables["npcs"][&Key::new("ayla").unwrap()]["behavior_id"],
+            Value::Ref(RefValue::Key(Key::new("quest_0001").unwrap()))
+        );
+        let caller = &project.quests[&Key::new("quest_0001").unwrap()].text;
+        assert!(caller.contains("GiveItem( @item:sword )"), "{caller}");
+        assert!(caller.contains("SetMap( @map:aeven, 2, 3 )"), "{caller}");
+        assert!(
+            caller.contains("AddNpcText( @npc:ayla, \"hi\" )"),
+            "{caller}"
+        );
+        assert!(
+            caller.contains("StartQuest( @quest:quest_0002 )"),
+            "{caller}"
+        );
+    }
+
+    #[test]
+    fn eoserv_synthetic_import_links_when_targets_arrive_later() {
+        let (first, second) = synthetic_link_files("0.3.x");
+        let mut project = Project::from_preset("0.3.x", "EOSERV Links").expect("preset");
+        // First import: caller quest only.
+        eoserv::import_with_policy(
+            &[EoservFile {
+                path: "quests/00001.eqf".into(),
+                bytes: first[0].clone(),
+            }],
+            &mut project,
+            ConflictPolicy::Overwrite,
+        )
+        .expect("first EOSERV import");
+        assert!(
+            project.quests[&Key::new("quest_0001").unwrap()]
+                .text
+                .contains("GiveItem( 1 )")
+        );
+
+        let files = vec![
+            EoservFile {
+                path: "pub/dat001.eif".into(),
+                bytes: second[0].clone(),
+            },
+            EoservFile {
+                path: "pub/dat001.ecf".into(),
+                bytes: second[1].clone(),
+            },
+            EoservFile {
+                path: "pub/dtn001.enf".into(),
+                bytes: second[2].clone(),
+            },
+            EoservFile {
+                path: "maps/00001.emf".into(),
+                bytes: second[3].clone(),
+            },
+            EoservFile {
+                path: "quests/00002.eqf".into(),
+                bytes: second[4].clone(),
+            },
+            EoservFile {
+                path: "shops.ini".into(),
+                bytes: second[6].clone(),
+            },
+        ];
+        eoserv::import_with_policy(&files, &mut project, ConflictPolicy::Overwrite)
+            .expect("second EOSERV import");
+        assert_synthetic_links(&project);
+    }
+
+    #[test]
+    fn deep_synthetic_import_links_when_targets_arrive_later() {
+        let (first, second) = synthetic_link_files("0.3.x");
+        let mut project = Project::from_preset("0.3.x", "Deep Links").expect("preset");
+        deep::import_with_policy(
+            &[DeepFile {
+                path: "quests/00001.eqf".into(),
+                bytes: first[0].clone(),
+            }],
+            &mut project,
+            ConflictPolicy::Overwrite,
+        )
+        .expect("first Deep import");
+        assert!(
+            project.quests[&Key::new("quest_0001").unwrap()]
+                .text
+                .contains("GiveItem( 1 )")
+        );
+
+        let files = vec![
+            DeepFile {
+                path: "pub/dat001.eif".into(),
+                bytes: second[0].clone(),
+            },
+            DeepFile {
+                path: "pub/dat001.ecf".into(),
+                bytes: second[1].clone(),
+            },
+            DeepFile {
+                path: "pub/dtn001.enf".into(),
+                bytes: second[2].clone(),
+            },
+            DeepFile {
+                path: "maps/00001.emf".into(),
+                bytes: second[3].clone(),
+            },
+            DeepFile {
+                path: "quests/00002.eqf".into(),
+                bytes: second[4].clone(),
+            },
+            DeepFile {
+                path: "pub/serv_shops.epf".into(),
+                bytes: second[5].clone(),
+            },
+        ];
+        deep::import_with_policy(&files, &mut project, ConflictPolicy::Overwrite)
+            .expect("second Deep import");
+        assert_synthetic_links(&project);
     }
 }
