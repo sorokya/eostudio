@@ -75,6 +75,8 @@ pub mod edit {
     pub const FIND_NEXT: usize = 13;
     pub const FIND_PREVIOUS: usize = 14;
     pub const GOTO: usize = 16;
+    /// Edit > Insert Reference… (after a separator at 17).
+    pub const INSERT_REFERENCE: usize = 18;
 }
 
 /// View submenu item indices.
@@ -212,7 +214,9 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(command(CommandId::FindNext))
                 .item(command(CommandId::FindPrevious))
                 .separator()
-                .item(command(CommandId::GoTo)),
+                .item(command(CommandId::GoTo))
+                .separator()
+                .item(command(CommandId::InsertReference)),
         )
         .submenu(
             "&View",
@@ -519,6 +523,18 @@ pub fn set_edit_commands(ui: &mut Ui<Msg>, form: FormId, can_undo: bool, can_red
         if let Some(item) = items.items_mut().get_mut(edit::REDO) {
             item.set_enabled(can_redo);
         }
+    }
+}
+
+/// Enables Edit > Insert Reference… while a quest editor is active.
+pub fn set_insert_reference_command(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::EDIT))
+        .and_then(MenuItem::submenu_mut)
+        && let Some(item) = items.items_mut().get_mut(edit::INSERT_REFERENCE)
+    {
+        item.set_enabled(enabled);
     }
 }
 

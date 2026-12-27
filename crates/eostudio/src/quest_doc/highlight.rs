@@ -1,14 +1,14 @@
 //! Quest source highlighting, reference chips and diagnostic squiggles.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use bevel::{Chip, Color, Decoration, DecorationStyle, Image, Span};
-use eostudio_quest::{
-    Analysis, CallKind, Diagnostic, Dialect, ParamType, Severity, Token, TokenKind, lex,
-};
+use eostudio_quest::{Analysis, Dialect, ParamType, RefKind, Token, TokenKind, lex};
 
 use super::env::QuestEnvView;
+use super::issues::QuestIssue;
+use super::refs::RefOccurrence;
 
 const KEYWORD: Color = Color::rgb(0x00_00_80);
 const STATE: Color = Color::rgb(0x00_70_70);
@@ -22,10 +22,6 @@ const REFERENCE: Color = Color::rgb(0x10_30_70);
 const CHIP_BACKGROUND: Color = Color::rgb(0xe6_ee_fa);
 const CHIP_BORDER: Color = Color::rgb(0x80_98_c0);
 const CHIP_TEXT: Color = Color::rgb(0x10_30_70);
-
-const ERROR_COLOR: Color = Color::rgb(0xc0_00_00);
-const WARNING_COLOR: Color = Color::rgb(0x00_80_00);
-const INFO_COLOR: Color = Color::rgb(0x00_60_c0);
 
 #[derive(Debug)]
 struct HighlightSets {
@@ -190,33 +186,13 @@ fn line_text<'a>(source: &'a str, starts: &[usize], line: usize) -> &'a str {
     source.get(start..end.max(start)).unwrap_or("")
 }
 
-/// Builds the diagnostic squiggles for an analysis (errors red, warnings green, info blue).
-pub fn decorations(analysis: &Analysis) -> Vec<Decoration> {
-    let source = analysis.source();
-    let starts = line_starts(source);
-    let mut out = Vec::new();
-    for diagnostic in &analysis.diagnostics {
-        let color = match diagnostic.severity {
-            Severity::Error => ERROR_COLOR,
-            Severity::Warning => WARNING_COLOR,
-            Severity::Info => INFO_COLOR,
-        };
-        let hint = format!("{}: {}", diagnostic.severity.as_str(), diagnostic.message);
-        for decoration in diagnostic_decorations(diagnostic, source, &starts, color, &hint) {
-            out.push(decoration);
-        }
-    }
-    out
-}
-
-fn diagnostic_decorations(
-    diagnostic: &Diagnostic,
+fn decorations_for(
+    issue: &QuestIssue,
     source: &str,
     starts: &[usize],
-    color: Color,
     hint: &str,
 ) -> Vec<Decoration> {
-    let span = diagnostic.span;
+    let span = issue.span;
     let start_byte = span.start.min(source.len());
     let end_byte = span.end.max(start_byte).min(source.len());
     let start_line = line_of(starts, start_byte);
@@ -225,6 +201,7 @@ fn diagnostic_decorations(
     } else {
         start_line
     };
+    let color = issue.color();
     let mut out = Vec::new();
     for line_index in start_line..=end_line {
         let line = line_text(source, starts, line_index);
@@ -254,64 +231,68 @@ fn diagnostic_decorations(
     out
 }
 
-/// Builds the chips for symbolic references in the source.
-pub fn chips(analysis: &Analysis, snapshot: &QuestEnvView<'_>) -> Vec<Chip> {
+/// Builds decorations for issues against their source text.
+pub fn decorations_for_source(issues: &[QuestIssue], source: &str) -> Vec<Decoration> {
+    let starts = line_starts(source);
+    let mut out = Vec::new();
+    for issue in issues {
+        let hint = issue.hint();
+        out.extend(decorations_for(issue, source, &starts, &hint));
+    }
+    out
+}
+
+/// A chip plus the reference token it draws.
+#[derive(Debug, Clone)]
+pub struct ChipRef {
+    /// Byte span of the reference token in the source.
+    pub span: eostudio_quest::Span,
+    pub kind: RefKind,
+    pub key: String,
+    pub param: ParamType,
+}
+
+/// Builds the chips for resolved symbolic references and the metadata the app maps back to
+/// the source tokens.
+pub fn chips(
+    analysis: &Analysis,
+    snapshot: &QuestEnvView<'_>,
+    occurrences: &[RefOccurrence],
+) -> (Vec<Chip>, Vec<ChipRef>) {
     let source = analysis.source();
     let starts = line_starts(source);
-    let dialect = analysis.dialect();
-    let mut param_by_span: HashMap<(usize, usize), ParamType> = HashMap::new();
-    for state in &analysis.ast().states {
-        for entry in &state.entries {
-            let mut calls = Vec::new();
-            if let Some(condition) = &entry.condition {
-                calls.push((condition, CallKind::Rule));
-            }
-            if let Some(action) = entry.action_call() {
-                calls.push((action, CallKind::Action));
-            }
-            for (call, role) in calls {
-                let eostudio_quest::catalog::CallClassification::Valid(definition) =
-                    snapshot.catalog().classify_call(&call.name, role, dialect)
-                else {
-                    continue;
-                };
-                for (index, arg) in call.args.iter().enumerate() {
-                    if let Some(param) = definition.param(index)
-                        && arg.value.is_ref()
-                    {
-                        param_by_span.insert((arg.span.start, arg.span.end), param.ty);
-                    }
-                }
-            }
+    let mut chips = Vec::new();
+    let mut refs = Vec::new();
+    for occurrence in occurrences {
+        if !occurrence.resolved {
+            continue;
         }
-    }
-    let mut out = Vec::new();
-    for token in &analysis.parsed.tokens {
-        let TokenKind::Ref(reference) = &token.kind else {
+        let Some(label) = occurrence.display.clone() else {
             continue;
         };
-        let line_index = line_of(&starts, token.span.start.min(source.len()));
+        let token_start = occurrence.span.start.min(source.len());
+        let line_index = line_of(&starts, token_start);
         let line = line_text(source, &starts, line_index);
-        let start = char_col(line, token.span.start.saturating_sub(starts[line_index]));
-        let end_byte = token.span.end.min(source.len());
+        let start = char_col(line, token_start.saturating_sub(starts[line_index]));
+        let end_byte = occurrence.span.end.min(source.len());
         let end = char_col(line, end_byte.saturating_sub(starts[line_index]));
         if end <= start {
             continue;
         }
-        let param = param_by_span
-            .get(&(token.span.start, token.span.end))
-            .copied()
-            .unwrap_or_else(|| ParamType::from_ref_kind(reference.kind));
-        let Some(label) = snapshot.resolved_display(param, &reference.key) else {
-            continue;
-        };
-        let icon: Image = snapshot.icon(reference.kind, &reference.key);
-        out.push(
-            Chip::new((line_index, start, end), CHIP_BACKGROUND)
-                .label(label, CHIP_TEXT)
+        let icon: Image = snapshot.icon(occurrence.kind, &occurrence.key);
+        let range = (line_index, start, end);
+        chips.push(
+            Chip::new(range, CHIP_BACKGROUND)
+                .label(label.clone(), CHIP_TEXT)
                 .border(CHIP_BORDER)
                 .image(icon),
         );
+        refs.push(ChipRef {
+            span: occurrence.span,
+            kind: occurrence.kind,
+            key: occurrence.key.clone(),
+            param: occurrence.param,
+        });
     }
-    out
+    (chips, refs)
 }

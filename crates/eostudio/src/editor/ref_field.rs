@@ -979,7 +979,7 @@ pub(crate) fn map_picker_rows(
     (entries, rows)
 }
 
-fn build_picker_rows(
+pub(crate) fn build_picker_rows(
     project: &Project,
     table: &str,
     service: Option<&ThumbService>,
@@ -1105,7 +1105,7 @@ fn table_records(project: &Project, table: &str) -> Vec<PickerRecord> {
                 let id = project.lock.table(table).and_then(|lock| lock.id_of(key));
                 out.push(PickerRecord {
                     key: key.clone(),
-                    name: key.as_str().to_owned(),
+                    name: crate::display::quest_name(project, key),
                     id,
                     icon_key: None,
                 });
