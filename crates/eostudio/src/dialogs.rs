@@ -273,7 +273,7 @@ impl DeleteTarget {
 /// The open D17 delete-confirmation dialog.
 pub struct DeleteDialog {
     pub form: FormId,
-    pub target: DeleteTarget,
+    pub targets: Vec<DeleteTarget>,
 }
 
 /// What a tree Rename key action targets.
@@ -446,49 +446,50 @@ pub fn show_delete_dialog(
     owner: FormId,
     project: &Project,
     refs: &RefIndex,
-    target: DeleteTarget,
+    targets: Vec<DeleteTarget>,
     thumbs: Option<&ThumbService>,
 ) -> DeleteDialog {
-    let name = target_display_name(project, &target);
-    let help_file = target.help_file().map(str::to_owned);
-    let help_links = help_file
-        .as_deref()
-        .and_then(crate::help_doc::help_stem)
-        .map(|stem| crate::help_doc::help_links_to(project, stem))
-        .unwrap_or_default();
-    let sites: Vec<eostudio_core::index::RefSite> = match target.key() {
-        Some(key) => refs.refs_to(target.table(), key).to_vec(),
-        None => Vec::new(),
-    };
-    let count = if help_file.is_some() {
-        help_links.len()
+    let multiple = targets.len() > 1;
+    let first = targets.first().expect("a delete target");
+    let name = if multiple {
+        format!("{} selected items", targets.len())
     } else {
-        sites.len()
+        target_display_name(project, first)
     };
-
-    // Build grouped rows: kind -> list of (caption, image, click message).
+    let help_file = first.help_file().map(str::to_owned);
+    let single_help = !multiple && help_file.is_some();
     let mut groups: std::collections::BTreeMap<String, Vec<(String, Image, Msg)>> =
         std::collections::BTreeMap::new();
-    if help_file.is_some() {
-        let image = table_icon("");
-        for link in &help_links {
-            let page = crate::help_doc::help_stem(&link.file).unwrap_or(&link.file);
-            let caption = format!(
-                "{} \u{2014} line {}: {}",
-                crate::display::help_page_title(page),
-                link.line,
-                link.text
-            );
-            groups.entry("Help Pages".to_owned()).or_default().push((
-                caption,
-                image.clone(),
-                Msg::Tree(TreeMsg::DeleteOpenHelp {
-                    file: link.file.clone(),
-                    line: link.line,
-                }),
-            ));
+    let mut count = 0usize;
+    for target in &targets {
+        if let Some(file) = target.help_file() {
+            let links = crate::help_doc::help_stem(file)
+                .map(|stem| crate::help_doc::help_links_to(project, stem))
+                .unwrap_or_default();
+            count += links.len();
+            let image = table_icon("");
+            for link in &links {
+                let page = crate::help_doc::help_stem(&link.file).unwrap_or(&link.file);
+                let caption = format!(
+                    "{} \u{2014} line {}: {}",
+                    crate::display::help_page_title(page),
+                    link.line,
+                    link.text
+                );
+                groups.entry("Help Pages".to_owned()).or_default().push((
+                    caption,
+                    image.clone(),
+                    Msg::Tree(TreeMsg::DeleteOpenHelp {
+                        file: link.file.clone(),
+                        line: link.line,
+                    }),
+                ));
+            }
+            continue;
         }
-    } else {
+        let Some(key) = target.key() else { continue };
+        let sites: Vec<eostudio_core::index::RefSite> = refs.refs_to(target.table(), key).to_vec();
+        count += sites.len();
         for site in &sites {
             let kind = delete_site_kind(site);
             let caption = delete_site_caption(project, site);
@@ -536,13 +537,18 @@ pub fn show_delete_dialog(
     };
     let title_y = 10;
     let detail_y = 48;
-    let section_y = 88;
-    let scroll_y = 106;
+    let detail_height = if multiple { 52 } else { 34 };
+    let section_y = detail_y + detail_height + 6;
+    let scroll_y = section_y + 18;
     let buttons_y = scroll_y + scroll_height + 12;
     let height = buttons_y + 23 + 30;
     let mut form = ui
         .form()
-        .caption(format!("Delete {}", name))
+        .caption(if multiple {
+            format!("Delete {} Items", targets.len())
+        } else {
+            format!("Delete {}", name)
+        })
         .size(width, height)
         .border(BorderStyle::ResizableDialog)
         .modal(owner)
@@ -551,7 +557,9 @@ pub fn show_delete_dialog(
     let warning_icon = bevel::MessageIcon::Warning
         .image()
         .unwrap_or_else(|| eostudio::icons::image(eostudio::icons::Icon::Warning));
-    let title = if help_file.is_some() {
+    let title = if multiple {
+        format!("Delete {} selected items", targets.len())
+    } else if single_help {
         format!("Delete help page {name}")
     } else {
         format!("Delete {name}")
@@ -563,8 +571,24 @@ pub fn show_delete_dialog(
             .image(warning_icon)
             .bounds(14, title_y, width - 28, 32),
     );
-    let noun = crate::display::table_singular_noun(target.table());
-    let detail = if help_file.is_some() {
+    let noun = crate::display::table_singular_noun(first.table());
+    let detail = if multiple {
+        let names: Vec<String> = targets
+            .iter()
+            .map(|target| target_display_name(project, target))
+            .collect();
+        let mut listed: Vec<String> = names.iter().take(3).cloned().collect();
+        if names.len() > 3 {
+            listed.push(format!("and {} more", names.len() - 3));
+        }
+        let list = listed.join(", ");
+        let references = match count {
+            0 => "Nothing else references them. You can undo this.".to_owned(),
+            1 => "1 place will point to a missing record. Nothing else is deleted. You can undo this.".to_owned(),
+            count => format!("{count} places will point to missing records. Nothing else is deleted. You can undo this."),
+        };
+        format!("Delete {list}. {references}")
+    } else if single_help {
         match count {
             0 => "No help page links to this page. You can undo this.".to_owned(),
             1 => "1 line in another help page will point to a missing page. You can undo this."
@@ -588,10 +612,10 @@ pub fn show_delete_dialog(
         Label::new(detail)
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(14, detail_y, width - 28, 34),
+            .bounds(14, detail_y, width - 28, detail_height),
     );
     form.add(
-        Label::new(if help_file.is_some() {
+        Label::new(if single_help {
             format!("Linking pages ({count})")
         } else {
             format!("References ({count})")
@@ -662,7 +686,7 @@ pub fn show_delete_dialog(
     form.ui().focus(cancel);
     DeleteDialog {
         form: form.id(),
-        target,
+        targets,
     }
 }
 
@@ -789,7 +813,7 @@ pub fn show_rename_key_dialog(
         .caption(if is_help {
             "Rename Help Page"
         } else {
-            "Rename Key"
+            "Rename File Key"
         })
         .size(width, height)
         .border(BorderStyle::Dialog)

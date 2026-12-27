@@ -20,6 +20,66 @@ pub const DEFAULT_SIMULATION_KILLS: u64 = 100_000;
 /// deterministic across runs.
 pub const DEFAULT_SIMULATION_SEED: u32 = 1;
 
+/// One percent of drop chance in the canonical 1/64000 rate.
+///
+/// The original server rolls once in 64,000 (`eo-verity
+/// server/src/game/Npcvalues.cpp:256-286`), so one percent is 640 units
+/// (`eo-verity/docs/server/EOSERV_IMPORT.md` §5: rate = percent × 640).
+pub const RATE_PER_PERCENT: f64 = 640.0;
+
+/// Converts a chance percentage to the canonical 1/64000 rate, rounding to the
+/// nearest integer and clamping to 0..=100% (0..=64000). Non-finite input maps
+/// to 0, matching the import rule (`eo-verity/docs/server/EOSERV_IMPORT.md` §5).
+pub fn percent_to_rate(percent: f64) -> i64 {
+    let scaled = (percent * RATE_PER_PERCENT).round();
+    if !scaled.is_finite() {
+        return 0;
+    }
+    scaled.clamp(0.0, DROP_ROLL_RANGE as f64) as i64
+}
+
+/// Parses plain percentage text as shown in the drop grid ("2.5%", "2.5" or
+/// "2,5%") and returns the stored 1/64000 rate. Values outside 0..=100% are
+/// refused rather than clamped; only imports clamp.
+pub fn parse_percent_text(text: &str) -> Result<i64, String> {
+    let trimmed = text.trim();
+    let number = trimmed.strip_suffix('%').map(str::trim).unwrap_or(trimmed);
+    if number.is_empty() {
+        return Err(format!("`{}` is not a percentage", trimmed));
+    }
+    let normalized = if number.matches(',').count() == 1 && !number.contains('.') {
+        number.replace(',', ".")
+    } else {
+        number.to_owned()
+    };
+    let percent = normalized
+        .parse::<f64>()
+        .map_err(|_| format!("`{}` is not a percentage", trimmed))?;
+    if !percent.is_finite() {
+        return Err(format!("`{}` is not a percentage", trimmed));
+    }
+    if !(0.0..=100.0).contains(&percent) {
+        return Err(format!("`{}` must be between 0% and 100%", trimmed));
+    }
+    Ok(percent_to_rate(percent))
+}
+
+/// Formats a stored 1/64000 rate as a percentage with at least two decimals and
+/// a third when needed so the text parses back to the same stored rate.
+pub fn format_percent(rate: i64) -> String {
+    let percent = rate as f64 * 100.0 / DROP_ROLL_RANGE as f64;
+    let round_trip = |text: &str| -> Option<i64> {
+        let value = text.trim_end_matches('%').parse::<f64>().ok()?;
+        Some((value * RATE_PER_PERCENT).round() as i64)
+    };
+    let two = format!("{percent:.2}%");
+    if round_trip(&two) == Some(rate) {
+        two
+    } else {
+        format!("{percent:.3}%")
+    }
+}
+
 /// Returns each drop's effective rate after truncating the list at 64000 in
 /// list order.
 ///
@@ -213,6 +273,37 @@ mod tests {
             rate,
             min_amount: 1,
             max_amount: 1,
+        }
+    }
+
+    #[test]
+    fn percent_text_converts_with_the_640_rule() {
+        assert_eq!(super::parse_percent_text("2.5%"), Ok(1600));
+        assert_eq!(super::parse_percent_text("2.5"), Ok(1600));
+        assert_eq!(super::parse_percent_text("2,5%"), Ok(1600));
+        assert_eq!(super::parse_percent_text(" 100 % "), Ok(64_000));
+        assert_eq!(super::parse_percent_text("0"), Ok(0));
+        assert!(super::parse_percent_text("-5").is_err());
+        assert!(super::parse_percent_text("150").is_err());
+        assert!(super::parse_percent_text("100.01%").is_err());
+        assert_eq!(super::parse_percent_text("0.0015625"), Ok(1));
+        assert!(super::parse_percent_text("abc").is_err());
+        assert!(super::parse_percent_text("").is_err());
+        assert!(super::parse_percent_text("%").is_err());
+        assert!(super::parse_percent_text("1,2,3").is_err());
+        assert_eq!(super::percent_to_rate(150.0), 64_000, "imports still clamp");
+        assert_eq!(super::format_percent(19_200), "30.00%");
+        assert_eq!(super::format_percent(1), "0.002%");
+        assert_eq!(super::format_percent(14_000), "21.875%");
+        assert_eq!(super::format_percent(50_000), "78.125%");
+        assert_eq!(super::format_percent(102_400), "160.00%");
+        assert_eq!(super::format_percent(64_001), "100.002%");
+        for rate in 0..=64_000 {
+            assert_eq!(
+                super::parse_percent_text(&super::format_percent(rate)),
+                Ok(rate),
+                "every rate round-trips through its displayed percentage"
+            );
         }
     }
 

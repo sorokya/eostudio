@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use bevel::{Image, Sender};
-use eostudio_core::project::{Fs, GFX_DIR, Project};
+use eostudio_core::project::{Fs, GFX_DIR, Project, SeenContentTracker};
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_core::{gfx_ids, gfx_lib};
@@ -150,6 +150,7 @@ where
 pub struct GfxFsSource {
     fs: Arc<dyn Fs>,
     root: String,
+    content_tracker: Option<SeenContentTracker>,
 }
 
 impl GfxFsSource {
@@ -157,7 +158,18 @@ impl GfxFsSource {
     pub fn new(fs: Arc<dyn Fs>, root: impl Into<String>) -> Self {
         let root = root.into();
         let root = root.trim_end_matches(['/', '\\']).to_owned();
-        Self { fs, root }
+        Self {
+            fs,
+            root,
+            content_tracker: None,
+        }
+    }
+
+    /// Records PNG bytes read from disk in `tracker` so the file watcher can
+    /// ignore metadata-only events for content the app already has.
+    pub fn with_content_tracker(mut self, tracker: SeenContentTracker) -> Self {
+        self.content_tracker = Some(tracker);
+        self
     }
 
     /// The project-relative path of one graphics PNG.
@@ -173,12 +185,17 @@ impl GfxFsSource {
 
 impl ThumbSource for GfxFsSource {
     fn png_bytes(&self, gfx_file: &str, resource_id: u32) -> Result<Vec<u8>, ThumbError> {
+        let relative = format!("{GFX_DIR}/{gfx_file}/{resource_id}.png");
         let path = self.png_path(gfx_file, resource_id);
-        self.fs.read(&path).map_err(|error| ThumbError::Read {
+        let bytes = self.fs.read(&path).map_err(|error| ThumbError::Read {
             gfx_file: gfx_file.to_owned(),
             resource_id,
             message: error.to_string(),
-        })
+        })?;
+        if let Some(tracker) = &self.content_tracker {
+            tracker.record(&relative, &bytes);
+        }
+        Ok(bytes)
     }
 }
 

@@ -204,6 +204,11 @@ pub fn show_build_blocked_dialog(ui: &mut Ui<Msg>, owner: FormId, text: &str) ->
             .bounds(16, 16, width - 32, body_height),
     );
     form.add(
+        Button::new("&Show Problems")
+            .on_click(Msg::Work(WorkMsg::BuildShowProblems))
+            .bounds(16, buttons_y, 122, 23),
+    );
+    form.add(
         Button::new("&Build Anyway")
             .modal_result(ModalResult::Yes)
             .bounds(width - 16 - 110 - 8 - 78, buttons_y, 110, 23),
@@ -237,6 +242,7 @@ impl App {
             return;
         }
         let committed = self.commit_focused_edit(ui);
+        crate::editor::grid_ops::finish_pending_row(self, ui);
         if self.block_save_if_invalid(ui) || !committed {
             return;
         }

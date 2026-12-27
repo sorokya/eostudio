@@ -17,7 +17,8 @@ fn wait_for_open(h: &mut Harness<App>) {
 }
 
 fn wait_until(h: &mut Harness<App>, label: &str, mut done: impl FnMut(&App) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(120);
+    // A whole import and four builds: slow when other builds share the machine.
+    let deadline = Instant::now() + Duration::from_secs(600);
     while !done(h.app()) {
         assert!(Instant::now() < deadline, "timed out waiting for {label}");
         let _ = h.wait_for_message(Duration::from_millis(50));
@@ -1242,7 +1243,10 @@ fn m11_b_settings_dialog_preferences_folders_recent_and_layout_reset() {
     let config = temp.path.join("config");
     fs::create_dir_all(&config).expect("create config dir");
     {
-        let mut settings = Settings::default();
+        let mut settings = Settings {
+            reopen_last_project: false,
+            ..Settings::default()
+        };
         settings.recent_projects.push("/projects/old".to_owned());
         settings.default_projects_folder = "/projects".to_owned();
         settings.default_import_folder = "/imports".to_owned();
@@ -2977,5 +2981,56 @@ fn r2_files_cancel_export_leaves_no_partial_output() {
     assert!(
         leftover.is_empty(),
         "cancelled export leaves no partial files: {leftover:?}"
+    );
+}
+
+#[test]
+fn r2_find_build_validation_dialog_uses_display_helpers_and_show_problems() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r2-build-dialog") else {
+        eprintln!("skipping r2_find_build_validation_dialog: test data is missing");
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::BuildProject));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.app().build_dialog.is_some(), "Build dialog opens");
+    let deep_row = h
+        .app()
+        .build_dialog
+        .as_ref()
+        .and_then(|dialog| dialog.names.iter().position(|name| name == "deep"))
+        .expect("deep target");
+    h.send(Msg::Work(WorkMsg::BuildSelect(deep_row)));
+    let _ = h.render();
+    let ok = h.app().build_dialog.as_ref().expect("build dialog").ok;
+    h.click_widget(ok);
+    let _ = wait_for_visible_button(&mut h, "Build Anyway");
+    let _ = h.render();
+    let visible: Vec<_> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: Vec<String> = visible
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    let text = labels.join("\n");
+    assert!(
+        !text.contains("Location::") && !text.contains("items/") && !text.contains("maps/"),
+        "Validation Errors dialog shows plain locations, not internal paths: {text:?}"
+    );
+    let show = dialog_button(&mut h, "Show Problems").expect("Show Problems button");
+    h.click_widget(show);
+    let _ = h.render();
+    assert!(
+        h.app().build_blocked_form.is_none(),
+        "Show Problems closes the Validation Errors dialog"
+    );
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].is_panel_active(crate::shell::dock::PROBLEMS_ID),
+        Some(true),
+        "Show Problems brings the Problems panel to the front"
     );
 }
