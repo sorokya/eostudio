@@ -363,6 +363,18 @@ fn r3_paint_tool_and_layer_icons_use_clear_paint_language() {
             .iter()
             .any(|p| p[3] != 0 && p[..3] == color)
     };
+    let color_pixels = |icon: Icon, color: [u8; 3]| -> Vec<(u32, u32)> {
+        image(icon)
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p[3] != 0 && p[..3] == color)
+            .map(|(index, _)| (index as u32 % 16, index as u32 / 16))
+            .collect()
+    };
+
     // Line is just a line with two endpoints, not another yellow pencil.
     assert!(
         !has_color(Icon::Line, [240, 200, 56]),
@@ -370,21 +382,119 @@ fn r3_paint_tool_and_layer_icons_use_clear_paint_language() {
     );
     assert!(opaque(Icon::Line, 13, 2), "Line has a top-right endpoint");
     assert!(opaque(Icon::Line, 2, 13), "Line has a bottom-left endpoint");
-    // Pencil is yellow with a dark tip.
-    assert!(has_color(Icon::Pencil, [240, 200, 56]), "Pencil is yellow");
+
+    // Pencil has a yellow body, a visible wood cone and a dark tip.
     assert!(
-        has_color(Icon::Pencil, [30, 30, 42]),
-        "Pencil has a dark outline/tip"
+        has_color(Icon::Pencil, [240, 200, 56]),
+        "Pencil body is yellow"
     );
     assert!(
-        opaque(Icon::Pencil, 2, 13) || opaque(Icon::Pencil, 3, 13),
-        "Pencil tip reaches the lower-left"
+        has_color(Icon::Pencil, [216, 176, 120]) || has_color(Icon::Pencil, [240, 216, 168]),
+        "Pencil shows the wood part"
     );
-    // New layer is a page with a green plus.
     assert!(
-        has_color(Icon::LayerAdd, [58, 154, 80]) || has_color(Icon::LayerAdd, [144, 216, 144]),
-        "Add Layer shows a green plus"
+        has_color(Icon::Pencil, [30, 30, 42]) && opaque(Icon::Pencil, 2, 14),
+        "Pencil has a visible dark tip at the lower-left"
     );
+
+    // Copy is two overlapping full-size pages, not tiny patches in the top
+    // half; the main toolbar uses this same icon.
+    let copy = image(Icon::Copy);
+    let copy_coords: Vec<(u32, u32)> = copy
+        .rgba()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p[3] != 0)
+        .map(|(index, _)| (index as u32 % 16, index as u32 / 16))
+        .collect();
+    let min_x = copy_coords.iter().map(|(x, _)| *x).min().unwrap();
+    let max_x = copy_coords.iter().map(|(x, _)| *x).max().unwrap();
+    let min_y = copy_coords.iter().map(|(_, y)| *y).min().unwrap();
+    let max_y = copy_coords.iter().map(|(_, y)| *y).max().unwrap();
+    assert!(
+        max_x - min_x >= 10 && max_y - min_y >= 11,
+        "Copy pages fill the icon: x {min_x}..={max_x}, y {min_y}..={max_y}"
+    );
+    assert!(
+        copy_coords.iter().any(|(_, y)| *y == 12),
+        "the front copy page reaches the lower part of the icon"
+    );
+
+    // Merge Down has a layer above and below with the arrow pointing down.
+    let blue = [42, 92, 168];
+    let arrow_row = |y: u32| {
+        color_pixels(Icon::LayerMergeDown, blue)
+            .iter()
+            .filter(|(_, py)| *py == y)
+            .count()
+    };
+    assert!(
+        opaque(Icon::LayerMergeDown, 6, 2) && opaque(Icon::LayerMergeDown, 6, 13),
+        "Merge Down has a layer above and a layer below"
+    );
+    assert!(
+        arrow_row(5) == 2 && arrow_row(8) > arrow_row(11) && arrow_row(11) == 2,
+        "Merge Down arrow points down between the layers: rows 5/8/11 = {}/{}/{}",
+        arrow_row(5),
+        arrow_row(8),
+        arrow_row(11)
+    );
+
+    // Move: four thin arrows from one centre, with no filled body.
+    let move_blue = color_pixels(Icon::Move, blue);
+    assert!(
+        move_blue.len() < 70,
+        "Move has no filled body: {} blue pixels",
+        move_blue.len()
+    );
+    assert!(
+        opaque(Icon::Move, 7, 1)
+            && opaque(Icon::Move, 7, 14)
+            && opaque(Icon::Move, 1, 7)
+            && opaque(Icon::Move, 14, 7),
+        "Move arrows point in all four directions"
+    );
+    assert!(
+        !opaque(Icon::Move, 3, 3),
+        "Move centre is not a filled block"
+    );
+
+    // Fit: a page/frame with four corner marks pointing outwards.
+    assert!(
+        opaque(Icon::Fit, 4, 4) && opaque(Icon::Fit, 11, 11) && opaque(Icon::Fit, 5, 5),
+        "Fit has a central page/frame"
+    );
+    assert!(
+        opaque(Icon::Fit, 0, 0)
+            && opaque(Icon::Fit, 15, 0)
+            && opaque(Icon::Fit, 0, 15)
+            && opaque(Icon::Fit, 15, 15),
+        "Fit has four outward corner marks"
+    );
+
+    // New Layer is a page with a bright-green plus at least 7x7 at its lower
+    // right corner.
+    let green = color_pixels(Icon::LayerAdd, [30, 196, 66]);
+    assert!(!green.is_empty(), "Add Layer has a bright green plus");
+    let gx0 = green.iter().map(|(x, _)| *x).min().unwrap();
+    let gx1 = green.iter().map(|(x, _)| *x).max().unwrap();
+    let gy0 = green.iter().map(|(_, y)| *y).min().unwrap();
+    let gy1 = green.iter().map(|(_, y)| *y).max().unwrap();
+    assert!(
+        gx1 - gx0 + 1 >= 7 && gy1 - gy0 + 1 >= 7,
+        "green plus is at least 7 px: x {gx0}..={gx1}, y {gy0}..={gy1}"
+    );
+    assert!(
+        gx0 >= 7 && gy0 >= 6,
+        "bright green plus sits at the page's lower right: ({gx0},{gy0})"
+    );
+    assert!(
+        opaque(Icon::LayerAdd, 3, 2) && has_color(Icon::LayerAdd, [255, 255, 255]),
+        "New Layer keeps its white page"
+    );
+
     // Move up/down are plain arrows, not pages with arrows painted on them.
     assert!(
         !has_color(Icon::LayerUp, [255, 255, 255]),
@@ -410,6 +520,86 @@ fn r3_paint_tool_and_layer_icons_use_clear_paint_language() {
         "bottom triangle is filled"
     );
     assert!(opaque(Icon::FlipVertical, 1, 7), "horizontal axis is drawn");
+}
+
+const R3_ICON_STRIP: [eostudio::icons::Icon; 22] = [
+    eostudio::icons::Icon::Select,
+    eostudio::icons::Icon::Move,
+    eostudio::icons::Icon::Pencil,
+    eostudio::icons::Icon::Brush,
+    eostudio::icons::Icon::Eraser,
+    eostudio::icons::Icon::Fill,
+    eostudio::icons::Icon::EyeDropper,
+    eostudio::icons::Icon::Line,
+    eostudio::icons::Icon::Rectangle,
+    eostudio::icons::Icon::RectangleFilled,
+    eostudio::icons::Icon::FlipHorizontal,
+    eostudio::icons::Icon::FlipVertical,
+    eostudio::icons::Icon::Fit,
+    eostudio::icons::Icon::LayerAdd,
+    eostudio::icons::Icon::Copy,
+    eostudio::icons::Icon::Delete,
+    eostudio::icons::Icon::LayerUp,
+    eostudio::icons::Icon::LayerDown,
+    eostudio::icons::Icon::LayerMergeDown,
+    eostudio::icons::Icon::ZoomIn,
+    eostudio::icons::Icon::ZoomOut,
+    eostudio::icons::Icon::ZoomActual,
+];
+
+struct IconStrip400App {
+    #[allow(dead_code)]
+    form: FormId,
+}
+
+impl Application for IconStrip400App {
+    type Message = ();
+
+    fn init(ui: &mut Ui<()>) -> Self {
+        ui.set_font(Font::from_bytes(FONT).expect("the bundled font is valid"));
+        ui.set_theme(bevel::Theme::classic());
+        const CELL_W: i32 = 78;
+        const CELL_H: i32 = 92;
+        let width = R3_ICON_STRIP.len() as i32 * CELL_W;
+        let height = CELL_H;
+        let mut form = ui
+            .form()
+            .caption("EO Studio Paint icons at 400%")
+            .size(width, height + 28);
+        let canvas = form.add(
+            Canvas::new()
+                .color(Color::rgb(0xd4d0c8))
+                .bounds(0, 0, width, height),
+        );
+        let entries: Vec<_> = R3_ICON_STRIP
+            .iter()
+            .copied()
+            .map(|icon| (icon, eostudio::icons::image(icon)))
+            .collect();
+        let form = form.id();
+        ui[canvas].draw(move |drawing| {
+            for (index, (icon, image)) in entries.iter().enumerate() {
+                let x = index as i32 * CELL_W + 7;
+                drawing.text(Point::new(x, 4), icon.name(), Color::rgb(0x202020));
+                drawing.image_stretched(Rect::new(x, 22, 64, 64), image);
+            }
+        });
+        Self { form }
+    }
+
+    fn update(&mut self, _message: (), _ui: &mut Ui<()>) {}
+}
+
+#[test]
+fn r3_paint_icon_strip_at_400_percent() {
+    let rows = 1u32;
+    let mut h = Harness::<IconStrip400App>::new(R3_ICON_STRIP.len() as u32 * 78, rows * 92 + 28)
+        .expect("a GPU adapter");
+    let image = h.render();
+    let dir = review_dir();
+    image
+        .save_png(&dir.join("r3-paint-icons-400.png"))
+        .expect("write r3-paint-icons-400.png");
 }
 
 struct WalkabilityIconApp<const W: i32, const H: i32> {
