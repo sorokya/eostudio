@@ -798,8 +798,12 @@ fn m47_w4_ref_links_show_names_only_and_id_in_tooltip() {
     );
     let hint = h.ui()[spawn_ref.link].hint_text().to_owned();
     assert!(
-        hint.contains(&format!("#{map_id}")),
-        "link tooltip carries the raw id #{map_id}: {hint:?}"
+        !hint.contains(&format!("#{map_id}")),
+        "link tooltip has no raw id #{map_id}: {hint:?}"
+    );
+    assert!(
+        hint.contains("Map where citizens"),
+        "link tooltip keeps the field help: {hint:?}"
     );
     let link_rect = h.widget_rect(spawn_ref.link).expect("link rect");
     let caption_width = h.ui().text_size(map_name.as_str(), false).width;

@@ -7187,7 +7187,8 @@ pub fn select_tab(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project
     if index >= editor.tab_layouts.len() {
         return;
     }
-    if index != editor.active_tab {
+    let switching = index != editor.active_tab;
+    if switching {
         capture_focus_memory(ui, editor);
     }
     if !editor.tab_layouts[index].enabled.get() {
@@ -7223,9 +7224,9 @@ pub fn select_tab(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project
         }
     }
     layout_editor(ui, editor, editor.width.get());
-    if !restore_tab_memory(ui, editor, project)
-        && let Some(pages) = editor.pages
-    {
+    if switching && restore_tab_memory(ui, editor, project) {
+        // Restored the remembered field or cell for the tab we returned to.
+    } else if let Some(pages) = editor.pages {
         // Keep focus on the page control rather than in a field so the description
         // pane's empty state shows this tab's description until a field is focused.
         ui.focus(pages);
