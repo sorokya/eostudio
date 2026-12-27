@@ -441,6 +441,11 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
         }
         if let Some(item) = items.items_mut().get_mut(project::EXPORT) {
             item.set_enabled(enabled);
+            if let Some(submenu) = item.submenu_mut() {
+                for child in submenu.items_mut() {
+                    child.set_enabled(enabled);
+                }
+            }
         }
         if let Some(item) = items.items_mut().get_mut(project::UPDATE_SCHEMAS) {
             item.set_enabled(enabled);

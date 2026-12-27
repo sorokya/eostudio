@@ -170,13 +170,31 @@ enum PendingAppClose {
 
 /// Clipboard contents owned by the app for grid rows and cells (maps keep their
 /// own rich clipboard). The plain text is also put on the system clipboard.
+/// Stored row values copied from a record grid for Cut or a full-width Copy.
+#[derive(Debug, Clone)]
+pub(crate) struct RecordRowsClipboard {
+    pub item_fields: Vec<eostudio_core::schema::Field>,
+    pub rows: Vec<Value>,
+    pub cut: bool,
+}
+
+/// One stored reference value kept beside copied cell text, with the table it
+/// was resolved in, so pasting our own clipboard never asks again.
+#[derive(Debug, Clone)]
+pub(crate) struct CopiedReference {
+    pub table: String,
+    pub value: Value,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum GridClipboard {
-    /// Whole rows copied from a record list grid, with the field shape they came from.
-    RecordRows {
-        fields: Vec<(String, eostudio_core::schema::FieldType)>,
-        rows: Vec<Value>,
+    /// A cell block copied from a record editor list grid; `rows` holds the
+    /// stored values when Cut or a full-width Copy took whole rows, and
+    /// `references` keeps aligned stored reference cells for any block width.
+    RecordCells {
         text: String,
+        rows: Option<RecordRowsClipboard>,
+        references: Vec<Vec<Option<CopiedReference>>>,
     },
     /// Rows copied from a client-string table grid.
     StringRows {
@@ -186,15 +204,16 @@ pub(crate) enum GridClipboard {
 }
 
 /// The focused record list grid and the model state needed for row clipboard actions.
-struct RecordGridContext {
-    doc_key: DocKey,
-    path: FieldPath,
-    grid: Handle<Grid<Msg>>,
-    target: RecordRef,
-    rows: Vec<Value>,
-    columns: Vec<GridColumnSpec>,
-    item_fields: Vec<eostudio_core::schema::Field>,
-    fixed_len: Option<usize>,
+pub(crate) struct RecordGridContext {
+    pub(crate) doc_key: DocKey,
+    pub(crate) path: FieldPath,
+    pub(crate) grid: Handle<Grid<Msg>>,
+    pub(crate) target: RecordRef,
+    pub(crate) rows: Vec<Value>,
+    pub(crate) columns: Vec<GridColumnSpec>,
+    pub(crate) item_fields: Vec<eostudio_core::schema::Field>,
+    pub(crate) fixed_len: Option<usize>,
+    pub(crate) schema_table: String,
 }
 
 /// The focused client-string grid and its loaded table.
@@ -337,6 +356,11 @@ pub struct App {
     pub(crate) clipboard: Option<crate::map_edit::clipboard::MapClipboard>,
     /// App-owned clipboard for record and client-string grids.
     pub(crate) grid_clipboard: Option<GridClipboard>,
+    /// A row added from the keyboard in a grid that is removed if the user
+    /// leaves it untouched.
+    pub(crate) pending_new_row: Option<crate::editor::grid_ops::PendingGridRow>,
+    /// Open paste-from-spreadsheet review dialog, if any.
+    pub(crate) grid_paste_dialog: Option<crate::editor::grid_ops::GridPasteDialog>,
     /// Which map layers copy, cut, paste and delete act on.
     pub(crate) clipboard_scope: crate::map_edit::clipboard::ClipboardScope,
     /// Shared document/record/quest/map Back/Forward history.
@@ -568,6 +592,8 @@ impl Application for App {
             map_pick_from: None,
             clipboard: None,
             grid_clipboard: None,
+            pending_new_row: None,
+            grid_paste_dialog: None,
             clipboard_scope: crate::map_edit::clipboard::ClipboardScope::default(),
             nav_history: crate::map_edit::history::NavigationHistory::new(),
             navigating_history: false,
@@ -753,6 +779,7 @@ impl App {
                     }
                 } else if !git_panel::list_keyboard_context_menu(self, ui, point)
                     && !crate::map_edit::context_menu::map_context_menu(self, ui, point)
+                    && !crate::editor::grid_ops::grid_context_menu(self, ui, point)
                     && !git_panel::editor_context_menu(self, ui, point)
                 {
                     self.handle_tree_message(ui, TreeMsg::ContextMenu(point));
@@ -2221,6 +2248,9 @@ impl App {
         self.map_sizes_active = false;
         self.map_workspace_active = false;
         self.save_panel_columns(ui);
+        self.pending_new_row = None;
+        self.grid_paste_dialog = None;
+        self.grid_clipboard = None;
         self.open = Some(open);
         self.sync_shell_tab_stops(ui);
         self.current_project_key = Some(project_key.clone());
@@ -2349,6 +2379,7 @@ impl App {
     fn open_save_conflicts(&mut self, ui: &mut Ui<Msg>) -> (Option<String>, Vec<String>) {
         self.finish_live_map_strokes(ui);
         let committed = self.commit_focused_edit(ui);
+        crate::editor::grid_ops::finish_pending_row(self, ui);
         if self.block_save_if_invalid(ui) || !committed {
             return (None, Vec::new());
         }
@@ -2580,6 +2611,10 @@ impl App {
             ui.close(dialog.form);
         }
         self.close_bulk_edit_dialog(ui);
+        if let Some(dialog) = self.grid_paste_dialog.take() {
+            ui.close(dialog.form);
+        }
+        self.pending_new_row = None;
         if let Some(form) = self.paint_color_form.take() {
             ui.close(form);
         }
@@ -3642,6 +3677,35 @@ impl App {
         if let Some(editor) = document.editor.as_mut() {
             record_editor::refresh_fields(ui, editor, &open.project, self.ref_ui.service());
         }
+    }
+
+    /// Reverts and removes the newest applied command in one document's undo
+    /// history (used to take back a keyboard-added grid row left untouched).
+    pub(crate) fn undo_and_drop_last_document_command(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc_index: usize,
+    ) -> bool {
+        if doc_index >= self.documents.len() {
+            return false;
+        }
+        let quest_envs = quest_env_handles(&self.documents);
+        let undo = &mut self.documents[doc_index].undo;
+        let outcome = edit_project_fields(
+            &mut self.open,
+            &self.tree,
+            &self.bitmaps,
+            &quest_envs,
+            |project, refs| undo.undo_and_drop(project, refs),
+        );
+        let dropped = matches!(outcome, Some(Ok(true)));
+        if dropped {
+            let document = &mut self.documents[doc_index];
+            document.dirty = !document.undo.is_clean_at(document.save_point);
+            let (panel, dirty) = (document.panel, document.dirty);
+            ui.set_panel_dirty(panel, dirty);
+        }
+        dropped
     }
 
     /// Refreshes every open record editor, for example after a `formulas.toml`
@@ -5016,7 +5080,7 @@ impl App {
     }
 
     /// The focused record editor's list grid, if any.
-    fn focused_record_grid(&self, ui: &Ui<Msg>) -> Option<RecordGridContext> {
+    pub(crate) fn focused_record_grid(&self, ui: &Ui<Msg>) -> Option<RecordGridContext> {
         let open = self.open.as_ref()?;
         for document in &self.documents {
             let Some(editor) = document.editor.as_ref() else {
@@ -5039,6 +5103,7 @@ impl App {
                     columns: grid.columns.clone(),
                     item_fields: grid.item_fields.clone(),
                     fixed_len: grid.fixed_len,
+                    schema_table: grid.schema_table.clone(),
                 });
             }
         }
@@ -5065,7 +5130,7 @@ impl App {
         None
     }
 
-    fn record_grid_selected_rows(
+    pub(crate) fn record_grid_selected_rows(
         &self,
         ui: &Ui<Msg>,
         ctx: &RecordGridContext,
@@ -5077,62 +5142,7 @@ impl App {
         Some((r0, r1.min(ctx.rows.len() - 1)))
     }
 
-    fn record_grid_fields(grid: &RecordGridContext) -> Vec<(String, FieldType)> {
-        grid.item_fields
-            .iter()
-            .map(|field| (field.name.clone(), field.ty.clone()))
-            .collect()
-    }
-
-    fn record_clipboard_rows(&self, ui: &Ui<Msg>, ctx: &RecordGridContext) -> Option<Vec<Value>> {
-        let text = ui.clipboard_text();
-        match &self.grid_clipboard {
-            Some(GridClipboard::RecordRows {
-                fields,
-                rows,
-                text: copied,
-            }) if copied == text && *fields == Self::record_grid_fields(ctx) => Some(rows.clone()),
-            _ => None,
-        }
-    }
-
-    fn record_grid_copy(
-        &mut self,
-        ui: &mut Ui<Msg>,
-        ctx: &RecordGridContext,
-        r0: usize,
-        r1: usize,
-    ) -> bool {
-        if r0 > r1 || r1 >= ctx.rows.len() {
-            return false;
-        }
-        let rows: Vec<Value> = ctx.rows[r0..=r1].to_vec();
-        let count = rows.len();
-        let col_count = ctx.columns.len();
-        let text = (r0..=r1)
-            .map(|row| {
-                (0..col_count)
-                    .map(|col| ui[ctx.grid].cell(row, col))
-                    .collect::<Vec<_>>()
-                    .join("\t")
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        ui.set_clipboard_text(text.clone());
-        self.grid_clipboard = Some(GridClipboard::RecordRows {
-            fields: Self::record_grid_fields(ctx),
-            rows,
-            text,
-        });
-        status::set_message(
-            ui,
-            self.status,
-            format!("Copied {count} row{}", if count == 1 { "" } else { "s" }),
-        );
-        true
-    }
-
-    fn clear_grid_errors_for(&mut self, doc: &DocKey, path: &FieldPath) {
+    pub(crate) fn clear_grid_errors_for(&mut self, doc: &DocKey, path: &FieldPath) {
         if let Some(editor) = self
             .documents
             .iter_mut()
@@ -5143,150 +5153,21 @@ impl App {
         }
     }
 
-    fn record_grid_delete(
+    pub(crate) fn clear_grid_cell_error_for(
         &mut self,
-        ui: &mut Ui<Msg>,
-        ctx: &RecordGridContext,
-        selected: &[usize],
-    ) -> bool {
-        if selected.is_empty() {
-            return false;
-        }
-        if ctx.fixed_len.is_some() {
-            status::set_message(ui, self.status, "Fixed lists cannot remove rows");
-            return false;
-        }
-        let mut commands = Vec::new();
-        let mut indices = selected.to_vec();
-        indices.sort_unstable();
-        indices.dedup();
-        for &index in indices.iter().rev() {
-            let Some(value) = ctx.rows.get(index).cloned() else {
-                continue;
-            };
-            commands.push(Command::RemoveListItem {
-                target: ctx.target.clone(),
-                path: ctx.path.clone(),
-                index,
-                value,
-            });
-        }
-        if commands.is_empty() {
-            return false;
-        }
-        let count = commands.len();
-        let command = if commands.len() == 1 {
-            commands.remove(0)
-        } else {
-            Command::Composite(commands)
-        };
-        match self.execute_command(ui, &ctx.doc_key, command, false) {
-            Ok(()) => {
-                self.clear_grid_errors_for(&ctx.doc_key, &ctx.path);
-                self.refresh_fields_for_doc(ui, &ctx.doc_key);
-                self.refresh_grid_for_doc(ui, &ctx.doc_key, &ctx.path);
-                self.refresh_after_selection(ui, &ctx.doc_key);
-                status::set_message(
-                    ui,
-                    self.status,
-                    format!("Deleted {count} row{}", if count == 1 { "" } else { "s" }),
-                );
-                true
-            }
-            Err(message) => {
-                status::set_message(ui, self.status, message);
-                false
-            }
-        }
-    }
-
-    fn record_grid_paste(&mut self, ui: &mut Ui<Msg>, ctx: &RecordGridContext) -> bool {
-        let clipboard_text = ui.clipboard_text().to_owned();
-        if let Some(rows) = self.record_clipboard_rows(ui, ctx) {
-            if ctx.fixed_len.is_some() {
-                status::set_message(ui, self.status, "Fixed lists cannot add rows");
-                return true;
-            }
-            let count = rows.len();
-            if count == 0 {
-                return true;
-            }
-            let insert_at = if ctx.rows.is_empty() {
-                0
-            } else {
-                ui[ctx.grid]
-                    .selection()
-                    .map(|(_, (r1, _))| (r1 + 1).min(ctx.rows.len()))
-                    .unwrap_or(ctx.rows.len())
-            };
-            let commands: Vec<Command> = rows
-                .into_iter()
-                .enumerate()
-                .map(|(offset, value)| Command::InsertListItem {
-                    target: ctx.target.clone(),
-                    path: ctx.path.clone(),
-                    index: insert_at + offset,
-                    value,
-                })
-                .collect();
-            let command = if commands.len() == 1 {
-                commands
-                    .into_iter()
-                    .next()
-                    .unwrap_or(Command::Composite(Vec::new()))
-            } else {
-                Command::Composite(commands)
-            };
-            return match self.execute_command(ui, &ctx.doc_key, command, false) {
-                Ok(()) => {
-                    self.clear_grid_errors_for(&ctx.doc_key, &ctx.path);
-                    self.refresh_fields_for_doc(ui, &ctx.doc_key);
-                    self.refresh_grid_for_doc(ui, &ctx.doc_key, &ctx.path);
-                    ui[ctx.grid].select(Some((insert_at, 0)));
-                    self.refresh_after_selection(ui, &ctx.doc_key);
-                    status::set_message(
-                        ui,
-                        self.status,
-                        format!("Pasted {count} row{}", if count == 1 { "" } else { "s" }),
-                    );
-                    true
-                }
-                Err(message) => {
-                    status::set_message(ui, self.status, message);
-                    true
-                }
-            };
-        }
-        if let Some(GridClipboard::RecordRows { text: copied, .. }) = &self.grid_clipboard
-            && copied == &clipboard_text
+        doc: &DocKey,
+        path: &FieldPath,
+        row: usize,
+        col: usize,
+    ) {
+        if let Some(editor) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_mut())
         {
-            status::set_message(ui, self.status, "Copied rows do not match this grid");
-            return true;
+            record_editor::clear_grid_cell_error(editor, path, row, col);
         }
-        if clipboard_text.is_empty() {
-            return false;
-        }
-        let Some(((row, col), _)) = ui[ctx.grid].selection() else {
-            return false;
-        };
-        let Some(spec) = ctx.columns.get(col) else {
-            return false;
-        };
-        if spec.reference || spec.computed.is_some() {
-            status::set_message(ui, self.status, "This cell is read-only");
-            return true;
-        }
-        self.handle_editor(
-            ui,
-            EditorMsg::Cell {
-                doc: ctx.doc_key.clone(),
-                path: ctx.path.clone(),
-                row,
-                col,
-                text: clipboard_text,
-            },
-        );
-        true
     }
 
     fn strings_grid_selected_visual(
@@ -5603,30 +5484,18 @@ impl App {
                 self.refresh_commands(ui);
                 return;
             }
-            let selected = self.record_grid_selected_rows(ui, &ctx);
             match action {
                 EditAction::Copy => {
-                    if let Some((r0, r1)) = selected {
-                        self.record_grid_copy(ui, &ctx, r0, r1);
-                    }
+                    crate::editor::grid_ops::copy_selected_cells(self, ui, &ctx);
                 }
                 EditAction::Cut => {
-                    if let Some((r0, r1)) = selected {
-                        let copied = self.record_grid_copy(ui, &ctx, r0, r1);
-                        if copied {
-                            let rows: Vec<usize> = (r0..=r1).collect();
-                            self.record_grid_delete(ui, &ctx, &rows);
-                        }
-                    }
+                    crate::editor::grid_ops::cut_selected_rows(self, ui, &ctx);
                 }
                 EditAction::Paste => {
-                    self.record_grid_paste(ui, &ctx);
+                    crate::editor::grid_ops::paste_from_clipboard(self, ui, &ctx);
                 }
                 EditAction::Delete => {
-                    if let Some((r0, r1)) = selected {
-                        let rows: Vec<usize> = (r0..=r1).collect();
-                        self.record_grid_delete(ui, &ctx, &rows);
-                    }
+                    crate::editor::grid_ops::delete_selected_rows(self, ui, &ctx);
                 }
                 EditAction::SelectAll => {}
             }
@@ -5714,6 +5583,10 @@ impl App {
             self.ref_ui.service(),
             self.bitmaps.as_ref(),
         );
+        if let Some(project_key) = self.current_project_key.as_deref() {
+            let widths = self.settings.grid_columns_for(project_key);
+            record_editor::apply_saved_grid_widths(ui, &mut editor, &widths);
+        }
         if let Some(caption) = self.remembered_tabs.get(&target.table).cloned() {
             record_editor::select_tab_by_caption(ui, &mut editor, &open.project, &caption);
         }
@@ -6394,7 +6267,7 @@ impl App {
         }
     }
 
-    fn refresh_after_selection(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
+    pub(crate) fn refresh_after_selection(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
         let service = self.ref_ui.service();
         let Some(open) = self.open.as_ref() else {
             return;
@@ -6424,183 +6297,6 @@ impl App {
             .editor
             .as_ref()?;
         record_editor::nested_grid_path(editor, outer_path, field_name)
-    }
-
-    fn editor_add_row(&mut self, ui: &mut Ui<Msg>, doc: DocKey, path: FieldPath) {
-        let Some(index) = self
-            .documents
-            .iter()
-            .position(|document| document.key == doc)
-        else {
-            return;
-        };
-        let Some(open) = self.open.as_ref() else {
-            return;
-        };
-        let Some(target) = self.documents[index]
-            .editor
-            .as_ref()
-            .map(|editor| editor.target.clone())
-        else {
-            return;
-        };
-        let rows = match edit::value_at(&open.project, &target, &path) {
-            Ok(Value::List(rows)) => rows.len(),
-            Ok(_) => return,
-            Err(error) => {
-                status::set_message(ui, self.status, format!("Edit failed: {error}"));
-                return;
-            }
-        };
-        let value = match edit::default_list_item(&open.project, &target, &path) {
-            Ok(value) => value,
-            Err(error) => {
-                status::set_message(ui, self.status, format!("Edit failed: {error}"));
-                return;
-            }
-        };
-        let command = Command::InsertListItem {
-            target,
-            path: path.clone(),
-            index: rows,
-            value,
-        };
-        match self.execute_command(ui, &doc, command, false) {
-            Ok(()) => {
-                self.clear_grid_errors_for(&doc, &path);
-                self.refresh_grid_for_doc(ui, &doc, &path);
-                if let Some(grid) = self
-                    .documents
-                    .iter()
-                    .find(|document| document.key == doc)
-                    .and_then(|document| document.editor.as_ref())
-                    .and_then(|editor| editor.grids.get(&path))
-                    .map(|grid| grid.grid)
-                {
-                    ui[grid].select(Some((rows, 0)));
-                }
-                self.refresh_after_selection(ui, &doc);
-            }
-            Err(message) => status::set_message(ui, self.status, message),
-        }
-    }
-
-    fn editor_remove_row(&mut self, ui: &mut Ui<Msg>, doc: DocKey, path: FieldPath) {
-        let Some(index) = self
-            .documents
-            .iter()
-            .position(|document| document.key == doc)
-        else {
-            return;
-        };
-        let Some(grid) = self.documents[index]
-            .editor
-            .as_ref()
-            .and_then(|editor| editor.grids.get(&path))
-            .map(|grid| grid.grid)
-        else {
-            return;
-        };
-        let Some(((row, _), _)) = ui[grid].selection() else {
-            status::set_message(ui, self.status, "Select a row to remove");
-            return;
-        };
-        let Some(open) = self.open.as_ref() else {
-            return;
-        };
-        let Some(target) = self.documents[index]
-            .editor
-            .as_ref()
-            .map(|editor| editor.target.clone())
-        else {
-            return;
-        };
-        let value = match edit::value_at(&open.project, &target, &path) {
-            Ok(Value::List(rows)) => match rows.get(row) {
-                Some(value) => value.clone(),
-                None => return,
-            },
-            _ => return,
-        };
-        let command = Command::RemoveListItem {
-            target,
-            path: path.clone(),
-            index: row,
-            value,
-        };
-        match self.execute_command(ui, &doc, command, false) {
-            Ok(()) => {
-                self.clear_grid_errors_for(&doc, &path);
-                self.refresh_grid_for_doc(ui, &doc, &path);
-                self.refresh_after_selection(ui, &doc);
-            }
-            Err(message) => status::set_message(ui, self.status, message),
-        }
-    }
-
-    fn editor_move_row(&mut self, ui: &mut Ui<Msg>, doc: DocKey, path: FieldPath, delta: i32) {
-        let Some(index) = self
-            .documents
-            .iter()
-            .position(|document| document.key == doc)
-        else {
-            return;
-        };
-        let Some(grid) = self.documents[index]
-            .editor
-            .as_ref()
-            .and_then(|editor| editor.grids.get(&path))
-            .map(|grid| grid.grid)
-        else {
-            return;
-        };
-        let Some(((row, col), _)) = ui[grid].selection() else {
-            status::set_message(ui, self.status, "Select a row to move");
-            return;
-        };
-        let Some(open) = self.open.as_ref() else {
-            return;
-        };
-        let Some(target) = self.documents[index]
-            .editor
-            .as_ref()
-            .map(|editor| editor.target.clone())
-        else {
-            return;
-        };
-        let len = match edit::value_at(&open.project, &target, &path) {
-            Ok(Value::List(rows)) => rows.len(),
-            _ => return,
-        };
-        let target_row = row as i32 + delta;
-        if target_row < 0 || target_row as usize >= len {
-            status::set_message(ui, self.status, "Cannot move the row further");
-            return;
-        }
-        let command = Command::MoveListItem {
-            target,
-            path: path.clone(),
-            from: row,
-            to: target_row as usize,
-        };
-        match self.execute_command(ui, &doc, command, false) {
-            Ok(()) => {
-                self.clear_grid_errors_for(&doc, &path);
-                self.refresh_grid_for_doc(ui, &doc, &path);
-                if let Some(grid) = self
-                    .documents
-                    .iter()
-                    .find(|document| document.key == doc)
-                    .and_then(|document| document.editor.as_ref())
-                    .and_then(|editor| editor.grids.get(&path))
-                    .map(|grid| grid.grid)
-                {
-                    ui[grid].select(Some((target_row as usize, col)));
-                }
-                self.refresh_after_selection(ui, &doc);
-            }
-            Err(message) => status::set_message(ui, self.status, message),
-        }
     }
 
     /// Follows a reference link: opens the target in the preview tab.
@@ -6765,8 +6461,14 @@ impl App {
                     .find(|document| document.key == doc)
                     .and_then(|document| document.editor.as_ref())
                     .and_then(|editor| editor.grids.get(&path))
-                    .map(|grid| (grid.columns.get(col).cloned(), grid.schema_table.clone()));
-                let Some((Some(spec), schema_table)) = grid_info else {
+                    .map(|grid| {
+                        (
+                            grid.columns.get(col).cloned(),
+                            grid.schema_table.clone(),
+                            grid.grid,
+                        )
+                    });
+                let Some((Some(spec), schema_table, grid_handle)) = grid_info else {
                     return;
                 };
                 let cell_path = match &spec.field {
@@ -6786,7 +6488,36 @@ impl App {
                     };
                     status::set_message(ui, app.status, status_message);
                     app.refresh_grid_for_doc(ui, &doc, &path);
+                    if ui.has_focus(grid_handle) {
+                        ui[grid_handle].select(Some((row, col)));
+                        ui.focus(grid_handle);
+                    }
                 };
+                if let Some(crate::editor::record::ComputedColumn::DropRatePercent { field }) =
+                    &spec.computed
+                {
+                    let rate_path = path.clone().index(row).field(field);
+                    match eostudio_core::drops::parse_percent_text(&text) {
+                        Ok(rate) => {
+                            match self.apply_new_value_checked(
+                                ui,
+                                &doc,
+                                rate_path,
+                                Value::Int(rate),
+                                false,
+                            ) {
+                                Ok(()) => {
+                                    self.clear_grid_cell_error(&doc, &path, row, col);
+                                    self.refresh_fields_for_doc(ui, &doc);
+                                    self.refresh_grid_for_doc(ui, &doc, &path);
+                                }
+                                Err(message) => refuse(self, ui, &text, message),
+                            }
+                        }
+                        Err(reason) => refuse(self, ui, &text, reason),
+                    }
+                    return;
+                }
                 match parse_cell_value(&spec, &text) {
                     Ok(mut new) => {
                         if let (Value::Enum(label), FieldType::Enum { name }) = (&new, &spec.ty)
@@ -6855,15 +6586,68 @@ impl App {
                 }
             }
             EditorMsg::AddRow { doc, path } => {
-                self.editor_add_row(ui, doc, path);
+                crate::editor::grid_ops::handle_add_row(self, ui, doc, path, false);
+            }
+            EditorMsg::KeyboardAddRow { doc, path } => {
+                crate::editor::grid_ops::handle_add_row(self, ui, doc, path, true);
             }
             EditorMsg::RemoveRow { doc, path } => {
-                self.editor_remove_row(ui, doc, path);
+                crate::editor::grid_ops::handle_remove_row(self, ui, doc, path);
             }
             EditorMsg::MoveRow { doc, path, delta } => {
-                self.editor_move_row(ui, doc, path, delta);
+                crate::editor::grid_ops::handle_move_row(self, ui, doc, path, delta);
+            }
+            EditorMsg::DuplicateRow { doc, path } => {
+                crate::editor::grid_ops::handle_duplicate_rows(self, ui, doc, path);
+            }
+            EditorMsg::InsertRow { doc, path } => {
+                crate::editor::grid_ops::handle_insert_row(self, ui, doc, path);
+            }
+            EditorMsg::GridEscape {
+                doc,
+                path,
+                row,
+                col,
+            } => {
+                crate::editor::grid_ops::handle_grid_escape(self, ui, doc, path, row, col);
+            }
+            EditorMsg::GridPick {
+                doc,
+                path,
+                row,
+                col,
+            } => {
+                crate::editor::grid_ops::handle_grid_pick(self, ui, doc, path, row, col);
+            }
+            EditorMsg::GridOpen {
+                doc,
+                path,
+                row,
+                col,
+            } => {
+                crate::editor::grid_ops::handle_grid_open(self, ui, doc, path, row, col);
+            }
+            EditorMsg::GridColumnResized {
+                doc,
+                path,
+                col,
+                width,
+            } => {
+                crate::editor::grid_ops::handle_column_resized(self, ui, doc, path, col, width);
+            }
+            EditorMsg::GridColumnAutosize { doc, path, col } => {
+                crate::editor::grid_ops::handle_column_autosize(self, ui, doc, path, col);
+            }
+            EditorMsg::GridPasteChoice { doc, issue, choice } => {
+                crate::editor::grid_ops::handle_paste_choice(self, doc, issue, choice);
+            }
+            EditorMsg::GridPasteResult { doc, result } => {
+                crate::editor::grid_ops::handle_paste_result(self, ui, doc, result);
             }
             EditorMsg::GridSelected { doc, path, row } => {
+                crate::editor::grid_ops::finish_pending_row_for_selection(
+                    self, ui, &doc, &path, row,
+                );
                 if let Some(editor) = self
                     .documents
                     .iter_mut()
@@ -6881,7 +6665,7 @@ impl App {
                 field_name,
             } => {
                 if let Some(path) = self.nested_list_path(&doc, &outer_path, &field_name) {
-                    self.editor_add_row(ui, doc, path);
+                    crate::editor::grid_ops::handle_add_row(self, ui, doc, path, false);
                 }
             }
             EditorMsg::NestedRemoveRow {
@@ -6890,7 +6674,7 @@ impl App {
                 field_name,
             } => {
                 if let Some(path) = self.nested_list_path(&doc, &outer_path, &field_name) {
-                    self.editor_remove_row(ui, doc, path);
+                    crate::editor::grid_ops::handle_remove_row(self, ui, doc, path);
                 }
             }
             EditorMsg::NestedMoveRow {
@@ -6900,7 +6684,7 @@ impl App {
                 delta,
             } => {
                 if let Some(path) = self.nested_list_path(&doc, &outer_path, &field_name) {
-                    self.editor_move_row(ui, doc, path, delta);
+                    crate::editor::grid_ops::handle_move_row(self, ui, doc, path, delta);
                 }
             }
             EditorMsg::OpenGfxPicker { doc, path } => {
@@ -6970,6 +6754,7 @@ impl App {
                 }
             }
             EditorMsg::FocusChanged { new } => {
+                crate::editor::grid_ops::finish_pending_row_on_focus(self, ui, new);
                 for document in &mut self.documents {
                     if document.editor.is_some() {
                         document.undo.seal();
@@ -7097,28 +6882,7 @@ impl App {
                 col,
                 point,
             } => {
-                let Some(open) = self.open.as_ref() else {
-                    return;
-                };
-                let Some(editor) = self
-                    .documents
-                    .iter()
-                    .find(|document| document.key == doc)
-                    .and_then(|document| document.editor.as_ref())
-                else {
-                    return;
-                };
-                crate::editor::coord_picker::show_grid_context_menu(
-                    ui,
-                    self.form,
-                    &open.project,
-                    editor,
-                    &doc,
-                    &path,
-                    row,
-                    col,
-                    point,
-                );
+                crate::editor::grid_ops::show_grid_menu(self, ui, doc, path, row, col, point);
             }
             EditorMsg::OpenRefList {
                 doc,
@@ -9330,15 +9094,7 @@ impl App {
                     can_delete = true;
                 }
             }
-            let cell_paste = ui[ctx.grid].selection().is_some_and(|((_, col), _)| {
-                ctx.columns
-                    .get(col)
-                    .is_some_and(|spec| !spec.reference && spec.computed.is_none())
-            });
-            if ctx.fixed_len.is_none()
-                && (self.record_clipboard_rows(ui, &ctx).is_some()
-                    || (clipboard_text && cell_paste))
-            {
+            if clipboard_text && (ctx.rows.is_empty() || ui[ctx.grid].selection().is_some()) {
                 can_paste = true;
             }
         } else if let Some(ctx) = self.focused_strings_grid(ui) {
@@ -9606,7 +9362,17 @@ fn parse_cell_value(spec: &GridColumnSpec, text: &str) -> Result<Value, String> 
             .parse::<i64>()
             .map(Value::Int)
             .map_err(|_| format!("`{}` is not a whole number", text.trim())),
-        FieldType::String { .. } => Ok(Value::Str(text.to_owned())),
+        FieldType::String { .. } => {
+            let clean: String = text
+                .chars()
+                .filter_map(|ch| match ch {
+                    '\t' => Some(' '),
+                    '\r' | '\n' => None,
+                    other => Some(other),
+                })
+                .collect();
+            Ok(Value::Str(clean))
+        }
         FieldType::Bool => {
             let lower = text.trim().to_ascii_lowercase();
             if matches!(

@@ -88,7 +88,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
 }
 
 const HELP_WIDTH: i32 = 520;
-const HELP_HEIGHT: i32 = 550;
+const HELP_HEIGHT: i32 = 650;
 
 /// Shows the F1 Help summary: what the main areas do and the core shortcuts.
 pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
@@ -152,6 +152,15 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         (
             "Ctrl+Shift+L",
             "Show the active document in the Project tree",
+        ),
+        ("Tab / Shift+Tab", "Next / previous grid cell"),
+        ("Enter", "Commit a grid cell and move down"),
+        ("Ctrl+D / Insert", "Duplicate / insert blank grid rows"),
+        ("Alt+Up / Alt+Down", "Move selected grid rows"),
+        ("Delete", "Remove selected grid rows"),
+        (
+            "Esc",
+            "Close a cell editor, restore an invalid cell, then leave",
         ),
     ];
     let mut y = 116;

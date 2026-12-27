@@ -542,7 +542,9 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     // The Problems count equals validate() after load: 22 errors (including a quest
     // unknown-state; quest NPC behaviour ids no longer need to match a quest record),
     // 27 help warnings + 20 quest raw-number warnings + 12 grouped entity-requires
-    // warnings (chest items without a Chest spec) and 4 info.
+    // warnings (chest items without a Chest spec) and 7 info. The 7 info problems are
+    // the previous 4 plus three "never drops" drop rows: Rat's gold drop and Yeti's
+    // baru and baruta drops have minimum amount 0.
     // (KilledNpcs now converts its NPC record ids, so 14 fewer raw numbers remain.)
     let (expected, validate_us, full_validate_us, names_by_key) = {
         let open = h.app().open.as_ref().expect("project open");
@@ -598,7 +600,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         |severity: Severity| expected.iter().filter(|p| p.severity == severity).count();
     assert_eq!(counts_with(Severity::Error), 22);
     assert_eq!(counts_with(Severity::Warning), 59);
-    assert_eq!(counts_with(Severity::Info), 4);
+    assert_eq!(counts_with(Severity::Info), 7);
     eprintln!(
         "loaded problems: {} total ({} errors, {} warnings, {} info)",
         expected.len(),
@@ -614,7 +616,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     };
     assert_eq!(h.ui()[error_button].caption(), "Errors (22)");
     assert_eq!(h.ui()[warning_button].caption(), "Warnings (59)");
-    assert_eq!(h.ui()[info_button].caption(), "Info (4)");
+    assert_eq!(h.ui()[info_button].caption(), "Info (7)");
     assert!(h.ui()[error_button].is_checked());
     assert!(h.ui()[warning_button].is_checked());
     assert!(h.ui()[info_button].is_checked());
@@ -627,7 +629,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     let total_rows = h.ui()[list].len();
     h.click_widget(info_button);
     assert!(!h.ui()[info_button].is_checked());
-    assert_eq!(h.ui()[list].len(), total_rows - 4);
+    assert_eq!(h.ui()[list].len(), total_rows - 7);
     h.click_widget(info_button);
     assert!(h.ui()[info_button].is_checked());
     assert_eq!(h.ui()[list].len(), total_rows);

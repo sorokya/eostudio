@@ -153,6 +153,13 @@ fn nested_craft_ingredients_edit_add_pick_undo_save_and_snapshot() {
         doc: doc.clone(),
         path: crafts_path.clone(),
     }));
+    // Adding a row focuses it and opens its first reference picker; dismiss
+    // that picker before editing the nested ingredients grid.
+    let outer_pick = h.app().ref_ui.picker.pick_list();
+    if h.ui()[outer_pick].is_open() {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+    }
     let new_craft_index = existing_crafts;
     let new_ingredients_path = FieldPath::new(format!("crafts[{new_craft_index}].ingredients"));
     let new_ingredient_cell_path =
@@ -187,9 +194,9 @@ fn nested_craft_ingredients_edit_add_pick_undo_save_and_snapshot() {
     // Change the new craft's first ingredient through the reference picker.
     h.ui()[nested_grid].select(Some((0, 0)));
     h.focus_widget(nested_grid);
-    h.press_key(InputKey::Down, Modifiers::ALT);
+    h.press_key(InputKey::F(2), Modifiers::NONE);
     let pick = h.app().ref_ui.picker.pick_list();
-    assert!(h.ui()[pick].is_open(), "Alt+Down opens the nested picker");
+    assert!(h.ui()[pick].is_open(), "F2 opens the nested picker");
     h.type_text(&picker_target.filter);
     assert_eq!(h.ui()[pick].filter(), picker_target.filter);
     h.press_key(InputKey::Enter, Modifiers::NONE);

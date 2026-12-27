@@ -1594,6 +1594,60 @@ pub enum EditorMsg {
         col: usize,
         text: String,
     },
+    /// The grid's entry mode asked for a new row at the end (Tab past the last
+    /// cell or Down on the last row). Unlike the Add button, an untouched row
+    /// added this way is removed when the user leaves it.
+    KeyboardAddRow { doc: DocKey, path: FieldPath },
+    /// Duplicate every selected row after the selection (Ctrl+D).
+    DuplicateRow { doc: DocKey, path: FieldPath },
+    /// Insert as many blank rows above the selection as it has rows (Insert).
+    InsertRow { doc: DocKey, path: FieldPath },
+    /// Esc in a focused grid with no cell editor open: the app restores an
+    /// invalid cell or moves focus out of the grid.
+    GridEscape {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+    },
+    /// Open the reference picker for a grid cell (context menu Pick).
+    GridPick {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+    },
+    /// Open the record a reference grid cell points at (context menu Open).
+    GridOpen {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+    },
+    /// The user finished resizing a record grid column; remember the width per
+    /// table, list path and column.
+    GridColumnResized {
+        doc: DocKey,
+        path: FieldPath,
+        col: usize,
+        width: i32,
+    },
+    /// The user double-clicked a record grid divider; autosize the column and
+    /// forget its remembered width.
+    GridColumnAutosize {
+        doc: DocKey,
+        path: FieldPath,
+        col: usize,
+    },
+    /// The paste-from-spreadsheet dialog picked a candidate for one unresolved
+    /// reference cell (`choice` indexes its list, 0 leaves the cell empty).
+    GridPasteChoice {
+        doc: DocKey,
+        issue: usize,
+        choice: usize,
+    },
+    /// The paste-from-spreadsheet dialog closed with OK or Cancel.
+    GridPasteResult { doc: DocKey, result: ModalResult },
     /// Simulate kills with the server's drop roll for a drops grid (view only).
     SimulateDrops { doc: DocKey, path: FieldPath },
     /// Add a row to the grid's list.
