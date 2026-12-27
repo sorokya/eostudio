@@ -690,6 +690,7 @@ impl App {
             job.cancel();
         }
         self.find.reset(ui, service);
+        crate::shell::badges::update_find(self, ui);
     }
 
     /// Clears the Find panel when the project closes.
@@ -699,6 +700,7 @@ impl App {
             job.cancel();
         }
         self.find.reset(ui, None);
+        crate::shell::badges::update_find(self, ui);
     }
 
     /// Refreshes Find in place when a project mutation changes names or records:
@@ -900,6 +902,7 @@ impl App {
         self.stop_find_timer(ui);
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             self.find.refresh_results(ui, None);
+            crate::shell::badges::update_find(self, ui);
             return;
         };
         let query = self.find_query_for(&project);
@@ -915,6 +918,7 @@ impl App {
         if query.text.is_empty() || query.scope.is_empty() {
             self.find.finished = true;
             self.find.refresh_results(ui, Some(&project));
+            crate::shell::badges::update_find(self, ui);
             return;
         }
         self.find.finished = false;
@@ -922,6 +926,7 @@ impl App {
         self.find.searched_revision = project.revision();
         self.find.job = Some(SearchJob::new(&project, query));
         self.find.refresh_results(ui, Some(&project));
+        crate::shell::badges::update_find(self, ui);
         self.find.timer = Some(ui.set_timer(FIND_TICK, Msg::Find(FindMsg::Slice)));
     }
 
@@ -931,6 +936,7 @@ impl App {
             self.find.finished = true;
             self.find.refreshing = false;
             self.find.refresh_results(ui, None);
+            crate::shell::badges::update_find(self, ui);
             return;
         };
         if self.find.searched_revision != 0 && project.revision() != self.find.searched_revision {
@@ -993,6 +999,7 @@ impl App {
                 let anchor = self.find.anchor.take();
                 self.find.current = None;
                 self.find.refresh_results(ui, Some(&project));
+                crate::shell::badges::update_find(self, ui);
                 if let Some(anchor) = anchor
                     && let Some(row) = self
                         .find
@@ -1032,6 +1039,7 @@ impl App {
                 }
                 if added || done {
                     self.find.refresh_results(ui, Some(&project));
+                    crate::shell::badges::update_find(self, ui);
                 }
             }
         } else {
@@ -1055,6 +1063,7 @@ impl App {
         self.find.add_thumbnail(key, image);
         if let Some(project) = self.open.as_ref().map(|open| open.project.clone()) {
             self.find.refresh_results(ui, Some(&project));
+            crate::shell::badges::update_find(self, ui);
         }
     }
 

@@ -321,15 +321,21 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
     focus_with_tab(&mut h, spell_name);
     save_app_screenshot(&mut h, "f5-spell.png");
 
-    // Shop craft ingredients are a fixed four-slot list: no row buttons and empty
-    // slots read "(empty slot)".
+    // Shop craft ingredients are slot columns in the crafts grid: the four
+    // item/amount pairs, with an empty slot shown as quiet empty cells.
     let shop_doc = DocKey::Record {
         table: "shops".to_owned(),
         key: shop_key,
     };
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
     let _ = h.render();
-    let (crafts_tab_scroll, ingredients_grid, ingredients_parent) = {
+    h.send(Msg::Editor(EditorMsg::SectionTab {
+        doc: shop_doc.clone(),
+        tab: 0,
+        section: 1,
+    }));
+    let _ = h.render();
+    let crafts_grid = {
         let document = h
             .app()
             .documents
@@ -337,38 +343,48 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
             .find(|document| document.key == shop_doc)
             .expect("shop document");
         let editor = document.editor.as_ref().expect("shop editor");
+        assert!(
+            !editor
+                .grids
+                .contains_key(&FieldPath::new("crafts[0].ingredients")),
+            "no second nested ingredients grid"
+        );
         let binding = editor
             .grids
-            .get(&FieldPath::new("crafts[0].ingredients"))
-            .expect("nested ingredients grid");
-        (
-            editor.scroll,
-            binding.grid,
-            binding.parent.clone().expect("nested parent"),
-        )
+            .get(&FieldPath::new("crafts"))
+            .expect("crafts grid");
+        let labels: Vec<&str> = binding
+            .columns
+            .iter()
+            .map(|column| column.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Crafted item",
+                "Ingredient 1",
+                "\u{00d7}",
+                "Ingredient 2",
+                "\u{00d7}",
+                "Ingredient 3",
+                "\u{00d7}",
+                "Ingredient 4",
+                "\u{00d7}"
+            ]
+        );
+        binding.grid
     };
-    assert!(
-        ingredients_parent.add.is_none(),
-        "no Add button for fixed list"
-    );
-    assert!(ingredients_parent.remove.is_none(), "no Remove button");
-    assert!(ingredients_parent.up.is_none(), "no Up button");
-    assert!(ingredients_parent.down.is_none(), "no Down button");
     assert_eq!(
-        h.ui()[ingredients_grid].cell(empty_slot, 0),
-        "(empty slot)",
-        "empty fixed slot caption"
+        h.ui()[crafts_grid].cell(0, 1 + empty_slot * 2),
+        "",
+        "empty slot item cell is quiet"
     );
-
+    assert_eq!(
+        h.ui()[crafts_grid].cell(0, 2 + empty_slot * 2),
+        "",
+        "empty slot amount cell is quiet"
+    );
     let _ = h.render();
-    if let (Some(scroll_rect), Some(grid_rect)) = (
-        h.widget_rect(crafts_tab_scroll),
-        h.widget_rect(ingredients_grid),
-    ) {
-        let current = h.ui()[crafts_tab_scroll].position().y;
-        let target = (current + (grid_rect.y - scroll_rect.y) - 120).max(0);
-        h.ui()[crafts_tab_scroll].scroll_to(Point::new(0, target));
-    }
     save_app_screenshot(&mut h, "f5-shop-crafts.png");
 }
 
@@ -782,4 +798,79 @@ fn w7_item_equipment_preview_screenshots_both_sizes() {
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("w7-graphics-{label}-item.png"));
     }
+}
+
+#[test]
+fn r3_paint_hat_item_with_hair_style_preview_screenshot() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r3-paint-hat-item-hair", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r3_paint_hat_item_with_hair_style_preview_screenshot: test data is missing"
+        );
+        return;
+    };
+    let schema = project.schema("items").expect("items schema");
+    let mut candidates: Vec<(eostudio_core::keys::Key, eostudio_render::DollGraphic)> = Vec::new();
+    for (key, record) in project
+        .tables
+        .get("items")
+        .into_iter()
+        .flat_map(|items| items.iter())
+    {
+        let Some(kind) = project.item_paperdoll(record) else {
+            continue;
+        };
+        let Some(slot) = eostudio_render::EquipSlot::from_sheet_kind(kind) else {
+            continue;
+        };
+        if slot != eostudio_render::EquipSlot::Hat {
+            continue;
+        }
+        let Some(doll) = eostudio_render::doll_from_item(record, schema, slot) else {
+            continue;
+        };
+        candidates.push((key.clone(), doll));
+    }
+    assert!(
+        !candidates.is_empty(),
+        "the test project has a hat equipment item"
+    );
+    candidates.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
+    let (item_key, doll) = candidates
+        .iter()
+        .find(|(_, doll)| !doll.hair_hidden() && !doll.hair_over_hat())
+        .cloned()
+        .unwrap_or_else(|| candidates[0].clone());
+    assert_eq!(doll.slot, Some(eostudio_render::EquipSlot::Hat));
+    let doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let _ = h.render();
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    h.send(Msg::Preview(PreviewMsg::ItemHair {
+        doc: doc.clone(),
+        style: 1,
+    }));
+    h.send(Msg::Preview(PreviewMsg::ItemHairColour {
+        doc: doc.clone(),
+        colour: 1,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let editor = w2_editor(&h, &doc);
+    let RecordPreview::Item(preview) = editor.preview.as_ref().expect("item preview") else {
+        panic!("item preview");
+    };
+    let scene = h.ui()[preview.character_viewport]
+        .renderer()
+        .scene()
+        .clone();
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
+        "the item preview draws the composed character cell"
+    );
+    save_app_screenshot(&mut h, "r3-paint-hat-item-hair.png");
 }

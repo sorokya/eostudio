@@ -1760,13 +1760,14 @@ fn m11_final_quest_graph_full_edges_and_hover_tooltip() {
     h.run_timers_after(Duration::from_millis(800));
     let _ = h.render();
     assert!(
-        h.ui().has_tooltip(),
-        "hovering an edge shows its rule tooltip"
+        !h.ui().has_tooltip(),
+        "the quest graph shows no tooltip over its canvas"
     );
+    let status = h.app().status;
+    let hint = h.ui()[status].text(0).unwrap_or("").to_owned();
     assert_eq!(
-        h.ui().tooltip_text(),
-        Some(raw.as_str()),
-        "the edge tooltip shows the raw rule, not the display label"
+        hint, raw,
+        "the status bar shows the raw rule, not the display label"
     );
     assert_eq!(
         quest_doc_state(&h, &doc).hover_edge,
@@ -4524,8 +4525,9 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
     h.pointer_move(Point::new(point.x + 1, point.y));
     h.pointer_move(point);
     h.fire_due_timers();
-    let tip = h.ui().tooltip_text().unwrap_or("").to_owned();
-    assert!(tip.contains(&npc_name), "graph link hover card: {tip}");
+    assert_eq!(h.ui().tooltip_text(), None, "the graph has no tooltip");
+    let tip = h.app().status_hint.clone().unwrap_or_default();
+    assert!(tip.contains(&npc_name), "graph link status text: {tip}");
     h.hold(Modifiers::CTRL);
     h.click(point);
     h.hold(Modifiers::NONE);

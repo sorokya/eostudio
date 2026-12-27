@@ -75,8 +75,10 @@ impl SpanSet {
 /// A bitmap prepared for fast blitting: the source rows split into runs of
 /// non-keyed pixels, plus a copy with every alpha byte forced to 255 (the
 /// client ignores source alpha and always writes opaque pixels). Black-keyed
-/// spans cover `Keyed`, `Alpha` and `Half`; `PixelKeyed` lazily builds and
-/// caches spans for its `(1, 32)` key colour the first time it is used.
+/// spans cover `Keyed`, `Alpha` and `Half`; `PixelKeyed` is the per-layer
+/// sheet-composition rule for hats and lazily builds/caches spans for its
+/// `(1, 32)` key colour the first time it is used. Finished character cells
+/// are drawn with `Keyed`, `Alpha` or `Half`, so black cells cut through.
 struct PreparedBitmap {
     /// RGBA pixels with alpha forced to 255.
     opaque: Vec<u8>,

@@ -165,6 +165,7 @@ pub enum CommandId {
     PinTab,
     UnpinTab,
     Help,
+    HelpShortcuts,
     About,
 }
 
@@ -242,6 +243,7 @@ impl CommandId {
         Self::PinTab,
         Self::UnpinTab,
         Self::Help,
+        Self::HelpShortcuts,
         Self::About,
     ];
 
@@ -995,6 +997,13 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         }
         CommandId::Help => spec(
             "&EO Studio Help",
+            None,
+            Some(icon::HELP),
+            None,
+            Help(crate::msg::HelpMsg::Help),
+        ),
+        CommandId::HelpShortcuts => spec(
+            "&Keyboard and Mouse",
             Some(Shortcut::key(bevel::Key::F(1))),
             Some(icon::HELP),
             None,
@@ -1106,6 +1115,7 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ImportProject
         | CommandId::Options
         | CommandId::Help
+        | CommandId::HelpShortcuts
         | CommandId::About
         | CommandId::CommandPalette => true,
         CommandId::Save

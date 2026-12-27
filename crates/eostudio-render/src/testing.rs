@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use eostudio_core::project::{Fs, Project};
 
-use crate::types::{BitmapRef, BitmapSource, Rgba8};
+use crate::types::{BitmapRef, BitmapSource, ComposeCache, ComposeLayer, Rgba8};
 
 /// Reports one performance measurement and checks its budget.
 ///
@@ -60,6 +60,7 @@ pub(crate) fn perf_budget(label: &str, measured_ms: f64, budget_ms: f64, release
 #[derive(Debug, Default, Clone)]
 pub struct MemoryBitmapSource {
     bitmaps: HashMap<BitmapRef, Arc<Rgba8>>,
+    composed: Arc<Mutex<ComposeCache>>,
 }
 
 impl MemoryBitmapSource {
@@ -81,13 +82,40 @@ impl MemoryBitmapSource {
 
 impl BitmapSource for MemoryBitmapSource {
     fn size(&self, r: BitmapRef) -> Option<(u32, u32)> {
+        if let Some((width, height)) = self
+            .composed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .size(r)
+        {
+            return Some((width, height));
+        }
         self.bitmaps
             .get(&r)
             .map(|image| (image.width, image.height))
     }
 
     fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
+        if let Some(image) = self
+            .composed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pixels(r)
+        {
+            return Some(image);
+        }
         self.bitmaps.get(&r).cloned()
+    }
+
+    fn compose_cell(&self, width: u32, height: u32, layers: &[ComposeLayer]) -> Option<BitmapRef> {
+        let inputs: Vec<Option<Arc<Rgba8>>> = layers
+            .iter()
+            .map(|layer| self.bitmaps.get(&layer.src).cloned())
+            .collect();
+        self.composed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(width, height, layers, &inputs)
     }
 }
 
@@ -106,6 +134,7 @@ pub struct ProjectBitmapSource {
     fs: Arc<dyn Fs>,
     root: String,
     cache: Mutex<HashMap<BitmapRef, Option<Arc<Rgba8>>>>,
+    composed: Mutex<ComposeCache>,
 }
 
 impl ProjectBitmapSource {
@@ -119,6 +148,7 @@ impl ProjectBitmapSource {
             fs,
             root,
             cache: Mutex::new(HashMap::new()),
+            composed: Mutex::new(ComposeCache::new()),
         }
     }
 
@@ -137,6 +167,14 @@ impl ProjectBitmapSource {
     }
 
     fn load(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
+        if let Some(image) = self
+            .composed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pixels(r)
+        {
+            return Some(image);
+        }
         {
             let cache = self
                 .cache
@@ -174,6 +212,15 @@ impl BitmapSource for ProjectBitmapSource {
 
     fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
         self.load(r)
+    }
+
+    fn compose_cell(&self, width: u32, height: u32, layers: &[ComposeLayer]) -> Option<BitmapRef> {
+        let inputs: Vec<Option<Arc<Rgba8>>> =
+            layers.iter().map(|layer| self.load(layer.src)).collect();
+        self.composed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolve(width, height, layers, &inputs)
     }
 }
 

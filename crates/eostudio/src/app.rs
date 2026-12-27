@@ -41,8 +41,8 @@ use crate::gfx_doc;
 use crate::map_doc;
 use crate::map_edit::{entity_list, properties};
 use crate::msg::{
-    CommandMsg, DockMsg, DocumentMsg, EditorMsg, GfxMsg, HelpMsg, MapMsg, MenuMsg, Msg, PanelKind,
-    PreviewMsg, ProjectMsg, TreeMsg, ViewMsg,
+    CommandMsg, DockMsg, DocumentMsg, EditorMsg, GfxMsg, HelpMsg, MapMsg, MenuMsg, Msg,
+    PaintAction, PaintMsg, PanelKind, PreviewMsg, ProjectMsg, TreeMsg, ViewMsg,
 };
 use crate::settings::{ProjectWorkspace, Settings};
 use crate::shell::git_panel::{self, GitPanelState};
@@ -281,6 +281,8 @@ pub struct App {
     pub(crate) search_state: search::SearchState,
     pub(crate) output: Handle<Memo<Msg>>,
     pub(crate) toolbar: Handle<ToolBar<Msg>>,
+    /// Small "?" button at the right end of the main toolbar.
+    pub(crate) help_button: Handle<bevel::Button<Msg>>,
     pub(crate) status: Handle<StatusBar>,
     pub(crate) default_layout: Option<DockLayout>,
     /// Last responsive default bottom height applied, so resizing only moves a
@@ -290,6 +292,10 @@ pub struct App {
     pub(crate) open: Option<OpenProject>,
     pub(crate) documents: Vec<Document>,
     pub(crate) output_lines: Vec<String>,
+    /// Status-bar hint shown while the pointer is over a drawing surface.
+    pub(crate) status_hint: Option<String>,
+    /// The normal status message to restore when the pointer leaves the surface.
+    status_hint_saved: Option<String>,
     pub(crate) pending_load: Option<u64>,
     pub(crate) load_task: Option<bevel::Task>,
     pub(crate) next_load_token: u64,
@@ -407,6 +413,10 @@ pub struct App {
     pub(crate) gfx_sheet_pending: Option<crate::gfx_sheet_doc::SheetPendingFit>,
     /// Open colour dialog for a paint document, if any.
     pub(crate) paint_color_form: Option<FormId>,
+    /// Open Rename Layer dialog for a paint document, if any.
+    pub(crate) paint_rename: Option<crate::gfx_paint_doc::PaintRenameDialog>,
+    /// Paint canvas clipboard (own format, shared between frames and documents).
+    pub(crate) paint_clipboard: Option<crate::gfx_paint_doc::PaintClipboard>,
     /// Open modal map coordinate picker (D19).
     pub(crate) coord_picker: Option<CoordPicker>,
     pub(crate) rename_gfx_number: Option<u32>,
@@ -525,6 +535,8 @@ impl Application for App {
             .on_close(Msg::Menu(MenuMsg::Exit));
         let form_id = form.id();
         let toolbar = form.add(toolbar::build(images));
+        let help_button =
+            form.add(crate::shell::about::help_button().bounds(WINDOW_WIDTH - 34, 2, 24, 22));
         let status = form.add(status::build());
         let ref_picker = form.add(ref_field::picker_widget());
         let quest_pick = form.add(crate::quest_doc::quest_picker_widget());
@@ -567,6 +579,7 @@ impl Application for App {
             search_state,
             output: chrome.output,
             toolbar,
+            help_button,
             status,
             default_layout,
             last_default_bottom,
@@ -574,6 +587,8 @@ impl Application for App {
             open: None,
             documents: Vec::new(),
             output_lines: Vec::new(),
+            status_hint: None,
+            status_hint_saved: None,
             pending_load: None,
             load_task: None,
             next_load_token: 1,
@@ -647,6 +662,8 @@ impl Application for App {
             gfx_sheet_fit_dialog: None,
             gfx_sheet_pending: None,
             paint_color_form: None,
+            paint_rename: None,
+            paint_clipboard: None,
             coord_picker: None,
             rename_gfx_number: None,
             rename_gfx_text: String::new(),
@@ -2387,6 +2404,7 @@ impl App {
     pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::badges::update_output(self, ui);
         self.pending_after_save = None;
         if let Some(form) = self.open_error_form.take() {
             ui.close(form);
@@ -2491,6 +2509,27 @@ impl App {
         let notes = self
             .edit_project(|project, _| std::mem::take(&mut project.load_notes))
             .unwrap_or_default();
+        let stale_layer_messages: Vec<String> = self
+            .open
+            .as_ref()
+            .map(|open| {
+                let mut seen = BTreeSet::new();
+                open.project
+                    .stale_gfx_layers
+                    .iter()
+                    .filter_map(|stale| {
+                        let group = (stale.key.file.clone(), stale.key.entry_id);
+                        seen.insert(group.clone()).then(|| {
+                            crate::display::gfx_layers_stale_message(
+                                Some(&open.project),
+                                &group.0,
+                                group.1,
+                            )
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.ref_project_loaded(ui);
 
         self.tree_project_loaded(ui);
@@ -2511,6 +2550,9 @@ impl App {
                 repaired_lock = true;
             }
             self.log_output(ui, note);
+        }
+        for message in stale_layer_messages {
+            self.log_output(ui, message);
         }
 
         self.settings.auto_open_in_progress = false;
@@ -2715,7 +2757,8 @@ impl App {
             Ok(()) => {
                 self.watch.on_project_saved(ui);
                 let project = self.open.as_ref().map(|open| open.project.clone());
-                for document in &mut self.documents {
+                let mut paint_saved = Vec::new();
+                for (index, document) in self.documents.iter_mut().enumerate() {
                     if crate::shell::git_reload::document_is_excluded(
                         project.as_deref(),
                         &document.key,
@@ -2728,6 +2771,15 @@ impl App {
                     document.dirty = false;
                     let panel = document.panel;
                     ui.set_panel_dirty(panel, false);
+                    if let Some(paint) = document.paint.as_mut() {
+                        paint.mark_saved();
+                        paint_saved.push(index);
+                    }
+                }
+                for index in paint_saved {
+                    if let Some(paint) = self.documents[index].paint.as_ref() {
+                        crate::gfx_paint_doc::refresh_paint_marks(ui, paint);
+                    }
                 }
                 crate::quest_doc::mark_saved_except(self, &excluded);
                 // After the tabs are marked saved, so only work that was really left
@@ -2771,6 +2823,7 @@ impl App {
     fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::badges::update_output(self, ui);
         self.pending_after_save = None;
         crate::recovery::end_session(self, ui);
         if let Some(dialog) = self.changed_on_disk_dialog.take() {
@@ -3762,8 +3815,24 @@ impl App {
                             let dirty = document.dirty;
                             ui.set_panel_dirty(panel, dirty);
                         }
+                        if let Command::SetGfxFrame {
+                            file,
+                            entry_id,
+                            resource,
+                            slice,
+                            ..
+                        } = &command
+                            && let Some(paint) = self.documents[index].paint.as_mut()
+                        {
+                            paint.focus_command_frame(file, *entry_id, *resource, *slice);
+                        }
                         let effects = command_effects(&command, !undo);
                         let notice = self.apply_gfx_effects(ui, &effects);
+                        let dirty = self.documents[index].dirty;
+                        if let Some(paint) = self.documents[index].paint.as_mut() {
+                            paint.note_undo_redo(&command, dirty);
+                            crate::gfx_paint_doc::refresh_paint_marks(ui, paint);
+                        }
                         status::set_message(
                             ui,
                             self.status,
@@ -4907,7 +4976,7 @@ impl App {
         else {
             return;
         };
-        if let Some(editor) = document.editor.as_ref() {
+        if let Some(editor) = document.editor.as_mut() {
             record_editor::refresh_grid_field(
                 ui,
                 editor,
@@ -4937,6 +5006,7 @@ impl App {
                 .map_target()
                 .map(|key| RecordRef::new("maps".to_owned(), key.clone()))
         });
+        let mut command = command;
         {
             let Some(open) = self.open.as_ref() else {
                 return Err("No project open".to_owned());
@@ -4944,6 +5014,9 @@ impl App {
             command
                 .validate(&open.project)
                 .map_err(|error| format!("Invalid value: {error}"))?;
+            command
+                .capture_gfx_layers(&open.project)
+                .map_err(|error| format!("Edit failed: {error}"))?;
         }
         let is_gfx = matches!(
             key,
@@ -5017,6 +5090,102 @@ impl App {
             ui.set_panel_title(panel, title);
         }
         self.refresh_window_menu(ui);
+    }
+
+    /// Applies one edited grid cell through the checked path, including the
+    /// slot coupling rule (setting an item in an empty slot sets amount 1 and
+    /// clearing the item clears the amount) in the same undo step.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_grid_cell_checked(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        list_path: &FieldPath,
+        row: usize,
+        col: usize,
+        new: Value,
+        coalesce: bool,
+    ) -> Result<(), String> {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == key)
+        else {
+            return Err("Document is not open".to_owned());
+        };
+        let Some(open) = self.open.as_ref() else {
+            return Err("No project open".to_owned());
+        };
+        let Some(editor) = self.documents[index].editor.as_ref() else {
+            return Err("Not a record editor".to_owned());
+        };
+        let target = editor.target.clone();
+        let Some(spec) = editor
+            .grids
+            .get(list_path)
+            .and_then(|grid| grid.columns.get(col))
+            .cloned()
+        else {
+            return Err("The grid cell no longer exists".to_owned());
+        };
+        let cell_path = spec.cell_path(list_path, row);
+        let old = edit::value_at(&open.project, &target, &cell_path)
+            .map_err(|error| format!("Edit failed: {error}"))?;
+        if old == new {
+            return Ok(());
+        }
+        let mut commands = Vec::new();
+        let dependents =
+            edit::polymorphic_dependent_changes(&open.project, &target, &cell_path, &new);
+        commands.push(Command::SetValue {
+            target: target.clone(),
+            path: cell_path,
+            old: old.clone(),
+            new: new.clone(),
+        });
+        for (dependent_path, dependent_new) in dependents {
+            let Ok(dependent_old) = edit::value_at(&open.project, &target, &dependent_path) else {
+                continue;
+            };
+            if dependent_old == dependent_new {
+                continue;
+            }
+            commands.push(Command::SetValue {
+                target: target.clone(),
+                path: dependent_path,
+                old: dependent_old,
+                new: dependent_new,
+            });
+        }
+        if let Some(slot) = &spec.slot
+            && slot.is_item
+            && let Some(amount_steps) = slot.amount_path()
+        {
+            let amount_path = record_editor::path_for_row_steps(list_path, row, &amount_steps);
+            let old_amount_value =
+                edit::value_at(&open.project, &target, &amount_path).unwrap_or(Value::Int(0));
+            let old_amount = match &old_amount_value {
+                Value::Int(number) => *number,
+                _ => 0,
+            };
+            let (min, max) = record_editor::slot_amount_bounds(slot);
+            if let Some(desired) =
+                record_editor::slot_amount_after_item_change(Some(&old), &new, old_amount, min, max)
+            {
+                commands.push(Command::SetValue {
+                    target: target.clone(),
+                    path: amount_path,
+                    old: old_amount_value,
+                    new: Value::Int(desired),
+                });
+            }
+        }
+        let command = if commands.len() == 1 {
+            commands.pop().unwrap_or(Command::Composite(Vec::new()))
+        } else {
+            Command::Composite(commands)
+        };
+        self.execute_command(ui, key, command, coalesce)
     }
 
     pub(crate) fn apply_new_value(
@@ -5330,6 +5499,7 @@ impl App {
         command: Command,
         coalesce: bool,
     ) -> Result<Option<String>, String> {
+        let mut command = command;
         {
             let Some(open) = self.open.as_ref() else {
                 return Err("No project open".to_owned());
@@ -5337,6 +5507,9 @@ impl App {
             command
                 .validate(&open.project)
                 .map_err(|error| format!("Invalid value: {error}"))?;
+            command
+                .capture_gfx_layers(&open.project)
+                .map_err(|error| format!("Edit failed: {error}"))?;
         }
         let effects = command_effects(&command, true);
         let Some(applied) = self.edit_project(|project, refs| command.apply(project, refs)) else {
@@ -5816,6 +5989,26 @@ impl App {
             self.refresh_commands(ui);
             return;
         }
+        if let Some(doc @ DocKey::GfxPaint { .. }) = self.active_document_key(ui) {
+            let paint_action = match action {
+                EditAction::Cut => Some(PaintAction::CutSelection),
+                EditAction::Copy => Some(PaintAction::CopySelection),
+                EditAction::Paste => Some(PaintAction::Paste),
+                EditAction::Delete => Some(PaintAction::DeleteSelection),
+                EditAction::SelectAll => Some(PaintAction::SelectAll),
+            };
+            if let Some(paint_action) = paint_action {
+                self.handle_paint_message(
+                    ui,
+                    PaintMsg::Action {
+                        doc,
+                        action: paint_action,
+                    },
+                );
+            }
+            self.refresh_commands(ui);
+            return;
+        }
         let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) else {
             return;
         };
@@ -5835,6 +6028,14 @@ impl App {
             ui[ctx.grid].select(None);
         } else if let Some(ctx) = self.focused_strings_grid(ui) {
             ui[ctx.grid].select(None);
+        } else if let Some(doc @ DocKey::GfxPaint { .. }) = self.active_document_key(ui) {
+            self.handle_paint_message(
+                ui,
+                PaintMsg::Action {
+                    doc,
+                    action: PaintAction::ClearSelection,
+                },
+            );
         } else if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
             crate::map_edit::handle_edit(
                 self,
@@ -6078,6 +6279,16 @@ impl App {
                         }
                         self.tree.clear_gfx_bitmap(file, *id);
                     }
+                    for document in &mut self.documents {
+                        if let DocKey::GfxPaint {
+                            file: paint_file, ..
+                        } = &document.key
+                            && paint_file == file
+                            && let Some(paint) = document.paint.as_mut()
+                        {
+                            paint.invalidate_thumbs();
+                        }
+                    }
                     if !changed_gfx_files.contains(file) {
                         changed_gfx_files.push(file.clone());
                     }
@@ -6095,8 +6306,26 @@ impl App {
         for file in changed_gfx_files {
             self.refresh_gfx_doc(ui, &DocKey::Gfx(file));
         }
+        let notices = self
+            .edit_project(|project, _| project.take_gfx_layer_notices())
+            .unwrap_or_default();
+        self.log_gfx_layer_notices(ui, notices);
         self.schedule_validation(ui, None, false);
         None
+    }
+
+    fn log_gfx_layer_notices(&mut self, ui: &mut Ui<Msg>, notices: Vec<(String, u32)>) {
+        let mut seen = BTreeSet::new();
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        for (file, entry_id) in notices {
+            if !seen.insert((file.clone(), entry_id)) {
+                continue;
+            }
+            let message =
+                crate::display::gfx_layers_stale_message(project.as_deref(), &file, entry_id);
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
+        }
     }
 
     /// Applies document/tree refreshes after a project command was applied,
@@ -6137,6 +6366,16 @@ impl App {
                             thumbs.clear_bitmap(file, *id);
                         }
                         self.tree.clear_gfx_bitmap(file, *id);
+                    }
+                    for document in &mut self.documents {
+                        if let DocKey::GfxPaint {
+                            file: paint_file, ..
+                        } = &document.key
+                            && paint_file == file
+                            && let Some(paint) = document.paint.as_mut()
+                        {
+                            paint.invalidate_thumbs();
+                        }
                     }
                     if !changed_gfx_files.contains(file) {
                         changed_gfx_files.push(file.clone());
@@ -6473,6 +6712,10 @@ impl App {
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
+        let notices = self
+            .edit_project(|project, _| project.take_gfx_layer_notices())
+            .unwrap_or_default();
+        self.log_gfx_layer_notices(ui, notices);
         self.schedule_validation(ui, None, false);
         notice
     }
@@ -6763,10 +7006,6 @@ impl App {
                 let Some((Some(spec), schema_table, grid_handle)) = grid_info else {
                     return;
                 };
-                let cell_path = match &spec.field {
-                    Some(field) => path.clone().index(row).field(&field.name),
-                    None => path.clone().index(row),
-                };
                 let refuse = |app: &mut Self, ui: &mut Ui<Msg>, text: &str, message: String| {
                     let inline = message
                         .strip_prefix("Invalid value: ")
@@ -6831,7 +7070,7 @@ impl App {
                                 }
                             }
                         }
-                        match self.apply_new_value_checked(ui, &doc, cell_path, new, false) {
+                        match self.apply_grid_cell_checked(ui, &doc, &path, row, col, new, false) {
                             Ok(()) => {
                                 self.clear_grid_cell_error(&doc, &path, row, col);
                                 self.refresh_fields_for_doc(ui, &doc);
@@ -7010,6 +7249,19 @@ impl App {
                         self.settings.set_tabs(&key, tabs);
                         self.save_settings(ui);
                     }
+                }
+            }
+            EditorMsg::SectionTab { doc, tab, section } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                if let Some(editor) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                {
+                    record_editor::select_section_tab(ui, editor, &open.project, tab, section);
                 }
             }
             EditorMsg::Resize { doc, width } => {
@@ -7720,14 +7972,12 @@ impl App {
                     .palette_dock
                     .as_ref()
                     .is_some_and(|palette| palette.hovered != value || palette.hover_hint != hint);
-                if let Some(palette) = self.palette_dock.as_mut() {
-                    if let Some(canvas) = palette.canvas {
-                        ui[canvas].set_hint(hint.clone());
-                    }
-                    if changed {
-                        crate::map_edit::palette::set_hover(ui, palette, value, &hint);
-                    }
+                if let Some(palette) = self.palette_dock.as_mut()
+                    && changed
+                {
+                    crate::map_edit::palette::set_hover(ui, palette, value, &hint);
                 }
+                self.set_status_hint(ui, &hint);
                 return;
             }
             MapMsg::Edit { doc, edit } => {
@@ -7749,12 +7999,14 @@ impl App {
                 return;
             }
             MapMsg::MinimapMouse { event } => {
+                match event.kind {
+                    bevel::MouseKind::Enter | bevel::MouseKind::Move => {
+                        self.set_status_hint(ui, "Click or drag to move the map view")
+                    }
+                    bevel::MouseKind::Leave => self.clear_status_hint(ui),
+                    _ => {}
+                }
                 crate::map_edit::minimap::handle_mouse(self, ui, event);
-                self.refresh_commands(ui);
-                return;
-            }
-            MapMsg::MinimapKey { event } => {
-                crate::map_edit::minimap::handle_key(self, ui, &event);
                 self.refresh_commands(ui);
                 return;
             }
@@ -7961,7 +8213,6 @@ impl App {
             | MapMsg::DoorKeyRemove { .. }
             | MapMsg::BrushShapeResult { .. }
             | MapMsg::MinimapMouse { .. }
-            | MapMsg::MinimapKey { .. }
             | MapMsg::MinimapResize { .. }
             | MapMsg::MinimapTick
             | MapMsg::PaletteHint { .. } => return,
@@ -7979,6 +8230,10 @@ impl App {
         };
         let mut frame_tick = false;
         let mut activation_entry = None;
+        let map_mouse_event = match &message {
+            MapMsg::Mouse { event, .. } => Some(event.kind),
+            _ => None,
+        };
         let activation = match message {
             MapMsg::PickActivation(_)
             | MapMsg::PickCancel
@@ -8002,7 +8257,6 @@ impl App {
             | MapMsg::BrushShapeResult { .. }
             | MapMsg::FollowWarp { .. }
             | MapMsg::MinimapMouse { .. }
-            | MapMsg::MinimapKey { .. }
             | MapMsg::MinimapResize { .. }
             | MapMsg::MinimapTick
             | MapMsg::PaletteHint { .. } => return,
@@ -8353,6 +8607,22 @@ impl App {
                 .map(map_doc::view_state)
         {
             self.apply_map_view_change(ui, view);
+        }
+        if let Some(kind) = map_mouse_event
+            && matches!(
+                kind,
+                bevel::MouseKind::Move | bevel::MouseKind::Enter | bevel::MouseKind::Leave
+            )
+        {
+            let hint = self
+                .documents
+                .get(index)
+                .and_then(|document| document.map.as_ref())
+                .and_then(|map| map.pointer_hint());
+            match hint {
+                Some(hint) if !hint.is_empty() => self.set_status_hint(ui, &hint),
+                _ => self.clear_status_hint(ui),
+            }
         }
         if let Some(tile) = activation {
             self.activate_map_tile(ui, &map_key, tile, activation_entry);
@@ -8934,6 +9204,9 @@ impl App {
     /// default bottom dock proportional to the window height (a smaller share
     /// at 1024x768, roomier at 1920x1080).
     fn handle_app_resize(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(rect) = ui.widget_rect(self.toolbar) {
+            ui[self.help_button].set_bounds((rect.width - 32).max(0), 2, 24, 22);
+        }
         let saved_size = self
             .settings
             .layout_with_size(self.current_project_key.as_deref())
@@ -9495,6 +9768,49 @@ impl App {
         dock::set_output_lines(ui, self.output, &self.output_lines);
     }
 
+    /// Shows a short pointer hint in the status bar, saving the normal message to restore.
+    pub(crate) fn set_status_hint(&mut self, ui: &mut Ui<Msg>, hint: &str) {
+        if hint.is_empty() {
+            self.clear_status_hint(ui);
+            return;
+        }
+        if self.status_hint.as_deref() == Some(hint) {
+            return;
+        }
+        let current = ui[self.status]
+            .text(status::MESSAGE)
+            .unwrap_or("")
+            .to_owned();
+        if let Some(previous) = &self.status_hint {
+            if current != *previous {
+                // A command changed the normal message while the pointer rested here.
+                self.status_hint_saved = Some(current);
+            }
+        } else {
+            self.status_hint_saved = Some(current);
+        }
+        self.status_hint = Some(hint.to_owned());
+        status::set_message(ui, self.status, hint);
+    }
+
+    /// Restores the normal status message when the pointer leaves a drawing surface.
+    pub(crate) fn clear_status_hint(&mut self, ui: &mut Ui<Msg>) {
+        let Some(hint) = self.status_hint.take() else {
+            return;
+        };
+        let current = ui[self.status]
+            .text(status::MESSAGE)
+            .unwrap_or("")
+            .to_owned();
+        if current == hint
+            && let Some(saved) = self.status_hint_saved.take()
+        {
+            status::set_message(ui, self.status, saved);
+        } else {
+            self.status_hint_saved = None;
+        }
+    }
+
     pub(crate) fn refresh_recent_menu(&self, ui: &mut Ui<Msg>) {
         menus::update_recent_menu(ui, self.form, &self.settings.recent_projects);
     }
@@ -9688,6 +10004,20 @@ impl App {
         }
         if has_map && self.clipboard.is_some() {
             can_paste = true;
+        }
+        if let Some(paint) = active_document.and_then(|document| document.paint.as_ref()) {
+            let has_paint_selection = paint.selection().is_some();
+            if has_paint_selection {
+                can_cut = true;
+                can_copy = true;
+                can_delete = true;
+                can_select_none = true;
+            } else if paint.layers.get(paint.selected).is_some() {
+                can_copy = true;
+            }
+            if self.paint_clipboard.is_some() {
+                can_paste = true;
+            }
         }
         let document_count = self
             .documents
@@ -10222,6 +10552,10 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
                 _ => format!("Replace {entry}"),
             }
         }
+        Command::SetGfxFrame { file, entry_id, .. } => format!(
+            "Paint {}",
+            crate::display::gfx_sheet_title(project, file, *entry_id)
+        ),
         Command::SetClientFile {
             path,
             before,
@@ -10467,11 +10801,32 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
             id,
             before,
             after,
+            ..
         } => {
             let snapshot = if applying { after } else { before };
             vec![ProjectEffect::GfxChanged {
                 file: file.clone(),
                 changes: vec![(*id, snapshot.as_ref().map(|snapshot| snapshot.png.clone()))],
+            }]
+        }
+        Command::SetGfxFrame {
+            file,
+            resource,
+            bitmap_before,
+            bitmap_after,
+            ..
+        } => {
+            let snapshot = if applying {
+                bitmap_after
+            } else {
+                bitmap_before
+            };
+            vec![ProjectEffect::GfxChanged {
+                file: file.clone(),
+                changes: vec![(
+                    *resource,
+                    snapshot.as_ref().map(|snapshot| snapshot.png.clone()),
+                )],
             }]
         }
         Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {

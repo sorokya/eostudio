@@ -266,6 +266,15 @@ fn byte_for_char_index(text: &str, index: usize) -> usize {
         .map_or(text.len(), |(byte, _)| byte)
 }
 
+/// Collapses a multi-line graph hover description into one short status line.
+fn one_line_hint(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{00b7} ")
+}
+
 fn doc_index(app: &App, key: &DocKey) -> Option<usize> {
     app.documents
         .iter()
@@ -943,7 +952,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         Edit::new(meta.title)
             .placeholder("Custom title")
             .accessible_name("Title")
-            .hint("Display title used in the project tree and tab. Leave empty to use the questname in the source.")
+            .hint("Display title; defaults to the questname in the source")
             .max_length(120)
             .bounds(52, 4, 240, 21)
             .on_change({
@@ -2881,59 +2890,71 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
             });
         }
         MouseKind::Move => {
-            let Some(quest) = app.documents[index].quest.as_mut() else {
-                return;
-            };
-            let mut redraw = false;
-            if event.buttons.left {
-                if let Some(drag) = quest.graph_drag.as_mut() {
-                    let dx = event.position.x - drag.start.x;
-                    let dy = event.position.y - drag.start.y;
-                    if dx.abs() > 3 || dy.abs() > 3 {
-                        drag.moved = true;
+            let mut status_hint = None;
+            {
+                let Some(quest) = app.documents[index].quest.as_mut() else {
+                    return;
+                };
+                let mut redraw = false;
+                if event.buttons.left {
+                    if let Some(drag) = quest.graph_drag.as_mut() {
+                        let dx = event.position.x - drag.start.x;
+                        let dy = event.position.y - drag.start.y;
+                        if dx.abs() > 3 || dy.abs() > 3 {
+                            drag.moved = true;
+                        }
+                        if drag.moved {
+                            quest.graph_pan = (drag.pan.0 + dx as f32, drag.pan.1 + dy as f32);
+                            clamp_graph_pan(quest);
+                            quest.graph_user_interacted = true;
+                            redraw = true;
+                        }
                     }
-                    if drag.moved {
-                        quest.graph_pan = (drag.pan.0 + dx as f32, drag.pan.1 + dy as f32);
-                        clamp_graph_pan(quest);
-                        quest.graph_user_interacted = true;
+                } else {
+                    let (wx, wy) =
+                        graph::world_at(quest.graph_pan, quest.graph_zoom, event.position);
+                    let hover = quest.graph.node_at(wx, wy);
+                    let hover_changed = quest.hover_state != hover;
+                    if hover_changed {
+                        quest.hover_state = hover;
                         redraw = true;
                     }
-                }
-            } else {
-                let (wx, wy) = graph::world_at(quest.graph_pan, quest.graph_zoom, event.position);
-                let hover = quest.graph.node_at(wx, wy);
-                let hover_changed = quest.hover_state != hover;
-                if hover_changed {
-                    quest.hover_state = hover;
-                    redraw = true;
-                }
-                let edge = quest
-                    .graph
-                    .edge_at(quest.graph_pan, quest.graph_zoom, event.position);
-                let edge_changed = quest.hover_edge != edge;
-                if edge_changed {
-                    quest.hover_edge = edge;
-                }
-                if hover_changed || edge_changed {
-                    let canvas = quest.graph_canvas;
-                    let hint = if let Some(index) = edge
-                        && let Some(edge) = quest.graph.edges.get(index)
-                    {
-                        // The raw rule/action source for the hovered edge.
-                        edge.raw.clone()
-                    } else if let Some(index) = hover
-                        && let Some(node) = quest.graph.nodes.get(index)
-                    {
-                        if node.desc.trim().is_empty() {
-                            node.state.clone()
+                    let edge =
+                        quest
+                            .graph
+                            .edge_at(quest.graph_pan, quest.graph_zoom, event.position);
+                    let edge_changed = quest.hover_edge != edge;
+                    if edge_changed {
+                        quest.hover_edge = edge;
+                    }
+                    if hover_changed || edge_changed {
+                        let canvas = quest.graph_canvas;
+                        let hint = if let Some(index) = edge
+                            && let Some(edge) = quest.graph.edges.get(index)
+                        {
+                            // The raw rule/action source for the hovered edge.
+                            edge.raw.clone()
+                        } else if let Some(index) = hover
+                            && let Some(node) = quest.graph.nodes.get(index)
+                        {
+                            if node.desc.trim().is_empty() {
+                                node.state.clone()
+                            } else {
+                                format!("{}\n{}", node.state, node.desc)
+                            }
                         } else {
-                            format!("{}\n{}", node.state, node.desc)
+                            String::new()
+                        };
+                        let line = if hint.is_empty() {
+                            "Drag to pan \u{00b7} + and \u{2212} zoom \u{00b7} 0 fits the graph"
+                                .to_owned()
+                        } else {
+                            crate::quest_doc::one_line_hint(&hint)
+                        };
+                        if ui[canvas].accessible_description_text() != Some(line.as_str()) {
+                            ui[canvas].set_accessible_description(line.clone());
                         }
-                    } else {
-                        String::new()
-                    };
-                    if ui[canvas].hint_text() != hint {
-                        ui[canvas].set_hint(hint);
+                        status_hint = Some(line);
                     }
                 }
                 let link_hint = quest
@@ -2944,33 +2965,32 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                         let snapshot = quest.snapshot();
                         let env = snapshot.env()?;
                         env.record_card(link.kind, &link.key)
-                            .map(|card| card.lines().join("\n"))
+                            .map(|card| card.lines().join(" \u{00b7} "))
                     });
-                if let Some(hint) = link_hint {
-                    let canvas = quest.graph_canvas;
-                    if ui[canvas].hint_text() != hint {
-                        ui[canvas].set_hint(hint);
-                    }
-                } else if ui[quest.graph_canvas].hint_text().contains("Used by")
-                    || ui[quest.graph_canvas].hint_text().contains("Type:")
-                {
-                    let canvas = quest.graph_canvas;
-                    ui[canvas].set_hint("");
+                if link_hint.is_some() {
+                    status_hint = link_hint;
+                }
+                if redraw {
+                    redraw_graph(ui, quest);
                 }
             }
-            if redraw {
-                redraw_graph(ui, quest);
+            if let Some(hint) = status_hint {
+                app.set_status_hint(ui, &hint);
             }
         }
         MouseKind::Leave => {
-            if let Some(quest) = app.documents[index].quest.as_mut()
+            let redrew = if let Some(quest) = app.documents[index].quest.as_mut()
                 && (quest.hover_state.is_some() || quest.hover_edge.is_some())
             {
                 quest.hover_state = None;
                 quest.hover_edge = None;
-                let canvas = quest.graph_canvas;
-                ui[canvas].set_hint("");
                 redraw_graph(ui, quest);
+                true
+            } else {
+                false
+            };
+            if redrew {
+                app.clear_status_hint(ui);
             }
         }
         MouseKind::Up(MouseButton::Left) => {

@@ -94,6 +94,7 @@ impl ActorPreview {
         direction: Direction,
         action: CharacterAction,
         frame: u8,
+        source: &dyn BitmapSource,
     ) -> Scene {
         self.scene(character_sprites(
             appearance,
@@ -102,6 +103,7 @@ impl ActorPreview {
             action,
             frame,
             self.anchor,
+            source,
         ))
     }
 }
@@ -133,9 +135,12 @@ pub fn character_scene(
     action: CharacterAction,
     frame: u8,
     anchor: (i32, i32),
+    source: &dyn BitmapSource,
 ) -> Scene {
     Scene {
-        sprites: character_sprites(appearance, equipment, direction, action, frame, anchor),
+        sprites: character_sprites(
+            appearance, equipment, direction, action, frame, anchor, source,
+        ),
         lines: Vec::new(),
         clear: Some(CLIENT_CLEAR),
     }

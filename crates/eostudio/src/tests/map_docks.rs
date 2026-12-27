@@ -1645,13 +1645,18 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
         accessible.name,
         crate::map_edit::minimap::MINIMAP_ACCESSIBLE_NAME
     );
+    assert_eq!(
+        accessible.description.as_deref(),
+        Some(crate::map_edit::minimap::MINIMAP_HINT),
+        "Minimap has the click-or-drag hint"
+    );
+    assert_eq!(
+        crate::map_edit::minimap::MINIMAP_HINT,
+        "Click or drag to move the map view"
+    );
     assert!(
-        accessible
-            .description
-            .as_deref()
-            .is_some_and(|text| text.contains("Overview")),
-        "Minimap has a descriptive hint: {:?}",
-        accessible.description
+        !h.ui().focus_widget_id(canvas.id()),
+        "the minimap is not a Tab stop"
     );
     let toolbar = h.app().toolbar;
     assert!(h.ui()[toolbar].is_button_visible(crate::shell::toolbar::MINIMAP));
@@ -1902,27 +1907,6 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
         drag_target,
         "dragging on the minimap centres the pointer tile"
     );
-
-    // Keyboard arrows on the focused minimap nudge the view one tile without
-    // changing zoom, selection, tool, active layer or undo.
-    h.focus_widget(canvas);
-    let _ = h.render();
-    h.press_key(InputKey::Left, Modifiers::NONE);
-    h.run_timers_after(Duration::from_millis(120));
-    let _ = h.render();
-    {
-        let map = m47_v1_map_doc(&h, &doc).expect("map");
-        assert_eq!(
-            map.center,
-            (drag_target.0 - 1, drag_target.1),
-            "Left arrow nudges the view one tile left"
-        );
-        assert_eq!(map.zoom, 150);
-        assert_eq!(map.edit.tool, tool);
-        assert_eq!(map.edit.active_layer, active_layer);
-        assert_eq!(map.edit.selection, selection);
-        assert_eq!(h.app().documents[doc_index_value].undo.len(), undo_len);
-    }
 
     // The View menu toggles the minimap off and the toolbar toggles it back on.
     h.press_key(InputKey::Char('v'), Modifiers::ALT);

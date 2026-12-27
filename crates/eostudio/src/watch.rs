@@ -26,6 +26,7 @@ use bevel::{Sender, Ui};
 use eostudio_core::edit::UndoStack;
 use eostudio_core::index::RefIndex;
 use eostudio_core::project::{Fs, NativeFs, ReloadChange, ReloadReport, hash_bytes};
+use notify::event::ModifyKind;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::app::{App, ProjectEffect};
@@ -39,11 +40,19 @@ use crate::shell::status;
 
 /// Quiet period after the last event before a watcher batch is delivered.
 const DEBOUNCE: Duration = Duration::from_millis(180);
+/// Bounds for expanding a newly appeared folder into its files on the watcher thread.
+const MAX_FOLDER_EXPAND_DEPTH: usize = 16;
+const MAX_FOLDER_EXPAND_FILES: usize = 65_536;
 
 type NotifyResult = notify::Result<notify::Event>;
 
 enum WatchInput {
-    Path(String),
+    /// A project-relative changed path; `expand_folder` is set for create and rename
+    /// events, whose folder with files is often reported only as the folder on Linux.
+    Path {
+        path: String,
+        expand_folder: bool,
+    },
     Stop,
 }
 
@@ -68,11 +77,21 @@ impl ProjectWatcher {
             if matches!(event.kind, EventKind::Access(_)) {
                 return;
             }
+            let expand_folder = matches!(
+                event.kind,
+                EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_))
+            );
             for path in event.paths {
                 let Some(relative) = relative_to_root(&watched_root, &path) else {
                     continue;
                 };
-                if event_sender.send(WatchInput::Path(relative)).is_err() {
+                if event_sender
+                    .send(WatchInput::Path {
+                        path: relative,
+                        expand_folder,
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -86,15 +105,22 @@ impl ProjectWatcher {
             .name("eostudio watch".to_owned())
             .spawn(move || {
                 while let Ok(first) = receiver.recv() {
-                    let WatchInput::Path(path) = first else {
+                    let WatchInput::Path {
+                        path,
+                        expand_folder,
+                    } = first
+                    else {
                         break;
                     };
-                    let mut pending = BTreeSet::new();
-                    pending.insert(path);
+                    let mut pending = BTreeMap::<String, bool>::new();
+                    pending.insert(path, expand_folder);
                     loop {
                         match receiver.recv_timeout(DEBOUNCE) {
-                            Ok(WatchInput::Path(path)) => {
-                                pending.insert(path);
+                            Ok(WatchInput::Path {
+                                path,
+                                expand_folder,
+                            }) => {
+                                *pending.entry(path).or_default() |= expand_folder;
                             }
                             Ok(WatchInput::Stop) | Err(RecvTimeoutError::Disconnected) => {
                                 return;
@@ -102,9 +128,17 @@ impl ProjectWatcher {
                             Err(RecvTimeoutError::Timeout) => break,
                         }
                     }
-                    if !pending.is_empty() {
+                    let mut paths = BTreeSet::new();
+                    for (path, expand_folder) in pending {
+                        if expand_folder && root.join(&path).is_dir() {
+                            expand_folder_files(&root, &path, &mut paths);
+                        } else {
+                            paths.insert(path);
+                        }
+                    }
+                    if !paths.is_empty() {
                         sender.send(Msg::Watch(WatchMsg::Changed {
-                            paths: pending.into_iter().collect(),
+                            paths: paths.into_iter().collect(),
                         }));
                     }
                 }
@@ -123,6 +157,44 @@ impl Drop for ProjectWatcher {
         let _ = self.input.send(WatchInput::Stop);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+    }
+}
+
+/// Adds the files below a newly appeared folder to `out`, bounded in depth and count.
+/// Runs on the watcher's worker thread, never on the UI thread.
+fn expand_folder_files(root: &Path, relative: &str, out: &mut BTreeSet<String>) {
+    let mut stack = vec![(root.join(relative), 0usize)];
+    let mut visited = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > MAX_FOLDER_EXPAND_DEPTH || visited >= MAX_FOLDER_EXPAND_FILES {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            if visited >= MAX_FOLDER_EXPAND_FILES {
+                break;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            let Some(relative) = relative_to_root(root, &path) else {
+                continue;
+            };
+            visited += 1;
+            if file_type.is_dir() {
+                stack.push((path, depth + 1));
+            } else if file_type.is_file() {
+                out.insert(relative);
+            }
         }
     }
 }
@@ -340,11 +412,18 @@ fn handle_changed(app: &mut App, ui: &mut Ui<Msg>, paths: Vec<String>) {
             return;
         };
         let root = open.path.to_string_lossy().into_owned();
+        let root_path = Path::new(&root);
         // Drop only paths whose disk bytes still match what the studio last loaded
         // or saved. Timestamps are never used, so replaced files with old write times
         // are still noticed while reads and time-only changes are ignored.
+        // A folder that exists on disk is not a project file: Windows reports the folder
+        // as changed whenever a file inside it is written, and reading it fails.
         let external: Vec<String> = paths
             .into_iter()
+            .filter(|path| {
+                let on_disk = root_path.join(path);
+                !std::fs::metadata(&on_disk).is_ok_and(|metadata| metadata.is_dir())
+            })
             .filter(|path| !open.project.matches_seen_content(&NativeFs, &root, path))
             .collect();
         if external.is_empty() {
@@ -837,6 +916,12 @@ fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport) {
                     .map(|gfx| gfx.bitmaps.keys().copied().collect())
                     .unwrap_or_default();
                 gfx_reloads.entry(file.clone()).or_default().extend(ids);
+            }
+            ReloadChange::GfxLayers { file, resource, .. } => {
+                gfx_reloads
+                    .entry(file.clone())
+                    .or_default()
+                    .insert(*resource);
             }
             _ => {}
         }

@@ -1090,6 +1090,7 @@ pub(super) fn scan_equipment_item(
             eostudio_render::CharacterAction::Stand,
             0,
             (0, 0),
+            source,
         );
         if sprites
             .iter()
@@ -1263,6 +1264,15 @@ pub(super) fn h_rect(
     viewport: Handle<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>,
 ) -> bevel::Rect {
     h.widget_rect(viewport).expect("map viewport visible")
+}
+
+/// The text currently in the main status bar's message panel.
+pub(super) fn status_message_text(h: &mut Harness<App>) -> String {
+    let status = h.app().status;
+    h.ui()[status]
+        .text(crate::shell::status::MESSAGE)
+        .unwrap_or("")
+        .to_owned()
 }
 
 pub(super) fn doc_index(h: &Harness<App>, doc: &DocKey) -> usize {

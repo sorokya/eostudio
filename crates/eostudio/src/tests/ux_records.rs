@@ -1164,6 +1164,7 @@ fn ux_fix1_record_previews_render_visible_art() {
                 eostudio_render::CharacterAction::Stand,
                 0,
                 anchor,
+                &source,
             );
             let base_scene = crate::iso_stage::with_sprites(stage, base_sprites);
             let full = ux_fix1_rasterise(
@@ -1225,6 +1226,7 @@ fn ux_fix1_record_previews_render_visible_art() {
             eostudio_render::CharacterAction::Stand,
             0,
             anchor,
+            &source,
         );
         let base_scene = crate::iso_stage::with_sprites(stage, base_sprites);
         let full = ux_fix1_rasterise(
@@ -1455,6 +1457,7 @@ fn ux_fix1_graphics_and_map_markers_render_visible_art() {
                             0
                         },
                         crate::gfx_preview::character_stage_anchor(stage.anchor),
+                        &source,
                     );
                     crate::iso_stage::with_sprites(stage, sprites)
                 }

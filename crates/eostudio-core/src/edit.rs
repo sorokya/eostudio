@@ -63,6 +63,21 @@ pub struct GfxSnapshot {
     pub format: BitmapFormat,
 }
 
+/// One layer of a frame's saved layer stack in an undo snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GfxLayerSnapshot {
+    pub name: String,
+    pub visible: bool,
+    pub png: Vec<u8>,
+}
+
+/// The complete layer stack of one frame in an undo snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GfxLayersSnapshot {
+    pub rect: crate::gfx_sheet::SheetRect,
+    pub layers: Vec<GfxLayerSnapshot>,
+}
+
 /// One undoable edit.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -114,6 +129,24 @@ pub enum Command {
         id: u32,
         before: Option<GfxSnapshot>,
         after: Option<GfxSnapshot>,
+        /// Frame layer stacks that belonged to this bitmap before the edit, so
+        /// undo can restore stacks that were dropped as stale and redo can drop
+        /// them again. Filled by [`Command::capture_gfx_layers`] before apply.
+        layers_before: Vec<(crate::gfx_layers::GfxLayerKey, GfxLayersSnapshot)>,
+    },
+    /// Paint one frame of a graphics entry: replace the containing resource
+    /// bitmap (flattened picture) and the frame's layer stack in one step.
+    /// `layers_before`/`layers_after` are `None` when the frame has a single
+    /// plain layer and therefore no layer file.
+    SetGfxFrame {
+        file: String,
+        entry_id: u32,
+        resource: u32,
+        slice: usize,
+        bitmap_before: Option<GfxSnapshot>,
+        bitmap_after: Option<GfxSnapshot>,
+        layers_before: Option<GfxLayersSnapshot>,
+        layers_after: Option<GfxLayersSnapshot>,
     },
     /// Create, edit or delete one client data file under `client/` (path
     /// relative to the project root; `None` = absent). Passthrough files are
@@ -283,6 +316,31 @@ pub enum Command {
 }
 
 impl Command {
+    /// Captures the current frame layer stacks for every [`Command::SetGfxBitmap`]
+    /// in this command (including inside a composite) before it is applied, so
+    /// undo can restore layers that the bitmap edit drops as stale.
+    pub fn capture_gfx_layers(&mut self, project: &Project) -> Result<(), EditError> {
+        match self {
+            Self::SetGfxBitmap {
+                file,
+                id,
+                layers_before,
+                ..
+            } => {
+                if layers_before.is_empty() {
+                    *layers_before = capture_layers_for_resource(project, file, *id)?;
+                }
+            }
+            Self::Composite(commands) => {
+                for command in commands {
+                    command.capture_gfx_layers(project)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// The record this command primarily belongs to.
     pub fn target(&self) -> Option<&RecordRef> {
         match self {
@@ -293,6 +351,7 @@ impl Command {
             Self::SetFormula { .. } => None,
             Self::SetGfxName { .. } => None,
             Self::SetGfxBitmap { .. } => None,
+            Self::SetGfxFrame { .. } => None,
             Self::SetClientFile { .. } => None,
             Self::CreateRecord { .. }
             | Self::DeleteRecord { .. }
@@ -362,11 +421,18 @@ impl Command {
                 id,
                 before,
                 after,
+                ..
             } => match (before, after) {
                 (None, Some(_)) => format!("Add {file} bitmap {id}"),
                 (Some(_), None) => format!("Remove {file} bitmap {id}"),
                 _ => format!("Replace {file} bitmap {id}"),
             },
+            Self::SetGfxFrame {
+                file,
+                resource,
+                slice,
+                ..
+            } => format!("Paint {file} frame {resource}-{slice}"),
             Self::SetClientFile {
                 path,
                 before,
@@ -573,6 +639,7 @@ impl Command {
             }
             Self::SetGfxName { .. } => Ok(()),
             Self::SetGfxBitmap { .. } => Ok(()),
+            Self::SetGfxFrame { .. } => Ok(()),
             Self::SetClientFile { path, .. } => {
                 if client_file_relative(path).is_some() {
                     Ok(())
@@ -821,6 +888,7 @@ impl Command {
                 id,
                 before,
                 after,
+                layers_before: _,
             } => {
                 project.note_gfx_png_baseline(
                     file,
@@ -828,6 +896,35 @@ impl Command {
                     before.as_ref().map(|snapshot| snapshot.png.as_slice()),
                 );
                 set_gfx_snapshot(project, file, *id, after.as_ref());
+                drop_stale_layers_after_bitmap(project, file, *id, after.as_ref());
+                Ok(())
+            }
+            Self::SetGfxFrame {
+                file,
+                entry_id,
+                resource,
+                slice,
+                bitmap_before,
+                bitmap_after,
+                layers_before: _,
+                layers_after,
+            } => {
+                let layers = layers_after
+                    .as_ref()
+                    .map(|snapshot| layers_from_snapshot(*resource, *slice, snapshot))
+                    .transpose()?;
+                project.note_gfx_png_baseline(
+                    file,
+                    *resource,
+                    bitmap_before
+                        .as_ref()
+                        .map(|snapshot| snapshot.png.as_slice()),
+                );
+                set_gfx_snapshot(project, file, *resource, bitmap_after.as_ref());
+                project.set_gfx_frame_layers(
+                    crate::gfx_layers::GfxLayerKey::new(file.clone(), *entry_id, *resource, *slice),
+                    layers,
+                );
                 Ok(())
             }
             Self::SetClientFile { path, after, .. } => {
@@ -1093,9 +1190,40 @@ impl Command {
                 Ok(())
             }
             Self::SetGfxBitmap {
-                file, id, before, ..
+                file,
+                id,
+                before,
+                layers_before,
+                ..
             } => {
                 set_gfx_snapshot(project, file, *id, before.as_ref());
+                // Restore every layer stack that belonged to this bitmap before
+                // the edit (dropped stale ones included), ready for redo to drop
+                // them again.
+                for (key, snapshot) in layers_before {
+                    let frame = layers_from_snapshot(key.resource, key.slice, snapshot)?;
+                    project.set_gfx_frame_layers(key.clone(), Some(frame));
+                }
+                Ok(())
+            }
+            Self::SetGfxFrame {
+                file,
+                entry_id,
+                resource,
+                slice,
+                bitmap_before,
+                layers_before,
+                ..
+            } => {
+                let layers = layers_before
+                    .as_ref()
+                    .map(|snapshot| layers_from_snapshot(*resource, *slice, snapshot))
+                    .transpose()?;
+                set_gfx_snapshot(project, file, *resource, bitmap_before.as_ref());
+                project.set_gfx_frame_layers(
+                    crate::gfx_layers::GfxLayerKey::new(file.clone(), *entry_id, *resource, *slice),
+                    layers,
+                );
                 Ok(())
             }
             Self::SetClientFile { path, before, .. } => {
@@ -1518,6 +1646,87 @@ fn set_gfx_snapshot(project: &mut Project, file: &str, id: u32, snapshot: Option
         }
         None => {
             project.gfx_remove_bitmap(file, id);
+        }
+    }
+}
+
+/// Snapshots every stored layer stack of one resource bitmap for undo.
+fn capture_layers_for_resource(
+    project: &Project,
+    file: &str,
+    id: u32,
+) -> Result<Vec<(crate::gfx_layers::GfxLayerKey, GfxLayersSnapshot)>, EditError> {
+    let mut out = Vec::new();
+    for key in project.gfx_layer_keys_for_resource(file, id) {
+        let Some(frame) = project.gfx_frame_layers(&key) else {
+            continue;
+        };
+        let mut layers = Vec::with_capacity(frame.layers.len());
+        for (index, layer) in frame.layers.iter().enumerate() {
+            let png = eostudio_egf::png::encode_png(&layer.image).map_err(|error| {
+                EditError::InvalidValue {
+                    path: format!("gfx frame {}-{}", key.resource, key.slice),
+                    reason: format!("could not encode layer {}: {error}", index + 1),
+                }
+            })?;
+            layers.push(GfxLayerSnapshot {
+                name: layer.name.clone(),
+                visible: layer.visible,
+                png,
+            });
+        }
+        out.push((
+            key,
+            GfxLayersSnapshot {
+                rect: frame.rect,
+                layers,
+            },
+        ));
+    }
+    Ok(out)
+}
+
+/// Decodes a frame layer snapshot into the project layer model.
+fn layers_from_snapshot(
+    resource: u32,
+    slice: usize,
+    snapshot: &GfxLayersSnapshot,
+) -> Result<crate::gfx_layers::GfxFrameLayers, EditError> {
+    let mut layers = Vec::with_capacity(snapshot.layers.len());
+    for layer in &snapshot.layers {
+        let image =
+            eostudio_egf::png::decode_png(&layer.png).map_err(|error| EditError::InvalidValue {
+                path: format!("gfx frame {resource}-{slice}"),
+                reason: format!("could not decode layer {}: {error}", layer.name),
+            })?;
+        layers.push(crate::gfx_layers::GfxLayer {
+            name: layer.name.clone(),
+            visible: layer.visible,
+            image,
+        });
+    }
+    Ok(crate::gfx_layers::GfxFrameLayers {
+        rect: snapshot.rect,
+        layers,
+    })
+}
+
+/// After a bitmap replacement, drops any frame layers for that resource that
+/// no longer flatten to the new pixels (the flattened picture wins).
+fn drop_stale_layers_after_bitmap(
+    project: &mut Project,
+    file: &str,
+    id: u32,
+    snapshot: Option<&GfxSnapshot>,
+) {
+    match snapshot {
+        Some(snapshot) => {
+            if let Ok(image) = eostudio_egf::png::decode_png(&snapshot.png) {
+                project.drop_stale_gfx_layers_for_image(file, id, &image);
+            }
+        }
+        None => {
+            project.drop_gfx_layers_for_resource(file, id);
         }
     }
 }

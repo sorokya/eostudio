@@ -41,6 +41,8 @@ The client file name is `gfx\gfxNNN.egf`, where `NNN` is the library number padd
 
 All bitmap layers are transparent on **pure black** (`clBlack` = 0,0,0) unless explicitly pixel-keyed; sprites are blitted with the source colour key (`K/Gfx_player.cpp:92,112,130,150`, `K/Gfx_npc.cpp:108`, `K/Gfx_global_sprites.cpp:1295-1296`). The **hat** layers are the exception: their transparent colour is read from the source bitmap at pixel `(1,32)` (`K/Gfx_player.cpp:131,150`, `K/Gfxtransfers.cpp:49-59`).
 
+**The finished player cell uses black as its colour key, not the hat's `(1,32)` colour.** The client never blits the hat straight to the map: it clears `front_sheet` and `back_sheet` to black and sets black as their colour key (`K/Gfx_player.cpp:53-83`), then draws every layer onto the hidden 68×84 sheet cell. Hat layers are copied pixel-keyed: pixels equal to their `(1,32)` colour are skipped, while every other pixel — including pure black — is copied opaque and **overwrites** hair, skin and armour already on the sheet (`K/Gfx_player.cpp:123-159`). The finished cell is then blitted to the map with the source colour key (`BlitFrame`, `K/Gfx_global_sprites.cpp:1226-1300,1295-1296`): black in the cell is skipped so the map shows through. A black hat pixel therefore **cuts away** what is underneath (that is how a hat hides hair); it is never a visible black box. A pixel in the hat's `(1,32)` colour leaves the layers underneath intact. The final cell blit also applies the mirror flag and the translucent `Alpha` or `Half` blend to the whole composed cell (`K/Gfx_global_sprites.cpp:417-445,1226-1339`). EO Studio composes the cell on the CPU in `BitmapSource::compose_cell` and blits that one cell with black keyed (`docs/rendering/actors.md` §2.2).
+
 The game view clip rectangle used by the 0.3.29K sprite blitter is `(left, top, right, bottom) = (9, 8, 629, 308)` in the 640x480 client (`K/Gfx_global_sprites.cpp:29-32,1246-1300`). For mirrored sprites the left/right source clip amounts swap (`K/Gfx_global_sprites.cpp:1431-1488`).
 
 ### 0.2 Field names and which fields drive rendering
@@ -489,6 +491,8 @@ Layer drawing onto a sheet slot uses:
 - `DrawFrontLayer` / `DrawBackLayer`: load bitmap from `(library, resource_id)`, transparent colour black, `DrawAt(sheet, 68*slot + x_offset, y_offset)` (`K/Gfx_player.cpp:85-121`).
 - `DrawFrontLayerPixelKeyed` / `DrawBackLayerPixelKeyed`: same but transparent colour = source pixel `(1,32)` (`K/Gfx_player.cpp:123-159`).
 - `DrawFrontLayerFrom` / `DrawBackLayerFrom`: `BltFast(68*slot + x_offset, y_offset, source_sheet, &source_rect, SRCCOLORKEY)` (`K/Gfx_player.cpp:161-173`).
+
+After all layers are composed, the finished 68×84 cell is drawn once with black as the source colour key and the final mirror/blend flags. Components must not draw each layer as a separate scene sprite: black hat pixels have to overwrite the layers underneath on the hidden cell before that final keyed blit, or they appear as a black box instead of cutting through to the map (`K/Gfx_player.cpp:78-83`, `K/Gfx_global_sprites.cpp:1226-1300`).
 
 Body graphics come from `gfx008` bitmap resources (`K/Gfxprotection.h:87-98`, `K/Gfxprotection.cpp:923-938`, `K/Fileprotection.h:31`):
 

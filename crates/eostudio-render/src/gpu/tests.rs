@@ -709,6 +709,112 @@ fn gpu_matches_cpu_rasteriser_on_synthetic_scene() {
     assert_eq!(black, cpu_black);
 }
 
+#[test]
+fn gpu_matches_cpu_for_composed_character_cells() {
+    let Some((device, queue)) = headless_gpu() else {
+        eprintln!(
+            "skipping gpu_matches_cpu_for_composed_character_cells: no wgpu adapter is available"
+        );
+        return;
+    };
+    use crate::actors::character_sprites_with_blend;
+    use crate::{Appearance, CharacterAction, Direction, DollGraphic, Equipment, Gender};
+
+    let hair = [200, 120, 40, 255];
+    let skin = [230, 180, 140, 255];
+    let hat_art = [250, 240, 20, 255];
+    let key = [8, 0, 0, 255];
+    let mut source = MemoryBitmapSource::new();
+    source.insert(BitmapRef::new(8, 101), Rgba8::filled(72, 58, skin));
+    for resource in [101u32, 102, 103, 104] {
+        source.insert(BitmapRef::new(10, resource), Rgba8::filled(40, 78, hair));
+    }
+    for resource in [131u32, 133] {
+        let mut image = Rgba8::filled(40, 40, key);
+        image.set_pixel(4, 10, [0, 0, 0, 255]);
+        image.set_pixel(6, 10, hat_art);
+        image.set_pixel(8, 10, key);
+        // More black/key patches cover larger areas for blend comparison.
+        for y in 18..30 {
+            for x in 4..14 {
+                image.set_pixel(
+                    x,
+                    y,
+                    if (x + y) % 3 == 0 {
+                        key
+                    } else {
+                        [0, 0, 0, 255]
+                    },
+                );
+            }
+        }
+        source.insert(BitmapRef::new(16, resource), image);
+    }
+    let appearance = Appearance {
+        gender: Gender::Female,
+        skin: 0,
+        hair_style: 1,
+        hair_color: 0,
+    };
+    let equipment = Equipment {
+        hat: Some(DollGraphic::new(4)),
+        ..Equipment::none()
+    };
+    for (direction, blend) in [
+        (Direction::Down, Blend::Keyed),
+        (Direction::Right, Blend::Alpha(128)),
+        (Direction::Left, Blend::Keyed),
+        (Direction::Up, Blend::Half),
+    ] {
+        let mut scene = Scene::new();
+        scene.clear = Some([5, 10, 20]);
+        scene.sprites = character_sprites_with_blend(
+            appearance,
+            equipment,
+            direction,
+            CharacterAction::Stand,
+            0,
+            (60, 60),
+            &source,
+            blend,
+        );
+        let width = 140;
+        let height = 120;
+        let camera = Camera::identity();
+        let cpu = rasterise(&scene, &source, width, height, camera);
+        let mut renderer = SpriteRenderer::new();
+        let gpu = draw_scene_to_image(
+            &device,
+            &queue,
+            &mut renderer,
+            &scene,
+            camera,
+            &source,
+            width,
+            height,
+        );
+        let mut failures = 0usize;
+        let mut max_diff = 0i32;
+        for y in 0..height {
+            for x in 0..width {
+                let g = gpu.pixel(x, y).expect("gpu pixel");
+                let c = cpu.pixel(x, y).expect("cpu pixel");
+                for channel in 0..4 {
+                    let diff = (i32::from(g[channel]) - i32::from(c[channel])).abs();
+                    max_diff = max_diff.max(diff);
+                    if diff > 2 {
+                        failures += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            failures, 0,
+            "{direction:?} {blend:?}: GPU and raster disagree (max diff {max_diff})"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Timing: 5,000 sprites per frame
 // ---------------------------------------------------------------------------

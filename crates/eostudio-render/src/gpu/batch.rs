@@ -6,8 +6,11 @@
 //! `docs/rendering/map.md` §5 and `docs/rendering/actors.md` §0.1:
 //!
 //! - `Keyed`: discard pure black, replace the destination.
-//! - `PixelKeyed`: discard the source bitmap's `(1, 32)` colour (black when
-//!   the bitmap is smaller than 2×33), replace the destination.
+//! - `PixelKeyed`: per-layer hat sheet composition only: discard the source
+//!   bitmap's `(1, 32)` colour (black when the bitmap is smaller than 2×33)
+//!   and keep pure black opaque, replacing the destination. The finished
+//!   composed character cell is drawn with `Keyed`, `Alpha` or `Half`, whose
+//!   black key cuts away what is underneath.
 //! - `Alpha(a)`: discard pure black, fixed-function `SrcAlpha` /
 //!   `OneMinusSrcAlpha` blend with the per-instance alpha in the fragment
 //!   output, giving `d + (s - d) * a / 255`.

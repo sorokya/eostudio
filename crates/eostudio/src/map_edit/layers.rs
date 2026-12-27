@@ -213,7 +213,7 @@ pub fn build(
         Canvas::new()
             .focusable(true)
             .accessible_name("Layers")
-            .hint("Layers: Up and Down choose the active layer; Space shows or hides it. The active layer is always drawn.")
+            .accessible_description("Layers: Up and Down choose the active layer; Space shows or hides it. The active layer is always drawn.")
             .align(Align::Client)
             .bounds(
                 0,

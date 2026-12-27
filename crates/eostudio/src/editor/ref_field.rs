@@ -163,14 +163,14 @@ impl RefField {
             return;
         }
         *self.help.borrow_mut() = help.clone();
-        if ui[self.focus].hint_text() != help {
-            ui[self.focus].set_hint(help.clone());
+        if ui[self.focus].accessible_description_text() != Some(help.as_str()) {
+            ui[self.focus].set_accessible_description(help.clone());
         }
-        if ui[self.link].hint_text() != help {
-            ui[self.link].set_hint(help.clone());
+        if ui[self.link].accessible_description_text() != Some(help.as_str()) {
+            ui[self.link].set_accessible_description(help.clone());
         }
-        if ui[self.none].hint_text() != help {
-            ui[self.none].set_hint(help.clone());
+        if ui[self.none].accessible_description_text() != Some(help.as_str()) {
+            ui[self.none].set_accessible_description(help.clone());
         }
         if ui[self.drop].hint_text() != "Choose a record (Alt+Down)" {
             ui[self.drop].set_hint("Choose a record (Alt+Down)");
@@ -281,7 +281,7 @@ pub(crate) fn build_ref_field_with_path(
             .show_accel_char(false)
             .text_color(ColorRole::WindowText)
             .bounds(x, y + 3, 10, 14)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .visible(false),
     );
     let broken = ui.add(
@@ -305,7 +305,7 @@ pub(crate) fn build_ref_field_with_path(
                 ROW_HEIGHT - 2,
             )
             .focusable(true)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .on_key({
                 let doc = doc_key.clone();
                 let path = path.clone();
@@ -364,7 +364,7 @@ pub(crate) fn build_ref_field_with_path(
             .tab_stop(false)
             .image(table_icon(""))
             .bounds(x + 4, y + 1, 10, 18)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .on_click(Msg::Editor(EditorMsg::OpenRef {
                 doc: doc_key.clone(),
                 path: path.current(),
@@ -796,14 +796,9 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
 }
 
 /// The link's caption is icon + name only; the raw id is available in the
-/// link's tooltip (appended to the field help when there is one).
+/// link's short tooltip, while the full field help is its accessible description.
 fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, id: Option<u32>) {
-    let help = field.help.borrow();
-    let hint = match (help.is_empty(), id) {
-        (_, None) => help.clone(),
-        (true, Some(id)) => format!("#{id}"),
-        (false, Some(id)) => format!("{help}\n#{id}"),
-    };
+    let hint = id.map(|id| format!("#{id}")).unwrap_or_default();
     if ui[field.link].hint_text() != hint {
         ui[field.link].set_hint(hint);
     }
@@ -1382,11 +1377,33 @@ impl App {
                     return;
                 }
                 let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
-                self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
                 if let Some(grid_path) = grid_path {
-                    self.refresh_grid_for_doc(ui, &session.doc, &grid_path);
+                    let cell = self.find_grid_cell(&session.doc, &grid_path, ui, &session.path);
+                    if let Some((row, col)) = cell {
+                        match self.apply_grid_cell_checked(
+                            ui,
+                            &session.doc,
+                            &grid_path,
+                            row,
+                            col,
+                            value,
+                            false,
+                        ) {
+                            Ok(()) => {
+                                self.refresh_fields_for_doc(ui, &session.doc);
+                                self.refresh_grid_for_doc(ui, &session.doc, &grid_path);
+                            }
+                            Err(message) => {
+                                status::set_message(ui, self.status, message);
+                            }
+                        }
+                    } else {
+                        self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
+                        self.refresh_grid_for_doc(ui, &session.doc, &grid_path);
+                    }
                     self.focus_grid_for_doc(ui, &session.doc, &grid_path);
                 } else {
+                    self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
                     self.focus_ref_field(ui, &session.doc, &session.path);
                 }
             }
@@ -1469,12 +1486,8 @@ impl App {
                 if !column.reference {
                     return None;
                 }
-                if let Some(field) = column.field.as_ref() {
-                    Some((
-                        editor.target.clone(),
-                        path.clone().index(row).field(&field.name),
-                        None,
-                    ))
+                if column.field.is_some() {
+                    Some((editor.target.clone(), column.cell_path(&path, row), None))
                 } else {
                     let table = column.ref_table.clone()?;
                     Some((editor.target.clone(), path.clone().index(row), Some(table)))
@@ -1542,6 +1555,30 @@ impl App {
             .cloned()
     }
 
+    fn find_grid_cell(
+        &self,
+        doc: &DocKey,
+        grid_path: &FieldPath,
+        ui: &Ui<Msg>,
+        cell_path: &FieldPath,
+    ) -> Option<(usize, usize)> {
+        let document = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)?;
+        let editor = document.editor.as_ref()?;
+        let grid = editor.grids.get(grid_path)?;
+        let rows = ui[grid.grid].rows();
+        for row in 0..rows {
+            for (col, spec) in grid.columns.iter().enumerate() {
+                if spec.cell_path(grid_path, row) == *cell_path {
+                    return Some((row, col));
+                }
+            }
+        }
+        None
+    }
+
     fn focus_grid_for_doc(&self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
         let Some(grid) = self
             .documents
@@ -1599,10 +1636,10 @@ impl App {
                     if !column.reference {
                         break 'search;
                     }
-                    let Some(field) = column.field.as_ref() else {
+                    if column.field.is_none() {
                         break 'search;
-                    };
-                    let cell_path = grid.path.clone().index(row).field(&field.name);
+                    }
+                    let cell_path = column.cell_path(&grid.path, row);
                     let target = editor.target.clone();
                     let info = edit::reference_info(&open.project, &target, &cell_path);
                     found = Some(info);

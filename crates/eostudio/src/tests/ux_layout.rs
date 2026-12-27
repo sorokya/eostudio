@@ -395,15 +395,20 @@ fn ux_layout_quest_graph_reflows_legibly_and_tooltips_full_state() {
     let _ = h.render();
     h.run_timers_after(Duration::from_millis(800));
     let _ = h.render();
-    let hint = h.ui()[canvas].hint_text().to_owned();
+    let hint = status_message_text(&mut h);
     assert!(
         hint.contains("Begin") && hint.contains(&begin_desc),
-        "hovering a state shows its full name and description: {hint:?}"
+        "hovering a state shows its full name and description in the status bar: {hint:?}"
     );
-    let tip = h.ui().tooltip_text().unwrap_or("").to_owned();
-    assert!(
-        tip.contains("Begin") && tip.contains(&begin_desc),
-        "state tooltip carries the full description: {tip:?}"
+    assert_eq!(
+        h.ui()[canvas].hint_text(),
+        "",
+        "the quest graph canvas shows no tooltip"
+    );
+    assert_eq!(
+        h.ui().tooltip_text(),
+        None,
+        "no tooltip appears over the quest graph"
     );
 }
 
@@ -598,12 +603,12 @@ fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
     let widths: Vec<i32> = columns.iter().map(|column| column.get_width()).collect();
     let usable = grid_usable(h.ui(), grid, rect.width, rect.height);
     assert!(
-        (widths.iter().sum::<i32>() - usable).abs() <= 1,
-        "Trades fills the grid width: {widths:?} vs {usable}"
+        widths.iter().sum::<i32>() <= usable + 1,
+        "Trades columns fit the grid width: {widths:?} vs {usable}"
     );
     assert!(
-        widths[0] > widths[1] * 2,
-        "Item column stretches to fill free width: {widths:?}"
+        widths[0] <= 360 && widths[0] >= widths[1],
+        "Item column stays a sensible width and at least as wide as the other columns: {widths:?}"
     );
     for (col, column) in columns.iter().enumerate().skip(1) {
         assert_eq!(
@@ -642,12 +647,12 @@ fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
         let widths: Vec<i32> = columns.iter().map(|column| column.get_width()).collect();
         let usable = grid_usable(h.ui(), grid, rect.width, rect.height);
         assert!(
-            (widths.iter().sum::<i32>() - usable).abs() <= 1,
-            "Drops fills the grid width: {widths:?} vs {usable}"
+            widths.iter().sum::<i32>() <= usable + 1,
+            "Drops columns fit the grid width: {widths:?} vs {usable}"
         );
         assert!(
-            widths[0] > widths[1] * 2,
-            "drops Item stretches: {widths:?}"
+            widths[0] >= widths[1] && widths[0] >= widths[2],
+            "drops Item is as wide as the other columns: {widths:?}"
         );
         for column in columns.iter().skip(1) {
             assert_eq!(

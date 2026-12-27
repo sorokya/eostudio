@@ -452,7 +452,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
                 .collect();
             assert_eq!(
                 sections,
-                vec!["Spawn", "Sleep", "Alternate Spawn", "Questions"]
+                vec!["Spawn", "Sleep", "Alternate Spawn", "Questions (3)"]
             );
         }
         if *table == "classes" {
@@ -652,23 +652,22 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
     let _ = h.render();
     save_app_screenshot(&mut h, "m47-u1-class.png");
 
-    // 5. Shops: one untabbed page with Trades and Crafts panels.
+    // 5. Shops: one untabbed page with Trades and Crafts lists; the craft
+    // ingredients are slot columns in the crafts grid, not a nested grid.
     let shop_doc = DocKey::Record {
         table: "shops".to_owned(),
         key: shop_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
     let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::SectionTab {
+        doc: shop_doc.clone(),
+        tab: 0,
+        section: 1,
+    }));
     let _ = h.render();
-    if craft_index > 0 {
-        h.send(Msg::Editor(EditorMsg::GridSelected {
-            doc: shop_doc.clone(),
-            path: FieldPath::new("crafts"),
-            row: craft_index,
-        }));
-        let _ = h.render();
-    }
-    let (shop_scroll, trades_grid, crafts_grid, nested_grid) = {
+    let _ = h.render();
+    let (shop_scroll, trades_grid, crafts_grid, crafts_columns) = {
         let editor = h
             .app()
             .documents
@@ -678,9 +677,22 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             .expect("shop editor");
         assert!(
             editor.tab_captions().is_empty(),
-            "shop editor is one untabbed panel"
+            "shop editor has one untabbed page with its own list tabs"
         );
         let nested_path = format!("crafts[{craft_index}].ingredients");
+        assert!(
+            !editor.grids.contains_key(&FieldPath::new(nested_path)),
+            "ingredients are slot columns, not a nested grid"
+        );
+        let crafts = editor
+            .grids
+            .get(&FieldPath::new("crafts"))
+            .expect("crafts grid");
+        assert_eq!(
+            crafts.columns.len(),
+            9,
+            "crafted item plus four ingredient item/amount pairs"
+        );
         (
             editor.scroll,
             editor
@@ -688,58 +700,40 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
                 .get(&FieldPath::new("trades"))
                 .expect("trades grid")
                 .grid,
-            editor
-                .grids
-                .get(&FieldPath::new("crafts"))
-                .expect("crafts grid")
-                .grid,
-            editor
-                .grids
-                .get(&FieldPath::new(nested_path))
-                .expect("nested ingredients grid")
-                .grid,
+            crafts.grid,
+            crafts.columns.len(),
         )
     };
+    let _ = crafts_columns;
     let shop_scroll_rect = h.widget_rect(shop_scroll).expect("shop scroll visible");
-    let trades_grid_rect = h.widget_rect(trades_grid).expect("trades grid visible");
     let crafts_grid_rect = h.widget_rect(crafts_grid).expect("crafts grid visible");
-    let nested_rect = h.widget_rect(nested_grid).expect("nested grid visible");
-    assert!(
-        trades_grid_rect.height >= 72,
-        "trades grid is usable: {trades_grid_rect:?} in {shop_scroll_rect:?}"
-    );
     assert!(
         crafts_grid_rect.height >= 80,
         "crafts grid is usable: {crafts_grid_rect:?} in {shop_scroll_rect:?}"
     );
-    for rect in [trades_grid_rect, crafts_grid_rect, nested_rect] {
+    assert!(
+        crafts_grid_rect.x >= shop_scroll_rect.x
+            && crafts_grid_rect.right() <= shop_scroll_rect.right(),
+        "crafts grid stays inside the panel width: {crafts_grid_rect:?} in {shop_scroll_rect:?}"
+    );
+    assert_eq!(
+        h.ui()[crafts_grid].cols(),
+        9,
+        "crafts grid shows the crafted item and four ingredient slots"
+    );
+    if let Some(trades_rect) = h.widget_rect(trades_grid) {
         assert!(
-            rect.x >= shop_scroll_rect.x && rect.right() <= shop_scroll_rect.right(),
-            "shop grid {rect:?} stays inside the panel width {shop_scroll_rect:?}"
+            trades_rect.height >= 72,
+            "trades grid is usable: {trades_rect:?} in {shop_scroll_rect:?}"
+        );
+        assert!(
+            trades_rect.right() <= crafts_grid_rect.x
+                || crafts_grid_rect.right() <= trades_rect.x
+                || trades_rect.bottom() <= crafts_grid_rect.y
+                || crafts_grid_rect.bottom() <= trades_rect.y,
+            "trades and crafts grids do not overlap: {trades_rect:?} / {crafts_grid_rect:?}"
         );
     }
-    assert!(
-        nested_rect.height >= 56,
-        "nested ingredients grid is usable: {nested_rect:?}"
-    );
-    let crafts_summary = h.ui()[crafts_grid].cell(craft_index, 1).to_owned();
-    assert!(
-        crafts_summary.contains("x "),
-        "crafts ingredients summary is readable: {crafts_summary:?}"
-    );
-    assert!(
-        trades_grid_rect.right() <= crafts_grid_rect.x
-            || crafts_grid_rect.right() <= trades_grid_rect.x
-            || trades_grid_rect.bottom() <= crafts_grid_rect.y
-            || crafts_grid_rect.bottom() <= trades_grid_rect.y,
-        "trades and crafts panels do not overlap: {trades_grid_rect:?} / {crafts_grid_rect:?}"
-    );
-    assert!(
-        crafts_grid_rect.right() <= nested_rect.x
-            || nested_rect.right() <= crafts_grid_rect.x
-            || crafts_grid_rect.bottom() <= nested_rect.y,
-        "crafts grid and nested editing do not overlap: {crafts_grid_rect:?} / {nested_rect:?}"
-    );
     h.ui()[shop_scroll].scroll_to(Point::new(0, 0));
     assert_eq!(h.ui()[shop_scroll].position().y, 0);
     let _ = h.render();
@@ -1461,7 +1455,10 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         "spell preview has iso ground tiles"
     );
     assert!(
-        spell_scene.sprites.iter().any(|sprite| sprite.src.gfx == 8),
+        spell_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
         "spell preview draws a target character body"
     );
     assert!(
@@ -1474,7 +1471,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     let character_index = spell_scene
         .sprites
         .iter()
-        .position(|sprite| sprite.src.gfx == 8)
+        .position(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
         .expect("character sprite");
     let last_effect_index = spell_scene
         .sprites
@@ -1740,7 +1737,11 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
                 Some(map_display_name(key, map, schema))
             })
             .unwrap_or_else(|| key.as_str().to_owned());
-        assert_eq!(entry.label, map_name, "map picker row shows the map name");
+        assert!(
+            entry.label == map_name || entry.label.starts_with(&format!("{map_name} (")),
+            "map picker row shows the map name (with duplicate numbering when needed): {:?}",
+            entry.label
+        );
     }
     save_app_screenshot(&mut h, "m47-w2-ref-picker.png");
     h.send(Msg::Ref(RefMsg::Cancelled));

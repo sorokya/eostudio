@@ -26,6 +26,7 @@ use eostudio_render::map::{
     STACK_BADGE_BASE, WALKABILITY_BLOCKED_MARKER, WALKABILITY_NPCS_BLOCKED_MARKER,
     WALKABILITY_UNREACHABLE_MARKER,
 };
+use eostudio_render::types::{CHARACTER_CELL_GFX, ComposeCache, ComposeLayer};
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
 
 /// Default decoded-image cache budget in bytes (128 MiB of RGBA pixels).
@@ -518,6 +519,9 @@ struct Shared {
     /// Fitted entity-marker bitmaps: source frames cropped to their visible
     /// pixels and scaled down (never up) for fanned spawn groups.
     fitted: Mutex<FittedMarkers>,
+    /// CPU-composed sprite cells (player/equipment sheets), cached by their
+    /// layer list and current input images.
+    composed: Mutex<ComposeCache>,
 }
 
 #[derive(Default)]
@@ -694,6 +698,7 @@ impl AppBitmapSource {
             drafts: Mutex::new(HashMap::new()),
             map_schema: Mutex::new(None),
             fitted: Mutex::new(FittedMarkers::default()),
+            composed: Mutex::new(ComposeCache::new()),
         });
         let mut handles = Vec::new();
         for index in 0..workers.max(1) {
@@ -717,6 +722,14 @@ impl AppBitmapSource {
     /// `None` means the bitmap is not ready yet; `Some(None)` means decoding
     /// failed earlier and is cached as absent.
     pub fn cached_pixels(&self, r: BitmapRef) -> Option<Option<Arc<Rgba8>>> {
+        if r.gfx == CHARACTER_CELL_GFX {
+            return Some(
+                lock(&self.inner.shared.composed)
+                    .pixels(r)
+                    .map(Some)
+                    .unwrap_or(None),
+            );
+        }
         if r.gfx == EDITOR_MARKER_GFX {
             let schema = lock(&self.inner.shared.map_schema).clone();
             return Some(synthetic_bitmap_with_schema(r, schema.as_ref()));
@@ -748,7 +761,10 @@ impl AppBitmapSource {
         let mut state = lock(&self.inner.shared.state);
         let mut queued = false;
         for r in refs {
-            if r.gfx == EDITOR_MARKER_GFX || state.cache.entries.contains_key(&r) {
+            if r.gfx == EDITOR_MARKER_GFX
+                || r.gfx == CHARACTER_CELL_GFX
+                || state.cache.entries.contains_key(&r)
+            {
                 continue;
             }
             if state.pending.insert(r) {
@@ -813,6 +829,9 @@ impl AppBitmapSource {
     }
 
     fn load(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
+        if r.gfx == CHARACTER_CELL_GFX {
+            return lock(&self.inner.shared.composed).pixels(r);
+        }
         if r.gfx == EDITOR_MARKER_GFX {
             if r.id >= FITTED_MARKER_BASE
                 && let Some(image) = lock(&self.inner.shared.fitted).by_id.get(&r.id).cloned()
@@ -975,7 +994,7 @@ impl BitmapSource for AppBitmapSource {
     }
 
     fn fitted_marker(&self, r: BitmapRef, max_width: u32, max_height: u32) -> Option<BitmapRef> {
-        if r.gfx == EDITOR_MARKER_GFX {
+        if r.gfx == EDITOR_MARKER_GFX || r.gfx == CHARACTER_CELL_GFX {
             return None;
         }
         let key = (r, max_width, max_height);
@@ -994,6 +1013,12 @@ impl BitmapSource for AppBitmapSource {
         cache.by_key.insert(key, marker);
         cache.by_id.insert(id, Arc::new(fitted));
         Some(marker)
+    }
+
+    fn compose_cell(&self, width: u32, height: u32, layers: &[ComposeLayer]) -> Option<BitmapRef> {
+        let inputs: Vec<Option<Arc<Rgba8>>> =
+            layers.iter().map(|layer| self.load(layer.src)).collect();
+        lock(&self.inner.shared.composed).resolve(width, height, layers, &inputs)
     }
 }
 

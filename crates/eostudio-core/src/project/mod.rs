@@ -421,6 +421,9 @@ struct Dirty {
     deleted_gfx_meta: BTreeSet<String>,
     gfx_pngs: BTreeSet<(String, u32)>,
     deleted_gfx_pngs: BTreeSet<(String, u32)>,
+    /// Project-relative layer TOML/PNG paths to write/delete.
+    gfx_layer_files: BTreeSet<String>,
+    deleted_gfx_layer_files: BTreeSet<String>,
     lock: bool,
     manifest: bool,
     formulas: bool,
@@ -446,6 +449,8 @@ impl Dirty {
             && self.deleted_gfx_meta.is_empty()
             && self.gfx_pngs.is_empty()
             && self.deleted_gfx_pngs.is_empty()
+            && self.gfx_layer_files.is_empty()
+            && self.deleted_gfx_layer_files.is_empty()
             && !self.lock
             && !self.manifest
             && !self.formulas
@@ -513,6 +518,8 @@ impl Dirty {
         move_set!(deleted_gfx_pngs, |item| {
             format!("{GFX_DIR}/{}/{}.png", item.0, item.1)
         });
+        move_set!(gfx_layer_files, |path| path.clone());
+        move_set!(deleted_gfx_layer_files, |path| path.clone());
         for (flag, path) in [
             (&mut self.lock, LOCK_FILE),
             (&mut self.manifest, MANIFEST_FILE),
@@ -549,6 +556,9 @@ impl Dirty {
         self.deleted_gfx_meta.extend(other.deleted_gfx_meta);
         self.gfx_pngs.extend(other.gfx_pngs);
         self.deleted_gfx_pngs.extend(other.deleted_gfx_pngs);
+        self.gfx_layer_files.extend(other.gfx_layer_files);
+        self.deleted_gfx_layer_files
+            .extend(other.deleted_gfx_layer_files);
         self.lock |= other.lock;
         self.manifest |= other.manifest;
         self.formulas |= other.formulas;
@@ -637,6 +647,14 @@ pub struct Project {
     pub client_files: IndexMap<String, Vec<u8>>,
     /// Lazy graphics store: metadata loaded at project load, PNG bytes on demand.
     pub graphics: GraphicsStore,
+    /// Valid saved paint-layer stacks, keyed by frame identity.
+    pub gfx_layers: IndexMap<crate::gfx_layers::GfxLayerKey, crate::gfx_layers::GfxFrameLayers>,
+    /// Stale layer stacks found at load, reported in Problems and cleared when
+    /// Save removes their files.
+    pub stale_gfx_layers: Vec<crate::gfx_layers::StaleGfxLayer>,
+    /// Graphics entries whose saved layers were dropped, drained by the app to
+    /// log one plain-language message per entry.
+    gfx_layer_notices: Vec<(String, u32)>,
     pub lock: IdLock,
     /// Project formulas and class stat groups (`formulas.toml`).
     pub formulas: Formulas,
@@ -744,6 +762,9 @@ impl Project {
             passthrough: IndexMap::new(),
             client_files: IndexMap::new(),
             graphics: GraphicsStore::default(),
+            gfx_layers: IndexMap::new(),
+            stale_gfx_layers: Vec::new(),
+            gfx_layer_notices: Vec::new(),
             lock: IdLock::new(),
             formulas: Formulas::defaults(),
             quest_catalog: Catalog::default_catalog(),
@@ -1459,6 +1480,12 @@ impl Project {
         for (file, id) in &self.dirty.deleted_gfx_pngs {
             paths.insert(format!("{GFX_DIR}/{file}/{id}.png"));
         }
+        for path in &self.dirty.gfx_layer_files {
+            paths.insert(path.clone());
+        }
+        for path in &self.dirty.deleted_gfx_layer_files {
+            paths.insert(path.clone());
+        }
         paths.retain(|path| !self.broken_files.contains_key(path));
         paths.into_iter().collect()
     }
@@ -1501,6 +1528,11 @@ impl Project {
     /// serialising the rest of the project (used by incremental reload).
     fn canonical_file_hash(&self, relative: &str) -> Option<String> {
         let hash_text = |text: &str| Some(hash_bytes(text.as_bytes()));
+        if crate::gfx_layers::parse_layer_path(relative).is_some() {
+            return self
+                .gfx_layer_file_bytes(relative)
+                .map(|bytes| hash_bytes(&bytes));
+        }
         match relative {
             MANIFEST_FILE => return hash_text(&self.manifest.to_toml()),
             LOCK_FILE => return hash_text(&self.lock.to_toml()),
@@ -1592,7 +1624,9 @@ impl Project {
         report: &crate::project::ReloadReport,
     ) {
         for relative in &report.reloaded_paths {
-            if relative.starts_with("gfx/") {
+            if relative.starts_with("gfx/")
+                && crate::gfx_layers::parse_layer_path(relative).is_none()
+            {
                 continue;
             }
             let full = join(root, relative);
@@ -1645,11 +1679,15 @@ impl Project {
                     }
                 }
                 crate::project::ReloadChange::GfxBitmap { .. }
-                | crate::project::ReloadChange::GfxMeta { .. } => {}
+                | crate::project::ReloadChange::GfxMeta { .. }
+                | crate::project::ReloadChange::GfxLayers { .. } => {}
             }
         }
         for relative in touched {
-            if relative.starts_with("gfx/") || self.has_unsaved_path(&relative) {
+            if (relative.starts_with("gfx/")
+                && crate::gfx_layers::parse_layer_path(&relative).is_none())
+                || self.has_unsaved_path(&relative)
+            {
                 continue;
             }
             match self.canonical_file_hash(&relative) {
@@ -2215,7 +2253,14 @@ impl Project {
         for (file, bytes) in &gfx_meta_files {
             disk_baseline.insert(format!("{GFX_DIR}/{file}/_meta.toml"), hash_bytes(bytes));
         }
-        for (relative, message) in gfx_broken {
+        let loaded_layers = graphics::load_gfx_layers(fs, root, &graphics)?;
+        for (path, bytes) in &loaded_layers.disk_bytes {
+            disk_baseline.insert(path.clone(), hash_bytes(bytes));
+        }
+        for (relative, message) in gfx_broken
+            .into_iter()
+            .chain(loaded_layers.broken.iter().cloned())
+        {
             broken_files.insert(
                 relative.clone(),
                 broken_from_message(&relative, "", &message),
@@ -2226,6 +2271,9 @@ impl Project {
         if lock_repaired {
             dirty.lock = true;
         }
+        dirty
+            .deleted_gfx_layer_files
+            .extend(loaded_layers.stale_delete.iter().cloned());
         let formulas_path = join(root, FORMULAS_FILE);
         let formulas = match fs.read(&formulas_path) {
             Ok(bytes) => {
@@ -2309,6 +2357,9 @@ impl Project {
             passthrough,
             client_files,
             graphics,
+            gfx_layers: loaded_layers.frames.clone(),
+            stale_gfx_layers: loaded_layers.stale.clone(),
+            gfx_layer_notices: Vec::new(),
             lock,
             formulas,
             quest_catalog,
@@ -2332,6 +2383,11 @@ impl Project {
             project
                 .clean_content
                 .insert(format!("{GFX_DIR}/{file}/_meta.toml"), hash_bytes(&bytes));
+        }
+        for (path, bytes) in &loaded_layers.canonical_bytes {
+            project
+                .clean_content
+                .insert(path.clone(), hash_bytes(bytes));
         }
         // A repaired conflicted lock differs from the file still on disk until saved.
         if project.dirty.lock {
@@ -2518,6 +2574,12 @@ impl Project {
         self.dirty
             .deleted_gfx_pngs
             .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
+        self.dirty
+            .gfx_layer_files
+            .retain(|path| !saved.contains_key(path));
+        self.dirty
+            .deleted_gfx_layer_files
+            .retain(|path| !saved.contains_key(path));
         for (file, id) in &dirty_gfx_pngs {
             let relative = format!("{GFX_DIR}/{file}/{id}.png");
             if saved.contains_key(&relative)
@@ -2536,6 +2598,11 @@ impl Project {
         if let Some((path, message)) = failures.into_iter().next() {
             return Err(ProjectError::Save { path, message });
         }
+        self.stale_gfx_layers.retain(|stale| {
+            self.dirty
+                .deleted_gfx_layer_files
+                .contains(&crate::gfx_layers::layer_toml_path(&stale.key))
+        });
         Ok(())
     }
 
@@ -2881,6 +2948,20 @@ impl Project {
         for (file, id) in &dirty.deleted_gfx_pngs {
             push!(format!("{GFX_DIR}/{file}/{id}.png"), DirtyContent::Delete);
         }
+        for path in &dirty.gfx_layer_files {
+            match self.gfx_layer_file_bytes(path) {
+                Some(bytes) => write!(path.clone(), bytes),
+                None => push!(
+                    path.clone(),
+                    DirtyContent::Unavailable {
+                        message: "frame layers are missing".to_owned(),
+                    },
+                ),
+            }
+        }
+        for path in &dirty.deleted_gfx_layer_files {
+            push!(path.clone(), DirtyContent::Delete);
+        }
         out
     }
 
@@ -2956,6 +3037,13 @@ impl Project {
         }
         for (relative, bytes) in &self.client_files {
             put(format!("{CLIENT_DIR}/{relative}"), bytes);
+        }
+        for (key, frame) in &self.gfx_layers {
+            if let Ok(layer_files) = graphics::frame_layer_bytes(key, frame) {
+                for (path, bytes) in layer_files {
+                    put(path, &bytes);
+                }
+            }
         }
         files
     }
@@ -3082,6 +3170,13 @@ impl Project {
         dirty
             .deleted_client_files
             .retain(|relative| !matches(&format!("{CLIENT_DIR}/{relative}"), None));
+        dirty.gfx_layer_files.retain(|path| {
+            let bytes = self.gfx_layer_file_bytes(path);
+            !matches(path, bytes.as_deref())
+        });
+        dirty
+            .deleted_gfx_layer_files
+            .retain(|path| !matches(path, None));
         self.dirty = dirty;
     }
 }
