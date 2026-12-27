@@ -267,6 +267,125 @@ pub fn flood_fill(image: &mut Rgba8Image, x: i32, y: i32, ink: PaintInk, key: Pa
     changed
 }
 
+/// Fills the inclusive rectangle `(x0, y0)..=(x1, y1)` with `ink`, clipped to
+/// the bitmap. Returns whether any pixel changed.
+pub fn fill_rectangle(
+    image: &mut Rgba8Image,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    ink: PaintInk,
+    key: PaintKey,
+) -> bool {
+    let (left, right) = (x0.min(x1), x0.max(x1));
+    let (top, bottom) = (y0.min(y1), y0.max(y1));
+    let pixel = ink.pixel(key);
+    let mut changed = false;
+    for y in top..=bottom {
+        for x in left..=right {
+            changed |= set_pixel(image, x, y, pixel);
+        }
+    }
+    changed
+}
+
+/// Draws a rectangle outline of `size` pixels between two corners, clipped to
+/// the bitmap. Returns whether any pixel changed.
+pub fn rectangle_outline(
+    image: &mut Rgba8Image,
+    start: (i32, i32),
+    end: (i32, i32),
+    size: u8,
+    ink: PaintInk,
+    key: PaintKey,
+) -> bool {
+    let (left, right) = (start.0.min(end.0), start.0.max(end.0));
+    let (top, bottom) = (start.1.min(end.1), start.1.max(end.1));
+    let mut changed = false;
+    changed |= stroke(image, (left, top), (right, top), size, ink, key);
+    changed |= stroke(image, (right, top), (right, bottom), size, ink, key);
+    changed |= stroke(image, (right, bottom), (left, bottom), size, ink, key);
+    changed |= stroke(image, (left, bottom), (left, top), size, ink, key);
+    changed
+}
+
+/// Clears the rectangle `(x, y, width, height)` to the transparent key colour.
+pub fn clear_rect(
+    image: &mut Rgba8Image,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    key: PaintKey,
+) -> bool {
+    let pixel = key.erase_pixel();
+    let mut changed = false;
+    for dy in 0..i32::try_from(height).unwrap_or(0) {
+        for dx in 0..i32::try_from(width).unwrap_or(0) {
+            changed |= set_pixel(image, x + dx, y + dy, pixel);
+        }
+    }
+    changed
+}
+
+/// Copies a rectangle out of a layer as a clipboard image: keyed transparent
+/// pixels become alpha 0, opaque pixels keep their colour at alpha 255.
+pub fn copy_rect(
+    image: &Rgba8Image,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    key: PaintKey,
+) -> Option<Rgba8Image> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let mut pixels = Vec::with_capacity((width as usize) * (height as usize) * 4);
+    for dy in 0..height as i32 {
+        for dx in 0..width as i32 {
+            let pixel = pixel_at(image, x + dx, y + dy)?;
+            if key.is_transparent(pixel) {
+                pixels.extend_from_slice(&[0, 0, 0, 0]);
+            } else {
+                pixels.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+            }
+        }
+    }
+    Some(Rgba8Image {
+        width,
+        height,
+        pixels,
+    })
+}
+
+/// Pastes a clipboard image (from [`copy_rect`]) onto a layer at `(x, y)`,
+/// skipping alpha-0 pixels so underlying pixels stay visible. Returns whether
+/// any pixel changed.
+pub fn paste_clip(
+    image: &mut Rgba8Image,
+    x: i32,
+    y: i32,
+    clip: &Rgba8Image,
+    _key: PaintKey,
+) -> bool {
+    let mut changed = false;
+    for dy in 0..clip.height as i32 {
+        for dx in 0..clip.width as i32 {
+            let at = ((dy as usize * clip.width as usize) + dx as usize) * 4;
+            let Some(pixel) = clip.pixels.get(at..at + 4) else {
+                continue;
+            };
+            if pixel[3] == 0 {
+                continue;
+            }
+            changed |= set_pixel(image, x + dx, y + dy, [pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    changed
+}
+
 /// Clears every pixel of a bitmap to the keyed transparent colour (opaque
 /// black for unkeyed interface art).
 pub fn clear_image(image: &mut Rgba8Image, key: PaintKey) -> bool {

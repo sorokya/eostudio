@@ -499,6 +499,9 @@ fn project_paths_map_to_kind_table_and_key() {
     assert_eq!(map_path("ids.lock.toml").kind, PathKind::Lock);
     assert_eq!(map_path("formulas.toml").kind, PathKind::Formulas);
     assert_eq!(map_path("gfx/gfx001/5.png").kind, PathKind::Graphics);
+    let layer = map_path("gfx/gfx021/layers/7/101-0.toml");
+    assert_eq!(layer.kind, PathKind::Graphics);
+    assert_eq!(layer.key.as_deref(), Some("gfx021/layers/7/101-0.toml"));
     assert_eq!(
         map_path("passthrough/server/foo.txt").kind,
         PathKind::Passthrough
