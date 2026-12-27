@@ -16,6 +16,10 @@ use eostudio_egf::png::{decode_png, encode_png};
 use indexmap::IndexMap;
 use serde::Deserialize;
 
+use crate::gfx_layers::{self, GfxFrameLayers, GfxLayer, GfxLayerKey, StaleGfxLayer};
+use crate::gfx_paint::PaintKey;
+use crate::gfx_sheet;
+
 use super::fs::{Fs, is_temp_file_name};
 use super::{GFX_DIR, Project, ProjectError, hash_bytes, join};
 
@@ -769,6 +773,289 @@ pub(crate) fn reload_gfx_meta(
     Ok(changed)
 }
 
+/// Parsed content of one frame's layer files, ready for the project store.
+pub(crate) enum LoadedFrameLayers {
+    Valid {
+        frame: GfxFrameLayers,
+        /// Actual bytes read from disk, keyed by project-relative path.
+        disk_bytes: BTreeMap<String, Vec<u8>>,
+        /// Canonical bytes written on save, keyed by project-relative path.
+        canonical_bytes: BTreeMap<String, Vec<u8>>,
+    },
+    /// The layer files exist but no longer describe the flattened frame pixels
+    /// (or the frame no longer exists): the flattened picture wins.
+    Stale(String),
+    /// The layer files could not be parsed or decoded.
+    Malformed(String),
+}
+
+/// Reads and validates one frame's layer stack from `fs`, comparing its
+/// flattened visible layers with the current resource frame pixels.
+pub(crate) fn read_frame_layers(
+    fs: &dyn Fs,
+    root: &str,
+    graphics: &GraphicsStore,
+    key: &GfxLayerKey,
+) -> LoadedFrameLayers {
+    let toml_relative = gfx_layers::layer_toml_path(key);
+    let toml_full = join(root, &toml_relative);
+    let toml_bytes = match fs.read(&toml_full) {
+        Ok(bytes) => bytes,
+        Err(error) => return LoadedFrameLayers::Malformed(error.to_string()),
+    };
+    let toml_text = match String::from_utf8(toml_bytes.clone()) {
+        Ok(text) => text,
+        Err(error) => {
+            return LoadedFrameLayers::Malformed(format!("layer file is not UTF-8: {error}"));
+        }
+    };
+    let (rect, layer_meta) = match gfx_layers::parse_layers_toml(key, &toml_text) {
+        Ok(parsed) => parsed,
+        Err(error) => return LoadedFrameLayers::Malformed(error),
+    };
+    if graphics
+        .files
+        .get(&key.file)
+        .and_then(|gfx| gfx.bitmaps.get(&key.resource))
+        .is_none()
+    {
+        return LoadedFrameLayers::Stale("the frame bitmap is missing".to_owned());
+    }
+    let resource_relative = format!("{GFX_DIR}/{}/{}.png", key.file, key.resource);
+    let resource_full = join(root, &resource_relative);
+    let resource_bytes = match fs.read(&resource_full) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return LoadedFrameLayers::Stale("the frame bitmap is missing".to_owned());
+        }
+    };
+    let resource_image = match decode_png(&resource_bytes) {
+        Ok(image) => image,
+        Err(error) => {
+            return LoadedFrameLayers::Malformed(format!("frame bitmap is unreadable: {error}"));
+        }
+    };
+    let layout = gfx_sheet::resource_layout(
+        &key.file,
+        key.entry_id,
+        key.resource,
+        resource_image.width,
+        resource_image.height,
+    );
+    let Some(frame_slice) = layout.frames.get(key.slice) else {
+        return LoadedFrameLayers::Stale("the frame no longer exists".to_owned());
+    };
+    if frame_slice.rect != rect {
+        return LoadedFrameLayers::Stale("the frame layout changed".to_owned());
+    }
+    let Some(frame_pixels) = gfx_sheet::slice_image(&resource_image, frame_slice.rect) else {
+        return LoadedFrameLayers::Stale("the frame no longer fits its bitmap".to_owned());
+    };
+    let mut disk_bytes = BTreeMap::new();
+    let mut canonical_bytes = BTreeMap::new();
+    disk_bytes.insert(toml_relative.clone(), toml_bytes);
+    let mut layers = Vec::with_capacity(layer_meta.len());
+    for (index, (name, visible)) in layer_meta.into_iter().enumerate() {
+        let png_relative = gfx_layers::layer_png_path(key, index);
+        let png_full = join(root, &png_relative);
+        let png_bytes = match fs.read(&png_full) {
+            Ok(bytes) => bytes,
+            Err(error) => return LoadedFrameLayers::Malformed(error.to_string()),
+        };
+        let image = match decode_png(&png_bytes) {
+            Ok(image) => image,
+            Err(error) => {
+                return LoadedFrameLayers::Malformed(format!(
+                    "layer {index} PNG is unreadable: {error}"
+                ));
+            }
+        };
+        if image.width != rect.width || image.height != rect.height {
+            return LoadedFrameLayers::Stale(format!(
+                "layer {index} is {} \u{00d7} {}, expected {} \u{00d7} {}",
+                image.width, image.height, rect.width, rect.height
+            ));
+        }
+        disk_bytes.insert(png_relative.clone(), png_bytes);
+        let canonical = match encode_png(&image) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return LoadedFrameLayers::Malformed(format!(
+                    "layer {index} PNG could not be re-encoded: {error}"
+                ));
+            }
+        };
+        canonical_bytes.insert(png_relative, canonical);
+        layers.push(GfxLayer {
+            name,
+            visible,
+            image,
+        });
+    }
+    let frame = GfxFrameLayers { rect, layers };
+    if !frame.needs_layer_file() {
+        return LoadedFrameLayers::Stale("a single plain layer needs no layer file".to_owned());
+    }
+    let resource_key = PaintKey::for_file(&key.file, Some(&resource_image));
+    let flattened = gfx_layers::flatten_layers(&frame, resource_key);
+    if flattened != frame_pixels {
+        return LoadedFrameLayers::Stale(
+            "the layers no longer match the flattened frame picture".to_owned(),
+        );
+    }
+    let canonical_toml = gfx_layers::layers_toml(key, &frame).into_bytes();
+    canonical_bytes.insert(toml_relative, canonical_toml);
+    LoadedFrameLayers::Valid {
+        frame,
+        disk_bytes,
+        canonical_bytes,
+    }
+}
+
+/// Result of scanning `gfx/*/layers/` at project load.
+pub(crate) struct LoadedGfxLayers {
+    pub frames: IndexMap<GfxLayerKey, GfxFrameLayers>,
+    pub disk_bytes: BTreeMap<String, Vec<u8>>,
+    pub canonical_bytes: BTreeMap<String, Vec<u8>>,
+    pub broken: Vec<(String, String)>,
+    pub stale: Vec<StaleGfxLayer>,
+    pub stale_delete: BTreeSet<String>,
+}
+
+/// Loads every frame layer stack under `gfx/*/layers/`, validating each one
+/// against its flattened resource frame.
+pub(crate) fn load_gfx_layers(
+    fs: &dyn Fs,
+    root: &str,
+    graphics: &GraphicsStore,
+) -> Result<LoadedGfxLayers, ProjectError> {
+    let mut loaded = LoadedGfxLayers {
+        frames: IndexMap::new(),
+        disk_bytes: BTreeMap::new(),
+        canonical_bytes: BTreeMap::new(),
+        broken: Vec::new(),
+        stale: Vec::new(),
+        stale_delete: BTreeSet::new(),
+    };
+    let mut file_set: BTreeSet<String> = graphics.files.keys().cloned().collect();
+    let gfx_full = join(root, GFX_DIR);
+    if fs.exists(&gfx_full)? {
+        for entry in fs.list_dir(&gfx_full)? {
+            if entry.is_dir && !is_temp_file_name(&entry.name) {
+                file_set.insert(entry.name);
+            }
+        }
+    }
+    let files: Vec<String> = file_set.into_iter().collect();
+    let mut keys: Vec<GfxLayerKey> = Vec::new();
+    let mut files_by_key: BTreeMap<GfxLayerKey, Vec<String>> = BTreeMap::new();
+    for file in files {
+        let layers_dir = format!("{GFX_DIR}/{file}/layers");
+        let layers_full = join(root, &layers_dir);
+        if !fs.exists(&layers_full)? {
+            continue;
+        }
+        for entry in fs.list_dir(&layers_full)? {
+            if !entry.is_dir || is_temp_file_name(&entry.name) {
+                continue;
+            }
+            let Ok(entry_id) = entry.name.parse::<u32>() else {
+                continue;
+            };
+            let entry_dir = format!("{layers_dir}/{}", entry.name);
+            let entry_full = join(root, &entry_dir);
+            let Ok(children) = fs.list_dir(&entry_full) else {
+                continue;
+            };
+            for child in children {
+                if child.is_dir || is_temp_file_name(&child.name) {
+                    continue;
+                }
+                let relative = format!("{entry_dir}/{}", child.name);
+                let Some(parsed) = gfx_layers::parse_layer_path(&relative) else {
+                    loaded.broken.push((
+                        relative,
+                        "unexpected file in a frame layers folder".to_owned(),
+                    ));
+                    continue;
+                };
+                let key = match parsed {
+                    gfx_layers::LayerPath::Toml(key) => {
+                        if key.entry_id != entry_id {
+                            loaded.broken.push((
+                                relative,
+                                "layer file name does not match its folder".to_owned(),
+                            ));
+                            continue;
+                        }
+                        keys.push(key.clone());
+                        key
+                    }
+                    gfx_layers::LayerPath::Png { key, .. } => key,
+                };
+                files_by_key.entry(key).or_default().push(relative);
+            }
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    for key in keys {
+        match read_frame_layers(fs, root, graphics, &key) {
+            LoadedFrameLayers::Valid {
+                frame,
+                disk_bytes,
+                canonical_bytes,
+            } => {
+                loaded.frames.insert(key.clone(), frame);
+                loaded.disk_bytes.extend(disk_bytes);
+                loaded.canonical_bytes.extend(canonical_bytes);
+            }
+            LoadedFrameLayers::Stale(reason) => {
+                loaded.stale.push(StaleGfxLayer {
+                    key: key.clone(),
+                    reason: reason.clone(),
+                });
+                let toml_path = gfx_layers::layer_toml_path(&key);
+                loaded.stale_delete.insert(toml_path);
+                if let Some(paths) = files_by_key.get(&key) {
+                    for path in paths {
+                        loaded.stale_delete.insert(path.clone());
+                        if let Ok(bytes) = fs.read(&join(root, path)) {
+                            loaded.disk_bytes.insert(path.clone(), bytes.clone());
+                            loaded.canonical_bytes.insert(path.clone(), bytes);
+                        }
+                    }
+                }
+            }
+            LoadedFrameLayers::Malformed(message) => {
+                let path = gfx_layers::layer_toml_path(&key);
+                loaded
+                    .broken
+                    .push((path, format!("invalid frame layers: {message}")));
+            }
+        }
+    }
+    Ok(loaded)
+}
+
+/// Canonical bytes for one layer stack, keyed by project-relative path.
+pub(crate) fn frame_layer_bytes(
+    key: &GfxLayerKey,
+    frame: &GfxFrameLayers,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut out = BTreeMap::new();
+    out.insert(
+        gfx_layers::layer_toml_path(key),
+        gfx_layers::layers_toml(key, frame).into_bytes(),
+    );
+    for (index, layer) in frame.layers.iter().enumerate() {
+        let png = encode_png(&layer.image)
+            .map_err(|error| format!("could not encode layer {}: {error}", index + 1))?;
+        out.insert(gfx_layers::layer_png_path(key, index), png);
+    }
+    Ok(out)
+}
+
 fn graphics_error(path: &str, error: BitmapError) -> ProjectError {
     ProjectError::Parse {
         path: path.to_owned(),
@@ -789,5 +1076,139 @@ impl Project {
             self.clean_content.insert(relative.clone(), hash.clone());
             self.disk_baseline.insert(relative, hash);
         }
+    }
+
+    /// The saved layer stack of one frame, if it has one.
+    pub fn gfx_frame_layers(&self, key: &GfxLayerKey) -> Option<&GfxFrameLayers> {
+        self.gfx_layers.get(key)
+    }
+
+    /// Layer stack keys belonging to one resource bitmap.
+    pub fn gfx_layer_keys_for_resource(&self, file: &str, resource: u32) -> Vec<GfxLayerKey> {
+        self.gfx_layers
+            .keys()
+            .filter(|key| key.file == file && key.resource == resource)
+            .cloned()
+            .collect()
+    }
+
+    /// Replaces one frame's stored layer stack and updates the file dirty sets.
+    /// A `None` frame (or a plain single layer) removes the layer file.
+    pub(crate) fn set_gfx_frame_layers(&mut self, key: GfxLayerKey, frame: Option<GfxFrameLayers>) {
+        let old_paths: BTreeSet<String> = self
+            .gfx_layers
+            .get(&key)
+            .map(|old| gfx_layers::layer_stack_paths(&key, old.layers.len()))
+            .unwrap_or_default();
+        let new_frame = frame.filter(GfxFrameLayers::needs_layer_file);
+        let new_paths: BTreeSet<String> = new_frame
+            .as_ref()
+            .map(|frame| gfx_layers::layer_stack_paths(&key, frame.layers.len()))
+            .unwrap_or_default();
+        for path in &new_paths {
+            self.dirty.deleted_gfx_layer_files.remove(path);
+            self.dirty.gfx_layer_files.insert(path.clone());
+        }
+        for path in &old_paths {
+            if !new_paths.contains(path) {
+                self.dirty.gfx_layer_files.remove(path);
+                self.dirty.deleted_gfx_layer_files.insert(path.clone());
+            }
+        }
+        if let Some(frame) = new_frame {
+            self.gfx_layers.insert(key, frame);
+        } else {
+            self.gfx_layers.shift_remove(&key);
+        }
+        self.touch();
+    }
+
+    /// Drops one frame's layer stack because its flattened picture changed,
+    /// scheduling its files for deletion and recording a plain-language notice.
+    pub(crate) fn drop_gfx_layers_for_key(&mut self, key: &GfxLayerKey, reason: &str) -> bool {
+        let Some(frame) = self.gfx_layers.shift_remove(key) else {
+            return false;
+        };
+        for path in gfx_layers::layer_stack_paths(key, frame.layers.len()) {
+            self.dirty.gfx_layer_files.remove(&path);
+            self.dirty.deleted_gfx_layer_files.insert(path);
+        }
+        let _ = reason;
+        self.gfx_layer_notices
+            .push((key.file.clone(), key.entry_id));
+        self.touch();
+        true
+    }
+
+    /// Drops any layer stacks for `(file, resource)` that no longer flatten to
+    /// `image` (for example after replacing or clearing the frame).
+    pub(crate) fn drop_stale_gfx_layers_for_image(
+        &mut self,
+        file: &str,
+        resource: u32,
+        image: &Rgba8Image,
+    ) -> Vec<GfxLayerKey> {
+        let keys = self.gfx_layer_keys_for_resource(file, resource);
+        let mut dropped = Vec::new();
+        let resource_key = PaintKey::for_file(file, Some(image));
+        for key in keys {
+            let valid = self.gfx_layers.get(&key).is_some_and(|frame| {
+                let layout = gfx_sheet::resource_layout(
+                    file,
+                    key.entry_id,
+                    resource,
+                    image.width,
+                    image.height,
+                );
+                layout.frames.get(key.slice).is_some_and(|slice| {
+                    slice.rect == frame.rect
+                        && gfx_sheet::slice_image(image, slice.rect).is_some_and(|pixels| {
+                            gfx_layers::flatten_layers(frame, resource_key) == pixels
+                        })
+                })
+            });
+            if !valid {
+                self.drop_gfx_layers_for_key(
+                    &key,
+                    "the frame picture was replaced and no longer matches its layers",
+                );
+                dropped.push(key);
+            }
+        }
+        dropped
+    }
+
+    /// Drops all layer stacks belonging to a resource bitmap that was removed.
+    pub(crate) fn drop_gfx_layers_for_resource(
+        &mut self,
+        file: &str,
+        resource: u32,
+    ) -> Vec<GfxLayerKey> {
+        let keys = self.gfx_layer_keys_for_resource(file, resource);
+        for key in &keys {
+            self.drop_gfx_layers_for_key(key, "the frame picture was removed");
+        }
+        keys
+    }
+
+    /// Canonical bytes of one dirty layer file path (TOML or PNG), or `None`
+    /// when the model no longer holds it or it cannot be encoded.
+    pub(crate) fn gfx_layer_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        match gfx_layers::parse_layer_path(path)? {
+            gfx_layers::LayerPath::Toml(key) => {
+                let frame = self.gfx_layers.get(&key)?;
+                Some(gfx_layers::layers_toml(&key, frame).into_bytes())
+            }
+            gfx_layers::LayerPath::Png { key, index } => {
+                let frame = self.gfx_layers.get(&key)?;
+                let layer = frame.layers.get(index)?;
+                encode_png(&layer.image).ok()
+            }
+        }
+    }
+
+    /// Graphics entries whose saved layers were dropped since the last call.
+    pub fn take_gfx_layer_notices(&mut self) -> Vec<(String, u32)> {
+        std::mem::take(&mut self.gfx_layer_notices)
     }
 }

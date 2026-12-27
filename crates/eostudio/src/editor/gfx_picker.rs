@@ -1827,6 +1827,7 @@ impl App {
                 id: slot.resource,
                 before,
                 after: Some(after),
+                layers_before: Vec::new(),
             });
         }
         let Some(command) = single_or_composite(commands) else {
@@ -1916,6 +1917,7 @@ impl App {
                     png,
                     format: format.clone(),
                 }),
+                layers_before: Vec::new(),
             });
         }
         let Some(command) = single_or_composite(commands) else {
@@ -1975,6 +1977,7 @@ impl App {
             id: resource,
             before,
             after: Some(after),
+            layers_before: Vec::new(),
         };
         let doc = DocKey::Gfx(file.clone());
         match self.execute_command(ui, &doc, command, false) {
@@ -2014,6 +2017,7 @@ impl App {
                 id: resource,
                 before: Some(before),
                 after: None,
+                layers_before: Vec::new(),
             });
         }
         let Some(command) = single_or_composite(commands) else {

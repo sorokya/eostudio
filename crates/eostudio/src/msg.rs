@@ -585,51 +585,148 @@ pub enum GfxSheetAction {
 /// Painting tools of the graphics paint canvas (Wave 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaintTool {
+    Select,
+    Move,
     Pencil,
     Brush,
     Eraser,
     Fill,
     EyeDropper,
+    Line,
+    Rectangle,
+    RectangleFilled,
 }
 
 impl PaintTool {
-    pub const ALL: [PaintTool; 5] = [
+    pub const ALL: [PaintTool; 10] = [
+        PaintTool::Select,
+        PaintTool::Move,
         PaintTool::Pencil,
         PaintTool::Brush,
         PaintTool::Eraser,
         PaintTool::Fill,
         PaintTool::EyeDropper,
+        PaintTool::Line,
+        PaintTool::Rectangle,
+        PaintTool::RectangleFilled,
     ];
 
     pub const fn caption(self) -> &'static str {
         match self {
+            Self::Select => "Select",
+            Self::Move => "Move",
             Self::Pencil => "Pencil",
             Self::Brush => "Brush",
             Self::Eraser => "Eraser",
             Self::Fill => "Fill",
             Self::EyeDropper => "Eye Dropper",
+            Self::Line => "Line",
+            Self::Rectangle => "Rectangle",
+            Self::RectangleFilled => "Filled Rectangle",
         }
     }
 
+    #[allow(dead_code)]
     pub const fn shortcut(self) -> char {
         match self {
+            Self::Select => 'S',
+            Self::Move => 'M',
             Self::Pencil => 'P',
             Self::Brush => 'B',
             Self::Eraser => 'E',
             Self::Fill => 'F',
             Self::EyeDropper => 'I',
+            Self::Line => 'L',
+            Self::Rectangle | Self::RectangleFilled => 'R',
         }
+    }
+
+    pub const fn shortcut_label(self) -> &'static str {
+        match self {
+            Self::RectangleFilled => "Shift+R",
+            Self::Select => "S",
+            Self::Move => "M",
+            Self::Pencil => "P",
+            Self::Brush => "B",
+            Self::Eraser => "E",
+            Self::Fill => "F",
+            Self::EyeDropper => "I",
+            Self::Line => "L",
+            Self::Rectangle => "R",
+        }
+    }
+
+    /// Short status-bar tip for the current tool.
+    pub const fn tip(self) -> &'static str {
+        match self {
+            Self::Select => "Drag to select a rectangle",
+            Self::Move => "Drag the selection to move its pixels",
+            Self::Pencil => "Paint pixels with the current colour",
+            Self::Brush => "Paint with the current colour and brush size",
+            Self::Eraser => "Erase pixels to transparent",
+            Self::Fill => "Fill a contiguous area with the current colour",
+            Self::EyeDropper => "Pick a colour from the canvas",
+            Self::Line => "Drag to draw a line",
+            Self::Rectangle => "Drag to draw a rectangle outline",
+            Self::RectangleFilled => "Drag to draw a filled rectangle",
+        }
+    }
+
+    /// Whether the tool uses the brush size option.
+    pub const fn uses_brush_size(self) -> bool {
+        matches!(self, Self::Pencil | Self::Brush | Self::Eraser | Self::Line)
+    }
+
+    /// Resolves a plain key character (and Shift for the filled rectangle).
+    pub fn from_shortcut(ch: char, shift: bool) -> Option<Self> {
+        let lower = ch.to_ascii_lowercase();
+        Some(match lower {
+            's' if !shift => Self::Select,
+            'm' if !shift => Self::Move,
+            'p' if !shift => Self::Pencil,
+            'b' if !shift => Self::Brush,
+            'e' if !shift => Self::Eraser,
+            'f' if !shift => Self::Fill,
+            'i' if !shift => Self::EyeDropper,
+            'l' if !shift => Self::Line,
+            'r' if shift => Self::RectangleFilled,
+            'r' => Self::Rectangle,
+            _ => return None,
+        })
     }
 }
 
-/// Toolbar actions in a paint document.
+/// Toolbar and keyboard actions in a paint document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum PaintAction {
     ZoomIn,
     ZoomOut,
     ZoomFit,
     ZoomActual,
     ClearLayer,
+    FlipHorizontal,
+    FlipVertical,
+    SelectAll,
+    ClearSelection,
+    DeleteSelection,
+    CopySelection,
+    CutSelection,
+    Paste,
+    PreviousFrame,
+    NextFrame,
+}
+
+/// Layer list button and keyboard actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaintLayerAction {
+    Add,
+    Delete,
+    Duplicate,
+    Rename,
+    MoveUp,
+    MoveDown,
+    MergeDown,
 }
 
 /// Events from the graphics paint canvas document (Wave 3).
@@ -647,6 +744,19 @@ pub enum PaintMsg {
         doc: DocKey,
         action: PaintAction,
     },
+    /// Open the zoom preset menu from the percentage control.
+    ZoomMenu {
+        doc: DocKey,
+    },
+    /// Choose a fixed zoom percentage, or `None` for Fit.
+    ZoomTo {
+        doc: DocKey,
+        zoom: Option<u32>,
+    },
+    OnionSkin {
+        doc: DocKey,
+        checked: bool,
+    },
     HexChanged {
         doc: DocKey,
         text: String,
@@ -658,9 +768,15 @@ pub enum PaintMsg {
         doc: DocKey,
         color: [u8; 3],
     },
+    /// Pointer events on the frame canvas.
     Mouse {
         doc: DocKey,
         event: MouseEvent,
+    },
+    /// Keyboard events on the frame canvas.
+    Key {
+        doc: DocKey,
+        event: KeyEvent,
     },
     PaletteMouse {
         doc: DocKey,
@@ -670,15 +786,35 @@ pub enum PaintMsg {
         doc: DocKey,
         event: KeyEvent,
     },
-    LayerClick {
+    /// Pointer events on the layer list (click, double-click and drag reorder).
+    LayerMouse {
         doc: DocKey,
-        point: Point,
+        event: MouseEvent,
     },
     LayerKey {
         doc: DocKey,
         event: KeyEvent,
     },
-    Key {
+    LayerAction {
+        doc: DocKey,
+        action: PaintLayerAction,
+    },
+    /// Layer rename dialog text changed.
+    RenameText {
+        doc: DocKey,
+        text: String,
+    },
+    /// Layer rename dialog finished with a modal result.
+    RenameResult {
+        doc: DocKey,
+        result: bevel::ModalResult,
+    },
+    /// Pointer events on the bottom frame grid.
+    FrameMouse {
+        doc: DocKey,
+        event: MouseEvent,
+    },
+    FrameKey {
         doc: DocKey,
         event: KeyEvent,
     },
@@ -1741,6 +1877,12 @@ pub enum EditorMsg {
     },
     /// The user (or focus navigation) selected an editor tab.
     TabSelected { doc: DocKey, index: usize },
+    /// The user picked a list section tab on a narrow multi-list page.
+    SectionTab {
+        doc: DocKey,
+        tab: usize,
+        section: usize,
+    },
     /// The record editor's root panel was laid out at this width.
     Resize { doc: DocKey, width: i32 },
     /// The form focus moved to another widget (Tab, click, arrow key or accelerator).

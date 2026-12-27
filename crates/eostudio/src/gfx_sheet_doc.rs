@@ -1428,6 +1428,7 @@ fn apply_frame_edits(
                 format: format.clone(),
             }),
             after: Some(GfxSnapshot { png, format }),
+            layers_before: Vec::new(),
         });
     }
     let Some(command) = single_or_composite(commands) else {

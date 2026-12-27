@@ -215,8 +215,8 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         ),
         (
             "Paint Editor",
-            "P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper; [ ] brush size; + - zoom; \
-             middle-drag pans; Ctrl+Z undoes.",
+            "S Select, M Move, P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper, L Line, \
+             R Rectangle; [ ] size; + - zoom; PgUp/PgDn frame; middle-drag pans.",
         ),
         (
             "Frame Grid",

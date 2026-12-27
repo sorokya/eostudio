@@ -17,7 +17,8 @@ mod preview;
 mod tables;
 
 pub use character::{
-    Appearance, DollGraphic, EquipSlot, Equipment, character_sprites, doll_from_item,
+    Appearance, DollGraphic, EquipSlot, Equipment, character_sprites, character_sprites_with_blend,
+    doll_from_item,
 };
 pub use npc::{
     NPC_PREVIEW_TRANSLUCENT_ALPHA, NpcGraphicInfo, npc_graphic_info, npc_preview_alpha,
