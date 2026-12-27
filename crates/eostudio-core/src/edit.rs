@@ -78,6 +78,14 @@ pub struct GfxLayersSnapshot {
     pub layers: Vec<GfxLayerSnapshot>,
 }
 
+/// A fresh numeric id reserved for a record/map/quest in the same undo step
+/// that creates it, with the previous lock section for undo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReservedId {
+    pub id: u32,
+    pub previous: Option<crate::idlock::TableLock>,
+}
+
 /// One undoable edit.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -179,6 +187,7 @@ pub enum Command {
         key: Key,
         record: Record,
         attached: Vec<(String, Vec<Record>)>,
+        reserved_id: Option<ReservedId>,
     },
     /// Delete a record, keeping the record, its attached tables, table position
     /// and locked id so undo restores it exactly.
@@ -193,7 +202,11 @@ pub enum Command {
     /// Rename a record key and rewrite every reference to it.
     RenameKey { table: String, old: Key, new: Key },
     /// Create a map with the given header and size.
-    CreateMap { key: Key, map: MapDocument },
+    CreateMap {
+        key: Key,
+        map: MapDocument,
+        reserved_id: Option<ReservedId>,
+    },
     /// Duplicate a map under a new key.
     DuplicateMap { key: Key, map: MapDocument },
     /// Delete a map, keeping it for revert.
@@ -288,7 +301,11 @@ pub enum Command {
         value: Value,
     },
     /// Create a quest source with a minimal template.
-    CreateQuest { key: Key, source: QuestSource },
+    CreateQuest {
+        key: Key,
+        source: QuestSource,
+        reserved_id: Option<ReservedId>,
+    },
     /// Duplicate a quest source and its optional metadata under a new key.
     DuplicateQuest {
         key: Key,
@@ -702,7 +719,11 @@ impl Command {
                 key,
                 record,
                 attached,
-            } => validate_create_record(project, table, key, record, attached),
+                reserved_id,
+            } => {
+                validate_create_record(project, table, key, record, attached)?;
+                validate_reserved_id(project, table, key, reserved_id)
+            }
             Self::DeleteRecord { table, key, .. } => {
                 if project.schema(table).is_none() {
                     return Err(EditError::UnknownTable(table.clone()));
@@ -720,9 +741,15 @@ impl Command {
                 Ok(())
             }
             Self::RenameKey { table, old, new } => validate_rename_record(project, table, old, new),
-            Self::CreateMap { key, map } | Self::DuplicateMap { key, map } => {
-                validate_create_map(project, key, map)
+            Self::CreateMap {
+                key,
+                map,
+                reserved_id,
+            } => {
+                validate_create_map(project, key, map)?;
+                validate_reserved_id(project, "maps", key, reserved_id)
             }
+            Self::DuplicateMap { key, map } => validate_create_map(project, key, map),
             Self::DeleteMap { key, .. } => {
                 if project.map_documents.contains_key(key) {
                     Ok(())
@@ -792,9 +819,13 @@ impl Command {
                 }
                 Ok(())
             }
-            Self::CreateQuest { key, .. } | Self::DuplicateQuest { key, .. } => {
-                validate_create_quest(project, key)
+            Self::CreateQuest {
+                key, reserved_id, ..
+            } => {
+                validate_create_quest(project, key)?;
+                validate_reserved_id(project, "quests", key, reserved_id)
             }
+            Self::DuplicateQuest { key, .. } => validate_create_quest(project, key),
             Self::DeleteQuest { key, .. } => {
                 if project.quests.contains_key(key) {
                     Ok(())
@@ -1002,7 +1033,15 @@ impl Command {
                 key,
                 record,
                 attached,
-            } => apply_create_record(project, refs, table, key, record, attached),
+                reserved_id,
+            } => {
+                apply_create_record(project, refs, table, key, record, attached)?;
+                if let Err(error) = apply_reserved_id(project, table, key, reserved_id) {
+                    let _ = revert_create_record(project, refs, table, key, record, attached);
+                    return Err(error);
+                }
+                Ok(())
+            }
             Self::DeleteRecord {
                 table,
                 key,
@@ -1010,9 +1049,19 @@ impl Command {
                 ..
             } => apply_delete_record(project, refs, table, key, *lock_id),
             Self::RenameKey { table, old, new } => apply_rename_key(project, refs, table, old, new),
-            Self::CreateMap { key, map } | Self::DuplicateMap { key, map } => {
-                apply_create_map(project, refs, key, map)
+            Self::CreateMap {
+                key,
+                map,
+                reserved_id,
+            } => {
+                apply_create_map(project, refs, key, map)?;
+                if let Err(error) = apply_reserved_id(project, "maps", key, reserved_id) {
+                    let _ = revert_create_map(project, refs, key, map);
+                    return Err(error);
+                }
+                Ok(())
             }
+            Self::DuplicateMap { key, map } => apply_create_map(project, refs, key, map),
             Self::DeleteMap { key, lock_id, .. } => apply_delete_map(project, refs, key, *lock_id),
             Self::RenameMapKey { old, new } => apply_rename_map_key(project, refs, old, new),
             Self::SetMapGraphicTile {
@@ -1144,7 +1193,18 @@ impl Command {
                 records.remove(*index);
                 Ok(())
             }),
-            Self::CreateQuest { key, source } => apply_create_quest(project, refs, key, source),
+            Self::CreateQuest {
+                key,
+                source,
+                reserved_id,
+            } => {
+                apply_create_quest(project, refs, key, source)?;
+                if let Err(error) = apply_reserved_id(project, "quests", key, reserved_id) {
+                    let _ = revert_create_quest(project, refs, key);
+                    return Err(error);
+                }
+                Ok(())
+            }
             Self::DuplicateQuest { key, source, meta } => {
                 apply_create_quest(project, refs, key, source)?;
                 if let Some(meta) = meta {
@@ -1317,7 +1377,12 @@ impl Command {
                 key,
                 record,
                 attached,
-            } => revert_create_record(project, refs, table, key, record, attached),
+                reserved_id,
+            } => {
+                revert_create_record(project, refs, table, key, record, attached)?;
+                revert_reserved_id(project, table, reserved_id);
+                Ok(())
+            }
             Self::DeleteRecord {
                 table,
                 key,
@@ -1331,9 +1396,16 @@ impl Command {
             Self::RenameKey { table, old, new } => {
                 revert_rename_key(project, refs, table, old, new)
             }
-            Self::CreateMap { key, map } | Self::DuplicateMap { key, map } => {
-                revert_create_map(project, refs, key, map)
+            Self::CreateMap {
+                key,
+                map,
+                reserved_id,
+            } => {
+                revert_create_map(project, refs, key, map)?;
+                revert_reserved_id(project, "maps", reserved_id);
+                Ok(())
             }
+            Self::DuplicateMap { key, map } => revert_create_map(project, refs, key, map),
             Self::DeleteMap {
                 key,
                 map,
@@ -1470,7 +1542,13 @@ impl Command {
                 records.insert(*index, record);
                 Ok(())
             }),
-            Self::CreateQuest { key, .. } => revert_create_quest(project, refs, key),
+            Self::CreateQuest {
+                key, reserved_id, ..
+            } => {
+                revert_create_quest(project, refs, key)?;
+                revert_reserved_id(project, "quests", reserved_id);
+                Ok(())
+            }
             Self::DuplicateQuest { key, .. } => {
                 revert_create_quest(project, refs, key)?;
                 project.set_quest_meta(key.clone(), None);
@@ -1852,6 +1930,97 @@ fn next_unused_id(project: &Project, table: &str) -> u32 {
         .unwrap_or(1)
 }
 
+/// Reserves the next fresh numeric id for the record, map or quest created by
+/// `command`, in the same undo step. Returns the reserved id.
+pub fn reserve_created_id(project: &Project, command: &mut Command) -> Result<u32, EditError> {
+    let (table, reserved_id) = match command {
+        Command::CreateRecord {
+            table, reserved_id, ..
+        } => (table.as_str(), reserved_id),
+        Command::CreateMap { reserved_id, .. } => ("maps", reserved_id),
+        Command::CreateQuest { reserved_id, .. } => ("quests", reserved_id),
+        Command::WithLabel { command, .. } => return reserve_created_id(project, command),
+        _ => {
+            return Err(EditError::InvalidValue {
+                path: String::new(),
+                reason: "this command does not create a record".to_owned(),
+            });
+        }
+    };
+    let id = next_unused_id(project, table);
+    let previous = project.lock.table(table).cloned();
+    *reserved_id = Some(ReservedId { id, previous });
+    Ok(id)
+}
+
+fn validate_reserved_id(
+    project: &Project,
+    table: &str,
+    key: &Key,
+    reserved_id: &Option<ReservedId>,
+) -> Result<(), EditError> {
+    let Some(reserved) = reserved_id else {
+        return Ok(());
+    };
+    if reserved.id == 0 {
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{key}"),
+            reason: "reserved ids start at 1".to_owned(),
+        });
+    }
+    if let Some(existing) = project
+        .lock
+        .table(table)
+        .and_then(|lock| lock.key_of(reserved.id))
+        && existing != key
+    {
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{key}"),
+            reason: format!("id {} is already used by `{existing}`", reserved.id),
+        });
+    }
+    if project
+        .lock
+        .table(table)
+        .and_then(|lock| lock.id_of(key))
+        .is_some()
+    {
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{key}"),
+            reason: "the key already has a locked id".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn apply_reserved_id(
+    project: &mut Project,
+    table: &str,
+    key: &Key,
+    reserved_id: &Option<ReservedId>,
+) -> Result<(), EditError> {
+    let Some(reserved) = reserved_id else {
+        return Ok(());
+    };
+    project
+        .lock
+        .insert_if_missing(table, key.clone(), reserved.id)
+        .map_err(|error| EditError::InvalidValue {
+            path: format!("{table}/{key}"),
+            reason: error.to_string(),
+        })?;
+    project.mark_lock_dirty();
+    Ok(())
+}
+
+fn revert_reserved_id(project: &mut Project, table: &str, reserved_id: &Option<ReservedId>) {
+    let Some(reserved) = reserved_id else {
+        return;
+    };
+    project.lock.restore_table(table, reserved.previous.clone());
+    project.mark_lock_dirty();
+}
+
 /// Allocates a key for `name` in a record table, unique in that table.
 pub fn unique_record_key(project: &Project, table: &str, name: &str) -> Key {
     let existing: Vec<Key> = project
@@ -2093,6 +2262,7 @@ pub fn create_named_record_command(
         key,
         record,
         attached,
+        reserved_id: None,
     })
 }
 
@@ -2152,6 +2322,7 @@ pub fn duplicate_record_command(
         key,
         record,
         attached,
+        reserved_id: None,
     })
 }
 
@@ -2256,6 +2427,7 @@ pub fn create_named_map_command(
     Ok(Command::CreateMap {
         key,
         map: new_project_map(project, name, width, height),
+        reserved_id: None,
     })
 }
 
@@ -3180,6 +3352,7 @@ pub fn create_named_quest_command(
     Ok(Command::CreateQuest {
         key,
         source: QuestSource { dialect, text },
+        reserved_id: None,
     })
 }
 
@@ -7249,6 +7422,7 @@ mod tests {
                 table,
                 record,
                 attached,
+                ..
             } => {
                 assert_eq!(table, "items");
                 assert_eq!(record["name"], Value::Str(String::new()));
@@ -7494,7 +7668,7 @@ mod tests {
         create.apply(&mut project, &mut refs).unwrap();
         assert_index_consistent(&project, &refs);
         let new_key = match &create {
-            Command::CreateMap { key, map } => {
+            Command::CreateMap { key, map, .. } => {
                 let schema = project.map_schema().unwrap();
                 assert_eq!(map_width(map, schema), 30);
                 assert_eq!(map_height(map, schema), 40);
@@ -7893,7 +8067,9 @@ mod tests {
     fn anchored_resize_moves_relog_and_numeric_teleport_coordinates() {
         let mut project = Project::from_preset("0.3.x", "Resize Refs").unwrap();
         let schema = project.map_schema().unwrap().clone();
-        let Command::CreateMap { key: map_key, map } = create_map_command(&project, 3, 3).unwrap()
+        let Command::CreateMap {
+            key: map_key, map, ..
+        } = create_map_command(&project, 3, 3).unwrap()
         else {
             panic!("create_map_command returns CreateMap");
         };
@@ -7972,7 +8148,9 @@ mod tests {
     #[test]
     fn anchored_resize_clamps_links_to_the_edge_and_reports_removed_relog() {
         let mut project = Project::from_preset("0.3.x", "Resize Clamp").unwrap();
-        let Command::CreateMap { key: map_key, map } = create_map_command(&project, 4, 4).unwrap()
+        let Command::CreateMap {
+            key: map_key, map, ..
+        } = create_map_command(&project, 4, 4).unwrap()
         else {
             panic!("create_map_command returns CreateMap");
         };
@@ -8057,7 +8235,9 @@ mod tests {
     #[test]
     fn guarded_undo_of_map_entities_marks_the_map_changed_and_accepts_an_empty_layer() {
         let mut project = Project::from_preset("0.3.x", "Guarded Entities").unwrap();
-        let Command::CreateMap { key: map_key, map } = create_map_command(&project, 4, 4).unwrap()
+        let Command::CreateMap {
+            key: map_key, map, ..
+        } = create_map_command(&project, 4, 4).unwrap()
         else {
             panic!("create_map_command returns CreateMap");
         };

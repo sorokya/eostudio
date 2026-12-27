@@ -3195,6 +3195,7 @@ impl App {
                             dialect: dialog.dialect,
                             text,
                         },
+                        reserved_id: None,
                     })
                 }
                 Err(error) => Err(error),

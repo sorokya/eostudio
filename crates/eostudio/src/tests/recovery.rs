@@ -591,6 +591,7 @@ fn recovery_restores_map_paint_deleted_and_new_records_as_unsaved_edits() {
             key: key("new_item"),
             record: new_record,
             attached: Vec::new(),
+            reserved_id: None,
         },
         coalesce: false,
     }));

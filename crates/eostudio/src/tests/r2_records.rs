@@ -175,6 +175,174 @@ fn r2_records_picker_create_assigns_and_undoes_in_one_step() {
 }
 
 #[test]
+fn r2_review_int_id_create_reserves_numbers_for_both_fields() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-review-int-id", 1024, 768) else {
+        eprintln!(
+            "skipping r2_review_int_id_create_reserves_numbers_for_both_fields: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let item_keys: Vec<Key> = project
+        .tables
+        .get("items")
+        .expect("items")
+        .keys()
+        .take(2)
+        .cloned()
+        .collect();
+    assert_eq!(item_keys.len(), 2, "two items to edit");
+    let teleport_row = enum_row(&project, "items", "ItemType", "Teleport");
+    let before_maps_high_water = project
+        .lock
+        .table("maps")
+        .map(|lock| lock.high_water())
+        .unwrap_or(0);
+
+    let pick_new_map = |h: &mut Harness<App>, item_key: &Key, name: &str| -> Key {
+        let maps_before: std::collections::BTreeSet<Key> = h
+            .app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .map_documents
+            .keys()
+            .cloned()
+            .collect();
+        let doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: item_key.clone(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        settle(h);
+        h.send(Msg::Editor(EditorMsg::Enum {
+            doc: doc.clone(),
+            path: FieldPath::new("type"),
+            row: teleport_row,
+        }));
+        settle(h);
+        let field = ref_field_binding(h.app(), &doc, &FieldPath::new("spec1"));
+        h.focus_widget(field.focus);
+        h.press_key(InputKey::Down, Modifiers::ALT);
+        let pick = h.app().ref_ui.picker.pick_list();
+        assert!(
+            h.ui()[pick].is_open(),
+            "Teleport spec1 opens the map picker"
+        );
+        h.type_text(name);
+        settle(h);
+        h.press_key(InputKey::Enter, Modifiers::NONE);
+        settle(h);
+        let maps = &h.app().open.as_ref().unwrap().project.map_documents;
+        maps.keys()
+            .find(|key| !maps_before.contains(*key))
+            .cloned()
+            .expect("a newly created map")
+    };
+
+    // Create the later key first, then the earlier key, so a build assigns them
+    // in the opposite order of creation.
+    let zeta_key = pick_new_map(&mut h, &item_keys[0], "Zzzz Review Map");
+    let zeta_id = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .lock
+        .table("maps")
+        .and_then(|lock| lock.id_of(&zeta_key))
+        .expect("the created map's number is reserved when it is created");
+    // Undo/redo keeps the reservation with the created map in the same step.
+    h.focus_widget(
+        ref_field_binding(
+            h.app(),
+            &DocKey::Record {
+                table: "items".to_owned(),
+                key: item_keys[0].clone(),
+            },
+            &FieldPath::new("spec1"),
+        )
+        .focus,
+    );
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert!(!open.project.map_documents.contains_key(&zeta_key));
+        assert!(
+            open.project
+                .lock
+                .table("maps")
+                .and_then(|lock| lock.key_of(zeta_id))
+                .is_none(),
+            "undo removes the reserved number with the created map"
+        );
+    }
+    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert!(open.project.map_documents.contains_key(&zeta_key));
+        assert_eq!(
+            open.project
+                .lock
+                .table("maps")
+                .and_then(|lock| lock.id_of(&zeta_key)),
+            Some(zeta_id),
+            "redo restores the reserved number"
+        );
+    }
+
+    let alpha_key = pick_new_map(&mut h, &item_keys[1], "Aaaa Review Map");
+    assert!(
+        alpha_key.as_str() < zeta_key.as_str(),
+        "the second created map sorts before the first: {alpha_key} vs {zeta_key}"
+    );
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .lock
+            .table("maps")
+            .map(|lock| lock.high_water())
+            .unwrap_or(0)
+            >= before_maps_high_water + 2,
+        "two numbers were reserved for the two created maps"
+    );
+
+    // Build the project and check both fields point at their own created map.
+    let mut built = (*h.app().open.as_ref().unwrap().project).clone();
+    let target =
+        eostudio_core::project::Target::default_for(eostudio_core::project::TargetFormat::Vanilla);
+    let fs = eostudio_core::project::MemoryFs::new();
+    let mut options = eostudio_formats::build::BuildOptions::new(&fs, "project");
+    options.allow_errors = true;
+    eostudio_formats::build::run_export(&mut built, &target, &options).expect("build");
+    let maps_lock = built.lock.table("maps").expect("maps lock after build");
+    for (item_key, map_key) in [(&item_keys[0], &zeta_key), (&item_keys[1], &alpha_key)] {
+        let value = edit::value_at(
+            &built,
+            &RecordRef::new("items", item_key.clone()),
+            &FieldPath::new("spec1"),
+        )
+        .expect("spec1 value");
+        let Value::Int(number) = value else {
+            panic!("Teleport map spec1 is a number: {value:?}");
+        };
+        let id = u32::try_from(number).expect("positive map id");
+        assert_eq!(
+            maps_lock.key_of(id),
+            Some(map_key),
+            "item {item_key} points at its own created map after build"
+        );
+    }
+}
+
+#[test]
 fn r2_records_picker_rows_show_schema_details_not_keys_and_quest_titles() {
     let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-details", 1024, 768) else {
         eprintln!(
@@ -1488,9 +1656,15 @@ fn r2_records_reference_focus_typing_and_plain_wording() {
     settle(&mut h);
     let field = ref_field_binding(h.app(), &doc, &FieldPath::new("behavior_id"));
     assert!(
-        !h.ui()[field.link].hint_text().contains('#'),
-        "link tooltip has no raw id: {}",
+        h.ui()[field.link].hint_text().is_empty(),
+        "ref link has no tooltip: {}",
         h.ui()[field.link].hint_text()
+    );
+    assert!(
+        h.ui()[field.link]
+            .accessible_description_text()
+            .is_some_and(|text| !text.is_empty()),
+        "ref link keeps its accessible description"
     );
     h.focus_widget(field.focus);
     h.press_key(InputKey::Down, Modifiers::ALT);

@@ -104,8 +104,8 @@ pub struct RefField {
     pub link: Handle<LinkLabel<Msg>>,
     /// "(none)" or the short disabled reason, with the same icon.
     pub none: Handle<Label>,
-    /// Retained hidden label handle (the numeric id lives in the link tooltip
-    /// only and is never drawn as a text suffix).
+    /// Retained hidden label handle (kept for layout compatibility; no raw id
+    /// is drawn or shown in a tooltip).
     pub id: Handle<Label>,
     /// The small drop button.
     pub drop: Handle<Button<Msg>>,
@@ -115,7 +115,7 @@ pub struct RefField {
     pub pick_fix: Handle<LinkLabel<Msg>>,
     /// Quick fix "Clear".
     pub clear_fix: Handle<LinkLabel<Msg>>,
-    /// The field's help text, kept so the link tooltip can append the id.
+    /// The field's help text, used as the link's accessible description.
     help: RefCell<String>,
     icon_key: RefCell<Option<Box<ThumbKey>>>,
     icon_table: RefCell<Option<String>>,
@@ -432,7 +432,6 @@ enum Display {
     Normal {
         table: String,
         name: String,
-        id: Option<u32>,
         icon_key: Option<ThumbKey>,
     },
     None {
@@ -477,7 +476,6 @@ pub fn refresh_ref_field(
         Display::Normal {
             table,
             name,
-            id,
             icon_key,
         } => {
             update_icon(ui, field, Some(&table), icon_key, service);
@@ -493,7 +491,7 @@ pub fn refresh_ref_field(
             ui[field.broken].set_visible(false);
             ui[field.pick_fix].set_visible(false);
             ui[field.clear_fix].set_visible(false);
-            update_link_hint(ui, field, id);
+            clear_link_hint(ui, field);
         }
         Display::None { table } => {
             update_icon(ui, field, table.as_deref(), None, service);
@@ -633,7 +631,6 @@ fn classify(
                         Some((name, icon_key)) => Display::Normal {
                             table,
                             name,
-                            id: Some(id),
                             icon_key,
                         },
                         None => missing_value_display(table, id, quest_behavior),
@@ -643,11 +640,9 @@ fn classify(
             },
             Value::Ref(RefValue::Key(key)) => {
                 if let Some((name, icon_key)) = record_name_and_icon(project, &table, &key) {
-                    let id = project.lock.table(&table).and_then(|lock| lock.id_of(&key));
                     Display::Normal {
                         table,
                         name,
-                        id,
                         icon_key,
                     }
                 } else {
@@ -670,11 +665,9 @@ fn classify(
         Value::Ref(RefValue::Dangling(id)) => missing_value_display(table, id, quest_behavior),
         Value::Ref(RefValue::Key(key)) => {
             if let Some((name, icon_key)) = record_name_and_icon(project, &table, &key) {
-                let id = project.lock.table(&table).and_then(|lock| lock.id_of(&key));
                 Display::Normal {
                     table,
                     name,
-                    id,
                     icon_key,
                 }
             } else {
@@ -697,7 +690,6 @@ fn classify(
                         Some((name, icon_key)) => Display::Normal {
                             table,
                             name,
-                            id: Some(id),
                             icon_key,
                         },
                         None => missing_value_display(table, id, quest_behavior),
@@ -797,12 +789,11 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
     ui[field.broken].set_image(Some(image));
 }
 
-/// The link's caption is icon + name only; the raw id is available in the
-/// link's short tooltip, while the full field help is its accessible description.
-fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, id: Option<u32>) {
-    let hint = id.map(|id| format!("#{id}")).unwrap_or_default();
-    if ui[field.link].hint_text() != hint {
-        ui[field.link].set_hint(hint);
+/// The link's caption is icon + name only; it has no tooltip, and the field
+/// help stays its accessible description.
+fn clear_link_hint(ui: &mut Ui<Msg>, field: &RefField) {
+    if !ui[field.link].hint_text().is_empty() {
+        ui[field.link].set_hint("");
     }
 }
 
@@ -942,7 +933,7 @@ impl RecordPicker {
     ) {
         let base = build_lookup_base(project, lookup, service);
         let filter_text = filter.unwrap_or_default();
-        let allow_create = !matches!(doc, DocKey::Map(_));
+        let allow_create = false;
         let mut session = PickerSession {
             doc,
             path,
@@ -1255,6 +1246,7 @@ fn rebuild_picker_session(
     if !filter.is_empty()
         && !exact
         && session.allow_create
+        && session.lookup.is_none()
         && picker_table_creatable(project, &session.table)
     {
         entries.push(PickerEntry {
@@ -2001,31 +1993,30 @@ impl App {
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
-        let (create, key, lookup_value) =
-            match create_picker_record(&project, &session.table, name, session.lookup.as_ref()) {
-                Ok(created) => created,
-                Err(message) => {
-                    status::set_message(ui, self.status, message);
-                    return;
-                }
-            };
+        if matches!(session.value_kind, PickerValueKind::Lookup { .. }) {
+            status::set_message(ui, self.status, "Create is not available in this list");
+            return;
+        }
+        let (mut create, key) = match create_picker_record(&project, &session.table, name) {
+            Ok(created) => created,
+            Err(message) => {
+                status::set_message(ui, self.status, message);
+                return;
+            }
+        };
         let value = match &session.value_kind {
             PickerValueKind::Reference => Value::Ref(RefValue::Key(key.clone())),
-            PickerValueKind::IntId { table } => {
-                let id = project
-                    .lock
-                    .table(table)
-                    .and_then(|lock| lock.id_of(&key))
-                    .unwrap_or_else(|| {
-                        project
-                            .lock
-                            .table(table)
-                            .map(|lock| lock.high_water() + 1)
-                            .unwrap_or(1)
-                    });
+            PickerValueKind::IntId { .. } => {
+                let id = match eostudio_core::edit::reserve_created_id(&project, &mut create) {
+                    Ok(id) => id,
+                    Err(error) => {
+                        status::set_message(ui, self.status, format!("Create failed: {error}"));
+                        return;
+                    }
+                };
                 Value::Int(i64::from(id))
             }
-            PickerValueKind::Lookup { .. } => Value::Int(lookup_value),
+            PickerValueKind::Lookup { .. } => unreachable!("lookup create was rejected above"),
         };
         let prefix = vec![create];
         let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
@@ -2311,14 +2302,12 @@ impl App {
     }
 }
 
-/// Builds the create command, new key and lookup value for a picker's
-/// "Create ..." row.
+/// Builds the create command and new key for a picker's "Create ..." row.
 fn create_picker_record(
     project: &Project,
     table: &str,
     name: &str,
-    lookup: Option<&FieldLookup>,
-) -> Result<(Command, Key, i64), String> {
+) -> Result<(Command, Key), String> {
     let command = match table {
         "maps" => eostudio_core::edit::create_named_map_command(project, name, 50, 50),
         "quests" => {
@@ -2339,23 +2328,5 @@ fn create_picker_record(
         | Command::CreateQuest { key, .. } => key.clone(),
         _ => return Err("Create failed".to_owned()),
     };
-    let value = if let Some(lookup) = lookup {
-        if let Some(field) = &lookup.value_field
-            && let Command::CreateRecord { record, .. } = &command
-        {
-            match record.get(field) {
-                Some(Value::Int(number)) => *number,
-                _ => 0,
-            }
-        } else {
-            project
-                .lock
-                .table(&lookup.table)
-                .map(|lock| i64::from(lock.high_water() + 1))
-                .unwrap_or(1)
-        }
-    } else {
-        0
-    };
-    Ok((command, key, value))
+    Ok((command, key))
 }

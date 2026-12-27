@@ -517,6 +517,19 @@ impl IdLock {
         any_changed
     }
 
+    /// Restores one table to a previous snapshot exactly (`None` removes the
+    /// table section). Used by undo for a newly reserved id.
+    pub(crate) fn restore_table(&mut self, table: &str, previous: Option<TableLock>) {
+        match previous {
+            Some(previous) => {
+                self.tables.insert(table.to_owned(), previous);
+            }
+            None => {
+                self.tables.remove(table);
+            }
+        }
+    }
+
     /// Moves the locked id from `old` to `new` in `table`, keeping the id and
     /// high water mark. Returns whether an entry was renamed (false when `old`
     /// had no id or `new` already has one).
