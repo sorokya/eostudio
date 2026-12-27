@@ -419,6 +419,9 @@ impl GitRepo {
             let binary = stages.ids().into_iter().any(|id| self.blob_is_binary(id));
             update_status(&mut entries, &path, |status| {
                 status.conflicted = true;
+                // A conflicted path is tracked in the index even when the
+                // status walker also saw its worktree file as untracked.
+                status.untracked = false;
                 status.conflict_kind = Some(kind);
                 status.binary = binary;
                 status.unstaged = None;
