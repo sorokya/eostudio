@@ -3,10 +3,12 @@
 //! Game art is stored as opaque RGBA pixels; the client draws a colour key as
 //! transparent rather than using the alpha channel (`docs/rendering/actors.md`
 //! §0.1). Pure black is the key except for the interface libraries (`gfx001`
-//! and `gfx002`, drawn unkeyed) and hat sheets, which also key their own
-//! `(1, 32)` pixel (`K/Gfx_player.cpp:131,150`, `K/Gfxtransfers.cpp:49-59`).
-//! These helpers work on the stored pixels, so saving writes the exact bytes
-//! the rest of the studio already exports.
+//! and `gfx002`, drawn unkeyed) and hat sheets: the client draws hat layers
+//! pixel-keyed, with transparent colour read from the bitmap's `(1, 32)` pixel
+//! *instead of* pure black (`K/Gfx_player.cpp:123-159`,
+//! `K/Gfxtransfers.cpp:49-59`, `docs/rendering/actors.md` §0.1). These helpers
+//! work on the stored pixels, so saving writes the exact bytes the rest of the
+//! studio already exports.
 
 use eostudio_egf::bitmap::Rgba8Image;
 
@@ -19,8 +21,9 @@ pub enum PaintKey {
     None,
     /// Pure black is transparent.
     Black,
-    /// Pure black and this `(1, 32)` pixel colour are transparent.
-    BlackAnd([u8; 3]),
+    /// Hat layers: only this `(1, 32)` pixel colour is transparent; pure black
+    /// stays opaque as it does in the client's `PixelKeyed` blit.
+    Pixel([u8; 3]),
 }
 
 impl PaintKey {
@@ -35,10 +38,7 @@ impl PaintKey {
             && let Some(image) = image
             && let Some(pixel) = pixel_at(image, 1, 32)
         {
-            let rgb = [pixel[0], pixel[1], pixel[2]];
-            if rgb != [0, 0, 0] {
-                return Self::BlackAnd(rgb);
-            }
+            return Self::Pixel([pixel[0], pixel[1], pixel[2]]);
         }
         Self::Black
     }
@@ -48,10 +48,7 @@ impl PaintKey {
         match self {
             Self::None => false,
             Self::Black => pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0,
-            Self::BlackAnd(key) => {
-                (pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
-                    || (pixel[0] == key[0] && pixel[1] == key[1] && pixel[2] == key[2])
-            }
+            Self::Pixel(key) => pixel[0] == key[0] && pixel[1] == key[1] && pixel[2] == key[2],
         }
     }
 
@@ -59,7 +56,7 @@ impl PaintKey {
     pub fn erase_pixel(self) -> [u8; 4] {
         match self {
             Self::None | Self::Black => [0, 0, 0, 255],
-            Self::BlackAnd(key) => [key[0], key[1], key[2], 255],
+            Self::Pixel(key) => [key[0], key[1], key[2], 255],
         }
     }
 
@@ -513,7 +510,9 @@ mod tests {
         let mut hat = image(3, 33, [10, 20, 30, 255]);
         hat.pixels[((32 * 3 + 1) * 4)..((32 * 3 + 1) * 4 + 4)].copy_from_slice(&[200, 0, 200, 255]);
         let key = PaintKey::for_file("gfx015", Some(&hat));
-        assert_eq!(key, PaintKey::BlackAnd([200, 0, 200]));
+        assert_eq!(key, PaintKey::Pixel([200, 0, 200]));
+        assert!(key.is_transparent([200, 0, 200, 255]));
+        assert!(!key.is_transparent([0, 0, 0, 255]));
         assert!(stroke(&mut hat, (0, 1), (2, 1), 1, PaintInk::Erase, key));
         for x in 0..3 {
             assert_eq!(pixel(&hat, x, 1), [200, 0, 200, 255]);
