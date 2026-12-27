@@ -1284,7 +1284,7 @@ pub fn update_new_quest_dialog(ui: &mut Ui<Msg>, dialog: &mut NewQuestDialog) {
             // assigns one, and the project lock is not part of the undoable edit model,
             // so a quest number cannot be assigned to the NPC in this step (see
             // eostudio_core::quest::npc_behavior_number and eostudio-formats build ids).
-            "Choose the NPC who gives the quest. Only NPCs with a quest number are shown; new quests get one when built, so set it in the NPC editor.".to_owned()
+            "Choose the NPC who gives the quest. Only NPCs with a quest number are listed; set it in the NPC editor.".to_owned()
         } else {
             "Choose the NPC to kill.".to_owned()
         };
