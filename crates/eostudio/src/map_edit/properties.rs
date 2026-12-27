@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use bevel::{
-    Anchors, Bevel, BorderStyle, Button, Canvas, CheckBox, ColorRole, Column, ComboBox, ComboStyle,
-    DockHost, DockPanel, DockSide, Edit, FormId, Handle, Label, ListItem, ListView, ModalResult,
-    Panel, Rect, ScrollBox, SpinEdit, Ui,
+    Align, Anchors, Bevel, BorderStyle, Button, Canvas, CheckBox, ColorRole, Column, ComboBox,
+    ComboStyle, DockHost, DockPanel, DockSide, Edit, FormId, Handle, Label, ListItem, ListView,
+    ModalResult, Panel, Rect, ScrollBox, SpinEdit, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::fit_image_height;
@@ -289,7 +289,6 @@ pub fn graphic_header_field(schema: &Schema, field_name: &str) -> Option<Graphic
 #[derive(Debug)]
 pub struct PropertiesDock {
     pub panel: Handle<DockPanel>,
-    #[cfg(test)]
     pub scroll: Handle<ScrollBox>,
     #[cfg(test)]
     pub body: Handle<Panel>,
@@ -338,7 +337,6 @@ pub fn build_dock(
     music_names: &MusicNames,
     source: Option<&AppBitmapSource>,
 ) -> PropertiesDock {
-    let content_height = 520;
     let (panel, scroll) = ui.dock_tool(
         dock,
         DockPanel::new("Map Properties")
@@ -347,6 +345,72 @@ pub fn build_dock(
         DockSide::Right,
         ScrollBox::new(),
     );
+    populate_dock(
+        ui,
+        panel,
+        scroll,
+        map_key,
+        doc,
+        project,
+        map,
+        schema,
+        music_names,
+        source,
+        MapResizeAnchor::default(),
+    )
+}
+
+/// Replaces the fields inside the existing Map Properties panel. Keeping the
+/// `DockPanel` preserves closed/hidden/auto-hidden/floating state, dock side,
+/// group and tab order while the clipped-entities notice row is shown or hidden.
+#[allow(clippy::too_many_arguments)]
+pub fn rebuild_contents(
+    ui: &mut Ui<Msg>,
+    dock: &mut PropertiesDock,
+    doc: &DocKey,
+    project: &Project,
+    map: &MapDocument,
+    schema: &Schema,
+    music_names: &MusicNames,
+    source: Option<&AppBitmapSource>,
+) {
+    let panel = dock.panel;
+    let map_key = dock.map_key.clone();
+    let anchor = dock.anchor;
+    ui.remove(dock.scroll);
+    let scroll = ui.add(panel, ScrollBox::new().align(Align::Client));
+    let mut rebuilt = populate_dock(
+        ui,
+        panel,
+        scroll,
+        &map_key,
+        doc,
+        project,
+        map,
+        schema,
+        music_names,
+        source,
+        anchor,
+    );
+    rebuilt.revision = project.revision();
+    *dock = rebuilt;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn populate_dock(
+    ui: &mut Ui<Msg>,
+    panel: Handle<DockPanel>,
+    scroll: Handle<ScrollBox>,
+    map_key: &Key,
+    doc: &DocKey,
+    project: &Project,
+    map: &MapDocument,
+    schema: &Schema,
+    music_names: &MusicNames,
+    source: Option<&AppBitmapSource>,
+    anchor: MapResizeAnchor,
+) -> PropertiesDock {
+    let content_height = 520;
     let body = ui.add(
         scroll,
         Panel::new()
@@ -823,7 +887,6 @@ pub fn build_dock(
 
     let mut dock = PropertiesDock {
         panel,
-        #[cfg(test)]
         scroll,
         #[cfg(test)]
         body,
@@ -833,7 +896,7 @@ pub fn build_dock(
         music,
         revision: 0,
         clipped_shown: clipped_now,
-        anchor: MapResizeAnchor::default(),
+        anchor,
     };
     refresh(ui, &mut dock, map, schema, music_names, project, source);
     dock.revision = project.revision();

@@ -6614,6 +6614,17 @@ impl App {
                 Ok(()) => self.refresh_fields_for_doc(ui, &doc),
                 Err(error) => status::set_message(ui, self.status, error),
             },
+            #[cfg(test)]
+            CommandMsg::ApplyProjectForTest { command, coalesce } => {
+                match self.execute_project_command_coalesced(ui, command, coalesce) {
+                    Ok(notice) => {
+                        if let Some(message) = notice {
+                            status::set_message(ui, self.status, message);
+                        }
+                    }
+                    Err(error) => status::set_message(ui, self.status, error),
+                }
+            }
         }
     }
 
@@ -8370,54 +8381,37 @@ impl App {
         }
     }
 
-    /// Rebuilds Map Properties when its clipped-entities notice row appears or
-    /// disappears, so its reserved vertical space always matches the fields.
+    /// Rebuilds Map Properties contents when its clipped-entities notice row
+    /// appears or disappears. The DockPanel itself stays in place, preserving
+    /// closed, hidden, auto-hidden, floating, dock side and tab order.
     fn rebuild_properties_dock(&mut self, ui: &mut Ui<Msg>, map_key: &Key, revision: u64) {
-        let Some(old) = self.properties_dock.take() else {
+        let Some(open) = self.open.as_ref() else {
             return;
         };
-        let panel_id = crate::map_edit::properties::PROPERTIES_PANEL_ID;
-        let was_active = ui[self.dock].is_panel_active(panel_id) == Some(true);
-        let was_hidden = ui[self.dock].is_panel_hidden(panel_id) == Some(true);
-        let was_closed = ui[self.dock].is_panel_closed(panel_id) == Some(true);
-        ui.remove_panel(old.panel);
-        let built = {
-            let Some(open) = self.open.as_ref() else {
-                return;
-            };
-            let Some(schema) = open.project.map_schema() else {
-                return;
-            };
-            let Some(map) = open.project.map_documents.get(map_key) else {
-                return;
-            };
-            let doc_key = DocKey::Map(map_key.clone());
-            properties::build_dock(
-                ui,
-                self.dock,
-                map_key,
-                &doc_key,
-                &open.project,
-                map,
-                schema,
-                &self.music_names,
-                self.bitmaps.as_ref(),
-            )
+        let Some(schema) = open.project.map_schema() else {
+            return;
         };
-        let mut built = built;
-        built.revision = revision;
-        let panel = built.panel;
-        self.properties_dock = Some(built);
-        if was_closed {
-            ui.show_panel(panel);
-        } else if was_hidden {
-            ui.unhide_panel(panel);
+        let Some(map) = open.project.map_documents.get(map_key) else {
+            return;
+        };
+        let Some(dock) = self.properties_dock.as_mut() else {
+            return;
+        };
+        if dock.map_key != *map_key {
+            return;
         }
-        if was_active {
-            ui.activate_panel(panel);
-            self.map_dock_active =
-                Some(crate::map_edit::properties::PROPERTIES_PANEL_ID.to_owned());
-        }
+        let doc_key = DocKey::Map(map_key.clone());
+        crate::map_edit::properties::rebuild_contents(
+            ui,
+            dock,
+            &doc_key,
+            &open.project,
+            map,
+            schema,
+            &self.music_names,
+            self.bitmaps.as_ref(),
+        );
+        dock.revision = revision;
     }
 
     pub(crate) fn map_header_edit(

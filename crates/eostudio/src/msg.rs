@@ -1548,6 +1548,9 @@ pub enum CommandMsg {
         command: Command,
         coalesce: bool,
     },
+    /// Test hook: apply a project-wide command on the project undo stack.
+    #[cfg(test)]
+    ApplyProjectForTest { command: Command, coalesce: bool },
 }
 
 /// Events from the generated record form.

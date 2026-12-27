@@ -8399,6 +8399,290 @@ fn r2_mappaint_painting_preview_map_promotes_tab() {
 }
 
 #[test]
+fn r2_mappaint_properties_content_rebuild_preserves_dock_state() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-props-states") else {
+        eprintln!("skipping r2 properties state test: test data missing");
+        return;
+    };
+    let map_doc = DocKey::Map(base_map.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let original_map = project_map(&h, &base_map);
+    let width = map_model::map_width(&original_map, &schema);
+    let (layer_key, old_records, index, outside_x) = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .entity_layers
+        .iter()
+        .find_map(|layer| {
+            let records = entity_layer_records(&original_map, &layer.key).to_vec();
+            let index = records
+                .iter()
+                .position(|record| entity_coord(&layer.fields, record).is_some())?;
+            Some((layer.key.clone(), records, index, (width + 5).min(252)))
+        })
+        .expect("an entity record to move outside the map");
+    assert!(outside_x > width, "chosen coordinate is outside the map");
+    let mut new_records = old_records.clone();
+    let layer_def = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .entity_layers
+        .iter()
+        .find(|layer| layer.key == layer_key)
+        .expect("entity layer");
+    map_model::set_entity_coord(layer_def, &mut new_records[index], outside_x, 0);
+    let command = Command::SetMapEntityTiles {
+        key: base_map.clone(),
+        layer: layer_key,
+        old: old_records,
+        new: new_records,
+    };
+    let item_key = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .next()
+        .expect("an item");
+
+    let props = h.app().properties_dock.as_ref().expect("properties");
+    let props_panel = props.panel;
+    let project_panel = h.app().project_panel;
+    let host = h.app().dock;
+    let panel_id = crate::map_edit::properties::PROPERTIES_PANEL_ID;
+    // Put Map Properties on the left side beside the Project tab so the test
+    // also pins its remembered side and tab position.
+    h.ui()
+        .dock_to(props_panel, Some(project_panel), bevel::DockSide::Tabbed);
+    let _ = h.render();
+    let _ = h.render();
+
+    let layout_entry = |h: &mut Harness<App>| {
+        h.ui()
+            .dock_layout(host)
+            .expect("dock layout")
+            .panels
+            .into_iter()
+            .find(|panel| panel.id == panel_id)
+            .expect("Map Properties layout entry")
+    };
+    let placement = |entry: &bevel::DockPanelLayout| {
+        (
+            entry.side,
+            entry.group,
+            entry.order,
+            entry.closed,
+            entry.floating,
+            entry.auto_hidden,
+        )
+    };
+    let clipped_visible = |h: &mut Harness<App>| {
+        let clipped = h
+            .app()
+            .properties_dock
+            .as_ref()
+            .expect("properties")
+            .size
+            .as_ref()
+            .expect("size widgets")
+            .clipped;
+        h.ui()[clipped].is_visible()
+    };
+    let undo = |h: &mut Harness<App>| {
+        let tree = h.app().project_tree;
+        h.focus_widget(tree);
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+    };
+    let trigger_refresh = |h: &mut Harness<App>| {
+        let anchor = h.app().properties_dock.as_ref().expect("properties").anchor;
+        h.send(Msg::Map(MapMsg::ResizeAnchor {
+            doc: map_doc.clone(),
+            anchor,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+    };
+    let apply_outside = |h: &mut Harness<App>| {
+        h.send(Msg::Command(CommandMsg::ApplyProjectForTest {
+            command: command.clone(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+    };
+
+    let docked_entry = layout_entry(&mut h);
+    assert_eq!(docked_entry.side, bevel::DockSide::Left);
+    assert!(!docked_entry.closed);
+    assert!(!docked_entry.auto_hidden);
+    assert!(docked_entry.floating.is_none());
+
+    // Open a record document: map docks become hidden while the map stays
+    // open in the background.
+    let _record_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].is_panel_hidden(panel_id),
+        Some(true),
+        "record document hides the map docks"
+    );
+
+    // 1. Hidden while the map is edited in the background.
+    let hidden_before = layout_entry(&mut h);
+    assert_eq!(placement(&hidden_before), placement(&docked_entry));
+    apply_outside(&mut h);
+    trigger_refresh(&mut h);
+    assert_eq!(
+        placement(&layout_entry(&mut h)),
+        placement(&hidden_before),
+        "hidden rebuild keeps side, group and tab position"
+    );
+    assert_eq!(h.ui()[host].is_panel_hidden(panel_id), Some(true));
+    assert!(
+        clipped_visible(&mut h),
+        "hidden content rebuilt with notice"
+    );
+    undo(&mut h);
+    trigger_refresh(&mut h);
+    assert_eq!(placement(&layout_entry(&mut h)), placement(&hidden_before));
+    assert_eq!(h.ui()[host].is_panel_hidden(panel_id), Some(true));
+    assert!(
+        !clipped_visible(&mut h),
+        "hidden content rebuilt without notice"
+    );
+    assert_eq!(project_map(&h, &base_map), original_map);
+
+    // 2. Closed (programmatic: the panel is not closable from its caption).
+    h.ui().unhide_panel(props_panel);
+    let _ = h.render();
+    h.ui().close_panel(props_panel);
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_closed(panel_id), Some(true));
+    assert_eq!(h.ui()[host].is_panel_hidden(panel_id), Some(false));
+    let closed_before = layout_entry(&mut h);
+    assert!(closed_before.closed);
+    assert_eq!(
+        (
+            closed_before.side,
+            closed_before.group,
+            closed_before.order,
+            closed_before.floating,
+            closed_before.auto_hidden,
+        ),
+        (
+            docked_entry.side,
+            docked_entry.group,
+            docked_entry.order,
+            docked_entry.floating,
+            docked_entry.auto_hidden,
+        )
+    );
+    apply_outside(&mut h);
+    trigger_refresh(&mut h);
+    assert_eq!(
+        placement(&layout_entry(&mut h)),
+        placement(&closed_before),
+        "closed rebuild keeps side, group and tab position"
+    );
+    assert_eq!(h.ui()[host].is_panel_closed(panel_id), Some(true));
+    assert_eq!(h.ui()[host].is_panel_hidden(panel_id), Some(false));
+    assert!(clipped_visible(&mut h));
+    undo(&mut h);
+    trigger_refresh(&mut h);
+    assert_eq!(placement(&layout_entry(&mut h)), placement(&closed_before));
+    assert_eq!(h.ui()[host].is_panel_closed(panel_id), Some(true));
+    assert!(!clipped_visible(&mut h));
+    assert_eq!(project_map(&h, &base_map), original_map);
+
+    // Return to the map and show Map Properties again for the remaining states.
+    h.ui().show_panel(props_panel);
+    h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_closed(panel_id), Some(false));
+    assert_eq!(h.ui()[host].is_panel_hidden(panel_id), Some(false));
+
+    // 3. Auto-hidden (pinned away from its dock).
+    assert!(h.ui().set_panel_auto_hidden(props_panel, true));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::AutoHidden)
+    );
+    let auto_before = layout_entry(&mut h);
+    assert!(auto_before.auto_hidden);
+    assert_eq!(auto_before.side, bevel::DockSide::Left);
+    apply_outside(&mut h);
+    assert_eq!(
+        placement(&layout_entry(&mut h)),
+        placement(&auto_before),
+        "auto-hidden rebuild keeps side, group, tab order and auto-hide state"
+    );
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::AutoHidden)
+    );
+    assert!(clipped_visible(&mut h));
+    undo(&mut h);
+    assert_eq!(placement(&layout_entry(&mut h)), placement(&auto_before));
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::AutoHidden)
+    );
+    assert!(!clipped_visible(&mut h));
+    assert_eq!(project_map(&h, &base_map), original_map);
+    assert!(h.ui().set_panel_auto_hidden(props_panel, false));
+    let _ = h.render();
+
+    // 4. Floating in its own tool window.
+    let float_rect = bevel::Rect::new(120, 110, 340, 420);
+    h.ui().float(props_panel, float_rect);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::Floating)
+    );
+    let floating_form = h.ui().floating_form(props_panel).expect("floating form");
+    let float_before = layout_entry(&mut h);
+    let float_rect_before = h.ui()[host].floating_rect(panel_id).expect("floating rect");
+    assert_eq!(float_before.floating, Some(float_rect_before.into()));
+    apply_outside(&mut h);
+    assert_eq!(
+        placement(&layout_entry(&mut h)),
+        placement(&float_before),
+        "floating rebuild keeps floating state and rectangle"
+    );
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::Floating)
+    );
+    assert_eq!(h.ui().floating_form(props_panel), Some(floating_form));
+    assert_eq!(
+        h.ui()[host].floating_rect(panel_id),
+        Some(float_rect_before)
+    );
+    assert!(clipped_visible(&mut h));
+    undo(&mut h);
+    assert_eq!(placement(&layout_entry(&mut h)), placement(&float_before));
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::Floating)
+    );
+    assert_eq!(h.ui().floating_form(props_panel), Some(floating_form));
+    assert!(!clipped_visible(&mut h));
+    assert_eq!(project_map(&h, &base_map), original_map);
+    h.ui().redock(props_panel);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_state(panel_id),
+        Some(bevel::DockPanelState::Docked)
+    );
+}
+
+#[test]
 fn r2_mappaint_map_properties_has_no_gap_or_horizontal_scroll() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r2-mappaint-properties-layout")
     else {
@@ -8509,9 +8793,9 @@ fn r2_mappaint_map_properties_has_no_gap_or_horizontal_scroll() {
         });
         (props.panel, rebuilt_clipped, rebuilt_fill_button)
     };
-    assert_ne!(
+    assert_eq!(
         rebuilt_panel, props_panel,
-        "showing the removed-content notice rebuilds the Map Properties panel"
+        "showing the removed-content notice keeps the Map Properties dock panel"
     );
     assert!(
         h.ui()[rebuilt_clipped].is_visible(),
@@ -8549,9 +8833,9 @@ fn r2_mappaint_map_properties_has_no_gap_or_horizontal_scroll() {
         });
         (props.panel, size.clipped, size.anchor, final_fill_button)
     };
-    assert_ne!(
-        final_panel, rebuilt_panel,
-        "hiding the removed-content notice rebuilds the Map Properties panel"
+    assert_eq!(
+        final_panel, props_panel,
+        "hiding the removed-content notice keeps the Map Properties dock panel"
     );
     assert!(
         !h.ui()[final_clipped].is_visible(),
