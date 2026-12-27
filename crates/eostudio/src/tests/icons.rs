@@ -294,8 +294,8 @@ fn fb2_toolbar_map_and_record_screenshots() {
         "2×2"
     );
 
-    // Per-document state: another map starts with Brush, and switching tabs
-    // back reflects the tool and toggles of each map.
+    // Shared map editing choices: another map opens with the tool selected
+    // on the first map, and switching tabs keeps it.
     let other_key = project
         .map_documents
         .keys()
@@ -306,10 +306,10 @@ fn fb2_toolbar_map_and_record_screenshots() {
         let _ = h.render();
         assert_eq!(
             m47_v1_map_doc(&h, &other_doc).expect("other map").edit.tool,
-            crate::map_edit::tools::Tool::Brush
+            crate::map_edit::tools::Tool::Select
         );
-        assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_BRUSH));
-        assert!(!h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_SELECT));
+        assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_SELECT));
+        assert!(!h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_BRUSH));
         h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
         let _ = h.render();
         assert_eq!(
@@ -410,4 +410,60 @@ fn r3_paint_tool_and_layer_icons_use_clear_paint_language() {
         "bottom triangle is filled"
     );
     assert!(opaque(Icon::FlipVertical, 1, 7), "horizontal axis is drawn");
+}
+
+struct WalkabilityIconApp<const W: i32, const H: i32> {
+    #[allow(dead_code)]
+    form: FormId,
+}
+
+impl<const W: i32, const H: i32> Application for WalkabilityIconApp<W, H> {
+    type Message = ();
+
+    fn init(ui: &mut Ui<()>) -> Self {
+        ui.set_font(Font::from_bytes(FONT).expect("the bundled font is valid"));
+        ui.set_theme(bevel::Theme::classic());
+        let mut form = ui.form().caption("Walkability footprint icon").size(W, H);
+        let canvas = form.add(Canvas::new().color(Color::rgb(0xd4d0c8)).bounds(0, 0, W, H));
+        let normal = eostudio::icons::image(eostudio::icons::Icon::Walkability);
+        let disabled = eostudio::icons::disabled_image(eostudio::icons::Icon::Walkability);
+        let form = form.id();
+        ui[canvas].draw(move |drawing| {
+            let ink = Color::rgb(0x202020);
+            drawing.text(
+                Point::new(32, 24),
+                "Walkability footprint icon (same 16x16 art at 16x, 64x, 192x, plus disabled 64x)",
+                ink,
+            );
+            let sizes = [16, 64, 192];
+            let total: i32 = sizes.iter().sum::<i32>() + 3 * 56 + 64;
+            let mut x = ((W - total) / 2).max(32);
+            let y = ((H - 192) / 2).max(80);
+            for size in sizes {
+                drawing.image_stretched(Rect::new(x, y, size, size), &normal);
+                drawing.text(Point::new(x, y + size + 10), format!("{size}x normal"), ink);
+                x += size + 56;
+            }
+            drawing.image_stretched(Rect::new(x, y, 64, 64), &disabled);
+            drawing.text(Point::new(x, y + 74), "64x disabled", ink);
+        });
+        Self { form }
+    }
+
+    fn update(&mut self, _message: (), _ui: &mut Ui<()>) {}
+}
+
+fn save_walkability_icon_shot<const W: i32, const H: i32>(name: &str) {
+    let mut h =
+        Harness::<WalkabilityIconApp<W, H>>::new(W as u32, H as u32).expect("a GPU adapter");
+    let image = h.render();
+    image
+        .save_png(&review_dir().join(name))
+        .unwrap_or_else(|error| panic!("save {name}: {error}"));
+}
+
+#[test]
+fn r2_mappaint_walkability_icon_screenshots() {
+    save_walkability_icon_shot::<1024, 768>("r2-mappaint2-icon-1024x768.png");
+    save_walkability_icon_shot::<1920, 1080>("r2-mappaint2-icon-1920x1080.png");
 }

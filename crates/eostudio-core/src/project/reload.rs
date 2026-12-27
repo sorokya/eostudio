@@ -1625,6 +1625,7 @@ impl Project {
             self.clear_map_dirty(&key);
             if existed || dirty_had || broken_had {
                 self.touch();
+                self.touch_walkability();
                 report.change(ReloadChange::Map { key, removed: true });
             }
             return;
@@ -1636,6 +1637,7 @@ impl Project {
                 self.clear_map_dirty(&key);
                 self.note_broken_file(&relative, None, &error);
                 if existed {
+                    self.touch_walkability();
                     report.change(ReloadChange::Map {
                         key: key.clone(),
                         removed: true,
@@ -1657,6 +1659,7 @@ impl Project {
                 if changed {
                     self.map_documents.insert(key.clone(), map);
                     self.touch();
+                    self.touch_walkability();
                     report.change(ReloadChange::Map {
                         key,
                         removed: false,
@@ -1668,6 +1671,7 @@ impl Project {
                 self.clear_map_dirty(&key);
                 self.note_broken_file(&relative, Some(&text), &error.to_string());
                 if existed {
+                    self.touch_walkability();
                     report.change(ReloadChange::Map {
                         key: key.clone(),
                         removed: true,

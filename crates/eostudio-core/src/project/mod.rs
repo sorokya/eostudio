@@ -678,6 +678,9 @@ pub struct Project {
     /// Monotonic model revision, bumped on every project mutation so derived
     /// caches (for example the map usage index) can invalidate lazily.
     revision: u64,
+    /// Monotonic revision of map data that can affect walkability (specs,
+    /// warps, relog positions and maps themselves).
+    walkability_revision: u64,
     /// The one answer to "what did the app last see on disk for this path?":
     /// a content hash or absence. Updated on load, save, deletion, handled
     /// reloads and Keep Mine; the watcher filter asks only this.
@@ -771,6 +774,7 @@ impl Project {
             schema_files,
             schema_backups: IndexMap::new(),
             revision: 0,
+            walkability_revision: 0,
             seen_content: SeenContentTracker::default(),
             seen_writer: SeenWriter(true),
             clean_content: BTreeMap::new(),
@@ -920,6 +924,16 @@ impl Project {
     /// Monotonic revision changed by every model mutation.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Revision of only the map data that can affect walkability: map tile
+    /// specs, warps and relog positions.
+    pub fn walkability_revision(&self) -> u64 {
+        self.walkability_revision
+    }
+
+    pub(crate) fn touch_walkability(&mut self) {
+        self.walkability_revision = self.walkability_revision.wrapping_add(1);
     }
 
     fn touch(&mut self) {
@@ -1250,6 +1264,7 @@ impl Project {
     pub fn insert_map_document(&mut self, key: Key, document: MapDocument) {
         self.map_documents.insert(key.clone(), document);
         self.mark_map_dirty(&key);
+        self.touch_walkability();
     }
 
     /// Inserts or replaces a map document at `index` in the map table
@@ -1263,6 +1278,7 @@ impl Project {
                 .shift_insert(index, key.clone(), document);
         }
         self.mark_map_dirty(&key);
+        self.touch_walkability();
     }
 
     /// Returns the canonical schema-driven map document for `key`.
@@ -1289,6 +1305,7 @@ impl Project {
             self.dirty.maps.remove(key);
             self.dirty.deleted_maps.insert(key.clone());
             self.touch();
+            self.touch_walkability();
         }
         removed
     }
@@ -2352,6 +2369,7 @@ impl Project {
             schema_files,
             schema_backups: IndexMap::new(),
             revision: 0,
+            walkability_revision: 0,
             seen_content,
             seen_writer: SeenWriter(true),
             clean_content: BTreeMap::new(),

@@ -11,21 +11,22 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use bevel::{
-    Anchors, Bevel, BorderStyle, Button, CheckBox, ColorRole, Column, ComboBox, ComboStyle,
-    DockHost, DockPanel, DockSide, Edit, FormId, Handle, Label, ListItem, ListView, ModalResult,
-    Panel, ScrollBox, SpinEdit, Ui,
+    Align, Anchors, Bevel, BorderStyle, Button, Canvas, CheckBox, ColorRole, Column, ComboBox,
+    ComboStyle, DockHost, DockPanel, DockSide, Edit, FormId, Handle, Label, ListItem, ListView,
+    ModalResult, Panel, Rect, ScrollBox, SpinEdit, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::fit_image_height;
-use eostudio_core::edit::{FieldPath, MapResizeSummary};
+use eostudio_core::edit::{FieldPath, MapResizeAnchor, MapResizeSummary};
 use eostudio_core::gfx_lib;
+use eostudio_core::index::{RefIndex, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
     LookupEntry, MapDocument, entity_coord, entity_layer_records, lookup_entries, map_height,
-    map_tile_size, map_width,
+    map_tile_size, map_width, record_i32,
 };
 use eostudio_core::project::Project;
-use eostudio_core::record::Value;
+use eostudio_core::record::{RefValue, Value};
 use eostudio_core::schema::{Field, FieldLookup, FieldType, Role, Schema};
 
 use crate::bitmap_source::AppBitmapSource;
@@ -224,6 +225,8 @@ pub enum HeaderWidget {
 pub struct SizeWidgets {
     pub width: Handle<SpinEdit<Msg>>,
     pub height: Handle<SpinEdit<Msg>>,
+    /// 3×3 anchor grid choosing which side stays fixed when resizing.
+    pub anchor: Handle<Canvas<Msg>>,
     #[allow(dead_code)]
     pub resize: Handle<Button<Msg>>,
     pub clipped: Handle<Label>,
@@ -283,23 +286,203 @@ pub fn graphic_header_field(schema: &Schema, field_name: &str) -> Option<Graphic
     })
 }
 
+/// One warp, quest or item that leads to this map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeadEntry {
+    pub kind: String,
+    pub name: String,
+    pub tile: Option<(i32, i32)>,
+    pub target: LeadTarget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeadTarget {
+    Map { key: Key, tile: (i32, i32) },
+    Record { table: String, key: Key },
+    Quest { key: Key, state: String },
+}
+
+/// Collects every warp, quest and coordinate-bearing record that leads to
+/// `map_key`. Warps and quests come from the incremental project reference
+/// index; tables use their schema's coordinate roles and the lock when a map
+/// is stored as a numeric id. This runs only when the project revision
+/// changes, never per redraw.
+pub fn collect_leads(
+    project: &Project,
+    refs: &RefIndex,
+    schema: &Schema,
+    map_key: &Key,
+) -> Vec<LeadEntry> {
+    let mut warps = Vec::new();
+    let mut quest_states: std::collections::BTreeMap<Key, String> =
+        std::collections::BTreeMap::new();
+    for site in refs.refs_to("maps", map_key) {
+        match &site.source {
+            Source::Map {
+                key: source_map_key,
+                site: map_site,
+            } => {
+                let Some(def) = schema.entity_layer(&map_site.layer) else {
+                    continue;
+                };
+                if def.role.as_deref() != Some("warp") {
+                    continue;
+                }
+                let Some(map) = project.map_documents.get(source_map_key) else {
+                    continue;
+                };
+                let Some(record) = entity_layer_records(map, &map_site.layer).get(map_site.index)
+                else {
+                    continue;
+                };
+                let Some(tile) = entity_coord(&def.fields, record) else {
+                    continue;
+                };
+                warps.push(LeadEntry {
+                    kind: "Warp".to_owned(),
+                    name: crate::display::map_name(project, source_map_key),
+                    tile: Some(tile),
+                    target: LeadTarget::Map {
+                        key: source_map_key.clone(),
+                        tile,
+                    },
+                });
+            }
+            Source::Quest { key } => {
+                let state = site.path.as_str().to_owned();
+                quest_states
+                    .entry(key.clone())
+                    .and_modify(|existing| {
+                        if existing.trim().is_empty() && !state.trim().is_empty() {
+                            *existing = state.clone();
+                        }
+                    })
+                    .or_insert(state);
+            }
+            _ => {}
+        }
+    }
+    let mut quests: Vec<LeadEntry> = quest_states
+        .into_iter()
+        .map(|(key, state)| {
+            let mut name = crate::display::quest_name(project, &key);
+            if !state.trim().is_empty() {
+                name.push_str(&format!(" ({state})"));
+            }
+            LeadEntry {
+                kind: "Quest".to_owned(),
+                name,
+                tile: None,
+                target: LeadTarget::Quest { key, state },
+            }
+        })
+        .collect();
+    let mut records = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (table, entries) in &project.tables {
+        if table == "maps" {
+            continue;
+        }
+        let Some(table_schema) = project.schema(table) else {
+            continue;
+        };
+        for (key, record) in entries {
+            let mut found = Vec::new();
+            for triple in table_schema.coord_triples(record) {
+                let Some(map_value) = record.get(&triple.map.name) else {
+                    continue;
+                };
+                if resolve_map_ref(project, map_value).as_ref() != Some(map_key) {
+                    continue;
+                }
+                let tile =
+                    record_i32(record, &triple.x.name).zip(record_i32(record, &triple.y.name));
+                found.push(tile);
+            }
+            for tile in found {
+                if !seen.insert((table.clone(), key.clone(), tile)) {
+                    continue;
+                }
+                records.push(LeadEntry {
+                    kind: crate::display::table_title(table),
+                    name: crate::display::record_name_opt(Some(project), table, key),
+                    tile,
+                    target: LeadTarget::Record {
+                        table: table.clone(),
+                        key: key.clone(),
+                    },
+                });
+            }
+        }
+    }
+    warps.sort_by(|a, b| a.name.cmp(&b.name).then(a.tile.cmp(&b.tile)));
+    quests.sort_by(|a, b| a.name.cmp(&b.name));
+    records.sort_by(|a, b| {
+        a.kind
+            .cmp(&b.kind)
+            .then(a.name.cmp(&b.name))
+            .then(a.tile.cmp(&b.tile))
+    });
+    warps.extend(quests);
+    warps.extend(records);
+    warps
+}
+
+fn resolve_map_ref(project: &Project, value: &Value) -> Option<Key> {
+    match value {
+        Value::Ref(RefValue::Key(key)) if project.map_documents.contains_key(key) => {
+            Some(key.clone())
+        }
+        Value::Int(id) if *id > 0 => u32::try_from(*id)
+            .ok()
+            .and_then(|id| project.lock.table("maps").and_then(|lock| lock.key_of(id)))
+            .filter(|key| project.map_documents.contains_key(key.as_str()))
+            .cloned(),
+        Value::Ref(RefValue::Dangling(id)) => project
+            .lock
+            .table("maps")
+            .and_then(|lock| lock.key_of(*id))
+            .filter(|key| project.map_documents.contains_key(key.as_str()))
+            .cloned(),
+        _ => None,
+    }
+}
+
 /// State and widgets of the Map Properties dock.
 #[derive(Debug)]
 pub struct PropertiesDock {
     pub panel: Handle<DockPanel>,
+    pub scroll: Handle<ScrollBox>,
+    #[cfg(test)]
+    pub body: Handle<Panel>,
     pub map_key: Key,
+    pub content: Handle<Panel>,
     pub widgets: Vec<HeaderWidget>,
     pub size: Option<SizeWidgets>,
     pub music: Option<MusicWidgets>,
+    pub leads: Vec<LeadEntry>,
+    pub leads_list: Handle<ListView<Msg>>,
+    pub leads_empty: Handle<Label>,
+    leads_y: i32,
+    leads_revision: u64,
+    leads_map_key: Option<Key>,
     pub revision: u64,
+    /// Whether the layout was built with the clipped-entities notice row.
+    clipped_shown: bool,
+    /// Selected anchor cell of the resize grid.
+    pub anchor: MapResizeAnchor,
 }
 
-const DOCK_WIDTH: i32 = crate::map_edit::palette::PALETTE_WIDTH - 20;
+const DOCK_WIDTH: i32 = crate::map_edit::palette::PALETTE_WIDTH - 28;
 const MARGIN: i32 = 8;
 const LABEL_WIDTH: i32 = 82;
 const CONTROL_X: i32 = 88;
 const CONTROL_WIDTH: i32 = 144;
 const ROW_HEIGHT: i32 = 26;
+const ANCHOR_CELL: i32 = 12;
+const ANCHOR_INSET: i32 = 1;
+const ANCHOR_WIDTH: i32 = ANCHOR_CELL * 3 + ANCHOR_INSET * 2;
+const ANCHOR_HEIGHT: i32 = ANCHOR_WIDTH;
 /// Row height for a graphic-number field: the thumbnail button matches the
 /// record editors' 40 px graphic button.
 const GRAPHIC_ROW_HEIGHT: i32 = 46;
@@ -319,12 +502,12 @@ pub fn build_dock(
     map_key: &Key,
     doc: &DocKey,
     project: &Project,
+    refs: &RefIndex,
     map: &MapDocument,
     schema: &Schema,
     music_names: &MusicNames,
     source: Option<&AppBitmapSource>,
 ) -> PropertiesDock {
-    let content_height = 520;
     let (panel, scroll) = ui.dock_tool(
         dock,
         DockPanel::new("Map Properties")
@@ -333,6 +516,76 @@ pub fn build_dock(
         DockSide::Right,
         ScrollBox::new(),
     );
+    populate_dock(
+        ui,
+        panel,
+        scroll,
+        map_key,
+        doc,
+        project,
+        refs,
+        map,
+        schema,
+        music_names,
+        source,
+        MapResizeAnchor::default(),
+    )
+}
+
+/// Replaces the fields inside the existing Map Properties panel. Keeping the
+/// `DockPanel` preserves closed/hidden/auto-hidden/floating state, dock side,
+/// group and tab order while the clipped-entities notice row is shown or hidden.
+#[allow(clippy::too_many_arguments)]
+pub fn rebuild_contents(
+    ui: &mut Ui<Msg>,
+    dock: &mut PropertiesDock,
+    doc: &DocKey,
+    project: &Project,
+    refs: &RefIndex,
+    map: &MapDocument,
+    schema: &Schema,
+    music_names: &MusicNames,
+    source: Option<&AppBitmapSource>,
+) {
+    let panel = dock.panel;
+    let map_key = dock.map_key.clone();
+    let anchor = dock.anchor;
+    ui.remove(dock.scroll);
+    let scroll = ui.add(panel, ScrollBox::new().align(Align::Client));
+    let mut rebuilt = populate_dock(
+        ui,
+        panel,
+        scroll,
+        &map_key,
+        doc,
+        project,
+        refs,
+        map,
+        schema,
+        music_names,
+        source,
+        anchor,
+    );
+    rebuilt.revision = project.revision();
+    *dock = rebuilt;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn populate_dock(
+    ui: &mut Ui<Msg>,
+    panel: Handle<DockPanel>,
+    scroll: Handle<ScrollBox>,
+    map_key: &Key,
+    doc: &DocKey,
+    project: &Project,
+    refs: &RefIndex,
+    map: &MapDocument,
+    schema: &Schema,
+    music_names: &MusicNames,
+    source: Option<&AppBitmapSource>,
+    anchor: MapResizeAnchor,
+) -> PropertiesDock {
+    let content_height = 520;
     let body = ui.add(
         scroll,
         Panel::new()
@@ -343,6 +596,8 @@ pub fn build_dock(
     let mut widgets = Vec::new();
     let mut size: Option<SizeWidgets> = None;
     let mut music: Option<MusicWidgets> = None;
+    let clipped_now =
+        clipped_entities(map, schema, map_width(map, schema), map_height(map, schema)) > 0;
 
     let size_fields = size_fields(schema);
     let mut built_size = false;
@@ -388,12 +643,62 @@ pub fn build_dock(
                         .anchors(Anchors::LEFT | Anchors::TOP)
                         .hint(format!("{} in tiles", field_label(height_field))),
                 );
+                ui.add(
+                    body,
+                    Label::new("Anchor")
+                        .show_accel_char(false)
+                        .hint("Which side stays fixed while resizing")
+                        .bounds(MARGIN, y + 34, LABEL_WIDTH, 14)
+                        .anchors(Anchors::LEFT | Anchors::TOP),
+                );
+                let mouse_doc = doc.clone();
+                let key_doc = doc.clone();
+                let anchor = ui.add(
+                    body,
+                    Canvas::new()
+                        .focusable(true)
+                        .accessible_name("Resize anchor: Top Left")
+                        .hint("Choose which side stays fixed when resizing; arrow keys move the anchor")
+                        .bounds(CONTROL_X, y + 24, ANCHOR_WIDTH, ANCHOR_HEIGHT)
+                        .anchors(Anchors::LEFT | Anchors::TOP)
+                        .on_mouse(move |event| {
+                            if !matches!(
+                                event.kind,
+                                bevel::MouseKind::Down(bevel::MouseButton::Left)
+                            ) {
+                                return None;
+                            }
+                            let col = ((event.position.x - ANCHOR_INSET) / ANCHOR_CELL).clamp(0, 2);
+                            let row = ((event.position.y - ANCHOR_INSET) / ANCHOR_CELL).clamp(0, 2);
+                            Some(Msg::Map(MapMsg::ResizeAnchor {
+                                doc: mouse_doc.clone(),
+                                anchor: MapResizeAnchor::from_grid(row, col),
+                            }))
+                        })
+                        .on_key(move |event| {
+                                if !event.pressed {
+                                    return None;
+                                }
+                                let (dx, dy) = match event.key {
+                                    bevel::Key::Left => (-1, 0),
+                                    bevel::Key::Right => (1, 0),
+                                    bevel::Key::Up => (0, -1),
+                                    bevel::Key::Down => (0, 1),
+                                    _ => return None,
+                                };
+                                Some(Msg::Map(MapMsg::ResizeAnchorMove {
+                                    doc: key_doc.clone(),
+                                    dx,
+                                    dy,
+                                }))
+                            }),
+                );
                 let resize_doc = doc.clone();
                 let resize = ui.add(
                     body,
                     Button::new("Resize")
-                        .hint("Resize map, keeping content; entities outside bounds are reported")
-                        .bounds(CONTROL_X, y + 24, 76, 21)
+                        .hint("Resize map and move its content from the chosen anchor; anything left outside is removed after confirmation")
+                        .bounds(CONTROL_X + 46, y + 24, 76, 22)
                         .anchors(Anchors::LEFT | Anchors::TOP)
                         .on_click(Msg::Map(MapMsg::ResizeRequest { doc: resize_doc })),
                 );
@@ -401,18 +706,19 @@ pub fn build_dock(
                     body,
                     Label::new("")
                         .show_accel_char(false)
-                        .visible(false)
+                        .visible(clipped_now)
                         .text_color(ColorRole::GrayText)
-                        .bounds(MARGIN, y + 48, DOCK_WIDTH - 2 * MARGIN, 14)
+                        .bounds(MARGIN, y + 68, DOCK_WIDTH - 2 * MARGIN, 14)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
                 );
                 size = Some(SizeWidgets {
                     width: width_spin,
                     height: height_spin,
+                    anchor,
                     resize,
                     clipped,
                 });
-                y += 66;
+                y += if clipped_now { 86 } else { 68 };
             }
             continue;
         }
@@ -754,20 +1060,132 @@ pub fn build_dock(
         }
     }
 
+    let leads_y = y + 4;
+    add_label(
+        ui,
+        body,
+        "Leads Here".to_owned(),
+        MARGIN,
+        leads_y,
+        LABEL_WIDTH,
+    );
+    let leads_list = ui.add(
+        body,
+        ListView::new()
+            .accessible_name("Leads Here")
+            .style(bevel::ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .show_header(true)
+            .row_select(true)
+            .hide_selection(false)
+            .column(Column::new("Name").width(146))
+            .column(Column::new("Tile").width(82))
+            .bounds(
+                MARGIN,
+                leads_y + 20,
+                DOCK_WIDTH - 2 * MARGIN,
+                crate::list_style::TEXT_ROW_HEIGHT + 24,
+            )
+            .on_click({
+                let doc = doc.clone();
+                move |row| {
+                    Msg::Map(MapMsg::LeadActivate {
+                        doc: doc.clone(),
+                        row,
+                    })
+                }
+            })
+            .on_activate({
+                let doc = doc.clone();
+                move |row| {
+                    Msg::Map(MapMsg::LeadActivate {
+                        doc: doc.clone(),
+                        row,
+                    })
+                }
+            }),
+    );
+    let leads_empty = ui.add(
+        body,
+        Label::new("No warps, quests or items lead to this map.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .auto_size(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(MARGIN + 2, leads_y + 20, DOCK_WIDTH - 2 * MARGIN - 4, 32)
+            .visible(false),
+    );
     let mut dock = PropertiesDock {
         panel,
+        scroll,
+        #[cfg(test)]
+        body,
         map_key: map_key.clone(),
+        content: body,
         widgets,
         size,
         music,
+        leads: Vec::new(),
+        leads_list,
+        leads_empty,
+        leads_y,
+        leads_revision: u64::MAX,
+        leads_map_key: None,
         revision: 0,
+        clipped_shown: clipped_now,
+        anchor,
     };
-    refresh(ui, &mut dock, map, schema, music_names, project, source);
+    refresh(
+        ui,
+        &mut dock,
+        map,
+        schema,
+        music_names,
+        project,
+        refs,
+        source,
+    );
     dock.revision = project.revision();
     dock
 }
 
-/// Updates every widget of the dock from the map model.
+fn draw_resize_anchor(ui: &mut Ui<Msg>, anchor: MapResizeAnchor, canvas: Handle<Canvas<Msg>>) {
+    let window = ui.scheme().window;
+    let shadow = ui.scheme().button_shadow;
+    let highlight = ui.scheme().highlight;
+    let highlight_text = ui.scheme().highlight_text;
+    let button_face = ui.scheme().button_face;
+    let focused = ui.has_focus(canvas);
+    ui[canvas].draw(move |d| {
+        d.fill_rect(Rect::new(0, 0, ANCHOR_WIDTH, ANCHOR_HEIGHT), button_face);
+        for row in 0..3 {
+            for col in 0..3 {
+                let x = ANCHOR_INSET + col * ANCHOR_CELL;
+                let y = ANCHOR_INSET + row * ANCHOR_CELL;
+                let cell = Rect::new(x, y, ANCHOR_CELL - 1, ANCHOR_CELL - 1);
+                let selected = anchor.row() == row && anchor.column() == col;
+                d.fill_rect(cell, if selected { highlight } else { window });
+                d.frame_rect(cell, shadow);
+                if selected {
+                    let dot = Rect::new(x + 4, y + 4, 3, 3);
+                    d.fill_rect(dot, highlight_text);
+                }
+            }
+        }
+        if focused {
+            d.frame_rect(Rect::new(0, 0, ANCHOR_WIDTH, ANCHOR_HEIGHT), highlight_text);
+            d.frame_rect(
+                Rect::new(1, 1, ANCHOR_WIDTH - 2, ANCHOR_HEIGHT - 2),
+                highlight_text,
+            );
+        }
+    });
+}
+
+/// Updates every widget of the dock from the map model. Returns `true` when
+/// the clipped-entities notice row appeared or disappeared, so the caller must
+/// rebuild the panel with the new reserved height before refreshing it again.
+#[allow(clippy::too_many_arguments)]
 pub fn refresh(
     ui: &mut Ui<Msg>,
     dock: &mut PropertiesDock,
@@ -775,8 +1193,14 @@ pub fn refresh(
     schema: &Schema,
     music_names: &MusicNames,
     project: &Project,
+    refs: &RefIndex,
     source: Option<&AppBitmapSource>,
-) {
+) -> bool {
+    let clipped_now =
+        clipped_entities(map, schema, map_width(map, schema), map_height(map, schema)) > 0;
+    if clipped_now != dock.clipped_shown {
+        return true;
+    }
     for widget in &dock.widgets {
         match widget {
             HeaderWidget::Text { field, edit } => {
@@ -841,6 +1265,11 @@ pub fn refresh(
         }
     }
     if let Some(size) = &dock.size {
+        draw_resize_anchor(ui, dock.anchor, size.anchor);
+        let anchor_name = format!("Resize anchor: {}", dock.anchor.label());
+        if ui[size.anchor].accessible_name_text() != Some(anchor_name.as_str()) {
+            ui[size.anchor].set_accessible_name(anchor_name);
+        }
         let (width, height) = map_tile_size(map, schema);
         if ui[size.width].get_value() != width {
             ui[size.width].set_value(width);
@@ -906,6 +1335,72 @@ pub fn refresh(
             if ui[*control].selection() != selected {
                 ui[*control].select(selected);
             }
+        }
+    }
+    let revision = project.revision();
+    if dock.leads_revision != revision || dock.leads_map_key.as_ref() != Some(&dock.map_key) {
+        dock.leads = collect_leads(project, refs, schema, &dock.map_key);
+        dock.leads_revision = revision;
+        dock.leads_map_key = Some(dock.map_key.clone());
+        let items: Vec<ListItem> = dock
+            .leads
+            .iter()
+            .map(|lead| {
+                let tile = lead
+                    .tile
+                    .map(|(x, y)| format!("({x}, {y})"))
+                    .unwrap_or_else(|| "\u{2014}".to_owned());
+                ListItem::new(format!("{}: {}", lead.kind, lead.name)).subitem(tile)
+            })
+            .collect();
+        let empty = items.is_empty();
+        ui[dock.leads_list].set_items(items);
+        ui[dock.leads_list].set_bounds(
+            MARGIN,
+            dock.leads_y + 20,
+            DOCK_WIDTH - 2 * MARGIN,
+            if empty {
+                1
+            } else {
+                (dock.leads.len() as i32).clamp(1, 6) * crate::list_style::TEXT_ROW_HEIGHT + 22
+            },
+        );
+        ui[dock.leads_list].set_visible(!empty);
+        ui[dock.leads_empty].set_visible(empty);
+    }
+    let list_height = if dock.leads.is_empty() {
+        20
+    } else {
+        (dock.leads.len() as i32).clamp(1, 6) * crate::list_style::TEXT_ROW_HEIGHT + 22
+    };
+    let total_height = (dock.leads_y + 24 + list_height + 16).max(520);
+    ui[dock.content].set_bounds(0, 0, DOCK_WIDTH, total_height);
+    false
+}
+
+/// Activates a "Leads Here" row: jumps to the source map tile, opens the item
+/// or opens the quest at its referencing state.
+pub fn handle_lead_activate(app: &mut crate::app::App, ui: &mut Ui<Msg>, doc: &DocKey, row: usize) {
+    let DocKey::Map(map_key) = doc else {
+        return;
+    };
+    let Some(dock) = app.properties_dock.as_ref() else {
+        return;
+    };
+    if dock.map_key != *map_key {
+        return;
+    }
+    let Some(lead) = dock.leads.get(row).cloned() else {
+        return;
+    };
+    match lead.target {
+        LeadTarget::Map { key, tile } => app.open_map_at(ui, &key, Some(tile)),
+        LeadTarget::Record { table, key } => {
+            app.open_record_ref_persistent(ui, &table, &key);
+        }
+        LeadTarget::Quest { key, state } => {
+            let state = (!state.trim().is_empty()).then_some(state);
+            app.open_quest_at(ui, &key, None, state.as_deref());
         }
     }
 }
@@ -997,6 +1492,23 @@ pub fn resize_removal_lines(schema: &Schema, summary: &MapResizeSummary) -> Vec<
         .collect()
 }
 
+/// Lines naming inbound links clamped to the new edge and a removed relog.
+pub fn resize_edge_notices(summary: &MapResizeSummary) -> Vec<String> {
+    let mut notices = Vec::new();
+    if summary.links_moved_to_edge > 0 {
+        let count = summary.links_moved_to_edge;
+        notices.push(format!(
+            "{count} link{} into this map move{} to its edge",
+            if count == 1 { "" } else { "s" },
+            if count == 1 { "s" } else { "" }
+        ));
+    }
+    if summary.relog_removed {
+        notices.push("The relog position is removed because it falls outside the map".to_owned());
+    }
+    notices
+}
+
 /// Shows the confirmation for a shrinking resize that removes out-of-bounds
 /// content. Returns the modal form id; the result arrives as
 /// `MapMsg::ResizeResult`.
@@ -1007,15 +1519,27 @@ pub fn show_resize_confirm_dialog(
     doc: &DocKey,
     width: i32,
     height: i32,
+    anchor: MapResizeAnchor,
     schema: &Schema,
     summary: &MapResizeSummary,
 ) -> FormId {
     let width_px = 460;
     let rows = resize_removal_rows(schema, summary);
+    let notices = resize_edge_notices(summary);
     let visible_rows = rows.len().clamp(1, 7) as i32;
     let list_top = 52;
-    let list_height = visible_rows * 20 + 24;
-    let undo_y = list_top + list_height + 12;
+    let list_height = if rows.is_empty() {
+        0
+    } else {
+        visible_rows * 20 + 24
+    };
+    let mut cursor = list_top + if rows.is_empty() { 0 } else { list_height + 8 };
+    let notice_height = 28;
+    let notice_top = cursor;
+    if !notices.is_empty() {
+        cursor += notices.len() as i32 * notice_height;
+    }
+    let undo_y = cursor + 4;
     let buttons_y = undo_y + 16 + 16;
     let height_px = buttons_y + 23 + 32;
     let doc_key = doc.clone();
@@ -1031,38 +1555,65 @@ pub fn show_resize_confirm_dialog(
                 doc: doc_key.clone(),
                 width,
                 height,
+                anchor,
                 result,
             })
         });
+    let intro = if rows.is_empty() {
+        let affected = match (summary.links_moved_to_edge > 0, summary.relog_removed) {
+            (true, true) => "links and the relog",
+            (true, false) => "links",
+            (false, true) => "the relog position",
+            (false, false) => "content",
+        };
+        format!(
+            "Resizing to {width} \u{00d7} {height} changes {affected} outside the new map bounds:"
+        )
+    } else {
+        format!("Resizing to {width} \u{00d7} {height} removes content outside the new map bounds:")
+    };
     form.add(
-        Label::new(format!(
-            "Resizing to {width} \u{00d7} {height} removes content outside the new map bounds:"
-        ))
-        .show_accel_char(false)
-        .word_wrap(true)
-        .bounds(14, 12, width_px - 28, 34),
+        Label::new(intro)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(14, 12, width_px - 28, 34),
     );
-    let list_width = width_px - 24;
-    let kind_width = 260;
-    let count_width = list_width - kind_width;
-    let items: Vec<ListItem> = rows
-        .iter()
-        .map(|(kind, count)| {
-            ListItem::new(kind.clone()).subitem(crate::display::grouped_number(*count))
-        })
-        .collect();
-    form.add(
-        ListView::new()
-            .accessible_name("Removed content")
-            .style(bevel::ListViewStyle::Report)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .show_header(true)
-            .row_select(false)
-            .column(Column::new("Kind").width(kind_width))
-            .column(Column::new("Count").width(count_width))
-            .items(items)
-            .bounds(12, list_top, list_width, list_height),
-    );
+    if !rows.is_empty() {
+        let list_width = width_px - 24;
+        let kind_width = 260;
+        let count_width = list_width - kind_width;
+        let items: Vec<ListItem> = rows
+            .iter()
+            .map(|(kind, count)| {
+                ListItem::new(kind.clone()).subitem(crate::display::grouped_number(*count))
+            })
+            .collect();
+        form.add(
+            ListView::new()
+                .accessible_name("Removed content")
+                .style(bevel::ListViewStyle::Report)
+                .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+                .show_header(true)
+                .row_select(false)
+                .column(Column::new("Kind").width(kind_width))
+                .column(Column::new("Count").width(count_width))
+                .items(items)
+                .bounds(12, list_top, list_width, list_height),
+        );
+    }
+    for (index, notice) in notices.iter().enumerate() {
+        form.add(
+            Label::new(notice.clone())
+                .show_accel_char(false)
+                .word_wrap(true)
+                .bounds(
+                    14,
+                    notice_top + index as i32 * notice_height,
+                    width_px - 28,
+                    notice_height - 2,
+                ),
+        );
+    }
     form.add(
         Label::new("Undo restores everything in one step.")
             .show_accel_char(false)

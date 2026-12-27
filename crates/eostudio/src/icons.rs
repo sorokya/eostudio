@@ -129,6 +129,7 @@ pub enum Icon {
     LayerMergeDown = 73,
     Rename = 74,
     Move = 75,
+    Walkability = 76,
 }
 
 impl Icon {
@@ -210,6 +211,7 @@ impl Icon {
         Icon::LayerMergeDown,
         Icon::Rename,
         Icon::Move,
+        Icon::Walkability,
     ];
 
     /// The image-list index of this icon.
@@ -296,6 +298,7 @@ impl Icon {
             Icon::LayerMergeDown => "Merge Down",
             Icon::Rename => "Rename",
             Icon::Move => "Move",
+            Icon::Walkability => "Walkability",
         }
     }
 
@@ -378,6 +381,7 @@ impl Icon {
             Icon::LayerMergeDown => "layer_merge_down",
             Icon::Rename => "rename",
             Icon::Move => "move",
+            Icon::Walkability => "walkability",
         }
     }
 }
@@ -1826,8 +1830,27 @@ const ICON_MOVE: [&str; 16] = [
     ".......##.......",
 ];
 
+const ICON_WALKABILITY: [&str; 16] = [
+    "................",
+    "...##...........",
+    "..####..........",
+    ".#GGGG#.........",
+    ".#GEEG#...##....",
+    ".#GEEG#..####...",
+    ".#GGGG#.#GGGG#..",
+    "..####..#GEEG#..",
+    "...##...#GEEG#..",
+    "........#GGGG#..",
+    "..#GG#...####...",
+    "..#GG#....##....",
+    "...##...........",
+    ".........#GG#...",
+    ".........#GG#...",
+    "..........##....",
+];
+
 /// The character grids in [`Icon`] order.
-const ART: [&[&str; 16]; 76] = [
+const ART: [&[&str; 16]; 77] = [
     &ICON_NEW,
     &ICON_OPEN,
     &ICON_SAVE,
@@ -1904,6 +1927,7 @@ const ART: [&[&str; 16]; 76] = [
     &ICON_LAYER_MERGE_DOWN,
     &ICON_RENAME,
     &ICON_MOVE,
+    &ICON_WALKABILITY,
 ];
 
 fn render(icon: Icon) -> Image {
@@ -2076,5 +2100,25 @@ mod tests {
                 icon.id()
             );
         }
+        let footprint_image = image(Icon::Walkability);
+        let footprint = footprint_image.rgba();
+        assert!(
+            footprint
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0 && pixel[1] > pixel[0].saturating_add(40)),
+            "Walkability icon is a green footprint"
+        );
+        assert!(
+            !footprint
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0
+                    && pixel[0] > pixel[1].saturating_add(40)
+                    && pixel[0] > pixel[2].saturating_add(40)),
+            "Walkability icon no longer has the old webcam's red lens"
+        );
     }
 }

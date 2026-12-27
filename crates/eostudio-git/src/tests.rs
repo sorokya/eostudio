@@ -849,6 +849,10 @@ fn status_reports_every_conflict_kind_and_binary_flag() {
         status_for(&statuses, "del_them.txt").conflict_kind,
         Some(ConflictKind::DeletedByUs)
     );
+    assert!(
+        !status_for(&statuses, "del_them.txt").untracked,
+        "a conflicted path stays tracked even when the merge left its worktree file in place"
+    );
     // del_us.txt was modified on our side and deleted by theirs.
     assert_eq!(
         status_for(&statuses, "del_us.txt").conflict_kind,
