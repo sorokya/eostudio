@@ -1660,6 +1660,16 @@ pub fn default_attached_records(
 
 /// Builds a command that creates a blank record (schema defaults) in `table`.
 pub fn create_record_command(project: &Project, table: &str) -> Result<Command, EditError> {
+    create_named_record_command(project, table, "")
+}
+
+/// Builds a command that creates a record in `table` with `name` stored in
+/// its schema name field. An empty name keeps the schema default.
+pub fn create_named_record_command(
+    project: &Project,
+    table: &str,
+    name: &str,
+) -> Result<Command, EditError> {
     let schema = project
         .schema(table)
         .ok_or_else(|| EditError::UnknownTable(table.to_owned()))?;
@@ -1669,7 +1679,16 @@ pub fn create_record_command(project: &Project, table: &str) -> Result<Command, 
             reason: "records of an attached table are created with their owner".to_owned(),
         });
     }
-    let record = default_record(schema);
+    let mut record = default_record(schema);
+    let trimmed = name.trim();
+    if !trimmed.is_empty()
+        && let Some(field) = name_field(schema)
+    {
+        record.insert(
+            field.name.clone(),
+            Value::Str(fit_record_name(trimmed, schema)),
+        );
+    }
     let name = record_name(schema, &record).unwrap_or_default();
     let key = unique_record_key(project, table, &name);
     let attached = default_attached_records(project, table, &key);
@@ -1679,6 +1698,21 @@ pub fn create_record_command(project: &Project, table: &str) -> Result<Command, 
         record,
         attached,
     })
+}
+
+/// Truncates a typed name to the schema name field's maximum length.
+fn fit_record_name(name: &str, schema: &Schema) -> String {
+    let max = name_field(schema).and_then(|field| match field.ty {
+        FieldType::String { max_length } => Some(max_length as usize),
+        _ => None,
+    });
+    let Some(max) = max else {
+        return name.to_owned();
+    };
+    if name.chars().count() <= max {
+        return name.to_owned();
+    }
+    name.chars().take(max).collect()
 }
 
 /// Builds a command that duplicates an existing record named `"<name> copy"`.
@@ -2725,13 +2759,31 @@ pub fn create_quest_command(
     project: &Project,
     dialect: QuestDialect,
 ) -> Result<Command, EditError> {
-    let key = unique_quest_key(project, "New Quest");
+    create_named_quest_command(project, dialect, "")
+}
+
+/// Builds a command that creates a new quest named `name` with the minimal
+/// valid template. An empty name uses the template's default `"New Quest"`.
+pub fn create_named_quest_command(
+    project: &Project,
+    dialect: QuestDialect,
+    name: &str,
+) -> Result<Command, EditError> {
+    let trimmed = name.trim();
+    let display = if trimmed.is_empty() {
+        "New Quest"
+    } else {
+        trimmed
+    };
+    let key = unique_quest_key(project, display);
+    let mut text = quest_template(dialect);
+    if !trimmed.is_empty() {
+        let safe = trimmed.replace('"', "'").replace(['\r', '\n'], " ");
+        text = text.replacen("\"New Quest\"", &format!("\"{safe}\""), 1);
+    }
     Ok(Command::CreateQuest {
         key,
-        source: QuestSource {
-            dialect,
-            text: quest_template(dialect),
-        },
+        source: QuestSource { dialect, text },
     })
 }
 

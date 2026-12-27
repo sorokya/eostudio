@@ -1706,10 +1706,10 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
                     .is_none_or(|detail| !detail.contains('#')),
             "picker row has no raw #id: {entry:?}"
         );
-        assert_eq!(
+        assert_ne!(
             entry.detail.as_deref(),
             Some(key.as_str()),
-            "picker shows the dimmed key detail: {entry:?}"
+            "picker does not show the raw key as detail: {entry:?}"
         );
         let map_name = project
             .map_documents

@@ -3732,6 +3732,10 @@ impl App {
                         .as_ref()
                         .and_then(|state| state.resize_shifts.get(seq).copied())
                 });
+                let changed_record_set = outcome
+                    .command
+                    .as_ref()
+                    .is_some_and(|(command, _)| command_changes_record_set(command));
                 if let Some((command, _)) = outcome.command {
                     let action = undo_action_label(
                         self.open.as_ref().map(|open| open.project.as_ref()),
@@ -3809,6 +3813,9 @@ impl App {
                         format!("{}: {action}", if undo { "Undid" } else { "Redid" }),
                     );
                     self.refresh_doc_name_and_tree(ui, &doc_key);
+                    if changed_record_set {
+                        self.refresh_project_tree_model(ui);
+                    }
                     self.refresh_commands(ui);
                     self.sync_caption(ui);
                     if let Some(changed) = changed {
@@ -4933,6 +4940,7 @@ impl App {
             DocKey::Gfx(_) | DocKey::GfxSheet { .. } | DocKey::GfxPaint { .. }
         );
         let gfx_effects = is_gfx.then(|| command_effects(&command, true));
+        let changed_record_set = command_changes_record_set(&command);
         let Some(applied) = self.edit_project(|project, refs| command.apply(project, refs)) else {
             return Err("No project open".to_owned());
         };
@@ -4950,6 +4958,9 @@ impl App {
         if let Some(effects) = gfx_effects {
             self.apply_gfx_effects(ui, &effects);
             return Ok(());
+        }
+        if changed_record_set {
+            self.refresh_project_tree_model(ui);
         }
         if matches!(doc_key, DocKey::Map(_)) {
             self.refresh_map_document(ui, &doc_key);
@@ -4971,6 +4982,17 @@ impl App {
         }
         self.refresh_doc_name_and_tree(ui, &doc_key);
         Ok(())
+    }
+
+    /// Rebuilds the Project tree model after a document command creates or
+    /// removes records outside the current record row.
+    pub(crate) fn refresh_project_tree_model(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let model =
+            crate::shell::project_tree::build_model_for_app(&open.project, self.bitmaps.as_ref());
+        self.tree.update_model(ui, &mut self.project_tree, model);
     }
 
     /// Refreshes the tree row caption/icon and document tab title after an
@@ -5016,6 +5038,30 @@ impl App {
         new: Value,
         coalesce: bool,
     ) -> Result<(), String> {
+        self.apply_grid_cell_checked_with_prefix(
+            ui,
+            key,
+            list_path,
+            row,
+            col,
+            new,
+            coalesce,
+            Vec::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_grid_cell_checked_with_prefix(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        list_path: &FieldPath,
+        row: usize,
+        col: usize,
+        new: Value,
+        coalesce: bool,
+        prefix: Vec<Command>,
+    ) -> Result<(), String> {
         let Some(index) = self
             .documents
             .iter()
@@ -5044,7 +5090,7 @@ impl App {
         if old == new {
             return Ok(());
         }
-        let mut commands = Vec::new();
+        let mut commands = prefix;
         let dependents =
             edit::polymorphic_dependent_changes(&open.project, &target, &cell_path, &new);
         commands.push(Command::SetValue {
@@ -5106,7 +5152,19 @@ impl App {
         new: Value,
         coalesce: bool,
     ) -> bool {
-        let result = self.apply_new_value_checked(ui, key, path, new, coalesce);
+        self.apply_new_value_with_prefix(ui, key, path, new, coalesce, Vec::new())
+    }
+
+    pub(crate) fn apply_new_value_with_prefix(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        path: FieldPath,
+        new: Value,
+        coalesce: bool,
+        prefix: Vec<Command>,
+    ) -> bool {
+        let result = self.apply_new_value_checked_with_prefix(ui, key, path, new, coalesce, prefix);
         match result {
             Ok(()) => {
                 self.refresh_fields_for_doc(ui, key);
@@ -5131,6 +5189,18 @@ impl App {
         new: Value,
         coalesce: bool,
     ) -> Result<(), String> {
+        self.apply_new_value_checked_with_prefix(ui, key, path, new, coalesce, Vec::new())
+    }
+
+    fn apply_new_value_checked_with_prefix(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        path: FieldPath,
+        new: Value,
+        coalesce: bool,
+        prefix: Vec<Command>,
+    ) -> Result<(), String> {
         let Some(index) = self
             .documents
             .iter()
@@ -5150,7 +5220,7 @@ impl App {
         if old == new {
             return Ok(());
         }
-        let mut commands = Vec::new();
+        let mut commands = prefix;
         let dependents = edit::polymorphic_dependent_changes(&open.project, &target, &path, &new);
         commands.push(Command::SetValue {
             target: target.clone(),
@@ -10462,6 +10532,24 @@ fn undo_action_subject(project: Option<&Project>, command: &Command) -> String {
             })
             .unwrap_or_else(|| undo_action_label(project, command)),
         _ => undo_action_label(project, command),
+    }
+}
+
+fn command_changes_record_set(command: &Command) -> bool {
+    match command {
+        Command::CreateRecord { .. }
+        | Command::DeleteRecord { .. }
+        | Command::CreateMap { .. }
+        | Command::DuplicateMap { .. }
+        | Command::DeleteMap { .. }
+        | Command::CreateQuest { .. }
+        | Command::DuplicateQuest { .. }
+        | Command::DeleteQuest { .. } => true,
+        Command::WithLabel { command, .. } => command_changes_record_set(command),
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
+            commands.iter().any(command_changes_record_set)
+        }
+        _ => false,
     }
 }
 

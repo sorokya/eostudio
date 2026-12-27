@@ -1210,6 +1210,8 @@ pub enum RefMsg {
         anchor: Rect,
         filter: Option<String>,
     },
+    /// The picker filter text changed; the app refilters and adds a Create row.
+    PickerFilter(String),
     /// Follow the reference in the focused grid cell (F12).
     FollowFocused,
     /// The picker picked a row from the active table's entry list.

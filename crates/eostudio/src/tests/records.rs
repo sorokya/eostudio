@@ -101,8 +101,10 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
     );
     h.type_text(&class_name.to_lowercase());
     assert_eq!(h.ui()[pick].filter(), class_name.to_lowercase());
-    let row_count = h.ui()[pick].len();
-    assert!(row_count > class_row);
+    assert!(
+        h.ui()[pick].len() > 0,
+        "the filtered picker has matching rows"
+    );
     h.press_key(InputKey::Enter, Modifiers::NONE);
     assert!(!h.ui()[pick].is_open());
     assert_eq!(
@@ -110,8 +112,8 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
         Value::Ref(RefValue::Key(class_key.clone()))
     );
     assert!(
-        h.has_focus(ref_field.link),
-        "focus returns to the ref field's link after picking"
+        h.has_focus(ref_field.focus),
+        "focus returns to the ref field after picking"
     );
 
     // Reopening pre-selects the newly picked record; snapshot the form and open picker.
