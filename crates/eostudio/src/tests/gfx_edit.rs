@@ -1809,3 +1809,215 @@ fn w7_graphics_document_undo_histories_are_separate_and_isolated_from_records() 
     assert!(open.project.gfx_format("gfx003", 9991).is_some());
     assert!(!h.app().documents[doc_index(&h, &map_doc)].dirty);
 }
+
+#[test]
+fn r4_libraries_file_dialogs_remember_last_import_and_export_folder_per_project() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("r4-folder-memory") else {
+        eprintln!(
+            "skipping r4_libraries_file_dialogs_remember_last_import_and_export_folder_per_project: test data is missing"
+        );
+        return;
+    };
+    let root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let project_key = Settings::project_key(Path::new(&root));
+
+    // Add dialog Browse remembers the last import folder.
+    open_gfx_and_select(&mut h, "gfx021", 1);
+    let doc = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
+    let _ = h.render();
+    {
+        let pick = h.app().gfx_file_dialog.as_ref().expect("file dialog open");
+        assert_eq!(
+            Path::new(pick.dialog.directory()),
+            Path::new(&root),
+            "first import starts at the project root"
+        );
+    }
+    let art_in = temp.path.join("art-in");
+    fs::create_dir_all(&art_in).expect("art-in folder");
+    let png = art_in.join("tile.png");
+    fs::write(&png, make_png(23, 23, |_, _| [10, 20, 30, 255])).expect("write PNG");
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Open {
+            path: png.to_string_lossy().into_owned(),
+            filter: 0,
+            read_only: false,
+        },
+    )));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc,
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
+    let _ = h.render();
+    {
+        let pick = h.app().gfx_file_dialog.as_ref().expect("file dialog open");
+        assert_eq!(
+            Path::new(pick.dialog.directory()),
+            art_in.as_path(),
+            "the next import starts in the last import folder"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Cancelled,
+    )));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    // Exporting a single bitmap remembers the last export folder.
+    let export_entry = project.gfx_ids("gfx025").into_iter().find(|resource| {
+        gfx_lib::group_entries("gfx025", &project.gfx_ids("gfx025"))
+            .iter()
+            .any(|entry| {
+                entry.id == gfx_lib::entry_id_for_resource("gfx025", *resource).unwrap_or(*resource)
+                    && entry.resources.len() == 1
+            })
+    });
+    let export_entry = export_entry.or_else(|| {
+        gfx_lib::group_entries("gfx025", &project.gfx_ids("gfx025"))
+            .into_iter()
+            .find(|entry| entry.resources.len() == 1)
+            .map(|entry| entry.id)
+    });
+    let export_entry = export_entry.expect("single-resource spell icon entry");
+    open_gfx_and_select(&mut h, "gfx025", export_entry);
+    let export_doc = DocKey::Gfx("gfx025".to_owned());
+    let art_out = temp.path.join("art-out");
+    fs::create_dir_all(&art_out).expect("art-out folder");
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: export_doc.clone(),
+        action: GfxResourceAction::Export,
+    }));
+    let _ = h.render();
+    {
+        let pick = h.app().gfx_file_dialog.as_ref().expect("save dialog open");
+        assert_eq!(
+            Path::new(pick.dialog.directory()),
+            Path::new(&root),
+            "first export starts at the project root"
+        );
+    }
+    let target = art_out.join("icon.png");
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Save {
+            path: target.to_string_lossy().into_owned(),
+            filter: 0,
+        },
+    )));
+    let _ = h.render();
+    assert!(target.exists(), "exported PNG written");
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: export_doc,
+        action: GfxResourceAction::Export,
+    }));
+    let _ = h.render();
+    {
+        let pick = h.app().gfx_file_dialog.as_ref().expect("save dialog open");
+        assert_eq!(
+            Path::new(pick.dialog.directory()),
+            art_out.as_path(),
+            "the next export starts in the last export folder"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Cancelled,
+    )));
+    let _ = h.render();
+
+    // Exporting sheet frames to a folder remembers that export folder too.
+    let sheet_doc = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: 1,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(sheet_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: sheet_doc.clone(),
+        action: crate::msg::GfxSheetAction::ExportFrames,
+    }));
+    let _ = h.render();
+    if let Some(pick) = h.app().gfx_folder_dialog.as_ref() {
+        // No frame is selected yet, so the action is refused with a status message.
+        let _ = pick;
+    }
+    let sheet_index = doc_index(&h, &sheet_doc);
+    let (x, y, w, hh) = h.app().documents[sheet_index]
+        .sheet
+        .as_ref()
+        .expect("sheet document")
+        .cell_rects[0];
+    h.send(Msg::Gfx(GfxMsg::SheetClick {
+        doc: sheet_doc.clone(),
+        point: bevel::Point::new(x + w / 2, y + hh / 2),
+        toggle: false,
+        range: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: sheet_doc.clone(),
+        action: crate::msg::GfxSheetAction::ExportFrames,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::GfxFolderDialogResult(
+        bevel::FolderDialogResult::Folder {
+            path: art_out.to_string_lossy().into_owned(),
+        },
+    )));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: sheet_doc,
+        action: crate::msg::GfxSheetAction::ExportFrames,
+    }));
+    let _ = h.render();
+    {
+        let pick = h
+            .app()
+            .gfx_folder_dialog
+            .as_ref()
+            .expect("folder dialog open");
+        assert_eq!(
+            Path::new(pick.dialog.directory()),
+            art_out.as_path(),
+            "the next folder export starts in the last export folder"
+        );
+    }
+
+    // Stored in local settings, per project, never inside the project.
+    let saved = Settings::load();
+    assert_eq!(
+        saved.import_folder_for(&project_key).as_deref(),
+        Some(art_in.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        saved.export_folder_for(&project_key).as_deref(),
+        Some(art_out.to_string_lossy().as_ref())
+    );
+    assert_eq!(saved.import_folder_for("/another/project"), None);
+    let mut local = Settings::default();
+    local.set_import_folder("project-a", &art_in.to_string_lossy());
+    local.set_export_folder("project-a", &art_out.to_string_lossy());
+    assert_eq!(
+        local.import_folder_for("project-a").as_deref(),
+        Some(art_in.to_string_lossy().as_ref())
+    );
+    assert_eq!(local.import_folder_for("project-b"), None);
+}

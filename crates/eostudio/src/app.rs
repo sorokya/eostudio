@@ -9677,6 +9677,96 @@ impl App {
         self.save_settings(ui);
     }
 
+    /// The project key used for per-project local dialog folders.
+    pub(crate) fn dialog_project_key(&self) -> Option<String> {
+        if let Some(key) = self.current_project_key.clone() {
+            return Some(key);
+        }
+        self.open
+            .as_ref()
+            .map(|open| Settings::project_key(&open.path))
+    }
+
+    /// Initial folder for an import dialog: the project's last import
+    /// folder, then the user's default import folder, then the project root.
+    pub(crate) fn import_dialog_dir(&self) -> Option<String> {
+        if let Some(key) = self.dialog_project_key()
+            && let Some(folder) = self.settings.import_folder_for(&key)
+        {
+            return Some(folder);
+        }
+        let default = self.settings.default_import_folder.trim();
+        if !default.is_empty() {
+            return Some(default.to_owned());
+        }
+        self.open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned())
+    }
+
+    /// Initial folder for an export dialog: the project's last export
+    /// folder, then the user's default export folder, then the project root.
+    pub(crate) fn export_dialog_dir(&self) -> Option<String> {
+        if let Some(key) = self.dialog_project_key()
+            && let Some(folder) = self.settings.export_folder_for(&key)
+        {
+            return Some(folder);
+        }
+        let default = self.settings.default_export_folder.trim();
+        if !default.is_empty() {
+            return Some(default.to_owned());
+        }
+        self.open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned())
+    }
+
+    /// Remembers a chosen import file's folder (or a folder itself) for the
+    /// current project.
+    pub(crate) fn remember_import_folder(&mut self, ui: &mut Ui<Msg>, path: &str, is_folder: bool) {
+        let Some(key) = self.dialog_project_key() else {
+            return;
+        };
+        let folder = if is_folder {
+            path.to_owned()
+        } else {
+            Path::new(path)
+                .parent()
+                .map(|parent| parent.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        if folder.trim().is_empty() {
+            return;
+        }
+        if self.settings.import_folder_for(&key).as_deref() != Some(folder.as_str()) {
+            self.settings.set_import_folder(&key, &folder);
+            self.save_settings(ui);
+        }
+    }
+
+    /// Remembers a chosen export file's folder (or a folder itself) for the
+    /// current project.
+    pub(crate) fn remember_export_folder(&mut self, ui: &mut Ui<Msg>, path: &str, is_folder: bool) {
+        let Some(key) = self.dialog_project_key() else {
+            return;
+        };
+        let folder = if is_folder {
+            path.to_owned()
+        } else {
+            Path::new(path)
+                .parent()
+                .map(|parent| parent.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        if folder.trim().is_empty() {
+            return;
+        }
+        if self.settings.export_folder_for(&key).as_deref() != Some(folder.as_str()) {
+            self.settings.set_export_folder(&key, &folder);
+            self.save_settings(ui);
+        }
+    }
+
     pub(crate) fn save_settings(&mut self, ui: &mut Ui<Msg>) {
         let result = self.settings.save();
         if let Err(error) = result {

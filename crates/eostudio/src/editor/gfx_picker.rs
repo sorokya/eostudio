@@ -1146,10 +1146,6 @@ impl App {
             return;
         };
         let display = project.gfx_display_name(&file).to_owned();
-        let initial_dir = self
-            .open
-            .as_ref()
-            .map(|open| open.path.to_string_lossy().into_owned());
         match action {
             GfxResourceAction::Paint => {
                 let resources = crate::gfx_paint_doc::entry_resources(&project, &file, entry.id);
@@ -1171,6 +1167,7 @@ impl App {
                     .and_then(|resource| resources.iter().position(|value| *value == resource))
                     .unwrap_or(0);
                 let title = format!("Replace {display} #{}", entry.id);
+                let initial_dir = self.import_dialog_dir();
                 let dialog = dialogs::show_gfx_open_image_dialog(
                     ui,
                     self.form,
@@ -1213,6 +1210,7 @@ impl App {
                     let resource = entry.resources[0];
                     let title = format!("Export {display} #{}", entry.id);
                     let initial_name = format!("{file}-{resource}.png");
+                    let initial_dir = self.export_dialog_dir();
                     let dialog = dialogs::show_gfx_save_bitmap_dialog(
                         ui,
                         self.form,
@@ -1265,10 +1263,7 @@ impl App {
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
-        let initial_dir = self
-            .open
-            .as_ref()
-            .map(|open| open.path.to_string_lossy().into_owned());
+        let initial_dir = self.import_dialog_dir();
         let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_ref() else {
             return;
         };
@@ -1315,6 +1310,18 @@ impl App {
             return;
         };
         ui.close(pick.dialog.form());
+        match (&pick.purpose, &result) {
+            (
+                GfxFilePurpose::Replace { .. }
+                | GfxFilePurpose::AddSlot { .. }
+                | GfxFilePurpose::SheetReplace { .. },
+                FileDialogResult::Open { path, .. },
+            ) => self.remember_import_folder(ui, path, false),
+            (GfxFilePurpose::ExportBitmap { .. }, FileDialogResult::Save { path, .. }) => {
+                self.remember_export_folder(ui, path, false)
+            }
+            _ => {}
+        }
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
@@ -1423,6 +1430,7 @@ impl App {
         let FolderDialogResult::Folder { path } = result else {
             return;
         };
+        self.remember_export_folder(ui, &path, true);
         if let Some(purpose) = pick.sheet {
             self.sheet_folder_result(ui, purpose, &path);
             return;
@@ -1550,10 +1558,7 @@ impl App {
         } else {
             GfxExportFormat::Png
         };
-        let initial_dir = self
-            .open
-            .as_ref()
-            .map(|open| open.path.to_string_lossy().into_owned());
+        let initial_dir = self.export_dialog_dir();
         let title = format!(
             "Export {} #{} to Folder",
             project.gfx_display_name(&dialog.file),

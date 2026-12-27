@@ -1741,10 +1741,7 @@ impl App {
                     status::set_message(ui, self.status, "Select a frame first");
                     return;
                 }
-                let initial_dir = self
-                    .open
-                    .as_ref()
-                    .map(|open| open.path.to_string_lossy().into_owned());
+                let initial_dir = self.import_dialog_dir();
                 let title = format!(
                     "Replace Frame in {}",
                     display::gfx_sheet_title(Some(&project), &sheet_doc.file, sheet_doc.entry_id)
@@ -1770,10 +1767,7 @@ impl App {
                     status::set_message(ui, self.status, "Select a frame first");
                     return;
                 }
-                let initial_dir = self
-                    .open
-                    .as_ref()
-                    .map(|open| open.path.to_string_lossy().into_owned());
+                let initial_dir = self.export_dialog_dir();
                 let title = format!(
                     "Export Frames from {}",
                     display::gfx_sheet_title(Some(&project), &sheet_doc.file, sheet_doc.entry_id)
@@ -1804,10 +1798,7 @@ impl App {
                     status::set_message(ui, self.status, "This sheet has no frames to export");
                     return;
                 }
-                let initial_dir = self
-                    .open
-                    .as_ref()
-                    .map(|open| open.path.to_string_lossy().into_owned());
+                let initial_dir = self.export_dialog_dir();
                 let title = format!(
                     "Export Whole Sheet from {}",
                     display::gfx_sheet_title(Some(&project), &sheet_doc.file, sheet_doc.entry_id)
