@@ -2560,6 +2560,7 @@ fn ux_grids_paste_uses_the_same_row_discriminator_for_a_polymorphic_reference() 
 
     let columns = vec![
         crate::editor::record::GridColumnSpec {
+            quest_behavior: false,
             field: Some(target_field),
             label: "Target".into(),
             ty: eostudio_core::schema::FieldType::Int {
@@ -2573,6 +2574,7 @@ fn ux_grids_paste_uses_the_same_row_discriminator_for_a_polymorphic_reference() 
             slot: None,
         },
         crate::editor::record::GridColumnSpec {
+            quest_behavior: false,
             field: Some(type_field),
             label: "Kind".into(),
             ty: eostudio_core::schema::FieldType::Enum {
@@ -2669,7 +2671,8 @@ fn trigger_export_dialog_by_key(h: &mut Harness<App>) {
             .any(|(caption, _)| caption.replace('&', "") == "Export"),
         "Alt+P opens the Project menu with Export: {items:?}"
     );
-    // Validate -> Import -> Export -> Vanilla Server.
+    // Validate -> Link Numbers -> Import -> Export -> Vanilla Server.
+    h.press_key(InputKey::Down, Modifiers::NONE);
     h.press_key(InputKey::Down, Modifiers::NONE);
     h.press_key(InputKey::Down, Modifiers::NONE);
     h.press_key(InputKey::Right, Modifiers::NONE);

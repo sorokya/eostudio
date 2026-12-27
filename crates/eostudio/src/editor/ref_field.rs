@@ -40,7 +40,7 @@ use crate::shell::status;
 
 const ROW_HEIGHT: i32 = 21;
 const DROP_WIDTH: i32 = 22;
-const BROKEN_TEXT_WIDTH: i32 = 108;
+const BROKEN_TEXT_WIDTH: i32 = 132;
 const PICK_FIX_X: i32 = 132;
 const CLEAR_FIX_X: i32 = 212;
 
@@ -85,6 +85,9 @@ pub enum PickerValueKind {
 pub(crate) struct RefPresentation {
     pub table: Option<String>,
     pub int_id: bool,
+    /// The field is the quest NPC behaviour id (D20): unresolved numbers are
+    /// free rule ids rather than broken links.
+    pub quest_behavior: bool,
 }
 
 /// The widgets bound to one generated form's reference field.
@@ -126,8 +129,17 @@ impl RefField {
         self.table.borrow().clone()
     }
 
-    pub(crate) fn set_presentation(&self, table: Option<String>, int_id: bool) {
-        let next = RefPresentation { table, int_id };
+    pub(crate) fn set_presentation(
+        &self,
+        table: Option<String>,
+        int_id: bool,
+        quest_behavior: bool,
+    ) {
+        let next = RefPresentation {
+            table,
+            int_id,
+            quest_behavior,
+        };
         if **self.presentation.borrow() != next {
             **self.presentation.borrow_mut() = next;
         }
@@ -431,6 +443,12 @@ enum Display {
         table: String,
         text: String,
     },
+    /// A plain, non-broken value that is not a link (for example a quest
+    /// behaviour number with no quest file).
+    Free {
+        table: String,
+        text: String,
+    },
 }
 
 /// Refreshes a reference field from the current project model.
@@ -446,6 +464,7 @@ pub fn refresh_ref_field(
     *field.table.borrow_mut() = match &display {
         Display::Normal { table, .. } | Display::Broken { table, .. } => Some(table.clone()),
         Display::None { table } => table.clone(),
+        Display::Free { table, .. } => Some(table.clone()),
         Display::Disabled { .. } => None,
     };
 
@@ -518,12 +537,43 @@ pub fn refresh_ref_field(
             ui[field.id].set_visible(false);
             ui[field.drop].set_visible(true);
             ui[field.drop].set_enabled(enabled);
-            ui[field.broken].set_caption(truncate(&text, 18));
+            ui[field.broken].set_caption(truncate(&text, 24));
             ui[field.broken].set_visible(true);
             ui[field.pick_fix].set_visible(true);
             ui[field.pick_fix].set_enabled(enabled);
             ui[field.clear_fix].set_visible(true);
             ui[field.clear_fix].set_enabled(enabled);
+        }
+        Display::Free { table, text } => {
+            update_icon(ui, field, Some(&table), None, service);
+            let enabled = field.enabled.get();
+            ui[field.frame].set_enabled(enabled);
+            ui[field.focus].set_visible(true);
+            ui[field.focus].set_enabled(enabled);
+            ui[field.link].set_visible(false);
+            ui[field.none].set_caption(&text);
+            ui[field.none].set_enabled(true);
+            ui[field.none].set_visible(true);
+            ui[field.id].set_visible(false);
+            ui[field.drop].set_visible(true);
+            ui[field.drop].set_enabled(enabled);
+            ui[field.broken].set_visible(false);
+            ui[field.pick_fix].set_visible(false);
+            ui[field.clear_fix].set_visible(false);
+        }
+    }
+}
+
+fn missing_value_display(table: String, id: u32, quest_behavior: bool) -> Display {
+    if quest_behavior {
+        Display::Free {
+            table,
+            text: format!("{id} (no quest with this number)"),
+        }
+    } else {
+        Display::Broken {
+            table,
+            text: format!("missing (number {id})"),
         }
     }
 }
@@ -542,11 +592,15 @@ fn classify(
             };
         }
     };
+    let mut quest_behavior = presentation.quest_behavior;
     let table = if let Some(table) = &presentation.table {
         Some(table.clone())
     } else {
         match edit::reference_info(project, target, path) {
-            Ok(Some(info)) => info.table,
+            Ok(Some(info)) => {
+                quest_behavior = info.quest_behavior;
+                info.table
+            }
             Ok(None) => {
                 return Display::Disabled {
                     reason: "not a reference field".to_owned(),
@@ -580,10 +634,7 @@ fn classify(
                             id: Some(id),
                             icon_key,
                         },
-                        None => Display::Broken {
-                            table,
-                            text: format!("missing (id {number})"),
-                        },
+                        None => missing_value_display(table, id, quest_behavior),
                     }
                 }
                 _ => Display::None { table: Some(table) },
@@ -614,10 +665,7 @@ fn classify(
     };
     match value {
         Value::Ref(RefValue::None) | Value::Int(0) => Display::None { table: Some(table) },
-        Value::Ref(RefValue::Dangling(id)) => Display::Broken {
-            table,
-            text: format!("missing (id {id})"),
-        },
+        Value::Ref(RefValue::Dangling(id)) => missing_value_display(table, id, quest_behavior),
         Value::Ref(RefValue::Key(key)) => {
             if let Some((name, icon_key)) = record_name_and_icon(project, &table, &key) {
                 let id = project.lock.table(&table).and_then(|lock| lock.id_of(&key));
@@ -650,10 +698,7 @@ fn classify(
                             id: Some(id),
                             icon_key,
                         },
-                        None => Display::Broken {
-                            table,
-                            text: format!("missing (id {number})"),
-                        },
+                        None => missing_value_display(table, id, quest_behavior),
                     }
                 }
                 None => Display::None { table: Some(table) },
@@ -1419,21 +1464,7 @@ impl App {
             };
             (table, info.value)
         };
-        let value_kind = if self
-            .documents
-            .iter()
-            .find(|document| document.key == doc)
-            .and_then(|document| document.editor.as_ref())
-            .and_then(|editor| editor.grids.get(&path))
-            .and_then(|grid| grid.columns.get(col))
-            .is_some_and(|column| column.field.is_none())
-        {
-            PickerValueKind::IntId {
-                table: table.clone(),
-            }
-        } else {
-            PickerValueKind::Reference
-        };
+        let value_kind = PickerValueKind::Reference;
         let picker = &mut self.ref_ui.picker;
         let service = self.ref_ui.service.as_ref();
         picker.open(
@@ -1583,11 +1614,12 @@ impl App {
                     status::set_message(ui, self.status, "No reference set");
                 }
                 Value::Ref(RefValue::Dangling(id)) => {
-                    status::set_message(
-                        ui,
-                        self.status,
-                        format!("That record no longer exists (id {id})"),
-                    );
+                    let message = if info.quest_behavior {
+                        format!("{id} (no quest with this number)")
+                    } else {
+                        format!("That record no longer exists (number {id})")
+                    };
+                    status::set_message(ui, self.status, message);
                 }
                 _ => status::set_message(ui, self.status, "No reference set"),
             },
