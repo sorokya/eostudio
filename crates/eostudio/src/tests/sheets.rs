@@ -498,8 +498,8 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
         },
     )));
     let _ = h.render();
-    assert!(sheet_dir.join("gfx021-101.png").exists());
-    assert!(sheet_dir.join("gfx021-118.png").exists());
+    assert!(sheet_dir.join("gfx021-1-frame01.png").exists());
+    assert!(sheet_dir.join("gfx021-1-frame18.png").exists());
 
     // 7. Zoom changes the grid; the dead Add Frame / Remove Frame buttons are gone.
     h.send(Msg::Gfx(GfxMsg::SheetAction {
@@ -1675,4 +1675,487 @@ fn r4_libraries_sheet_grid_touchpad_zooms_around_pointer_and_plain_scroll_pans()
         grid_zoom, zoom_before_pinch,
         "preview pinch does not change the grid"
     );
+}
+
+fn sheet_test_open_library(h: &mut Harness<App>, file: &str, entry_id: u32) -> DocKey {
+    let doc = DocKey::Gfx(file.to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let index = doc_index(h, &doc);
+    let row = h.app().documents[index]
+        .gfx
+        .as_ref()
+        .unwrap()
+        .visible
+        .iter()
+        .position(|entry_index| {
+            h.app().documents[index].gfx.as_ref().unwrap().entries[*entry_index].id == entry_id
+        })
+        .expect("library entry visible");
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc.clone(),
+        row,
+    }));
+    let _ = h.render();
+    doc
+}
+
+#[test]
+fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("r4-sheet-roundtrip") else {
+        eprintln!(
+            "skipping r4_libraries_export_sheet_then_add_from_files_gives_identical_frames: test data is missing"
+        );
+        return;
+    };
+    let original_id = 7u32;
+    let sheet_key = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: original_id,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(sheet_key.clone())));
+    let _ = h.render();
+    let original_frames = sheet_doc(&h, &sheet_key).frames.clone();
+    let export_dir = temp.path.join("exported-sheet");
+    fs::create_dir_all(&export_dir).expect("export folder");
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: sheet_key,
+        action: crate::msg::GfxSheetAction::ExportSheet,
+    }));
+    h.send(Msg::Gfx(GfxMsg::GfxFolderDialogResult(
+        FolderDialogResult::Folder {
+            path: export_dir.to_string_lossy().into_owned(),
+        },
+    )));
+    let _ = h.render();
+    for index in 0..original_frames.len() {
+        assert!(
+            export_dir
+                .join(format!("gfx021-{original_id}-frame{:02}.png", index + 1))
+                .exists(),
+            "Export Sheet writes frame {}",
+            index + 1
+        );
+    }
+
+    // Dropping the exported folder on the library opens Add with every slot
+    // matched by its exported name and every picture previewed.
+    let library = sheet_test_open_library(&mut h, "gfx021", original_id);
+    h.send(Msg::Gfx(GfxMsg::DocFilesDropped {
+        doc: library.clone(),
+        item: None,
+        files: vec![DroppedFile::from_path(export_dir.clone())],
+    }));
+    let _ = h.render();
+    let (slot_count, assigned, view_count, views, unused_label, ok_button) = {
+        let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog after dropping exported folder");
+        };
+        assert!(dialog.sheet_mode);
+        assert_eq!(dialog.sheet_slot_assignments.len(), original_frames.len());
+        let assigned = dialog
+            .sheet_slot_assignments
+            .iter()
+            .filter(|slot| slot.is_some())
+            .count();
+        (
+            dialog.sheet_slot_assignments.len(),
+            assigned,
+            dialog.sheet_slot_views.len(),
+            dialog.sheet_slot_views.clone(),
+            dialog.sheet_unused_label.expect("unused files label"),
+            dialog.ok,
+        )
+    };
+    let unused_caption = h.ui()[unused_label].caption().to_owned();
+    assert!(
+        views.iter().all(|view| h.ui()[*view].image().is_some()),
+        "every slot preview shows its picture"
+    );
+    assert_eq!(slot_count, original_frames.len());
+    assert_eq!(assigned, original_frames.len());
+    assert_eq!(view_count, original_frames.len());
+    assert_eq!(unused_caption, "All chosen files are used.");
+    assert!(h.ui()[ok_button].is_enabled());
+
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    let new_id = {
+        let next = dialogs::gfx_next_free_entry(&project, "gfx021");
+        assert_ne!(next, original_id);
+        next
+    };
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let new_frames = {
+        let open = h.app().open.as_ref().unwrap();
+        gfx_sheet::sheet_frames(
+            "gfx021",
+            new_id,
+            &open.project.gfx_ids("gfx021"),
+            &|resource| {
+                open.project
+                    .gfx_load_image(&NativeFs, &open_root, "gfx021", resource)
+                    .ok()
+                    .map(|image| (image.width, image.height))
+            },
+        )
+    };
+    assert_eq!(new_frames.len(), original_frames.len());
+    for (source, added) in original_frames.iter().zip(new_frames.iter()) {
+        let open = h.app().open.as_ref().unwrap();
+        let a = open
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx021", source.resource)
+            .expect("source frame");
+        let b = open
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx021", added.resource)
+            .expect("added frame");
+        assert_eq!(
+            gfx_sheet::slice_image(&a, source.rect),
+            gfx_sheet::slice_image(&b, added.rect),
+            "exported and imported frame {} is identical",
+            source.caption
+        );
+    }
+    let added_resources: Vec<u32> = new_frames.iter().map(|frame| frame.resource).collect();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    for resource in &added_resources {
+        assert!(
+            h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .gfx_format("gfx021", *resource)
+                .is_none(),
+            "one undo removes the imported sheet"
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_ids("gfx021")
+            .iter()
+            .filter(|resource| added_resources.contains(resource))
+            .count(),
+        added_resources.len()
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Extra files are listed as unused, pictures can move and be cleared, and
+    // leaving an optional NPC idle slot empty is allowed.
+    let mut files: Vec<DroppedFile> = original_frames
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            DroppedFile::from_path(
+                export_dir.join(format!("gfx021-{original_id}-frame{:02}.png", index + 1)),
+            )
+        })
+        .collect();
+    let extra = temp.path.join("not_part_of_the_sheet.png");
+    fs::write(&extra, solid_png(23, 23, [1, 2, 3, 255])).expect("extra PNG");
+    files.push(DroppedFile::from_path(extra));
+    let library = sheet_test_open_library(&mut h, "gfx021", original_id);
+    h.send(Msg::Gfx(GfxMsg::DocFilesDropped {
+        doc: library.clone(),
+        item: None,
+        files,
+    }));
+    let _ = h.render();
+    {
+        let (unused_label, first_pixels) = {
+            let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+                panic!("Add dialog");
+            };
+            (
+                dialog.sheet_unused_label.expect("unused label"),
+                dialog.sheet_slot_assignments[0]
+                    .as_ref()
+                    .map(|slot| slot.image.pixels[..4].to_vec()),
+            )
+        };
+        let caption = h.ui()[unused_label].caption().to_owned();
+        assert!(
+            caption.contains("not_part_of_the_sheet.png"),
+            "unused file is named: {caption}"
+        );
+        assert!(first_pixels.is_some(), "the first slot has its picture");
+    }
+    // Move slot 0's picture to slot 1 (swapping), then clear slot 0.
+    let first_file_index = {
+        let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            unreachable!()
+        };
+        dialog.sheet_slot_assignments[0]
+            .as_ref()
+            .unwrap()
+            .file_index
+    };
+    h.send(Msg::Gfx(GfxMsg::AddSlotMove { slot: 0, delta: 1 }));
+    let _ = h.render();
+    {
+        let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            unreachable!()
+        };
+        assert_eq!(
+            dialog.sheet_slot_assignments[1]
+                .as_ref()
+                .map(|a| a.file_index),
+            Some(first_file_index),
+            "the picture moved to the next slot"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::AddSlotClear { slot: 1 }));
+    let _ = h.render();
+    {
+        let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            unreachable!()
+        };
+        assert!(dialog.sheet_slot_assignments[1].is_none());
+        // Slot 1 (Idle Down) is optional; clearing slot 0 would be required.
+        h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    }
+    let _ = h.render();
+
+    // Natural file order: 2 before 10 when names do not name a slot.
+    let library = sheet_test_open_library(&mut h, "gfx021", original_id);
+    let frame_dir = temp.path.join("natural");
+    fs::create_dir_all(&frame_dir).expect("natural folder");
+    let mut dropped = Vec::new();
+    for number in [10, 2, 1] {
+        let path = frame_dir.join(format!("{number}.png"));
+        fs::write(&path, solid_png(23, 23, [number as u8, 20, 30, 255])).expect("natural PNG");
+        dropped.push(DroppedFile::from_path(path));
+    }
+    h.send(Msg::Gfx(GfxMsg::DocFilesDropped {
+        doc: library,
+        item: None,
+        files: dropped,
+    }));
+    let _ = h.render();
+    {
+        let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog natural");
+        };
+        let names: Vec<String> = (0..3)
+            .map(|slot| {
+                let assignment = dialog.sheet_slot_assignments[slot].as_ref().unwrap();
+                dialog.sheet_files[assignment.file_index]
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, ["1.png", "2.png", "10.png"]);
+    }
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+}
+
+#[test]
+fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("r4-sheet-mixed") else {
+        eprintln!(
+            "skipping r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes: test data is missing"
+        );
+        return;
+    };
+    // NPC: leaving optional Idle Down (slot 1) empty is allowed; all other
+    // exported frame files still make a complete entry.
+    let original_id = 7u32;
+    let sheet_key = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: original_id,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(sheet_key.clone())));
+    let _ = h.render();
+    let original_frames = sheet_doc(&h, &sheet_key).frames.clone();
+    let export_dir = temp.path.join("npc-optional");
+    fs::create_dir_all(&export_dir).expect("export folder");
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: sheet_key,
+        action: crate::msg::GfxSheetAction::ExportSheet,
+    }));
+    h.send(Msg::Gfx(GfxMsg::GfxFolderDialogResult(
+        FolderDialogResult::Folder {
+            path: export_dir.to_string_lossy().into_owned(),
+        },
+    )));
+    let _ = h.render();
+    let files: Vec<DroppedFile> = (0..original_frames.len())
+        .filter(|index| *index != 1)
+        .map(|index| {
+            DroppedFile::from_path(
+                export_dir.join(format!("gfx021-{original_id}-frame{:02}.png", index + 1)),
+            )
+        })
+        .collect();
+    let library = sheet_test_open_library(&mut h, "gfx021", original_id);
+    h.send(Msg::Gfx(GfxMsg::DocFilesDropped {
+        doc: library,
+        item: None,
+        files,
+    }));
+    let _ = h.render();
+    let (ok, unused_label) = {
+        let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        assert!(
+            dialog.sheet_slot_assignments[1].is_none(),
+            "optional idle slot is left empty"
+        );
+        let unused_label = dialog.sheet_unused_label.expect("unused label");
+        (dialog.ok, unused_label)
+    };
+    assert_eq!(
+        h.ui()[unused_label].caption(),
+        "All chosen files are used.",
+        "the missing optional slot does not make the other files unused"
+    );
+    assert!(
+        h.ui()[ok].is_enabled(),
+        "leaving an optional slot empty still allows Add"
+    );
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    let new_id = dialogs::gfx_next_free_entry(&project, "gfx021");
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let new_frames = {
+        let open = h.app().open.as_ref().unwrap();
+        gfx_sheet::sheet_frames(
+            "gfx021",
+            new_id,
+            &open.project.gfx_ids("gfx021"),
+            &|resource| {
+                open.project
+                    .gfx_load_image(&NativeFs, &open_root, "gfx021", resource)
+                    .ok()
+                    .map(|image| (image.width, image.height))
+            },
+        )
+    };
+    assert_eq!(new_frames.len(), original_frames.len() - 1);
+    assert!(
+        !new_frames.iter().any(|frame| frame.caption == "Idle Down"),
+        "the empty optional frame's bitmap is left out"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Mixed-size sheet (map item ground + icon): exported PNGs of different
+    // sizes import together without the old dead-end message.
+    let item_id = gfx_lib::group_entries("gfx023", &project.gfx_ids("gfx023"))[0].id;
+    let item_sheet = DocKey::GfxSheet {
+        file: "gfx023".to_owned(),
+        id: item_id,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_sheet.clone())));
+    let _ = h.render();
+    let item_frames = sheet_doc(&h, &item_sheet).frames.clone();
+    let sizes: std::collections::BTreeSet<(u32, u32)> = item_frames
+        .iter()
+        .map(|frame| (frame.rect.width, frame.rect.height))
+        .collect();
+    assert!(sizes.len() > 1, "map item sheet mixes frame sizes");
+    let item_dir = temp.path.join("item-export");
+    fs::create_dir_all(&item_dir).expect("item export folder");
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: item_sheet,
+        action: crate::msg::GfxSheetAction::ExportSheet,
+    }));
+    h.send(Msg::Gfx(GfxMsg::GfxFolderDialogResult(
+        FolderDialogResult::Folder {
+            path: item_dir.to_string_lossy().into_owned(),
+        },
+    )));
+    let _ = h.render();
+    let library = sheet_test_open_library(&mut h, "gfx023", item_id);
+    h.send(Msg::Gfx(GfxMsg::DocFilesDropped {
+        doc: library,
+        item: None,
+        files: vec![DroppedFile::from_path(item_dir)],
+    }));
+    let _ = h.render();
+    let (ok, warnings_label) = {
+        let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog mixed");
+        };
+        assert_eq!(
+            dialog
+                .sheet_slot_assignments
+                .iter()
+                .filter(|slot| slot.is_some())
+                .count(),
+            item_frames.len()
+        );
+        (dialog.ok, dialog.warnings_label)
+    };
+    let warnings_caption = h.ui()[warnings_label].caption().to_owned();
+    assert!(
+        !warnings_caption.contains("Add its bitmaps individually"),
+        "dead-end message is gone: {warnings_caption}"
+    );
+    assert!(
+        h.ui()[ok].is_enabled(),
+        "mixed frame sizes are accepted: {warnings_caption}"
+    );
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    let new_item_id = dialogs::gfx_next_free_entry(&project, "gfx023");
+    let new_item_frames = {
+        let open = h.app().open.as_ref().unwrap();
+        gfx_sheet::sheet_frames(
+            "gfx023",
+            new_item_id,
+            &open.project.gfx_ids("gfx023"),
+            &|resource| {
+                open.project
+                    .gfx_load_image(&NativeFs, &open_root, "gfx023", resource)
+                    .ok()
+                    .map(|image| (image.width, image.height))
+            },
+        )
+    };
+    assert_eq!(new_item_frames.len(), item_frames.len());
+    for (source, added) in item_frames.iter().zip(new_item_frames.iter()) {
+        let open = h.app().open.as_ref().unwrap();
+        let a = open
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx023", source.resource)
+            .expect("source item frame");
+        let b = open
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx023", added.resource)
+            .expect("added item frame");
+        assert_eq!(
+            gfx_sheet::slice_image(&a, source.rect),
+            gfx_sheet::slice_image(&b, added.rect)
+        );
+    }
 }

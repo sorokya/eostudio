@@ -835,6 +835,8 @@ impl App {
                 self.gfx_add_size_changed(ui, width, height)
             }
             GfxMsg::AddCopySelected => self.gfx_add_copy_selected(ui),
+            GfxMsg::AddSlotMove { slot, delta } => self.gfx_add_slot_move(ui, slot, delta),
+            GfxMsg::AddSlotClear { slot } => self.gfx_add_slot_clear(ui, slot),
             GfxMsg::ReplaceFrame(row) => self.gfx_replace_frame(ui, row),
             GfxMsg::GfxFileDialogAction(action) => {
                 if let Some(pick) = self.gfx_file_dialog.as_mut() {
@@ -1393,6 +1395,33 @@ impl App {
         self.apply_added_resources(ui, &dialog.file, dialog.entry_id, resources, false, true);
     }
 
+    fn gfx_add_slot_move(&mut self, ui: &mut Ui<Msg>, slot: usize, delta: i32) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        if let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_mut() {
+            let len = dialog.sheet_slot_assignments.len();
+            let target = slot as i64 + i64::from(delta);
+            if target >= 0 && (target as usize) < len {
+                let target = target as usize;
+                dialog.sheet_slot_assignments.swap(slot, target);
+                dialogs::refresh_gfx_add_dialog(ui, dialog, &project);
+            }
+        }
+    }
+
+    fn gfx_add_slot_clear(&mut self, ui: &mut Ui<Msg>, slot: usize) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        if let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_mut() {
+            if let Some(entry) = dialog.sheet_slot_assignments.get_mut(slot) {
+                *entry = None;
+                dialogs::refresh_gfx_add_dialog(ui, dialog, &project);
+            }
+        }
+    }
+
     fn gfx_add_browse_slot(&mut self, ui: &mut Ui<Msg>, slot: usize) {
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
@@ -1832,16 +1861,36 @@ impl App {
             Some(gfx_lib::LibraryLayout::Sheets(_))
         );
         let entry_id = dialogs::gfx_next_free_entry(project, file);
-        if sheet_library && files.len() != 1 {
-            self.show_gfx_error(
-                ui,
-                "Graphics Error",
-                "Drop one strip or grid image to add a sheet entry, or use Add and choose Blank Entry.",
-            );
-            return;
-        }
         let mut prepared = Vec::with_capacity(files.len());
         for dropped in &files {
+            if sheet_library
+                && let Some(path) = dropped.path.as_deref()
+                && path.is_dir()
+            {
+                let mut image_paths = Vec::new();
+                collect_image_files(path, &mut image_paths);
+                if image_paths.is_empty() {
+                    self.show_gfx_error(
+                        ui,
+                        "Graphics Error",
+                        &format!("The folder {} has no PNG or BMP images.", path.display()),
+                    );
+                    return;
+                }
+                image_paths.sort_by(|left, right| {
+                    dialogs::natural_file_cmp(&left.to_string_lossy(), &right.to_string_lossy())
+                });
+                for image_path in image_paths {
+                    match prepare_user_image(&image_path, file, project) {
+                        Ok(image) => prepared.push((image_path, image)),
+                        Err(error) => {
+                            self.show_gfx_error(ui, "Graphics Error", &error);
+                            return;
+                        }
+                    }
+                }
+                continue;
+            }
             let image = match prepare_dropped_image(dropped, file, project) {
                 Ok(image) => image,
                 Err(error) => {
@@ -1897,29 +1946,28 @@ impl App {
 
     fn apply_add_dialog(&mut self, ui: &mut Ui<Msg>, dialog: dialogs::GfxAddDialog) {
         if dialog.sheet_mode {
-            let Some(template) = dialog.template.as_ref() else {
+            let Some(template) = dialogs::effective_sheet_template(&dialog) else {
                 self.show_gfx_error(
                     ui,
                     "Graphics Error",
-                    "No existing sheet in this library can supply a template size.",
+                    "The frame pictures cannot be placed in this sheet.",
                 );
                 return;
             };
-            let Some(prepared) = dialog.sheet_prepared.as_ref() else {
-                self.show_gfx_error(
-                    ui,
-                    "Graphics Error",
-                    "Choose one strip or grid image for the sheet first.",
-                );
-                return;
-            };
-            let resources = match dialogs::sheet_add_resources(
+            let resources = match dialogs::sheet_slot_resources(
                 &dialog.file,
-                template,
-                Some(&prepared.image),
-                false,
+                &template,
+                &dialog.sheet_slot_assignments,
             ) {
-                Ok(resources) => resources,
+                Ok(resources) if !resources.is_empty() => resources,
+                Ok(_) => {
+                    self.show_gfx_error(
+                        ui,
+                        "Graphics Error",
+                        "Choose a frame image, strip or grid for the sheet first.",
+                    );
+                    return;
+                }
                 Err(error) => {
                     self.show_gfx_error(ui, "Graphics Error", &error);
                     return;
@@ -2203,6 +2251,24 @@ impl App {
             self.open_map_at(ui, &key, position);
         } else {
             self.open_record_ref(ui, &table, &key);
+        }
+    }
+}
+
+fn collect_image_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_image_files(&path, out);
+        } else if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png") || ext.eq_ignore_ascii_case("bmp"))
+        {
+            out.push(path);
         }
     }
 }

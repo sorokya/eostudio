@@ -48,8 +48,6 @@ use eostudio::thumbs::ThumbService;
 /// Zoom levels offered by the map view (percent): a fine ladder so one wheel
 /// notch or touchpad step makes a gentle change.
 pub const ZOOM_LEVELS: [u16; 11] = [25, 33, 50, 67, 75, 100, 125, 150, 200, 300, 400];
-/// Logical-pixels of smooth touchpad scroll equivalent to one wheel notch.
-pub const WHEEL_ZOOM_PIXELS: f64 = 15.0;
 /// Default zoom level in percent.
 pub const ZOOM_DEFAULT: u16 = 100;
 /// Arrow-key scroll step in screen pixels (kept for compatibility; arrow keys do nothing).

@@ -897,6 +897,10 @@ pub enum GfxMsg {
     },
     /// The Add Entry dialog's Copy of Selected button was pressed.
     AddCopySelected,
+    /// The Add Entry dialog moved a sheet slot's picture by `delta` slots.
+    AddSlotMove { slot: usize, delta: i32 },
+    /// The Add Entry dialog cleared a sheet slot's picture.
+    AddSlotClear { slot: usize },
     /// The Replace dialog chose another frame slot.
     ReplaceFrame(usize),
     /// The graphics file dialog forwarded a user action.
@@ -929,6 +933,7 @@ pub enum GfxMsg {
     /// A key was pressed while the frame grid had focus.
     SheetKey { doc: DocKey, event: KeyEvent },
     /// Ctrl+wheel zoom step in the frame grid.
+    #[allow(dead_code)]
     SheetZoomWheel { doc: DocKey, delta: i32 },
     /// Smooth scroll, wheel or pinch over the frame grid.
     SheetMouse { doc: DocKey, event: MouseEvent },
@@ -998,6 +1003,8 @@ impl GfxMsg {
             | Self::AddBrowseSlot(_)
             | Self::AddSizeChanged { .. }
             | Self::AddCopySelected
+            | Self::AddSlotMove { .. }
+            | Self::AddSlotClear { .. }
             | Self::ReplaceFrame(_)
             | Self::GfxFileDialogAction(_)
             | Self::GfxFileDialogResult(_)

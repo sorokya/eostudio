@@ -897,7 +897,7 @@ pub fn build_gfx_sheet_document(
         ),
         (
             "Export Sheet\u{2026}",
-            "Export every underlying sheet bitmap as PNG files to a folder",
+            "Export every frame of the sheet as PNG files to a folder",
             242,
             26,
             112,
@@ -1927,6 +1927,7 @@ impl App {
                     status::set_message(ui, self.status, "This sheet has no frames to export");
                     return;
                 }
+                let frames: Vec<usize> = (0..sheet_doc.frames.len()).collect();
                 let initial_dir = self.export_dialog_dir();
                 let title = format!(
                     "Export Whole Sheet from {}",
@@ -1944,7 +1945,10 @@ impl App {
                     entry_id: sheet_doc.entry_id,
                     resources: sheet_doc.entry_resources.clone(),
                     format: dialogs::GfxExportFormat::Png,
-                    sheet: Some(GfxSheetFolderPurpose::Resources { doc: doc.clone() }),
+                    sheet: Some(GfxSheetFolderPurpose::Frames {
+                        doc: doc.clone(),
+                        frames,
+                    }),
                 });
             }
             GfxSheetAction::Clear => {
@@ -2446,48 +2450,6 @@ impl App {
                     ui,
                     self.status,
                     format!("Exported {written} {frames_word} from {title} to {path}"),
-                );
-            }
-            GfxSheetFolderPurpose::Resources { doc } => {
-                let Some(sheet_doc) = sheet_doc_ref(self, &doc) else {
-                    return;
-                };
-                let file = sheet_doc.file.clone();
-                let entry_id = sheet_doc.entry_id;
-                let resources = sheet_doc.entry_resources.clone();
-                let mut written = 0usize;
-                for resource in resources {
-                    let bytes = match project.gfx_png_bytes(
-                        &eostudio_core::project::NativeFs,
-                        &root,
-                        &file,
-                        resource,
-                    ) {
-                        Ok(bytes) => bytes,
-                        Err(error) => {
-                            self.show_sheet_error(
-                                ui,
-                                &format!("Could not read sheet bitmap: {error}"),
-                            );
-                            return;
-                        }
-                    };
-                    let target = folder.join(format!("{file}-{resource}.png"));
-                    if let Err(error) = std::fs::write(&target, bytes) {
-                        self.show_sheet_error(
-                            ui,
-                            &format!("Could not write {}: {error}", target.display()),
-                        );
-                        return;
-                    }
-                    written += 1;
-                }
-                let title = display::gfx_sheet_title(Some(&project), &file, entry_id);
-                let bitmaps_word = if written == 1 { "bitmap" } else { "bitmaps" };
-                status::set_message(
-                    ui,
-                    self.status,
-                    format!("Exported {written} sheet {bitmaps_word} from {title} to {path}"),
                 );
             }
         }

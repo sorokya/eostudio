@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use bevel::{
     Alignment, Anchors, BorderStyle, Button, ColorRole, ComboBox, ComboStyle, Edit, FileDialog,
     FileDialogOptions, FileFilter, FileView, FolderDialog, FolderDialogOptions, FormId, Handle,
-    Image, Label, LinkLabel, ListItem, ListView, ModalResult, ScrollBox, SpinEdit, Ui,
+    Image, ImageView, Label, LinkLabel, ListItem, ListView, ModalResult, ScrollBox, SpinEdit, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbService, record_icon};
@@ -1530,13 +1530,11 @@ impl GfxExportFormat {
 /// What a sheet frame-grid folder picker writes.
 #[derive(Debug, Clone)]
 pub enum GfxSheetFolderPurpose {
-    /// Export the selected frame images as PNG files.
+    /// Export the selected frame images (or every frame for Export Sheet) as PNG files.
     Frames {
         doc: crate::documents::DocKey,
         frames: Vec<usize>,
     },
-    /// Export every underlying sheet/resource bitmap as PNG files.
-    Resources { doc: crate::documents::DocKey },
 }
 
 pub struct GfxFolderPick {
@@ -2045,6 +2043,211 @@ pub fn copy_gfx_entry_resources(
     Ok(out)
 }
 
+/// One decoded image file added to a sheet entry import.
+#[derive(Debug, Clone)]
+pub struct GfxSheetImportFile {
+    pub path: PathBuf,
+    pub prepared: GfxPreparedImage,
+}
+
+/// One sheet frame slot's assigned picture: which import file it came from
+/// and the exact frame image (a strip/grid cell or the whole slot file).
+#[derive(Debug, Clone)]
+pub struct SheetSlotAssignment {
+    pub file_index: usize,
+    pub image: Rgba8Image,
+}
+
+/// Natural file-name ordering (`2` before `10`), case-insensitive.
+pub fn natural_file_cmp(left: &str, right: &str) -> std::cmp::Ordering {
+    fn parts(text: &str) -> Vec<(bool, String)> {
+        let mut out = Vec::new();
+        let mut current = String::new();
+        let mut digits: Option<bool> = None;
+        for ch in text.chars() {
+            let is_digit = ch.is_ascii_digit();
+            if digits != Some(is_digit) && !current.is_empty() {
+                out.push((digits.unwrap_or(false), current));
+                current = String::new();
+            }
+            digits = Some(is_digit);
+            if !is_digit {
+                current.extend(ch.to_lowercase());
+            } else {
+                current.push(ch);
+            }
+        }
+        if !current.is_empty() {
+            out.push((digits.unwrap_or(false), current));
+        }
+        out
+    }
+    let a = parts(left);
+    let b = parts(right);
+    for (left, right) in a.iter().zip(b.iter()) {
+        let order = match (left.0, right.0) {
+            (true, true) => {
+                let la = left.1.trim_start_matches('0');
+                let lb = right.1.trim_start_matches('0');
+                la.len().cmp(&lb.len()).then_with(|| la.cmp(lb))
+            }
+            (false, false) => left.1.cmp(&right.1),
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+        };
+        if order != std::cmp::Ordering::Equal {
+            return order;
+        }
+    }
+    a.len().cmp(&b.len()).then_with(|| left.cmp(right))
+}
+
+fn normalize_slot_name(text: &str) -> String {
+    text.chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect()
+}
+
+/// Whether a frame slot may be left empty; NPC's two idle frames are optional
+/// in the client (`docs/rendering/actors.md` §1.1, `K/Gfx_mapnpcs.cpp:89-103`).
+pub fn sheet_slot_optional(frame: &gfx_sheet::SheetFrame) -> bool {
+    match frame.role {
+        gfx_sheet::SheetRole::Npc { offset, .. } => matches!(offset, 1 | 3),
+        _ => false,
+    }
+}
+
+/// Matches a file stem to a frame slot by the names Export Sheet writes
+/// (`...-frameNN.png`), the frame caption, or the resource id. Returns the
+/// zero-based slot index.
+fn match_sheet_slot_by_name(template: &gfx_sheet::SheetTemplate, path: &Path) -> Option<usize> {
+    let stem = path.file_stem()?.to_string_lossy();
+    let lower = stem.to_ascii_lowercase();
+    // Frame number written by Export Sheet / Export Frames: ...-frame05.png
+    if let Some(at) = lower.rfind("frame") {
+        let digits: String = lower[at + 5..]
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .collect();
+        if let Ok(number) = digits.parse::<usize>()
+            && number >= 1
+            && number <= template.frames.len()
+        {
+            return Some(number - 1);
+        }
+    }
+    let normalized = normalize_slot_name(&stem);
+    if !normalized.is_empty() {
+        if let Some(index) = template
+            .frames
+            .iter()
+            .position(|frame| normalize_slot_name(&frame.caption) == normalized)
+        {
+            return Some(index);
+        }
+        if let Some(index) = template.frames.iter().position(|frame| {
+            let caption = normalize_slot_name(&frame.caption);
+            !caption.is_empty()
+                && (normalized.ends_with(&caption) || normalized.starts_with(&caption))
+        }) {
+            return Some(index);
+        }
+    }
+    // Legacy Export Sheet names: <file>-<resource>.png
+    if let Some((_, tail)) = stem.rsplit_once('-')
+        && let Ok(resource) = tail.parse::<u32>()
+        && let Some(index) = template
+            .frames
+            .iter()
+            .position(|frame| frame.resource == resource)
+    {
+        return Some(index);
+    }
+    None
+}
+
+/// The resources a sheet Add produces from slot pictures. Empty optional
+/// slots leave their bitmap out entirely.
+pub fn sheet_slot_resources(
+    file: &str,
+    template: &gfx_sheet::SheetTemplate,
+    slot_assignments: &[Option<SheetSlotAssignment>],
+) -> Result<Vec<(u32, Rgba8Image)>, String> {
+    let fill = gfx_blank_fill(file);
+    let mut resources: std::collections::BTreeMap<u32, Rgba8Image> =
+        std::collections::BTreeMap::new();
+    let mut used_resources = std::collections::BTreeSet::new();
+    for (slot, frame) in template.frames.iter().enumerate() {
+        let Some(assignment) = slot_assignments.get(slot).and_then(Option::as_ref) else {
+            continue;
+        };
+        used_resources.insert(frame.resource);
+        if assignment.image.width != frame.rect.width
+            || assignment.image.height != frame.rect.height
+        {
+            return Err(format!(
+                "Frame {} is {} \u{00d7} {}, but its picture is {} \u{00d7} {}.",
+                slot + 1,
+                frame.rect.width,
+                frame.rect.height,
+                assignment.image.width,
+                assignment.image.height
+            ));
+        }
+    }
+    for &(resource, width, height) in &template.resources {
+        if !used_resources.contains(&resource) {
+            continue;
+        }
+        resources.insert(
+            resource,
+            gfx_sheet::blank_frame(gfx_sheet::SheetRect::new(0, 0, width, height), fill),
+        );
+    }
+    for (slot, frame) in template.frames.iter().enumerate() {
+        let Some(assignment) = slot_assignments.get(slot).and_then(Option::as_ref) else {
+            continue;
+        };
+        let Some(target) = resources.get_mut(&frame.resource) else {
+            return Err(format!(
+                "The sheet layout refers to missing bitmap #{}.",
+                frame.resource
+            ));
+        };
+        gfx_sheet::paste_image(target, frame.rect, &assignment.image)?;
+    }
+    Ok(resources.into_iter().collect())
+}
+
+fn sheet_preview_image(file: &str, image: &Rgba8Image) -> Image {
+    let mut pixels = image.pixels.clone();
+    let interface = gfx_lib::is_interface_library(file);
+    let hat_key =
+        if gfx_lib::library_info(file).and_then(|info| info.sheet_kind()) == Some(SheetKind::Hat) {
+            let width = image.width;
+            let at = (32 * width + 1) as usize * 4;
+            image
+                .pixels
+                .get(at..at + 3)
+                .map(|pixel| [pixel[0], pixel[1], pixel[2]])
+                .filter(|key| *key != [0, 0, 0])
+        } else {
+            None
+        };
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let keyed = !interface
+            && ((pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+                || hat_key.is_some_and(|key| pixel[..3] == key));
+        if keyed {
+            pixel.copy_from_slice(&[0, 0, 0, 0]);
+        } else {
+            pixel[3] = 255;
+        }
+    }
+    Image::from_rgba(image.width, image.height, pixels).unwrap_or_else(|_| table_icon("graphics"))
+}
+
 /// The open Add Entry dialog: entry id and a sheet/strip image or blank
 /// template for sheet libraries, or one file per frame slot for resource
 /// libraries.
@@ -2089,10 +2292,25 @@ pub struct GfxAddDialog {
     pub blank_width: u32,
     pub blank_height: u32,
     pub template_label: Option<Handle<Label>>,
+    /// Files chosen/dropped for a sheet Add (strip/grid images or frame PNGs).
+    pub sheet_files: Vec<GfxSheetImportFile>,
+    /// Picture assigned to each template frame slot.
+    pub sheet_slot_assignments: Vec<Option<SheetSlotAssignment>>,
+    /// Reason the current file selection cannot be used (for example a
+    /// wrong-size single strip image), shown in the warnings label.
+    pub sheet_import_error: Option<String>,
+    pub sheet_unused_label: Option<Handle<Label>>,
+    pub sheet_slot_captions: Vec<Handle<Label>>,
+    pub sheet_slot_file_labels: Vec<Handle<Label>>,
+    pub sheet_slot_views: Vec<Handle<ImageView>>,
+    pub sheet_slot_up: Vec<Handle<Button<Msg>>>,
+    pub sheet_slot_down: Vec<Handle<Button<Msg>>>,
+    pub sheet_slot_clear: Vec<Handle<Button<Msg>>>,
 }
 
 /// The image resources a sheet Add produces from one strip/grid PNG or a
 /// blank template. Returns `(resource id, image)` sorted by resource id.
+#[allow(dead_code)]
 pub fn sheet_add_resources(
     file: &str,
     template: &gfx_sheet::SheetTemplate,
@@ -2120,7 +2338,7 @@ pub fn sheet_add_resources(
     }
     let Some((frame_w, frame_h)) = template.frame_size else {
         return Err(
-            "This sheet mixes frame sizes, so it cannot be sliced from one image. Add its bitmaps individually."
+            "This sheet mixes frame sizes. Choose one PNG for each frame slot, or drop a folder of them."
                 .to_owned(),
         );
     };
@@ -2147,6 +2365,7 @@ pub fn sheet_add_resources(
 }
 
 /// Shows the Add Entry dialog with the next free id and named frame slots.
+#[allow(dead_code)]
 pub fn show_gfx_add_dialog(
     ui: &mut Ui<Msg>,
     owner: FormId,
@@ -2260,7 +2479,7 @@ pub fn show_gfx_add_dialog_with_drop(
         (slot_count as i32 * 28 + 8).clamp(60, 280)
     };
     let height = if sheet_mode {
-        260
+        520
     } else {
         56 + scroll_height + 126
     };
@@ -2299,6 +2518,13 @@ pub fn show_gfx_add_dialog_with_drop(
     let mut sheet_button = None;
     let blank_button;
     let mut template_label = None;
+    let mut sheet_unused_label = None;
+    let mut sheet_slot_captions = Vec::new();
+    let mut sheet_slot_file_labels = Vec::new();
+    let mut sheet_slot_views = Vec::new();
+    let mut sheet_slot_up = Vec::new();
+    let mut sheet_slot_down = Vec::new();
+    let mut sheet_slot_clear = Vec::new();
     if sheet_mode {
         let template_text = match &template {
             Some(template) => {
@@ -2306,7 +2532,7 @@ pub fn show_gfx_add_dialog_with_drop(
                 let frame_word = if frames == 1 { "frame" } else { "frames" };
                 match template.frame_size {
                     Some((w, h)) => format!(
-                        "Template: {frames} {frame_word} of {w} \u{00d7} {h} px ({} bitmaps)",
+                        "Template: {frames} {frame_word} of {w} × {h} px ({} bitmaps)",
                         template.resources.len()
                     ),
                     None => format!("Template: {frames} {frame_word} in mixed sizes"),
@@ -2319,24 +2545,25 @@ pub fn show_gfx_add_dialog_with_drop(
                 Label::new(template_text)
                     .show_accel_char(false)
                     .word_wrap(true)
-                    .bounds(12, 36, width - 24, 30),
+                    .bounds(12, 34, width - 24, 28),
             ),
         );
         form.add(
-            Label::new("Sheet Image (One Strip or Grid PNG Containing Every Frame):")
+            Label::new("Sheet Files (One Strip or Grid, Several Frame PNGs, or a Dropped Folder):")
                 .show_accel_char(false)
-                .bounds(12, 72, width - 24, 14),
+                .bounds(12, 64, width - 24, 14),
         );
         sheet_file_label = Some(form.add(Label::new("(none)").show_accel_char(false).bounds(
             12,
-            94,
-            width - 112,
+            86,
+            width - 116,
             14,
         )));
         sheet_button = Some(
             form.add(
-                Button::new("Browse\u{2026}")
-                    .bounds(width - 12 - 80, 90, 80, 21)
+                Button::new("Add Files…")
+                    .hint("Add one strip or grid image, or several frame images")
+                    .bounds(width - 12 - 96, 80, 96, 21)
                     .on_click(Msg::Gfx(GfxMsg::AddBrowseSlot(0))),
             ),
         );
@@ -2344,7 +2571,93 @@ pub fn show_gfx_add_dialog_with_drop(
             Label::new("")
                 .show_accel_char(false)
                 .word_wrap(true)
-                .bounds(12, 116, width - 24, 64),
+                .bounds(12, 104, width - 24, 40),
+        );
+        form.add(
+            Label::new("Frame Slots (move a picture to another slot or clear it):")
+                .show_accel_char(false)
+                .bounds(12, 148, width - 24, 14),
+        );
+        let slot_scroll = form.add(ScrollBox::new().bounds(12, 164, width - 24, 220));
+        let frame_count = template
+            .as_ref()
+            .map_or(0, |template| template.frames.len());
+        let content_w = width - 24 - 20;
+        let row_height = 44;
+        for index in 0..frame_count {
+            let frame = &template.as_ref().expect("template").frames[index];
+            let y = 4 + index as i32 * row_height;
+            let caption = format!("Frame {}: {}", index + 1, frame.caption);
+            sheet_slot_captions.push(
+                form.add_to(
+                    slot_scroll,
+                    Label::new(caption.clone())
+                        .show_accel_char(false)
+                        .bounds(4, y + 12, 140, 16),
+                ),
+            );
+            sheet_slot_views.push(
+                form.add_to(
+                    slot_scroll,
+                    ImageView::empty()
+                        .center(true)
+                        .proportional(true)
+                        .bounds(148, y + 2, 40, 40),
+                ),
+            );
+            sheet_slot_file_labels.push(
+                form.add_to(
+                    slot_scroll,
+                    Label::new("(empty)")
+                        .show_accel_char(false)
+                        .bounds(192, y + 12, 156, 16),
+                ),
+            );
+            sheet_slot_up.push(
+                form.add_to(
+                    slot_scroll,
+                    Button::new("Up")
+                        .accessible_name(format!("Move {} earlier", frame.caption))
+                        .hint("Move this picture to the previous slot")
+                        .bounds(350, y + 8, 44, 23)
+                        .on_click(Msg::Gfx(GfxMsg::AddSlotMove {
+                            slot: index,
+                            delta: -1,
+                        })),
+                ),
+            );
+            sheet_slot_down.push(
+                form.add_to(
+                    slot_scroll,
+                    Button::new("Down")
+                        .accessible_name(format!("Move {} later", frame.caption))
+                        .hint("Move this picture to the next slot")
+                        .bounds(396, y + 8, 50, 23)
+                        .on_click(Msg::Gfx(GfxMsg::AddSlotMove {
+                            slot: index,
+                            delta: 1,
+                        })),
+                ),
+            );
+            sheet_slot_clear.push(
+                form.add_to(
+                    slot_scroll,
+                    Button::new("Clear")
+                        .accessible_name(format!("Clear {}", frame.caption))
+                        .hint("Leave this slot empty")
+                        .bounds(448, y + 8, 48, 23)
+                        .on_click(Msg::Gfx(GfxMsg::AddSlotClear { slot: index })),
+                ),
+            );
+            let _ = content_w;
+        }
+        sheet_unused_label = Some(
+            form.add(
+                Label::new("")
+                    .show_accel_char(false)
+                    .word_wrap(true)
+                    .bounds(12, 390, width - 24, 28),
+            ),
         );
     } else {
         form.add(
@@ -2392,7 +2705,7 @@ pub fn show_gfx_add_dialog_with_drop(
         );
     }
     let size_y = if sheet_mode {
-        186
+        424
     } else {
         56 + scroll_height + 50
     };
@@ -2478,15 +2791,15 @@ pub fn show_gfx_add_dialog_with_drop(
     let mut sheet_file = None;
     let mut sheet_prepared = None;
     if sheet_mode {
-        if let Some((path, image)) = dropped.into_iter().next() {
-            sheet_file = Some(path);
-            sheet_prepared = Some(image);
+        if let Some((path, image)) = dropped.first() {
+            sheet_file = Some(path.clone());
+            sheet_prepared = Some(image.clone());
         }
     } else {
-        for (index, (path, image)) in dropped.into_iter().enumerate() {
+        for (index, (path, image)) in dropped.iter().enumerate() {
             if index < slots.len() {
-                files[index] = Some(path);
-                prepared[index] = Some(image);
+                files[index] = Some(path.clone());
+                prepared[index] = Some(image.clone());
             }
         }
     }
@@ -2532,9 +2845,249 @@ pub fn show_gfx_add_dialog_with_drop(
         blank_width,
         blank_height,
         template_label,
+        sheet_files: if sheet_mode {
+            dropped
+                .iter()
+                .map(|(path, prepared)| GfxSheetImportFile {
+                    path: path.clone(),
+                    prepared: prepared.clone(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+        sheet_slot_assignments: Vec::new(),
+        sheet_import_error: None,
+        sheet_unused_label,
+        sheet_slot_captions,
+        sheet_slot_file_labels,
+        sheet_slot_views,
+        sheet_slot_up,
+        sheet_slot_down,
+        sheet_slot_clear,
     };
+    if dialog.sheet_mode {
+        reassign_gfx_sheet_slots(&mut dialog);
+    }
     refresh_gfx_add_dialog(ui, &mut dialog, project);
     dialog
+}
+
+/// Recomputes the frame-slot assignment from the dialog's chosen files.
+pub fn reassign_gfx_sheet_slots(dialog: &mut GfxAddDialog) {
+    dialog.sheet_import_error = None;
+    let Some(template) = dialog.template.clone() else {
+        dialog.sheet_slot_assignments.clear();
+        return;
+    };
+    let count = template.frames.len();
+    let mut assignments: Vec<Option<SheetSlotAssignment>> = vec![None; count];
+    if dialog.sheet_files.is_empty() {
+        dialog.sheet_slot_assignments = assignments;
+        return;
+    }
+    if dialog.sheet_files.len() == 1 {
+        let file = dialog.sheet_files[0].clone();
+        if let Some(slot) = match_sheet_slot_by_name(&template, &file.path) {
+            if let Some(frame) = template.frames.get(slot) {
+                if file.prepared.image.width != frame.rect.width
+                    || file.prepared.image.height != frame.rect.height
+                {
+                    assignments[slot] = Some(SheetSlotAssignment {
+                        file_index: 0,
+                        image: file.prepared.image.clone(),
+                    });
+                } else {
+                    assignments[slot] = Some(SheetSlotAssignment {
+                        file_index: 0,
+                        image: file.prepared.image,
+                    });
+                }
+            }
+            dialog.sheet_slot_assignments = assignments;
+            return;
+        }
+        if let Some((frame_w, frame_h)) = template.frame_size {
+            if let Some(parts) =
+                gfx_sheet::split_strip(&file.prepared.image, frame_w, frame_h, count)
+            {
+                for (slot, part) in parts.into_iter().enumerate() {
+                    assignments[slot] = Some(SheetSlotAssignment {
+                        file_index: 0,
+                        image: part,
+                    });
+                }
+                dialog.sheet_slot_assignments = assignments;
+                return;
+            }
+            if file.prepared.image.width == frame_w && file.prepared.image.height == frame_h {
+                assignments[0] = Some(SheetSlotAssignment {
+                    file_index: 0,
+                    image: file.prepared.image.clone(),
+                });
+                dialog.sheet_slot_assignments = assignments;
+                return;
+            }
+            let image = &file.prepared.image;
+            let strip_w = frame_w.saturating_mul(count as u32);
+            dialog.sheet_import_error = Some(format!(
+                "The image is {} × {}, but this sheet needs {count} frames of {frame_w} × {frame_h} px in a strip or grid (for example {strip_w} × {frame_h} px or a {}-column grid). Choose several frame PNGs or drop a folder instead.",
+                image.width,
+                image.height,
+                count.min(8)
+            ));
+            dialog.sheet_slot_assignments = assignments;
+            return;
+        }
+        dialog.sheet_import_error = Some(
+            "This sheet mixes frame sizes. Choose several PNG files, one for each slot, or drop a folder of them."
+                .to_owned(),
+        );
+        dialog.sheet_slot_assignments = assignments;
+        return;
+    }
+
+    let mut order: Vec<usize> = (0..dialog.sheet_files.len()).collect();
+    order.sort_by(|left, right| {
+        natural_file_cmp(
+            &dialog.sheet_files[*left].path.to_string_lossy(),
+            &dialog.sheet_files[*right].path.to_string_lossy(),
+        )
+    });
+    let mut named: Vec<Option<SheetSlotAssignment>> = vec![None; count];
+    let mut any_named = false;
+    for &index in &order {
+        if let Some(slot) = match_sheet_slot_by_name(&template, &dialog.sheet_files[index].path) {
+            any_named = true;
+            if named[slot].is_none() {
+                named[slot] = Some(SheetSlotAssignment {
+                    file_index: index,
+                    image: dialog.sheet_files[index].prepared.image.clone(),
+                });
+            }
+        }
+    }
+    if any_named {
+        dialog.sheet_slot_assignments = named;
+        return;
+    }
+    for (slot, &index) in order.iter().take(count).enumerate() {
+        assignments[slot] = Some(SheetSlotAssignment {
+            file_index: index,
+            image: dialog.sheet_files[index].prepared.image.clone(),
+        });
+    }
+    dialog.sheet_slot_assignments = assignments;
+}
+
+/// Appends one image to a sheet Add dialog and recomputes its slot previews.
+pub fn add_gfx_sheet_import_file(
+    ui: &mut Ui<Msg>,
+    dialog: &mut GfxAddDialog,
+    path: PathBuf,
+    prepared: GfxPreparedImage,
+    project: &Project,
+) {
+    if !dialog.sheet_mode {
+        return;
+    }
+    let replaces_strip = dialog.template.as_ref().is_some_and(|template| {
+        template.frame_size.is_some_and(|(frame_w, frame_h)| {
+            gfx_sheet::split_strip(&prepared.image, frame_w, frame_h, template.frames.len())
+                .is_some()
+        })
+    });
+    if replaces_strip {
+        dialog.sheet_files.clear();
+    }
+    if !dialog.sheet_files.iter().any(|file| file.path == path) {
+        dialog.sheet_files.push(GfxSheetImportFile {
+            path: path.clone(),
+            prepared: prepared.clone(),
+        });
+    }
+    dialog.sheet_file = Some(path);
+    dialog.sheet_prepared = Some(prepared);
+    reassign_gfx_sheet_slots(dialog);
+    refresh_gfx_add_dialog(ui, dialog, project);
+}
+
+/// The sheet template sized to the assigned frame pictures: a uniform sheet
+/// takes the common size of its pictures (all pictures must agree); a mixed
+/// sheet keeps each slot's picture size. Returns `None` when the pictures'
+/// sizes conflict in a uniform sheet.
+pub fn effective_sheet_template(dialog: &GfxAddDialog) -> Option<gfx_sheet::SheetTemplate> {
+    let base = dialog.template.as_ref()?;
+    let assigned: Vec<&Rgba8Image> = dialog
+        .sheet_slot_assignments
+        .iter()
+        .filter_map(|slot| slot.as_ref().map(|assignment| &assignment.image))
+        .collect();
+    if base.frame_size.is_some() {
+        let first = assigned.first()?;
+        let size = (first.width, first.height);
+        if assigned
+            .iter()
+            .any(|image| (image.width, image.height) != size)
+        {
+            return None;
+        }
+        return Some(gfx_sheet::resize_template(base, size.0, size.1));
+    }
+    let mut template = base.clone();
+    let mut by_resource: std::collections::BTreeMap<u32, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (index, frame) in template.frames.iter().enumerate() {
+        by_resource.entry(frame.resource).or_default().push(index);
+    }
+    for (resource, indices) in by_resource {
+        if indices.len() == 1 {
+            let index = indices[0];
+            if let Some(image) = dialog
+                .sheet_slot_assignments
+                .get(index)
+                .and_then(Option::as_ref)
+                .map(|assignment| &assignment.image)
+            {
+                template.frames[index].rect =
+                    gfx_sheet::SheetRect::new(0, 0, image.width, image.height);
+                if let Some(entry) = template
+                    .resources
+                    .iter_mut()
+                    .find(|(id, _, _)| *id == resource)
+                {
+                    entry.1 = image.width;
+                    entry.2 = image.height;
+                }
+            }
+        } else {
+            let mut x = 0u32;
+            let mut height = 0u32;
+            for index in indices {
+                if let Some(image) = dialog
+                    .sheet_slot_assignments
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .map(|assignment| &assignment.image)
+                {
+                    template.frames[index].rect =
+                        gfx_sheet::SheetRect::new(x, 0, image.width, image.height);
+                    height = height.max(image.height);
+                }
+                let rect = template.frames[index].rect;
+                x = x.saturating_add(rect.width);
+            }
+            if let Some(resource_entry) = template
+                .resources
+                .iter_mut()
+                .find(|(id, _, _)| *id == resource)
+            {
+                resource_entry.1 = x.max(resource_entry.1);
+                resource_entry.2 = height.max(resource_entry.2);
+            }
+        }
+    }
+    Some(template)
 }
 
 /// Revalidates the Add Entry dialog's id and updates its slots, warnings and OK.
@@ -2640,45 +3193,185 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
     };
     ui[dialog.id_warning].set_caption(&warning);
     if dialog.sheet_mode {
-        if let Some(label) = dialog.sheet_file_label {
-            let caption = dialog
-                .sheet_file
-                .as_ref()
-                .and_then(|path| path.file_name())
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "(none)".to_owned());
-            ui[label].set_caption(caption);
+        if let Some(label) = dialog.template_label {
+            let template_text = match dialog.template.as_ref() {
+                Some(template) => {
+                    let frames = template.frames.len();
+                    let frame_word = if frames == 1 { "frame" } else { "frames" };
+                    match template.frame_size {
+                        Some((w, h)) => format!(
+                            "Template: {frames} {frame_word} of {w} × {h} px ({} bitmaps)",
+                            template.resources.len()
+                        ),
+                        None => format!("Template: {frames} {frame_word} in mixed sizes"),
+                    }
+                }
+                None => "No existing sheet in this library can supply a template size.".to_owned(),
+            };
+            ui[label].set_caption(template_text);
         }
         let has_template = dialog.template.is_some();
-        let (image_ok, mut caption) = if let Some(template) = dialog.template.as_ref() {
-            if let Some(prepared) = dialog.sheet_prepared.as_ref() {
-                match sheet_add_resources(&dialog.file, template, Some(&prepared.image), false) {
-                    Ok(_) => {
-                        let warnings = prepared.warnings(None);
-                        let text = if warnings.is_empty() {
-                            "Ready to add all frames from the image.".to_owned()
-                        } else {
-                            warnings.join("\n")
-                        };
-                        (true, text)
-                    }
-                    Err(error) => (false, error),
-                }
-            } else {
-                let frames = template.frames.len();
-                let frame_word = if frames == 1 { "frame" } else { "frames" };
-                (
-                    false,
-                    format!(
-                        "Choose one strip or grid image for all {frames} {frame_word}, or create a blank entry from the template."
-                    ),
-                )
+        let slot_count = dialog
+            .template
+            .as_ref()
+            .map_or(0, |template| template.frames.len());
+        dialog.sheet_slot_assignments.resize(slot_count, None);
+        if let Some(label) = dialog.sheet_file_label {
+            let caption = match dialog.sheet_files.len() {
+                0 => "(none)".to_owned(),
+                1 => dialog.sheet_files[0]
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "(one file)".to_owned()),
+                count => format!("{count} files chosen"),
+            };
+            ui[label].set_caption(caption);
+        }
+        let mut errors = Vec::new();
+        if let Some(error) = dialog.sheet_import_error.clone() {
+            errors.push(error);
+        }
+        let mut any_assigned = false;
+        let mut assigned_count = 0usize;
+        let mut missing_required = 0usize;
+        let image_sizes: Vec<(u32, u32)> = dialog
+            .sheet_slot_assignments
+            .iter()
+            .filter_map(|slot| slot.as_ref().map(|a| (a.image.width, a.image.height)))
+            .collect();
+        if let Some(base) = dialog.template.as_ref() {
+            let uniform_conflict = base.frame_size.is_some()
+                && image_sizes.len() > 1
+                && image_sizes.iter().any(|size| *size != image_sizes[0]);
+            if uniform_conflict {
+                let sizes: Vec<String> = {
+                    let mut unique = image_sizes.clone();
+                    unique.sort_unstable();
+                    unique.dedup();
+                    unique
+                        .into_iter()
+                        .map(|(w, h)| format!("{w} × {h}"))
+                        .collect()
+                };
+                errors.push(format!(
+                    "This sheet needs every frame picture to be the same size (found {}).",
+                    sizes.join(", ")
+                ));
             }
-        } else {
+            for (slot, frame) in base.frames.iter().enumerate() {
+                if dialog
+                    .sheet_slot_assignments
+                    .get(slot)
+                    .and_then(Option::as_ref)
+                    .is_some()
+                {
+                    any_assigned = true;
+                    assigned_count += 1;
+                } else if !sheet_slot_optional(frame) {
+                    missing_required += 1;
+                }
+            }
+        }
+        if dialog.sheet_files.is_empty() && has_template && errors.is_empty() {
+            let frames = dialog
+                .template
+                .as_ref()
+                .map_or(0, |template| template.frames.len());
+            let frame_word = if frames == 1 { "frame" } else { "frames" };
+            errors.push(format!(
+                "Choose one strip or grid image for all {frames} {frame_word}, choose several frame PNGs or a folder, or create a blank entry from the template."
+            ));
+        } else if !dialog.sheet_files.is_empty() && !any_assigned && errors.is_empty() {
+            errors.push("None of the chosen files matched a frame slot.".to_owned());
+        } else if any_assigned && missing_required > 0 {
+            errors.push(format!(
+                "Fill the remaining {missing_required} required slot{} (empty slots are only allowed where the game accepts them).",
+                if missing_required == 1 { "" } else { "s" }
+            ));
+        }
+        if !has_template {
+            errors.clear();
+            errors.push("No existing sheet in this library can supply a template size.".to_owned());
+        }
+
+        // Refresh the slot preview rows (pictures, names, move/clear buttons).
+        for index in 0..dialog.sheet_slot_file_labels.len() {
+            let assignment = dialog
+                .sheet_slot_assignments
+                .get(index)
+                .and_then(Option::as_ref);
+            let file =
+                assignment.and_then(|assignment| dialog.sheet_files.get(assignment.file_index));
+            if let Some(view) = dialog.sheet_slot_views.get(index).copied() {
+                ui[view].set_image(
+                    assignment
+                        .map(|assignment| sheet_preview_image(&dialog.file, &assignment.image)),
+                );
+            }
+            if let Some(label) = dialog.sheet_slot_file_labels.get(index).copied() {
+                let caption = file
+                    .and_then(|file| file.path.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "(empty)".to_owned());
+                ui[label].set_caption(caption);
+            }
+            if let Some(button) = dialog.sheet_slot_up.get(index).copied() {
+                ui[button].set_enabled(assignment.is_some() && index > 0);
+            }
+            if let Some(button) = dialog.sheet_slot_down.get(index).copied() {
+                ui[button].set_enabled(
+                    assignment.is_some() && index + 1 < dialog.sheet_slot_assignments.len(),
+                );
+            }
+            if let Some(button) = dialog.sheet_slot_clear.get(index).copied() {
+                ui[button].set_enabled(assignment.is_some());
+            }
+        }
+        if let Some(label) = dialog.sheet_unused_label {
+            let used: std::collections::BTreeSet<usize> = dialog
+                .sheet_slot_assignments
+                .iter()
+                .filter_map(|assignment| assignment.as_ref().map(|a| a.file_index))
+                .collect();
+            let unused: Vec<String> = dialog
+                .sheet_files
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !used.contains(index))
+                .filter_map(|(_, file)| file.path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect();
+            let caption = if dialog.sheet_files.is_empty() {
+                "(no files chosen)".to_owned()
+            } else if unused.is_empty() {
+                "All chosen files are used.".to_owned()
+            } else {
+                format!("Not used: {}", unused.join(", "))
+            };
+            ui[label].set_caption(caption);
+        }
+
+        let (image_ok, mut caption) = if errors.is_empty() {
+            let frame_word = if assigned_count == 1 {
+                "frame"
+            } else {
+                "frames"
+            };
+            let file_word = if dialog.sheet_files.len() == 1 {
+                "file"
+            } else {
+                "files"
+            };
             (
-                false,
-                "No existing sheet in this library can supply a template size.".to_owned(),
+                true,
+                format!(
+                    "Ready to add {assigned_count} {frame_word} from {} {file_word}.",
+                    dialog.sheet_files.len()
+                ),
             )
+        } else {
+            (false, errors.join("\n"))
         };
         if !valid {
             caption.push_str("\nChoose an available entry id.");
@@ -2829,16 +3522,7 @@ pub fn update_gfx_add_sheet_image(
     prepared: GfxPreparedImage,
     project: &Project,
 ) {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string_lossy().into_owned());
-    if let Some(label) = dialog.sheet_file_label {
-        ui[label].set_caption(name);
-    }
-    dialog.sheet_file = Some(path);
-    dialog.sheet_prepared = Some(prepared);
-    refresh_gfx_add_dialog(ui, dialog, project);
+    add_gfx_sheet_import_file(ui, dialog, path, prepared, project);
 }
 
 /// Updates one Add Entry slot's chosen file label/warnings after a pick.
