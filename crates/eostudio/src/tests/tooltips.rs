@@ -538,17 +538,13 @@ fn assert_no_surface_tooltips(h: &mut Harness<App>, label: &str) {
     }
 }
 
-#[test]
-fn no_document_puts_a_tooltip_on_a_canvas_or_viewport() {
-    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r3-shell-no-canvas-tooltips")
-    else {
-        eprintln!(
-            "skipping no_document_puts_a_tooltip_on_a_canvas_or_viewport: test data is missing"
-        );
-        return;
-    };
+fn walk_all_document_types(
+    h: &mut Harness<App>,
+    project: &Project,
+    visit: &mut impl FnMut(&mut Harness<App>, &str),
+) {
     let _ = h.render();
-    assert_no_surface_tooltips(&mut h, "shell with no document open");
+    visit(h, "shell with no document open");
 
     let item_key = project
         .tables
@@ -561,19 +557,19 @@ fn no_document_puts_a_tooltip_on_a_canvas_or_viewport() {
         })));
         let _ = h.render();
         let _ = h.render();
-        assert_no_surface_tooltips(&mut h, "record editor");
+        visit(h, "record editor");
     }
     if let Some(map_key) = project.map_documents.keys().next().cloned() {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Map(map_key))));
         let _ = h.render();
         let _ = h.render();
-        assert_no_surface_tooltips(&mut h, "map editor with its docks");
+        visit(h, "map editor with its docks");
     }
     if let Some(quest_key) = project.quests.keys().next().cloned() {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Quest(quest_key))));
         let _ = h.render();
         let _ = h.render();
-        assert_no_surface_tooltips(&mut h, "quest editor and graph");
+        visit(h, "quest editor and graph");
     }
     if let Some(gfx) = project
         .graphics
@@ -586,7 +582,7 @@ fn no_document_puts_a_tooltip_on_a_canvas_or_viewport() {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Gfx(gfx.clone()))));
         let _ = h.render();
         let _ = h.render();
-        assert_no_surface_tooltips(&mut h, "graphics library");
+        visit(h, "graphics library");
         let with_entry = project.gfx_ids(&gfx).into_iter().next();
         if let Some(id) = with_entry {
             for key in [
@@ -602,7 +598,7 @@ fn no_document_puts_a_tooltip_on_a_canvas_or_viewport() {
                 h.send(Msg::Document(DocumentMsg::Open(key)));
                 let _ = h.render();
                 let _ = h.render();
-                assert_no_surface_tooltips(&mut h, "graphics sheet/paint editor");
+                visit(h, "graphics sheet/paint editor");
             }
         }
     }
@@ -615,7 +611,7 @@ fn no_document_puts_a_tooltip_on_a_canvas_or_viewport() {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(help))));
         let _ = h.render();
         let _ = h.render();
-        assert_no_surface_tooltips(&mut h, "help page preview");
+        visit(h, "help page preview");
     }
     if let Some(strings) = project
         .client_files
@@ -626,12 +622,65 @@ fn no_document_puts_a_tooltip_on_a_canvas_or_viewport() {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(strings))));
         let _ = h.render();
         let _ = h.render();
-        assert_no_surface_tooltips(&mut h, "client strings");
+        visit(h, "client strings");
     }
     for key in [DocKey::Formulas, DocKey::Schema("items".to_owned())] {
         h.send(Msg::Document(DocumentMsg::Open(key)));
         let _ = h.render();
         let _ = h.render();
-        assert_no_surface_tooltips(&mut h, "generated editor");
+        visit(h, "generated editor");
     }
+}
+
+#[test]
+fn no_document_puts_a_tooltip_on_a_canvas_or_viewport() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r3-shell-no-canvas-tooltips")
+    else {
+        eprintln!(
+            "skipping no_document_puts_a_tooltip_on_a_canvas_or_viewport: test data is missing"
+        );
+        return;
+    };
+    walk_all_document_types(&mut h, &project, &mut |h, label| {
+        assert_no_surface_tooltips(h, label);
+    });
+}
+
+fn short_tooltip_violations(h: &Harness<App>, label: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    for (name, hint, rich) in h.widget_tooltips() {
+        // Record cards are the deliberate multi-line rich tooltips; cut-off texts repeat
+        // the widget's own caption as a hint so the full value can be read.
+        let cut_off = !name.is_empty() && hint == name;
+        if !hint.is_empty()
+            && !cut_off
+            && (hint.chars().count() > 80 || hint.contains('\n') || hint.contains('\r'))
+        {
+            violations.push(format!(
+                "{label}: {name:?} tooltip ({} chars): {hint:?}",
+                hint.chars().count()
+            ));
+        }
+        if rich.len() > 1 || rich.iter().any(|line| line.chars().count() > 80) {
+            violations.push(format!("{label}: {name:?} rich tooltip: {rich:?}"));
+        }
+    }
+    violations
+}
+
+#[test]
+fn every_document_keeps_tooltips_one_short_line() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r3-shell-short-tooltips") else {
+        eprintln!("skipping every_document_keeps_tooltips_one_short_line: test data is missing");
+        return;
+    };
+    let mut violations = short_tooltip_violations(&h, "shell with no document open");
+    walk_all_document_types(&mut h, &project, &mut |h, label| {
+        violations.extend(short_tooltip_violations(h, label));
+    });
+    assert!(
+        violations.is_empty(),
+        "tooltips must be one line of at most 80 characters:\n{}",
+        violations.join("\n")
+    );
 }

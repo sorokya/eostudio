@@ -2663,7 +2663,10 @@ fn build_chest_form(
         Label::new(format!("max {slot_limit} slots"))
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .hint("Server slot limit (default 5; EOSERV and REOSERV can configure it); slots are stored 0-based and shown 1-based")
+            .hint("Server slot limit (default 5)")
+            .accessible_description(
+                "Server slot limit (default 5; EOSERV and REOSERV can configure it); slots are stored 0-based and shown 1-based",
+            )
             .bounds(FORM_WIDTH - 6 - 84, y + 3, 84, 14),
     );
     add_help_entry(

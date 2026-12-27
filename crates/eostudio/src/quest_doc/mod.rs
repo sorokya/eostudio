@@ -656,14 +656,14 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     ui.add(
         header_panel,
         Label::new("&Title:")
-            .hint("Display title used in the project tree and tab. Leave empty to use the questname in the source.")
+            .hint("Display title in the project tree and tab")
             .bounds(12, 51, 38, 14),
     );
     let title_edit = ui.add(
         header_panel,
         Edit::new(meta.title)
             .accessible_name("Title")
-            .hint("Display title used in the project tree and tab. Defaults to the questname in the source; type here to override it.")
+            .hint("Display title; defaults to the questname in the source")
             .max_length(120)
             .bounds(54, 47, 220, 21)
             .on_change({

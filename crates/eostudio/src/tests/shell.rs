@@ -5406,6 +5406,213 @@ fn a_question_mark_button_and_f1_open_the_keyboard_and_mouse_help() {
     );
 }
 
+fn run_git(dir: &Path, gitconfig: &Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", gitconfig)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "System Author")
+        .env("GIT_AUTHOR_EMAIL", "system-author@example.test")
+        .env("GIT_COMMITTER_NAME", "System Committer")
+        .env("GIT_COMMITTER_EMAIL", "system-committer@example.test")
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn full_badge_project(
+    label: &str,
+    width: u32,
+    height: u32,
+) -> Option<(Harness<App>, TempDir, TestHooks)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    fs::create_dir_all(&project_dir).expect("create project dir");
+    import_tree_test_project_full(&server, &client_dir, &project_dir);
+
+    // A real Git repository with three modified records, ignoring the rest of the fixture.
+    let mut names: Vec<String> = fs::read_dir(project_dir.join("items"))
+        .expect("list items")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "toml"))
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert!(names.len() >= 3, "the full fixture has item records");
+    names.truncate(3);
+    let gitconfig = temp.path.join("gitconfig");
+    fs::write(&gitconfig, "").expect("write empty git config");
+    run_git(&project_dir, &gitconfig, &["init", "-b", "main"]);
+    let mut exclude = String::from("*\n!items/\nitems/*\n");
+    for name in &names {
+        exclude.push_str(&format!("!items/{name}\n"));
+    }
+    fs::create_dir_all(project_dir.join(".git").join("info")).expect("create .git/info");
+    fs::write(
+        project_dir.join(".git").join("info").join("exclude"),
+        exclude,
+    )
+    .expect("write .git/info/exclude");
+    run_git(&project_dir, &gitconfig, &["add", "-A"]);
+    run_git(&project_dir, &gitconfig, &["commit", "-m", "initial"]);
+    for name in &names {
+        let path = project_dir.join("items").join(name);
+        let text = fs::read_to_string(&path).expect("read tracked item");
+        fs::write(&path, format!("{text}\n# Changed outside EO Studio\n"))
+            .expect("modify tracked item");
+    }
+
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, width as i32, height as i32);
+    wait_for_open(&mut h, Duration::from_secs(60));
+    Some((h, temp, hooks))
+}
+
+#[test]
+fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
+    for (width, height) in [(1024u32, 768u32), (1920, 1080)] {
+        let Some((mut h, _temp, _hooks)) =
+            full_badge_project(&format!("r3-shell-badges-real-{width}"), width, height)
+        else {
+            return;
+        };
+        let (errors, warnings, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+        assert_eq!(
+            (errors, warnings),
+            (22, 59),
+            "the full test project fixture keeps its problem counts"
+        );
+        let host = h.app().dock;
+        let git_panel = h.app().git_panel;
+        h.ui().activate_panel(git_panel);
+        let _ = h.render();
+
+        // More than 99 search matches so Find Results shows the capped badge.
+        h.send(Msg::Find(crate::msg::FindMsg::QueryChanged("e".to_owned())));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            h.run_timers();
+            let _ = h.render();
+            if h.app().find.finished && !h.app().find.is_searching() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "full-project find timed out");
+        }
+        let matches = h.app().find.results.len();
+        assert!(
+            matches > 99,
+            "the search has more than 99 matches: {matches}"
+        );
+
+        // A blocked build leaves the output counts on the Output badge.
+        h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().build_state.output_counts.is_none() {
+            let _ = h.wait_for_message(Duration::from_millis(50));
+            let _ = h.render();
+            assert!(
+                Instant::now() < deadline,
+                "full-project build did not finish"
+            );
+        }
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::BuildShowProblems,
+        ));
+        let _ = h.render();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while h.app().git.rows.len() < 3 {
+            assert!(
+                Instant::now() < deadline,
+                "full-project git status timed out"
+            );
+            let _ = h.wait_for_message(Duration::from_millis(50));
+            let _ = h.render();
+        }
+        let _ = h.render();
+        let _ = h.render();
+
+        assert_eq!(
+            badge_text(&mut h, crate::shell::dock::PROBLEMS_ID),
+            Some("81".to_owned()),
+            "Problems badge counts errors and warnings"
+        );
+        assert_eq!(
+            badge_text(&mut h, crate::shell::dock::FIND_ID),
+            Some(h.app().find.results.len().to_string()),
+            "Find Results badge counts every match"
+        );
+        assert_eq!(
+            badge_text(&mut h, crate::shell::dock::GIT_ID),
+            Some("3".to_owned()),
+            "Git badge counts the changed files"
+        );
+        assert!(
+            badge_text(&mut h, crate::shell::dock::OUTPUT_ID).is_some(),
+            "Output badge counts the last build's errors and warnings"
+        );
+        save_app_screenshot(&mut h, &format!("r3-shell-badges-real-{width}.png"));
+
+        // The same full project with Git collapsed to its auto-hide tab and flyout open.
+        let git_panel = h.app().git_panel;
+        assert!(h.ui().set_panel_auto_hidden(git_panel, true));
+        let _ = h.render();
+        assert_eq!(
+            h.ui()[host].panel_state(crate::shell::dock::GIT_ID),
+            Some(bevel::DockPanelState::AutoHidden)
+        );
+        let tab = h.ui()[host]
+            .auto_hide_rect(crate::shell::dock::GIT_ID)
+            .expect("Git auto-hide tab");
+        let host_rect = h.widget_rect(host).expect("dock host rect");
+        h.click(Point::new(
+            host_rect.x + tab.x + tab.width / 2,
+            host_rect.y + tab.y + tab.height / 2,
+        ));
+        let _ = h.render();
+        let _ = h.render();
+        assert!(
+            h.ui()[host].is_flyout_open(crate::shell::dock::GIT_ID),
+            "the Git flyout is open in the auto-hidden screenshot"
+        );
+        save_app_screenshot(&mut h, &format!("r3-shell-badges-autohide-{width}.png"));
+    }
+
+    for (width, height) in [(1024u32, 768u32), (1920, 1080)] {
+        let Some((mut h, _temp, _hooks)) = save_badge_project_sized(
+            &format!("r3-shell-badges-warnings-{width}"),
+            false,
+            true,
+            false,
+            width,
+            height,
+        ) else {
+            return;
+        };
+        let (errors, warnings, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+        assert_eq!(errors, 0, "the warnings-only fixture has no errors");
+        assert!(warnings > 0, "the warnings-only fixture has warnings");
+        let host = h.app().dock;
+        let badge = h.ui()[host]
+            .panel_badge(crate::shell::dock::PROBLEMS_ID)
+            .expect("warning badge");
+        assert_eq!(badge.badge_kind(), bevel::BadgeKind::Warning);
+        assert_eq!(badge.text(), warnings.to_string());
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r3-shell-badges-warnings-{width}.png"));
+    }
+}
+
 #[test]
 fn r3_badges_and_keyboard_mouse_help_screenshots() {
     for (width, height) in [(1024u32, 768u32), (1920, 1080)] {

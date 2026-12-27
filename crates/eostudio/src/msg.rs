@@ -1035,10 +1035,6 @@ pub enum MapMsg {
     MinimapMouse {
         event: MouseEvent,
     },
-    /// A key was pressed while the minimap canvas had focus.
-    MinimapKey {
-        event: KeyEvent,
-    },
     /// The minimap canvas was laid out at a new size.
     MinimapResize {
         size: Size,

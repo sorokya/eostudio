@@ -3154,7 +3154,10 @@ fn build_list_cell(
         ui.add(
             group,
             Button::new("Simulate Drops")
-                .hint("Run 100,000 simulated kills with the server's drop roll and show each row's chance.")
+                .hint("Simulate 100,000 kills and show each drop's chance")
+                .accessible_description(
+                    "Run 100,000 simulated kills with the server's drop roll and show each row's chance.",
+                )
                 .bounds(0, 0, SIMULATE_BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::SimulateDrops {
                     doc: doc_key.clone(),

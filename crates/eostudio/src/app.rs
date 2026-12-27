@@ -7744,19 +7744,13 @@ impl App {
             }
             MapMsg::MinimapMouse { event } => {
                 match event.kind {
-                    bevel::MouseKind::Enter | bevel::MouseKind::Move => self.set_status_hint(
-                        ui,
-                        "Click or drag to move the map view; arrow keys move it one tile",
-                    ),
+                    bevel::MouseKind::Enter | bevel::MouseKind::Move => {
+                        self.set_status_hint(ui, "Click or drag to move the map view")
+                    }
                     bevel::MouseKind::Leave => self.clear_status_hint(ui),
                     _ => {}
                 }
                 crate::map_edit::minimap::handle_mouse(self, ui, event);
-                self.refresh_commands(ui);
-                return;
-            }
-            MapMsg::MinimapKey { event } => {
-                crate::map_edit::minimap::handle_key(self, ui, &event);
                 self.refresh_commands(ui);
                 return;
             }
@@ -7963,7 +7957,6 @@ impl App {
             | MapMsg::DoorKeyRemove { .. }
             | MapMsg::BrushShapeResult { .. }
             | MapMsg::MinimapMouse { .. }
-            | MapMsg::MinimapKey { .. }
             | MapMsg::MinimapResize { .. }
             | MapMsg::MinimapTick
             | MapMsg::PaletteHint { .. } => return,
@@ -8008,7 +8001,6 @@ impl App {
             | MapMsg::BrushShapeResult { .. }
             | MapMsg::FollowWarp { .. }
             | MapMsg::MinimapMouse { .. }
-            | MapMsg::MinimapKey { .. }
             | MapMsg::MinimapResize { .. }
             | MapMsg::MinimapTick
             | MapMsg::PaletteHint { .. } => return,

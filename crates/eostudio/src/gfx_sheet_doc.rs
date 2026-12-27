@@ -403,13 +403,10 @@ fn update_labels(ui: &mut Ui<Msg>, doc: &GfxSheetDocument, project: &Project) {
         .map(|frame| frame.resource);
     let detail = match current_resource {
         Some(resource) => format!(
-            "{title}\nFile {} \u{00b7} graphic {} \u{00b7} resource #{resource}",
+            "File {} \u{00b7} graphic {} \u{00b7} resource #{resource}",
             doc.file, doc.entry_id
         ),
-        None => format!(
-            "{title}\nFile {} \u{00b7} graphic {}",
-            doc.file, doc.entry_id
-        ),
+        None => format!("File {} \u{00b7} graphic {}", doc.file, doc.entry_id),
     };
     ui[doc.info].set_hint(detail.clone());
     if let Some(index) = doc.current

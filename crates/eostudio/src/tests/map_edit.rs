@@ -7834,8 +7834,16 @@ fn r2_mappaint_resize_from_anchor_moves_content_and_inbound_warps_one_undo_and_l
     let _ = h.render();
     let hint = h.ui()[resize_button].hint_text().to_owned();
     assert!(
-        hint.contains("removed after confirmation") && !hint.contains("reported"),
-        "resize tooltip explains removals after confirmation: {hint:?}"
+        hint.chars().count() <= 80 && !hint.contains('\n'),
+        "resize tooltip stays one short line: {hint:?}"
+    );
+    let description = h
+        .accessible(resize_button)
+        .and_then(|accessible| accessible.description)
+        .unwrap_or_default();
+    assert!(
+        description.contains("removed after confirmation") && !description.contains("reported"),
+        "resize accessible description explains removals after confirmation: {description:?}"
     );
     // Click the bottom-right anchor cell.
     let rect = h.widget_rect(anchor_canvas).expect("anchor canvas visible");

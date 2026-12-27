@@ -697,7 +697,10 @@ fn populate_dock(
                 let resize = ui.add(
                     body,
                     Button::new("Resize")
-                        .hint("Resize map and move its content from the chosen anchor; anything left outside is removed after confirmation")
+                        .hint("Resize the map and move its contents")
+                        .accessible_description(
+                            "Resize map and move its content from the chosen anchor; anything left outside is removed after confirmation",
+                        )
                         .bounds(CONTROL_X + 46, y + 24, 76, 22)
                         .anchors(Anchors::LEFT | Anchors::TOP)
                         .on_click(Msg::Map(MapMsg::ResizeRequest { doc: resize_doc })),

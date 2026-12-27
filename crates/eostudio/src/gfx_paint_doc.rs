@@ -696,10 +696,7 @@ fn update_paint_labels(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, project: &Proje
         ),
         None => format!("{title} \u{00b7} no bitmap"),
     };
-    let detail = format!(
-        "{title}\nFile {} \u{00b7} graphic {}",
-        doc.file, doc.entry_id
-    );
+    let detail = format!("File {} \u{00b7} graphic {}", doc.file, doc.entry_id);
     ui[doc.info_label].set_caption(info);
     ui[doc.info_label].set_hint(detail.clone());
     let hover = doc

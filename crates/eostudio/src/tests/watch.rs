@@ -46,12 +46,23 @@ fn open_watch_fixture_at(
     width: u32,
     height: u32,
 ) -> Option<(Harness<App>, TempDir, TestHooks)> {
+    open_watch_fixture_prepared(label, items, width, height, |_| {})
+}
+
+fn open_watch_fixture_prepared(
+    label: &str,
+    items: &[(&str, &str)],
+    width: u32,
+    height: u32,
+    prepare: impl FnOnce(&Path),
+) -> Option<(Harness<App>, TempDir, TestHooks)> {
     let temp = TempDir::new(label);
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config dir");
     fs::create_dir_all(&project_dir).expect("create project dir");
     write_small_project(&project_dir, items);
+    prepare(&project_dir);
     let hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let form = h.app().form;
@@ -2093,4 +2104,88 @@ fn removed_client_folder_is_noticed_and_removes_the_files_under_it() {
         status_text.contains("Reloaded"),
         "the status bar reports the reload: {status_text:?}"
     );
+}
+
+#[test]
+fn folder_with_three_records_renamed_inside_project_reloads() {
+    let Some((mut h, _temp, _hooks)) = open_watch_fixture_prepared(
+        "r3-watch-folder-rename",
+        &[("alpha", "Alpha"), ("beta", "Beta"), ("gamma", "Gamma")],
+        1100,
+        720,
+        |project_dir| {
+            fs::rename(project_dir.join("items"), project_dir.join("staging"))
+                .expect("move items folder aside before opening");
+        },
+    ) else {
+        return;
+    };
+    assert!(h.app().watch.is_watching(), "the real watcher is running");
+    assert_eq!(
+        item_name(&h, "alpha"),
+        None,
+        "project opened without the folder"
+    );
+    let staging = project_path(&h, "staging");
+    let items = project_path(&h, "items");
+    fs::rename(&staging, &items).expect("rename the folder inside the project");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            ["alpha", "beta", "gamma"].iter().all(|item| {
+                app.open
+                    .as_ref()
+                    .and_then(|open| open.project.tables.get("items"))
+                    .and_then(|records| records.get(&key(item)))
+                    .is_some()
+            })
+        }),
+        "the three records inside the renamed folder reload without a restart"
+    );
+    assert_eq!(item_name(&h, "alpha").as_deref(), Some("Alpha"));
+    assert_eq!(item_name(&h, "beta").as_deref(), Some("Beta"));
+    assert_eq!(item_name(&h, "gamma").as_deref(), Some("Gamma"));
+}
+
+#[test]
+fn folder_with_three_records_moved_in_from_outside_reloads() {
+    let Some((mut h, temp, _hooks)) = open_watch_fixture_prepared(
+        "r3-watch-folder-moved-in",
+        &[("alpha", "Alpha"), ("beta", "Beta"), ("gamma", "Gamma")],
+        1100,
+        720,
+        |project_dir| {
+            let outside = project_dir
+                .parent()
+                .expect("temp dir")
+                .join("outside-items");
+            fs::rename(project_dir.join("items"), &outside)
+                .expect("move items folder outside before opening");
+        },
+    ) else {
+        return;
+    };
+    assert!(h.app().watch.is_watching(), "the real watcher is running");
+    assert_eq!(
+        item_name(&h, "alpha"),
+        None,
+        "project opened without the folder"
+    );
+    let outside = temp.path.join("outside-items");
+    let items = project_path(&h, "items");
+    fs::rename(&outside, &items).expect("move the folder in from outside");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            ["alpha", "beta", "gamma"].iter().all(|item| {
+                app.open
+                    .as_ref()
+                    .and_then(|open| open.project.tables.get("items"))
+                    .and_then(|records| records.get(&key(item)))
+                    .is_some()
+            })
+        }),
+        "the three records inside the moved-in folder reload without a restart"
+    );
+    assert_eq!(item_name(&h, "alpha").as_deref(), Some("Alpha"));
+    assert_eq!(item_name(&h, "beta").as_deref(), Some("Beta"));
+    assert_eq!(item_name(&h, "gamma").as_deref(), Some("Gamma"));
 }
