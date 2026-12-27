@@ -1350,24 +1350,20 @@ impl Command {
                 Ok(true)
             }
             Self::SetMapEntityTiles {
-                key,
-                layer,
-                old,
-                new,
+                key, layer, new, ..
             } => {
-                let current = project
-                    .map_documents
-                    .get(key)
-                    .and_then(|document| document.entity_layers.get(layer));
-                if current != Some(new) {
+                // A map without the layer counts as an empty layer. The normal
+                // path marks the map as changed, so it is saved and redrawn.
+                let current = project.map_documents.get(key).map(|document| {
+                    document
+                        .entity_layers
+                        .get(layer)
+                        .map_or(&[][..], Vec::as_slice)
+                });
+                if current != Some(new.as_slice()) {
                     return Ok(false);
                 }
-                if let Some(document) = project.map_documents.get_mut(key) {
-                    document.entity_layers.insert(layer.clone(), old.clone());
-                }
-                if let Some(document) = project.map_documents.get(key) {
-                    refs.update_map(key, None, Some(document));
-                }
+                self.revert(project, refs)?;
                 Ok(true)
             }
             _ => {
@@ -1422,24 +1418,20 @@ impl Command {
                 Ok(true)
             }
             Self::SetMapEntityTiles {
-                key,
-                layer,
-                old,
-                new,
+                key, layer, old, ..
             } => {
-                let current = project
-                    .map_documents
-                    .get(key)
-                    .and_then(|document| document.entity_layers.get(layer));
-                if current != Some(old) {
+                // A map without the layer counts as an empty layer. The normal
+                // path marks the map as changed, so it is saved and redrawn.
+                let current = project.map_documents.get(key).map(|document| {
+                    document
+                        .entity_layers
+                        .get(layer)
+                        .map_or(&[][..], Vec::as_slice)
+                });
+                if current != Some(old.as_slice()) {
                     return Ok(false);
                 }
-                if let Some(document) = project.map_documents.get_mut(key) {
-                    document.entity_layers.insert(layer.clone(), new.clone());
-                }
-                if let Some(document) = project.map_documents.get(key) {
-                    refs.update_map(key, None, Some(document));
-                }
+                self.apply(project, refs)?;
                 Ok(true)
             }
             _ => {
@@ -7333,5 +7325,39 @@ mod tests {
         let header = &moved.map_documents[&map_key].header;
         assert_eq!(header.get("relog_x"), Some(&Value::Int(1)));
         assert_eq!(header.get("relog_y"), Some(&Value::Int(1)));
+    }
+
+    #[test]
+    fn guarded_undo_of_map_entities_marks_the_map_changed_and_accepts_an_empty_layer() {
+        let mut project = Project::from_preset("0.3.x", "Guarded Entities").unwrap();
+        let Command::CreateMap { key: map_key, map } = create_map_command(&project, 4, 4).unwrap()
+        else {
+            panic!("create_map_command returns CreateMap");
+        };
+        project.insert_map_document(map_key.clone(), map);
+        let schema = project.map_schema().unwrap().clone();
+        let layer = schema.map.as_ref().unwrap().entity_layers[0].key.clone();
+        if let Some(map) = project.map_document_mut(&map_key) {
+            map.entity_layers.shift_remove(&layer);
+        }
+        let mut refs = RefIndex::build(&project);
+        let placed = vec![crate::map_model::entity_record(&schema, &layer, &[])];
+        let command = Command::SetMapEntityTiles {
+            key: map_key.clone(),
+            layer: layer.clone(),
+            old: Vec::new(),
+            new: placed.clone(),
+        };
+        let revision = project.revision();
+        assert!(command.apply_guarded(&mut project, &mut refs).unwrap());
+        assert!(project.revision() > revision, "redo marks the map changed");
+        assert_eq!(
+            project.map_documents[&map_key].entity_layers[&layer],
+            placed
+        );
+        let revision = project.revision();
+        assert!(command.revert_guarded(&mut project, &mut refs).unwrap());
+        assert!(project.revision() > revision, "undo marks the map changed");
+        assert!(project.map_documents[&map_key].entity_layers[&layer].is_empty());
     }
 }
