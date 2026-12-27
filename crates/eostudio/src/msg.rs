@@ -1279,6 +1279,8 @@ pub enum MenuMsg {
     ReopenClosedTab,
     /// Window > Show in Project Tree: select the active document in the tree.
     ShowInProjectTree,
+    /// Edit > Insert Reference… for the active quest editor.
+    InsertReference,
     /// Next / previous validation problem.
     NextProblem,
     PreviousProblem,
@@ -1557,6 +1559,95 @@ pub enum QuestMsg {
     TranslateLossActivate { doc: DocKey, row: usize },
     /// The translation report dialog closed.
     TranslateResult { result: ModalResult },
+    /// The caret moved in the source memo (character index).
+    CaretMoved { doc: DocKey, caret: usize },
+    /// A chip was double-clicked, Ctrl+clicked or its drop-down arrow was clicked.
+    ChipClick {
+        doc: DocKey,
+        event: bevel::ChipEvent,
+    },
+    /// Open the record a reference points at (Ctrl+click or F12).
+    OpenReference {
+        doc: DocKey,
+        kind: eostudio_quest::RefKind,
+        key: String,
+    },
+    /// Open the record picker for the reference at the caret (Ctrl+Enter or Alt+Down).
+    ChangeAtCaret { doc: DocKey },
+    /// Open the record picker to change the reference over `span_start..span_end`.
+    ChangeReference {
+        doc: DocKey,
+        span_start: usize,
+        span_end: usize,
+        kind: eostudio_quest::RefKind,
+        param: eostudio_quest::ParamType,
+    },
+    /// Focus the used-in-this-quest panel and reveal every use of a record.
+    FindUses {
+        doc: DocKey,
+        kind: eostudio_quest::RefKind,
+        key: String,
+    },
+    /// Select a record in the project tree.
+    ShowInProjectTree {
+        doc: DocKey,
+        kind: eostudio_quest::RefKind,
+        key: String,
+    },
+    /// Insert Reference… (menu, right click, shortcut).
+    InsertReference { doc: DocKey },
+    /// Show or hide the side panel.
+    ToggleSide { doc: DocKey },
+    /// The source editor was laid out at a new size.
+    Resize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    /// A state row in the side panel was clicked.
+    StateClick { doc: DocKey, row: usize },
+    /// A row of the Used in This Quest tree was clicked.
+    UsedClick { doc: DocKey, node: bevel::NodeId },
+    /// A row of the Used in This Quest tree was double-clicked.
+    UsedActivate { doc: DocKey, node: bevel::NodeId },
+    /// A row of the Used in This Quest tree was right-clicked.
+    UsedContext {
+        doc: DocKey,
+        node: bevel::NodeId,
+        point: Point,
+    },
+    /// A command chosen from the Used in This Quest context menu.
+    UsedAction {
+        doc: DocKey,
+        node: bevel::NodeId,
+        action: UsedRefAction,
+    },
+    /// Ctrl+.: offer the quick fixes for the issue at the caret.
+    QuickFix { doc: DocKey },
+    /// Apply one of a quick fix's text edits as one undo step.
+    RunQuickFix {
+        doc: DocKey,
+        edits: Vec<eostudio_quest::TextEdit>,
+    },
+    /// Open the record picker for a reference that should replace `span_start..span_end`.
+    ChooseAt {
+        doc: DocKey,
+        span_start: usize,
+        span_end: usize,
+        param: eostudio_quest::ParamType,
+    },
+    /// The quest record picker picked a row.
+    Picked(usize),
+    /// The quest record picker closed without a pick.
+    PickCancelled,
+}
+
+/// A command from the Used in This Quest context menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsedRefAction {
+    Open,
+    ReplaceAll,
+    CopyName,
 }
 
 /// Events from an EHF help page document.
@@ -1857,6 +1948,18 @@ pub enum TreeMsg {
     NewMapResult(ModalResult),
     /// The new-quest dialect choice changed (0 Original, 1 EO+).
     NewQuestDialect(usize),
+    /// The new-quest dialog's title edit changed.
+    NewQuestTitle(String),
+    /// The new-quest starting-point choice changed.
+    NewQuestTemplate(usize),
+    /// The new-quest NPC picker was opened (0) or item picker (1).
+    NewQuestPick(usize),
+    /// The new-quest picker picked a row.
+    NewQuestPicked(usize),
+    /// The new-quest picker closed without a pick.
+    NewQuestPickCancelled,
+    /// The new-quest amount edit changed.
+    NewQuestAmount(String),
     /// The new-quest dialog closed.
     NewQuestResult(ModalResult),
     ThumbReady(ThumbReady),

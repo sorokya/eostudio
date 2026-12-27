@@ -329,6 +329,9 @@ pub struct App {
     pub(crate) open_generation: u64,
     pub(crate) pending_loss_after_open: Option<crate::dialogs::messages::LossContent>,
     pub(crate) ref_ui: RefUi,
+    /// Reusable picker for quest references and Insert Reference…
+    pub(crate) quest_pick: Handle<PickList<Msg>>,
+    pub(crate) quest_pick_session: Option<crate::quest_doc::QuestPickSession>,
     /// Shared renderer bitmap source for the open project.
     pub(crate) bitmaps: Option<AppBitmapSource>,
     /// The document waiting for the answer to its "Save changes?" prompt.
@@ -523,6 +526,7 @@ impl Application for App {
         let toolbar = form.add(toolbar::build(images));
         let status = form.add(status::build());
         let ref_picker = form.add(ref_field::picker_widget());
+        let quest_pick = form.add(crate::quest_doc::quest_picker_widget());
         let chrome = dock::build(&mut form);
         let default_layout = chrome.default_layout;
         let last_default_bottom = default_layout
@@ -599,6 +603,8 @@ impl Application for App {
             open_generation: 0,
             pending_loss_after_open: None,
             ref_ui: RefUi::new(ref_picker),
+            quest_pick,
+            quest_pick_session: None,
             bitmaps: None,
             pending_close: None,
             pending_bulk_close: None,
@@ -905,6 +911,7 @@ impl App {
                     && !crate::map_edit::context_menu::map_context_menu(self, ui, point)
                     && !crate::editor::grid_ops::grid_context_menu(self, ui, point)
                     && !git_panel::editor_context_menu(self, ui, point)
+                    && !ui.show_widget_context_menu_at(self.form, point)
                 {
                     self.handle_tree_message(ui, TreeMsg::ContextMenu(point));
                 }
@@ -914,6 +921,11 @@ impl App {
                 if let crate::msg::RefMsg::ThumbReady(ready) = &message {
                     crate::schema_doc::apply_thumb_ready(self, ui, ready);
                     crate::quest_doc::apply_thumb_ready(self, ui, ready);
+                    crate::quest_doc::apply_picker_thumb_ready(self, ui, ready);
+                    if let Some(dialog) = self.new_quest_dialog.as_mut() {
+                        let service = self.ref_ui.service();
+                        crate::dialogs::apply_new_quest_thumb_ready(service, dialog, ui, ready);
+                    }
                 }
                 self.handle_ref_message(ui, message)
             }
@@ -1009,6 +1021,11 @@ impl App {
             MenuMsg::FindNext => self.find_next(ui, true),
             MenuMsg::FindPrevious => self.find_next(ui, false),
             MenuMsg::GoTo => self.open_go_to(ui),
+            MenuMsg::InsertReference => {
+                if let Some(doc @ DocKey::Quest(_)) = self.active_document_key(ui) {
+                    crate::quest_doc::open_insert_reference(self, ui, &doc);
+                }
+            }
             MenuMsg::Validate => self.validate_project(ui),
             MenuMsg::UpdateSchemas => self.open_schema_update_dialog(ui),
             MenuMsg::ImportProject => self.open_import_dialog(ui),
@@ -9687,6 +9704,13 @@ impl App {
         let active_document = self.active_open_document(ui);
         let (undo_label, redo_label) = self.undo_redo_labels(ui);
         menus::set_edit_commands(ui, self.form, undo_label.is_some(), redo_label.is_some());
+        menus::set_insert_reference_command(
+            ui,
+            self.form,
+            active_document
+                .and_then(|document| document.quest.as_ref())
+                .is_some(),
+        );
         set_edit_menu_captions(ui, self.form, undo_label.as_deref(), redo_label.as_deref());
         ui[self.toolbar].set_button_enabled(toolbar::UNDO, undo_label.is_some());
         ui[self.toolbar].set_button_enabled(toolbar::REDO, redo_label.is_some());

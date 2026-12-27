@@ -1553,7 +1553,7 @@ fn r2_recovery_perf_edit_during_snapshot_and_quest_keystroke() {
     }
     let quest_max = quest_ms.iter().copied().fold(0.0, f64::max);
     eprintln!("perf quest keystroke: {quest_ms:?} max {quest_max:.3} ms");
-    perf_budget("quest keystroke", quest_max, 16.0, true);
+    perf_budget("quest keystroke", quest_max, 8.0, true);
     drop(hooks);
     drop(temp);
 }

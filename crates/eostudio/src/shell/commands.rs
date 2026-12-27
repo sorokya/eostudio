@@ -118,6 +118,7 @@ pub enum CommandId {
     FindNext,
     FindPrevious,
     GoTo,
+    InsertReference,
     ViewProject,
     ViewProblems,
     ViewOutput,
@@ -193,6 +194,7 @@ impl CommandId {
         Self::FindNext,
         Self::FindPrevious,
         Self::GoTo,
+        Self::InsertReference,
         Self::ViewProject,
         Self::ViewProblems,
         Self::ViewOutput,
@@ -533,6 +535,23 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
                 None,
                 None,
                 Menu(MenuMsg::GoTo),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::InsertReference => {
+            let mut s = spec(
+                "Insert &Reference\u{2026}",
+                Some(Shortcut::new(
+                    bevel::Key::Char('i'),
+                    bevel::Modifiers {
+                        shift: true,
+                        ..bevel::Modifiers::CTRL
+                    },
+                )),
+                None,
+                None,
+                Menu(MenuMsg::InsertReference),
             );
             s.enabled = false;
             s
@@ -1083,6 +1102,7 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::FindNext
         | CommandId::FindPrevious
         | CommandId::GoTo
+        | CommandId::InsertReference
         | CommandId::Validate
         | CommandId::ExportVanillaServer
         | CommandId::ExportVanillaClient
