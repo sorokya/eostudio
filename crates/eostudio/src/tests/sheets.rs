@@ -1097,12 +1097,20 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
         action: crate::msg::GfxResourceAction::Add,
     }));
     let _ = h.render();
-    let (blank_template, current_blank) = {
+    let (blank_resources, blank_size, current_blank) = {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog");
         };
         (
-            dialog.template.clone().expect("template"),
+            dialog
+                .template
+                .as_ref()
+                .expect("template")
+                .resources
+                .iter()
+                .map(|(resource, _, _)| *resource)
+                .collect::<Vec<_>>(),
+            (dialog.blank_width, dialog.blank_height),
             dialog.blank_button.expect("blank button"),
         )
     };
@@ -1115,12 +1123,12 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
     {
         let open = h.app().open.as_ref().unwrap();
         let root = open.path.to_string_lossy().into_owned();
-        for (resource, width, height) in &blank_template.resources {
+        for resource in &blank_resources {
             let image = open
                 .project
                 .gfx_load_image(&NativeFs, &root, "gfx021", *resource)
                 .expect("blank sheet bitmap");
-            assert_eq!((image.width, image.height), (*width, *height));
+            assert_eq!((image.width, image.height), blank_size);
             assert!(
                 image
                     .pixels

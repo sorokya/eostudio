@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use bevel::{
     Alignment, Anchors, BorderStyle, Button, ColorRole, ComboBox, ComboStyle, Edit, FileDialog,
     FileDialogOptions, FileFilter, FileView, FolderDialog, FolderDialogOptions, FormId, Handle,
-    Image, Label, LinkLabel, ListItem, ListView, ModalResult, ScrollBox, Ui,
+    Image, Label, LinkLabel, ListItem, ListView, ModalResult, ScrollBox, SpinEdit, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbService, record_icon};
@@ -1844,6 +1844,207 @@ pub fn refresh_gfx_replace_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxReplaceDialo
     ui[dialog.ok].set_enabled(true);
 }
 
+/// The most common bitmap or frame size present in a graphics library, used
+/// as the default size for a new blank entry.
+pub fn gfx_common_size(
+    project: &Project,
+    file: &str,
+    source: Option<&AppBitmapSource>,
+) -> (u32, u32) {
+    let mut counts: std::collections::BTreeMap<(u32, u32), usize> =
+        std::collections::BTreeMap::new();
+    let ids = project.gfx_ids(file);
+    let gfx = gfx_lib::library_number(file).and_then(|n| u16::try_from(n).ok());
+    if let (Some(source), Some(gfx)) = (source, gfx) {
+        let layout = gfx_lib::library_info(file).map(|info| info.layout);
+        if matches!(layout, Some(LibraryLayout::Sheets(_))) {
+            for entry in gfx_lib::group_entries(file, &ids) {
+                let frames = gfx_sheet::sheet_frames(file, entry.id, &ids, &|resource| {
+                    source.size(BitmapRef::new(gfx, resource))
+                });
+                for frame in frames {
+                    if frame.rect.width > 0 && frame.rect.height > 0 {
+                        *counts
+                            .entry((frame.rect.width, frame.rect.height))
+                            .or_default() += 1;
+                    }
+                }
+            }
+        }
+        if counts.is_empty() {
+            for resource in ids {
+                if let Some(size) = source.size(BitmapRef::new(gfx, resource))
+                    && size.0 > 0
+                    && size.1 > 0
+                {
+                    *counts.entry(size).or_default() += 1;
+                }
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|((width, height), count)| (*count, (*width, *height)))
+        .map(|(size, _)| size)
+        .unwrap_or((32, 32))
+}
+
+/// The fill colour for a new blank bitmap: hats use a proper see-through
+/// colour that is not black at pixel (1, 32); everything else uses black
+/// (`docs/rendering/actors.md` §0.1).
+pub fn gfx_blank_fill(file: &str) -> [u8; 4] {
+    if gfx_lib::library_info(file).and_then(|info| info.sheet_kind()) == Some(SheetKind::Hat) {
+        [255, 0, 255, 255]
+    } else {
+        [0, 0, 0, 255]
+    }
+}
+
+/// The resources a new blank entry gets in `file`.
+pub fn blank_gfx_entry_resources(
+    file: &str,
+    template: Option<&gfx_sheet::SheetTemplate>,
+    entry_id: u32,
+    width: u32,
+    height: u32,
+    sheet_mode: bool,
+) -> Result<Vec<(u32, Rgba8Image)>, String> {
+    let fill = gfx_blank_fill(file);
+    if sheet_mode {
+        let template = template.ok_or_else(|| {
+            "No existing sheet in this library can supply a template size.".to_owned()
+        })?;
+        let template = gfx_sheet::resize_template(template, width, height);
+        let mut resources = std::collections::BTreeMap::new();
+        for &(resource, width, height) in &template.resources {
+            resources.insert(
+                resource,
+                gfx_sheet::blank_frame(gfx_sheet::SheetRect::new(0, 0, width, height), fill),
+            );
+        }
+        return Ok(resources.into_iter().collect());
+    }
+    let width = width.max(1);
+    let height = height.max(1);
+    Ok(gfx_entry_slots(file, entry_id)
+        .into_iter()
+        .map(|slot| {
+            (
+                slot.resource,
+                gfx_sheet::blank_frame(gfx_sheet::SheetRect::new(0, 0, width, height), fill),
+            )
+        })
+        .collect())
+}
+
+fn rgba8_to_egf(image: &eostudio_render::Rgba8) -> Rgba8Image {
+    Rgba8Image {
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels.clone(),
+    }
+}
+
+/// Copies an existing entry's bitmaps into a new entry id.
+pub fn copy_gfx_entry_resources(
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+    file: &str,
+    from_id: u32,
+    to_id: u32,
+) -> Result<Vec<(u32, Rgba8Image)>, String> {
+    let source = source.ok_or_else(|| "The graphics store is not available.".to_owned())?;
+    let gfx = gfx_lib::library_number(file)
+        .and_then(|number| u16::try_from(number).ok())
+        .ok_or_else(|| "This graphics library has no known number.".to_owned())?;
+    let ids = project.gfx_ids(file);
+    let sheet_mode = gfx_lib::library_info(file).is_some_and(|info| info.is_sheet_based());
+    if !sheet_mode {
+        let from_slots = gfx_lib::entry_resources(file, from_id);
+        let to_slots = gfx_lib::entry_resources(file, to_id);
+        let mut out = Vec::new();
+        for (from_resource, to_resource) in from_slots.into_iter().zip(to_slots) {
+            if !ids.contains(&from_resource) {
+                continue;
+            }
+            let Some(pixels) = source.pixels(BitmapRef::new(gfx, from_resource)) else {
+                return Err(format!(
+                    "The selected entry's bitmap #{from_resource} could not be read."
+                ));
+            };
+            out.push((to_resource, rgba8_to_egf(&pixels)));
+        }
+        if gfx_lib::library_info(file).map(|info| info.layout)
+            == Some(LibraryLayout::CharacterBodies)
+        {
+            return Err("Character body skins cannot be copied as a new skin.".to_owned());
+        }
+        return Ok(out);
+    }
+    let sizes = |resource: u32| source.size(BitmapRef::new(gfx, resource));
+    let from_template = gfx_sheet::sheet_template(file, from_id, from_id, &ids, &sizes)
+        .ok_or_else(|| "The selected sheet has no frames to copy.".to_owned())?;
+    let to_template = gfx_sheet::sheet_template(file, from_id, to_id, &ids, &sizes)
+        .ok_or_else(|| "The selected sheet has no frames to copy.".to_owned())?;
+    let from_base = *gfx_lib::entry_resources(file, from_id)
+        .first()
+        .ok_or_else(|| "The selected sheet has no frames to copy.".to_owned())?;
+    let to_base = *gfx_lib::entry_resources(file, to_id)
+        .first()
+        .ok_or_else(|| "The selected sheet has no frames to copy.".to_owned())?;
+    let fill = gfx_blank_fill(file);
+    let mut out = Vec::with_capacity(to_template.resources.len());
+    for &(new_resource, width, height) in &to_template.resources {
+        let Some(offset) = new_resource.checked_sub(to_base) else {
+            continue;
+        };
+        let Some(from_resource) = from_base.checked_add(offset) else {
+            continue;
+        };
+        let Some(pixels) = source.pixels(BitmapRef::new(gfx, from_resource)) else {
+            continue;
+        };
+        let from_image = rgba8_to_egf(&pixels);
+        if from_image.width == width && from_image.height == height {
+            out.push((new_resource, from_image.clone()));
+            continue;
+        }
+        let mut image =
+            gfx_sheet::blank_frame(gfx_sheet::SheetRect::new(0, 0, width, height), fill);
+        let from_frames: Vec<&gfx_sheet::SheetFrame> = from_template
+            .frames
+            .iter()
+            .filter(|frame| frame.resource == from_resource)
+            .collect();
+        let new_frames: Vec<&gfx_sheet::SheetFrame> = to_template
+            .frames
+            .iter()
+            .filter(|frame| frame.resource == new_resource)
+            .collect();
+        for (index, frame) in new_frames.iter().enumerate() {
+            let Some(source_frame) =
+                from_frames.get(index.min(from_frames.len().saturating_sub(1)))
+            else {
+                continue;
+            };
+            let Some(mut part) = gfx_sheet::slice_image(&from_image, source_frame.rect) else {
+                continue;
+            };
+            if part.width != frame.rect.width || part.height != frame.rect.height {
+                part = gfx_sheet::fit_image(
+                    &part,
+                    frame.rect.width,
+                    frame.rect.height,
+                    gfx_sheet::FrameFit::Scale,
+                );
+            }
+            gfx_sheet::paste_image(&mut image, frame.rect, &part)?;
+        }
+        out.push((new_resource, image));
+    }
+    Ok(out)
+}
+
 /// The open Add Entry dialog: entry id and a sheet/strip image or blank
 /// template for sheet libraries, or one file per frame slot for resource
 /// libraries.
@@ -1881,6 +2082,12 @@ pub struct GfxAddDialog {
     pub sheet_file_label: Option<Handle<Label>>,
     pub sheet_button: Option<Handle<Button<Msg>>>,
     pub blank_button: Option<Handle<Button<Msg>>>,
+    pub copy_button: Option<Handle<Button<Msg>>>,
+    pub copy_from: Option<u32>,
+    pub width_spin: Handle<SpinEdit<Msg>>,
+    pub height_spin: Handle<SpinEdit<Msg>>,
+    pub blank_width: u32,
+    pub blank_height: u32,
     pub template_label: Option<Handle<Label>>,
 }
 
@@ -1894,13 +2101,11 @@ pub fn sheet_add_resources(
 ) -> Result<Vec<(u32, Rgba8Image)>, String> {
     let mut resources: std::collections::BTreeMap<u32, Rgba8Image> =
         std::collections::BTreeMap::new();
+    let fill = gfx_blank_fill(file);
     for &(resource, width, height) in &template.resources {
         resources.insert(
             resource,
-            gfx_sheet::blank_frame(
-                gfx_sheet::SheetRect::new(0, 0, width, height),
-                [0, 0, 0, 255],
-            ),
+            gfx_sheet::blank_frame(gfx_sheet::SheetRect::new(0, 0, width, height), fill),
         );
     }
     if blank {
@@ -1959,6 +2164,31 @@ pub fn show_gfx_add_dialog(
         entry_id,
         false,
         Vec::new(),
+        None,
+    )
+}
+
+/// Shows the Add dialog with the selected library entry available for
+/// "Copy of Selected".
+pub fn show_gfx_add_dialog_with_selection(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+    file: &str,
+    selected_entry: Option<u32>,
+) -> GfxAddDialog {
+    let entry_id = gfx_next_free_entry(project, file);
+    show_gfx_add_dialog_with_drop(
+        ui,
+        owner,
+        project,
+        source,
+        file,
+        entry_id,
+        false,
+        Vec::new(),
+        selected_entry,
     )
 }
 
@@ -1976,6 +2206,7 @@ pub fn show_gfx_add_dialog_with_drop(
     entry_id: u32,
     multi_entry: bool,
     dropped: Vec<(PathBuf, GfxPreparedImage)>,
+    source_entry: Option<u32>,
 ) -> GfxAddDialog {
     let width = 600;
     let sheet_mode = gfx_lib::library_info(file).is_some_and(|info| info.is_sheet_based());
@@ -1989,11 +2220,19 @@ pub fn show_gfx_add_dialog_with_drop(
         None
     };
     let gfx = gfx_lib::library_number(file).and_then(|n| u16::try_from(n).ok());
-    let template = template_id.and_then(|template_id| {
+    let common_size = gfx_common_size(project, file, source);
+    let raw_template = template_id.and_then(|template_id| {
         gfx_sheet::sheet_template(file, template_id, entry_id, &ids, &|resource| {
             gfx.and_then(|gfx| source.and_then(|source| source.size(BitmapRef::new(gfx, resource))))
         })
     });
+    let default_size = raw_template
+        .as_ref()
+        .and_then(|template| template.frame_size)
+        .filter(|_| common_size == (32, 32))
+        .unwrap_or(common_size);
+    let (blank_width, blank_height) = default_size;
+    let template = raw_template;
     let mut slots = if sheet_mode {
         Vec::new()
     } else if multi_entry {
@@ -2021,9 +2260,9 @@ pub fn show_gfx_add_dialog_with_drop(
         (slot_count as i32 * 28 + 8).clamp(60, 280)
     };
     let height = if sheet_mode {
-        220
+        260
     } else {
-        56 + scroll_height + 76
+        56 + scroll_height + 126
     };
     let display = project.gfx_display_name(file);
     let mut form = ui
@@ -2107,29 +2346,6 @@ pub fn show_gfx_add_dialog_with_drop(
                 .word_wrap(true)
                 .bounds(12, 116, width - 24, 64),
         );
-        let cancel_x = width - 12 - 78;
-        let add_x = cancel_x - 8 - 75;
-        let blank_x = add_x - 8 - 118;
-        ok = form.add(
-            Button::new("&Add Entry")
-                .default(true)
-                .modal_result(ModalResult::Ok)
-                .bounds(add_x, height - 12 - 23 - 8, 75, 23),
-        );
-        blank_button = Some(
-            form.add(
-                Button::new("&Blank Entry")
-                    .hint("Create a blank entry sized from the sheet template")
-                    .modal_result(ModalResult::Yes)
-                    .bounds(blank_x, height - 12 - 23 - 8, 118, 23),
-            ),
-        );
-        form.add(
-            Button::new("Cancel")
-                .cancel(true)
-                .modal_result(ModalResult::Cancel)
-                .bounds(cancel_x, height - 12 - 23 - 8, 78, 23),
-        );
     } else {
         form.add(
             Label::new("Frame Slots (Choose a PNG or BMP File for Each Slot to Add):")
@@ -2172,21 +2388,90 @@ pub fn show_gfx_add_dialog_with_drop(
             Label::new("")
                 .show_accel_char(false)
                 .word_wrap(true)
-                .bounds(12, 56 + scroll_height + 6, width - 24, 44),
-        );
-        ok = form.add(
-            Button::new("&Add Entry")
-                .default(true)
-                .modal_result(ModalResult::Ok)
-                .bounds(width - 12 - 75 - 8 - 78, height - 12 - 23 - 8, 75, 23),
-        );
-        form.add(
-            Button::new("Cancel")
-                .cancel(true)
-                .modal_result(ModalResult::Cancel)
-                .bounds(width - 12 - 78, height - 12 - 23 - 8, 78, 23),
+                .bounds(12, 56 + scroll_height + 6, width - 24, 40),
         );
     }
+    let size_y = if sheet_mode {
+        186
+    } else {
+        56 + scroll_height + 50
+    };
+    form.add(
+        Label::new("Width:")
+            .show_accel_char(false)
+            .bounds(12, size_y + 3, 44, 14),
+    );
+    let width_spin = form.add(
+        SpinEdit::new()
+            .range(1, 4096)
+            .value(blank_width.min(4096) as i32)
+            .accessible_name("Blank width")
+            .bounds(54, size_y, 64, 21)
+            .on_change(|value| {
+                Msg::Gfx(GfxMsg::AddSizeChanged {
+                    width: Some(value),
+                    height: None,
+                })
+            }),
+    );
+    form.add(
+        Label::new("Height:")
+            .show_accel_char(false)
+            .bounds(130, size_y + 3, 46, 14),
+    );
+    let height_spin = form.add(
+        SpinEdit::new()
+            .range(1, 4096)
+            .value(blank_height.min(4096) as i32)
+            .accessible_name("Blank height")
+            .bounds(178, size_y, 64, 21)
+            .on_change(|value| {
+                Msg::Gfx(GfxMsg::AddSizeChanged {
+                    width: None,
+                    height: Some(value),
+                })
+            }),
+    );
+    form.add(
+        Label::new("Frame size in pixels")
+            .show_accel_char(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(252, size_y + 3, 200, 14),
+    );
+    let button_y = height - 12 - 23 - 8;
+    let cancel_x = width - 12 - 78;
+    let add_x = cancel_x - 8 - 75;
+    let blank_x = add_x - 8 - 78;
+    let copy_x = blank_x - 8 - 140;
+    ok = form.add(
+        Button::new("&Add Entry")
+            .default(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(add_x, button_y, 75, 23),
+    );
+    blank_button = Some(
+        form.add(
+            Button::new("&Blank")
+                .hint("Create a blank entry at this width and height")
+                .modal_result(ModalResult::Yes)
+                .bounds(blank_x, button_y, 78, 23),
+        ),
+    );
+    let copy_button = Some(
+        form.add(
+            Button::new("Copy of Selected")
+                .hint("Create a copy of the selected entry")
+                .enabled(source_entry.is_some())
+                .bounds(copy_x, button_y, 140, 23)
+                .on_click(Msg::Gfx(GfxMsg::AddCopySelected)),
+        ),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(cancel_x, button_y, 78, 23),
+    );
     form.ui().focus(id_edit);
     let mut files = vec![None; slots.len()];
     let mut prepared = vec![None; slots.len()];
@@ -2240,6 +2525,12 @@ pub fn show_gfx_add_dialog_with_drop(
         sheet_file_label,
         sheet_button,
         blank_button,
+        copy_button,
+        copy_from: source_entry,
+        width_spin,
+        height_spin,
+        blank_width,
+        blank_height,
         template_label,
     };
     refresh_gfx_add_dialog(ui, &mut dialog, project);
@@ -2253,10 +2544,11 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
     if dialog.sheet_mode
         && let (Some(template_id), Some(source)) =
             (dialog.template_id, dialog.sheet_source.as_ref())
-        && let Ok(id) = parsed
-        && id > 0
-        && !gfx_entry_id_taken(project, &dialog.file, id)
     {
+        let id = match parsed {
+            Ok(id) if id > 0 => id,
+            _ => dialog.entry_id,
+        };
         let ids = project.gfx_ids(&dialog.file);
         let gfx = gfx_lib::library_number(&dialog.file).and_then(|n| u16::try_from(n).ok());
         dialog.template =
@@ -2394,8 +2686,12 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
         ui[dialog.warnings_label].set_caption(caption);
         let can_add = valid && has_template && image_ok;
         ui[dialog.ok].set_enabled(can_add);
+        let size_ok = dialog.blank_width > 0 && dialog.blank_height > 0;
         if let Some(blank) = dialog.blank_button {
-            ui[blank].set_enabled(valid && has_template);
+            ui[blank].set_enabled(valid && has_template && size_ok);
+        }
+        if let Some(copy) = dialog.copy_button {
+            ui[copy].set_enabled(valid && dialog.copy_from.is_some());
         }
         return;
     }
@@ -2489,6 +2785,40 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
         }
     };
     ui[dialog.warnings_label].set_caption(caption);
+    let size_ok = dialog.blank_width > 0 && dialog.blank_height > 0;
+    if let Some(blank) = dialog.blank_button {
+        ui[blank].set_enabled(valid && size_ok);
+    }
+    if let Some(copy) = dialog.copy_button {
+        ui[copy].set_enabled(valid && dialog.copy_from.is_some());
+    }
+}
+
+/// Updates the Add dialog's blank width/height after a spin box change.
+pub fn update_gfx_add_size(
+    ui: &mut Ui<Msg>,
+    dialog: &mut GfxAddDialog,
+    width: Option<i32>,
+    height: Option<i32>,
+    project: &Project,
+) {
+    if let Some(width) = width {
+        dialog.blank_width = u32::try_from(width.max(1)).unwrap_or(1);
+        if let Some(spin) = ui.get(dialog.width_spin)
+            && spin.get_value() != dialog.blank_width as i32
+        {
+            spin.set_value(dialog.blank_width as i32);
+        }
+    }
+    if let Some(height) = height {
+        dialog.blank_height = u32::try_from(height.max(1)).unwrap_or(1);
+        if let Some(spin) = ui.get(dialog.height_spin)
+            && spin.get_value() != dialog.blank_height as i32
+        {
+            spin.set_value(dialog.blank_height as i32);
+        }
+    }
+    refresh_gfx_add_dialog(ui, dialog, project);
 }
 
 /// Updates the sheet Add dialog's chosen strip/sheet image after a pick.

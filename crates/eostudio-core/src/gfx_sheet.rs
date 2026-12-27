@@ -942,6 +942,80 @@ pub fn sheet_template(
     })
 }
 
+/// Resizes every frame cell of a sheet template to `width` × `height`.
+///
+/// The resource slots, roles and captions stay the same. A resource holding
+/// one frame becomes `width` × `height`; a horizontal strip becomes
+/// `width * frames` × `height` with its frames laid out left to right.
+pub fn resize_template(template: &SheetTemplate, width: u32, height: u32) -> SheetTemplate {
+    let width = width.max(1);
+    let height = height.max(1);
+    let mut by_resource: std::collections::BTreeMap<u32, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (index, frame) in template.frames.iter().enumerate() {
+        by_resource.entry(frame.resource).or_default().push(index);
+    }
+    let mut frames = template.frames.clone();
+    let mut resources: Vec<(u32, u32, u32)> = template
+        .resources
+        .iter()
+        .map(|(resource, _, _)| (*resource, width, height))
+        .collect();
+    for (resource, indices) in &by_resource {
+        let single = indices.len() == 1;
+        let first_rect = template.frames[indices[0]].rect;
+        let horizontal = !single
+            && indices.iter().enumerate().all(|(order, index)| {
+                let rect = template.frames[*index].rect;
+                rect.width == first_rect.width
+                    && rect.height == first_rect.height
+                    && rect.y == first_rect.y
+                    && rect.x == first_rect.x + order as u32 * first_rect.width
+            });
+        if single {
+            let frame = &mut frames[indices[0]];
+            frame.rect = SheetRect::new(0, 0, width, height);
+        } else if horizontal {
+            for (order, index) in indices.iter().enumerate() {
+                let frame = &mut frames[*index];
+                frame.rect = SheetRect::new(order as u32 * width, 0, width, height);
+            }
+            if let Some(entry) = resources
+                .iter_mut()
+                .find(|(candidate, _, _)| candidate == resource)
+            {
+                entry.1 = width.saturating_mul(indices.len() as u32);
+                entry.2 = height;
+            }
+        } else {
+            // Grid layouts (character bodies) keep their original resource
+            // dimensions; only their frame rectangles are scaled individually.
+            for index in indices {
+                let frame = &mut frames[*index];
+                let old = template.frames[*index].rect;
+                frame.rect = SheetRect::new(old.x, old.y, width, height);
+            }
+        }
+    }
+    for (slice, frame) in frames.iter_mut().enumerate() {
+        frame.slice = slice;
+    }
+    let first = frames
+        .first()
+        .map(|frame| (frame.rect.width, frame.rect.height));
+    let frame_size = first.filter(|size| {
+        frames
+            .iter()
+            .all(|frame| (frame.rect.width, frame.rect.height) == *size)
+    });
+    resources.sort_unstable_by_key(|(resource, _, _)| *resource);
+    SheetTemplate {
+        frames,
+        resources,
+        frame_size,
+    }
+}
+
 /// Copies the pixels of `rect` out of `image`.
 pub fn slice_image(image: &Rgba8Image, rect: SheetRect) -> Option<Rgba8Image> {
     if !rect.fits(image.width, image.height) {

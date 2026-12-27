@@ -2021,3 +2021,360 @@ fn r4_libraries_file_dialogs_remember_last_import_and_export_folder_per_project(
     );
     assert_eq!(local.import_folder_for("project-b"), None);
 }
+
+#[test]
+fn r4_libraries_blank_and_copy_of_selected_work_everywhere_and_open_paint() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-blank-copy") else {
+        eprintln!(
+            "skipping r4_libraries_blank_and_copy_of_selected_work_everywhere_and_open_paint: test data is missing"
+        );
+        return;
+    };
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .path
+        .to_string_lossy()
+        .into_owned();
+
+    // A plain resource library: Blank uses the chosen size, fills black, is
+    // one undo step, and opens Paint on the new entry.
+    let existing_tile = project.gfx_ids("gfx003")[0];
+    let tile_doc = open_gfx_and_select(&mut h, "gfx003", existing_tile);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: tile_doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let (blank_button, copy_button, width_spin, height_spin, default_width, default_height) = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        (
+            dialog.blank_button.expect("Blank exists for every library"),
+            dialog
+                .copy_button
+                .expect("Copy of Selected exists for every library"),
+            dialog.width_spin,
+            dialog.height_spin,
+            dialog.blank_width,
+            dialog.blank_height,
+        )
+    };
+    assert!(default_width > 0 && default_height > 0);
+    assert!(h.ui()[width_spin].get_value() == default_width as i32);
+    assert!(h.ui()[height_spin].get_value() == default_height as i32);
+    assert!(h.ui()[blank_button].is_enabled());
+    assert!(h.ui()[copy_button].is_enabled());
+    let _ = copy_button;
+    h.send(Msg::Gfx(GfxMsg::AddSizeChanged {
+        width: Some(16),
+        height: Some(12),
+    }));
+    let _ = h.render();
+    {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        assert_eq!((dialog.blank_width, dialog.blank_height), (16, 12));
+    }
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Yes)));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none());
+    let next_tile = dialogs::gfx_next_free_entry(&project, "gfx003");
+    let paint_doc = DocKey::GfxPaint {
+        file: "gfx003".to_owned(),
+        id: next_tile,
+    };
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key == paint_doc),
+        "Paint opens on the new blank entry"
+    );
+    let dock = h.app().dock;
+    let active = h.ui()[dock].active_document_id().map(str::to_owned);
+    assert_eq!(active.as_deref(), Some(paint_doc.panel_id().as_str()));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let image = open
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx003", next_tile)
+            .expect("blank tile bitmap");
+        assert_eq!((image.width, image.height), (16, 12));
+        assert!(
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| *pixel == [0, 0, 0, 255]),
+            "plain blank entry is the black colour key"
+        );
+    }
+    // Undo and redo as one step on the library document.
+    h.send(Msg::Document(DocumentMsg::Activate(tile_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_format("gfx003", next_tile)
+            .is_none(),
+        "one undo removes the blank entry"
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    let restored = project_snapshot(&h, "gfx003", next_tile);
+    assert_eq!(
+        restored.png,
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_png_bytes(&NativeFs, &open_root, "gfx003", next_tile)
+            .expect("redone blank entry")
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Copy of Selected copies the selected entry's bitmaps to a new id.
+    let tile_doc = open_gfx_and_select(&mut h, "gfx003", existing_tile);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: tile_doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::AddCopySelected));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none());
+    let next_copy = dialogs::gfx_next_free_entry(&project, "gfx003");
+    assert_eq!(
+        project_snapshot(&h, "gfx003", next_copy).png,
+        project_snapshot(&h, "gfx003", existing_tile).png,
+        "copied tile is pixel-identical"
+    );
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key
+            == DocKey::GfxPaint {
+                file: "gfx003".to_owned(),
+                id: next_copy,
+            }),
+        "Paint opens on the copied entry"
+    );
+    h.send(Msg::Document(DocumentMsg::Activate(tile_doc)));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_format("gfx003", next_copy)
+            .is_none()
+    );
+
+    // Sheet libraries: blank a whole sheet with a chosen frame size; undo/redo
+    // is one step and Paint opens.
+    let npc_existing = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))[0].id;
+    let npc_doc = open_gfx_and_select(&mut h, "gfx021", npc_existing);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: npc_doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let npc_resources: Vec<u32> = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        assert!(dialog.sheet_mode);
+        dialog
+            .template
+            .as_ref()
+            .expect("NPC template")
+            .resources
+            .iter()
+            .map(|(resource, _, _)| *resource)
+            .collect()
+    };
+    h.send(Msg::Gfx(GfxMsg::AddSizeChanged {
+        width: Some(10),
+        height: Some(12),
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Yes)));
+    let _ = h.render();
+    let next_npc = dialogs::gfx_next_free_entry(&project, "gfx021");
+    {
+        let open = h.app().open.as_ref().unwrap();
+        for resource in &npc_resources {
+            let image = open
+                .project
+                .gfx_load_image(&NativeFs, &open_root, "gfx021", *resource)
+                .expect("blank NPC frame");
+            assert_eq!((image.width, image.height), (10, 12));
+            assert!(
+                image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|pixel| *pixel == [0, 0, 0, 255])
+            );
+        }
+    }
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key
+            == DocKey::GfxPaint {
+                file: "gfx021".to_owned(),
+                id: next_npc,
+            }),
+        "Paint opens on the blank sheet"
+    );
+    // The template followed the chosen size while the dialog was open.
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc)));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    for resource in &npc_resources {
+        assert!(
+            h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .gfx_format("gfx021", *resource)
+                .is_none()
+        );
+    }
+
+    // Copy of Selected for a sheet copies every frame and opens Paint.
+    let npc_doc = open_gfx_and_select(&mut h, "gfx021", npc_existing);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: npc_doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::AddCopySelected));
+    let _ = h.render();
+    let next_npc_copy = dialogs::gfx_next_free_entry(&project, "gfx021");
+    let source_frames = gfx_sheet::sheet_frames(
+        "gfx021",
+        npc_existing,
+        &project.gfx_ids("gfx021"),
+        &|resource| {
+            project
+                .gfx_load_image(&NativeFs, &open_root, "gfx021", resource)
+                .ok()
+                .map(|image| (image.width, image.height))
+        },
+    );
+    let copied_frames = {
+        let open = h.app().open.as_ref().unwrap();
+        gfx_sheet::sheet_frames(
+            "gfx021",
+            next_npc_copy,
+            &open.project.gfx_ids("gfx021"),
+            &|resource| {
+                open.project
+                    .gfx_load_image(&NativeFs, &open_root, "gfx021", resource)
+                    .ok()
+                    .map(|image| (image.width, image.height))
+            },
+        )
+    };
+    assert_eq!(copied_frames.len(), source_frames.len());
+    for (source, copied) in source_frames.iter().zip(copied_frames.iter()) {
+        assert_eq!(source.caption, copied.caption);
+        let open = h.app().open.as_ref().unwrap();
+        let a = open
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx021", source.resource)
+            .expect("source frame");
+        let b = open
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx021", copied.resource)
+            .expect("copied frame");
+        assert_eq!(
+            gfx_sheet::slice_image(&a, source.rect),
+            gfx_sheet::slice_image(&b, copied.rect)
+        );
+    }
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key
+            == DocKey::GfxPaint {
+                file: "gfx021".to_owned(),
+                id: next_npc_copy,
+            }),
+        "Paint opens on the copied sheet"
+    );
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc)));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // A blank hat is filled with a see-through colour that is not black.
+    let hat_existing = gfx_lib::group_entries("gfx015", &project.gfx_ids("gfx015"))[0].id;
+    let hat_doc = open_gfx_and_select(&mut h, "gfx015", hat_existing);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: hat_doc,
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let hat_resources: Vec<u32> = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("hat Add dialog");
+        };
+        dialog
+            .template
+            .as_ref()
+            .expect("hat template")
+            .resources
+            .iter()
+            .map(|(resource, _, _)| *resource)
+            .collect()
+    };
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Yes)));
+    let _ = h.render();
+    let next_hat = dialogs::gfx_next_free_entry(&project, "gfx015");
+    {
+        let open = h.app().open.as_ref().unwrap();
+        for resource in &hat_resources {
+            let image = open
+                .project
+                .gfx_load_image(&NativeFs, &open_root, "gfx015", *resource)
+                .expect("blank hat frame");
+            let fill = &image.pixels[..4];
+            assert_ne!(
+                fill,
+                &[0, 0, 0, 255],
+                "blank hat's see-through colour is not black"
+            );
+            assert!(
+                image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|pixel| pixel == fill),
+                "the whole blank hat frame uses its see-through colour"
+            );
+            if image.width > 1 && image.height > 32 {
+                let at = ((32 * image.width + 1) * 4) as usize;
+                assert_eq!(
+                    &image.pixels[at..at + 4],
+                    fill,
+                    "pixel (1,32) carries the hat's see-through colour"
+                );
+            }
+        }
+    }
+    let _ = next_hat;
+}

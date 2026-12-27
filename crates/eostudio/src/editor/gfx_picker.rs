@@ -829,6 +829,10 @@ impl App {
             GfxMsg::DialogResult(result) => self.finish_gfx_dialog(ui, result),
             GfxMsg::AddIdChanged(text) => self.gfx_add_id_changed(ui, text),
             GfxMsg::AddBrowseSlot(slot) => self.gfx_add_browse_slot(ui, slot),
+            GfxMsg::AddSizeChanged { width, height } => {
+                self.gfx_add_size_changed(ui, width, height)
+            }
+            GfxMsg::AddCopySelected => self.gfx_add_copy_selected(ui),
             GfxMsg::ReplaceFrame(row) => self.gfx_replace_frame(ui, row),
             GfxMsg::GfxFileDialogAction(action) => {
                 if let Some(pick) = self.gfx_file_dialog.as_mut() {
@@ -1136,8 +1140,15 @@ impl App {
         };
         if action == GfxResourceAction::Add {
             let source = self.bitmaps.clone();
-            let dialog =
-                dialogs::show_gfx_add_dialog(ui, self.form, &project, source.as_ref(), &file);
+            let selected = self.selected_gfx_entry(doc).map(|(_, entry)| entry.id);
+            let dialog = dialogs::show_gfx_add_dialog_with_selection(
+                ui,
+                self.form,
+                &project,
+                source.as_ref(),
+                &file,
+                selected,
+            );
             self.gfx_dialog = Some(GfxDialog::Add(dialog));
             return;
         }
@@ -1257,6 +1268,55 @@ impl App {
             dialog.id_touched = true;
             dialogs::refresh_gfx_add_dialog(ui, dialog, &project);
         }
+    }
+
+    fn gfx_add_size_changed(&mut self, ui: &mut Ui<Msg>, width: Option<i32>, height: Option<i32>) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        if let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_mut() {
+            dialogs::update_gfx_add_size(ui, dialog, width, height, &project);
+        }
+    }
+
+    fn gfx_add_copy_selected(&mut self, ui: &mut Ui<Msg>) {
+        let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.take() else {
+            return;
+        };
+        ui.close(dialog.form);
+        if !dialog.id_valid {
+            return;
+        }
+        let Some(from_id) = dialog.copy_from else {
+            self.show_gfx_error(ui, "Graphics Error", "Select an entry to copy first.");
+            return;
+        };
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let source = self.bitmaps.clone();
+        let resources = match dialogs::copy_gfx_entry_resources(
+            &project,
+            source.as_ref(),
+            &dialog.file,
+            from_id,
+            dialog.entry_id,
+        ) {
+            Ok(resources) => resources,
+            Err(error) => {
+                self.show_gfx_error(ui, "Graphics Error", &error);
+                return;
+            }
+        };
+        if resources.is_empty() {
+            self.show_gfx_error(
+                ui,
+                "Graphics Error",
+                "The selected entry has no bitmap to copy.",
+            );
+            return;
+        }
+        self.apply_added_resources(ui, &dialog.file, dialog.entry_id, resources, false, true);
     }
 
     fn gfx_add_browse_slot(&mut self, ui: &mut Ui<Msg>, slot: usize) {
@@ -1526,7 +1586,7 @@ impl App {
             return;
         }
         match dialog {
-            GfxDialog::Add(dialog) if result == ModalResult::Yes && dialog.sheet_mode => {
+            GfxDialog::Add(dialog) if result == ModalResult::Yes => {
                 self.apply_add_blank_dialog(ui, dialog)
             }
             GfxDialog::Add(dialog) if result == ModalResult::Ok => {
@@ -1732,6 +1792,7 @@ impl App {
             entry_id,
             multi_entry,
             prepared,
+            None,
         );
         self.gfx_dialog = Some(GfxDialog::Add(dialog));
     }
@@ -1790,7 +1851,7 @@ impl App {
                     return;
                 }
             };
-            self.apply_added_resources(ui, &dialog.file, dialog.entry_id, resources, false);
+            self.apply_added_resources(ui, &dialog.file, dialog.entry_id, resources, false, false);
             return;
         }
         let Some(open) = self.open.as_ref() else {
@@ -1862,22 +1923,29 @@ impl App {
     }
 
     fn apply_add_blank_dialog(&mut self, ui: &mut Ui<Msg>, dialog: dialogs::GfxAddDialog) {
-        let Some(template) = dialog.template.as_ref() else {
-            self.show_gfx_error(
-                ui,
-                "Graphics Error",
-                "No existing sheet in this library can supply a template size.",
-            );
-            return;
-        };
-        let resources = match dialogs::sheet_add_resources(&dialog.file, template, None, true) {
+        let resources = match dialogs::blank_gfx_entry_resources(
+            &dialog.file,
+            dialog.template.as_ref(),
+            dialog.entry_id,
+            dialog.blank_width,
+            dialog.blank_height,
+            dialog.sheet_mode,
+        ) {
             Ok(resources) => resources,
             Err(error) => {
                 self.show_gfx_error(ui, "Graphics Error", &error);
                 return;
             }
         };
-        self.apply_added_resources(ui, &dialog.file, dialog.entry_id, resources, true);
+        if resources.is_empty() {
+            self.show_gfx_error(
+                ui,
+                "Graphics Error",
+                "This library has no bitmap slots to create a blank entry in.",
+            );
+            return;
+        }
+        self.apply_added_resources(ui, &dialog.file, dialog.entry_id, resources, true, true);
     }
 
     fn apply_added_resources(
@@ -1887,6 +1955,7 @@ impl App {
         entry_id: u32,
         resources: Vec<(u32, Rgba8Image)>,
         blank: bool,
+        open_paint: bool,
     ) {
         let Some(open) = self.open.as_ref() else {
             return;
@@ -1948,6 +2017,9 @@ impl App {
                     );
                 }
                 self.select_gfx_entry_in_doc(ui, file, entry_id);
+                if open_paint {
+                    self.open_gfx_paint(ui, file, entry_id, None, None);
+                }
             }
             Err(error) => self.show_gfx_error(ui, "Graphics Error", &error),
         }

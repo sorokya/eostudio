@@ -888,6 +888,13 @@ pub enum GfxMsg {
     AddIdChanged(String),
     /// The Add Entry dialog's Browse button for a frame slot was pressed.
     AddBrowseSlot(usize),
+    /// The Add Entry dialog's blank width or height changed.
+    AddSizeChanged {
+        width: Option<i32>,
+        height: Option<i32>,
+    },
+    /// The Add Entry dialog's Copy of Selected button was pressed.
+    AddCopySelected,
     /// The Replace dialog chose another frame slot.
     ReplaceFrame(usize),
     /// The graphics file dialog forwarded a user action.
@@ -978,6 +985,8 @@ impl GfxMsg {
             | Self::DialogResult(_)
             | Self::AddIdChanged(_)
             | Self::AddBrowseSlot(_)
+            | Self::AddSizeChanged { .. }
+            | Self::AddCopySelected
             | Self::ReplaceFrame(_)
             | Self::GfxFileDialogAction(_)
             | Self::GfxFileDialogResult(_)
