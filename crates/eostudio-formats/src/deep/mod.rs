@@ -84,6 +84,10 @@ pub struct DeepImportReport {
     pub passthrough: Vec<String>,
     pub losses: LossReport,
     pub conflicts: crate::ConflictCounts,
+    /// References that still point at no record after the linking pass.
+    pub dangling_refs: Vec<eostudio_core::link::DanglingRef>,
+    /// What the project-wide linking pass linked and what is still dangling.
+    pub link: eostudio_core::link::LinkReport,
 }
 
 /// Files and loss report produced by a Deep export.
@@ -249,6 +253,17 @@ pub fn import_with_policy(
     project: &mut Project,
     policy: ConflictPolicy,
 ) -> Result<DeepImportReport, DeepError> {
+    import_with_policy_mode(files, project, policy, true)
+}
+
+/// Like [`import_with_policy`] but without the project-wide link pass when
+/// `link` is false (used by selective import, which links once at the end).
+pub(crate) fn import_with_policy_mode(
+    files: &[DeepFile],
+    project: &mut Project,
+    policy: ConflictPolicy,
+    link: bool,
+) -> Result<DeepImportReport, DeepError> {
     let mut report = DeepImportReport {
         losses: LossReport::new("import", "deep", "project"),
         ..DeepImportReport::default()
@@ -337,6 +352,12 @@ pub fn import_with_policy(
 
     project.mark_manifest_dirty();
     project.mark_lock_dirty();
+    if link {
+        let link = eostudio_core::link::link_project(project);
+        report.dangling_refs = link.dangling_refs.clone();
+        report.warnings.extend(link.dangling_warnings.clone());
+        report.link = link;
+    }
     Ok(report)
 }
 

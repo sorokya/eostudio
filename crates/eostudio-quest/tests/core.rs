@@ -31,6 +31,7 @@ impl QuestEnv for MockEnv {
             (ParamType::Map, "aeven") => Some(5),
             (ParamType::Class, "priest") => Some(2),
             (ParamType::Spell, "heal") => Some(3),
+            (ParamType::Quest, "alpha") => Some(9),
             _ => None,
         }
     }
@@ -41,6 +42,7 @@ impl QuestEnv for MockEnv {
             (ParamType::Item, 42) => Some(SymbolicRef::new(kind, "sword")),
             (ParamType::Npc, 20) => Some(SymbolicRef::new(kind, "guard")),
             (ParamType::NpcBehavior, 7) => Some(SymbolicRef::new(kind, "guard")),
+            (ParamType::Quest, 9) => Some(SymbolicRef::new(kind, "alpha")),
             _ => None,
         }
     }
@@ -57,6 +59,7 @@ impl QuestEnv for MockEnv {
             ParamType::Map => vec![RefCandidate::new("aeven", Some("Aeven".to_owned()))],
             ParamType::Class => vec![RefCandidate::new("priest", None)],
             ParamType::Spell => vec![RefCandidate::new("heal", None)],
+            ParamType::Quest => vec![RefCandidate::new("alpha", Some("Alpha Quest".to_owned()))],
             _ => Vec::new(),
         }
     }
@@ -908,4 +911,96 @@ fn translate_same_dialect_is_unchanged() {
     let result = translate(source, Dialect::Original, Dialect::Original, &catalog);
     assert_eq!(result.text, source);
     assert!(result.losses.is_empty());
+}
+
+#[test]
+fn quest_references_are_typed_completed_parsed_and_warned() {
+    let catalog = catalog();
+    let parsed_ref = SymbolicRef::parse("@quest:alpha").expect("@quest:key parses");
+    assert_eq!(parsed_ref.kind.name(), "quest");
+
+    let start = catalog
+        .entry(eostudio_quest::CallKind::Action, "StartQuest")
+        .expect("StartQuest is catalogued");
+    let quest_param = start.param(0).expect("quest parameter").ty;
+    assert_eq!(quest_param.name(), "quest");
+    assert!(quest_param.is_reference());
+    for action in ["StartQuest", "ResetQuest", "SetQuestState"] {
+        let entry = catalog
+            .entry(eostudio_quest::CallKind::Action, action)
+            .unwrap_or_else(|| panic!("{action} is catalogued"));
+        assert_eq!(
+            entry.param(0).expect("quest parameter").ty.name(),
+            "quest",
+            "{action}"
+        );
+    }
+
+    // Both dialects parse @quest references without lexical errors.
+    for (dialect, source) in [
+        (
+            Dialect::EoPlus,
+            "main { questname \"Caller\" } state begin { action StartQuest(@quest:alpha) action End() }",
+        ),
+        (
+            Dialect::Original,
+            "state Begin { action SetQuestState(@quest:alpha, \"Begin\") }",
+        ),
+    ] {
+        let parsed = parse(source, dialect);
+        assert!(
+            !parsed.has_errors(),
+            "{dialect:?}: {:#?}",
+            parsed.diagnostics
+        );
+        assert!(
+            parsed.tokens.iter().any(|token| matches!(
+                &token.kind,
+                eostudio_quest::TokenKind::Ref(reference) if reference == &parsed_ref
+            )),
+            "{dialect:?}: @quest token kept"
+        );
+    }
+
+    // Raw quest numbers warn and offer the symbolic form.
+    let source = "main { questname \"Caller\" } state begin { action ResetQuest(42) action End() }";
+    let analysis = analyze(source, Dialect::EoPlus, &catalog, None);
+    let warning = analysis
+        .warnings()
+        .find(|diagnostic| diagnostic.code == DiagnosticCode::RawNumber)
+        .unwrap_or_else(|| panic!("raw quest number warns: {:#?}", analysis.diagnostics));
+    assert!(
+        warning.message.contains("@quest:key"),
+        "{}",
+        warning.message
+    );
+}
+
+#[test]
+fn completion_offers_quest_references_for_quest_parameters() {
+    let catalog = Catalog::try_default_catalog().unwrap();
+    let env = MockEnv { catalog };
+    let quest_param = env
+        .catalog
+        .entry(eostudio_quest::CallKind::Action, "StartQuest")
+        .expect("StartQuest")
+        .param(0)
+        .expect("quest param")
+        .ty;
+    let keys = env.list_keys(quest_param);
+    assert!(
+        keys.iter().any(|candidate| candidate.key == "alpha"),
+        "quest parameters list quest keys: {keys:?}"
+    );
+    let source = "main { questname \"Caller\" } state begin { action StartQuest() }";
+    let offset = source.find("StartQuest(").unwrap() + "StartQuest(".len();
+    let completion = complete(source, offset, Dialect::EoPlus, &env.catalog, Some(&env));
+    assert!(
+        completion
+            .items
+            .iter()
+            .any(|item| item.insert_text == "@quest:alpha"),
+        "completion offers @quest:alpha: {:?}",
+        completion.items
+    );
 }

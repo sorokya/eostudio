@@ -134,6 +134,8 @@ pub struct ClientImportReport {
     pub pub_comparisons: Vec<ClientPubComparison>,
     pub warnings: Vec<String>,
     pub conflicts: crate::ConflictCounts,
+    /// What the project-wide linking pass linked and what is still dangling.
+    pub link: eostudio_core::link::LinkReport,
 }
 
 // ---------------------------------------------------------------------------
@@ -596,6 +598,17 @@ pub fn import_with_policy(
     project: &mut Project,
     policy: ConflictPolicy,
 ) -> Result<ClientImportReport, ClientError> {
+    import_with_policy_mode(files, project, policy, true)
+}
+
+/// Like [`import_with_policy`] but without the project-wide link pass when
+/// `link` is false (used by selective import, which links once at the end).
+pub(crate) fn import_with_policy_mode(
+    files: &[ClientFile],
+    project: &mut Project,
+    policy: ConflictPolicy,
+    link: bool,
+) -> Result<ClientImportReport, ClientError> {
     let parsed = parse_client_files(files, &project.string_schema);
     let mut report = ClientImportReport::default();
 
@@ -628,8 +641,10 @@ pub fn import_with_policy(
         }
     }
     if !import_files.is_empty() {
-        let vanilla_report = vanilla::import_with_policy(&import_files, project, policy)?;
+        let vanilla_report =
+            vanilla::import_with_policy_mode(&import_files, project, policy, link)?;
         report.warnings.extend(vanilla_report.warnings);
+        report.link = vanilla_report.link;
         report.conflicts.merge(vanilla_report.conflicts);
     }
     for group in &groups {
@@ -827,6 +842,16 @@ pub fn import_with_policy(
         .counts
         .insert("passthrough".to_owned(), passthrough_count);
     report.skipped = parsed.skipped;
+    if link {
+        let final_link = eostudio_core::link::link_project(project);
+        report.link.merge_linked(&final_link);
+        report.link.dangling_refs = final_link.dangling_refs.clone();
+        report.link.dangling_warnings = final_link.dangling_warnings.clone();
+        report
+            .warnings
+            .retain(|warning| !warning.starts_with("dangling reference"));
+        report.warnings.extend(final_link.dangling_warnings.clone());
+    }
 
     Ok(report)
 }

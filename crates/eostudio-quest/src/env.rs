@@ -17,15 +17,17 @@ pub enum RefKind {
     Map,
     Class,
     Spell,
+    Quest,
 }
 
 impl RefKind {
-    pub const ALL: [RefKind; 5] = [
+    pub const ALL: [RefKind; 6] = [
         RefKind::Item,
         RefKind::Npc,
         RefKind::Map,
         RefKind::Class,
         RefKind::Spell,
+        RefKind::Quest,
     ];
 
     /// The sigil word used after `@` (`item`, `npc`, ...).
@@ -36,6 +38,7 @@ impl RefKind {
             Self::Map => "map",
             Self::Class => "class",
             Self::Spell => "spell",
+            Self::Quest => "quest",
         }
     }
 
@@ -46,6 +49,7 @@ impl RefKind {
             "map" => Some(Self::Map),
             "class" => Some(Self::Class),
             "spell" => Some(Self::Spell),
+            "quest" => Some(Self::Quest),
             _ => None,
         }
     }

@@ -239,7 +239,7 @@ Each `[[fields]]` table has:
 | `max_length` | Required for `string`: maximum encoded byte length. |
 | `enum` | Required for `enum`: name of a `[enums.<Name>]` definition. |
 | `min_items`, `max_items` | Required for `list`: inclusive element-count bounds (`min_items <= max_items`). A fixed-count array layout must match them exactly; a length-driven array layout checks its length encoding against `max_items`. |
-| `of` | Required for `list`: an inline field type table (same type keys, without a name or metadata), e.g. `{ type = "int", min = 0, max = 252 }` or `{ type = "struct", fields = [...] }`. A primitive element may add `ref = "<table>"` (for example `{ type = "int", min = 0, max = 64008, ref = "spells" }`) to give list elements a record picker in the editor while keeping stored values as numeric ids. |
+| `of` | Required for `list`: an inline field type table (same type keys, without a name or metadata), e.g. `{ type = "int", min = 0, max = 252 }` or `{ type = "struct", fields = [...] }`. A primitive element may add `ref = "<table>"` (for example `{ type = "int", min = 0, max = 64008, ref = "spells" }`) so list elements are references: they use record pickers, link to record keys on import and are indexed like other references. |
 | `fields` | Required for `struct`: array of nested field tables (full field syntax, including names, roles, refs and hints). |
 | `reserved` | `true` hides the field in the editor and preserves it across round trips (unknown/private bytes and fixed constant bytes). Default `false`. |
 | `roles` | Optional list of roles connecting the field to app features. |

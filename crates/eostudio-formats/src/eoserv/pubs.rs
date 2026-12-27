@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use eostudio_core::keys::{Key, KeyAllocator};
 use eostudio_core::project::{BinaryFileMeta, Project};
 use eostudio_core::record::{
-    Record, RefValue, Value, record_from_toml_table, record_to_toml_table, refs_to_ids,
+    Record, Value, record_from_toml_table, record_to_toml_table, refs_to_ids,
 };
 use eostudio_core::schema::{Role, Schema};
 
@@ -77,43 +77,6 @@ fn bodies_hash(schema: &Schema, records: &[Record]) -> Result<String, codec::Cod
     }
     let chunks: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
     Ok(eostudio_core::project::content_hash(&chunks))
-}
-
-fn collect_dangling_warnings(
-    record: &Record,
-    table: &str,
-    key: &str,
-    path: &str,
-    out: &mut Vec<String>,
-) {
-    for (field, value) in record {
-        collect_value_dangling(value, table, key, &format!("{path}{field}"), out);
-    }
-}
-
-fn collect_value_dangling(
-    value: &Value,
-    table: &str,
-    key: &str,
-    path: &str,
-    out: &mut Vec<String>,
-) {
-    match value {
-        Value::Ref(RefValue::Dangling(id)) => out.push(format!(
-            "dangling reference {table}[{key}].{path} -> id {id}"
-        )),
-        Value::List(values) => {
-            for (index, value) in values.iter().enumerate() {
-                collect_value_dangling(value, table, key, &format!("{path}[{index}]"), out);
-            }
-        }
-        Value::Struct(inner) => {
-            for (field, value) in inner {
-                collect_value_dangling(value, table, key, &format!("{path}.{field}"), out);
-            }
-        }
-        _ => {}
-    }
 }
 
 /// Imports EOSERV client pub files into the project.
@@ -254,13 +217,6 @@ pub(crate) fn import(
                 })?;
         for (key, raw) in pending.entries {
             let record = to_project_refs(&raw, &schema, project);
-            collect_dangling_warnings(
-                &record,
-                pending.table,
-                key.as_str(),
-                "",
-                &mut report.warnings,
-            );
             project.insert_record(pending.table, key, record);
         }
         let canonical = pub_path(pending.table)

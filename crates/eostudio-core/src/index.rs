@@ -19,7 +19,8 @@ use crate::keys::Key;
 use crate::map_model::{MapDocument, entity_layer_records, entity_refs};
 use crate::project::{Project, QuestSource};
 use crate::quest::{
-    language_dialect, quest_reference_sites_parsed, quest_site_path, table_for_ref_kind,
+    entry_calls_with_role, language_dialect, quest_reference_sites_parsed, quest_site_path,
+    table_for_ref_kind,
 };
 use crate::record::{Record, RefValue, Value};
 use crate::schema::{Field, FieldRef, FieldType, Schema};
@@ -499,13 +500,21 @@ fn collect_record_edges_in(
             }
             continue;
         }
-        collect_type_edges(value, &field.ty, schema, &path, out);
+        collect_type_edges(
+            value,
+            &field.ty,
+            field.element_reference.as_ref(),
+            schema,
+            &path,
+            out,
+        );
     }
 }
 
 fn collect_type_edges(
     value: &Value,
     ty: &FieldType,
+    element_reference: Option<&FieldRef>,
     schema: &Schema,
     path: &FieldPath,
     out: &mut Vec<RefEdge>,
@@ -520,7 +529,19 @@ fn collect_type_edges(
             if let Value::List(values) = value {
                 for (index, element) in values.iter().enumerate() {
                     let element_path = path.index(index);
-                    collect_type_edges(element, item, schema, &element_path, out);
+                    if let Some(FieldRef::Table(table)) = element_reference
+                        && matches!(item.as_ref(), FieldType::Int { .. })
+                    {
+                        if let Value::Ref(RefValue::Key(key)) = element {
+                            out.push(RefEdge {
+                                table: table.clone(),
+                                key: key.clone(),
+                                path: element_path,
+                            });
+                        }
+                    } else {
+                        collect_type_edges(element, item, None, schema, &element_path, out);
+                    }
                 }
             }
         }
@@ -531,10 +552,72 @@ fn collect_type_edges(
 fn collect_quest_edges(project: &Project, source: &QuestSource) -> Vec<RefEdge> {
     let dialect = language_dialect(source.dialect);
     let mut edges = Vec::new();
-    // Parse once: both symbolic references and quest-to-quest calls read the
-    // same AST.
+    // Parse once: both symbolic references and numeric quest/typed arguments
+    // read the same AST and catalogue.
     let parsed = eostudio_quest::parse(&source.text, dialect);
+    for state in &parsed.ast.states {
+        for entry in &state.entries {
+            for (call, role) in entry_calls_with_role(entry) {
+                let eostudio_quest::catalog::CallClassification::Valid(definition) = project
+                    .quest_catalog
+                    .classify_call(&call.name, role, dialect)
+                else {
+                    continue;
+                };
+                for (index, arg) in call.args.iter().enumerate() {
+                    let Some(param) = definition.param(index) else {
+                        break;
+                    };
+                    let Some(kind) = param.ty.ref_kind() else {
+                        continue;
+                    };
+                    let table = table_for_ref_kind(kind);
+                    let key = match &arg.value {
+                        eostudio_quest::ArgValue::Ref(reference) => {
+                            if reference.kind != kind {
+                                continue;
+                            }
+                            match Key::new(reference.key.clone()) {
+                                Ok(key) => key,
+                                Err(_) => continue,
+                            }
+                        }
+                        eostudio_quest::ArgValue::Int(id) => {
+                            let Ok(id) = u32::try_from(*id) else {
+                                continue;
+                            };
+                            let Some(key) = project
+                                .lock
+                                .table(table)
+                                .and_then(|lock| lock.key_of(id))
+                                .cloned()
+                            else {
+                                continue;
+                            };
+                            key
+                        }
+                        _ => continue,
+                    };
+                    let path = if kind == eostudio_quest::RefKind::Quest {
+                        FieldPath::new(quest_site_path(&state.name, Some(call.display_name())))
+                    } else {
+                        FieldPath::new(state.name.clone())
+                    };
+                    edges.push(RefEdge {
+                        table: table.to_owned(),
+                        key,
+                        path,
+                    });
+                }
+            }
+        }
+    }
+    // Keep references to the quest's other symbolic arguments in the same
+    // stable order as quest_reference_sites (used by validation and UI).
     for site in quest_reference_sites_parsed(&parsed) {
+        if site.reference.kind == eostudio_quest::RefKind::Quest {
+            continue;
+        }
         let Ok(key) = Key::new(site.reference.key.clone()) else {
             continue;
         };
@@ -543,38 +626,6 @@ fn collect_quest_edges(project: &Project, source: &QuestSource) -> Vec<RefEdge> 
             key,
             path: FieldPath::new(site.state),
         });
-    }
-    // Quest-to-quest references (`StartQuest`, `ResetQuest`, `SetQuestState`)
-    // carry a numeric quest id; resolve it through the lock so D17 delete
-    // warnings and the references panel list them.
-    let quests_lock = project.lock.table("quests");
-    for state in &parsed.ast.states {
-        for entry in &state.entries {
-            for call in entry.calls() {
-                if !matches!(
-                    call.name.as_str(),
-                    "startquest" | "resetquest" | "setqueststate"
-                ) {
-                    continue;
-                }
-                let Some(eostudio_quest::ArgValue::Int(id)) =
-                    call.args.first().map(|arg| &arg.value)
-                else {
-                    continue;
-                };
-                let Ok(id) = u32::try_from(*id) else {
-                    continue;
-                };
-                let Some(key) = quests_lock.and_then(|lock| lock.key_of(id)) else {
-                    continue;
-                };
-                edges.push(RefEdge {
-                    table: "quests".to_owned(),
-                    key: key.clone(),
-                    path: FieldPath::new(quest_site_path(&state.name, Some(call.display_name()))),
-                });
-            }
-        }
     }
     edges
 }

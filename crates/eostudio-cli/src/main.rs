@@ -535,13 +535,10 @@ fn print_import_report(report: &vanilla::ImportReport) {
     for path in &report.passthrough {
         println!("  passthrough {path}");
     }
-    println!("dangling refs: {}", report.dangling_refs.len());
-    for dangling in &report.dangling_refs {
-        println!(
-            "  dangling {}[{}].{} -> id {}",
-            dangling.table, dangling.key, dangling.path, dangling.id
-        );
+    if !report.link.is_empty() {
+        println!("{}", report.link.summary());
     }
+    println!("dangling refs: {}", report.dangling_refs.len());
     println!("warnings: {}", report.warnings.len());
     for warning in &report.warnings {
         println!("  warning: {warning}");
@@ -601,6 +598,7 @@ fn import_vanilla(
 }
 
 fn print_client_import_report(report: &ClientImportReport) {
+    print_import_link(&report.link);
     let counts = report
         .counts
         .iter()
@@ -1179,6 +1177,7 @@ fn import_eoserv(
         src_dir.display(),
         project_dir.display()
     );
+    print_import_link(&report.link);
     print_import_counts(&report.counts);
     println!("{}", report.conflicts.note(policy));
     println!("passthrough files: {}", report.passthrough.len());
@@ -1196,6 +1195,15 @@ fn import_eoserv(
         save_time.as_secs_f64() * 1000.0
     );
     Ok(())
+}
+
+fn print_import_link(report: &eostudio_core::link::LinkReport) {
+    if !report.is_empty() {
+        println!("{}", report.summary());
+    }
+    if !report.dangling_refs.is_empty() {
+        println!("dangling refs: {}", report.dangling_refs.len());
+    }
 }
 
 fn print_import_counts(counts: &BTreeMap<String, usize>) {
@@ -1414,6 +1422,7 @@ fn import_deep(
         src_dir.display(),
         project_dir.display()
     );
+    print_import_link(&report.link);
     print_import_counts(&report.counts);
     println!("{}", report.conflicts.note(policy));
     println!("passthrough files: {}", report.passthrough.len());

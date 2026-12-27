@@ -16,7 +16,7 @@ use bevel::{
 use eostudio_core::edit::{FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
-use eostudio_core::validate::{self, Location, Problem, Severity};
+use eostudio_core::validate::{self, LINKABLE_NUMBERS, Location, Problem, Severity};
 
 use crate::app::App;
 use crate::documents::DocKey;
@@ -229,6 +229,35 @@ fn severity_rank(severity: Severity) -> u8 {
         Severity::Warning => 1,
         Severity::Info => 2,
     }
+}
+
+/// Plain info line for unresolved numbers that the Link Numbers command can
+/// resolve. The app adds this synthetic problem; core validation does not.
+pub(crate) fn linkable_numbers_problem(count: usize) -> Option<Problem> {
+    if count == 0 {
+        return None;
+    }
+    let message = if count == 1 {
+        "1 number can be linked to its record".to_owned()
+    } else {
+        format!("{count} numbers can be linked to their records")
+    };
+    Some(Problem {
+        severity: Severity::Info,
+        code: LINKABLE_NUMBERS,
+        location: Location::File {
+            path: String::new(),
+        },
+        message,
+    })
+}
+
+fn with_linkable_hint(mut problems: Vec<Problem>, count: usize) -> Vec<Problem> {
+    problems.retain(|problem| problem.code != LINKABLE_NUMBERS);
+    if let Some(hint) = linkable_numbers_problem(count) {
+        problems.push(hint);
+    }
+    problems
 }
 
 /// Builds the Problems panel controls inside `body`: a top toggle-button row and the
@@ -473,7 +502,11 @@ fn build_problem_rows(project: Option<&Project>, problems: &[Problem]) -> Vec<Pr
                 problem: first.clone(),
                 category,
                 location,
-                detail: first.location.to_string(),
+                detail: if first.code == LINKABLE_NUMBERS {
+                    "Project".to_owned()
+                } else {
+                    first.location.to_string()
+                },
                 message,
                 count,
                 places,
@@ -531,6 +564,7 @@ impl App {
         ui: &mut Ui<Msg>,
         problems: Vec<Problem>,
         validate_ms: u64,
+        linkable_numbers: usize,
     ) {
         if let Some(timer) = self.problem_state.timer.take() {
             ui.kill_timer(timer);
@@ -539,7 +573,36 @@ impl App {
         self.problem_state.pending_full = false;
         self.problem_state.generation = self.problem_state.generation.wrapping_add(1);
         self.problem_state.last_full_ms = validate_ms;
-        self.problem_state.all = problems;
+        self.problem_state.all = with_linkable_hint(problems, linkable_numbers);
+        if let Some(open) = self.open.as_mut() {
+            open.problems = self.problem_state.all.clone();
+        }
+        self.refresh_problems_view(ui);
+        self.sync_problem_status(ui);
+    }
+
+    /// Starts a background full-plan count of unresolved numbers for the info
+    /// hint; results land through [`ProblemsMsg::LinkableReady`].
+    pub(crate) fn refresh_linkable_numbers_background(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let token = self.problem_state.generation;
+        let project = Arc::clone(&open.project);
+        ui.spawn(async move {
+            let count = eostudio_core::link::linkable_count(&project);
+            Msg::Problems(ProblemsMsg::LinkableReady { token, count })
+        });
+    }
+
+    /// Replaces the synthetic linkable-numbers info row with the latest count.
+    pub(crate) fn set_linkable_numbers(&mut self, ui: &mut Ui<Msg>, count: usize) {
+        self.problem_state
+            .all
+            .retain(|problem| problem.code != LINKABLE_NUMBERS);
+        if let Some(hint) = linkable_numbers_problem(count) {
+            self.problem_state.all.push(hint);
+        }
         if let Some(open) = self.open.as_mut() {
             open.problems = self.problem_state.all.clone();
         }
@@ -602,6 +665,7 @@ impl App {
             ProblemsMsg::FullReady {
                 token,
                 problems,
+                linkable_numbers,
                 validate_ms,
                 announce,
             } => {
@@ -621,7 +685,7 @@ impl App {
                     return;
                 }
                 self.problem_state.last_full_ms = validate_ms;
-                self.problem_state.all = problems;
+                self.problem_state.all = with_linkable_hint(problems, linkable_numbers);
                 if let Some(open) = self.open.as_mut() {
                     open.problems = self.problem_state.all.clone();
                 }
@@ -635,6 +699,12 @@ impl App {
                     status::set_message(ui, self.status, message.clone());
                     self.log_output(ui, message);
                 }
+            }
+            ProblemsMsg::LinkableReady { token, count } => {
+                if token != self.problem_state.generation || self.open.is_none() {
+                    return;
+                }
+                self.set_linkable_numbers(ui, count);
             }
             ProblemsMsg::SetSeverity(severity, enabled) => {
                 self.problem_state.set_severity_enabled(severity, enabled);
@@ -696,6 +766,7 @@ impl App {
                         ui.set_clipboard_text(entry.message.clone());
                         status::set_message(ui, self.status, "Copied problem message");
                     }
+                    ProblemAction::LinkNumbers => self.link_numbers_to_records(ui),
                     ProblemAction::OpenFile | ProblemAction::OpenFolder => {
                         if let Location::File { path } = &entry.problem.location {
                             let (file, _line) = split_file_line(path);
@@ -818,6 +889,8 @@ impl App {
             return;
         };
         let token = self.problem_state.generation;
+        let project_arc = Arc::clone(&open.project);
+        let refs_arc = Arc::clone(&open.refs);
         if self.problem_state.last_full_ms > SLOW_FULL_VALIDATION_MS {
             let project = open.project.clone();
             let refs = open.refs.clone();
@@ -826,9 +899,11 @@ impl App {
                 let problems = validate::validate(&project, &refs);
                 let elapsed = start.elapsed().as_millis();
                 let validate_ms = elapsed.min(u128::from(u64::MAX)) as u64;
+                let linkable_numbers = eostudio_core::link::linkable_count(&project);
                 Msg::Problems(ProblemsMsg::FullReady {
                     token,
                     problems,
+                    linkable_numbers,
                     validate_ms,
                     announce,
                 })
@@ -836,17 +911,32 @@ impl App {
             return;
         }
         let start = Instant::now();
-        let problems = validate::validate(&open.project, &open.refs);
+        let problems = validate::validate(&project_arc, &refs_arc);
         let elapsed = start.elapsed();
         let validate_ms = elapsed.as_millis().min(u128::from(u64::MAX)) as u64;
         self.problem_state.last_full_ms = validate_ms;
         self.problem_state.last_validate_us = elapsed.as_micros();
+        let existing_hint = self
+            .problem_state
+            .all
+            .iter()
+            .find(|problem| problem.code == LINKABLE_NUMBERS)
+            .cloned();
         self.problem_state.all = problems;
+        if let Some(hint) = existing_hint {
+            self.problem_state.all.push(hint);
+        }
         if let Some(open) = self.open.as_mut() {
             open.problems = self.problem_state.all.clone();
         }
         self.refresh_problems_view(ui);
         self.sync_problem_status(ui);
+        // The full linking plan is a background task even when validation is
+        // fast, so typing or opening never runs it on the UI thread.
+        ui.spawn(async move {
+            let count = eostudio_core::link::linkable_count(&project_arc);
+            Msg::Problems(ProblemsMsg::LinkableReady { token, count })
+        });
         if announce {
             let message = format!(
                 "Validated project: {} problem(s)",
@@ -1065,6 +1155,25 @@ impl App {
         let client = Point::new(rect.x - origin.x + point.x, rect.y - origin.y + point.y);
         ui[list].select(Some(row));
         let entry = self.problem_state.view[row].clone();
+        if entry.problem.code == LINKABLE_NUMBERS {
+            let menu = Menu::new()
+                .item(
+                    MenuItem::new("&Link Numbers to Records").on_click(Msg::Problems(
+                        ProblemsMsg::ContextAction {
+                            row,
+                            action: ProblemAction::LinkNumbers,
+                        },
+                    )),
+                )
+                .item(MenuItem::new("&Copy message").on_click(Msg::Problems(
+                    ProblemsMsg::ContextAction {
+                        row,
+                        action: ProblemAction::CopyMessage,
+                    },
+                )));
+            ui.popup_menu(self.form, menu, client);
+            return;
+        }
         let mut menu = Menu::new().item(MenuItem::new("&Go to").on_click(Msg::Problems(
             ProblemsMsg::ContextAction {
                 row,
@@ -1153,6 +1262,12 @@ impl App {
     }
 
     fn activate_problem_mode(&mut self, ui: &mut Ui<Msg>, problem: &Problem, preview: bool) {
+        if problem.code == LINKABLE_NUMBERS {
+            if !preview {
+                self.link_numbers_to_records(ui);
+            }
+            return;
+        }
         match &problem.location {
             Location::Map { key, x, y, .. } => {
                 let tile = match (x, y) {

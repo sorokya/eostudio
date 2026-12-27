@@ -1065,7 +1065,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config");
     let project = import_test_project_with_client(&server, &client_dir, &project_dir);
-    let (master_key, row, required_id, required_name) = project
+    let (master_key, row, required_id, required_key, required_name) = project
         .tables
         .get("skill_masters")
         .and_then(|masters| {
@@ -1080,23 +1080,40 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
                     let Value::List(reqs) = skill.get("skill_requirements")? else {
                         return None;
                     };
-                    let (slot, id) =
+                    let (slot, spell_key) =
                         reqs.iter()
                             .enumerate()
                             .find_map(|(slot, value)| match value {
-                                Value::Int(id) if *id != 0 => Some((slot, *id as u32)),
+                                Value::Ref(RefValue::Key(key)) if !key.as_str().is_empty() => {
+                                    Some((slot, key.clone()))
+                                }
+                                Value::Ref(RefValue::Dangling(id)) if *id != 0 => project
+                                    .lock
+                                    .table("spells")
+                                    .and_then(|lock| lock.key_of(*id))
+                                    .cloned()
+                                    .map(|key| (slot, key)),
+                                Value::Int(id) if *id != 0 => {
+                                    let id = u32::try_from(*id).ok()?;
+                                    project
+                                        .lock
+                                        .table("spells")
+                                        .and_then(|lock| lock.key_of(id))
+                                        .cloned()
+                                        .map(|key| (slot, key))
+                                }
                                 _ => None,
                             })?;
                     if slot != 0 {
                         return None;
                     }
-                    let spell_key = project.lock.table("spells")?.key_of(id)?.clone();
+                    let id = project.lock.table("spells")?.id_of(&spell_key)?;
                     let spell = project.tables.get("spells")?.get(&spell_key)?;
                     let name = match spell.get("name") {
                         Some(Value::Str(name)) => name.clone(),
                         _ => spell_key.to_string(),
                     };
-                    Some((key.clone(), index, id, name))
+                    Some((key.clone(), index, id, spell_key, name))
                 })
             })
         })
@@ -1227,11 +1244,15 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         result: bevel::ModalResult::Ok,
     }));
     let _ = h.render();
+    let picked_key = picked_option
+        .key
+        .clone()
+        .expect("the picked spell has a key");
     let expected = Value::List(vec![
-        Value::Int(picked_option.id),
-        Value::Int(0),
-        Value::Int(0),
-        Value::Int(0),
+        Value::Ref(RefValue::Key(picked_key)),
+        Value::Ref(RefValue::None),
+        Value::Ref(RefValue::None),
+        Value::Ref(RefValue::None),
     ]);
     {
         let open = h.app().open.as_ref().expect("project");
@@ -1274,10 +1295,10 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
             )
             .expect("required spells value"),
             Value::List(vec![
-                Value::Int(i64::from(required_id)),
-                Value::Int(0),
-                Value::Int(0),
-                Value::Int(0),
+                Value::Ref(RefValue::Key(required_key)),
+                Value::Ref(RefValue::None),
+                Value::Ref(RefValue::None),
+                Value::Ref(RefValue::None),
             ]),
             "one undo restores the original required spell slots"
         );
@@ -1402,7 +1423,7 @@ fn ux_polish_skill_master_grid_labels_distribution_and_dashes() {
         let keys: Vec<String> = fields.keys().cloned().collect();
         for key in keys {
             if key == "skill_requirements" {
-                fields.insert(key, Value::List(vec![Value::Int(0); 4]));
+                fields.insert(key, Value::List(vec![Value::Ref(RefValue::None); 4]));
             } else if key.ends_with("_requirement")
                 || matches!(key.as_str(), "str" | "int" | "wis" | "agi" | "con" | "cha")
             {

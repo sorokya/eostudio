@@ -4652,6 +4652,7 @@ fn r2_find_validation_reruns_after_stale_edit() {
     );
     let expected_problems = h.app().problem_state.all.len();
     h.send(Msg::Problems(ProblemsMsg::FullReady {
+        linkable_numbers: 0,
         token: stale_token,
         problems: vec![],
         validate_ms: 60,
