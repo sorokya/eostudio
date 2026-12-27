@@ -413,6 +413,9 @@ fn run_import_job(
     })
     .map_err(|error| error.to_string())?;
     notes.push(counts_note(&report.counts));
+    if !report.link.is_empty() {
+        notes.push(report.link.summary());
+    }
     if !report.conflicts.is_empty() {
         notes.push(format!(
             "conflicts: {} added, {} replaced, {} kept",

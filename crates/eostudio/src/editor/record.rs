@@ -8726,7 +8726,13 @@ fn grid_ref_cell(
             }
             None => ("missing reference".to_owned(), true),
         },
-        Value::Ref(RefValue::Dangling(id)) => (format!("dangling #{id}"), true),
+        Value::Ref(RefValue::Dangling(id)) => {
+            if table == Some("quests") {
+                (format!("{id} (no quest with this number)"), false)
+            } else {
+                (format!("dangling #{id}"), true)
+            }
+        }
         Value::Ref(RefValue::None) | Value::Int(0) => ("(none)".to_owned(), false),
         Value::Int(number) => {
             if let Some(table) = table
@@ -8968,7 +8974,13 @@ pub(crate) fn format_ref_value(
 ) -> (String, bool, bool) {
     match value {
         Value::Ref(RefValue::None) => ("(none)".to_owned(), false, false),
-        Value::Ref(RefValue::Dangling(id)) => (format!("missing (id {id})"), true, false),
+        Value::Ref(RefValue::Dangling(id)) => {
+            if table == Some("quests") {
+                (format!("{id} (no quest with this number)"), false, false)
+            } else {
+                (format!("missing (id {id})"), true, false)
+            }
+        }
         Value::Ref(RefValue::Key(key)) => {
             let Some(table) = table else {
                 return ("missing reference".to_owned(), true, false);

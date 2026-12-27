@@ -430,6 +430,12 @@ enum Display {
         table: String,
         text: String,
     },
+    /// A plain, non-broken value that is not a link (for example a quest
+    /// behaviour number with no quest file).
+    Free {
+        table: String,
+        text: String,
+    },
 }
 
 /// Refreshes a reference field from the current project model.
@@ -445,6 +451,7 @@ pub fn refresh_ref_field(
     *field.table.borrow_mut() = match &display {
         Display::Normal { table, .. } | Display::Broken { table, .. } => Some(table.clone()),
         Display::None { table } => table.clone(),
+        Display::Free { table, .. } => Some(table.clone()),
         Display::Disabled { .. } => None,
     };
 
@@ -524,6 +531,37 @@ pub fn refresh_ref_field(
             ui[field.clear_fix].set_visible(true);
             ui[field.clear_fix].set_enabled(enabled);
         }
+        Display::Free { table, text } => {
+            update_icon(ui, field, Some(&table), None, service);
+            let enabled = field.enabled.get();
+            ui[field.frame].set_enabled(enabled);
+            ui[field.focus].set_visible(true);
+            ui[field.focus].set_enabled(enabled);
+            ui[field.link].set_visible(false);
+            ui[field.none].set_caption(&text);
+            ui[field.none].set_enabled(true);
+            ui[field.none].set_visible(true);
+            ui[field.id].set_visible(false);
+            ui[field.drop].set_visible(true);
+            ui[field.drop].set_enabled(enabled);
+            ui[field.broken].set_visible(false);
+            ui[field.pick_fix].set_visible(false);
+            ui[field.clear_fix].set_visible(false);
+        }
+    }
+}
+
+fn missing_value_display(table: String, id: u32) -> Display {
+    if table == "quests" {
+        Display::Free {
+            table,
+            text: format!("{id} (no quest with this number)"),
+        }
+    } else {
+        Display::Broken {
+            table,
+            text: format!("missing (id {id})"),
+        }
     }
 }
 
@@ -579,10 +617,7 @@ fn classify(
                             id: Some(id),
                             icon_key,
                         },
-                        None => Display::Broken {
-                            table,
-                            text: format!("missing (id {number})"),
-                        },
+                        None => missing_value_display(table, id),
                     }
                 }
                 _ => Display::None { table: Some(table) },
@@ -613,10 +648,7 @@ fn classify(
     };
     match value {
         Value::Ref(RefValue::None) | Value::Int(0) => Display::None { table: Some(table) },
-        Value::Ref(RefValue::Dangling(id)) => Display::Broken {
-            table,
-            text: format!("missing (id {id})"),
-        },
+        Value::Ref(RefValue::Dangling(id)) => missing_value_display(table, id),
         Value::Ref(RefValue::Key(key)) => {
             if let Some((name, icon_key)) = record_name_and_icon(project, &table, &key) {
                 let id = project.lock.table(&table).and_then(|lock| lock.id_of(&key));
@@ -649,10 +681,7 @@ fn classify(
                             id: Some(id),
                             icon_key,
                         },
-                        None => Display::Broken {
-                            table,
-                            text: format!("missing (id {number})"),
-                        },
+                        None => missing_value_display(table, id),
                     }
                 }
                 None => Display::None { table: Some(table) },
@@ -1530,11 +1559,12 @@ impl App {
                     status::set_message(ui, self.status, "No reference set");
                 }
                 Value::Ref(RefValue::Dangling(id)) => {
-                    status::set_message(
-                        ui,
-                        self.status,
-                        format!("That record no longer exists (id {id})"),
-                    );
+                    let message = if info.table.as_deref() == Some("quests") {
+                        format!("{id} (no quest with this number)")
+                    } else {
+                        format!("That record no longer exists (id {id})")
+                    };
+                    status::set_message(ui, self.status, message);
                 }
                 _ => status::set_message(ui, self.status, "No reference set"),
             },

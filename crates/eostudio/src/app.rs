@@ -772,6 +772,7 @@ impl App {
             MenuMsg::FindPrevious => self.find_next(ui, false),
             MenuMsg::GoTo => self.open_go_to(ui),
             MenuMsg::Validate => self.validate_project(ui),
+            MenuMsg::LinkNumbers => self.link_numbers_to_records(ui),
             MenuMsg::UpdateSchemas => self.open_schema_update_dialog(ui),
             MenuMsg::ImportProject => self.open_import_dialog(ui),
             MenuMsg::ExportProject(format) => self.open_export_dialog(ui, format),
@@ -2416,6 +2417,34 @@ impl App {
 
     fn validate_project(&mut self, ui: &mut Ui<Msg>) {
         self.validate_project_full(ui, true);
+    }
+
+    /// Links every unresolved reference number in the whole project to its
+    /// record key as one undoable step, refreshing open documents.
+    fn link_numbers_to_records(&mut self, ui: &mut Ui<Msg>) {
+        self.finish_live_map_strokes(ui);
+        let _ = self.commit_focused_edit(ui);
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let (command, report) = eostudio_core::link::link_command(&open.project);
+        let summary = report.summary();
+        let Some(command) = command else {
+            status::set_message(ui, self.status, summary);
+            return;
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(notice) => {
+                if let Some(notice) = notice {
+                    self.log_output(ui, notice);
+                }
+                self.log_output(ui, summary.clone());
+                status::set_message(ui, self.status, summary);
+            }
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Link failed: {error}"));
+            }
+        }
     }
 
     /// Opens (or reactivates) a record editor or a placeholder document tab as a
@@ -7018,11 +7047,12 @@ impl App {
                             status::set_message(ui, self.status, "No reference set");
                         }
                         Value::Ref(RefValue::Dangling(id)) => {
-                            status::set_message(
-                                ui,
-                                self.status,
-                                format!("That record no longer exists (id {id})"),
-                            );
+                            let message = if info.table.as_deref() == Some("quests") {
+                                format!("{id} (no quest with this number)")
+                            } else {
+                                format!("That record no longer exists (id {id})")
+                            };
+                            status::set_message(ui, self.status, message);
                         }
                         _ => status::set_message(ui, self.status, "No reference set"),
                     },
@@ -9402,7 +9432,7 @@ fn project_command_touches_doc(command: &Command, document: &DocKey) -> bool {
         | Command::SetMapEntityTiles { key: map, .. } => {
             matches!(document, DocKey::Map(key) if key == map)
         }
-        Command::Composite(commands) => commands
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => commands
             .iter()
             .any(|command| project_command_touches_doc(command, document)),
         _ => false,
@@ -9462,9 +9492,11 @@ fn project_command_affects_doc(command: &Command, document: &DocKey) -> bool {
         (Command::RenameQuestKey { old, new }, DocKey::Quest(key)) => key == old || key == new,
         (Command::Schema(schema), DocKey::Schema(table)) => schema.table() == table,
         (Command::Schema(schema), DocKey::Record { table, .. }) => schema.table() == table,
-        (Command::Composite(commands), doc) => commands
-            .iter()
-            .any(|command| project_command_affects_doc(command, doc)),
+        (Command::Composite(commands), doc) | (Command::LinkNumbers { changes: commands }, doc) => {
+            commands
+                .iter()
+                .any(|command| project_command_affects_doc(command, doc))
+        }
         _ => false,
     }
 }
@@ -9643,6 +9675,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
             format!("Edit quest metadata for {}", record_name("quests", key))
         }
         Command::Schema(command) => command.label(),
+        Command::LinkNumbers { .. } => "Link Numbers to Records".to_owned(),
         Command::Composite(commands) => {
             if let Some(Command::SetValue { target, path, .. }) = commands.first()
                 && commands
@@ -9799,7 +9832,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
                 changes: vec![(*id, snapshot.as_ref().map(|snapshot| snapshot.png.clone()))],
             }]
         }
-        Command::Composite(commands) => {
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
             let mut effects = Vec::new();
             let ordered: Vec<&Command> = if applying {
                 commands.iter().collect()

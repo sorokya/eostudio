@@ -125,6 +125,7 @@ pub enum CommandId {
     Minimap,
     CommandPalette,
     Validate,
+    LinkNumbers,
     ImportProject,
     ExportVanillaServer,
     ExportVanillaClient,
@@ -189,6 +190,7 @@ impl CommandId {
         Self::Minimap,
         Self::CommandPalette,
         Self::Validate,
+        Self::LinkNumbers,
         Self::ImportProject,
         Self::ExportVanillaServer,
         Self::ExportVanillaClient,
@@ -559,6 +561,17 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         ),
         CommandId::Validate => {
             let mut s = spec("&Validate", None, None, None, Menu(MenuMsg::Validate));
+            s.enabled = false;
+            s
+        }
+        CommandId::LinkNumbers => {
+            let mut s = spec(
+                "Link &Numbers to Records",
+                None,
+                None,
+                None,
+                Menu(MenuMsg::LinkNumbers),
+            );
             s.enabled = false;
             s
         }
@@ -941,6 +954,7 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::FindPrevious
         | CommandId::GoTo
         | CommandId::Validate
+        | CommandId::LinkNumbers
         | CommandId::ExportVanillaServer
         | CommandId::ExportVanillaClient
         | CommandId::ExportEoserv

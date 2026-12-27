@@ -1213,6 +1213,8 @@ pub enum MenuMsg {
     FindPrevious,
     GoTo,
     Validate,
+    /// Link every unresolved reference number in the project to its record.
+    LinkNumbers,
     UpdateSchemas,
     ImportProject,
     ExportProject(usize),
