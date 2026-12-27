@@ -595,7 +595,12 @@ pub(crate) fn finish_pending_row_on_focus(app: &mut App, ui: &mut Ui<Msg>, new: 
         .and_then(|document| document.editor.as_ref())
         .and_then(|editor| editor.grids.get(&pending.path))
         .map(|grid| grid.grid);
-    if grid.is_some_and(|grid| new == Some(grid.id())) {
+    // The reference picker opened by the new row is still part of filling it in. Focus
+    // messages are queued, so look at where the focus is now, not only at the message.
+    if ui.contains_focus(app.ref_ui.picker.pick_list()) {
+        return;
+    }
+    if grid.is_some_and(|grid| new == Some(grid.id()) || ui.focused() == Some(grid.id())) {
         return;
     }
     finish_pending_row(app, ui);
