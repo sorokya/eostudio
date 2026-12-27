@@ -632,6 +632,7 @@ fn recovery_restores_map_paint_deleted_and_new_records_as_unsaved_edits() {
                 png: after_png.clone(),
                 format: eostudio_egf::bitmap::BitmapFormat::default_new(),
             }),
+            layers_before: Vec::new(),
         },
         coalesce: false,
     }));

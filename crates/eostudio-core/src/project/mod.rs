@@ -649,6 +649,9 @@ pub struct Project {
     pub graphics: GraphicsStore,
     /// Valid saved paint-layer stacks, keyed by frame identity.
     pub gfx_layers: IndexMap<crate::gfx_layers::GfxLayerKey, crate::gfx_layers::GfxFrameLayers>,
+    /// Stale layer stacks found at load, reported in Problems and cleared when
+    /// Save removes their files.
+    pub stale_gfx_layers: Vec<crate::gfx_layers::StaleGfxLayer>,
     /// Plain-language notices from dropping stale layers, drained by the app.
     gfx_layer_notices: Vec<String>,
     pub lock: IdLock,
@@ -756,6 +759,7 @@ impl Project {
             client_files: IndexMap::new(),
             graphics: GraphicsStore::default(),
             gfx_layers: IndexMap::new(),
+            stale_gfx_layers: Vec::new(),
             gfx_layer_notices: Vec::new(),
             lock: IdLock::new(),
             formulas: Formulas::defaults(),
@@ -2302,7 +2306,6 @@ impl Project {
             ));
         }
         load_notes.extend(lock_repair_notes);
-        load_notes.extend(loaded_layers.notes.iter().cloned());
         for schema in schemas.values() {
             for warning in &schema.warnings {
                 load_notes.push(warning.to_string());
@@ -2337,6 +2340,7 @@ impl Project {
             client_files,
             graphics,
             gfx_layers: loaded_layers.frames.clone(),
+            stale_gfx_layers: loaded_layers.stale.clone(),
             gfx_layer_notices: Vec::new(),
             lock,
             formulas,
@@ -2575,6 +2579,11 @@ impl Project {
         if let Some((path, message)) = failures.into_iter().next() {
             return Err(ProjectError::Save { path, message });
         }
+        self.stale_gfx_layers.retain(|stale| {
+            self.dirty
+                .deleted_gfx_layer_files
+                .contains(&crate::gfx_layers::layer_toml_path(&stale.key))
+        });
         Ok(())
     }
 

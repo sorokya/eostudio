@@ -772,6 +772,7 @@ fn external_png_change_then_use_disk_reloads_bitmap_undo_and_caches() {
             id: 101,
             before: Some(before),
             after: Some(after),
+            layers_before: Vec::new(),
         },
         coalesce: false,
     }));

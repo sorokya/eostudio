@@ -2314,6 +2314,27 @@ impl App {
         let notes = self
             .edit_project(|project, _| std::mem::take(&mut project.load_notes))
             .unwrap_or_default();
+        let stale_layer_messages: Vec<String> = self
+            .open
+            .as_ref()
+            .map(|open| {
+                open.project
+                    .stale_gfx_layers
+                    .iter()
+                    .map(|stale| {
+                        format!(
+                            "Dropped stale layers for {}: {}",
+                            crate::display::gfx_sheet_title(
+                                Some(&open.project),
+                                &stale.key.file,
+                                stale.key.entry_id,
+                            ),
+                            stale.reason
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.ref_project_loaded(ui);
 
         self.tree_project_loaded(ui);
@@ -2334,6 +2355,9 @@ impl App {
                 repaired_lock = true;
             }
             self.log_output(ui, note);
+        }
+        for message in stale_layer_messages {
+            self.log_output(ui, message);
         }
 
         self.settings.auto_open_in_progress = false;
@@ -4692,6 +4716,7 @@ impl App {
                 .map_target()
                 .map(|key| RecordRef::new("maps".to_owned(), key.clone()))
         });
+        let mut command = command;
         {
             let Some(open) = self.open.as_ref() else {
                 return Err("No project open".to_owned());
@@ -4699,6 +4724,9 @@ impl App {
             command
                 .validate(&open.project)
                 .map_err(|error| format!("Invalid value: {error}"))?;
+            command
+                .capture_gfx_layers(&open.project)
+                .map_err(|error| format!("Edit failed: {error}"))?;
         }
         let is_gfx = matches!(
             key,
@@ -5085,6 +5113,7 @@ impl App {
         command: Command,
         coalesce: bool,
     ) -> Result<Option<String>, String> {
+        let mut command = command;
         {
             let Some(open) = self.open.as_ref() else {
                 return Err("No project open".to_owned());
@@ -5092,6 +5121,9 @@ impl App {
             command
                 .validate(&open.project)
                 .map_err(|error| format!("Invalid value: {error}"))?;
+            command
+                .capture_gfx_layers(&open.project)
+                .map_err(|error| format!("Edit failed: {error}"))?;
         }
         let effects = command_effects(&command, true);
         let Some(applied) = self.edit_project(|project, refs| command.apply(project, refs)) else {
@@ -9982,6 +10014,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
             id,
             before,
             after,
+            ..
         } => {
             let snapshot = if applying { after } else { before };
             vec![ProjectEffect::GfxChanged {

@@ -16,7 +16,7 @@ use eostudio_egf::png::{decode_png, encode_png};
 use indexmap::IndexMap;
 use serde::Deserialize;
 
-use crate::gfx_layers::{self, GfxFrameLayers, GfxLayer, GfxLayerKey};
+use crate::gfx_layers::{self, GfxFrameLayers, GfxLayer, GfxLayerKey, StaleGfxLayer};
 use crate::gfx_paint::PaintKey;
 use crate::gfx_sheet;
 
@@ -918,7 +918,7 @@ pub(crate) struct LoadedGfxLayers {
     pub disk_bytes: BTreeMap<String, Vec<u8>>,
     pub canonical_bytes: BTreeMap<String, Vec<u8>>,
     pub broken: Vec<(String, String)>,
-    pub notes: Vec<String>,
+    pub stale: Vec<StaleGfxLayer>,
     pub stale_delete: BTreeSet<String>,
 }
 
@@ -934,7 +934,7 @@ pub(crate) fn load_gfx_layers(
         disk_bytes: BTreeMap::new(),
         canonical_bytes: BTreeMap::new(),
         broken: Vec::new(),
-        notes: Vec::new(),
+        stale: Vec::new(),
         stale_delete: BTreeSet::new(),
     };
     let mut file_set: BTreeSet<String> = graphics.files.keys().cloned().collect();
@@ -1011,10 +1011,10 @@ pub(crate) fn load_gfx_layers(
                 loaded.canonical_bytes.extend(canonical_bytes);
             }
             LoadedFrameLayers::Stale(reason) => {
-                loaded.notes.push(format!(
-                    "Dropped stale layers for a frame in {}: {reason}",
-                    key.file
-                ));
+                loaded.stale.push(StaleGfxLayer {
+                    key: key.clone(),
+                    reason: reason.clone(),
+                });
                 let toml_path = gfx_layers::layer_toml_path(&key);
                 loaded.stale_delete.insert(toml_path);
                 if let Some(paths) = files_by_key.get(&key) {

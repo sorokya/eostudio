@@ -85,6 +85,15 @@ impl GfxFrameLayers {
     }
 }
 
+/// A layer stack found on disk that no longer matches its flattened frame
+/// picture, kept so validation and Output can name the graphic until Save
+/// removes the stale files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaleGfxLayer {
+    pub key: GfxLayerKey,
+    pub reason: String,
+}
+
 /// Project-relative directory holding one entry's layer files.
 pub fn layer_dir(file: &str, entry_id: u32) -> String {
     format!("gfx/{file}/layers/{entry_id}")

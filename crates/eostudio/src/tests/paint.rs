@@ -560,11 +560,11 @@ fn r3_paint_layers_saved_reloaded_flattened_and_stale_dropped() {
     assert!(reloaded.gfx_frame_layers(&layer_key).is_none());
     assert!(
         reloaded
-            .load_notes
+            .stale_gfx_layers
             .iter()
-            .any(|note| note.contains("Dropped stale layers")),
-        "stale drop message: {:?}",
-        reloaded.load_notes
+            .any(|stale| stale.key == layer_key && stale.reason.contains("no longer match")),
+        "stale layer record: {:?}",
+        reloaded.stale_gfx_layers
     );
     assert!(
         reloaded.is_dirty(),
@@ -641,6 +641,7 @@ fn r3_paint_replacing_frame_in_app_drops_stale_layers_with_message() {
             id: frame.resource,
             before: Some(before),
             after: Some(after),
+            layers_before: Vec::new(),
         },
         coalesce: false,
     }));
@@ -2061,4 +2062,420 @@ fn perf_paint_stroke_step_and_frame_switch_on_largest_sheet() {
         16.0,
         true,
     );
+}
+
+fn snapshot_resource(h: &Harness<App>, file: &str, resource: u32) -> GfxSnapshot {
+    let open = h.app().open.as_ref().expect("open project");
+    let format = open
+        .project
+        .gfx_format(file, resource)
+        .cloned()
+        .expect("resource format");
+    GfxSnapshot {
+        png: project_png(h, file, resource),
+        format,
+    }
+}
+
+fn apply_gfx_command(h: &mut Harness<App>, doc: &DocKey, command: Command) {
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command,
+        coalesce: false,
+    }));
+    let _ = h.render();
+}
+
+fn add_layer_to_current_frame(
+    h: &mut Harness<App>,
+    key: &DocKey,
+) -> eostudio_core::gfx_layers::GfxLayerKey {
+    let paint = paint_doc(h, key);
+    let frame = &paint.frames[paint.current_frame];
+    let layer_key = eostudio_core::gfx_layers::GfxLayerKey::new(
+        paint.file.clone(),
+        paint.entry_id,
+        frame.resource,
+        frame.slice,
+    );
+    h.send(Msg::Paint(PaintMsg::LayerAction {
+        doc: key.clone(),
+        action: PaintLayerAction::Add,
+    }));
+    let _ = h.render();
+    assert_eq!(paint_doc(h, key).layers.len(), 2);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .gfx_frame_layers(&layer_key)
+            .is_some(),
+        "adding a layer stores the layer stack"
+    );
+    layer_key
+}
+
+fn assert_layer_present(h: &Harness<App>, layer_key: &eostudio_core::gfx_layers::GfxLayerKey) {
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .gfx_frame_layers(layer_key)
+            .is_some(),
+        "layer stack {layer_key:?} is present in the project"
+    );
+}
+
+fn assert_layer_absent(h: &Harness<App>, layer_key: &eostudio_core::gfx_layers::GfxLayerKey) {
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .gfx_frame_layers(layer_key)
+            .is_none(),
+        "layer stack {layer_key:?} was dropped in the project"
+    );
+}
+
+fn assert_layer_saved_on_disk(
+    project_dir: &Path,
+    layer_key: &eostudio_core::gfx_layers::GfxLayerKey,
+) {
+    let root = project_dir.to_string_lossy().into_owned();
+    let loaded = Project::load(&NativeFs, &root).expect("reload project");
+    let frame = loaded
+        .gfx_frame_layers(layer_key)
+        .expect("saved layer stack");
+    assert_eq!(frame.layers.len(), 2, "saved stack keeps both layers");
+}
+
+#[test]
+fn r3_paint_undo_restores_layers_after_replace_clear_delete_and_frame_move() {
+    let Some((mut h, temp, _hooks, _project)) = g1_import_project_full("r3-paint-undo-layers")
+    else {
+        eprintln!(
+            "skipping r3_paint_undo_restores_layers_after_replace_clear_delete_and_frame_move: test data is missing"
+        );
+        return;
+    };
+    let project_dir = temp.path.join("project");
+    let key = open_paint(&mut h, "gfx021", 7);
+    let frame = frame_snap(&h, &key, 0);
+    let layer_key = add_layer_to_current_frame(&mut h, &key);
+    let before = snapshot_resource(&h, "gfx021", frame.resource);
+    let dims = project_image(&h, "gfx021", frame.resource);
+    let replacing = GfxSnapshot {
+        png: encode_png(
+            &Rgba8Image::new(
+                dims.width,
+                dims.height,
+                [11, 22, 33, 255].repeat((dims.width * dims.height) as usize),
+            )
+            .expect("image"),
+        )
+        .expect("png"),
+        format: before.format.clone(),
+    };
+    let clearing = GfxSnapshot {
+        png: encode_png(
+            &Rgba8Image::new(
+                dims.width,
+                dims.height,
+                [0, 0, 0, 255].repeat((dims.width * dims.height) as usize),
+            )
+            .expect("image"),
+        )
+        .expect("png"),
+        format: before.format.clone(),
+    };
+    let frame1 = frame_snap(&h, &key, 1);
+    let before1 = snapshot_resource(&h, "gfx021", frame1.resource);
+
+    let operations: Vec<(&str, Command)> = vec![
+        (
+            "replace",
+            Command::SetGfxBitmap {
+                file: "gfx021".to_owned(),
+                id: frame.resource,
+                before: Some(before.clone()),
+                after: Some(replacing),
+                layers_before: Vec::new(),
+            },
+        ),
+        (
+            "clear",
+            Command::SetGfxBitmap {
+                file: "gfx021".to_owned(),
+                id: frame.resource,
+                before: Some(before.clone()),
+                after: Some(clearing),
+                layers_before: Vec::new(),
+            },
+        ),
+        (
+            "delete",
+            Command::SetGfxBitmap {
+                file: "gfx021".to_owned(),
+                id: frame.resource,
+                before: Some(before.clone()),
+                after: None,
+                layers_before: Vec::new(),
+            },
+        ),
+        (
+            "move",
+            Command::Composite(vec![
+                Command::SetGfxBitmap {
+                    file: "gfx021".to_owned(),
+                    id: frame.resource,
+                    before: Some(before.clone()),
+                    after: Some(before1.clone()),
+                    layers_before: Vec::new(),
+                },
+                Command::SetGfxBitmap {
+                    file: "gfx021".to_owned(),
+                    id: frame1.resource,
+                    before: Some(before1.clone()),
+                    after: Some(before.clone()),
+                    layers_before: Vec::new(),
+                },
+            ]),
+        ),
+    ];
+
+    for (name, command) in operations {
+        apply_gfx_command(&mut h, &key, command);
+        assert_layer_absent(&h, &layer_key);
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+        assert_layer_present(&h, &layer_key);
+        h.send(Msg::Menu(MenuMsg::Redo));
+        let _ = h.render();
+        assert_layer_absent(&h, &layer_key);
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+        assert_layer_present(&h, &layer_key);
+        h.send(Msg::Menu(MenuMsg::Save));
+        let _ = h.render();
+        assert_layer_saved_on_disk(&project_dir, &layer_key);
+        let _ = name;
+    }
+}
+
+#[test]
+fn r3_paint_effect_shared_bitmap_keeps_other_frames_layers() {
+    let Some((mut h, temp, _hooks, _project)) = g1_import_project_full("r3-paint-shared-bitmap")
+    else {
+        eprintln!(
+            "skipping r3_paint_effect_shared_bitmap_keeps_other_frames_layers: test data is missing"
+        );
+        return;
+    };
+    let key = open_paint(&mut h, "gfx024", 1);
+    let frames: Vec<_> = paint_doc(&h, &key)
+        .frames
+        .iter()
+        .enumerate()
+        .map(|(index, frame)| (index, frame.resource, frame.slice, frame.caption.clone()))
+        .collect();
+    let (first_index, resource, first_slice) = frames
+        .iter()
+        .find_map(|(index, resource, slice, _)| {
+            if *slice != 1 {
+                return None;
+            }
+            frames
+                .iter()
+                .any(|(_, other, other_slice, _)| other == resource && *other_slice == 2)
+                .then_some((*index, *resource, *slice))
+        })
+        .expect("an effect bitmap with slices 1 and 2");
+    let second_slice = 2usize;
+    let second_index = frames
+        .iter()
+        .find(|(_, r, slice, _)| *r == resource && *slice == second_slice)
+        .map(|(index, _, _, _)| *index)
+        .expect("second frame");
+    let key_first = eostudio_core::gfx_layers::GfxLayerKey::new("gfx024", 1, resource, first_slice);
+    let key_second =
+        eostudio_core::gfx_layers::GfxLayerKey::new("gfx024", 1, resource, second_slice);
+    let switch = |h: &mut Harness<App>, index: usize| {
+        let cell = paint_doc(h, &key).frame_cell_center(index).expect("cell");
+        h.send(Msg::Paint(PaintMsg::FrameMouse {
+            doc: key.clone(),
+            event: mouse_with(
+                MouseKind::Down(bevel::MouseButton::Left),
+                cell,
+                bevel::MouseButton::Left,
+                Modifiers::NONE,
+            ),
+        }));
+        let _ = h.render();
+        assert_eq!(paint_doc(h, &key).current_frame, index);
+    };
+
+    switch(&mut h, first_index);
+    add_layer_to_current_frame(&mut h, &key);
+    paint_pixel_click(&mut h, &key, 1, 1);
+    let slice_rect = paint_doc(&h, &key).frames[first_index].rect;
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .gfx_frame_layers(&key_first)
+            .is_some()
+    );
+    switch(&mut h, second_index);
+    add_layer_to_current_frame(&mut h, &key);
+    paint_pixel_click(&mut h, &key, 2, 2);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .gfx_frame_layers(&key_first)
+            .is_some(),
+        "editing slice {second_slice} must not drop slice {first_slice} layers"
+    );
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .gfx_frame_layers(&key_second)
+            .is_some()
+    );
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let root = temp.path.join("project");
+    let root = root.to_string_lossy().into_owned();
+    let loaded = Project::load(&NativeFs, &root).expect("reload");
+    let first = loaded
+        .gfx_frame_layers(&key_first)
+        .expect("first slice layers survive save and reload");
+    let second = loaded
+        .gfx_frame_layers(&key_second)
+        .expect("second slice layers survive save and reload");
+    assert_eq!(first.layers.len(), 2);
+    assert_eq!(second.layers.len(), 2);
+    assert!(
+        loaded.load_notes.iter().all(|note| !note.contains("stale")),
+        "no stale-layer notice for shared bitmap: {:?}",
+        loaded.load_notes
+    );
+    let _ = slice_rect;
+}
+
+#[test]
+fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
+    let temp = TempDir::new("r3-paint-stale-load");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Stale Layers").expect("preset");
+    let format = eostudio_egf::bitmap::BitmapFormat::default_new();
+    let image = Rgba8Image::new(2, 2, [0, 200, 0, 255].repeat(4)).expect("image");
+    project
+        .gfx_insert_image("gfx003", 7, &image, format)
+        .expect("bitmap");
+    let root = project_dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save project");
+    let key = eostudio_core::gfx_layers::GfxLayerKey::new("gfx003", 7, 7, 0);
+    let frame = eostudio_core::gfx_layers::GfxFrameLayers {
+        rect: eostudio_core::gfx_sheet::SheetRect::new(0, 0, 2, 2),
+        layers: vec![eostudio_core::gfx_layers::GfxLayer {
+            name: "Top".to_owned(),
+            visible: true,
+            image: Rgba8Image::new(2, 2, [200, 0, 0, 255].repeat(4)).expect("layer"),
+        }],
+    };
+    let toml_path = project_dir.join(eostudio_core::gfx_layers::layer_toml_path(&key));
+    let png_path = project_dir.join(eostudio_core::gfx_layers::layer_png_path(&key, 0));
+    fs::create_dir_all(toml_path.parent().expect("parent")).expect("layers dir");
+    fs::write(
+        &toml_path,
+        eostudio_core::gfx_layers::layers_toml(&key, &frame),
+    )
+    .expect("write toml");
+    fs::write(
+        &png_path,
+        eostudio_egf::png::encode_png(&frame.layers[0].image).expect("encode"),
+    )
+    .expect("write png");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let title = {
+        let open = h.app().open.as_ref().expect("open");
+        crate::display::gfx_sheet_title(Some(&open.project), "gfx003", 7)
+    };
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.contains(&title) && line.to_ascii_lowercase().contains("stale")),
+        "Output names the graphic and stale layers: {:?}",
+        h.app().output_lines
+    );
+    let problems = &h.app().problem_state.all;
+    assert!(
+        problems.iter().any(|problem| {
+            problem.code == eostudio_core::validate::STALE_LAYERS
+                && crate::display::problem_location(
+                    h.app().open.as_ref().map(|open| open.project.as_ref()),
+                    problem,
+                ) == title
+        }),
+        "Problems lists the stale layers for {title}: {problems:?}"
+    );
+    assert!(toml_path.exists(), "stale toml is not deleted before Save");
+    assert!(png_path.exists(), "stale png is not deleted before Save");
+
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(!toml_path.exists(), "Save removes the stale toml");
+    assert!(!png_path.exists(), "Save removes the stale png");
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .stale_gfx_layers
+            .is_empty(),
+        "Save clears the stale layer record"
+    );
+    h.send(Msg::Problems(crate::msg::ProblemsMsg::Validate));
+    let _ = h.render();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h
+        .app()
+        .problem_state
+        .all
+        .iter()
+        .any(|problem| problem.code == eostudio_core::validate::STALE_LAYERS)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "stale layer warning clears after Save"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
 }

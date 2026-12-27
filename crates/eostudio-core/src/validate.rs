@@ -41,6 +41,9 @@ pub const MISSING_REF: &str = "missing-ref";
 pub const UNREADABLE_REF: &str = "unreadable-ref";
 /// The stable code for a project file that could not be read or parsed.
 pub const BROKEN_FILE: &str = "broken-file";
+/// The stable code for saved frame layer files that no longer match the
+/// flattened frame picture and will be removed on Save.
+pub const STALE_LAYERS: &str = "stale-layers";
 /// The stable code for a project file that still has Git conflict markers.
 pub const MERGE_CONFLICT: &str = "merge-conflict";
 /// The stable code for a value outside its schema bounds.
@@ -87,6 +90,7 @@ pub const CODE_NAMES: &[&str] = &[
     MISSING_REF,
     UNREADABLE_REF,
     BROKEN_FILE,
+    STALE_LAYERS,
     MERGE_CONFLICT,
     VALUE_OUT_OF_BOUNDS,
     VALUE_OUT_OF_RANGE,
@@ -229,6 +233,21 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
                 path: location_path,
             },
             message,
+        );
+    }
+
+    for stale in &project.stale_gfx_layers {
+        push(
+            &mut problems,
+            Severity::Warning,
+            STALE_LAYERS,
+            Location::File {
+                path: crate::gfx_layers::layer_toml_path(&stale.key),
+            },
+            format!(
+                "Stale layer files will be removed on Save: {}",
+                stale.reason
+            ),
         );
     }
 
