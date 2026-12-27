@@ -479,3 +479,220 @@ fn r2_records_attached_tabs_always_show_and_first_edit_creates_record() {
     }
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(false));
 }
+
+#[test]
+fn r2_records_attach_to_npc_sets_type_and_link_and_asks_before_replacing() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-attach", 1024, 768) else {
+        eprintln!(
+            "skipping r2_records_attach_to_npc_sets_type_and_link_and_asks_before_replacing: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let shop_key = project
+        .tables
+        .get("shops")
+        .and_then(|records| records.keys().next())
+        .expect("a shop")
+        .clone();
+    let target_table_shop = RecordRef::new("shops", shop_key.clone());
+    let npcs = project.tables.get("npcs").expect("npcs");
+    let is_empty_ref = |value: Option<&Value>| {
+        matches!(
+            value,
+            None | Some(Value::Ref(RefValue::None)) | Some(Value::Int(0))
+        )
+    };
+    let free_key = npcs
+        .iter()
+        .find(|(_, record)| is_empty_ref(record.get("behavior_id")))
+        .map(|(key, _)| key.clone())
+        .expect("an NPC with no link");
+    let linked_key = npcs
+        .iter()
+        .find(|(key, record)| {
+            *key != &free_key
+                && matches!(
+                    record.get("behavior_id"),
+                    Some(Value::Ref(RefValue::Key(_)))
+                )
+                && record.get("behavior_id") != Some(&Value::Ref(RefValue::Key(shop_key.clone())))
+        })
+        .map(|(key, _)| key.clone())
+        .expect("an NPC linked to another record");
+    let shop_doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
+    settle(&mut h);
+    let button = w2_editor(&h, &shop_doc)
+        .references
+        .attach_button
+        .expect("Attach to NPC button on the shop");
+    assert_eq!(h.ui()[button].caption(), "Attach to NPC\u{2026}");
+    h.click_widget(button);
+    settle(&mut h);
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open(), "Attach opens the NPC picker");
+    let entries = h
+        .app()
+        .ref_ui
+        .picker
+        .entries()
+        .expect("attach picker entries")
+        .to_vec();
+    let free_row = entries
+        .iter()
+        .position(|entry| entry.key.as_ref() == Some(&free_key))
+        .expect("free NPC listed");
+    h.send(Msg::Ref(RefMsg::Picked(free_row)));
+    settle(&mut h);
+    let source = RecordRef::new("npcs", free_key.clone());
+    let old_type = edit::value_at(&project, &source, &FieldPath::new("type")).unwrap();
+    let old_link = edit::value_at(&project, &source, &FieldPath::new("behavior_id")).unwrap();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &source, &FieldPath::new("type")).unwrap(),
+            Value::Enum("Shop".to_owned())
+        );
+        assert_eq!(
+            edit::value_at(&open.project, &source, &FieldPath::new("behavior_id")).unwrap(),
+            Value::Ref(RefValue::Key(shop_key.clone()))
+        );
+    }
+    // Undo/redo in the shop tab undo both fields together.
+    h.focus_widget(button);
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &source, &FieldPath::new("type")).unwrap(),
+            old_type
+        );
+        assert_eq!(
+            edit::value_at(&open.project, &source, &FieldPath::new("behavior_id")).unwrap(),
+            old_link
+        );
+    }
+    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &source, &FieldPath::new("type")).unwrap(),
+            Value::Enum("Shop".to_owned())
+        );
+    }
+
+    // Choosing an NPC that already has a link asks before replacing it.
+    let source_linked = RecordRef::new("npcs", linked_key.clone());
+    let linked_old_type =
+        edit::value_at(&project, &source_linked, &FieldPath::new("type")).unwrap();
+    let linked_old_link =
+        edit::value_at(&project, &source_linked, &FieldPath::new("behavior_id")).unwrap();
+    h.click_widget(button);
+    settle(&mut h);
+    let linked_row = entries
+        .iter()
+        .position(|entry| entry.key.as_ref() == Some(&linked_key))
+        .expect("linked NPC listed");
+    h.send(Msg::Ref(RefMsg::Picked(linked_row)));
+    settle(&mut h);
+    assert!(
+        h.app().pending_attach.is_some(),
+        "replacing an existing link asks first"
+    );
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().unwrap().project,
+            &source_linked,
+            &FieldPath::new("behavior_id")
+        )
+        .unwrap(),
+        linked_old_link,
+        "nothing changes before the answer"
+    );
+    h.send(Msg::Ref(RefMsg::AttachConfirmResult(
+        bevel::ModalResult::No,
+    )));
+    settle(&mut h);
+    assert!(h.app().pending_attach.is_none());
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().unwrap().project,
+            &source_linked,
+            &FieldPath::new("behavior_id")
+        )
+        .unwrap(),
+        linked_old_link
+    );
+    // Yes replaces the link in one undo step.
+    h.click_widget(button);
+    settle(&mut h);
+    h.send(Msg::Ref(RefMsg::Picked(linked_row)));
+    settle(&mut h);
+    h.send(Msg::Ref(RefMsg::AttachConfirmResult(
+        bevel::ModalResult::Yes,
+    )));
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &source_linked, &FieldPath::new("type")).unwrap(),
+            Value::Enum("Shop".to_owned())
+        );
+        assert_eq!(
+            edit::value_at(
+                &open.project,
+                &source_linked,
+                &FieldPath::new("behavior_id")
+            )
+            .unwrap(),
+            Value::Ref(RefValue::Key(shop_key.clone()))
+        );
+    }
+    h.focus_widget(button);
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &source_linked, &FieldPath::new("type")).unwrap(),
+            linked_old_type
+        );
+        assert_eq!(
+            edit::value_at(
+                &open.project,
+                &source_linked,
+                &FieldPath::new("behavior_id")
+            )
+            .unwrap(),
+            linked_old_link
+        );
+    }
+
+    // Inns and skill masters have the same schema-driven attach action.
+    let _ = target_table_shop;
+    for table in ["inns", "skill_masters"] {
+        let key = project
+            .tables
+            .get(table)
+            .and_then(|records| records.keys().next())
+            .unwrap_or_else(|| panic!("a {table} record"))
+            .clone();
+        let doc = DocKey::Record {
+            table: table.to_owned(),
+            key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        settle(&mut h);
+        let button = w2_editor(&h, &doc)
+            .references
+            .attach_button
+            .unwrap_or_else(|| panic!("Attach to NPC button on {table}"));
+        assert_eq!(h.ui()[button].caption(), "Attach to NPC\u{2026}");
+    }
+}

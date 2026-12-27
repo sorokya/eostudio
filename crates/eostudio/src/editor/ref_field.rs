@@ -33,8 +33,9 @@ use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::record::{RefValue, Value};
 use eostudio_core::schema::{FieldLookup, FieldRef};
 
-use crate::app::App;
+use crate::app::{App, PendingAttach};
 use crate::documents::{DocKey, Document};
+use crate::editor::associations::AttachSpec;
 use crate::editor::record::{self, FieldBinding};
 use crate::msg::{EditorMsg, Msg, RefMsg};
 use crate::shell::status;
@@ -852,6 +853,15 @@ pub struct PickerSession {
     filter: String,
     lookup: Option<FieldLookup>,
     allow_create: bool,
+    attach: Option<AttachSession>,
+}
+
+/// Picker state for "Attach to <source>...": picking a source record sets its
+/// discriminator and reference fields to point at the target record.
+#[derive(Debug, Clone)]
+pub(crate) struct AttachSession {
+    pub spec: AttachSpec,
+    pub target_key: Key,
 }
 
 /// The reusable table picker backed by one form-level `PickList`.
@@ -903,6 +913,7 @@ impl RecordPicker {
             filter: filter_text.clone(),
             lookup: None,
             allow_create,
+            attach: None,
         };
         rebuild_picker_session(ui, self.pick, project, service, &mut session);
         ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
@@ -947,6 +958,7 @@ impl RecordPicker {
             filter: filter_text.clone(),
             lookup: Some(lookup.clone()),
             allow_create,
+            attach: None,
         };
         rebuild_picker_session(ui, self.pick, project, service, &mut session);
         ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
@@ -972,6 +984,46 @@ impl RecordPicker {
             }
         };
         ui[self.pick].select(selected);
+        self.session = Some(session);
+    }
+
+    /// Opens the picker to choose the source record (for example an NPC) to
+    /// attach this record to.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_attach(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        project: &Project,
+        service: Option<&ThumbService>,
+        doc: DocKey,
+        target_key: Key,
+        spec: &AttachSpec,
+        anchor: Rect,
+    ) {
+        let mut base = build_picker_base(project, &spec.source_table, service);
+        if base.first().is_some_and(|entry| entry.key.is_none()) {
+            base.remove(0);
+        }
+        let mut session = PickerSession {
+            doc,
+            path: FieldPath::default(),
+            entries: Vec::new(),
+            value_kind: PickerValueKind::Reference,
+            table: spec.source_table.clone(),
+            base,
+            filter: String::new(),
+            lookup: None,
+            allow_create: false,
+            attach: Some(AttachSession {
+                spec: spec.clone(),
+                target_key,
+            }),
+        };
+        rebuild_picker_session(ui, self.pick, project, service, &mut session);
+        ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
+        ui.open_pick_list(self.pick, anchor);
+        ui[self.pick].set_filter("");
+        ui[self.pick].select(Some(0));
         self.session = Some(session);
     }
 
@@ -1428,6 +1480,18 @@ impl App {
                 let Some(entry) = session.entries.get(index) else {
                     return;
                 };
+                if let Some(attach) = session.attach.clone() {
+                    if let Some(source_key) = entry.key.clone() {
+                        self.attach_picked(
+                            ui,
+                            &session.doc,
+                            &attach.target_key,
+                            &attach.spec,
+                            source_key,
+                        );
+                    }
+                    return;
+                }
                 if let Some(name) = entry.create_name.clone() {
                     self.pick_create_record(ui, &session, &name);
                     return;
@@ -1513,6 +1577,9 @@ impl App {
                     self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
                     self.focus_ref_field(ui, &session.doc, &session.path);
                 }
+            }
+            RefMsg::AttachConfirmResult(result) => {
+                self.finish_attach_confirm(ui, result);
             }
             RefMsg::Cancelled => {
                 let Some(session) = self.ref_ui.picker.take_session() else {
@@ -1977,6 +2044,222 @@ impl App {
             );
             self.refresh_project_tree_model(ui);
             self.focus_ref_field(ui, &session.doc, &session.path);
+        }
+    }
+
+    pub(crate) fn open_attach_picker(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: DocKey,
+        anchor: Option<Rect>,
+    ) -> bool {
+        let Some(open) = self.open.as_ref() else {
+            return false;
+        };
+        let Some(target_key) = (match &doc {
+            DocKey::Record { key, .. } => Some(key.clone()),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let Some((table, anchor)) = self
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| {
+                let button = editor.references.attach_button?;
+                let rect = ui.widget_rect(button)?;
+                let origin = ui.form_client_origin(self.form)?;
+                Some((
+                    editor.target.table.clone(),
+                    Some(rect.translate(Point::new(-origin.x, -origin.y))),
+                ))
+            })
+        else {
+            return false;
+        };
+        let anchor = anchor
+            .or(Some(Rect::new(8, 8, 240, 21)))
+            .unwrap_or(Rect::new(8, 8, 240, 21));
+        let Some(spec) = crate::editor::associations::attach_specs(&open.project, &table)
+            .into_iter()
+            .next()
+        else {
+            status::set_message(
+                ui,
+                self.status,
+                "This record cannot be attached to another record",
+            );
+            return false;
+        };
+        let service = self.ref_ui.service.as_ref();
+        let picker = &mut self.ref_ui.picker;
+        picker.open_attach(ui, &open.project, service, doc, target_key, &spec, anchor);
+        true
+    }
+
+    fn attach_picked(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        target_key: &Key,
+        spec: &AttachSpec,
+        source_key: Key,
+    ) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let source = RecordRef::new(spec.source_table.clone(), source_key.clone());
+        let ref_path = FieldPath::new(spec.source_field.clone());
+        let disc_path = FieldPath::new(spec.discriminator_field.clone());
+        let new_ref = Value::Ref(RefValue::Key(target_key.clone()));
+        let new_disc = Value::Enum(spec.discriminator_value.clone());
+        let old_ref =
+            edit::value_at(&project, &source, &ref_path).unwrap_or(Value::Ref(RefValue::None));
+        let old_disc =
+            edit::value_at(&project, &source, &disc_path).unwrap_or(Value::Enum(String::new()));
+        if old_ref == new_ref && old_disc == new_disc {
+            status::set_message(ui, self.status, "Already attached");
+            return;
+        }
+        let has_existing = !matches!(
+            old_ref,
+            Value::Ref(RefValue::None) | Value::Int(0) | Value::Ref(RefValue::Dangling(_))
+        );
+        if has_existing && old_ref != new_ref {
+            let target_table = match &doc {
+                DocKey::Record { table, .. } => table.clone(),
+                _ => String::new(),
+            };
+            let target_name = crate::display::record_name(&project, &target_table, target_key);
+            let source_name =
+                crate::display::record_name(&project, &spec.source_table, &source_key);
+            let source_table_title = crate::display::table_singular_title(&spec.source_table);
+            let old_label = match &old_ref {
+                Value::Ref(RefValue::Key(key)) => {
+                    let old_table = edit::reference_info(&project, &source, &ref_path)
+                        .ok()
+                        .flatten()
+                        .and_then(|info| info.table);
+                    old_table
+                        .map(|table| crate::display::record_name(&project, &table, key))
+                        .unwrap_or_else(|| {
+                            crate::display::record_name(&project, &target_table, key)
+                        })
+                }
+                Value::Ref(RefValue::Dangling(id)) => format!("missing record ({id})"),
+                Value::Int(id) => format!("record {id}"),
+                _ => "another record".to_owned(),
+            };
+            let text = format!(
+                "{source_table_title} {source_name} already opens {old_label}. Replace it with {target_name}?"
+            );
+            self.pending_attach = Some(PendingAttach {
+                doc: doc.clone(),
+                target_key: target_key.clone(),
+                source_key,
+                spec: spec.clone(),
+            });
+            let form = ui.message_box(
+                self.form,
+                &text,
+                "Replace Link",
+                bevel::MessageIcon::Warning,
+                bevel::MessageButtons::YesNo,
+                |result| Msg::Ref(RefMsg::AttachConfirmResult(result)),
+            );
+            self.attach_prompt_form = Some(form);
+            return;
+        }
+        self.apply_attach(ui, doc, target_key, &source_key, spec);
+    }
+
+    fn finish_attach_confirm(&mut self, ui: &mut Ui<Msg>, result: bevel::ModalResult) {
+        if let Some(form) = self.attach_prompt_form.take() {
+            ui.close(form);
+        }
+        let Some(pending) = self.pending_attach.take() else {
+            return;
+        };
+        if result == bevel::ModalResult::Yes {
+            self.apply_attach(
+                ui,
+                &pending.doc,
+                &pending.target_key,
+                &pending.source_key,
+                &pending.spec,
+            );
+        }
+    }
+
+    fn apply_attach(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        target_key: &Key,
+        source_key: &Key,
+        spec: &AttachSpec,
+    ) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let source = RecordRef::new(spec.source_table.clone(), source_key.clone());
+        let ref_path = FieldPath::new(spec.source_field.clone());
+        let disc_path = FieldPath::new(spec.discriminator_field.clone());
+        let new_ref = Value::Ref(RefValue::Key(target_key.clone()));
+        let new_disc = Value::Enum(spec.discriminator_value.clone());
+        let mut commands = Vec::new();
+        let old_disc =
+            edit::value_at(&project, &source, &disc_path).unwrap_or(Value::Enum(String::new()));
+        if old_disc != new_disc {
+            commands.push(Command::SetValue {
+                target: source.clone(),
+                path: disc_path,
+                old: old_disc,
+                new: new_disc,
+            });
+        }
+        let old_ref =
+            edit::value_at(&project, &source, &ref_path).unwrap_or(Value::Ref(RefValue::None));
+        if old_ref != new_ref {
+            commands.push(Command::SetValue {
+                target: source,
+                path: ref_path,
+                old: old_ref,
+                new: new_ref,
+            });
+        }
+        let command = match commands.len() {
+            0 => {
+                status::set_message(ui, self.status, "Already attached");
+                return;
+            }
+            1 => commands.remove(0),
+            _ => Command::Composite(commands),
+        };
+        match self.execute_command(ui, doc, command, false) {
+            Ok(()) => {
+                self.refresh_open_record_editors(ui);
+                let button = self
+                    .documents
+                    .iter()
+                    .find(|document| &document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .and_then(|editor| editor.references.attach_button);
+                if let Some(button) = button {
+                    ui.focus(button);
+                }
+                status::set_message(
+                    ui,
+                    self.status,
+                    format!(
+                        "Attached to {}",
+                        crate::display::record_name(&project, &spec.source_table, source_key)
+                    ),
+                );
+            }
+            Err(message) => status::set_message(ui, self.status, message),
         }
     }
 

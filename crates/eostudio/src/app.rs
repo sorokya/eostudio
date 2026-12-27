@@ -163,6 +163,15 @@ fn binding_focus_id(binding: &FieldBinding) -> WidgetId {
     }
 }
 
+/// A pending Attach to NPC replacement confirmation.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingAttach {
+    pub doc: DocKey,
+    pub target_key: Key,
+    pub source_key: Key,
+    pub spec: crate::editor::associations::AttachSpec,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PendingAppClose {
     Project,
@@ -370,6 +379,10 @@ pub struct App {
     pub(crate) map_edit_choices: Vec<crate::map_edit::entity_edit::EditChoice>,
     /// The pending Create Return Warp prompt/conflict dialog.
     pub(crate) pending_return_warp: Option<crate::map_edit::warps::PendingReturnWarp>,
+    /// Pending Attach to NPC replacement confirmation, if any.
+    pub(crate) pending_attach: Option<PendingAttach>,
+    /// The open Replace Link message box form, closed on its result.
+    pub(crate) attach_prompt_form: Option<bevel::FormId>,
     /// Last map picked as a warp destination, used to start the coordinate picker.
     pub(crate) last_picked_map: Option<Key>,
     /// Shared document/record/quest/map Back/Forward history.
@@ -620,6 +633,8 @@ impl Application for App {
             paste_exact_replace: false,
             map_edit_choices: Vec::new(),
             pending_return_warp: None,
+            pending_attach: None,
+            attach_prompt_form: None,
             last_picked_map: None,
             nav_history: crate::map_edit::history::NavigationHistory::new(),
             navigating_history: false,
@@ -3928,7 +3943,7 @@ impl App {
 
     /// Refreshes every open record editor, for example after a `formulas.toml`
     /// edit changes the derived-stat curve of an open class record.
-    fn refresh_open_record_editors(&mut self, ui: &mut Ui<Msg>) {
+    pub(crate) fn refresh_open_record_editors(&mut self, ui: &mut Ui<Msg>) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
@@ -7502,6 +7517,10 @@ impl App {
                         status::set_message(ui, self.status, format!("Edit failed: {error}"));
                     }
                 }
+            }
+            EditorMsg::AttachSource { doc } => {
+                let anchor = None;
+                self.open_attach_picker(ui, doc, anchor);
             }
             EditorMsg::OpenSource { source, state } => match source {
                 Source::Record { table, key } => self.open_record_ref(ui, &table, &key),

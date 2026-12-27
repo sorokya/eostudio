@@ -1218,6 +1218,8 @@ pub enum RefMsg {
     Picked(usize),
     /// The picker was dismissed without a pick.
     Cancelled,
+    /// The Replace Link prompt closed with Yes or No.
+    AttachConfirmResult(ModalResult),
     /// Clear a reference to `(none)`.
     Clear { doc: DocKey, path: FieldPath },
     /// A background thumbnail finished decoding.
@@ -1708,6 +1710,9 @@ pub enum EditorMsg {
         path: FieldPath,
         delta: i32,
     },
+    /// Open the picker to attach this record to a source record through a
+    /// schema polymorphic reference (for example Attach to NPC).
+    AttachSource { doc: DocKey },
     /// Open the record a reference field points at.
     OpenRef { doc: DocKey, path: FieldPath },
     /// Open the source record of a "Used by" row, optionally at a quest state.

@@ -106,6 +106,8 @@ const SECTION_COLUMN_MIN_WIDTH: i32 = 620;
 /// header's available height instead of pushing the tabs down.
 const REFERENCES_HEADING_HEIGHT: i32 = 14;
 const REFERENCES_LIST_TOP: i32 = 17;
+const REFERENCES_ATTACH_HEIGHT: i32 = 21;
+const REFERENCES_ATTACH_GAP: i32 = 3;
 const REFERENCES_ROW_HEIGHT: i32 = 20;
 const REFERENCES_GROUP_HEADING_HEIGHT: i32 = 16;
 const REFERENCES_MAX_LIST_HEIGHT: i32 = 104;
@@ -709,6 +711,9 @@ pub(crate) struct ReferencesWidget {
     pub(crate) group_captions: Vec<String>,
     /// Row order inside the scroll list: group headings and links.
     pub(crate) row_kinds: Vec<ReferenceListRow>,
+    /// "Attach to <source>..." button when a schema polymorphic reference can
+    /// point at this record's table.
+    pub(crate) attach_button: Option<Handle<Button<Msg>>>,
     /// Last laid-out panel bounds relative to the Record group, so a refresh
     /// of a background document can re-layout the rebuilt rows without a
     /// live widget rect.
@@ -4312,6 +4317,7 @@ pub fn build_record_editor(
     let references = build_references_list(
         ui,
         identity,
+        doc_key,
         project,
         refs,
         &target.table,
@@ -7378,9 +7384,22 @@ fn join_source_label(name: String, what: String) -> String {
 /// Height a references panel needs for its current rows: the heading plus
 /// the empty note or the link/heading rows, capped at five rows of links so
 /// longer lists scroll inside the panel.
+fn references_attach_extra(widget: &ReferencesWidget) -> i32 {
+    if widget.attach_button.is_some() {
+        REFERENCES_ATTACH_HEIGHT + REFERENCES_ATTACH_GAP
+    } else {
+        0
+    }
+}
+
+fn references_list_top(widget: &ReferencesWidget) -> i32 {
+    REFERENCES_LIST_TOP + references_attach_extra(widget)
+}
+
 fn references_panel_height(widget: &ReferencesWidget) -> i32 {
+    let top = references_list_top(widget);
     let content = if widget.links.is_empty() && widget.group_headings.is_empty() {
-        REFERENCES_LIST_TOP + REFERENCES_HEADING_HEIGHT + 2
+        top + REFERENCES_HEADING_HEIGHT + 2
     } else {
         let rows: i32 = widget
             .row_kinds
@@ -7390,7 +7409,7 @@ fn references_panel_height(widget: &ReferencesWidget) -> i32 {
                 ReferenceListRow::Link(_) => REFERENCES_ROW_HEIGHT,
             })
             .sum();
-        REFERENCES_LIST_TOP + 2 + rows + 2
+        top + 2 + rows + 2
     };
     content.clamp(REFERENCES_MIN_PANEL_HEIGHT, REFERENCES_MAX_HEIGHT)
 }
@@ -7403,6 +7422,7 @@ fn references_panel_height(widget: &ReferencesWidget) -> i32 {
 pub(crate) fn build_references_list(
     ui: &mut Ui<Msg>,
     parent: impl Into<Parent> + Copy,
+    doc_key: &DocKey,
     project: &Project,
     refs: &RefIndex,
     table: &str,
@@ -7424,21 +7444,45 @@ pub(crate) fn build_references_list(
             .show_accel_char(false)
             .bounds(0, 0, 240, REFERENCES_HEADING_HEIGHT),
     );
+    let attach_spec = associations::attach_specs(project, table)
+        .into_iter()
+        .next();
+    let attach_button = attach_spec.map(|spec| {
+        let caption = format!(
+            "Attach to {}\u{2026}",
+            crate::display::table_singular_title(&spec.source_table)
+        );
+        ui.add(
+            panel,
+            Button::new(caption)
+                .hint(format!(
+                    "Choose the {} that opens this record",
+                    crate::display::table_singular_title(&spec.source_table)
+                ))
+                .bounds(4, REFERENCES_LIST_TOP, 232, REFERENCES_ATTACH_HEIGHT)
+                .on_click(Msg::Editor(EditorMsg::AttachSource {
+                    doc: doc_key.clone(),
+                })),
+        )
+    });
+    let list_top = REFERENCES_LIST_TOP
+        + if attach_button.is_some() {
+            REFERENCES_ATTACH_HEIGHT + REFERENCES_ATTACH_GAP
+        } else {
+            0
+        };
     let scroll = ui.add(
         panel,
-        ScrollBox::new().visible(count > 0).bounds(
-            0,
-            REFERENCES_LIST_TOP,
-            240,
-            REFERENCES_ROW_HEIGHT,
-        ),
+        ScrollBox::new()
+            .visible(count > 0)
+            .bounds(0, list_top, 240, REFERENCES_ROW_HEIGHT),
     );
     let empty = ui.add(
         panel,
         Label::new("Not referenced")
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .bounds(4, REFERENCES_LIST_TOP + 2, 232, 14)
+            .bounds(4, list_top + 2, 232, 14)
             .visible(count == 0),
     );
     let mut links = Vec::with_capacity(count);
@@ -7493,6 +7537,7 @@ pub(crate) fn build_references_list(
         group_headings,
         group_captions,
         row_kinds,
+        attach_button,
         layout_bounds: Cell::new(None),
     }
 }
@@ -7604,9 +7649,18 @@ pub(crate) fn layout_references_list(
     widget.layout_bounds.set(Some((x, y, width, height)));
     ui[widget.panel].set_bounds(x, y, width, height);
     ui[widget.heading].set_bounds(0, 0, width, REFERENCES_HEADING_HEIGHT);
-    let list_height = (height - REFERENCES_LIST_TOP).max(0);
-    ui[widget.scroll].set_bounds(0, REFERENCES_LIST_TOP, width, list_height);
-    ui[widget.empty].set_bounds(4, REFERENCES_LIST_TOP + 2, (width - 8).max(20), 14);
+    if let Some(button) = widget.attach_button {
+        ui[button].set_bounds(
+            4,
+            REFERENCES_LIST_TOP,
+            (width - 8).max(20),
+            REFERENCES_ATTACH_HEIGHT,
+        );
+    }
+    let list_top = references_list_top(widget);
+    let list_height = (height - list_top).max(0);
+    ui[widget.scroll].set_bounds(0, list_top, width, list_height);
+    ui[widget.empty].set_bounds(4, list_top + 2, (width - 8).max(20), 14);
     // Leave room for the icon, its gap, link padding and the vertical scroll
     // bar so long captions are ellipsised instead of causing horizontal scroll.
     let max_caption_width = (width - 48).max(20);
