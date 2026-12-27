@@ -696,3 +696,142 @@ fn r2_records_attach_to_npc_sets_type_and_link_and_asks_before_replacing() {
         assert_eq!(h.ui()[button].caption(), "Attach to NPC\u{2026}");
     }
 }
+
+#[test]
+fn r2_records_returning_to_a_tab_restores_field_cell_caret_and_scroll() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-return", 1024, 768) else {
+        eprintln!(
+            "skipping r2_records_returning_to_a_tab_restores_field_cell_caret_and_scroll: test data is missing"
+        );
+        return;
+    };
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 600);
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|records| records.keys().next())
+        .expect("an item")
+        .clone();
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    // First open focuses the first field.
+    let first_name = match w2_editor(&h, &doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("name binding: {other:?}"),
+    };
+    assert!(
+        h.has_focus(first_name),
+        "first open focuses the first field"
+    );
+
+    let weight_path = FieldPath::new("weight");
+    let weight_spin = match w2_editor(&h, &doc).fields.get(&weight_path) {
+        Some(FieldBinding::IntSpin { widget }) => *widget,
+        other => panic!("weight binding: {other:?}"),
+    };
+    let general_scroll = doc_tab_scroll(&h, &doc, "General");
+    h.focus_widget(weight_spin);
+    settle(&mut h);
+    h.ui()[weight_spin].set_caret(1);
+    h.ui()[general_scroll].scroll_to(Point::new(0, 80));
+    settle(&mut h);
+    let saved_scroll = h.ui()[general_scroll].position();
+    assert!(
+        saved_scroll.y > 0,
+        "the General tab scrolls: {saved_scroll:?}"
+    );
+    h.ui()[weight_spin].set_caret(1);
+
+    // Switch to another editor tab and back: field, caret and scroll return.
+    select_doc_tab(&mut h, &doc, "Stats");
+    settle(&mut h);
+    select_doc_tab(&mut h, &doc, "General");
+    settle(&mut h);
+    assert!(
+        h.has_focus(weight_spin),
+        "returning to the General tab restores the focused field"
+    );
+    assert_eq!(
+        h.ui()[weight_spin].caret(),
+        1,
+        "returning to the tab restores the text caret"
+    );
+    assert_eq!(
+        h.ui()[general_scroll].position(),
+        saved_scroll,
+        "returning to the tab restores the scroll position"
+    );
+
+    // Switch to another document and back: the same place is restored.
+    let other_key = project
+        .tables
+        .get("spells")
+        .and_then(|records| records.keys().next())
+        .expect("a spell")
+        .clone();
+    let other = DocKey::Record {
+        table: "spells".to_owned(),
+        key: other_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(other.clone())));
+    settle(&mut h);
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    settle(&mut h);
+    assert!(
+        h.has_focus(weight_spin),
+        "returning to the document restores the field"
+    );
+    assert_eq!(h.ui()[weight_spin].caret(), 1);
+    assert_eq!(h.ui()[general_scroll].position(), saved_scroll);
+
+    // Return to the document again after moving focus elsewhere: not the first field.
+    h.send(Msg::Document(DocumentMsg::Activate(other.clone())));
+    settle(&mut h);
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    settle(&mut h);
+    assert!(h.has_focus(weight_spin));
+    assert!(!h.has_focus(first_name), "first field only on first open");
+
+    // Grid cell returns too.
+    let npc_key = first_npc_key(&project);
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    settle(&mut h);
+    select_doc_tab(&mut h, &npc_doc, "Drops");
+    settle(&mut h);
+    let grid_path = FieldPath::new("drops[0].drops");
+    let grid = w2_editor(&h, &npc_doc)
+        .grids
+        .get(&grid_path)
+        .expect("drops grid")
+        .grid;
+    let rows = h.ui()[grid].rows();
+    if rows > 0 {
+        h.ui()[grid].select(Some((rows - 1, 1)));
+        h.focus_widget(grid);
+        settle(&mut h);
+        select_doc_tab(&mut h, &npc_doc, "Combat");
+        settle(&mut h);
+        select_doc_tab(&mut h, &npc_doc, "Drops");
+        settle(&mut h);
+        assert!(
+            h.has_focus(grid),
+            "returning to Drops restores the grid focus"
+        );
+        assert_eq!(
+            h.ui()[grid].caret(),
+            Some((rows - 1, 1)),
+            "returning restores the grid cell"
+        );
+    }
+}

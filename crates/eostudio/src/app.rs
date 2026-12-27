@@ -953,6 +953,7 @@ impl App {
             Msg::Work(message) => self.handle_work_message(ui, message),
             Msg::Recovery(message) => crate::recovery::handle_message(self, ui, message),
         }
+        self.capture_focused_document(ui);
         let map_panning = self
             .documents
             .iter()
@@ -3304,11 +3305,15 @@ impl App {
         if !self.navigating_history && self.active_document_key(ui).as_ref() != Some(key) {
             crate::map_edit::history::record_navigation(self, ui, key.clone(), None);
         }
+        if let Some(active) = self.active_document_key(ui) {
+            self.capture_document_focus(ui, &active);
+        }
         let panel = self.documents[index].panel;
         if let DocKey::Map(map_key) = key {
             self.last_map_key = Some(map_key.clone());
         }
         ui.activate_panel(panel);
+        ui.relayout(self.form);
         self.focus_document(ui, key);
         self.refresh_commands(ui);
     }
@@ -3332,10 +3337,37 @@ impl App {
         record_editor::refresh_help_for_focus(ui, editor, focused);
     }
 
-    /// Focuses the first field of an open record document, so Tab and document shortcuts
-    /// continue from inside the active document.
+    /// Saves a record document's focused field/cell, caret and scroll so a
+    /// later return can restore them.
+    pub(crate) fn capture_document_focus(&mut self, ui: &Ui<Msg>, key: &DocKey) {
+        if let Some(editor) = self
+            .documents
+            .iter_mut()
+            .find(|document| document.open && &document.key == key)
+            .and_then(|document| document.editor.as_mut())
+        {
+            record_editor::capture_focus_memory(ui, editor);
+        }
+    }
+
+    /// Saves the focus state of every open record document that currently
+    /// contains the focused control.
+    pub(crate) fn capture_focused_document(&mut self, ui: &Ui<Msg>) {
+        for document in &mut self.documents {
+            if document.open
+                && let Some(editor) = document.editor.as_mut()
+                && ui.contains_focus(document.panel)
+            {
+                record_editor::capture_focus_memory(ui, editor);
+            }
+        }
+    }
+
+    /// Focuses the open record document again, restoring its remembered field
+    /// or the first field on the first open.
     pub(crate) fn focus_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
         self.finish_live_map_strokes(ui);
+        self.capture_focused_document(ui);
         let Some(index) = self
             .documents
             .iter()
@@ -3364,8 +3396,11 @@ impl App {
             {
                 record_editor::layout_editor_in(ui, editor, rect.width, Some(rect.height));
             }
-            if let Some(editor) = self.documents[index].editor.as_ref() {
-                record_editor::focus_first_field(ui, editor);
+            let project = self.open.as_ref().map(|open| open.project.clone());
+            if let (Some(editor), Some(project)) =
+                (self.documents[index].editor.as_mut(), project.as_deref())
+            {
+                record_editor::restore_document_focus(ui, editor, project);
             }
             return;
         }
@@ -7519,8 +7554,7 @@ impl App {
                 }
             }
             EditorMsg::AttachSource { doc } => {
-                let anchor = None;
-                self.open_attach_picker(ui, doc, anchor);
+                self.open_attach_picker(ui, doc);
             }
             EditorMsg::OpenSource { source, state } => match source {
                 Source::Record { table, key } => self.open_record_ref(ui, &table, &key),

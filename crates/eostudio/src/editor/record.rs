@@ -764,6 +764,16 @@ struct HeaderLayout {
     cells: Vec<ScalarCell>,
 }
 
+/// Remembered focus, caret and scroll for one record editor tab.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FocusMemory {
+    pub field: Option<FieldPath>,
+    pub cell: Option<(usize, usize)>,
+    pub caret: Option<usize>,
+    pub scroll: Point,
+    pub recorded: bool,
+}
+
 /// State for one open record document.
 #[derive(Debug, Clone)]
 pub struct RecordEditor {
@@ -826,6 +836,10 @@ pub struct RecordEditor {
     pub(crate) references_revision: u64,
     /// Field paths with kept invalid input and the inline reason to show.
     pub(crate) field_errors: BTreeMap<FieldPath, String>,
+    /// Remembered field, grid cell, caret and scroll per editor tab.
+    pub(crate) tab_memory: BTreeMap<usize, FocusMemory>,
+    /// Whether the initial first-field focus for this document happened.
+    pub(crate) initial_focus_done: Cell<bool>,
 }
 
 #[allow(dead_code)]
@@ -4420,6 +4434,8 @@ pub fn build_record_editor(
         ref_list_modal: None,
         references_revision: project.revision(),
         field_errors: BTreeMap::new(),
+        tab_memory: BTreeMap::new(),
+        initial_focus_done: Cell::new(false),
     };
     if let (Some(schema), Some(record)) = (schema_opt.clone(), record_opt) {
         {
@@ -7168,6 +7184,9 @@ pub fn select_tab(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project
     if index >= editor.tab_layouts.len() {
         return;
     }
+    if index != editor.active_tab {
+        capture_focus_memory(ui, editor);
+    }
     if !editor.tab_layouts[index].enabled.get() {
         if let Some(pages) = editor.pages
             && ui[pages].active_page() != editor.active_tab
@@ -7199,12 +7218,16 @@ pub fn select_tab(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project
         for (i, sheet) in sheets.into_iter().enumerate() {
             ui[sheet].set_visible(i == index);
         }
+    }
+    layout_editor(ui, editor, editor.width.get());
+    if !restore_tab_memory(ui, editor, project)
+        && let Some(pages) = editor.pages
+    {
         // Keep focus on the page control rather than in a field so the description
         // pane's empty state shows this tab's description until a field is focused.
         ui.focus(pages);
     }
     refresh_help(ui, editor, project);
-    layout_editor(ui, editor, editor.width.get());
 }
 
 /// Selects a tab by its caption, if it exists currently.
@@ -9076,6 +9099,132 @@ pub(crate) fn focused_location(
         }
     }
     (None, None)
+}
+
+fn binding_caret(ui: &Ui<Msg>, binding: &FieldBinding) -> Option<usize> {
+    match binding {
+        FieldBinding::IntSpin { widget } => Some(ui[*widget].caret()),
+        FieldBinding::IntEdit { widget } | FieldBinding::Str { widget } => {
+            Some(ui[*widget].caret())
+        }
+        _ => None,
+    }
+}
+
+fn set_binding_caret(ui: &mut Ui<Msg>, binding: &FieldBinding, caret: usize) {
+    match binding {
+        FieldBinding::IntSpin { widget } => {
+            let len = ui[*widget].text().chars().count();
+            ui[*widget].set_caret(caret.min(len));
+        }
+        FieldBinding::IntEdit { widget } | FieldBinding::Str { widget } => {
+            let len = ui[*widget].text().chars().count();
+            let caret = caret.min(len);
+            ui[*widget].select(caret, caret);
+        }
+        _ => {}
+    }
+}
+
+/// Saves the focused field or grid cell, text caret and active tab scroll.
+pub(crate) fn capture_focus_memory(ui: &Ui<Msg>, editor: &mut RecordEditor) {
+    let tab_index = editor.active_tab;
+    let scroll = editor
+        .tab_layouts
+        .get(tab_index)
+        .map(|tab| ui[tab.scroll].position())
+        .unwrap_or_default();
+    if let Some(memory) = editor.tab_memory.get_mut(&tab_index) {
+        memory.scroll = scroll;
+    }
+    let (field, cell) = focused_location(ui, editor);
+    let Some(path) = field else {
+        return;
+    };
+    let caret = if cell.is_none() {
+        editor
+            .fields
+            .get(&path)
+            .and_then(|binding| binding_caret(ui, binding))
+    } else {
+        None
+    };
+    editor.tab_memory.insert(
+        tab_index,
+        FocusMemory {
+            field: Some(path),
+            cell,
+            caret,
+            scroll,
+            recorded: true,
+        },
+    );
+}
+
+/// Restores the active tab's remembered field or grid cell, caret and scroll.
+pub(crate) fn restore_tab_memory(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+) -> bool {
+    let tab_index = editor.active_tab;
+    let Some(memory) = editor.tab_memory.get(&tab_index).cloned() else {
+        return false;
+    };
+    if !memory.recorded {
+        return false;
+    }
+    let mut restored = false;
+    if let Some(path) = &memory.field {
+        if let Some(grid_handle) = editor
+            .grids
+            .iter()
+            .find(|(grid_path, _)| *grid_path == path)
+            .map(|(_, grid)| grid.grid)
+        {
+            ui.focus(grid_handle);
+            if let Some(cell) = memory.cell {
+                ui[grid_handle].select(Some(cell));
+            }
+            refresh_help_for_focus(ui, editor, ui.focused());
+            restored = true;
+        } else if let Some(binding) = editor.fields.get(path).cloned() {
+            if let Some(tab) = editor.tab_layouts.get(tab_index) {
+                focus_binding(ui, Some(tab.scroll), &binding);
+            } else {
+                focus_binding(ui, None, &binding);
+            }
+            if let Some(caret) = memory.caret {
+                set_binding_caret(ui, &binding, caret);
+            }
+            refresh_help_for_focus(ui, editor, ui.focused());
+            restored = true;
+        }
+    }
+    if let Some(tab) = editor.tab_layouts.get(tab_index) {
+        ui[tab.scroll].scroll_to(memory.scroll);
+    }
+    let _ = project;
+    restored
+}
+
+/// Restores a record document when it gains focus again: the first field only
+/// on the first open, otherwise the remembered field/cell, caret and scroll.
+pub(crate) fn restore_document_focus(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+) -> bool {
+    if !editor.initial_focus_done.get() {
+        editor.initial_focus_done.set(true);
+        return focus_first_field(ui, editor);
+    }
+    if restore_tab_memory(ui, editor, project) {
+        refresh_help(ui, editor, project);
+        true
+    } else {
+        false
+    }
 }
 
 /// Restores a record document's remembered field or grid cell before falling

@@ -2047,12 +2047,7 @@ impl App {
         }
     }
 
-    pub(crate) fn open_attach_picker(
-        &mut self,
-        ui: &mut Ui<Msg>,
-        doc: DocKey,
-        anchor: Option<Rect>,
-    ) -> bool {
+    pub(crate) fn open_attach_picker(&mut self, ui: &mut Ui<Msg>, doc: DocKey) -> bool {
         let Some(open) = self.open.as_ref() else {
             return false;
         };
