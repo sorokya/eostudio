@@ -52,6 +52,14 @@ pub enum Msg {
     Git(GitMsg),
     Work(crate::dialogs::messages::WorkMsg),
     Recovery(RecoveryMsg),
+    Status(StatusMsg),
+}
+
+/// Events from the main status bar's link panels.
+#[derive(Debug, Clone)]
+pub enum StatusMsg {
+    /// A linked status bar panel was clicked (its panel index).
+    PanelClick(usize),
 }
 
 /// Events from crash-safe recovery snapshots and the restore dialog.

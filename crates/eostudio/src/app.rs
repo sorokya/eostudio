@@ -283,7 +283,7 @@ pub struct App {
     pub(crate) toolbar: Handle<ToolBar<Msg>>,
     /// Small "?" button at the right end of the main toolbar.
     pub(crate) help_button: Handle<bevel::Button<Msg>>,
-    pub(crate) status: Handle<StatusBar>,
+    pub(crate) status: Handle<StatusBar<Msg>>,
     pub(crate) default_layout: Option<DockLayout>,
     /// Last responsive default bottom height applied, so resizing only moves a
     /// dock that is still at the default instead of overriding a user drag.
@@ -965,6 +965,7 @@ impl App {
             Msg::Watch(message) => crate::watch::handle_watch_message(self, ui, message),
             Msg::Git(message) => git_panel::handle_message(self, ui, message),
             Msg::Work(message) => self.handle_work_message(ui, message),
+            Msg::Status(message) => self.handle_status_message(ui, message),
             Msg::Recovery(message) => crate::recovery::handle_message(self, ui, message),
         }
         let map_panning = self
@@ -2333,6 +2334,7 @@ impl App {
     pub(crate) fn open_project(&mut self, ui: &mut Ui<Msg>, path: PathBuf) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::status::clear_build_links(ui, self.status);
         let path = if path.is_absolute() {
             path
         } else if let Ok(cwd) = std::env::current_dir() {
@@ -2404,6 +2406,7 @@ impl App {
     pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::status::clear_build_links(ui, self.status);
         crate::shell::badges::update_output(self, ui);
         self.pending_after_save = None;
         if let Some(form) = self.open_error_form.take() {
@@ -2721,6 +2724,7 @@ impl App {
     pub(crate) fn after_project_reloaded(&mut self, ui: &mut Ui<Msg>) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::status::clear_build_links(ui, self.status);
         self.pending_after_save = None;
         self.pending_after_save_excluded.clear();
         if let Some(dialog) = self.changed_on_disk_dialog.take() {
@@ -2823,6 +2827,7 @@ impl App {
     fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::status::clear_build_links(ui, self.status);
         crate::shell::badges::update_output(self, ui);
         self.pending_after_save = None;
         crate::recovery::end_session(self, ui);

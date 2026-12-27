@@ -2088,7 +2088,7 @@ fn paint_status_line(doc: &GfxPaintDocument) -> String {
 
 fn update_paint_status(
     ui: &mut Ui<Msg>,
-    app_status: Handle<bevel::StatusBar>,
+    app_status: Handle<bevel::StatusBar<Msg>>,
     doc: &GfxPaintDocument,
 ) {
     status::set_message(ui, app_status, paint_status_line(doc));
@@ -3621,7 +3621,7 @@ fn commit_current_layers(
 
 fn set_tool_state(
     ui: &mut Ui<Msg>,
-    app_status: Handle<bevel::StatusBar>,
+    app_status: Handle<bevel::StatusBar<Msg>>,
     doc: &mut GfxPaintDocument,
     tool: PaintTool,
 ) {

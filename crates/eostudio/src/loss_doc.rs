@@ -1088,7 +1088,7 @@ impl App {
         }
     }
 
-    fn open_folder(&mut self, ui: &mut Ui<Msg>, path: &str) {
+    pub(crate) fn open_folder(&mut self, ui: &mut Ui<Msg>, path: &str) {
         self.build_state.last_opened_folder = Some(path.to_owned());
         self.log_output(ui, format!("Open folder: {path}"));
         status::set_message(ui, self.status, format!("Open folder: {path}"));

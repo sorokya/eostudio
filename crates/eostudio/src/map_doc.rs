@@ -249,7 +249,7 @@ pub struct MapViewControls {
 pub struct MapDocument {
     pub key: Key,
     pub viewport: Handle<Viewport<Msg, SceneViewport>>,
-    pub status: Handle<StatusBar>,
+    pub status: Handle<StatusBar<Msg>>,
     /// Toolbar controls for the modal picker; `None` for map documents.
     pub controls: Option<MapViewControls>,
     /// Fractional view-space pixel at the viewport's top-left, in the world
