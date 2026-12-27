@@ -4576,6 +4576,9 @@ impl App {
                 paint.selected,
             )
         };
+        if let Ok(image) = Image::from_rgba(copied.width, copied.height, copied.pixels.clone()) {
+            ui.set_clipboard_image(image);
+        }
         self.paint_clipboard = Some(PaintClipboard { image: copied });
         if !cut {
             status::set_message(ui, self.status, "Copied selection");
@@ -4607,7 +4610,17 @@ impl App {
     }
 
     fn paint_paste_clipboard(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
-        let Some(clipboard) = self.paint_clipboard.clone() else {
+        let clipboard = ui
+            .clipboard_image()
+            .map(|image| PaintClipboard {
+                image: Rgba8Image {
+                    width: image.width(),
+                    height: image.height(),
+                    pixels: image.rgba().to_vec(),
+                },
+            })
+            .or_else(|| self.paint_clipboard.clone());
+        let Some(clipboard) = clipboard else {
             status::set_message(ui, self.status, "Nothing to paste");
             return;
         };

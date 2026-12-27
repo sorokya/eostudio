@@ -8,7 +8,7 @@ use eostudio_egf::png::encode_png;
 
 use crate::dialogs::{self, GfxDialog};
 use crate::gfx_doc;
-use crate::msg::GfxResourceAction;
+use crate::msg::{GfxResourceAction, PaintAction, PaintMsg};
 
 fn open_gfx_and_select(h: &mut Harness<App>, file: &str, entry_id: u32) -> DocKey {
     let doc = DocKey::Gfx(file.to_owned());
@@ -2377,4 +2377,174 @@ fn r4_libraries_blank_and_copy_of_selected_work_everywhere_and_open_paint() {
         }
     }
     let _ = next_hat;
+}
+
+#[test]
+fn r4_libraries_picture_clipboard_round_trips_paint_library_and_other_programs() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-picture-clipboard") else {
+        eprintln!(
+            "skipping r4_libraries_picture_clipboard_round_trips_paint_library_and_other_programs: test data is missing"
+        );
+        return;
+    };
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .path
+        .to_string_lossy()
+        .into_owned();
+
+    // A picture from another program pastes into Paint (transparent pixels stay
+    // transparent; opaque pixels are copied).
+    let external = bevel::Image::from_rgba(
+        3,
+        2,
+        vec![
+            200, 10, 20, 255, 0, 0, 0, 0, 30, 40, 50, 255, 60, 70, 80, 255, 0, 0, 0, 0, 90, 100,
+            110, 255,
+        ],
+    )
+    .expect("external RGBA image");
+    h.set_clipboard_image(external.clone());
+    let paint_doc = DocKey::GfxPaint {
+        file: "gfx021".to_owned(),
+        id: 7,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(paint_doc.clone())));
+    let _ = h.render();
+    let (frame_resource, frame_rect) = {
+        let index = doc_index(&h, &paint_doc);
+        let frame = &h.app().documents[index]
+            .paint
+            .as_ref()
+            .expect("paint document")
+            .frames[0];
+        (frame.resource, frame.rect)
+    };
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: paint_doc.clone(),
+        action: PaintAction::Paste,
+    }));
+    let _ = h.render();
+    let pasted = {
+        let open = h.app().open.as_ref().unwrap();
+        open.project
+            .gfx_load_image(&NativeFs, &open_root, "gfx021", frame_resource)
+            .expect("pasted frame bitmap")
+    };
+    let at = |x: u32, y: u32| {
+        let start = ((y * pasted.width + x) * 4) as usize;
+        [
+            pasted.pixels[start],
+            pasted.pixels[start + 1],
+            pasted.pixels[start + 2],
+            pasted.pixels[start + 3],
+        ]
+    };
+    assert_eq!(
+        at(frame_rect.x, frame_rect.y),
+        [200, 10, 20, 255],
+        "opaque external pixel pasted at the top-left"
+    );
+    assert_eq!(at(frame_rect.x + 2, frame_rect.y), [30, 40, 50, 255]);
+    assert_eq!(at(frame_rect.x + 2, frame_rect.y + 1), [90, 100, 110, 255]);
+
+    // Copying pixels in Paint puts the RGBA picture on the shared clipboard so
+    // another program can read it.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: paint_doc.clone(),
+        action: PaintAction::SelectAll,
+    }));
+    let _ = h.render();
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: paint_doc.clone(),
+        action: PaintAction::CopySelection,
+    }));
+    let _ = h.render();
+    let copied = h
+        .clipboard_image()
+        .expect("Paint copied a picture to the clipboard");
+    assert_eq!(
+        (copied.width(), copied.height()),
+        (frame_rect.width, frame_rect.height)
+    );
+
+    // A graphics library entry copies its picture out and pastes one in, undoable.
+    let tile = project.gfx_ids("gfx003")[0];
+    let tile_doc = open_gfx_and_select(&mut h, "gfx003", tile);
+    let original = project_snapshot(&h, "gfx003", tile);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: tile_doc.clone(),
+        action: GfxResourceAction::CopyPicture,
+    }));
+    let _ = h.render();
+    let from_library = h
+        .clipboard_image()
+        .expect("library copied a picture to the clipboard");
+    assert_eq!(
+        (from_library.width(), from_library.height()),
+        original_format_size(&h, "gfx003", tile)
+    );
+
+    let replacement = bevel::Image::from_rgba(
+        5,
+        4,
+        [12, 34, 56, 255]
+            .iter()
+            .copied()
+            .cycle()
+            .take(5 * 4 * 4)
+            .collect(),
+    )
+    .expect("replacement picture");
+    h.set_clipboard_image(replacement);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: tile_doc.clone(),
+        action: GfxResourceAction::PastePicture,
+    }));
+    let _ = h.render();
+    let changed = {
+        let open = h.app().open.as_ref().unwrap();
+        open.project
+            .gfx_load_image(&NativeFs, &open_root, "gfx003", tile)
+            .expect("pasted library bitmap")
+    };
+    assert_eq!((changed.width, changed.height), (5, 4));
+    assert!(
+        changed
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| *pixel == [12, 34, 56, 255])
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(project_snapshot(&h, "gfx003", tile), original);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx003", tile)
+            .expect("redone library paste"),
+        changed
+    );
+}
+
+fn original_format_size(h: &Harness<App>, file: &str, id: u32) -> (u32, u32) {
+    let open = h.app().open.as_ref().expect("open project");
+    let root = open.path.to_string_lossy().into_owned();
+    let image = open
+        .project
+        .gfx_load_image(&NativeFs, &root, file, id)
+        .expect("bitmap image");
+    (image.width, image.height)
 }

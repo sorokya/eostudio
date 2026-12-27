@@ -563,6 +563,8 @@ pub enum GfxResourceAction {
     Remove,
     Export,
     Paint,
+    CopyPicture,
+    PastePicture,
 }
 
 /// Actions in the frame grid sheet document (fb5-sheets).

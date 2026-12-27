@@ -1167,6 +1167,78 @@ impl App {
                 self.open_gfx_paint(ui, &file, entry.id, None, None);
             }
             GfxResourceAction::Add => {}
+            GfxResourceAction::CopyPicture => {
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(image) = gfx_preview::entry_full_image(source, &file, &entry) else {
+                    status::set_message(ui, self.status, "The selected entry has no picture");
+                    return;
+                };
+                ui.set_clipboard_image(image);
+                status::set_message(
+                    ui,
+                    self.status,
+                    format!("Copied picture from {display} #{}", entry.id),
+                );
+            }
+            GfxResourceAction::PastePicture => {
+                let Some(clipboard) = ui.clipboard_image() else {
+                    status::set_message(ui, self.status, "The clipboard has no picture");
+                    return;
+                };
+                let image = Rgba8Image {
+                    width: clipboard.width(),
+                    height: clipboard.height(),
+                    pixels: clipboard.rgba().to_vec(),
+                };
+                let prepared =
+                    dialogs::prepare_gfx_image(image, &file, project.gfx_common_format(&file));
+                let Some(resource) = entry
+                    .primary_resource(&file)
+                    .or_else(|| entry.resources.first().copied())
+                else {
+                    status::set_message(ui, self.status, "The selected entry has no bitmap");
+                    return;
+                };
+                let root = self
+                    .open
+                    .as_ref()
+                    .map(|open| open.path.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let before = match bitmap_snapshot(&project, &root, &file, resource) {
+                    Ok(before) => before,
+                    Err(error) => {
+                        self.show_gfx_error(ui, "Graphics Error", &error);
+                        return;
+                    }
+                };
+                let after = match snapshot_from_prepared(&prepared) {
+                    Ok(after) => after,
+                    Err(error) => {
+                        self.show_gfx_error(ui, "Graphics Error", &error);
+                        return;
+                    }
+                };
+                let command = edit::Command::SetGfxBitmap {
+                    file: file.clone(),
+                    id: resource,
+                    before,
+                    after: Some(after),
+                    layers_before: Vec::new(),
+                };
+                let doc_key = DocKey::Gfx(file.clone());
+                match self.execute_command(ui, &doc_key, command, false) {
+                    Ok(_) => {
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("Pasted picture into {display} #{}", entry.id),
+                        );
+                    }
+                    Err(error) => self.show_gfx_error(ui, "Graphics Error", &error),
+                }
+            }
             GfxResourceAction::Replace => {
                 if entry.resources.is_empty() {
                     status::set_message(ui, self.status, "The selected entry has no bitmap");

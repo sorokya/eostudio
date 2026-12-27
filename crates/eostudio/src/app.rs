@@ -10011,7 +10011,7 @@ impl App {
             } else if paint.layers.get(paint.selected).is_some() {
                 can_copy = true;
             }
-            if self.paint_clipboard.is_some() {
+            if self.paint_clipboard.is_some() || ui.clipboard_has_image() {
                 can_paste = true;
             }
         }
