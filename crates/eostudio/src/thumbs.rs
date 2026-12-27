@@ -409,16 +409,70 @@ fn scale_to_fit(image: &Rgba8Image, target: u32, background: [u8; 4]) -> (u32, u
     let sh = u64::from(image.height);
     let dw = u64::from(dest_width);
     let dh = u64::from(dest_height);
+    let downscaling = dest_width < image.width || dest_height < image.height;
     for y in 0..dest_height {
-        let source_y = ((u64::from(y) * 2 + 1) * sh / (dh * 2)) as u32;
         for x in 0..dest_width {
-            let source_x = ((u64::from(x) * 2 + 1) * sw / (dw * 2)) as u32;
-            let source_at = ((source_y * image.width + source_x) * 4) as usize;
+            let color = if downscaling {
+                // Downscaling with nearest sampling can miss a thin feature
+                // entirely: a 23x101 item icon scaled to 16 px high becomes
+                // 4 px wide, and a one-column rod falls between the sampled
+                // columns. Average the covered source box instead, keeping
+                // any visible pixel opaque so thin weapons stay readable.
+                let sx0 = (u64::from(x) * sw / dw) as u32;
+                let sx1 = (((u64::from(x) + 1) * sw + dw - 1) / dw).clamp(sx0 as u64 + 1, sw) as u32;
+                let sy0 = (u64::from(y) * sh / dh) as u32;
+                let sy1 = (((u64::from(y) + 1) * sh + dh - 1) / dh).clamp(sy0 as u64 + 1, sh) as u32;
+                box_sample(image, sx0, sx1, sy0, sy1, background)
+            } else {
+                let source_y = ((u64::from(y) * 2 + 1) * sh / (dh * 2)) as u32;
+                let source_x = ((u64::from(x) * 2 + 1) * sw / (dw * 2)) as u32;
+                let source_at = ((source_y * image.width + source_x) * 4) as usize;
+                let mut color = [0u8; 4];
+                color.copy_from_slice(&image.pixels[source_at..source_at + 4]);
+                color
+            };
             let dest_at = (((y + offset_y) * target + x + offset_x) * 4) as usize;
-            pixels[dest_at..dest_at + 4].copy_from_slice(&image.pixels[source_at..source_at + 4]);
+            pixels[dest_at..dest_at + 4].copy_from_slice(&color);
         }
     }
     (target, target, pixels)
+}
+
+fn box_sample(
+    image: &Rgba8Image,
+    sx0: u32,
+    sx1: u32,
+    sy0: u32,
+    sy1: u32,
+    background: [u8; 4],
+) -> [u8; 4] {
+    let mut sum = [0u64; 3];
+    let mut weight = 0u64;
+    let mut max_alpha = 0u8;
+    for sy in sy0..sy1 {
+        for sx in sx0..sx1 {
+            let at = ((sy * image.width + sx) * 4) as usize;
+            let pixel = &image.pixels[at..at + 4];
+            let alpha = u64::from(pixel[3]);
+            if alpha == 0 {
+                continue;
+            }
+            max_alpha = max_alpha.max(pixel[3]);
+            for channel in 0..3 {
+                sum[channel] += u64::from(pixel[channel]) * alpha;
+            }
+            weight += alpha;
+        }
+    }
+    if weight == 0 {
+        return background;
+    }
+    let mut color = [0u8; 4];
+    for channel in 0..3 {
+        color[channel] = ((sum[channel] + weight / 2) / weight).min(255) as u8;
+    }
+    color[3] = max_alpha;
+    color
 }
 
 fn make_image(width: u32, height: u32, pixels: Vec<u8>) -> Result<Image, String> {
@@ -1793,6 +1847,31 @@ mod tests {
         let image = service.get(&key).expect("refreshed thumbnail");
         assert_eq!(&image.rgba()[centre..centre + 4], &[0, 255, 0, 255]);
     }
+    #[test]
+    fn downscaling_keeps_thin_tall_item_icons_visible() {
+        // A 23x101 transparent icon with one visible column of pixels (like a
+        // pole arm or trident) scaled to 16 px high must keep visible pixels at
+        // the 4 px wide result instead of sampling only transparent columns.
+        let mut pixels = vec![0u8; 23 * 101 * 4];
+        for y in 0..101 {
+            let at = (y * 23 + 10) * 4;
+            pixels[at..at + 4].copy_from_slice(&[200, 120, 40, 255]);
+        }
+        let icon = Rgba8Image::new(23, 101, pixels).expect("23x101 icon");
+        let (width, height, scaled) = scale_to_fit(&icon, 16, [0, 0, 0, 0]);
+        assert_eq!((width, height), (16, 16));
+        let visible = scaled
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[3] != 0)
+            .count();
+        assert!(
+            visible >= 12,
+            "the thin tall icon keeps a visible column in the 16x16 thumbnail ({visible} px)"
+        );
+    }
+
     #[test]
     fn gfx_fs_source_trims_a_windows_trailing_backslash_from_the_root() {
         let source = GfxFsSource::new(Arc::new(MemoryFs::new()), r"C:\project\");

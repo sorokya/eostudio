@@ -1364,10 +1364,16 @@ fn field_help(field: &Field) -> String {
 /// Field help with the encoding limit appended for the widget tooltip:
 /// `Range 0–64008` for integers, `Max length 24` for strings. Integer bounds
 /// come from the record's resolved presentation (per-case bounds override the
-/// base field).
-fn field_help_with_encoding(help: &str, field: &Field, bounds: Option<(i64, i64)>) -> String {
+/// base field). Reference fields store an internal record number, never a
+/// number the user typed, so their range is omitted (r3-shop finding 8).
+fn field_help_with_encoding(
+    help: &str,
+    field: &Field,
+    bounds: Option<(i64, i64)>,
+    is_reference: bool,
+) -> String {
     let limit = match &field.ty {
-        FieldType::Int { min, max } => {
+        FieldType::Int { min, max } if !is_reference => {
             let (min, max) = bounds.unwrap_or((*min, *max));
             Some(format!("Range {}", format_range(min, max)))
         }
@@ -2242,7 +2248,14 @@ fn build_scalar_cell_with_path(
         format!("{full_label}:")
     };
     let raw_help = presentation_help(field, &initial_presentation);
-    let help = field_help_with_encoding(&raw_help, field, initial_presentation.int_bounds());
+    let help = field_help_with_encoding(
+        &raw_help,
+        field,
+        initial_presentation.int_bounds(),
+        initial_presentation.reference.is_some()
+            || field.reference.is_some()
+            || field.element_reference.is_some(),
+    );
     let unit_text = presentation_unit(field, &initial_presentation);
     let value = record.get(&field.name);
     let number = match value {
@@ -6358,7 +6371,14 @@ pub fn refresh_help_for_focus(
                 {
                     focused = Some((
                         field_label(field),
-                        field_help_with_encoding(&field_help(field), field, None),
+                        field_help_with_encoding(
+                            &field_help(field),
+                            field,
+                            None,
+                            spec.reference
+                                || field.reference.is_some()
+                                || field.element_reference.is_some(),
+                        ),
                     ));
                 }
                 break;
@@ -7175,7 +7195,14 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         let raw_help = presentation_help(field, &presentation);
         let range_bounds = coord_picker::coord_axis_bounds(project, &schema_fields, &record, field)
             .or_else(|| presentation.int_bounds());
-        let help = field_help_with_encoding(&raw_help, field, range_bounds);
+        let help = field_help_with_encoding(
+            &raw_help,
+            field,
+            range_bounds,
+            presentation.reference.is_some()
+                || field.reference.is_some()
+                || field.element_reference.is_some(),
+        );
         let label = presentation_label(field, &presentation);
 
         let (ref_table, ref_int_id) = match &presentation.reference {
@@ -7457,7 +7484,14 @@ fn refresh_master_detail_presentation(
             let range_bounds =
                 coord_picker::coord_axis_bounds(project, &scope_fields, &condition_record, field)
                     .or_else(|| presentation.int_bounds());
-            let help = field_help_with_encoding(&raw_help, field, range_bounds);
+            let help = field_help_with_encoding(
+                &raw_help,
+                field,
+                range_bounds,
+                presentation.reference.is_some()
+                    || field.reference.is_some()
+                    || field.element_reference.is_some(),
+            );
             let full_label = presentation_label(field, &presentation);
             let compact = compact_label_caption(&full_label);
             let (ref_table, ref_int_id) = match &presentation.reference {
