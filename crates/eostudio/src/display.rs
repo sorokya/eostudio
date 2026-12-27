@@ -76,68 +76,58 @@ pub enum DuplicateItem {
 
 #[derive(Debug, Default)]
 struct DuplicateFacts {
-    record_type: Option<String>,
-    record_level: Option<String>,
-    map_size: Option<String>,
-    map_disambiguator: Option<String>,
-    map_same_size: bool,
-    quest_states: Option<String>,
+    /// Ordered readable attributes that may tell same-named items apart.
+    attributes: Vec<(String, String)>,
 }
 
 impl DuplicateFacts {
     fn attribute(&self, key: &str) -> Option<&str> {
-        match key {
-            "type" => self.record_type.as_deref(),
-            "level" => self.record_level.as_deref(),
-            "map" => {
-                if self.map_same_size {
-                    self.map_disambiguator.as_deref()
-                } else {
-                    self.map_size.as_deref()
-                }
-            }
-            "states" => self.quest_states.as_deref(),
-            _ => None,
-        }
+        self.attributes
+            .iter()
+            .find_map(|(name, value)| (name == key).then_some(value.as_str()))
     }
 }
 
 /// Details for rows that share a display name. Returns one string per item:
-/// the differing schema-driven attributes in words, else numbering like
-/// `"2 of 4"` when nothing else distinguishes them.
+/// the differing schema fields in words, separated by commas, else numbering
+/// like `"1 of 2"` when nothing else distinguishes them. When two items still
+/// have the same readable details they are numbered too.
 pub fn duplicate_details(project: &Project, items: &[DuplicateItem]) -> Vec<String> {
     let len = items.len();
     if len <= 1 {
         return vec![String::new(); len];
     }
-    let mut facts: Vec<DuplicateFacts> = items
+    let facts: Vec<DuplicateFacts> = items
         .iter()
         .map(|item| duplicate_facts(project, item))
         .collect();
-    // Same-sized maps fall back to the map number/key disambiguator.
-    let map_sizes: Vec<Option<&str>> = facts.iter().map(|f| f.map_size.as_deref()).collect();
-    let all_maps = map_sizes.iter().all(Option::is_some);
-    let same_size = all_maps && map_sizes.windows(2).all(|pair| pair[0] == pair[1]);
-    if all_maps {
-        for item in &mut facts {
-            item.map_same_size = same_size;
+    let mut keys: Vec<String> = Vec::new();
+    for fact in &facts {
+        for (key, _) in &fact.attributes {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
         }
     }
-    let keys = ["type", "level", "map", "states"];
-    let varying: Vec<&str> = keys
-        .iter()
-        .copied()
+    let mut varying: Vec<String> = keys
+        .into_iter()
         .filter(|key| {
-            let values: Vec<Option<&str>> = facts.iter().map(|f| f.attribute(key)).collect();
-            values.iter().any(Option::is_some) && values.windows(2).any(|pair| pair[0] != pair[1])
+            let values: Vec<Option<&str>> = facts.iter().map(|fact| fact.attribute(key)).collect();
+            values.iter().all(Option::is_some) && values.windows(2).any(|pair| pair[0] != pair[1])
         })
         .collect();
+    // Same-sized maps fall back to their number; different-sized maps show
+    // only the size (the number would repeat the plus sign).
+    if varying.iter().any(|key| key == "map") {
+        varying.retain(|key| key != "number");
+    }
+    varying.truncate(3);
     let mut details: Vec<String> = facts
         .iter()
-        .map(|f| {
+        .map(|fact| {
             varying
                 .iter()
-                .filter_map(|key| f.attribute(key))
+                .filter_map(|key| fact.attribute(key))
                 .collect::<Vec<_>>()
                 .join(", ")
         })
@@ -173,9 +163,13 @@ fn duplicate_facts(project: &Project, item: &DuplicateItem) -> DuplicateFacts {
                 (project.map_schema(), project.map_documents.get(key))
             {
                 let (width, height) = eostudio_core::map_model::map_tile_size(map, schema);
-                facts.map_size = Some(format!("{width} \u{00d7} {height}"));
+                facts
+                    .attributes
+                    .push(("map".to_owned(), format!("{width} \u{00d7} {height}")));
             }
-            facts.map_disambiguator = Some(map_disambiguator(project, key));
+            facts
+                .attributes
+                .push(("number".to_owned(), map_disambiguator(project, key)));
             facts
         }
         DuplicateItem::Quest(key) => {
@@ -184,9 +178,9 @@ fn duplicate_facts(project: &Project, item: &DuplicateItem) -> DuplicateFacts {
                 let dialect = eostudio_core::quest::language_dialect(source.dialect);
                 let parsed = eostudio_quest::parse(&source.text, dialect);
                 let states = parsed.ast.states.len();
-                facts.quest_states = Some(format!(
-                    "{states} state{}",
-                    if states == 1 { "" } else { "s" }
+                facts.attributes.push((
+                    "states".to_owned(),
+                    format!("{states} state{}", if states == 1 { "" } else { "s" }),
                 ));
             }
             facts
@@ -204,33 +198,60 @@ fn record_duplicate_facts(project: &Project, table: &str, key: &Key) -> Duplicat
         return facts;
     };
     for field in &schema.fields {
-        if !field.applies_to(record) {
+        if field.reserved || field.role(&Role::Name) || !field.applies_to(record) {
             continue;
         }
         let presentation = field.presentation_for(record);
+        if presentation.reference.is_some() {
+            continue;
+        }
+        let Some(value) = record.get(&field.name) else {
+            continue;
+        };
+        if matches!(field.ty, FieldType::List { .. } | FieldType::Struct(_)) {
+            continue;
+        }
+        if is_empty_duplicate_value(value) {
+            continue;
+        }
         let is_type = presentation
             .roles
             .iter()
             .any(|role| matches!(role, Role::ItemType | Role::NpcType));
-        if is_type
-            && facts.record_type.is_none()
-            && let Some(value) = record.get(&field.name)
-        {
-            facts.record_type = field_display_value(schema, field, value);
-        }
         let is_level = presentation
             .roles
             .iter()
             .any(|role| matches!(role, Role::LevelRequirement))
             || presentation.unit.as_deref() == Some("level");
-        if is_level
-            && facts.record_level.is_none()
-            && let Some(Value::Int(level)) = record.get(&field.name)
-        {
-            facts.record_level = Some(format!("Level {level}"));
+        let display = if is_type {
+            field_display_value(schema, field, value).unwrap_or_default()
+        } else if is_level && let Value::Int(level) = value {
+            format!("Level {level}")
+        } else {
+            match field_display_value(schema, field, value) {
+                Some(value) => format!("{} {value}", field_label(field)),
+                None => continue,
+            }
+        };
+        if display.is_empty() {
+            continue;
         }
+        facts.attributes.push((field.name.clone(), display));
     }
     facts
+}
+
+fn is_empty_duplicate_value(value: &Value) -> bool {
+    match value {
+        Value::Int(0) => true,
+        Value::Str(text) => text.trim().is_empty(),
+        Value::Bool(false) => true,
+        Value::Ref(RefValue::None) => true,
+        Value::Enum(variant) => variant.is_empty(),
+        Value::List(items) => items.is_empty(),
+        Value::Struct(record) => record.is_empty(),
+        _ => false,
+    }
 }
 
 fn field_display_value(schema: &Schema, field: &Field, value: &Value) -> Option<String> {
@@ -240,6 +261,7 @@ fn field_display_value(schema: &Schema, field: &Field, value: &Value) -> Option<
     match value {
         Value::Str(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
         Value::Int(number) => Some(number.to_string()),
+        Value::Bool(flag) => Some(if *flag { "yes" } else { "no" }.to_owned()),
         _ => None,
     }
 }
@@ -312,8 +334,7 @@ pub fn record_name(project: &Project, table: &str, key: &Key) -> String {
 
 /// Sorted labels for a record picker, with same-named records told apart by
 /// the schema fields whose values differ in words, and numbered `(1 of 2)`
-/// when nothing readable differs. Never shows a raw record key. r2-find is
-/// adding a shared helper here; this small function is the seam to replace.
+/// when nothing readable differs. Never shows a raw record key.
 pub fn record_choice_labels(project: &Project, table: &str, keys: &[Key]) -> Vec<(Key, String)> {
     let mut rows: Vec<(Key, String)> = keys
         .iter()
@@ -336,24 +357,22 @@ pub fn record_choice_labels(project: &Project, table: &str, keys: &[Key]) -> Vec
             out.push(rows[start].clone());
         } else {
             let group = &rows[start..end];
-            let differing = differing_choice_fields(project, table, group);
+            let count = group.len();
+            let items: Vec<DuplicateItem> = group
+                .iter()
+                .map(|(key, _)| duplicate_item_for_table(table, key))
+                .collect();
+            let details = duplicate_details(project, &items);
             for (index, (key, name)) in group.iter().enumerate() {
-                let count = group.len();
                 let ordinal = index + 1;
-                let details: Vec<String> = differing
-                    .iter()
-                    .filter_map(|(field, values)| {
-                        let value = values.get(index)?.as_ref()?;
-                        Some(format!("{} {}", field_label(field), value))
-                    })
-                    .collect();
-                let label = if details.is_empty() {
-                    format!("{name} ({ordinal} of {count})")
+                let detail = details.get(index).cloned().unwrap_or_default();
+                let plain_ordinal = format!("{ordinal} of {count}");
+                let label = if detail == plain_ordinal || detail.is_empty() {
+                    format!("{name} ({plain_ordinal})")
                 } else {
-                    format!(
-                        "{name} \u{2014} {} ({ordinal} of {count})",
-                        details.join(", ")
-                    )
+                    let suffix = format!(" \u{00b7} {plain_ordinal}");
+                    let base = detail.strip_suffix(&suffix).unwrap_or(&detail);
+                    format!("{name} ({plain_ordinal}) \u{2014} {base}")
                 };
                 out.push((key.clone(), label));
             }
@@ -363,79 +382,14 @@ pub fn record_choice_labels(project: &Project, table: &str, keys: &[Key]) -> Vec
     out
 }
 
-/// Schema fields whose readable value differs between same-named records, with
-/// one display value per record (None when the field is a list/struct).
-fn differing_choice_fields(
-    project: &Project,
-    table: &str,
-    group: &[(Key, String)],
-) -> Vec<(Field, Vec<Option<String>>)> {
-    let Some(schema) = project.schema(table) else {
-        return Vec::new();
-    };
-    let Some(records) = project.tables.get(table) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(Field, Vec<Option<String>>)> = Vec::new();
-    for field in &schema.fields {
-        if field.role(&Role::Name) {
-            continue;
-        }
-        let values: Vec<Option<String>> = group
-            .iter()
-            .map(|(key, _)| {
-                let record = records.get(key)?;
-                choice_field_display(project, schema, field, record)
-            })
-            .collect();
-        if values.iter().all(Option::is_none) {
-            continue;
-        }
-        let first = &values[0];
-        if values.iter().skip(1).any(|value| value != first) {
-            out.push((field.clone(), values));
-            if out.len() == 3 {
-                break;
-            }
-        }
-    }
-    out
-}
-
-fn choice_field_display(
-    project: &Project,
-    schema: &Schema,
-    field: &Field,
-    record: &eostudio_core::record::Record,
-) -> Option<String> {
-    let value = record.get(&field.name)?;
-    match value {
-        Value::Str(text) => Some(if text.trim().is_empty() {
-            "empty".to_owned()
-        } else {
-            text.trim().to_owned()
-        }),
-        Value::Bool(flag) => Some(if *flag { "yes" } else { "no" }.to_owned()),
-        Value::Enum(_) => field_enum_label(schema, field, value),
-        Value::Ref(RefValue::None) => Some("(none)".to_owned()),
-        Value::Ref(RefValue::Dangling(_)) => Some("missing record".to_owned()),
-        Value::Ref(RefValue::Key(key)) => {
-            let table =
-                eostudio_core::edit::field_reference_table(field, &schema.fields, schema, record)?;
-            Some(record_name(project, &table, key))
-        }
-        Value::Int(number) => {
-            if let Some(table) =
-                eostudio_core::edit::field_reference_table(field, &schema.fields, schema, record)
-                && *number > 0
-                && let Ok(id) = u32::try_from(*number)
-                && let Some(key) = project.lock.table(&table).and_then(|lock| lock.key_of(id))
-            {
-                return Some(record_name(project, &table, key));
-            }
-            Some(number.to_string())
-        }
-        Value::List(_) | Value::Struct(_) => None,
+fn duplicate_item_for_table(table: &str, key: &Key) -> DuplicateItem {
+    match table {
+        "maps" => DuplicateItem::Map(key.clone()),
+        "quests" => DuplicateItem::Quest(key.clone()),
+        _ => DuplicateItem::Record {
+            table: table.to_owned(),
+            key: key.clone(),
+        },
     }
 }
 

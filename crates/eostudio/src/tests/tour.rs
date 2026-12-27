@@ -988,23 +988,16 @@ fn m47_v1_screenshot_tour() {
             row: craft_index,
         }));
         let _ = h.render();
-        let nested_path = format!("crafts[{craft_index}].ingredients");
-        if let Some(nested) = h
+        if let Some(crafts) = h
             .app()
             .documents
             .iter()
             .find(|document| document.key == doc)
             .and_then(|document| document.editor.as_ref())
-            .and_then(|editor| editor.grids.get(&FieldPath::new(nested_path.clone())))
+            .and_then(|editor| editor.grids.get(&FieldPath::new("crafts")))
             .map(|grid| grid.grid)
         {
-            let row = (0..4)
-                .find(|row| {
-                    let cell = h.ui()[nested].cell(*row, 0);
-                    !cell.is_empty() && !cell.contains("empty")
-                })
-                .unwrap_or(0);
-            h.ui()[nested].select(Some((row, 0)));
+            h.ui()[crafts].select(Some((craft_index, 1)));
             let _ = h.render();
         }
         let _ = h.render();
@@ -1012,7 +1005,7 @@ fn m47_v1_screenshot_tour() {
             &mut h,
             "records",
             "shop-crafts-nested-ingredient",
-            &format!("{base} — one panel with craft row {craft_index} selected and a nested ingredient row selected."),
+            &format!("{base} — craft row {craft_index} selected with its ingredient slot columns."),
         );
         let _ = m47_v1_used_by_shot(&mut tour, &mut h, &doc, "records", "shop-used-by", &base);
         shop_doc_for_pickers = Some((doc, shop_key));
@@ -2525,7 +2518,7 @@ fn m11_final_tour() {
             &mut h,
             "shop-editor",
             &format!(
-                "Shop editor for {} (`{}`) on the single panel with trades/crafts grids.",
+                "Shop editor for {} (`{}`) with the Trades and Crafts lists.",
                 f7_record_name(&project, "shops", &key),
                 key.as_str()
             ),
