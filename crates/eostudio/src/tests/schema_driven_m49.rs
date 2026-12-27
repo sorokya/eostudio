@@ -1291,7 +1291,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         .iter()
         .map(|column| column.label.clone())
         .collect();
-    assert_eq!(captions, vec!["Item", "Buy price", "Sell price"]);
+    assert_eq!(captions, vec!["Item", "Player buys", "Player sells"]);
     for expected in [
         "buy_price",
         "sell_price",
@@ -1423,7 +1423,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         "skill_masters",
         &m49h_key("master_a"),
         "skills[0].skill_requirements[0]",
-        &Value::Int(0),
+        &Value::Ref(RefValue::None),
     );
 }
 

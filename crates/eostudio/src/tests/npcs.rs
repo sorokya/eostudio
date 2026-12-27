@@ -841,10 +841,10 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         .and_then(|document| document.editor.as_ref())
         .expect("NPC editor")
         .help_text();
-    assert_eq!(
-        chance_help,
-        (String::new(), String::new()),
-        "computed column with no schema field shows no help"
+    assert_eq!(chance_help.0, "Drops");
+    assert!(
+        chance_help.1.contains("Each time this NPC spawns"),
+        "a focused grid with a computed column shows the list help: {chance_help:?}"
     );
     let rate_index = columns
         .iter()
@@ -2100,8 +2100,8 @@ fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
                 .iter()
                 .filter(|text| text.contains("Each time this NPC spawns"))
                 .count(),
-            1,
-            "{size}: the drops tab has one clear explanation line"
+            0,
+            "{size}: the drops help paragraph moved from above the grid to the help strip"
         );
 
         let simulate = h
@@ -2174,9 +2174,68 @@ fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
             };
         let total: i32 = widths.iter().sum();
         assert!(
-            total >= usable - 2 && total <= usable + 1,
-            "{size}: stretched drops columns fill the grid with no filler: total={total} usable={usable} widths={widths:?}"
+            total <= usable + 1,
+            "{size}: drops columns take what they need without sideways scrolling: total={total} usable={usable} widths={widths:?}"
         );
         save_app_screenshot(&mut h, &format!("w1-layout-{size}-npc-drops.png"));
     }
+}
+
+#[test]
+fn r3_quest_behaviour_number_without_a_quest_file_reads_plainly() {
+    let temp = TempDir::new("r3-behavior-no-quest");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::from_preset("0.3.x", "Behaviour Test").expect("preset");
+    let schema = project.schema("npcs").expect("npcs schema").clone();
+    let mut record = eostudio_core::project::blank_record(&schema);
+    record.insert("name".into(), Value::Str("Hermit".into()));
+    record.insert("type".into(), Value::Enum("Quest".into()));
+    record.insert(
+        "behavior_id".into(),
+        Value::Ref(eostudio_core::record::RefValue::Dangling(3)),
+    );
+    let key = Key::new("hermit").expect("key");
+    project.insert_record("npcs", key.clone(), record);
+    project.save(&NativeFs, &root).expect("save project");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    select_doc_tab(&mut h, &doc, "General");
+    let field = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("NPC editor");
+        match editor.fields.get(&FieldPath::new("behavior_id")) {
+            Some(FieldBinding::Ref { field }) => field.clone(),
+            other => panic!("behaviour id is a reference field: {other:?}"),
+        }
+    };
+    assert!(
+        !h.ui()[field.broken].is_visible(),
+        "a free quest behaviour number is not a broken link"
+    );
+    assert!(
+        h.ui()[field.none].is_visible(),
+        "the plain behaviour number is visible"
+    );
+    assert_eq!(
+        h.ui()[field.none].caption(),
+        "3 (no quest with this number)"
+    );
 }

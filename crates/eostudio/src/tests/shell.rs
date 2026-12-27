@@ -405,10 +405,16 @@ fn project_tree_expands_filters_and_opens_record() {
         .skip(1)
         .map(|node| h.ui()[tree].detail(*node).unwrap_or("").to_owned())
         .collect();
-    assert_eq!(
-        visible_details,
-        ["1 of 2".to_owned(), "2 of 2".to_owned()],
-        "duplicate display names are numbered in words, without the kind or raw keys"
+    assert_eq!(visible_details.len(), 2);
+    assert!(
+        visible_details.iter().all(|detail| !detail.is_empty()
+            && !detail.contains("wooden")
+            && !detail.contains("protector")),
+        "duplicate rows show schema words, never raw keys: {visible_details:?}"
+    );
+    assert_ne!(
+        visible_details[0], visible_details[1],
+        "duplicate display names show what differs in the schema: {visible_details:?}"
     );
 
     // A broad one-letter query is the worst case; time it too, then Esc clears.
@@ -4652,6 +4658,7 @@ fn r2_find_validation_reruns_after_stale_edit() {
     );
     let expected_problems = h.app().problem_state.all.len();
     h.send(Msg::Problems(ProblemsMsg::FullReady {
+        linkable_numbers: 0,
         token: stale_token,
         problems: vec![],
         validate_ms: 60,

@@ -25,6 +25,9 @@ use crate::schema::{EO_CHAR_MAX, Field, FieldRef, FieldType, Role, Schema};
 
 /// The stable code for a dangling numeric reference.
 pub const DANGLING_REF: &str = "dangling-ref";
+/// The stable code for the app's info hint that unresolved numbers can be
+/// linked to their records (emitted by the Problems panel, not `validate`).
+pub const LINKABLE_NUMBERS: &str = "linkable-numbers";
 /// The stable code for an unknown EHF tag or tag argument.
 pub const HELP_UNKNOWN_TAG: &str = "help-unknown-tag";
 /// The stable code for an EHF link whose target page does not exist.
@@ -87,6 +90,7 @@ pub const ENTITY_REQUIRES: &str = "entity-requires";
 /// Every stable validation code, for documentation and consistency tests.
 pub const CODE_NAMES: &[&str] = &[
     DANGLING_REF,
+    LINKABLE_NUMBERS,
     MISSING_REF,
     UNREADABLE_REF,
     BROKEN_FILE,
@@ -983,7 +987,14 @@ fn validate_fields(
             if field.reference.is_some() {
                 let target = target_table(field, fields, schema, record);
                 validate_reference(
-                    project, schema, origin, field, target, value, &path, problems,
+                    project,
+                    schema,
+                    origin,
+                    Some(field),
+                    target,
+                    value,
+                    &path,
+                    problems,
                 );
             }
             continue;
@@ -991,8 +1002,53 @@ fn validate_fields(
         if field.reference.is_some() && matches!(field.ty, FieldType::Int { .. }) {
             let target = target_table(field, fields, schema, record);
             validate_reference(
-                project, schema, origin, field, target, value, &path, problems,
+                project,
+                schema,
+                origin,
+                Some(field),
+                target,
+                value,
+                &path,
+                problems,
             );
+            continue;
+        }
+        if let (
+            FieldType::List {
+                item,
+                min_items,
+                max_items,
+            },
+            Some(FieldRef::Table(table)),
+        ) = (&field.ty, &field.element_reference)
+            && matches!(item.as_ref(), FieldType::Int { .. })
+        {
+            if let Value::List(values) = value {
+                if values.len() < *min_items as usize || values.len() > *max_items as usize {
+                    push(
+                        problems,
+                        Severity::Error,
+                        LIST_SIZE,
+                        origin.location(&path),
+                        format!(
+                            "list has {} item(s), outside {min_items}..={max_items}",
+                            values.len()
+                        ),
+                    );
+                }
+                for (index, element) in values.iter().enumerate() {
+                    validate_reference(
+                        project,
+                        schema,
+                        origin,
+                        None,
+                        Some(table.as_str()),
+                        element,
+                        &path.index(index),
+                        problems,
+                    );
+                }
+            }
             continue;
         }
         validate_type_value(project, schema, origin, &field.ty, value, &path, problems);
@@ -1093,7 +1149,7 @@ fn validate_reference(
     project: &Project,
     schema: &Schema,
     origin: &Origin,
-    field: &Field,
+    field: Option<&Field>,
     target: Option<&str>,
     value: &Value,
     path: &FieldPath,
@@ -1103,7 +1159,8 @@ fn validate_reference(
     // quest starts when a rule talks to an NPC whose behaviour id equals the
     // quest id, and other quest NPCs can carry any id referenced by a rule.
     // Only a `None`/0 behaviour id is reported (behavior-target-missing).
-    let quest_behavior = field.role(&Role::BehaviorId) && target == Some("quests");
+    let quest_behavior =
+        field.is_some_and(|field| crate::quest::is_quest_behavior(&field.roles, target));
     if quest_behavior && matches!(value, Value::Ref(RefValue::Dangling(_) | RefValue::Key(_))) {
         return;
     }
@@ -1145,7 +1202,8 @@ fn validate_reference(
             }
         }
         Value::Ref(RefValue::None) => {
-            if matches!(field.reference, Some(FieldRef::Polymorphic { .. }))
+            if field
+                .is_some_and(|field| matches!(field.reference, Some(FieldRef::Polymorphic { .. })))
                 && let Some(table) = target
             {
                 push(
@@ -1158,7 +1216,8 @@ fn validate_reference(
             }
         }
         Value::Int(0) => {
-            if matches!(field.reference, Some(FieldRef::Polymorphic { .. }))
+            if field
+                .is_some_and(|field| matches!(field.reference, Some(FieldRef::Polymorphic { .. })))
                 && let Some(table) = target
             {
                 push(
@@ -2908,6 +2967,67 @@ mod tests {
                     )
             }),
             "quest behaviour ids are free rule ids: {found:?}"
+        );
+    }
+
+    #[test]
+    fn primitive_list_element_dangling_reference_is_reported() {
+        let mut project = project();
+        let schema = project.schema("skill_masters").unwrap().clone();
+        let mut master = blank_record(&schema);
+        master.insert("name".to_owned(), Value::Str("Trainer".to_owned()));
+        let mut row = Record::new();
+        row.insert(
+            "skill_requirements".to_owned(),
+            Value::List(vec![
+                Value::Ref(RefValue::Dangling(99)),
+                Value::Ref(RefValue::None),
+                Value::Ref(RefValue::None),
+                Value::Ref(RefValue::None),
+            ]),
+        );
+        master.insert("skills".to_owned(), Value::List(vec![Value::Struct(row)]));
+        project.insert_record("skill_masters", key("trainer"), master);
+        let found = problems(&project);
+        let dangling = found
+            .iter()
+            .find(|problem| problem.code == DANGLING_REF)
+            .unwrap_or_else(|| panic!("expected dangling element reference: {found:?}"));
+        assert!(matches!(
+            &dangling.location,
+            Location::Record { table, path, .. }
+                if table == "skill_masters"
+                    && path.as_str() == "skills[0].skill_requirements[0]"
+        ));
+    }
+
+    #[test]
+    fn non_behavior_field_referencing_quests_still_reports_dangling() {
+        let mut project = project();
+        let mut schema = project.schema("npcs").unwrap().clone();
+        let field = schema
+            .fields
+            .iter_mut()
+            .find(|field| field.name == "behavior_id")
+            .expect("behaviour field");
+        field.roles.retain(|role| *role != Role::BehaviorId);
+        project.schemas.insert("npcs".to_owned(), schema.clone());
+        let mut npc = blank_record(&schema);
+        npc.insert("name".to_owned(), Value::Str("Not a behaviour".to_owned()));
+        npc.insert("type".to_owned(), Value::Enum("Quest".to_owned()));
+        npc.insert("behavior_id".to_owned(), Value::Ref(RefValue::Dangling(11)));
+        project.insert_record("npcs", key("not_behavior"), npc);
+        let found = problems(&project);
+        assert!(
+            found.iter().any(|problem| {
+                problem.code == DANGLING_REF
+                    && matches!(
+                        &problem.location,
+                        Location::Record { table, path, .. }
+                            if table == "npcs" && path.as_str() == "behavior_id"
+                    )
+            }),
+            "a quest reference without the behaviour_id role is still dangling: {found:?}"
         );
     }
 

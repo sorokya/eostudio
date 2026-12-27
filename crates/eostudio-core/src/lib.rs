@@ -16,6 +16,7 @@ pub mod gfx_usage;
 pub mod idlock;
 pub mod index;
 pub mod keys;
+pub mod link;
 pub mod map;
 pub mod map_model;
 pub mod project;

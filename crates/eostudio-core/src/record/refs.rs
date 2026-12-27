@@ -163,6 +163,20 @@ fn convert_value_to_refs(
             other => other.clone(),
         };
     }
+    if let (FieldType::List { item, .. }, Value::List(values)) = (&field.ty, value)
+        && let Some(FieldRef::Table(table)) = &field.element_reference
+        && matches!(item.as_ref(), FieldType::Int { .. })
+    {
+        return Value::List(
+            values
+                .iter()
+                .map(|element| match element {
+                    Value::Int(id) => int_to_ref(*id, table, lookup),
+                    other => other.clone(),
+                })
+                .collect(),
+        );
+    }
     match &field.ty {
         FieldType::Struct(subfields) => match value {
             Value::Struct(inner) => Value::Struct(convert_record_to_refs(
@@ -299,6 +313,33 @@ fn convert_value_to_ids(
             other => Ok(other.clone()),
         };
     }
+    if let (FieldType::List { item, .. }, Value::List(values)) = (&field.ty, value)
+        && let Some(FieldRef::Table(table)) = &field.element_reference
+        && matches!(item.as_ref(), FieldType::Int { .. })
+    {
+        let mut converted = Vec::with_capacity(values.len());
+        for (index, element) in values.iter().enumerate() {
+            let element_path = join_index(path, index);
+            let converted_value = match element {
+                Value::Ref(RefValue::None) => Value::Int(0),
+                Value::Ref(RefValue::Dangling(id)) => Value::Int(i64::from(*id)),
+                Value::Ref(RefValue::Key(key)) => match lookup(table, key) {
+                    Some(id) => Value::Int(i64::from(id)),
+                    None => {
+                        return Err(RefError::UnknownKey {
+                            path: element_path,
+                            table: table.clone(),
+                            key: key.clone(),
+                        });
+                    }
+                },
+                Value::Int(id) => Value::Int(*id),
+                other => other.clone(),
+            };
+            converted.push(converted_value);
+        }
+        return Ok(Value::List(converted));
+    }
     match &field.ty {
         FieldType::Struct(subfields) => match value {
             Value::Struct(inner) => Ok(Value::Struct(convert_record_to_ids(
@@ -357,5 +398,112 @@ fn convert_type_to_ids(
             other => Ok(other.clone()),
         },
         _ => Ok(value.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::Project;
+    use crate::record::{Value, record_from_toml, record_to_toml};
+
+    fn key(name: &str) -> Key {
+        Key::new(name).unwrap()
+    }
+
+    #[test]
+    fn primitive_list_element_references_convert_to_and_from_ids() {
+        let project = Project::from_preset("0.3.x", "Element refs").unwrap();
+        let schema = project.schema("skill_masters").unwrap();
+        let mut row = Record::new();
+        row.insert("skill_id".into(), Value::Int(5));
+        row.insert(
+            "skill_requirements".into(),
+            Value::List(vec![
+                Value::Int(2),
+                Value::Int(0),
+                Value::Int(99),
+                Value::Int(0),
+            ]),
+        );
+        let mut record = Record::new();
+        record.insert("skills".into(), Value::List(vec![Value::Struct(row)]));
+
+        let lookup = |table: &str, id: u32| (table == "spells" && id == 2).then(|| key("heal"));
+        let refs = ids_to_refs(&record, schema, &lookup);
+        let Value::List(rows) = &refs["skills"] else {
+            panic!("skills list");
+        };
+        let Value::Struct(row) = &rows[0] else {
+            panic!("skill row");
+        };
+        assert_eq!(
+            row["skill_requirements"],
+            Value::List(vec![
+                Value::Ref(RefValue::Key(key("heal"))),
+                Value::Ref(RefValue::None),
+                Value::Ref(RefValue::Dangling(99)),
+                Value::Ref(RefValue::None),
+            ])
+        );
+
+        let heal = key("heal");
+        let reverse =
+            |table: &str, target: &Key| (table == "spells" && target == &heal).then_some(2);
+        let numeric = refs_to_ids(&refs, schema, &reverse).unwrap();
+        let Value::List(rows) = &numeric["skills"] else {
+            panic!("skills list");
+        };
+        let Value::Struct(row) = &rows[0] else {
+            panic!("skill row");
+        };
+        assert_eq!(
+            row["skill_requirements"],
+            Value::List(vec![
+                Value::Int(2),
+                Value::Int(0),
+                Value::Int(99),
+                Value::Int(0),
+            ])
+        );
+    }
+
+    #[test]
+    fn linked_primitive_list_elements_round_trip_through_toml() {
+        let project = Project::from_preset("0.3.x", "Element TOML").unwrap();
+        let schema = project.schema("skill_masters").unwrap();
+        let mut row = Record::new();
+        row.insert(
+            "skill_requirements".into(),
+            Value::List(vec![
+                Value::Ref(RefValue::Key(key("heal"))),
+                Value::Ref(RefValue::None),
+                Value::Ref(RefValue::Dangling(99)),
+                Value::Ref(RefValue::Key(key("heal"))),
+            ]),
+        );
+        let mut record = crate::record::default_record(schema);
+        record.insert("skills".into(), Value::List(vec![Value::Struct(row)]));
+        let text = record_to_toml(schema, &record, &[]);
+        assert!(
+            text.contains("skill_requirements = [\"heal\", \"\", 99, \"heal\"]"),
+            "{text}"
+        );
+        let (loaded, _) = record_from_toml(schema, &text, &[]).expect("loaded record");
+        let Value::List(rows) = &loaded["skills"] else {
+            panic!("skills list");
+        };
+        let Value::Struct(row) = &rows[0] else {
+            panic!("skill row");
+        };
+        assert_eq!(
+            row["skill_requirements"],
+            Value::List(vec![
+                Value::Ref(RefValue::Key(key("heal"))),
+                Value::Ref(RefValue::None),
+                Value::Ref(RefValue::Dangling(99)),
+                Value::Ref(RefValue::Key(key("heal"))),
+            ])
+        );
     }
 }

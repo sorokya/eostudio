@@ -61,6 +61,7 @@ pub struct OpenProject {
     pub project: Arc<Project>,
     pub refs: Arc<RefIndex>,
     pub problems: Vec<Problem>,
+    pub linkable_numbers: usize,
     pub load_ms: u64,
     pub validate_ms: u64,
 }
@@ -1016,6 +1017,7 @@ impl App {
             MenuMsg::FindPrevious => self.find_next(ui, false),
             MenuMsg::GoTo => self.open_go_to(ui),
             MenuMsg::Validate => self.validate_project(ui),
+            MenuMsg::LinkNumbers => self.link_numbers_to_records(ui),
             MenuMsg::UpdateSchemas => self.open_schema_update_dialog(ui),
             MenuMsg::ImportProject => self.open_import_dialog(ui),
             MenuMsg::ExportProject(format) => self.open_export_dialog(ui, format),
@@ -2332,6 +2334,7 @@ impl App {
                         .elapsed()
                         .as_millis()
                         .min(u128::from(u64::MAX)) as u64;
+                    let linkable_numbers = eostudio_core::link::linkable_count(&project);
                     let elapsed = start.elapsed().as_millis();
                     let load_ms = elapsed.min(u128::from(u64::MAX)) as u64;
                     Ok(Box::new(OpenProject {
@@ -2339,6 +2342,7 @@ impl App {
                         project: Arc::new(project),
                         refs: Arc::new(refs),
                         problems,
+                        linkable_numbers,
                         load_ms,
                         validate_ms,
                     }))
@@ -2389,6 +2393,7 @@ impl App {
         self.pending_bulk_close = None;
         let name = open.project.manifest.name.clone();
         let problems = open.problems.clone();
+        let linkable_numbers = open.linkable_numbers;
         let load_ms = open.load_ms;
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
@@ -2504,7 +2509,7 @@ impl App {
         self.search_project_loaded(ui);
         self.find_project_loaded(ui);
         status::set_project(ui, self.status, name);
-        self.load_problems(ui, problems, validate_ms);
+        self.load_problems(ui, problems, validate_ms, linkable_numbers);
         self.restore_workspace_documents(ui, &workspace);
         self.refresh_window_menu(ui);
         let loaded = format!("Loaded project in {load_ms} ms");
@@ -2883,6 +2888,36 @@ impl App {
 
     fn validate_project(&mut self, ui: &mut Ui<Msg>) {
         self.validate_project_full(ui, true);
+    }
+
+    /// Links every unresolved reference number in the whole project to its
+    /// record key as one undoable step, refreshing open documents.
+    pub(crate) fn link_numbers_to_records(&mut self, ui: &mut Ui<Msg>) {
+        self.finish_live_map_strokes(ui);
+        let _ = self.commit_focused_edit(ui);
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let (command, report) = eostudio_core::link::link_command(&open.project);
+        let summary = report.summary();
+        let Some(command) = command else {
+            self.set_linkable_numbers(ui, 0);
+            status::set_message(ui, self.status, summary);
+            return;
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(notice) => {
+                if let Some(notice) = notice {
+                    self.log_output(ui, notice);
+                }
+                self.log_output(ui, summary.clone());
+                status::set_message(ui, self.status, summary);
+                self.set_linkable_numbers(ui, 0);
+            }
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Link failed: {error}"));
+            }
+        }
     }
 
     /// Opens (or reactivates) a record editor or a placeholder document tab as a
@@ -4911,7 +4946,7 @@ impl App {
         else {
             return;
         };
-        if let Some(editor) = document.editor.as_ref() {
+        if let Some(editor) = document.editor.as_mut() {
             record_editor::refresh_grid_field(
                 ui,
                 editor,
@@ -5025,6 +5060,102 @@ impl App {
             ui.set_panel_title(panel, title);
         }
         self.refresh_window_menu(ui);
+    }
+
+    /// Applies one edited grid cell through the checked path, including the
+    /// slot coupling rule (setting an item in an empty slot sets amount 1 and
+    /// clearing the item clears the amount) in the same undo step.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_grid_cell_checked(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        list_path: &FieldPath,
+        row: usize,
+        col: usize,
+        new: Value,
+        coalesce: bool,
+    ) -> Result<(), String> {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == key)
+        else {
+            return Err("Document is not open".to_owned());
+        };
+        let Some(open) = self.open.as_ref() else {
+            return Err("No project open".to_owned());
+        };
+        let Some(editor) = self.documents[index].editor.as_ref() else {
+            return Err("Not a record editor".to_owned());
+        };
+        let target = editor.target.clone();
+        let Some(spec) = editor
+            .grids
+            .get(list_path)
+            .and_then(|grid| grid.columns.get(col))
+            .cloned()
+        else {
+            return Err("The grid cell no longer exists".to_owned());
+        };
+        let cell_path = spec.cell_path(list_path, row);
+        let old = edit::value_at(&open.project, &target, &cell_path)
+            .map_err(|error| format!("Edit failed: {error}"))?;
+        if old == new {
+            return Ok(());
+        }
+        let mut commands = Vec::new();
+        let dependents =
+            edit::polymorphic_dependent_changes(&open.project, &target, &cell_path, &new);
+        commands.push(Command::SetValue {
+            target: target.clone(),
+            path: cell_path,
+            old: old.clone(),
+            new: new.clone(),
+        });
+        for (dependent_path, dependent_new) in dependents {
+            let Ok(dependent_old) = edit::value_at(&open.project, &target, &dependent_path) else {
+                continue;
+            };
+            if dependent_old == dependent_new {
+                continue;
+            }
+            commands.push(Command::SetValue {
+                target: target.clone(),
+                path: dependent_path,
+                old: dependent_old,
+                new: dependent_new,
+            });
+        }
+        if let Some(slot) = &spec.slot
+            && slot.is_item
+            && let Some(amount_steps) = slot.amount_path()
+        {
+            let amount_path = record_editor::path_for_row_steps(list_path, row, &amount_steps);
+            let old_amount_value =
+                edit::value_at(&open.project, &target, &amount_path).unwrap_or(Value::Int(0));
+            let old_amount = match &old_amount_value {
+                Value::Int(number) => *number,
+                _ => 0,
+            };
+            let (min, max) = record_editor::slot_amount_bounds(slot);
+            if let Some(desired) =
+                record_editor::slot_amount_after_item_change(Some(&old), &new, old_amount, min, max)
+            {
+                commands.push(Command::SetValue {
+                    target: target.clone(),
+                    path: amount_path,
+                    old: old_amount_value,
+                    new: Value::Int(desired),
+                });
+            }
+        }
+        let command = if commands.len() == 1 {
+            commands.pop().unwrap_or(Command::Composite(Vec::new()))
+        } else {
+            Command::Composite(commands)
+        };
+        self.execute_command(ui, key, command, coalesce)
     }
 
     pub(crate) fn apply_new_value(
@@ -6845,10 +6976,6 @@ impl App {
                 let Some((Some(spec), schema_table, grid_handle)) = grid_info else {
                     return;
                 };
-                let cell_path = match &spec.field {
-                    Some(field) => path.clone().index(row).field(&field.name),
-                    None => path.clone().index(row),
-                };
                 let refuse = |app: &mut Self, ui: &mut Ui<Msg>, text: &str, message: String| {
                     let inline = message
                         .strip_prefix("Invalid value: ")
@@ -6913,7 +7040,7 @@ impl App {
                                 }
                             }
                         }
-                        match self.apply_new_value_checked(ui, &doc, cell_path, new, false) {
+                        match self.apply_grid_cell_checked(ui, &doc, &path, row, col, new, false) {
                             Ok(()) => {
                                 self.clear_grid_cell_error(&doc, &path, row, col);
                                 self.refresh_fields_for_doc(ui, &doc);
@@ -7092,6 +7219,19 @@ impl App {
                         self.settings.set_tabs(&key, tabs);
                         self.save_settings(ui);
                     }
+                }
+            }
+            EditorMsg::SectionTab { doc, tab, section } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                if let Some(editor) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                {
+                    record_editor::select_section_tab(ui, editor, &open.project, tab, section);
                 }
             }
             EditorMsg::Resize { doc, width } => {
@@ -7404,11 +7544,12 @@ impl App {
                             status::set_message(ui, self.status, "No reference set");
                         }
                         Value::Ref(RefValue::Dangling(id)) => {
-                            status::set_message(
-                                ui,
-                                self.status,
-                                format!("That record no longer exists (id {id})"),
-                            );
+                            let message = if info.quest_behavior {
+                                format!("{id} (no quest with this number)")
+                            } else {
+                                format!("That record no longer exists (number {id})")
+                            };
+                            status::set_message(ui, self.status, message);
                         }
                         _ => status::set_message(ui, self.status, "No reference set"),
                     },
@@ -10141,6 +10282,9 @@ fn project_command_touches_doc(command: &Command, document: &DocKey) -> bool {
             document,
             DocKey::Record { table, key } if table == &target.table && key == &target.key
         ),
+        Command::SetQuestSource { key, .. } | Command::SetQuestMeta { key, .. } => {
+            matches!(document, DocKey::Quest(quest) if quest == key)
+        }
         Command::SetMapHeader { map, .. }
         | Command::SetMapEntity { map, .. }
         | Command::InsertMapEntity { map, .. }
@@ -10153,7 +10297,7 @@ fn project_command_touches_doc(command: &Command, document: &DocKey) -> bool {
         | Command::SetMapEntityTiles { key: map, .. } => {
             matches!(document, DocKey::Map(key) if key == map)
         }
-        Command::Composite(commands) => commands
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => commands
             .iter()
             .any(|command| project_command_touches_doc(command, document)),
         Command::WithLabel { command, .. } => project_command_touches_doc(command, document),
@@ -10217,9 +10361,11 @@ fn project_command_affects_doc(command: &Command, document: &DocKey) -> bool {
         (Command::RenameQuestKey { old, new }, DocKey::Quest(key)) => key == old || key == new,
         (Command::Schema(schema), DocKey::Schema(table)) => schema.table() == table,
         (Command::Schema(schema), DocKey::Record { table, .. }) => schema.table() == table,
-        (Command::Composite(commands), doc) => commands
-            .iter()
-            .any(|command| project_command_affects_doc(command, doc)),
+        (Command::Composite(commands), doc) | (Command::LinkNumbers { changes: commands }, doc) => {
+            commands
+                .iter()
+                .any(|command| project_command_affects_doc(command, doc))
+        }
         _ => false,
     }
 }
@@ -10403,6 +10549,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         }
         Command::Schema(command) => command.label(),
         Command::WithLabel { label, .. } => label.clone(),
+        Command::LinkNumbers { .. } => "Link Numbers to Records".to_owned(),
         Command::Composite(commands) => {
             if let Some(Command::SetValue { target, path, .. }) = commands.first()
                 && commands
@@ -10581,7 +10728,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
                 )],
             }]
         }
-        Command::Composite(commands) => {
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
             let mut effects = Vec::new();
             let ordered: Vec<&Command> = if applying {
                 commands.iter().collect()

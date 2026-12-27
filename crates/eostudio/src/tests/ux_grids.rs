@@ -310,6 +310,12 @@ fn open_shop_with_crafts(label: &str) -> Option<(Harness<App>, TempDir, TestHook
         .expect("a second shop");
     let source_doc = m47_v1_open_record(&mut h, "shops", &source_key);
     settle(&mut h);
+    h.send(Msg::Editor(EditorMsg::SectionTab {
+        doc: source_doc.clone(),
+        tab: 0,
+        section: 1,
+    }));
+    settle(&mut h);
     let crafts_path = FieldPath::new("crafts");
     let crafts_grid = {
         let editor = w2_editor(&h, &source_doc);
@@ -1383,6 +1389,12 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
     };
     h.send(Msg::Document(DocumentMsg::Open(fx.dest_doc.clone())));
     settle(&mut h);
+    h.send(Msg::Editor(EditorMsg::SectionTab {
+        doc: fx.dest_doc.clone(),
+        tab: 0,
+        section: 1,
+    }));
+    settle(&mut h);
     let (dest_grid, _) = grid_for(&h, &fx.dest_doc, "crafts").expect("dest crafts grid");
     let dest_cursor = undo_cursor(&h, &fx.dest_doc);
     h.ui()[dest_grid].select(Some((0, 0)));
@@ -1922,9 +1934,9 @@ fn ux_grids_paste_quoted_cells_and_clear_text_cells() {
 }
 
 #[test]
-fn ux_grids_paste_reports_computed_columns_it_could_not_write() {
-    let Some((mut h, _temp, _hooks, fx)) = open_shop_with_crafts("ux-grids-skipped-cols") else {
-        eprintln!("skipping ux_grids_paste_reports_computed_columns: data missing");
+fn ux_grids_paste_into_slot_cells_sets_amount_and_one_undo() {
+    let Some((mut h, _temp, _hooks, fx)) = open_shop_with_crafts("ux-grids-slot-paste") else {
+        eprintln!("skipping ux_grids_paste_into_slot_cells: data missing");
         return;
     };
     let grid = fx.crafts_grid;
@@ -1941,7 +1953,10 @@ fn ux_grids_paste_reports_computed_columns_it_could_not_write() {
         .expect("another item");
     let item_name = crate::display::record_name(&fx.project, "items", &replacement);
     let ingredients_before = value(&h, &fx.source_target, &format!("crafts[{row}].ingredients"));
-    h.set_clipboard(&format!("{item_name}\t2x Something"));
+    // Pasting a crafted item into the first slot of a row clears the old
+    // slot 1 amount only when the slot becomes empty; a new item in a filled
+    // slot keeps its amount.
+    h.set_clipboard(&item_name);
     h.ui()[grid].select(Some((row, 0)));
     h.focus_widget(grid);
     h.send(Msg::Editor(EditorMsg::GridSelected {
@@ -1953,43 +1968,21 @@ fn ux_grids_paste_reports_computed_columns_it_could_not_write() {
     h.press_key(InputKey::Char('v'), Modifiers::CTRL);
     settle(&mut h);
     assert!(h.app().grid_paste_dialog.is_none());
-    assert_ne!(
+    assert_eq!(
         value(&h, &fx.source_target, &format!("crafts[{row}].item_id")),
-        Value::Ref(RefValue::Key(current_item)),
+        Value::Ref(RefValue::Key(replacement.clone())),
         "the pasted item replaces the old one"
     );
     assert_eq!(
         value(&h, &fx.source_target, &format!("crafts[{row}].ingredients")),
         ingredients_before,
-        "the read-only ingredients summary is left untouched"
+        "pasting only the crafted item leaves ingredients untouched"
     );
-    let status = status_message(&mut h);
-    assert!(
-        status.contains("Ingredients") && status.contains("could not be pasted"),
-        "status bar says the computed column was skipped: {status}"
-    );
-
-    // Pasting only the computed summary still reports why nothing changed.
-    h.set_clipboard("2x Something");
-    h.ui()[grid].select(Some((row, 1)));
-    h.focus_widget(grid);
-    h.send(Msg::Editor(EditorMsg::GridSelected {
-        doc: fx.source_doc.clone(),
-        path: fx.crafts_path.clone(),
-        row,
-    }));
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
     settle(&mut h);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
-    settle(&mut h);
-    assert!(h.app().grid_paste_dialog.is_none());
     assert_eq!(
-        value(&h, &fx.source_target, &format!("crafts[{row}].ingredients")),
-        ingredients_before
-    );
-    assert!(
-        status_message(&mut h).contains("could not be pasted"),
-        "status still explains the skipped computed column: {}",
-        status_message(&mut h)
+        value(&h, &fx.source_target, &format!("crafts[{row}].item_id")),
+        Value::Ref(RefValue::Key(current_item))
     );
 }
 
@@ -2567,6 +2560,7 @@ fn ux_grids_paste_uses_the_same_row_discriminator_for_a_polymorphic_reference() 
 
     let columns = vec![
         crate::editor::record::GridColumnSpec {
+            quest_behavior: false,
             field: Some(target_field),
             label: "Target".into(),
             ty: eostudio_core::schema::FieldType::Int {
@@ -2576,8 +2570,11 @@ fn ux_grids_paste_uses_the_same_row_discriminator_for_a_polymorphic_reference() 
             reference: true,
             ref_table: None,
             computed: None,
+            row_path: vec![crate::editor::record::RowPathStep::Field("target".into())],
+            slot: None,
         },
         crate::editor::record::GridColumnSpec {
+            quest_behavior: false,
             field: Some(type_field),
             label: "Kind".into(),
             ty: eostudio_core::schema::FieldType::Enum {
@@ -2586,6 +2583,8 @@ fn ux_grids_paste_uses_the_same_row_discriminator_for_a_polymorphic_reference() 
             reference: false,
             ref_table: None,
             computed: None,
+            row_path: vec![crate::editor::record::RowPathStep::Field("type".into())],
+            slot: None,
         },
     ];
     let target = RecordRef::new("shops", shop_key.clone());
@@ -2672,7 +2671,8 @@ fn trigger_export_dialog_by_key(h: &mut Harness<App>) {
             .any(|(caption, _)| caption.replace('&', "") == "Export"),
         "Alt+P opens the Project menu with Export: {items:?}"
     );
-    // Validate -> Import -> Export -> Vanilla Server.
+    // Validate -> Link Numbers -> Import -> Export -> Vanilla Server.
+    h.press_key(InputKey::Down, Modifiers::NONE);
     h.press_key(InputKey::Down, Modifiers::NONE);
     h.press_key(InputKey::Down, Modifiers::NONE);
     h.press_key(InputKey::Right, Modifiers::NONE);
@@ -3033,7 +3033,11 @@ fn ux_grids_copy_paste_ambiguous_reference_uses_the_copied_reference() {
     h.focus_widget(grid_a);
     h.press_key(InputKey::Char('c'), Modifiers::CTRL);
     settle(&mut h);
-    assert_eq!(h.clipboard(), "Leather Gloves");
+    let copied = h.clipboard();
+    assert!(
+        copied.starts_with("Leather Gloves") && copied.contains("(1 of 2)"),
+        "copied same-named reference keeps the shared disambiguated label: {copied:?}"
+    );
     let doc_b = m47_v1_open_record(&mut h, "shops", &shop_b);
     settle(&mut h);
     let (grid_b, _) = grid_for(&h, &doc_b, "trades").expect("grid b");

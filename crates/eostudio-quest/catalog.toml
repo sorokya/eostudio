@@ -212,7 +212,7 @@ dialects = ["eqf"]
 doc = "Start another quest for the player, optionally at a given state."
 source = "etheos src/quest.cpp:82,486-510"
 params = [
-  { name = "quest", type = "int" },
+  { name = "quest", type = "quest" },
   { name = "state", type = "string", optional = true },
 ]
 
@@ -222,7 +222,7 @@ dialects = ["eqf"]
 doc = "Reset another quest for the player."
 source = "etheos src/quest.cpp:83,511-530"
 params = [
-  { name = "quest", type = "int" },
+  { name = "quest", type = "quest" },
 ]
 
 [[actions]]
@@ -231,7 +231,7 @@ dialects = ["eqf"]
 doc = "Set another quest's current state."
 source = "etheos src/quest.cpp:84,531-545"
 params = [
-  { name = "quest", type = "int" },
+  { name = "quest", type = "quest" },
   { name = "state", type = "string" },
 ]
 

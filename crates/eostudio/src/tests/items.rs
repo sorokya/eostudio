@@ -321,15 +321,21 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
     focus_with_tab(&mut h, spell_name);
     save_app_screenshot(&mut h, "f5-spell.png");
 
-    // Shop craft ingredients are a fixed four-slot list: no row buttons and empty
-    // slots read "(empty slot)".
+    // Shop craft ingredients are slot columns in the crafts grid: the four
+    // item/amount pairs, with an empty slot shown as quiet empty cells.
     let shop_doc = DocKey::Record {
         table: "shops".to_owned(),
         key: shop_key,
     };
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
     let _ = h.render();
-    let (crafts_tab_scroll, ingredients_grid, ingredients_parent) = {
+    h.send(Msg::Editor(EditorMsg::SectionTab {
+        doc: shop_doc.clone(),
+        tab: 0,
+        section: 1,
+    }));
+    let _ = h.render();
+    let crafts_grid = {
         let document = h
             .app()
             .documents
@@ -337,38 +343,48 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
             .find(|document| document.key == shop_doc)
             .expect("shop document");
         let editor = document.editor.as_ref().expect("shop editor");
+        assert!(
+            !editor
+                .grids
+                .contains_key(&FieldPath::new("crafts[0].ingredients")),
+            "no second nested ingredients grid"
+        );
         let binding = editor
             .grids
-            .get(&FieldPath::new("crafts[0].ingredients"))
-            .expect("nested ingredients grid");
-        (
-            editor.scroll,
-            binding.grid,
-            binding.parent.clone().expect("nested parent"),
-        )
+            .get(&FieldPath::new("crafts"))
+            .expect("crafts grid");
+        let labels: Vec<&str> = binding
+            .columns
+            .iter()
+            .map(|column| column.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Crafted item",
+                "Ingredient 1",
+                "\u{00d7}",
+                "Ingredient 2",
+                "\u{00d7}",
+                "Ingredient 3",
+                "\u{00d7}",
+                "Ingredient 4",
+                "\u{00d7}"
+            ]
+        );
+        binding.grid
     };
-    assert!(
-        ingredients_parent.add.is_none(),
-        "no Add button for fixed list"
-    );
-    assert!(ingredients_parent.remove.is_none(), "no Remove button");
-    assert!(ingredients_parent.up.is_none(), "no Up button");
-    assert!(ingredients_parent.down.is_none(), "no Down button");
     assert_eq!(
-        h.ui()[ingredients_grid].cell(empty_slot, 0),
-        "(empty slot)",
-        "empty fixed slot caption"
+        h.ui()[crafts_grid].cell(0, 1 + empty_slot * 2),
+        "",
+        "empty slot item cell is quiet"
     );
-
+    assert_eq!(
+        h.ui()[crafts_grid].cell(0, 2 + empty_slot * 2),
+        "",
+        "empty slot amount cell is quiet"
+    );
     let _ = h.render();
-    if let (Some(scroll_rect), Some(grid_rect)) = (
-        h.widget_rect(crafts_tab_scroll),
-        h.widget_rect(ingredients_grid),
-    ) {
-        let current = h.ui()[crafts_tab_scroll].position().y;
-        let target = (current + (grid_rect.y - scroll_rect.y) - 120).max(0);
-        h.ui()[crafts_tab_scroll].scroll_to(Point::new(0, target));
-    }
     save_app_screenshot(&mut h, "f5-shop-crafts.png");
 }
 
