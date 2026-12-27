@@ -1800,6 +1800,88 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
         }
         save_app_screenshot(&mut h, &format!("r3-paint-item-icon-{label}.png"));
 
+        // Armour sheet: all actions fit the width at 1920 (no sideways scroll
+        // unless the columns really exceed the strip).
+        let armor_stored = project.gfx_ids("gfx013");
+        let armor_id = gfx_lib::group_entries("gfx013", &armor_stored)
+            .into_iter()
+            .find(|entry| {
+                let frames = eostudio_core::gfx_sheet::sheet_frames(
+                    "gfx013",
+                    entry.id,
+                    &entry.resources,
+                    &|resource| {
+                        project
+                            .gfx_load_image(
+                                &NativeFs,
+                                &project_dir.to_string_lossy(),
+                                "gfx013",
+                                resource,
+                            )
+                            .ok()
+                            .map(|image| (image.width, image.height))
+                    },
+                );
+                !frames.is_empty()
+            })
+            .map(|entry| entry.id)
+            .unwrap_or(1);
+        let armor = open_paint(&mut h, "gfx013", armor_id);
+        let _ = h.render();
+        if label == "1920" {
+            let grid = paint_doc(&h, &armor).frame_grid_size();
+            let scroll = h
+                .widget_rect(paint_doc(&h, &armor).frame_scroll)
+                .expect("armour frame scroll");
+            assert!(
+                grid.0 <= scroll.width - 4,
+                "armour actions fit the width at 1920 without sideways scrolling: {grid:?} in {scroll:?}"
+            );
+        }
+        save_app_screenshot(&mut h, &format!("r3-paint-armor-{label}.png"));
+
+        // Effect sheet: several frames share one resource bitmap.
+        let effect = open_paint(&mut h, "gfx024", 1);
+        if let Some(cell) = paint_doc(&h, &effect).frame_cell_center(2) {
+            h.send(Msg::Paint(PaintMsg::FrameMouse {
+                doc: effect.clone(),
+                event: mouse_with(
+                    MouseKind::Down(bevel::MouseButton::Left),
+                    cell,
+                    bevel::MouseButton::Left,
+                    Modifiers::NONE,
+                ),
+            }));
+            let _ = h.render();
+        }
+        save_app_screenshot(&mut h, &format!("r3-paint-effect-{label}.png"));
+
+        // Onion skin on the Back hat frame overlays the Middle frame faintly.
+        let hat_onion = open_paint(&mut h, "gfx015", hat_id);
+        if let Some(cell) = paint_doc(&h, &hat_onion).frame_cell_center(2) {
+            h.send(Msg::Paint(PaintMsg::FrameMouse {
+                doc: hat_onion.clone(),
+                event: mouse_with(
+                    MouseKind::Down(bevel::MouseButton::Left),
+                    cell,
+                    bevel::MouseButton::Left,
+                    Modifiers::NONE,
+                ),
+            }));
+            let _ = h.render();
+        }
+        h.send(Msg::Paint(PaintMsg::OnionSkin {
+            doc: hat_onion.clone(),
+            checked: true,
+        }));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r3-paint-onion-{label}.png"));
+        h.send(Msg::Paint(PaintMsg::OnionSkin {
+            doc: hat_onion,
+            checked: false,
+        }));
+        let _ = h.render();
+
         // A frame with three layers.
         let layered = open_paint(&mut h, "gfx021", 7);
         for _ in 0..2 {
@@ -1834,6 +1916,66 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
         );
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("r3-paint-layers-{label}.png"));
+
+        // A selection being moved: Select drag then Move drag held mid-flight.
+        h.send(Msg::Paint(PaintMsg::Tool {
+            doc: layered.clone(),
+            tool: PaintTool::Select,
+        }));
+        let sel_a = paint_doc(&h, &layered).canvas_point_for_pixel(4, 4);
+        let sel_b = paint_doc(&h, &layered).canvas_point_for_pixel(11, 11);
+        send_mouse(
+            &mut h,
+            &layered,
+            MouseKind::Down(bevel::MouseButton::Left),
+            sel_a,
+            bevel::MouseButton::Left,
+        );
+        send_mouse(
+            &mut h,
+            &layered,
+            MouseKind::Move,
+            sel_b,
+            bevel::MouseButton::Left,
+        );
+        send_mouse(
+            &mut h,
+            &layered,
+            MouseKind::Up(bevel::MouseButton::Left),
+            sel_b,
+            bevel::MouseButton::Left,
+        );
+        let _ = h.render();
+        h.send(Msg::Paint(PaintMsg::Tool {
+            doc: layered.clone(),
+            tool: PaintTool::Move,
+        }));
+        let move_a = paint_doc(&h, &layered).canvas_point_for_pixel(5, 5);
+        let move_b = paint_doc(&h, &layered).canvas_point_for_pixel(10, 8);
+        send_mouse(
+            &mut h,
+            &layered,
+            MouseKind::Down(bevel::MouseButton::Left),
+            move_a,
+            bevel::MouseButton::Left,
+        );
+        send_mouse(
+            &mut h,
+            &layered,
+            MouseKind::Move,
+            move_b,
+            bevel::MouseButton::Left,
+        );
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r3-paint-selection-{label}.png"));
+        send_mouse(
+            &mut h,
+            &layered,
+            MouseKind::Up(bevel::MouseButton::Left),
+            move_b,
+            bevel::MouseButton::Left,
+        );
+        let _ = h.render();
         // Keep the icon variable meaningful (open doc remains in tabs).
         assert!(h.app().documents.iter().any(|d| d.key == icon));
         drop(h);
@@ -2355,6 +2497,30 @@ fn r3_paint_effect_shared_bitmap_keeps_other_frames_layers() {
             .gfx_frame_layers(&key_second)
             .is_some()
     );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .gfx_frame_layers(&key_first)
+            .is_some(),
+        "undoing slice {second_slice} keeps slice {first_slice} layers"
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .gfx_frame_layers(&key_first)
+            .is_some(),
+        "redoing slice {second_slice} keeps slice {first_slice} layers"
+    );
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();
     let root = temp.path.join("project");
@@ -2478,4 +2644,741 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
         let _ = h.wait_for_message(Duration::from_millis(20));
         let _ = h.render();
     }
+}
+
+#[test]
+fn r3_paint_checkerboard_ends_at_frame_edges() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-checker") else {
+        eprintln!("skipping r3_paint_checkerboard_ends_at_frame_edges: test data is missing");
+        return;
+    };
+    let key = open_paint(&mut h, "gfx021", 7);
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: key.clone(),
+        action: PaintAction::ZoomActual,
+    }));
+    let _ = h.render();
+    let shot = h.render();
+    let (canvas_rect, local, zoom, frame_rect) = {
+        let paint = paint_doc(&h, &key);
+        let frame = &paint.frames[paint.current_frame];
+        (
+            h.widget_rect(paint.canvas).expect("canvas rect"),
+            paint.canvas_point_for_pixel(0, 0),
+            paint.zoom as i32,
+            frame.rect,
+        )
+    };
+    let origin_x = canvas_rect.x + local.x - zoom / 2;
+    let origin_y = canvas_rect.y + local.y - zoom / 2;
+    let frame_w = frame_rect.width as i32 * zoom;
+    let frame_h = frame_rect.height as i32 * zoom;
+    let sample = |x: i32, y: i32| {
+        let at = ((y as u32 * shot.width + x as u32) * 4) as usize;
+        [shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2]]
+    };
+    let surround = [0x2f, 0x34, 0x3b];
+    assert_eq!(
+        sample(origin_x + frame_w + 3, origin_y + 5),
+        surround,
+        "no checker cell leaks past the right frame edge"
+    );
+    assert_eq!(
+        sample(origin_x + 5, origin_y + frame_h + 3),
+        surround,
+        "no checker cell leaks past the bottom frame edge"
+    );
+    // The interior still has checkerboard pixels (light grey, not the surround).
+    let inside = sample(origin_x + 2, origin_y + 2);
+    assert_ne!(inside, surround, "checkerboard fills the frame interior");
+}
+
+#[test]
+fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-hat-key") else {
+        eprintln!(
+            "skipping r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas: test data is missing"
+        );
+        return;
+    };
+    let hat_id = (1..=20)
+        .find(|id| {
+            let stored = h.app().open.as_ref().unwrap().project.gfx_ids("gfx015");
+            !eostudio_core::gfx_sheet::sheet_frames("gfx015", *id, &stored, &|_| Some((30, 34)))
+                .is_empty()
+        })
+        .unwrap_or(1);
+    let key = open_paint(&mut h, "gfx015", hat_id);
+    let (frame_resource, image) = {
+        let paint = paint_doc(&h, &key);
+        let resource = paint.frames[paint.current_frame].resource;
+        let image = project_image(&h, "gfx015", resource);
+        (resource, image)
+    };
+    let key_pixel = pixel(&image, 1, 32);
+    assert_ne!(
+        [key_pixel[0], key_pixel[1], key_pixel[2]],
+        [0, 0, 0],
+        "the hat sheet has a non-black pixel key (docs/rendering/actors.md §0.1)"
+    );
+    let paint_key = eostudio_core::gfx_paint::PaintKey::for_file("gfx015", Some(&image));
+    assert!(
+        paint_key.is_transparent(key_pixel),
+        "the (1,32) colour is transparent"
+    );
+    assert!(
+        !paint_key.is_transparent([0, 0, 0, 255]),
+        "hats key only pixel (1,32); pure black is opaque (K/Gfx_player.cpp:123-159, K/Gfxtransfers.cpp:49-59)"
+    );
+    // The preview scene already uses the client's PixelKeyed blend for hats.
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let preview = paint_doc(&h, &key).preview;
+    let scene = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        scene.sprites.iter().any(|sprite| {
+            sprite.src.gfx == 15 && matches!(sprite.blend, eostudio_render::Blend::PixelKeyed)
+        }),
+        "hat preview sprites use PixelKeyed"
+    );
+    let preview_rgba = eostudio_render::rasterise(&scene, &source, 220, 200, Camera::identity());
+    assert!(
+        preview_rgba
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[..3] == [0, 0, 0] && p[3] == 255),
+        "preview draws the black background opaque like the client"
+    );
+    // Canvas shows the same pure black background opaque (not transparent).
+    let shot = h.render();
+    let (canvas_rect, local, zoom) = {
+        let paint = paint_doc(&h, &key);
+        (
+            h.widget_rect(paint.canvas).expect("canvas rect"),
+            paint.canvas_point_for_pixel(0, 0),
+            paint.zoom as i32,
+        )
+    };
+    let origin_x = canvas_rect.x + local.x - zoom / 2;
+    let origin_y = canvas_rect.y + local.y - zoom / 2;
+    let at =
+        (((origin_y + zoom / 2) as u32 * shot.width + (origin_x + zoom / 2) as u32) * 4) as usize;
+    assert_eq!(
+        &shot.pixels[at..at + 3],
+        &[0, 0, 0],
+        "canvas shows opaque black where the preview/client do"
+    );
+    let _ = frame_resource;
+}
+
+#[test]
+fn r3_paint_frame_grid_rows_are_directions_columns_actions_and_fit_without_scrolling() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-grid") else {
+        eprintln!(
+            "skipping r3_paint_frame_grid_rows_are_directions_columns_actions_and_fit_without_scrolling: test data is missing"
+        );
+        return;
+    };
+    let key = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    let paint = paint_doc(&h, &key);
+    assert_eq!(paint.frame_grid_rows(), ["Down", "Left"]);
+    let center = |caption: &str| {
+        let index = paint
+            .frames
+            .iter()
+            .position(|frame| frame.caption == caption)
+            .unwrap_or_else(|| panic!("frame {caption}"));
+        paint.frame_cell_center(index).expect("cell")
+    };
+    let stand_down = center("Stand Down");
+    let stand_left = center("Stand Left");
+    let walk_down = center("Walk Down 1");
+    let idle_down = center("Idle Down");
+    assert_eq!(
+        stand_down.x, stand_left.x,
+        "same action is one column across directions"
+    );
+    assert_ne!(stand_down.y, stand_left.y, "directions are the grid rows");
+    assert_eq!(stand_down.y, idle_down.y, "Down frames share a row");
+    assert_eq!(stand_down.y, walk_down.y, "Walk Down frames share the row");
+    assert!(
+        walk_down.x > stand_down.x,
+        "actions run left to right across columns"
+    );
+    // All cells are the same size.
+    let (w, hgt) = paint.frame_cell_rect(0).map(|(_, _, w, h)| (w, h)).unwrap();
+    for index in 0..paint.frames.len() {
+        assert_eq!(
+            paint.frame_cell_rect(index).map(|(_, _, w, h)| (w, h)),
+            Some((w, hgt)),
+            "cell {index} has the same size"
+        );
+    }
+    let grid = paint.frame_grid_size();
+    let scroll_rect = h.widget_rect(paint.frame_scroll).expect("frame scroll");
+    assert!(
+        grid.0 <= scroll_rect.width - 4,
+        "goat fits the width at 1024 without sideways scrolling: {grid:?} in {scroll_rect:?}"
+    );
+    assert!(
+        grid.1 <= scroll_rect.height - 4,
+        "goat needs two rows and no vertical scrolling at 1024: {grid:?} in {scroll_rect:?}"
+    );
+    // An empty frame draws an empty checkerboard in its thumbnail cell.
+    let empty_index = paint
+        .frames
+        .iter()
+        .enumerate()
+        .find(|(_, frame)| {
+            let image = project_image(&h, "gfx021", frame.resource);
+            let slice = eostudio_core::gfx_sheet::slice_image(&image, frame.rect).expect("slice");
+            slice
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[..3] == [0, 0, 0])
+        })
+        .map(|(index, _)| index)
+        .expect("an empty goat frame");
+    let frame_canvas = paint.frame_canvas;
+    let (cx, cy, cw, ch) = paint.frame_cell_rect(empty_index).expect("cell");
+    let shot = h.render();
+    let canvas_rect = h.widget_rect(frame_canvas).expect("frame canvas");
+    let mut colors = BTreeSet::new();
+    for sy in (cy + 6..cy + ch - 6).step_by(3) {
+        for sx in (cx + 6..cx + cw - 6).step_by(3) {
+            let px = (canvas_rect.x + sx) as u32;
+            let py = (canvas_rect.y + sy) as u32;
+            let at = ((py * shot.width + px) * 4) as usize;
+            colors.insert([shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2]]);
+        }
+    }
+    assert!(
+        colors.contains(&[0xe4, 0xe4, 0xe4]) && colors.contains(&[0xc8, 0xc8, 0xc8]),
+        "an empty frame is drawn as a checkerboard: {colors:?}"
+    );
+}
+
+#[test]
+fn r3_paint_frame_strip_height_follows_rows_and_keeps_user_splitter() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-strip-height") else {
+        eprintln!(
+            "skipping r3_paint_frame_strip_height_follows_rows_and_keeps_user_splitter: test data is missing"
+        );
+        return;
+    };
+    let hat_id = (1..=20)
+        .find(|id| {
+            let stored = h.app().open.as_ref().unwrap().project.gfx_ids("gfx015");
+            !eostudio_core::gfx_sheet::sheet_frames("gfx015", *id, &stored, &|_| Some((30, 34)))
+                .is_empty()
+        })
+        .unwrap_or(1);
+    let hat = open_paint(&mut h, "gfx015", hat_id);
+    let _ = h.render();
+    assert_eq!(
+        paint_doc(&h, &hat).frame_grid_rows().len(),
+        1,
+        "a hat is one row"
+    );
+    let hat_strip = h
+        .widget_rect(paint_doc(&h, &hat).frame_strip)
+        .expect("hat strip");
+    assert!(
+        hat_strip.height < 110,
+        "one-row hat strip is only as tall as its row: {:?}",
+        hat_strip
+    );
+    let goat = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    let goat_strip = h
+        .widget_rect(paint_doc(&h, &goat).frame_strip)
+        .expect("goat strip");
+    assert!(
+        goat_strip.height > hat_strip.height,
+        "two-row goat strip is taller than the one-row hat strip"
+    );
+    let body_h = h
+        .widget_rect(paint_doc(&h, &goat).canvas)
+        .expect("canvas")
+        .height;
+    assert!(
+        goat_strip.height <= (body_h + 33 + goat_strip.height + 3) / 3,
+        "default strip stays under one third of the editor"
+    );
+
+    // Dragging the splitter sets the user's height; later layout changes keep it.
+    let splitter = h
+        .widget_rect(paint_doc(&h, &goat).frame_splitter)
+        .expect("splitter");
+    let from = Point::new(
+        splitter.x + splitter.width / 2,
+        splitter.y + splitter.height / 2,
+    );
+    let before = goat_strip.height;
+    h.drag(from, Point::new(from.x, from.y - 30));
+    let _ = h.render();
+    let after = h
+        .widget_rect(paint_doc(&h, &goat).frame_strip)
+        .expect("goat strip")
+        .height;
+    assert!(
+        after >= before + 20,
+        "dragging the splitter up grows the strip: {before} -> {after}"
+    );
+    // Switching to another frame and back keeps the splitter height.
+    let cell = paint_doc(&h, &goat).frame_cell_center(1).expect("cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: goat.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.widget_rect(paint_doc(&h, &goat).frame_strip)
+            .expect("goat strip")
+            .height,
+        after,
+        "user splitter position wins after switching frames"
+    );
+    // A window resize also keeps the user's splitter height.
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1100, 680);
+    let _ = h.render();
+    assert_eq!(
+        h.widget_rect(paint_doc(&h, &goat).frame_strip)
+            .expect("goat strip")
+            .height,
+        after,
+        "user splitter position wins after the editor is resized"
+    );
+}
+
+#[test]
+fn r3_paint_frame_strip_default_height_is_capped_at_one_third_of_editor() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-strip-cap") else {
+        eprintln!(
+            "skipping r3_paint_frame_strip_default_height_is_capped_at_one_third_of_editor: test data is missing"
+        );
+        return;
+    };
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 430);
+    let _ = h.render();
+    let key = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    let canvas = h.widget_rect(paint_doc(&h, &key).canvas).expect("canvas");
+    let strip = h
+        .widget_rect(paint_doc(&h, &key).frame_strip)
+        .expect("strip");
+    let total = canvas.height + strip.height + 33;
+    assert!(
+        strip.height <= total / 3 + 1,
+        "default strip height is at most a third of the editor: {strip:?} in total {total}"
+    );
+}
+
+#[test]
+fn r3_paint_layers_list_fills_its_white_panel_and_rows_span_the_width() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-layer-panel") else {
+        eprintln!(
+            "skipping r3_paint_layers_list_fills_its_white_panel_and_rows_span_the_width: test data is missing"
+        );
+        return;
+    };
+    let key = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    let (scroll, canvas, layers_scroll_rect) = {
+        let paint = paint_doc(&h, &key);
+        (
+            paint.layers_scroll,
+            paint.layers_canvas,
+            h.widget_rect(paint.layers_scroll).expect("layers scroll"),
+        )
+    };
+    let canvas_rect = h.widget_rect(canvas).expect("layers canvas");
+    assert!(
+        canvas_rect.height >= layers_scroll_rect.height - 4,
+        "layers canvas fills the panel height: {canvas_rect:?} in {layers_scroll_rect:?}"
+    );
+    assert!(
+        canvas_rect.width >= layers_scroll_rect.width - 4,
+        "layers canvas fills the panel width: {canvas_rect:?} in {layers_scroll_rect:?}"
+    );
+    let shot = h.render();
+    let scheme = h.ui().scheme().clone();
+    let sample = |x: i32, y: i32| {
+        let at = ((y as u32 * shot.width + x as u32) * 4) as usize;
+        [shot.pixels[at], shot.pixels[at + 1], shot.pixels[at + 2]]
+    };
+    // The right edge of the selected row is inside the scroll box's client area.
+    let right_x = layers_scroll_rect.right() - 5;
+    let row_y = layers_scroll_rect.y + 8;
+    assert_eq!(
+        sample(right_x, row_y),
+        [scheme.highlight.r, scheme.highlight.g, scheme.highlight.b],
+        "selected row spans the full list width"
+    );
+    // Below the single row the panel is still white to its bottom edge.
+    let bottom_y = layers_scroll_rect.bottom() - 5;
+    assert_eq!(
+        sample(right_x, bottom_y),
+        [scheme.window.r, scheme.window.g, scheme.window.b],
+        "layer list is white to its bottom and right edge"
+    );
+    // With many layers the scrollbar appears; with one it stays hidden.
+    let _ = scroll;
+    h.send(Msg::Paint(PaintMsg::LayerAction {
+        doc: key.clone(),
+        action: PaintLayerAction::Add,
+    }));
+    let _ = h.render();
+    // Add enough layers to overflow the panel.
+    for _ in 0..10 {
+        h.send(Msg::Paint(PaintMsg::LayerAction {
+            doc: key.clone(),
+            action: PaintLayerAction::Add,
+        }));
+        let _ = h.render();
+    }
+    let (canvas_rect, scroll_rect) = {
+        let paint = paint_doc(&h, &key);
+        (
+            h.widget_rect(paint.layers_canvas).expect("layers canvas"),
+            h.widget_rect(paint.layers_scroll).expect("layers scroll"),
+        )
+    };
+    assert!(
+        canvas_rect.height > scroll_rect.height - 4,
+        "many layers make the list scroll vertically: {canvas_rect:?} in {scroll_rect:?}"
+    );
+    assert!(
+        canvas_rect.width <= scroll_rect.width - 4 - 17,
+        "the vertical scrollbar only takes width when shown: {canvas_rect:?} in {scroll_rect:?}"
+    );
+}
+
+#[test]
+fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-colour-panel") else {
+        eprintln!(
+            "skipping r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used: test data is missing"
+        );
+        return;
+    };
+    let key = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    assert!(
+        paint_doc(&h, &key).recent.is_empty(),
+        "no recent colours before one is used"
+    );
+    let (swatch, tool_strip, tools, palette_before) = {
+        let paint = paint_doc(&h, &key);
+        (
+            h.widget_rect(paint.current_swatch).expect("swatch"),
+            h.widget_rect(paint.tool_strip).expect("tool strip"),
+            paint
+                .buttons
+                .tools
+                .iter()
+                .map(|(_, handle)| h.widget_rect(*handle).expect("tool"))
+                .collect::<Vec<_>>(),
+            h.widget_rect(paint.palette_canvas).expect("palette"),
+        )
+    };
+    let tools_bottom = tools.iter().map(|rect| rect.bottom()).max().unwrap_or(0);
+    assert!(
+        swatch.y >= tools_bottom && swatch.y <= tools_bottom + 16,
+        "current colour sits directly under the tools: swatch {swatch:?}, tools bottom {tools_bottom}"
+    );
+    assert!(
+        swatch.x >= tool_strip.x && swatch.right() <= tool_strip.right(),
+        "current colour is inside the tool strip: {swatch:?} in {tool_strip:?}"
+    );
+    assert!(
+        palette_before.height < 44,
+        "with no recent colours the palette has no recent row: {palette_before:?}"
+    );
+    h.send(Msg::Paint(PaintMsg::HexChanged {
+        doc: key.clone(),
+        text: "#123456".to_owned(),
+    }));
+    let _ = h.render();
+    let (recent, palette_after) = {
+        let paint = paint_doc(&h, &key);
+        (
+            paint.recent.clone(),
+            h.widget_rect(paint.palette_canvas).expect("palette"),
+        )
+    };
+    assert_eq!(recent.first().copied(), Some([0x12, 0x34, 0x56]));
+    assert!(
+        palette_after.height > palette_before.height,
+        "using a colour adds the labelled recent row: {palette_before:?} -> {palette_after:?}"
+    );
+}
+
+#[test]
+fn r3_paint_zoom_percentage_offers_presets_between_the_zoom_buttons() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-zoom-menu") else {
+        eprintln!(
+            "skipping r3_paint_zoom_percentage_offers_presets_between_the_zoom_buttons: test data is missing"
+        );
+        return;
+    };
+    let key = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    let (zoom_out, zoom_label, zoom_in) = {
+        let paint = paint_doc(&h, &key);
+        (
+            h.widget_rect(paint.buttons.zoom_out).expect("zoom out"),
+            h.widget_rect(paint.zoom_label).expect("zoom label"),
+            h.widget_rect(paint.buttons.zoom_in).expect("zoom in"),
+        )
+    };
+    assert!(
+        zoom_label.x - (zoom_out.x + zoom_out.width) <= 2,
+        "percentage sits next to zoom out without a wide gap: {zoom_out:?} {zoom_label:?}"
+    );
+    assert!(
+        zoom_in.x - zoom_label.right() <= 2,
+        "zoom in sits next to the percentage without a wide gap: {zoom_label:?} {zoom_in:?}"
+    );
+    assert!(
+        zoom_label.width <= 60,
+        "percentage control stays compact: {zoom_label:?}"
+    );
+    let zoom_label_handle = paint_doc(&h, &key).zoom_label;
+    h.click_widget(zoom_label_handle);
+    let _ = h.render();
+    let items: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption)
+        .collect();
+    for expected in ["100%", "200%", "400%", "800%", "1600%", "Fit"] {
+        assert!(
+            items.iter().any(|item| item == expected),
+            "zoom menu offers {expected}: {items:?}"
+        );
+    }
+    let target_index = items
+        .iter()
+        .position(|item| item == "800%")
+        .expect("800% item");
+    for _ in 0..=target_index {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+    }
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).zoom, 8, "choosing 800% sets 800% zoom");
+}
+
+#[test]
+fn r3_paint_size_option_only_shows_for_sized_tools_without_jumping() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-size-option") else {
+        eprintln!(
+            "skipping r3_paint_size_option_only_shows_for_sized_tools_without_jumping: test data is missing"
+        );
+        return;
+    };
+    let key = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    let (brush_label, brush_spin, zoom_out_rect, zoom_in_rect) = {
+        let paint = paint_doc(&h, &key);
+        (
+            paint.brush_label,
+            paint.brush_spin,
+            h.widget_rect(paint.buttons.zoom_out).expect("zoom out"),
+            h.widget_rect(paint.buttons.zoom_in).expect("zoom in"),
+        )
+    };
+    let set_tool = |h: &mut Harness<App>, tool: PaintTool| {
+        h.send(Msg::Paint(PaintMsg::Tool {
+            doc: key.clone(),
+            tool,
+        }));
+        let _ = h.render();
+    };
+    for tool in PaintTool::ALL {
+        set_tool(&mut h, tool);
+        let visible = matches!(
+            tool,
+            PaintTool::Pencil | PaintTool::Brush | PaintTool::Eraser | PaintTool::Line
+        );
+        assert_eq!(
+            h.ui()[brush_label].is_visible(),
+            visible,
+            "Size label visibility for {}",
+            tool.caption()
+        );
+        assert_eq!(
+            h.ui()[brush_spin].is_visible(),
+            visible,
+            "Size field visibility for {}",
+            tool.caption()
+        );
+        let paint = paint_doc(&h, &key);
+        assert_eq!(
+            h.widget_rect(paint.buttons.zoom_out),
+            Some(zoom_out_rect),
+            "zoom controls do not jump for {}",
+            tool.caption()
+        );
+        assert_eq!(
+            h.widget_rect(paint.buttons.zoom_in),
+            Some(zoom_in_rect),
+            "zoom controls do not jump for {}",
+            tool.caption()
+        );
+    }
+}
+
+#[test]
+fn r3_paint_ctrl_z_after_open_and_closing_paint_leave_project_clean() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-clean-open") else {
+        eprintln!(
+            "skipping r3_paint_ctrl_z_after_open_and_closing_paint_leave_project_clean: test data is missing"
+        );
+        return;
+    };
+    let key = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    {
+        let index = doc_index(&h, &key);
+        let document = &h.app().documents[index];
+        assert!(!document.dirty, "opening Paint starts clean");
+        assert!(
+            !document.undo.can_undo(),
+            "opening Paint leaves no undo step"
+        );
+    }
+    assert!(
+        !h.app().open.as_ref().expect("open").project.is_dirty(),
+        "opening Paint does not mark the project changed"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        !h.app().open.as_ref().expect("open").project.is_dirty(),
+        "Ctrl+Z right after opening leaves the project clean"
+    );
+    assert!(
+        !h.app().documents[doc_index(&h, &key)].dirty,
+        "Ctrl+Z right after opening leaves no unsaved mark"
+    );
+    h.press_key(InputKey::Char('w'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == key && document.open),
+        "Ctrl+W closes the Paint tab"
+    );
+    assert!(
+        !h.app().open.as_ref().expect("open").project.is_dirty(),
+        "opening and closing Paint never marks the project changed"
+    );
+}
+
+#[test]
+fn r3_paint_with_tree_250_and_closed_problems_gives_room_to_the_canvas() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-tree-250") else {
+        eprintln!(
+            "skipping r3_paint_with_tree_250_and_closed_problems_gives_room_to_the_canvas: test data is missing"
+        );
+        return;
+    };
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let dock = h.app().dock;
+    let mut layout = h.ui()[dock].layout();
+    layout.sizes.left = 250;
+    h.ui().apply_dock_layout(dock, &layout);
+    let _ = h.render();
+    let key = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    let (canvas_before, joint_width, strip_before, doc_width) = {
+        let paint = paint_doc(&h, &key);
+        let canvas = h.widget_rect(paint.canvas).expect("canvas");
+        let tool = h.widget_rect(paint.tool_strip).expect("tools");
+        let side = h.widget_rect(paint.side_panel).expect("side");
+        let strip = h.widget_rect(paint.frame_strip).expect("strip");
+        (
+            canvas,
+            tool.width + side.width,
+            strip.height,
+            canvas.width + tool.width + side.width,
+        )
+    };
+    assert!(
+        canvas_before.width > joint_width,
+        "canvas is the largest horizontal part with a 250 px tree: {canvas_before:?} vs tool+side {joint_width}"
+    );
+    assert!(
+        canvas_before.width * 2 > doc_width,
+        "canvas takes more than half the paint width with a 250 px tree: {canvas_before:?} of {doc_width}"
+    );
+    for id in [
+        crate::shell::dock::PROBLEMS_ID,
+        crate::shell::dock::OUTPUT_ID,
+        crate::shell::dock::FIND_ID,
+        crate::shell::dock::GIT_ID,
+    ] {
+        h.send(Msg::Dock(crate::msg::DockMsg::CloseRequested(
+            id.to_owned(),
+        )));
+        let _ = h.render();
+    }
+    let (canvas_after, strip_after) = {
+        let paint = paint_doc(&h, &key);
+        (
+            h.widget_rect(paint.canvas).expect("canvas"),
+            h.widget_rect(paint.frame_strip).expect("strip").height,
+        )
+    };
+    assert!(
+        canvas_after.height >= canvas_before.height + 20,
+        "closing Problems gives the room to the canvas: {canvas_before:?} -> {canvas_after:?}"
+    );
+    assert!(
+        (strip_after - strip_before).abs() <= 2,
+        "closing Problems leaves the frame strip at its row height: {strip_before} -> {strip_after}"
+    );
+}
+
+#[test]
+fn r3_paint_wide_frame_grid_scrolls_sideways_only_when_needed() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r3-paint-grid-wide") else {
+        eprintln!(
+            "skipping r3_paint_wide_frame_grid_scrolls_sideways_only_when_needed: test data is missing"
+        );
+        return;
+    };
+    let Some(entry) = gfx_lib::group_entries("gfx009", &project.gfx_ids("gfx009"))
+        .into_iter()
+        .next()
+    else {
+        return;
+    };
+    let key = open_paint(&mut h, "gfx009", entry.id);
+    let _ = h.render();
+    let paint = paint_doc(&h, &key);
+    if paint.frames.len() < 20 {
+        return;
+    }
+    let grid = paint.frame_grid_size();
+    let scroll = h.widget_rect(paint.frame_scroll).expect("frame scroll");
+    assert!(
+        grid.0 > scroll.width - 4,
+        "a long sheet scrolls sideways when its columns exceed the strip: {grid:?} in {scroll:?}"
+    );
 }

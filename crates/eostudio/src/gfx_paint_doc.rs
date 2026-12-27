@@ -16,8 +16,8 @@ use std::collections::BTreeSet;
 
 use bevel::{
     Align, Bevel, BorderStyle, Button, Canvas, CheckBox, Color, Cursor, DockHost, DockPanel,
-    EdgeStyle, Edit, FormId, Handle, Image, Label, ModalResult, MouseButton, MouseEvent, MouseKind,
-    Panel, Point, Rect, ScrollBox, SpinEdit, Splitter, Ui, Viewport,
+    EdgeStyle, Edit, FormId, Handle, Image, Label, Menu, MenuItem, ModalResult, MouseButton,
+    MouseEvent, MouseKind, Panel, Point, Rect, ScrollBox, SpinEdit, Splitter, Ui, Viewport,
 };
 use eostudio_core::edit::{Command, GfxLayerSnapshot, GfxLayersSnapshot, GfxSnapshot};
 use eostudio_core::gfx_layers::{self, DEFAULT_LAYER_NAME, GfxFrameLayers, GfxLayer, GfxLayerKey};
@@ -58,11 +58,19 @@ const SWATCH_STEP_X: i32 = 15;
 const SWATCH_STEP_Y: i32 = 17;
 const PALETTE_X: i32 = 2;
 const PALETTE_Y: i32 = 2;
-const RECENT_Y: i32 = 36;
+const RECENT_LABEL_Y: i32 = 36;
+const RECENT_Y: i32 = 48;
+const PALETTE_HEIGHT_BASE: i32 = 38;
+const PALETTE_HEIGHT_RECENT: i32 = 66;
+const LAYER_SCROLLBAR: i32 = 17;
 const FRAME_ROW_HEADER_W: i32 = 60;
-const FRAME_HEADER_H: i32 = 18;
-const FRAME_COL_W: i32 = 42;
-const FRAME_ROW_H: i32 = 36;
+/// Two-line action header: action group name on the first line, step
+/// numbers on the second.
+const FRAME_HEADER_H: i32 = 30;
+const FRAME_COL_W: i32 = 50;
+const FRAME_ROW_H: i32 = 42;
+const FRAME_THUMB_INSET: i32 = 4;
+const FRAME_GRID_CHECKER: i32 = 8;
 
 /// The paint canvas swatch palette: two rows of fourteen colours from a
 /// practical pixel-art range.
@@ -256,12 +264,12 @@ pub struct GfxPaintDocument {
     pub view_size: (i32, i32),
     pub canvas_size: (i32, i32),
     preview_size: (i32, i32),
-    pub layer_list_width: i32,
+    layers_scroll_size: (i32, i32),
     pub palette_width: i32,
     pub buttons: PaintButtons,
     pub brush_label: Handle<Label>,
     pub brush_spin: Handle<SpinEdit<Msg>>,
-    pub zoom_label: Handle<Label>,
+    pub zoom_label: Handle<Button<Msg>>,
     pub canvas: Handle<Canvas<Msg>>,
     pub layers_canvas: Handle<Canvas<Msg>>,
     pub layers_scroll: Handle<ScrollBox>,
@@ -294,12 +302,17 @@ pub struct GfxPaintDocument {
     unsaved_frames: BTreeSet<(u32, usize)>,
     thumb_invalid: BTreeSet<(u32, usize)>,
     frame_rows: Vec<String>,
-    frame_cols: Vec<String>,
+    frame_col_steps: Vec<Option<String>>,
+    frame_col_groups: Vec<FrameColumnGroup>,
     frame_cells: Vec<(i32, i32, i32, i32)>,
+    frame_grid_cells: Vec<(i32, i32, i32, i32, Option<usize>)>,
     frame_row_of: Vec<usize>,
     frame_col_of: Vec<usize>,
     frame_grid_size: (i32, i32),
     frame_hovered: Option<usize>,
+    frame_strip_height: i32,
+    frame_strip_user_height: Option<i32>,
+    frame_strip_initialized: bool,
     pending_fit: bool,
 }
 
@@ -331,6 +344,24 @@ impl GfxPaintDocument {
             origin_x + x as i32 * zoom + zoom / 2,
             origin_y + y as i32 * zoom + zoom / 2,
         )
+    }
+
+    /// Row labels of the frame grid (directions for actor sheets).
+    #[allow(dead_code)]
+    pub fn frame_grid_rows(&self) -> &[String] {
+        &self.frame_rows
+    }
+
+    /// Content size of the frame grid canvas.
+    #[allow(dead_code)]
+    pub fn frame_grid_size(&self) -> (i32, i32) {
+        self.frame_grid_size
+    }
+
+    /// Grid cell rectangle of one frame (`x`, `y`, `width`, `height`).
+    #[allow(dead_code)]
+    pub fn frame_cell_rect(&self, index: usize) -> Option<(i32, i32, i32, i32)> {
+        self.frame_cells.get(index).copied()
     }
 
     /// Canvas-local point inside one frame cell, for tests.
@@ -714,27 +745,6 @@ fn ellipsize(ui: &Ui<Msg>, text: &str, width: i32) -> String {
     out
 }
 
-fn direction_col_key(label: &str) -> Option<(u8, Option<u32>)> {
-    let mut words = label.split_whitespace();
-    let first = words.next()?;
-    let dir = match first {
-        "Down" => 0,
-        "Left" => 1,
-        "Up" => 2,
-        "Right" => 3,
-        _ => return None,
-    };
-    let rest: Vec<&str> = words.collect();
-    let step = if rest.is_empty() {
-        None
-    } else if rest.len() == 1 {
-        Some(rest[0].parse::<u32>().ok()?)
-    } else {
-        return None;
-    };
-    Some((dir, step))
-}
-
 fn default_row_name(file: &str) -> &'static str {
     match gfx_lib::library_info(file).map(|info| info.layout) {
         Some(LibraryLayout::Sheets(SheetKind::Hat)) => "Hat",
@@ -744,138 +754,192 @@ fn default_row_name(file: &str) -> &'static str {
     }
 }
 
-fn frame_group(file: &str, caption: &str) -> (String, String) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FramePosition {
+    row: String,
+    action: String,
+    step: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FrameColumnGroup {
+    action: String,
+    start: usize,
+    count: usize,
+}
+
+/// Splits one frame caption into its direction row, action group and step.
+///
+/// NPC/armour captions read `Walk Down 2` (action, direction, step); captions
+/// without a direction use the sheet's single default row and either a trailing
+/// step number (`Base 1`) or the whole caption as the action (`Ground`).
+fn frame_position(file: &str, caption: &str) -> FramePosition {
     let words: Vec<&str> = caption.split_whitespace().collect();
-    if let Some(index) = words
+    if let Some(direction_index) = words
         .iter()
         .position(|word| matches!(*word, "Down" | "Left" | "Up" | "Right"))
     {
-        let row = words[..index].join(" ");
-        let col = words[index..].join(" ");
-        return (
-            if row.is_empty() {
-                default_row_name(file).to_owned()
+        let row = words[direction_index].to_owned();
+        let mut action = words[..direction_index].join(" ");
+        let after = &words[direction_index + 1..];
+        let mut step = None;
+        if let Some(first) = after.first() {
+            if !first.is_empty() && first.chars().all(|ch| ch.is_ascii_digit()) {
+                step = Some((*first).to_owned());
+                let extra = after[1..].join(" ");
+                if !extra.is_empty() {
+                    action = format!("{action} {extra}");
+                }
             } else {
-                row
-            },
-            col,
-        );
+                let extra = after.join(" ");
+                if !extra.is_empty() {
+                    action = format!("{action} {extra}");
+                }
+            }
+        }
+        if action.trim().is_empty() {
+            action = default_row_name(file).to_owned();
+        }
+        return FramePosition { row, action, step };
     }
     if words.len() >= 2
         && let Some(last) = words.last()
         && !last.is_empty()
         && last.chars().all(|ch| ch.is_ascii_digit())
     {
-        let row = words[..words.len() - 1].join(" ");
-        return (
-            if row.is_empty() {
-                default_row_name(file).to_owned()
-            } else {
-                row
-            },
-            (*last).to_owned(),
-        );
+        return FramePosition {
+            row: default_row_name(file).to_owned(),
+            action: words[..words.len() - 1].join(" "),
+            step: Some((*last).to_owned()),
+        };
     }
-    (default_row_name(file).to_owned(), caption.to_owned())
+    FramePosition {
+        row: default_row_name(file).to_owned(),
+        action: caption.to_owned(),
+        step: None,
+    }
 }
 
-fn compute_frame_grid(ui: &Ui<Msg>, file: &str, frames: &[PaintFrame]) -> FrameGrid {
+fn compute_frame_grid(file: &str, frames: &[PaintFrame]) -> FrameGrid {
     let mut rows: Vec<String> = Vec::new();
-    let mut raw_cols: Vec<String> = Vec::new();
-    let mut pairs: Vec<(String, String)> = Vec::with_capacity(frames.len());
+    let mut actions: Vec<(String, Vec<Option<String>>)> = Vec::new();
+    let mut positions: Vec<FramePosition> = Vec::with_capacity(frames.len());
+    let mut frame_row_of: Vec<usize> = Vec::with_capacity(frames.len());
+    let mut frame_actions: Vec<usize> = Vec::with_capacity(frames.len());
     for frame in frames {
-        let (row, col) = frame_group(file, &frame.caption);
-        if !rows.contains(&row) {
-            rows.push(row.clone());
+        let position = frame_position(file, &frame.caption);
+        let row = match rows.iter().position(|candidate| candidate == &position.row) {
+            Some(index) => index,
+            None => {
+                rows.push(position.row.clone());
+                rows.len() - 1
+            }
+        };
+        let action_index = match actions
+            .iter()
+            .position(|(action, _)| action == &position.action)
+        {
+            Some(index) => index,
+            None => {
+                actions.push((position.action.clone(), Vec::new()));
+                actions.len() - 1
+            }
+        };
+        let steps = &mut actions[action_index].1;
+        if !steps.contains(&position.step) {
+            steps.push(position.step.clone());
         }
-        if !raw_cols.contains(&col) {
-            raw_cols.push(col.clone());
+        frame_actions.push(action_index);
+        frame_row_of.push(row);
+        positions.push(position);
+    }
+    let mut columns: Vec<(usize, Option<String>)> = Vec::new();
+    let mut col_groups: Vec<FrameColumnGroup> = Vec::with_capacity(actions.len());
+    for (action_index, (action, steps)) in actions.iter().enumerate() {
+        let start = columns.len();
+        for step in steps {
+            columns.push((action_index, step.clone()));
         }
-        pairs.push((row, col));
+        col_groups.push(FrameColumnGroup {
+            action: action.clone(),
+            start,
+            count: steps.len(),
+        });
     }
-    let mut cols = raw_cols.clone();
-    let all_dir = cols.iter().all(|col| direction_col_key(col).is_some());
-    if all_dir {
-        cols.sort_by_key(|col| direction_col_key(col).unwrap_or((u8::MAX, None)));
-    } else if cols.iter().all(|col| col.parse::<u32>().is_ok()) {
-        cols.sort_by_key(|col| col.parse::<u32>().unwrap_or(u32::MAX));
+    let mut frame_col_of: Vec<usize> = Vec::with_capacity(frames.len());
+    for (index, position) in positions.iter().enumerate() {
+        let action_index = frame_actions[index];
+        let col = columns
+            .iter()
+            .position(|(column_action, step)| {
+                *column_action == action_index && step == &position.step
+            })
+            .unwrap_or(0);
+        frame_col_of.push(col);
     }
-    let row_index = |row: &str| {
-        rows.iter()
-            .position(|candidate| candidate == row)
-            .unwrap_or(0)
-    };
-    let col_index = |col: &str| {
-        cols.iter()
-            .position(|candidate| candidate == col)
-            .unwrap_or(0)
-    };
-    let row_of: Vec<usize> = pairs.iter().map(|(row, _)| row_index(row)).collect();
-    let col_of: Vec<usize> = pairs.iter().map(|(_, col)| col_index(col)).collect();
-    let col_widths: Vec<i32> = cols
-        .iter()
-        .map(|col| {
-            let text = ui.text_size(col, false).width;
-            (text + 6).clamp(FRAME_COL_W.min(36), 110)
-        })
-        .collect();
-    let mut col_x: Vec<i32> = Vec::with_capacity(cols.len());
-    let mut x = FRAME_ROW_HEADER_W + 2;
-    for width in &col_widths {
-        col_x.push(x);
-        x += *width;
-    }
-    let content_w = (x + 4).max(120);
+    let col_steps: Vec<Option<String>> = columns.iter().map(|(_, step)| step.clone()).collect();
+    let content_w = (FRAME_ROW_HEADER_W + 2 + columns.len() as i32 * FRAME_COL_W + 4).max(120);
     let rows_h = rows.len() as i32 * FRAME_ROW_H;
     let content_h = (FRAME_HEADER_H + rows_h + 4).max(FRAME_HEADER_H + 8);
+    let cell_rect = |row: usize, col: usize| -> (i32, i32, i32, i32) {
+        (
+            FRAME_ROW_HEADER_W + 2 + col as i32 * FRAME_COL_W + 1,
+            FRAME_HEADER_H + row as i32 * FRAME_ROW_H + 1,
+            FRAME_COL_W - 2,
+            FRAME_ROW_H - 2,
+        )
+    };
     let mut cells = Vec::with_capacity(frames.len());
     for index in 0..frames.len() {
-        let r = row_of[index];
-        let c = col_of[index];
-        let cw = col_widths.get(c).copied().unwrap_or(FRAME_COL_W);
-        let cx = col_x.get(c).copied().unwrap_or(FRAME_ROW_HEADER_W + 2);
-        cells.push((
-            cx,
-            FRAME_HEADER_H + r as i32 * FRAME_ROW_H + 1,
-            (cw - 2).max(8),
-            FRAME_ROW_H - 2,
-        ));
+        cells.push(cell_rect(frame_row_of[index], frame_col_of[index]));
     }
-    let _ = ellipsize(ui, "", 0);
+    let mut cell_frame: Vec<Option<usize>> = vec![None; rows.len() * columns.len()];
+    for index in 0..frames.len() {
+        let slot = frame_row_of[index] * columns.len() + frame_col_of[index];
+        cell_frame[slot] = Some(index);
+    }
+    let mut grid_cells = Vec::with_capacity(rows.len() * columns.len());
+    for row in 0..rows.len() {
+        for col in 0..columns.len() {
+            let (x, y, w, h) = cell_rect(row, col);
+            grid_cells.push((x, y, w, h, cell_frame[row * columns.len() + col]));
+        }
+    }
     FrameGrid {
         rows,
-        cols,
-        col_widths,
-        col_x,
-        row_of,
-        col_of,
+        col_steps,
+        col_groups,
+        col_of: frame_col_of,
+        row_of: frame_row_of,
         cells,
+        grid_cells,
         content_size: (content_w, content_h),
     }
 }
 
 struct FrameGrid {
     rows: Vec<String>,
-    cols: Vec<String>,
-    col_widths: Vec<i32>,
-    col_x: Vec<i32>,
+    col_steps: Vec<Option<String>>,
+    col_groups: Vec<FrameColumnGroup>,
     row_of: Vec<usize>,
     col_of: Vec<usize>,
     cells: Vec<(i32, i32, i32, i32)>,
+    grid_cells: Vec<(i32, i32, i32, i32, Option<usize>)>,
     content_size: (i32, i32),
 }
 
 fn update_frame_grid_geometry(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
-    let grid = compute_frame_grid(ui, &doc.file, &doc.frames);
+    let grid = compute_frame_grid(&doc.file, &doc.frames);
     doc.frame_rows = grid.rows;
-    doc.frame_cols = grid.cols;
+    doc.frame_col_steps = grid.col_steps;
+    doc.frame_col_groups = grid.col_groups;
     doc.frame_cells = grid.cells;
+    doc.frame_grid_cells = grid.grid_cells;
     doc.frame_row_of = grid.row_of;
     doc.frame_col_of = grid.col_of;
     doc.frame_grid_size = grid.content_size;
     let canvas = doc.frame_canvas;
     ui[canvas].set_bounds(0, 0, grid.content_size.0, grid.content_size.1);
-    let _ = (grid.col_widths, grid.col_x);
     draw_frame_grid(ui, doc);
 }
 
@@ -885,30 +949,133 @@ fn update_frame_strip_visibility(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     ui[doc.frame_splitter].set_visible(visible);
 }
 
+fn draw_grid_checker(d: &mut bevel::Drawing, rect: Rect) {
+    if rect.width <= 0 || rect.height <= 0 {
+        return;
+    }
+    d.push_clip(rect);
+    let cell = FRAME_GRID_CHECKER;
+    let cols = (rect.width + cell - 1) / cell;
+    let rows = (rect.height + cell - 1) / cell;
+    for row in 0..rows {
+        for col in 0..cols {
+            let color = if (row + col) % 2 == 0 {
+                Color::rgb(0xe4e4e4)
+            } else {
+                Color::rgb(0xc8c8c8)
+            };
+            d.fill_rect(
+                Rect::new(rect.x + col * cell, rect.y + row * cell, cell, cell),
+                color,
+            );
+        }
+    }
+    d.pop_clip();
+}
+
+fn split_header_label(ui: &Ui<Msg>, label: &str, width: i32) -> (String, String) {
+    let full = ellipsize(ui, label, width);
+    if ui.text_size(label, false).width <= width {
+        return (full, String::new());
+    }
+    let words: Vec<&str> = label.split_whitespace().collect();
+    if words.len() < 2 {
+        return (full, String::new());
+    }
+    let mut best = (1usize, i32::MAX);
+    for split in 1..words.len() {
+        let first = words[..split].join(" ");
+        let second = words[split..].join(" ");
+        let widest = ui
+            .text_size(&first, false)
+            .width
+            .max(ui.text_size(&second, false).width);
+        if widest < best.1 {
+            best = (split, widest);
+        }
+    }
+    (
+        ellipsize(ui, &words[..best.0].join(" "), width),
+        ellipsize(ui, &words[best.0..].join(" "), width),
+    )
+}
+
+#[derive(Debug, Clone)]
+struct HeaderGroup {
+    first: String,
+    first_x: i32,
+    second: String,
+    second_x: i32,
+    steps: Vec<(i32, String)>,
+    x: i32,
+    width: i32,
+}
+
+fn compute_header_groups(ui: &Ui<Msg>, doc: &GfxPaintDocument) -> Vec<HeaderGroup> {
+    let mut groups = Vec::with_capacity(doc.frame_col_groups.len());
+    for (index, group) in doc.frame_col_groups.iter().enumerate() {
+        let x = FRAME_ROW_HEADER_W + 2 + group.start as i32 * FRAME_COL_W;
+        let width = group.count as i32 * FRAME_COL_W;
+        let label_w = (width - 4).max(8);
+        let has_step = (0..group.count).any(|offset| {
+            doc.frame_col_steps
+                .get(group.start + offset)
+                .and_then(|step| step.as_ref())
+                .is_some()
+        });
+        let (first, second) = if group.count > 1 || has_step {
+            (ellipsize(ui, &group.action, label_w), String::new())
+        } else {
+            split_header_label(ui, &group.action, label_w)
+        };
+        let first_w = ui.text_size(&first, false).width;
+        let first_x = x + 2 + (label_w - first_w).max(0) / 2;
+        let second_w = ui.text_size(&second, false).width;
+        let second_x = x + 2 + (label_w - second_w).max(0) / 2;
+        let mut steps = Vec::new();
+        if second.is_empty() {
+            for offset in 0..group.count {
+                let Some(step) = doc
+                    .frame_col_steps
+                    .get(group.start + offset)
+                    .and_then(|step| step.clone())
+                else {
+                    continue;
+                };
+                let sw = ui.text_size(&step, false).width;
+                let sx = x + offset as i32 * FRAME_COL_W + (FRAME_COL_W - sw).max(0) / 2;
+                steps.push((sx, step));
+            }
+        }
+        groups.push(HeaderGroup {
+            first,
+            first_x,
+            second,
+            second_x,
+            steps,
+            x,
+            width,
+        });
+        let _ = index;
+    }
+    groups
+}
+
 fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let scheme = ui.scheme().clone();
     let (width, height) = doc.frame_grid_size;
-    let cells = doc.frame_cells.clone();
-    let row_of = doc.frame_row_of.clone();
-    let col_of = doc.frame_col_of.clone();
-    let captions: Vec<String> = doc.frames.iter().map(|f| f.caption.clone()).collect();
+    let grid_cells = doc.frame_grid_cells.clone();
     let thumbnails: Vec<Option<Image>> = doc.frames.iter().map(|f| f.thumb.clone()).collect();
-    let row_labels: Vec<String> = doc
+    let row_labels: Vec<(String, i32)> = doc
         .frame_rows
         .iter()
-        .map(|label| ellipsize(ui, label, FRAME_ROW_HEADER_W - 6))
-        .collect();
-    let col_xs = compute_col_xs(ui, doc);
-    let col_widths = compute_col_widths(ui, doc);
-    let col_labels: Vec<String> = doc
-        .frame_cols
-        .iter()
-        .enumerate()
-        .map(|(index, label)| {
-            let width = col_widths.get(index).copied().unwrap_or(FRAME_COL_W);
-            ellipsize(ui, label, (width - 4).max(8))
+        .map(|label| {
+            let text = ellipsize(ui, label, FRAME_ROW_HEADER_W - 6);
+            let text_w = ui.text_size(&text, false).width;
+            (text, (FRAME_ROW_HEADER_W - text_w).max(2) / 2)
         })
         .collect();
+    let header_groups = compute_header_groups(ui, doc);
     let current = doc.current_frame;
     let hovered = doc.frame_hovered;
     let unsaved = doc.unsaved_frames.clone();
@@ -916,7 +1083,7 @@ fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     ui[canvas].draw(move |d| {
         let full = Rect::new(0, 0, width.max(1), height.max(1));
         d.fill_rect(full, scheme.button_face);
-        if cells.is_empty() {
+        if grid_cells.is_empty() {
             d.text(
                 Point::new(8, 6),
                 "No frames in this graphic.",
@@ -924,29 +1091,67 @@ fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
             );
             return;
         }
-        // Column headers.
-        for (index, label) in col_labels.iter().enumerate() {
-            let cx = col_xs.get(index).copied().unwrap_or(FRAME_ROW_HEADER_W);
-            let cw = col_widths.get(index).copied().unwrap_or(FRAME_COL_W);
-            d.fill_rect(Rect::new(cx, 0, cw, FRAME_HEADER_H), scheme.button_face);
-            d.text(Point::new(cx + 2, 2), label.clone(), scheme.window_text);
+        // Two-line action group header: group names on line one, wrapped
+        // single-column names or step numbers on line two.
+        let line1_y = 2;
+        let line2_y = FRAME_HEADER_H / 2 + 1;
+        for (index, group) in header_groups.iter().enumerate() {
+            d.fill_rect(
+                Rect::new(group.x, 0, group.width, FRAME_HEADER_H),
+                scheme.button_face,
+            );
+            if index > 0 {
+                d.fill_rect(
+                    Rect::new(group.x, 2, 1, FRAME_HEADER_H - 4),
+                    scheme.button_shadow,
+                );
+            }
+            d.push_clip(Rect::new(
+                group.x + 1,
+                0,
+                (group.width - 2).max(1),
+                FRAME_HEADER_H,
+            ));
+            d.text(
+                Point::new(group.first_x, line1_y),
+                group.first.clone(),
+                scheme.window_text,
+            );
+            if !group.second.is_empty() {
+                d.text(
+                    Point::new(group.second_x, line2_y),
+                    group.second.clone(),
+                    scheme.window_text,
+                );
+            } else {
+                for (x, step) in &group.steps {
+                    d.text(Point::new(*x, line2_y), step.clone(), scheme.window_text);
+                }
+            }
+            d.pop_clip();
         }
-        // Row headers.
-        for (row, label) in row_labels.iter().enumerate() {
+        // Row headers (directions).
+        for (row, (label, label_x)) in row_labels.iter().enumerate() {
             let y = FRAME_HEADER_H + row as i32 * FRAME_ROW_H;
             d.fill_rect(
                 Rect::new(0, y, FRAME_ROW_HEADER_W, FRAME_ROW_H),
                 scheme.button_face,
             );
             d.text(
-                Point::new(4, y + (FRAME_ROW_H - 12) / 2),
+                Point::new(*label_x, y + (FRAME_ROW_H - 12) / 2),
                 label.clone(),
                 scheme.window_text,
             );
+            if row > 0 {
+                d.fill_rect(
+                    Rect::new(2, y, FRAME_ROW_HEADER_W - 4, 1),
+                    scheme.button_shadow,
+                );
+            }
         }
-        for (index, (x, y, w, h)) in cells.iter().enumerate() {
+        for (x, y, w, h, frame_index) in grid_cells.iter() {
             let cell = Rect::new(*x, *y, *w, *h);
-            let is_current = index == current;
+            let is_current = *frame_index == Some(current);
             d.fill_rect(
                 cell,
                 if is_current {
@@ -955,14 +1160,16 @@ fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                     scheme.window
                 },
             );
-            let image_area = cell.inset(3);
-            d.fill_rect(image_area, Color::rgb(0xf0f0f0));
-            if let Some(Some(image)) = thumbnails.get(index) {
+            let image_area = cell.inset(FRAME_THUMB_INSET);
+            draw_grid_checker(d, image_area);
+            if let Some(index) = frame_index
+                && let Some(Some(image)) = thumbnails.get(*index)
+            {
                 let iw = (image.width() as i32).max(1);
                 let ih = (image.height() as i32).max(1);
                 let scale = (f64::from(image_area.width) / f64::from(iw))
                     .min(f64::from(image_area.height) / f64::from(ih))
-                    .min(1.0);
+                    .max(0.0);
                 let dw = ((f64::from(iw) * scale).round() as i32).clamp(1, image_area.width.max(1));
                 let dh =
                     ((f64::from(ih) * scale).round() as i32).clamp(1, image_area.height.max(1));
@@ -986,20 +1193,18 @@ fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
             if is_current {
                 d.frame_rect(cell.inset(1), scheme.highlight);
             }
-            if hovered == Some(index) && !is_current {
+            if *frame_index == hovered && !is_current {
                 d.frame_rect(cell.inset(1), scheme.hot_light);
             }
-            if let Some((resource, slice)) = caption_frame_id(doc, index)
+            if let Some(index) = frame_index
+                && let Some((resource, slice)) = caption_frame_id(doc, *index)
                 && unsaved.contains(&(resource, slice))
             {
                 let mark = Rect::new(cell.x + cell.width - 8, cell.y + 3, 5, 5);
                 d.fill_rect(mark, Color::rgb(0xd02020));
                 d.frame_rect(mark, Color::rgb(0xffffff));
             }
-            let _ = captions.get(index);
         }
-        let _ = row_of;
-        let _ = col_of;
     });
 }
 
@@ -1007,27 +1212,6 @@ fn caption_frame_id(doc: &GfxPaintDocument, index: usize) -> Option<(u32, usize)
     doc.frames
         .get(index)
         .map(|frame| (frame.resource, frame.slice))
-}
-
-fn compute_col_xs(ui: &Ui<Msg>, doc: &GfxPaintDocument) -> Vec<i32> {
-    let widths = compute_col_widths(ui, doc);
-    let mut xs = Vec::with_capacity(widths.len());
-    let mut x = FRAME_ROW_HEADER_W + 2;
-    for width in widths {
-        xs.push(x);
-        x += width;
-    }
-    xs
-}
-
-fn compute_col_widths(ui: &Ui<Msg>, doc: &GfxPaintDocument) -> Vec<i32> {
-    doc.frame_cols
-        .iter()
-        .map(|col| {
-            let text = ui.text_size(col, false).width;
-            (text + 6).clamp(36, 110)
-        })
-        .collect()
 }
 
 fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
@@ -1066,8 +1250,9 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
             if right > left && bottom > top {
                 let start_col = (left - origin_x).div_euclid(cell);
                 let start_row = (top - origin_y).div_euclid(cell);
-                let end_col = (right - origin_x).div_euclid(cell) + 1;
-                let end_row = (bottom - origin_y).div_euclid(cell) + 1;
+                let end_col = ((right - origin_x).max(1) - 1).div_euclid(cell) + 1;
+                let end_row = ((bottom - origin_y).max(1) - 1).div_euclid(cell) + 1;
+                d.push_clip(Rect::new(left, top, right - left, bottom - top));
                 for row in start_row..end_row {
                     for col in start_col..end_col {
                         let x = origin_x + col * cell;
@@ -1080,6 +1265,7 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
                         d.fill_rect(Rect::new(x, y, cell, cell), color);
                     }
                 }
+                d.pop_clip();
             }
             if let Some(image) = onion.as_ref() {
                 d.image_stretched(frame_rect, image);
@@ -1181,8 +1367,12 @@ fn draw_marching_ants(d: &mut bevel::Drawing, rect: Rect, dark: Color, light: Co
 }
 
 fn draw_layers_canvas(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
-    let width = doc.layer_list_width.max(100);
-    let height = (doc.layers.len() as i32 * LAYER_ROW).max(LAYER_ROW);
+    let (scroll_w, scroll_h) = doc.layers_scroll_size;
+    let client_h = (scroll_h - 4).max(1);
+    let rows_height = (doc.layers.len() as i32 * LAYER_ROW).max(LAYER_ROW);
+    let vscroll = rows_height > client_h;
+    let width = (scroll_w - 4 - if vscroll { LAYER_SCROLLBAR } else { 0 }).max(20);
+    let height = rows_height.max(client_h).max(LAYER_ROW);
     let canvas = doc.layers_canvas;
     ui[canvas].set_bounds(0, 0, width, height);
     let scheme = ui.scheme().clone();
@@ -1251,14 +1441,23 @@ fn draw_layers_canvas(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     });
 }
 
+fn palette_height(doc: &GfxPaintDocument) -> i32 {
+    if doc.recent.is_empty() {
+        PALETTE_HEIGHT_BASE
+    } else {
+        PALETTE_HEIGHT_RECENT
+    }
+}
+
 fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let scheme = ui.scheme().clone();
     let color = doc.color;
     let recent = doc.recent.clone();
     let width = doc.palette_width.max(180);
+    let height = palette_height(doc);
     let canvas = doc.palette_canvas;
     ui[canvas].draw(move |d| {
-        let full = Rect::new(0, 0, width, 50);
+        let full = Rect::new(0, 0, width, height);
         d.fill_rect(full, scheme.button_face);
         for (index, swatch) in PALETTE.iter().enumerate() {
             let col = (index % PALETTE_COLS) as i32;
@@ -1276,17 +1475,24 @@ fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                 d.frame_rect(rect, scheme.highlight);
             }
         }
-        for (slot, swatch) in recent.iter().take(PALETTE_COLS).enumerate() {
-            let rect = Rect::new(
-                PALETTE_X + slot as i32 * SWATCH_STEP_X,
-                RECENT_Y,
-                SWATCH,
-                SWATCH,
+        if !recent.is_empty() {
+            d.text(
+                Point::new(PALETTE_X, RECENT_LABEL_Y),
+                "Recent",
+                scheme.gray_text,
             );
-            d.fill_rect(rect, Color::new(swatch[0], swatch[1], swatch[2], 255));
-            d.frame_rect(rect, Color::rgb(0x404040));
-            if *swatch == color {
-                d.frame_rect(rect, scheme.highlight);
+            for (slot, swatch) in recent.iter().take(PALETTE_COLS).enumerate() {
+                let rect = Rect::new(
+                    PALETTE_X + slot as i32 * SWATCH_STEP_X,
+                    RECENT_Y,
+                    SWATCH,
+                    SWATCH,
+                );
+                d.fill_rect(rect, Color::new(swatch[0], swatch[1], swatch[2], 255));
+                d.frame_rect(rect, Color::rgb(0x404040));
+                if *swatch == color {
+                    d.frame_rect(rect, scheme.highlight);
+                }
             }
         }
         d.frame_rect(full, scheme.button_shadow);
@@ -1299,7 +1505,7 @@ fn draw_current_swatch(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let fill = Color::new(color[0], color[1], color[2], 255);
     let canvas = doc.current_swatch;
     ui[canvas].draw(move |d| {
-        let full = Rect::new(0, 0, 22, 22);
+        let full = Rect::new(0, 0, 24, 24);
         d.fill_rect(full, fill);
         d.frame_rect(full, scheme.window_frame);
         d.frame_rect(full.inset(2), scheme.button_shadow);
@@ -1655,6 +1861,7 @@ fn push_recent(doc: &mut GfxPaintDocument, color: [u8; 3]) {
 }
 
 fn set_colour(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument, color: [u8; 3], push: bool) {
+    let old_palette_height = palette_height(doc);
     doc.color = color;
     if push {
         push_recent(doc, color);
@@ -1662,6 +1869,13 @@ fn set_colour(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument, color: [u8; 3], push
     let text = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
     if ui[doc.hex_edit].text() != text {
         ui[doc.hex_edit].set_text(text);
+    }
+    if palette_height(doc) != old_palette_height {
+        let (width, height) = doc.view_size;
+        if width > 0 && height > 0 {
+            layout_paint_document(ui, doc, width, height);
+            return;
+        }
     }
     refresh_paint_colour_ui(ui, doc);
 }
@@ -1988,6 +2202,7 @@ pub fn layout_paint_document(
         return;
     }
     doc.view_size = (width, height);
+    update_frame_grid_geometry(ui, doc);
     let side_w = SIDE_WIDTH
         .min((width - TOOL_STRIP_WIDTH - 80).max(160))
         .min(width);
@@ -2003,38 +2218,70 @@ pub fn layout_paint_document(
     let inner_w = (side_w - pad * 2).max(100);
     let mut preview_h = (height / 3).clamp(96, 150);
     preview_h = preview_h.max(60);
+    let palette_h = palette_height(doc);
     // Bottom-anchored colour section and layer buttons.
     let row_y = height - pad - 22;
-    let palette_y = row_y - 3 - 50;
+    let palette_y = row_y - 3 - palette_h;
     let colours_y = palette_y - 12;
     let buttons_y = colours_y - 3 - 24;
     let layers_bottom = buttons_y - 2;
     let preview_label_y = pad;
     let preview_y = preview_label_y + 12;
     let room_for_layers = layers_bottom - (preview_y + preview_h + 3 + 12);
-    if room_for_layers < 36 {
-        preview_h = (preview_h - (36 - room_for_layers)).max(60);
+    if room_for_layers < 48 {
+        preview_h = (preview_h - (48 - room_for_layers)).max(60);
     }
     let layers_label_y = preview_y + preview_h + 3;
     let scroll_y = layers_label_y + 12;
-    let layers_h = (layers_bottom - scroll_y).max(18);
+    let layers_h = (layers_bottom - scroll_y).max(48);
     ui[doc.preview].set_bounds(pad, preview_y, inner_w, preview_h);
     doc.preview_size = (inner_w, preview_h);
     ui[doc.layers_scroll].set_bounds(pad, scroll_y, inner_w, layers_h);
     ui[doc.layers_buttons_panel].set_bounds(pad, buttons_y, inner_w, 24);
-    doc.layer_list_width = (inner_w - 16).max(100);
-    ui[doc.palette_canvas].set_bounds(pad, palette_y, inner_w, 50);
-    ui[doc.current_swatch].set_bounds(pad, row_y, 22, 22);
-    let hex_x = pad + 26;
-    let hex_w = (inner_w - 26 - 4 - 78).clamp(52, 86);
+    doc.layers_scroll_size = (inner_w, layers_h);
+    ui[doc.palette_canvas].set_bounds(pad, palette_y, inner_w, palette_h);
+    // Current colour sits directly under the two-column tool strip.
+    let swatch_size = 24;
+    ui[doc.current_swatch].set_bounds(
+        (tool_w - swatch_size).max(0) / 2,
+        150,
+        swatch_size,
+        swatch_size,
+    );
+    let hex_x = pad;
+    let hex_w = (inner_w - 4 - 78).clamp(52, 86);
     ui[doc.hex_edit].set_bounds(hex_x, row_y + 1, hex_w, 21);
     let more_x = hex_x + hex_w + 4;
     ui[doc.more_button].set_bounds(more_x, row_y, pad + inner_w - more_x, 22);
     doc.palette_width = inner_w;
+    // The frame strip is as tall as its rows need (capped at a third of the
+    // editor by default); once the user drags the splitter, that height wins.
+    let current_strip_h = ui
+        .widget_rect(doc.frame_strip)
+        .map(|rect| rect.height)
+        .unwrap_or(doc.frame_strip_height);
+    if doc.frame_strip_initialized {
+        if current_strip_h != doc.frame_strip_height {
+            doc.frame_strip_user_height = Some(current_strip_h.max(0));
+        }
+    } else {
+        doc.frame_strip_initialized = true;
+    }
+    let editor_h = height + doc.frame_strip_height.max(0) + OPTIONS_HEIGHT + 3;
+    let max_default = (editor_h / 3).max(40);
+    let auto_h = if doc.frames.len() > 1 {
+        (doc.frame_grid_size.1 + 6).clamp(40, max_default)
+    } else {
+        40
+    };
+    let desired_h = doc.frame_strip_user_height.unwrap_or(auto_h);
+    if desired_h != doc.frame_strip_height {
+        ui[doc.frame_strip].set_bounds(0, 0, 0, desired_h);
+        doc.frame_strip_height = desired_h;
+    }
     // The options bar positions do not depend on width; keep the brush
     // controls at the left and the rest after them.
     let _ = width;
-    update_frame_grid_geometry(ui, doc);
     draw_checker_and_canvas(ui, doc);
     draw_layers_canvas(ui, doc);
     draw_palette(ui, doc);
@@ -2118,7 +2365,7 @@ pub fn build_gfx_paint_document(
             .image(icons::image(Icon::ZoomOut))
             .accessible_name("Zoom Out")
             .hint("Zoom out (-)")
-            .bounds(96, 4, 24, 22)
+            .bounds(94, 4, 24, 22)
             .on_click(Msg::Paint(PaintMsg::Action {
                 doc: doc_key.clone(),
                 action: PaintAction::ZoomOut,
@@ -2126,10 +2373,13 @@ pub fn build_gfx_paint_document(
     );
     let zoom_label = ui.add(
         options,
-        Label::new("100%")
-            .show_accel_char(false)
+        Button::new("100%")
             .accessible_name("Zoom Level")
-            .bounds(122, 8, 42, 14),
+            .hint("Choose zoom level")
+            .bounds(118, 4, 54, 22)
+            .on_click(Msg::Paint(PaintMsg::ZoomMenu {
+                doc: doc_key.clone(),
+            })),
     );
     let zoom_in = ui.add(
         options,
@@ -2137,7 +2387,7 @@ pub fn build_gfx_paint_document(
             .image(icons::image(Icon::ZoomIn))
             .accessible_name("Zoom In")
             .hint("Zoom in (+)")
-            .bounds(166, 4, 24, 22)
+            .bounds(172, 4, 24, 22)
             .on_click(Msg::Paint(PaintMsg::Action {
                 doc: doc_key.clone(),
                 action: PaintAction::ZoomIn,
@@ -2149,7 +2399,7 @@ pub fn build_gfx_paint_document(
             .image(icons::image(Icon::Fit))
             .accessible_name("Fit Frame")
             .hint("Fit frame to the canvas")
-            .bounds(192, 4, 24, 22)
+            .bounds(200, 4, 24, 22)
             .on_click(Msg::Paint(PaintMsg::Action {
                 doc: doc_key.clone(),
                 action: PaintAction::ZoomFit,
@@ -2161,7 +2411,7 @@ pub fn build_gfx_paint_document(
             .image(icons::image(Icon::FlipHorizontal))
             .accessible_name("Flip Horizontal")
             .hint("Flip horizontal")
-            .bounds(228, 4, 24, 22)
+            .bounds(232, 4, 24, 22)
             .on_click(Msg::Paint(PaintMsg::Action {
                 doc: doc_key.clone(),
                 action: PaintAction::FlipHorizontal,
@@ -2173,7 +2423,7 @@ pub fn build_gfx_paint_document(
             .image(icons::image(Icon::FlipVertical))
             .accessible_name("Flip Vertical")
             .hint("Flip vertical")
-            .bounds(254, 4, 24, 22)
+            .bounds(258, 4, 24, 22)
             .on_click(Msg::Paint(PaintMsg::Action {
                 doc: doc_key.clone(),
                 action: PaintAction::FlipVertical,
@@ -2184,7 +2434,7 @@ pub fn build_gfx_paint_document(
         CheckBox::new("Onion Skin")
             .checked(false)
             .accessible_name("Onion Skin")
-            .bounds(288, 5, 96, 20)
+            .bounds(292, 5, 96, 20)
             .on_change({
                 let doc = doc_key.clone();
                 move |checked| {
@@ -2401,13 +2651,7 @@ pub fn build_gfx_paint_document(
             "Add Layer",
             Icon::LayerAdd,
             PaintLayerAction::Add,
-            "Add Layer",
-        ),
-        (
-            "Delete Layer",
-            Icon::Delete,
-            PaintLayerAction::Delete,
-            "Delete Layer",
+            "New Layer",
         ),
         (
             "Duplicate Layer",
@@ -2416,10 +2660,10 @@ pub fn build_gfx_paint_document(
             "Duplicate Layer",
         ),
         (
-            "Rename Layer",
-            Icon::Rename,
-            PaintLayerAction::Rename,
-            "Rename Layer (F2)",
+            "Delete Layer",
+            Icon::Delete,
+            PaintLayerAction::Delete,
+            "Delete Layer",
         ),
         (
             "Move Layer Up",
@@ -2439,7 +2683,22 @@ pub fn build_gfx_paint_document(
             PaintLayerAction::MergeDown,
             "Merge Down",
         ),
+        (
+            "Rename Layer",
+            Icon::Rename,
+            PaintLayerAction::Rename,
+            "Rename Layer (F2)",
+        ),
     ];
+    let layer_button_x = [1, 27, 53, 83, 109, 139, 165];
+    for separator_x in [79, 135] {
+        ui.add(
+            layers_buttons_panel,
+            Panel::new()
+                .bevel_outer(Bevel::Lowered)
+                .bounds(separator_x, 5, 2, 14),
+        );
+    }
     let mut layer_buttons = Vec::new();
     for (index, (caption, icon, action, hint)) in layer_button_specs.into_iter().enumerate() {
         let handle = ui.add(
@@ -2448,7 +2707,7 @@ pub fn build_gfx_paint_document(
                 .image(icons::image(icon))
                 .accessible_name(caption)
                 .hint(hint)
-                .bounds(1 + index as i32 * 26, 1, 24, 22)
+                .bounds(layer_button_x[index], 1, 24, 22)
                 .on_click(Msg::Paint(PaintMsg::LayerAction {
                     doc: doc_key.clone(),
                     action,
@@ -2595,12 +2854,12 @@ pub fn build_gfx_paint_document(
         flip_v,
         onion,
         layer_add: layer_buttons[0],
-        layer_delete: layer_buttons[1],
-        layer_duplicate: layer_buttons[2],
-        layer_rename: layer_buttons[3],
-        layer_up: layer_buttons[4],
-        layer_down: layer_buttons[5],
-        layer_merge: layer_buttons[6],
+        layer_duplicate: layer_buttons[1],
+        layer_delete: layer_buttons[2],
+        layer_up: layer_buttons[3],
+        layer_down: layer_buttons[4],
+        layer_merge: layer_buttons[5],
+        layer_rename: layer_buttons[6],
     };
     let mut document = GfxPaintDocument {
         file: file.to_owned(),
@@ -2614,7 +2873,7 @@ pub fn build_gfx_paint_document(
         tool: PaintTool::Pencil,
         brush_size: 1,
         color: default_colour,
-        recent: vec![default_colour],
+        recent: Vec::new(),
         zoom: 1,
         onion_skin: false,
         hover: None,
@@ -2622,7 +2881,7 @@ pub fn build_gfx_paint_document(
         view_size: (0, 0),
         canvas_size: (320, 400),
         preview_size: (212, 110),
-        layer_list_width: 196,
+        layers_scroll_size: (212, 80),
         palette_width: 212,
         buttons,
         brush_label,
@@ -2657,12 +2916,17 @@ pub fn build_gfx_paint_document(
         unsaved_frames: BTreeSet::new(),
         thumb_invalid: BTreeSet::new(),
         frame_rows: Vec::new(),
-        frame_cols: Vec::new(),
+        frame_col_steps: Vec::new(),
+        frame_col_groups: Vec::new(),
         frame_cells: Vec::new(),
+        frame_grid_cells: Vec::new(),
         frame_row_of: Vec::new(),
         frame_col_of: Vec::new(),
         frame_grid_size: (400, FRAME_HEADER_H + FRAME_ROW_H + 4),
         frame_hovered: None,
+        frame_strip_height: FRAME_STRIP_HEIGHT,
+        frame_strip_user_height: None,
+        frame_strip_initialized: false,
         pending_fit: true,
         preview_label,
         layers_label,
@@ -2970,6 +3234,71 @@ impl App {
             }
             PaintMsg::Action { doc, action } => {
                 self.handle_paint_action(ui, &doc, action);
+            }
+            PaintMsg::ZoomMenu { doc } => {
+                let Some(handle) = paint_doc_ref(&self.documents, &doc).map(|p| p.zoom_label)
+                else {
+                    return;
+                };
+                let Some(rect) = ui.widget_rect(handle) else {
+                    return;
+                };
+                let Some(origin) = ui.form_client_origin(self.form) else {
+                    return;
+                };
+                let point = Point::new(rect.x - origin.x, rect.bottom() - origin.y);
+                let mut menu = Menu::new();
+                for percent in [100u32, 200, 400, 800, 1600] {
+                    menu = menu.item(MenuItem::new(format!("{percent}%")).on_click(Msg::Paint(
+                        PaintMsg::ZoomTo {
+                            doc: doc.clone(),
+                            zoom: Some(percent),
+                        },
+                    )));
+                }
+                menu = menu
+                    .separator()
+                    .item(MenuItem::new("Fit").on_click(Msg::Paint(PaintMsg::ZoomTo {
+                        doc: doc.clone(),
+                        zoom: None,
+                    })));
+                ui.popup_menu(self.form, menu, point);
+            }
+            PaintMsg::ZoomTo { doc, zoom } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let project = open.project.clone();
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(paint) = paint_doc_mut(&mut self.documents, &doc) else {
+                    return;
+                };
+                if let Some(percent) = zoom {
+                    let target = (percent / 100).max(1);
+                    if let Some(view) = paint.frame_view_mut() {
+                        view.zoom = target;
+                        view.pan = Point::new(0, 0);
+                        view.fitted = true;
+                    }
+                    paint.sync_zoom_field();
+                    invalidate_caches(paint);
+                    after_zoom_change(ui, paint, &project, source);
+                    status::set_message(ui, self.status, format!("Zoom {percent}%"));
+                } else {
+                    let (width, height) = paint.canvas_size;
+                    let fit = fit_zoom(paint, width, height).max(1);
+                    if let Some(view) = paint.frame_view_mut() {
+                        view.zoom = fit;
+                        view.pan = Point::new(0, 0);
+                        view.fitted = true;
+                    }
+                    paint.sync_zoom_field();
+                    invalidate_caches(paint);
+                    after_zoom_change(ui, paint, &project, source);
+                    status::set_message(ui, self.status, format!("Zoom {}%", fit * 100));
+                }
             }
             PaintMsg::Key { doc, event } => {
                 self.handle_paint_key(ui, &doc, &event);

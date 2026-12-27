@@ -350,3 +350,64 @@ fn fb2_toolbar_map_and_record_screenshots() {
     }
     save_app_screenshot(&mut h, "fb2-icons-toolbar-record.png");
 }
+
+#[test]
+fn r3_paint_tool_and_layer_icons_use_clear_paint_language() {
+    use eostudio::icons::{Icon, image};
+    let opaque = |icon: Icon, x: u32, y: u32| image(icon).pixel(x, y).a != 0;
+    let has_color = |icon: Icon, color: [u8; 3]| {
+        image(icon)
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] != 0 && p[..3] == color)
+    };
+    // Line is just a line with two endpoints, not another yellow pencil.
+    assert!(
+        !has_color(Icon::Line, [240, 200, 56]),
+        "Line has no yellow pencil body"
+    );
+    assert!(opaque(Icon::Line, 13, 2), "Line has a top-right endpoint");
+    assert!(opaque(Icon::Line, 2, 13), "Line has a bottom-left endpoint");
+    // Pencil is yellow with a dark tip.
+    assert!(has_color(Icon::Pencil, [240, 200, 56]), "Pencil is yellow");
+    assert!(
+        has_color(Icon::Pencil, [30, 30, 42]),
+        "Pencil has a dark outline/tip"
+    );
+    assert!(
+        opaque(Icon::Pencil, 2, 13) || opaque(Icon::Pencil, 3, 13),
+        "Pencil tip reaches the lower-left"
+    );
+    // New layer is a page with a green plus.
+    assert!(
+        has_color(Icon::LayerAdd, [58, 154, 80]) || has_color(Icon::LayerAdd, [144, 216, 144]),
+        "Add Layer shows a green plus"
+    );
+    // Move up/down are plain arrows, not pages with arrows painted on them.
+    assert!(
+        !has_color(Icon::LayerUp, [255, 255, 255]),
+        "Move Layer Up is a plain arrow"
+    );
+    assert!(
+        !has_color(Icon::LayerDown, [255, 255, 255]),
+        "Move Layer Down is a plain arrow"
+    );
+    // Flip icons are mirrored triangles around an axis.
+    assert!(
+        opaque(Icon::FlipHorizontal, 4, 4),
+        "left triangle is filled"
+    );
+    assert!(
+        opaque(Icon::FlipHorizontal, 11, 4),
+        "right triangle is filled"
+    );
+    assert!(opaque(Icon::FlipHorizontal, 7, 1), "vertical axis is drawn");
+    assert!(opaque(Icon::FlipVertical, 4, 4), "top triangle is filled");
+    assert!(
+        opaque(Icon::FlipVertical, 4, 11),
+        "bottom triangle is filled"
+    );
+    assert!(opaque(Icon::FlipVertical, 1, 7), "horizontal axis is drawn");
+}

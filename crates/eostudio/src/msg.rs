@@ -744,6 +744,15 @@ pub enum PaintMsg {
         doc: DocKey,
         action: PaintAction,
     },
+    /// Open the zoom preset menu from the percentage control.
+    ZoomMenu {
+        doc: DocKey,
+    },
+    /// Choose a fixed zoom percentage, or `None` for Fit.
+    ZoomTo {
+        doc: DocKey,
+        zoom: Option<u32>,
+    },
     OnionSkin {
         doc: DocKey,
         checked: bool,
