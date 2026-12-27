@@ -94,6 +94,23 @@ pub enum Command {
         from: usize,
         to: usize,
     },
+    /// Insert one record into an attached table, creating the owner's attached
+    /// list if it was absent.
+    InsertAttachedRecord {
+        target: RecordRef,
+        table: String,
+        index: usize,
+        record: Record,
+    },
+    /// Run `command` after creating the missing attached record at index 0, as
+    /// one undo step (used for the first edit on an attached table).
+    WithCreatedAttached {
+        target: RecordRef,
+        table: String,
+        index: usize,
+        record: Record,
+        command: Box<Command>,
+    },
     /// Replace one formula expression in `formulas.toml`.
     SetFormula {
         field: FormulaField,
@@ -289,7 +306,9 @@ impl Command {
             Self::SetValue { target, .. }
             | Self::InsertListItem { target, .. }
             | Self::RemoveListItem { target, .. }
-            | Self::MoveListItem { target, .. } => Some(target),
+            | Self::MoveListItem { target, .. }
+            | Self::InsertAttachedRecord { target, .. }
+            | Self::WithCreatedAttached { target, .. } => Some(target),
             Self::SetFormula { .. } => None,
             Self::SetGfxName { .. } => None,
             Self::SetGfxBitmap { .. } => None,
@@ -355,6 +374,10 @@ impl Command {
             Self::MoveListItem { target, path, .. } => {
                 format!("Move row in {target} {path}")
             }
+            Self::InsertAttachedRecord { target, table, .. } => {
+                format!("Add {table} to {target}")
+            }
+            Self::WithCreatedAttached { command, .. } => command.label(),
             Self::SetFormula { field, .. } => format!("Edit formula {field}"),
             Self::SetGfxName { number, .. } => format!("Rename gfx{number:03}"),
             Self::SetGfxBitmap {
@@ -435,17 +458,41 @@ impl Command {
 
     /// Validates the command against the project's schema before applying.
     pub fn validate(&self, project: &Project) -> Result<(), EditError> {
+        self.validate_with(project, None)
+    }
+
+    fn validate_with(
+        &self,
+        project: &Project,
+        extra_attached: Option<(&str, &Record)>,
+    ) -> Result<(), EditError> {
         match self {
             Self::SetValue {
                 target, path, new, ..
-            } => validate_value(project, target, path, new),
+            } => validate_value_with(project, target, path, new, extra_attached),
+            Self::InsertAttachedRecord {
+                target,
+                table,
+                index,
+                record,
+            } => validate_insert_attached_record(project, target, table, *index, record),
+            Self::WithCreatedAttached {
+                target,
+                table,
+                index,
+                record,
+                command,
+            } => {
+                validate_insert_attached_record(project, target, table, *index, record)?;
+                command.validate_with(project, Some((table.as_str(), record)))
+            }
             Self::InsertListItem {
                 target,
                 path,
                 index,
                 value,
             } => {
-                let resolved = resolve_path(project, target, path)?;
+                let resolved = resolve_path_with(project, target, path, extra_attached)?;
                 let FieldType::List {
                     item,
                     min_items: _,
@@ -497,7 +544,7 @@ impl Command {
                 index,
                 ..
             } => {
-                let resolved = resolve_path(project, target, path)?;
+                let resolved = resolve_path_with(project, target, path, extra_attached)?;
                 let FieldType::List {
                     item: _,
                     min_items,
@@ -536,7 +583,7 @@ impl Command {
                 from,
                 to,
             } => {
-                let resolved = resolve_path(project, target, path)?;
+                let resolved = resolve_path_with(project, target, path, extra_attached)?;
                 if !matches!(resolved.ty, FieldType::List { .. }) {
                     return Err(EditError::NotAList {
                         path: path.to_string(),
@@ -713,10 +760,10 @@ impl Command {
                 }
             }
             Self::Schema(_) => Ok(()),
-            Self::WithLabel { command, .. } => command.validate(project),
+            Self::WithLabel { command, .. } => command.validate_with(project, extra_attached),
             Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 for command in commands {
-                    command.validate(project)?;
+                    command.validate_with(project, extra_attached)?;
                 }
                 Ok(())
             }
@@ -832,6 +879,26 @@ impl Command {
             }
             Self::SetClientFile { path, after, .. } => {
                 set_client_file_bytes(project, path, after.as_deref())
+            }
+            Self::InsertAttachedRecord {
+                target,
+                table,
+                index,
+                record,
+            } => apply_insert_attached(project, refs, target, table, *index, record),
+            Self::WithCreatedAttached {
+                target,
+                table,
+                index,
+                record,
+                command,
+            } => {
+                apply_insert_attached(project, refs, target, table, *index, record)?;
+                if let Err(error) = command.apply(project, refs) {
+                    let _ = remove_attached_record(project, refs, target, table, *index);
+                    return Err(error);
+                }
+                Ok(())
             }
             Self::CreateRecord {
                 table,
@@ -1100,6 +1167,22 @@ impl Command {
             }
             Self::SetClientFile { path, before, .. } => {
                 set_client_file_bytes(project, path, before.as_deref())
+            }
+            Self::InsertAttachedRecord {
+                target,
+                table,
+                index,
+                ..
+            } => remove_attached_record(project, refs, target, table, *index),
+            Self::WithCreatedAttached {
+                target,
+                table,
+                index,
+                command,
+                ..
+            } => {
+                command.revert(project, refs)?;
+                remove_attached_record(project, refs, target, table, *index)
             }
             Self::CreateRecord {
                 table,
@@ -1658,7 +1741,111 @@ pub fn default_attached_records(
         .collect()
 }
 
-/// Builds a command that creates a blank record (schema defaults) in `table`.
+/// One blank attached record with its owner field set, for a missing attached
+/// table in the editor (never inserted into the project until the first edit).
+pub fn default_attached_record(
+    project: &Project,
+    owner_table: &str,
+    owner_key: &Key,
+    attached_table: &str,
+) -> Option<Record> {
+    let schema = project.schema(attached_table)?;
+    if schema
+        .attach_to
+        .as_ref()
+        .is_none_or(|attachment| attachment.table != owner_table)
+    {
+        return None;
+    }
+    let mut list = vec![default_record(schema)];
+    set_owner_field(schema, &mut list, owner_key);
+    list.pop()
+}
+
+/// Reads a field value for the editor, resolving a missing attached record at
+/// index 0 against its schema defaults so the tab and empty grids still show.
+pub fn value_at_editor(
+    project: &Project,
+    target: &RecordRef,
+    path: &FieldPath,
+) -> Result<Value, EditError> {
+    if let Ok(value) = value_at(project, target, path) {
+        return Ok(value);
+    }
+    let steps = parse_steps(path)?;
+    let Some((schema, attached_table, index, rest)) = attached_root(project, target, &steps) else {
+        return value_at(project, target, path);
+    };
+    if index != 0
+        || project
+            .attached
+            .get(attached_table)
+            .and_then(|owners| owners.get(&target.key))
+            .is_some_and(|records| !records.is_empty())
+    {
+        return value_at(project, target, path);
+    }
+    let record = default_attached_record(project, &target.table, &target.key, attached_table)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: format!("{attached_table}[{index}]"),
+            key: target.key.clone(),
+        })?;
+    if rest.is_empty() {
+        return Err(EditError::BadPath {
+            path: path.to_string(),
+            reason: "a path inside an attached table must name a field".to_owned(),
+        });
+    }
+    resolve_in_record(schema, &record, &schema.fields, rest).map(|resolved| resolved.value.clone())
+}
+
+/// Default value for a new row of a list that may live in an attached record
+/// that has not been created yet.
+pub fn default_list_item_editor(
+    project: &Project,
+    target: &RecordRef,
+    path: &FieldPath,
+) -> Result<Value, EditError> {
+    match default_list_item(project, target, path) {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            let steps = parse_steps(path)?;
+            let Some((schema, attached_table, index, rest)) =
+                attached_root(project, target, &steps)
+            else {
+                return Err(error);
+            };
+            if index != 0
+                || project
+                    .attached
+                    .get(attached_table)
+                    .and_then(|owners| owners.get(&target.key))
+                    .is_some_and(|records| !records.is_empty())
+            {
+                return Err(error);
+            }
+            let record =
+                default_attached_record(project, &target.table, &target.key, attached_table)
+                    .ok_or(error)?;
+            let resolved = resolve_in_record(schema, &record, &schema.fields, rest)?;
+            let FieldType::List { item, .. } = resolved.ty else {
+                return Err(EditError::NotAList {
+                    path: path.to_string(),
+                });
+            };
+            if resolved
+                .reference
+                .is_some_and(|scope| scope.field.element_reference.is_some())
+                && matches!(item.as_ref(), FieldType::Int { .. })
+            {
+                return Ok(Value::Ref(RefValue::None));
+            }
+            Ok(default_value_for_type(resolved.schema, item))
+        }
+    }
+}
+
+/// Builds a command that creates a blank record (schema defaults) in `table`./// Builds a command that creates a blank record (schema defaults) in `table`.
 pub fn create_record_command(project: &Project, table: &str) -> Result<Command, EditError> {
     create_named_record_command(project, table, "")
 }
@@ -3073,6 +3260,108 @@ fn validate_record_fields(schema: &Schema, record: &Record) -> Result<(), EditEr
     Ok(())
 }
 
+fn validate_insert_attached_record(
+    project: &Project,
+    target: &RecordRef,
+    table: &str,
+    index: usize,
+    record: &Record,
+) -> Result<(), EditError> {
+    if !project
+        .tables
+        .get(&target.table)
+        .is_some_and(|records| records.contains_key(&target.key))
+    {
+        return Err(EditError::MissingRecord {
+            table: target.table.clone(),
+            key: target.key.clone(),
+        });
+    }
+    let schema = project
+        .schema(table)
+        .ok_or_else(|| EditError::UnknownTable(table.to_owned()))?;
+    if schema
+        .attach_to
+        .as_ref()
+        .is_none_or(|attachment| attachment.table != target.table)
+    {
+        return Err(EditError::InvalidValue {
+            path: table.to_owned(),
+            reason: format!("`{table}` is not attached to `{}`", target.table),
+        });
+    }
+    let len = project
+        .attached
+        .get(table)
+        .and_then(|owners| owners.get(&target.key))
+        .map_or(0, Vec::len);
+    if index > len {
+        return Err(EditError::IndexOutOfRange { index, len });
+    }
+    validate_record_fields(schema, record)
+}
+
+fn apply_insert_attached(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    target: &RecordRef,
+    table: &str,
+    index: usize,
+    record: &Record,
+) -> Result<(), EditError> {
+    let mut records = project
+        .attached
+        .get(table)
+        .and_then(|owners| owners.get(&target.key))
+        .cloned()
+        .unwrap_or_default();
+    let old = records.clone();
+    if index > records.len() {
+        return Err(EditError::IndexOutOfRange {
+            index,
+            len: records.len(),
+        });
+    }
+    records.insert(index, record.clone());
+    project.set_attached(table, &target.key, records.clone());
+    project.mark_record_dirty(&target.table, &target.key);
+    refs.update_attached(table, &target.key, &old, &records);
+    Ok(())
+}
+
+fn remove_attached_record(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    target: &RecordRef,
+    table: &str,
+    index: usize,
+) -> Result<(), EditError> {
+    let mut records = project
+        .attached
+        .get(table)
+        .and_then(|owners| owners.get(&target.key))
+        .cloned()
+        .unwrap_or_default();
+    if index >= records.len() {
+        return Err(EditError::IndexOutOfRange {
+            index,
+            len: records.len(),
+        });
+    }
+    let old = records.clone();
+    records.remove(index);
+    if records.is_empty() {
+        if let Some(owners) = project.attached.get_mut(table) {
+            owners.shift_remove(&target.key);
+        }
+        project.mark_record_dirty(&target.table, &target.key);
+    } else {
+        project.set_attached(table, &target.key, records.clone());
+    }
+    refs.update_attached(table, &target.key, &old, &records);
+    Ok(())
+}
+
 fn validate_create_record(
     project: &Project,
     table: &str,
@@ -4421,6 +4710,15 @@ fn resolve_path<'a>(
     target: &RecordRef,
     path: &FieldPath,
 ) -> Result<Resolved<'a>, EditError> {
+    resolve_path_with(project, target, path, None)
+}
+
+fn resolve_path_with<'a>(
+    project: &'a Project,
+    target: &RecordRef,
+    path: &FieldPath,
+    extra_attached: Option<(&str, &'a Record)>,
+) -> Result<Resolved<'a>, EditError> {
     let steps = parse_steps(path)?;
     if let Some((schema, attached_table, index, rest)) = attached_root(project, target, &steps) {
         if rest.is_empty() {
@@ -4434,6 +4732,11 @@ fn resolve_path<'a>(
             .get(attached_table)
             .and_then(|owners| owners.get(&target.key))
             .and_then(|records| records.get(index))
+            .or_else(|| {
+                extra_attached
+                    .filter(|(table, _)| *table == attached_table && index == 0)
+                    .map(|(_, record)| record)
+            })
             .ok_or_else(|| EditError::MissingRecord {
                 table: format!("{attached_table}[{index}]"),
                 key: target.key.clone(),
@@ -4630,7 +4933,17 @@ pub fn validate_value(
     path: &FieldPath,
     value: &Value,
 ) -> Result<(), EditError> {
-    let resolved = resolve_path(project, target, path)?;
+    validate_value_with(project, target, path, value, None)
+}
+
+fn validate_value_with(
+    project: &Project,
+    target: &RecordRef,
+    path: &FieldPath,
+    value: &Value,
+    extra_attached: Option<(&str, &Record)>,
+) -> Result<(), EditError> {
+    let resolved = resolve_path_with(project, target, path, extra_attached)?;
     if let Some(scope) = resolved.reference
         && (scope.field.reference.is_some() || scope.field.element_reference.is_some())
     {
@@ -5793,7 +6106,14 @@ fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key
         Command::SetValue { target, .. }
         | Command::InsertListItem { target, .. }
         | Command::RemoveListItem { target, .. }
-        | Command::MoveListItem { target, .. } => remap(target),
+        | Command::MoveListItem { target, .. }
+        | Command::InsertAttachedRecord { target, .. } => remap(target),
+        Command::WithCreatedAttached {
+            target, command, ..
+        } => {
+            remap(target);
+            remap_command_record(command, table, old, new);
+        }
         Command::SetMapHeader { map, .. }
         | Command::SetMapEntity { map, .. }
         | Command::InsertMapEntity { map, .. }
@@ -5822,7 +6142,11 @@ fn command_targets_record(command: &Command, table: &str, key: &Key) -> bool {
         Command::SetValue { target, .. }
         | Command::InsertListItem { target, .. }
         | Command::RemoveListItem { target, .. }
-        | Command::MoveListItem { target, .. } => target.table == table && target.key == *key,
+        | Command::MoveListItem { target, .. }
+        | Command::InsertAttachedRecord { target, .. }
+        | Command::WithCreatedAttached { target, .. } => {
+            target.table == table && target.key == *key
+        }
         Command::SetMapHeader { map, .. }
         | Command::SetMapEntity { map, .. }
         | Command::InsertMapEntity { map, .. }
@@ -5863,6 +6187,9 @@ fn command_targets_schema_field(command: &Command, table: &str, prefixes: &[Vec<
                     .iter()
                     .any(|prefix| path_has_prefix(path.as_str(), prefix))
         }
+        Command::WithCreatedAttached {
+            target, command, ..
+        } => target.table == table || command_targets_schema_field(command, table, prefixes),
         Command::SetMapHeader { path, .. } => {
             table == "maps"
                 && prefixes

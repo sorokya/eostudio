@@ -52,6 +52,14 @@ fn enum_row(project: &Project, table: &str, enum_name: &str, variant: &str) -> u
         .unwrap_or_else(|| panic!("{enum_name} has {variant}"))
 }
 
+fn has_attached_records(project: &Project, table: &str, key: &Key) -> bool {
+    project
+        .attached
+        .get(table)
+        .and_then(|owners| owners.get(key))
+        .is_some_and(|records| !records.is_empty())
+}
+
 fn first_npc_key(project: &Project) -> Key {
     project
         .tables
@@ -326,4 +334,148 @@ fn r2_records_grid_picker_create_returns_to_the_same_cell_in_one_undo_step() {
             Some(&item_record)
         );
     }
+}
+
+#[test]
+fn r2_records_attached_tabs_always_show_and_first_edit_creates_record() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping r2_records_attached_tabs_always_show_and_first_edit_creates_record: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping r2_records_attached_tabs_always_show_and_first_edit_creates_record: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("r2-records-attached");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    let mut project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let npc_key = first_npc_key(&project);
+    for table in ["drops", "talk"] {
+        if project.schema(table).is_some() {
+            project.set_attached(table, &npc_key, Vec::new());
+        }
+    }
+    let root = project_dir.to_string_lossy().into_owned();
+    project
+        .save(&NativeFs, &root)
+        .expect("save without attachments");
+    drop(project);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    let target = RecordRef::new("npcs", npc_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let editor = w2_editor(&h, &doc);
+    let tabs = editor.tab_captions();
+    assert!(
+        tabs.iter().any(|tab| tab == "Drops"),
+        "Drops tab always shows: {tabs:?}"
+    );
+    assert!(
+        tabs.iter().any(|tab| tab == "Talk"),
+        "Talk tab always shows: {tabs:?}"
+    );
+    let dock = h.app().dock;
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(false));
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+
+    select_doc_tab(&mut h, &doc, "Drops");
+    settle(&mut h);
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(false));
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .attached
+            .get("drops")
+            .is_some_and(|owners| owners
+                .get(&npc_key)
+                .is_some_and(|records| !records.is_empty())),
+        "opening the Drops tab must not create the attached record"
+    );
+    select_doc_tab(&mut h, &doc, "Talk");
+    settle(&mut h);
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(false));
+
+    // First edit in Talk: changing the rate creates the talk record in the same undo step.
+    let rate_path = FieldPath::new("talk[0].rate");
+    let rate_spin = match w2_editor(&h, &doc).fields.get(&rate_path) {
+        Some(FieldBinding::IntSpin { widget }) => *widget,
+        other => panic!("talk rate spin: {other:?}"),
+    };
+    h.focus_widget(rate_spin);
+    h.press_key(InputKey::Up, Modifiers::NONE);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &target, &rate_path).unwrap(),
+            Value::Int(1)
+        );
+        assert!(
+            has_attached_records(&open.project, "talk", &npc_key),
+            "first edit creates the talk attached record"
+        );
+    }
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(true));
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert!(
+            !has_attached_records(&open.project, "talk", &npc_key),
+            "undo removes the attached record created on the first edit"
+        );
+    }
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(false));
+
+    // First edit in Drops: inserting a row creates the drops record in one step.
+    select_doc_tab(&mut h, &doc, "Drops");
+    settle(&mut h);
+    let drops_path = FieldPath::new("drops[0].drops");
+    h.send(Msg::Editor(EditorMsg::InsertRow {
+        doc: doc.clone(),
+        path: drops_path.clone(),
+    }));
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let rows = match edit::value_at(&open.project, &target, &drops_path).unwrap() {
+            Value::List(rows) => rows,
+            other => panic!("drops list: {other:?}"),
+        };
+        assert_eq!(rows.len(), 1);
+        assert!(has_attached_records(&open.project, "drops", &npc_key));
+    }
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(true));
+    h.focus_widget(w2_editor(&h, &doc).grids.get(&drops_path).unwrap().grid);
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert!(
+            !has_attached_records(&open.project, "drops", &npc_key),
+            "undo removes the attached drops record created on the first edit"
+        );
+    }
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(false));
 }

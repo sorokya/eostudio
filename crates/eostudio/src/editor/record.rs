@@ -1846,14 +1846,7 @@ fn schema_uses_tabs(project: &Project, target: &RecordRef, schema: &Schema) -> b
         }
     }
     for attached in project.attached_schemas(&target.table) {
-        let has_records = project
-            .attached
-            .get(&attached.table)
-            .and_then(|owners| owners.get(&target.key))
-            .is_some_and(|records| !records.is_empty());
-        if has_records {
-            pages.push(format!("attached:{}", attached.table));
-        }
+        pages.push(format!("attached:{}", attached.table));
     }
     pages.len() > 1
 }
@@ -1972,7 +1965,7 @@ pub(crate) fn simulate_drops_for_grid(
     path: &FieldPath,
 ) -> Option<DropSimulation> {
     let grid = editor.grids.get(path)?;
-    let rows = match edit::value_at(project, &editor.target, &grid.path) {
+    let rows = match edit::value_at_editor(project, &editor.target, &grid.path) {
         Ok(Value::List(rows)) => rows,
         _ => Vec::new(),
     };
@@ -2339,7 +2332,7 @@ fn binding_for_presentation(
             && !choice_labels(field, presentation).is_empty());
     if wants_choice && let Some(widget) = variants.choice {
         let labels = if variants.stat_group {
-            let number = match edit::value_at(project, target, path) {
+            let number = match edit::value_at_editor(project, target, path) {
                 Ok(Value::Int(number)) => number,
                 _ => 0,
             };
@@ -4685,16 +4678,22 @@ pub fn build_record_editor(
             .cloned()
             .collect();
         for attached_schema in attached_schemas {
-            let Some(records) = project
+            let mut records = project
                 .attached
                 .get(&attached_schema.table)
                 .and_then(|owners| owners.get(&target.key))
                 .cloned()
-            else {
-                continue;
-            };
+                .unwrap_or_default();
             if records.is_empty() {
-                continue;
+                let Some(default) = eostudio_core::edit::default_attached_record(
+                    project,
+                    &target.table,
+                    &target.key,
+                    &attached_schema.table,
+                ) else {
+                    continue;
+                };
+                records.push(default);
             }
             let list_field = attached_schema.fields.iter().find(|field| {
                 matches!(field.ty, FieldType::List { .. }) && !hidden_field(field, true)
@@ -7024,7 +7023,7 @@ pub(crate) fn ref_open_target(
         return None;
     };
     let presentation = field.presentation();
-    let value = edit::value_at(project, &editor.target, path).ok()?;
+    let value = edit::value_at_editor(project, &editor.target, path).ok()?;
     let table = presentation.table.clone();
     if presentation.int_id {
         let table = table?;
@@ -8003,7 +8002,7 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
             && gfx_role.is_some()
             && (!gfx_is_doll || has_paperdoll);
 
-        let value = edit::value_at(project, &editor.target, &cell.path).ok();
+        let value = edit::value_at_editor(project, &editor.target, &cell.path).ok();
         let warning = out_of_range_warning(field, value.as_ref(), range_bounds);
         set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&tooltip));
         if let Some(range) = cell.range
@@ -8224,7 +8223,7 @@ fn refresh_master_detail_presentation(
         let row_record = if selected == usize::MAX {
             None
         } else {
-            edit::value_at(
+            edit::value_at_editor(
                 project,
                 &target,
                 &FieldPath::new(format!("{}[{selected}]", detail.list_path.as_str())),
@@ -8278,7 +8277,7 @@ fn refresh_master_detail_presentation(
                 &active,
                 Some(FieldBinding::IntSpin { .. }) | Some(FieldBinding::IntEdit { .. })
             );
-            let value = edit::value_at(project, &target, &cell.path).ok();
+            let value = edit::value_at_editor(project, &target, &cell.path).ok();
             let warning = out_of_range_warning(field, value.as_ref(), range_bounds);
             set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&tooltip));
             if let Some(range) = cell.range
@@ -8410,7 +8409,7 @@ pub(crate) fn refresh_list_titles(ui: &mut Ui<Msg>, editor: &mut RecordEditor, p
             let TabItem::List(cell) = &section.items[0] else {
                 continue;
             };
-            let count = match edit::value_at(project, &target, &cell.path) {
+            let count = match edit::value_at_editor(project, &target, &cell.path) {
                 Ok(Value::List(rows)) => rows.len(),
                 _ => 0,
             };
@@ -8891,7 +8890,7 @@ fn refresh_gfx_fields(
         if only.is_some_and(|wanted| wanted != path) {
             continue;
         }
-        let value = match edit::value_at(project, &editor.target, path) {
+        let value = match edit::value_at_editor(project, &editor.target, path) {
             Ok(Value::Int(value)) => value,
             _ => 0,
         };
@@ -9347,7 +9346,7 @@ fn refresh_binding(
     }
     match binding {
         FieldBinding::IntSpin { widget } => {
-            if let Ok(Value::Int(number)) = edit::value_at(project, target, path)
+            if let Ok(Value::Int(number)) = edit::value_at_editor(project, target, path)
                 && let Ok(number) = i32::try_from(number)
             {
                 // The spin range is the encoding capacity, so a valid stored
@@ -9356,7 +9355,7 @@ fn refresh_binding(
             }
         }
         FieldBinding::IntEdit { widget } => {
-            if let Ok(value) = edit::value_at(project, target, path)
+            if let Ok(value) = edit::value_at_editor(project, target, path)
                 && let Value::Int(number) = value
             {
                 let text = number.to_string();
@@ -9366,21 +9365,21 @@ fn refresh_binding(
             }
         }
         FieldBinding::Str { widget } => {
-            if let Ok(Value::Str(text)) = edit::value_at(project, target, path)
+            if let Ok(Value::Str(text)) = edit::value_at_editor(project, target, path)
                 && ui[*widget].text() != text
             {
                 ui[*widget].set_text(text);
             }
         }
         FieldBinding::Bool { widget } => {
-            if let Ok(Value::Bool(checked)) = edit::value_at(project, target, path)
+            if let Ok(Value::Bool(checked)) = edit::value_at_editor(project, target, path)
                 && ui[*widget].is_checked() != checked
             {
                 ui[*widget].set_checked(checked);
             }
         }
         FieldBinding::Checkbox { widget } => {
-            let checked = match edit::value_at(project, target, path) {
+            let checked = match edit::value_at_editor(project, target, path) {
                 Ok(Value::Int(number)) => number != 0,
                 Ok(Value::Bool(flag)) => flag,
                 _ => false,
@@ -9402,13 +9401,13 @@ fn refresh_binding(
             let labels = project_schema
                 .map(|schema| crate::display::enum_display_labels(schema, enum_name, &variants))
                 .unwrap_or_else(|| variants.clone());
-            let value = edit::value_at(project, target, path).ok();
+            let value = edit::value_at_editor(project, target, path).ok();
             let (items, selected) = enum_items(&labels, &variants, value.as_ref());
             ui[*widget].set_items(items);
             ui[*widget].select(selected);
         }
         FieldBinding::Choice { widget, labels } => {
-            let value = match edit::value_at(project, target, path) {
+            let value = match edit::value_at_editor(project, target, path) {
                 Ok(Value::Int(number)) => Some(number),
                 Ok(Value::Bool(flag)) => Some(i64::from(flag)),
                 _ => None,
@@ -9436,7 +9435,7 @@ fn refresh_hint(
     path: &FieldPath,
     hint: &HintBinding,
 ) {
-    let value = edit::value_at(project, target, path).ok();
+    let value = edit::value_at_editor(project, target, path).ok();
     if let Some(result) = compute_hint(&hint.kind, value.as_ref()) {
         let label = hint.label;
         ui[label].set_caption(result.text);
@@ -9470,7 +9469,7 @@ fn outer_row_caption(
         )
         .0;
     }
-    match edit::value_at(project, target, &path) {
+    match edit::value_at_editor(project, target, &path) {
         Ok(Value::Str(text)) if !text.is_empty() => text,
         _ => format!("row {}", row + 1),
     }
@@ -9676,12 +9675,12 @@ pub(crate) fn refresh_grid(
         }
         let caption = outer_row_caption(project, target, parent, row);
         ui[parent.label].set_caption(format!("{} of {caption}", parent.list_label));
-        match edit::value_at(project, target, &grid.path) {
+        match edit::value_at_editor(project, target, &grid.path) {
             Ok(Value::List(rows)) => rows,
             _ => Vec::new(),
         }
     } else {
-        match edit::value_at(project, target, &grid.path) {
+        match edit::value_at_editor(project, target, &grid.path) {
             Ok(Value::List(rows)) => rows,
             _ => Vec::new(),
         }
@@ -10522,7 +10521,7 @@ pub(crate) fn open_ref_list_modal(
     let target = editor.target.clone();
     let path = FieldPath::new(format!("{}[{row}].{field_name}", list_path.as_str()));
     let mut draft = vec![0i64; slots];
-    if let Ok(Value::List(values)) = edit::value_at(project, &target, &path) {
+    if let Ok(Value::List(values)) = edit::value_at_editor(project, &target, &path) {
         for (slot, value) in values.iter().take(slots).enumerate() {
             draft[slot] = ref_list_value_id(project, &table, value);
         }
@@ -10728,7 +10727,7 @@ fn rebuild_ref_list_rows(ui: &mut Ui<Msg>, modal: &mut RefListModal) {
 }
 
 fn row_count(project: &Project, target: &RecordRef, list_path: &FieldPath) -> usize {
-    match edit::value_at(project, target, list_path) {
+    match edit::value_at_editor(project, target, list_path) {
         Ok(Value::List(rows)) => rows.len(),
         _ => 0,
     }
@@ -10821,7 +10820,7 @@ pub(crate) fn finish_ref_list_modal(
             modal.row,
             modal.field_name
         ));
-        let old = match edit::value_at(project, &target, &path) {
+        let old = match edit::value_at_editor(project, &target, &path) {
             Ok(value) => value,
             Err(_) => continue,
         };

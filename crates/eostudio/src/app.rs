@@ -4922,6 +4922,12 @@ impl App {
         else {
             return Err("Document is not open".to_owned());
         };
+        let command = {
+            let Some(open) = self.open.as_ref() else {
+                return Err("No project open".to_owned());
+            };
+            wrap_missing_attached_creation(&open.project, command)
+        };
         let changed = command.target().cloned().or_else(|| {
             command
                 .map_target()
@@ -5085,7 +5091,7 @@ impl App {
             return Err("The grid cell no longer exists".to_owned());
         };
         let cell_path = spec.cell_path(list_path, row);
-        let old = edit::value_at(&open.project, &target, &cell_path)
+        let old = edit::value_at_editor(&open.project, &target, &cell_path)
             .map_err(|error| format!("Edit failed: {error}"))?;
         if old == new {
             return Ok(());
@@ -5100,7 +5106,8 @@ impl App {
             new: new.clone(),
         });
         for (dependent_path, dependent_new) in dependents {
-            let Ok(dependent_old) = edit::value_at(&open.project, &target, &dependent_path) else {
+            let Ok(dependent_old) = edit::value_at_editor(&open.project, &target, &dependent_path)
+            else {
                 continue;
             };
             if dependent_old == dependent_new {
@@ -5118,8 +5125,8 @@ impl App {
             && let Some(amount_steps) = slot.amount_path()
         {
             let amount_path = record_editor::path_for_row_steps(list_path, row, &amount_steps);
-            let old_amount_value =
-                edit::value_at(&open.project, &target, &amount_path).unwrap_or(Value::Int(0));
+            let old_amount_value = edit::value_at_editor(&open.project, &target, &amount_path)
+                .unwrap_or(Value::Int(0));
             let old_amount = match &old_amount_value {
                 Value::Int(number) => *number,
                 _ => 0,
@@ -5215,7 +5222,7 @@ impl App {
             return Err("Not a record editor".to_owned());
         };
         let target = editor.target.clone();
-        let old = edit::value_at(&open.project, &target, &path)
+        let old = edit::value_at_editor(&open.project, &target, &path)
             .map_err(|error| format!("Edit failed: {error}"))?;
         if old == new {
             return Ok(());
@@ -5229,7 +5236,8 @@ impl App {
             new,
         });
         for (dependent_path, dependent_new) in dependents {
-            let Ok(dependent_old) = edit::value_at(&open.project, &target, &dependent_path) else {
+            let Ok(dependent_old) = edit::value_at_editor(&open.project, &target, &dependent_path)
+            else {
                 continue;
             };
             if dependent_old == dependent_new {
@@ -10200,7 +10208,9 @@ fn project_command_touches_doc(command: &Command, document: &DocKey) -> bool {
         Command::SetValue { target, .. }
         | Command::InsertListItem { target, .. }
         | Command::RemoveListItem { target, .. }
-        | Command::MoveListItem { target, .. } => matches!(
+        | Command::MoveListItem { target, .. }
+        | Command::InsertAttachedRecord { target, .. }
+        | Command::WithCreatedAttached { target, .. } => matches!(
             document,
             DocKey::Record { table, key } if table == &target.table && key == &target.key
         ),
@@ -10344,6 +10354,10 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
                 record_name(&target.table, &target.key)
             )
         }
+        Command::InsertAttachedRecord { target, .. } => {
+            format!("Edit {}", record_name(&target.table, &target.key))
+        }
+        Command::WithCreatedAttached { command, .. } => undo_action_label(project, command),
         Command::SetFormula { field, .. } => {
             format!("Change {} formula", crate::display::formula_label(field))
         }
@@ -10520,6 +10534,7 @@ fn undo_action_subject(project: Option<&Project>, command: &Command) -> String {
             field_name(&target.table, path),
             record_name(&target.table, &target.key)
         ),
+        Command::WithCreatedAttached { command, .. } => undo_action_subject(project, command),
         Command::Composite(commands) => commands
             .iter()
             .find_map(|command| match command {
@@ -10532,6 +10547,65 @@ fn undo_action_subject(project: Option<&Project>, command: &Command) -> String {
             })
             .unwrap_or_else(|| undo_action_label(project, command)),
         _ => undo_action_label(project, command),
+    }
+}
+
+/// Wraps an edit to a missing attached record at index 0 with the command
+/// that creates that record, so the first edit is one undo step.
+fn wrap_missing_attached_creation(project: &Project, command: Command) -> Command {
+    let Some((target, table)) = missing_attached_target(project, &command) else {
+        return command;
+    };
+    let Some(record) = edit::default_attached_record(project, &target.table, &target.key, &table)
+    else {
+        return command;
+    };
+    Command::WithCreatedAttached {
+        target,
+        table,
+        index: 0,
+        record,
+        command: Box::new(command),
+    }
+}
+
+fn missing_attached_target(
+    project: &Project,
+    command: &Command,
+) -> Option<(eostudio_core::edit::RecordRef, String)> {
+    let check_path = |target: &eostudio_core::edit::RecordRef,
+                      path: &FieldPath|
+     -> Option<(eostudio_core::edit::RecordRef, String)> {
+        let root = path.as_str().split(['.', '[']).next()?;
+        let schema = project.schema(root)?;
+        let attachment = schema.attach_to.as_ref()?;
+        if attachment.table != target.table {
+            return None;
+        }
+        if !path.as_str().starts_with(&format!("{root}[0]")) {
+            return None;
+        }
+        let missing = project
+            .attached
+            .get(root)
+            .and_then(|owners| owners.get(&target.key))
+            .is_none_or(|records| records.is_empty());
+        if !missing {
+            return None;
+        }
+        Some((target.clone(), root.to_owned()))
+    };
+    match command {
+        Command::SetValue { target, path, .. }
+        | Command::InsertListItem { target, path, .. }
+        | Command::RemoveListItem { target, path, .. }
+        | Command::MoveListItem { target, path, .. } => check_path(target, path),
+        Command::WithCreatedAttached { .. } | Command::InsertAttachedRecord { .. } => None,
+        Command::WithLabel { command, .. } => missing_attached_target(project, command),
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => commands
+            .iter()
+            .find_map(|command| missing_attached_target(project, command)),
+        _ => None,
     }
 }
 
@@ -10556,6 +10630,8 @@ fn command_changes_record_set(command: &Command) -> bool {
 fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
     match command {
         Command::WithLabel { command, .. } => command_effects(command, applying),
+        Command::WithCreatedAttached { command, .. } => command_effects(command, applying),
+        Command::InsertAttachedRecord { .. } => Vec::new(),
         Command::CreateRecord { table, key, .. } => {
             if applying {
                 Vec::new()
