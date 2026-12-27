@@ -3882,8 +3882,9 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
     h.pointer_move(Point::new(point.x + 1, point.y));
     h.pointer_move(point);
     h.fire_due_timers();
-    let tip = h.ui().tooltip_text().unwrap_or("").to_owned();
-    assert!(tip.contains(&npc_name), "graph link hover card: {tip}");
+    assert_eq!(h.ui().tooltip_text(), None, "the graph has no tooltip");
+    let tip = h.app().status_hint.clone().unwrap_or_default();
+    assert!(tip.contains(&npc_name), "graph link status text: {tip}");
     h.hold(Modifiers::CTRL);
     h.click(point);
     h.hold(Modifiers::NONE);
