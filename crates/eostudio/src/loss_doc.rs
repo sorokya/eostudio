@@ -6,7 +6,7 @@
 use bevel::{
     Align, Anchors, Bevel, Button, Canvas, Column, FileDialog, FileDialogOptions, FileDialogResult,
     FileFilter, FileView, Handle, Label, LinkLabel, ListGroup, ListItem, ListView, ListViewStyle,
-    Panel, Ui,
+    Memo, Panel, Ui,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -115,6 +115,22 @@ pub struct LossDoc {
     pub sort_column: usize,
     pub sort_ascending: bool,
     pub exported_json: Option<String>,
+    /// Import summary lines (linked, replaced/kept, losses), when this is an Import Report.
+    pub import_lines: Option<Handle<Label>>,
+    /// Link that expands the skipped-files list.
+    pub skipped_link: Option<Handle<LinkLabel<Msg>>>,
+    /// Panel holding the skipped-files list, hidden until expanded.
+    pub skipped_panel: Option<Handle<Panel>>,
+    /// Report list of skipped files and reasons.
+    pub skipped_list: Option<Handle<ListView<Msg>>>,
+    /// Link that expands the raw import notes (counts and file details).
+    pub details_link: Option<Handle<LinkLabel<Msg>>>,
+    /// Panel holding the raw import notes, hidden until expanded.
+    pub details_panel: Option<Handle<Panel>>,
+    /// Read-only memo with the raw import notes.
+    pub details_memo: Option<Handle<Memo<Msg>>>,
+    pub skipped_expanded: bool,
+    pub details_expanded: bool,
 }
 
 fn group_key(entry: &LossEntry) -> (u8, String) {
@@ -391,6 +407,18 @@ impl LossDoc {
             ui[*link].set_bounds(width - 14 - 120, *y, 120, 16);
         }
         ui[self.detail_label].set_bounds(10, 6, (width - 20).max(100), 94);
+        if let Some(list) = self.skipped_list {
+            let skipped_rows = self
+                .content
+                .import
+                .as_ref()
+                .map_or(0, |import| import.skipped.len());
+            let usable = crate::list_style::report_usable_width(ui, list, width, skipped_rows + 1);
+            let file_w = (usable / 4).clamp(120, 260);
+            let reason_w = (usable - file_w).max(160);
+            ui[list].set_column_width(0, file_w);
+            ui[list].set_column_width(1, reason_w);
+        }
         let with_severity = self.columns.contains(&LossColumn::Severity);
         let mut fixed = 0;
         for (index, column) in self.columns.iter().enumerate() {
@@ -461,8 +489,22 @@ pub fn build_loss_document(
     let notes = content.notes.clone();
     let migrations = content.migrations.clone();
     let heading = content.heading.clone();
+    let import = content.import.clone();
+    let import_lines_text = import.as_ref().map(|import| {
+        let loss_line = if report.is_empty() {
+            "Nothing was lost.".to_owned()
+        } else {
+            format!(
+                "Losses: {} listed below.",
+                count_word(report.summary.total, "change", "changes")
+            )
+        };
+        format!("{}\n{}\n{loss_line}", import.linked, import.conflicts)
+    });
+    let import_lines_height = if import.is_some() { 52 } else { 0 };
+    let import_links_height = if import.is_some() { 20 } else { 0 };
     let note_lines = notes.len() as i32;
-    let notes_height = if notes.is_empty() {
+    let notes_height = if import.is_some() || notes.is_empty() {
         0
     } else {
         (note_lines * 16 + 8).clamp(20, 74)
@@ -472,8 +514,11 @@ pub fn build_loss_document(
     } else {
         16 + migrations.len() as i32 * 20
     };
-    let header_height =
-        44 + notes_height + migrations_height + if migrations.is_empty() { 4 } else { 10 };
+    let header_height = if import.is_some() {
+        40 + import_lines_height + import_links_height + 8
+    } else {
+        44 + notes_height + migrations_height + if migrations.is_empty() { 4 } else { 10 }
+    };
     let header = ui.add(
         root,
         Panel::new()
@@ -481,7 +526,10 @@ pub fn build_loss_document(
             .align(Align::Top)
             .bounds(0, 0, 860, header_height),
     );
-    let summary_text = report_summary_text(&heading, &report);
+    let summary_text = match &import {
+        Some(import) => format!("{heading} \u{2014} {}", import.incoming_sentence()),
+        None => report_summary_text(&heading, &report),
+    };
     let summary = ui.add(
         header,
         Label::new(summary_text)
@@ -499,7 +547,28 @@ pub fn build_loss_document(
     );
     let mut y = 40;
     let mut header_labels = Vec::new();
-    if !notes.is_empty() {
+    let mut import_lines = None;
+    let mut skipped_link = None;
+    let mut details_link = None;
+    if let Some(text) = import_lines_text {
+        let label = ui.add(
+            header,
+            Label::new(text)
+                .show_accel_char(false)
+                .word_wrap(true)
+                .bounds(10, y, 840, import_lines_height)
+                .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
+        );
+        header_labels.push(HeaderLabel {
+            handle: label,
+            x: 10,
+            y,
+            height: import_lines_height,
+            right_pad: 10,
+        });
+        import_lines = Some(label);
+        y += import_lines_height;
+    } else if !notes.is_empty() {
         let notes_text = notes.join("\n");
         let label = ui.add(
             header,
@@ -517,6 +586,29 @@ pub fn build_loss_document(
             right_pad: 10,
         });
         y += notes_height;
+    }
+    if let Some(import) = &import {
+        let mut link_x = 10;
+        if !import.skipped.is_empty() {
+            let link = ui.add(
+                header,
+                LinkLabel::new(format!("Show skipped files ({})", import.skipped.len()))
+                    .bounds(link_x, y, 190, 16)
+                    .hint("Show the files that were skipped and why")
+                    .on_click(Msg::Work(WorkMsg::LossToggleSkipped)),
+            );
+            skipped_link = Some(link);
+            link_x += 200;
+        }
+        let link = ui.add(
+            header,
+            LinkLabel::new("Show details")
+                .bounds(link_x, y, 150, 16)
+                .hint("Show raw counts and import notes")
+                .on_click(Msg::Work(WorkMsg::LossToggleDetails)),
+        );
+        details_link = Some(link);
+        y += 18;
     }
     let mut migration_links = Vec::new();
     let mut migration_link_ys = Vec::new();
@@ -571,11 +663,73 @@ pub fn build_loss_document(
             y += 20;
         }
     }
+
+    let mut skipped_panel = None;
+    let mut skipped_list = None;
+    let mut details_panel = None;
+    let mut details_memo = None;
+    if let Some(import) = &import {
+        if !import.skipped.is_empty() {
+            let rows = import.skipped.len().min(4) as i32;
+            // One header row plus up to four visible rows; the list scrolls for more.
+            let panel_height = 20 + rows * crate::list_style::TEXT_ROW_HEIGHT;
+            let panel = ui.add(
+                root,
+                Panel::new()
+                    .bevel_outer(Bevel::None)
+                    .align(Align::Top)
+                    .visible(false)
+                    .bounds(0, 0, 860, panel_height),
+            );
+            let list = ui.add(
+                panel,
+                ListView::new()
+                    .accessible_name("Skipped files")
+                    .style(ListViewStyle::Report)
+                    .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+                    .row_select(false)
+                    .show_header(true)
+                    .align(Align::Client)
+                    .column(Column::new("File").width(240))
+                    .column(Column::new("Reason").width(520)),
+            );
+            let items: Vec<ListItem> = import
+                .skipped
+                .iter()
+                .map(|item| ListItem::new(item.name.clone()).subitem(item.reason.clone()))
+                .collect();
+            ui[list].set_items(items);
+            skipped_panel = Some(panel);
+            skipped_list = Some(list);
+        }
+        let panel = ui.add(
+            root,
+            Panel::new()
+                .bevel_outer(Bevel::Lowered)
+                .align(Align::Top)
+                .visible(false)
+                .bounds(0, 0, 860, 120),
+        );
+        let details_text = notes.join("\n");
+        let memo = ui.add(
+            panel,
+            Memo::new(details_text)
+                .read_only(true)
+                .accessible_name("Import details")
+                .bounds(4, 4, 852, 112)
+                .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM),
+        );
+        details_panel = Some(panel);
+        details_memo = Some(memo);
+    }
+
+    let empty_report = report.is_empty();
     let detail_panel = ui.add(
         root,
         Panel::new()
             .bevel_outer(Bevel::Lowered)
             .align(Align::Bottom)
+            .visible(!empty_report)
             .bounds(0, 0, 860, 108),
     );
     let detail_label = ui.add(
@@ -601,6 +755,7 @@ pub fn build_loss_document(
         .row_height(crate::list_style::TEXT_ROW_HEIGHT)
         .row_select(true)
         .show_header(true)
+        .visible(!empty_report)
         .align(Align::Client)
         .bounds(0, 0, 0, 0)
         .on_change(|row| Msg::Work(WorkMsg::LossSelect(row.unwrap_or(usize::MAX))))
@@ -661,6 +816,15 @@ pub fn build_loss_document(
         sort_column: 0,
         sort_ascending: true,
         exported_json: None,
+        import_lines,
+        skipped_link,
+        skipped_panel,
+        skipped_list,
+        details_link,
+        details_panel,
+        details_memo,
+        skipped_expanded: false,
+        details_expanded: false,
     };
     doc.apply_width(ui, 860);
     doc.refresh_list(ui);
@@ -711,14 +875,23 @@ pub(crate) fn open_loss_report(app: &mut App, ui: &mut Ui<Msg>, content: LossCon
     app.refresh_window_menu(ui);
     app.refresh_commands(ui);
     app.sync_caption(ui);
-    if let Some(list) = app
+    let (has_loss_list, list, import_link) = app
         .documents
         .iter()
         .find(|doc| doc.key == key)
         .and_then(|doc| doc.loss.as_ref())
-        .map(|loss| loss.list)
-    {
+        .map(|loss| {
+            (
+                !loss.content.report.is_empty(),
+                loss.list,
+                loss.skipped_link.or(loss.details_link),
+            )
+        })
+        .unwrap_or_else(|| unreachable!("the report document was just inserted"));
+    if has_loss_list {
         ui.focus(list);
+    } else if let Some(link) = import_link {
+        ui.focus(link);
     }
     app.log_output(ui, format!("Opened {title}"));
     status::set_message(ui, app.status, format!("Opened {title}"));
@@ -766,6 +939,48 @@ impl App {
                 }
             }
             WorkMsg::LossOpenFolder(path) => self.open_folder(ui, &path),
+            WorkMsg::LossToggleSkipped => {
+                let Some(loss) = self.loss_doc_mut() else {
+                    return;
+                };
+                loss.skipped_expanded = !loss.skipped_expanded;
+                let expanded = loss.skipped_expanded;
+                if let Some(panel) = loss.skipped_panel {
+                    ui[panel].set_visible(expanded);
+                }
+                if let Some(link) = loss.skipped_link {
+                    let count = loss
+                        .content
+                        .import
+                        .as_ref()
+                        .map_or(0, |import| import.skipped.len());
+                    let caption = if expanded {
+                        "Hide skipped files".to_owned()
+                    } else {
+                        format!("Show skipped files ({count})")
+                    };
+                    ui[link].set_caption(caption);
+                }
+                ui.relayout(self.form);
+            }
+            WorkMsg::LossToggleDetails => {
+                let Some(loss) = self.loss_doc_mut() else {
+                    return;
+                };
+                loss.details_expanded = !loss.details_expanded;
+                let expanded = loss.details_expanded;
+                if let Some(panel) = loss.details_panel {
+                    ui[panel].set_visible(expanded);
+                }
+                if let Some(link) = loss.details_link {
+                    ui[link].set_caption(if expanded {
+                        "Hide details"
+                    } else {
+                        "Show details"
+                    });
+                }
+                ui.relayout(self.form);
+            }
             _ => {}
         }
     }

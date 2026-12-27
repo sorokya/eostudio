@@ -20,6 +20,7 @@ use eostudio_formats::import_flow::{
 
 use crate::app::App;
 use crate::dialogs::messages::{FolderTarget, WorkMsg};
+use crate::import_report::ImportSkippedItem;
 use crate::msg::Msg;
 use crate::shell::build::{ImportRequest, ImportSelection, ImportSelectionFile};
 use crate::shell::status;
@@ -1141,11 +1142,27 @@ impl App {
                 .clone()
                 .unwrap_or_else(|| dialog.preset_detection.default_choice())
         };
-        let skipped = dialog
+        let skipped_files: Vec<ImportSkippedItem> = dialog
             .rows
             .iter()
-            .filter(|row| row.info.skipped_reason.is_some())
-            .count();
+            .filter_map(|row| {
+                let reason = row.info.skipped_reason.as_ref()?;
+                let name = row
+                    .info
+                    .source_relative
+                    .as_deref()
+                    .map(|relative| relative.rsplit(['/', '\\']).next().unwrap_or(relative))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(row.info.label.as_str())
+                    .to_owned();
+                let reason = match &row.info.source_path {
+                    Some(path) => reason.replace(path, &name),
+                    None => reason.clone(),
+                };
+                Some(ImportSkippedItem { name, reason })
+            })
+            .collect();
+        let skipped = skipped_files.len();
         let target = if project_open {
             let Some(open) = self.open.as_ref() else {
                 return;
@@ -1162,6 +1179,7 @@ impl App {
             create_project: !project_open,
             applied_to_open: project_open,
             skipped,
+            skipped_files,
         };
         if project_open {
             self.save_project_for(ui, crate::app::PendingAfterSave::Import(Box::new(request)));

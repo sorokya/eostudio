@@ -25,6 +25,7 @@ use crate::dialogs::messages::{
     BuildJobFail, BuildJobOk, ExportFormat, ImportJobOk, LossContent, WorkMsg,
 };
 use crate::dialogs::new_project::{git_lfs_available, init_git_repository};
+use crate::import_report::{ImportSkippedItem, build_import_summary};
 use crate::loss_doc::{content_from_build, content_from_build_all, open_loss_report};
 use crate::msg::Msg;
 use crate::shell::status;
@@ -77,6 +78,8 @@ pub struct ImportRequest {
     pub applied_to_open: bool,
     /// Number of listed files that were unrecognised or not tracked.
     pub skipped: usize,
+    /// The skipped listed files with their plain reasons, for the report.
+    pub skipped_files: Vec<ImportSkippedItem>,
 }
 
 /// App-side state of the background build/import/export workflows.
@@ -459,6 +462,26 @@ fn run_import_job(
         load_ms: 0,
         validate_ms,
     };
+    let mut skipped_items = request.skipped_files.clone();
+    for skipped in &report.skipped {
+        let name = skipped
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&skipped.path)
+            .to_owned();
+        skipped_items.push(ImportSkippedItem {
+            name,
+            reason: skipped.reason.clone(),
+        });
+    }
+    let summary = build_import_summary(
+        &report.counts,
+        &report.link,
+        &report.conflicts,
+        skipped_items,
+        report.imported,
+    );
     send_progress(&sender, token, "Import complete", 100);
     Ok(ImportJobOk {
         preset: request.preset,
@@ -467,6 +490,7 @@ fn run_import_job(
         applied_to_open: request.applied_to_open,
         imported: report.imported,
         skipped: request.skipped,
+        summary,
         open: Box::new(open),
     })
 }
@@ -1075,6 +1099,7 @@ impl App {
                 }
                 let mut content =
                     LossContent::new(job.losses, format!("Import (preset {})", job.preset));
+                content.import = Some(job.summary);
                 let mut notes = job.notes.clone();
                 notes.insert(0, summary);
                 if job.applied_to_open {
