@@ -6669,10 +6669,9 @@ fn layout_list_cell_filtered(
     };
     let grid_height = if let Some(max_height) = max_height {
         let reserve =
-            summary_height + simulate_height + nested_total + buttons_area + bottom_reserve;
-        let natural_floor = empty_needed.max(56);
+            summary_height + simulate_height + nested_total + buttons_area + bottom_reserve + 1;
         let available = max_height - cursor - reserve;
-        available.max(natural_floor.min(max_height - cursor).max(40))
+        available.max(1)
     } else {
         empty_needed
     };
