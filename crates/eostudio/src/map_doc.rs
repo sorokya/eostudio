@@ -132,6 +132,39 @@ impl MapViewState {
     }
 }
 
+/// A map document's saved view centre and zoom, kept per project workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapPosition {
+    pub center: (i32, i32),
+    pub zoom: u16,
+}
+
+/// Reads the current map view centre and zoom for workspace saving.
+pub fn map_position(doc: &MapDocument) -> MapPosition {
+    MapPosition {
+        center: doc.center,
+        zoom: doc.zoom,
+    }
+}
+
+/// Restores a saved map centre and zoom after a document opens.
+pub fn restore_map_position(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    position: MapPosition,
+) {
+    doc.zoom = normalize_zoom(position.zoom.max(1));
+    doc.camera = camera_for_center(doc.viewport_size, position.center, doc.zoom);
+    doc.center = position.center;
+    doc.last_build = None;
+    sync_controls(ui, doc);
+    rebuild_scene(ui, doc, map, project, source);
+    update_hover(ui, doc, map, project, source);
+}
+
 /// A toolbar layer toggle: a schema graphic layer by key, or an entity layer
 /// by semantic role.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

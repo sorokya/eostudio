@@ -10,33 +10,35 @@ use crate::msg::{MenuMsg, Msg, ViewMsg};
 
 pub const OPEN: usize = 0;
 pub const SAVE: usize = 1;
-pub const UNDO: usize = 2;
-pub const REDO: usize = 3;
-pub const CUT: usize = 4;
-pub const COPY: usize = 5;
-pub const PASTE: usize = 6;
-pub const DELETE: usize = 7;
-pub const SEP_MAP: usize = 8;
-pub const TOOL_BRUSH: usize = 9;
-pub const TOOL_ERASER: usize = 10;
-pub const TOOL_FILL: usize = 11;
-pub const TOOL_EYEDROPPER: usize = 12;
-pub const TOOL_SELECT: usize = 13;
-pub const SHAPE: usize = 14;
-pub const SEP_VIEW: usize = 15;
-pub const GRID: usize = 16;
-pub const SPECS: usize = 17;
-pub const ANIMATE: usize = 18;
-pub const OVERLAYS: usize = 19;
-pub const MINIMAP: usize = 20;
-pub const WALKABILITY: usize = 21;
-pub const SEP_ZOOM: usize = 22;
-pub const ZOOM_OUT: usize = 23;
-pub const ZOOM_IN: usize = 24;
-pub const ZOOM_ACTUAL: usize = 25;
-pub const SEP_NAV: usize = 26;
-pub const BACK: usize = 27;
-pub const FORWARD: usize = 28;
+pub const SEARCH: usize = 2;
+pub const BUILD: usize = 3;
+pub const UNDO: usize = 4;
+pub const REDO: usize = 5;
+pub const CUT: usize = 6;
+pub const COPY: usize = 7;
+pub const PASTE: usize = 8;
+pub const DELETE: usize = 9;
+pub const SEP_MAP: usize = 10;
+pub const TOOL_BRUSH: usize = 11;
+pub const TOOL_ERASER: usize = 12;
+pub const TOOL_FILL: usize = 13;
+pub const TOOL_EYEDROPPER: usize = 14;
+pub const TOOL_SELECT: usize = 15;
+pub const SHAPE: usize = 16;
+pub const SEP_VIEW: usize = 17;
+pub const GRID: usize = 18;
+pub const SPECS: usize = 19;
+pub const ANIMATE: usize = 20;
+pub const OVERLAYS: usize = 21;
+pub const MINIMAP: usize = 22;
+pub const WALKABILITY: usize = 23;
+pub const SEP_ZOOM: usize = 24;
+pub const ZOOM_OUT: usize = 25;
+pub const ZOOM_IN: usize = 26;
+pub const ZOOM_ACTUAL: usize = 27;
+pub const SEP_NAV: usize = 28;
+pub const BACK: usize = 29;
+pub const FORWARD: usize = 30;
 
 /// Every button hidden when the active document is not a map document.
 pub const MAP_BUTTONS: &[usize] = &[
@@ -136,6 +138,20 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
                 .enabled(false)
                 .hint("Save Project (Ctrl+S)")
                 .on_click(|| Msg::Menu(MenuMsg::Save)),
+        )
+        .button(
+            ToolButton::new("Search")
+                .image(icon::FIND)
+                .enabled(false)
+                .hint("Find in project (Ctrl+F)")
+                .on_click(|| Msg::Menu(MenuMsg::Find)),
+        )
+        .button(
+            ToolButton::new("Build")
+                .image(icon::BUILD)
+                .enabled(false)
+                .hint("Build project (F7)")
+                .on_click(|| Msg::Menu(MenuMsg::BuildProject)),
         )
         .button(
             ToolButton::new("Undo")
@@ -273,13 +289,24 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
 }
 
 /// Enables the project commands according to whether a project is open.
-pub fn set_enabled(ui: &mut Ui<Msg>, toolbar: Handle<ToolBar<Msg>>, has_project: bool) {
+pub fn set_enabled(
+    ui: &mut Ui<Msg>,
+    toolbar: Handle<ToolBar<Msg>>,
+    has_project: bool,
+    has_build_targets: bool,
+) {
     let bar = &mut ui[toolbar];
     if !bar.is_button_enabled(OPEN) {
         bar.set_button_enabled(OPEN, true);
     }
-    if bar.is_button_enabled(SAVE) != has_project {
-        bar.set_button_enabled(SAVE, has_project);
+    for (index, enabled) in [
+        (SAVE, has_project),
+        (SEARCH, has_project),
+        (BUILD, has_project && has_build_targets),
+    ] {
+        if bar.is_button_enabled(index) != enabled {
+            bar.set_button_enabled(index, enabled);
+        }
     }
 }
 

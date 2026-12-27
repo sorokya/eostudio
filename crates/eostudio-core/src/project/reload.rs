@@ -306,30 +306,52 @@ impl Project {
         self.save_generation
     }
 
-    /// Whether `relative` still has disk content equal to what the studio last wrote (or deleted)
-    /// for that path. Files the studio never saved never match.
-    pub fn matches_saved_content(&self, fs: &dyn super::Fs, root: &str, relative: &str) -> bool {
+    /// Whether the file now on disk is the same content as (or absence of)
+    /// what the app last saw for this path. Compares content hashes, never
+    /// timestamps, and asks only the single seen-content map.
+    pub fn matches_seen_content(&self, fs: &dyn super::Fs, root: &str, relative: &str) -> bool {
         let Some(relative) = normalize_relative(relative) else {
             return false;
         };
-        self.matches_saved_content_normalized(fs, root, &relative)
+        self.matches_seen_content_normalized(fs, root, &relative)
     }
 
-    fn matches_saved_content_normalized(
+    fn matches_seen_content_normalized(
         &self,
         fs: &dyn super::Fs,
         root: &str,
         relative: &str,
     ) -> bool {
-        let Some(saved) = self.saved_content.get(relative) else {
+        let Some(expected) = self.seen_content.value(relative) else {
             return false;
         };
         let full = join(root, relative);
-        match saved {
+        match expected {
             None => matches!(fs.exists(&full), Ok(false)),
             Some(hash) => fs
                 .read(&full)
-                .is_ok_and(|bytes| super::hash_bytes(&bytes) == *hash),
+                .is_ok_and(|bytes| super::hash_bytes(&bytes) == hash),
+        }
+    }
+
+    /// Records what the real disk holds before a handled reload reads it:
+    /// content hash when readable, or absent when the file is gone. If the
+    /// file changes between this read and the reload, the newer bytes are not
+    /// marked as seen, so a later event still reports the change. Parse errors
+    /// likewise leave the bytes that failed to parse recorded as seen, so a
+    /// later restore is compared against them.
+    fn remember_seen_disk(&self, fs: &dyn super::Fs, root: &str, relative: &str) {
+        let full = join(root, relative);
+        match fs.read(&full) {
+            Ok(bytes) => self
+                .seen_content
+                .set(relative, Some(super::hash_bytes(&bytes))),
+            Err(super::FsError::NotFound { .. }) => self.seen_content.set(relative, None),
+            Err(_) => {
+                if matches!(fs.exists(&full), Ok(false)) {
+                    self.seen_content.set(relative, None);
+                }
+            }
         }
     }
 
@@ -423,7 +445,7 @@ impl Project {
         root: &str,
         paths: &[String],
     ) -> ReloadReport {
-        self.reload_changed_impl(fs, root, paths, true, true)
+        self.reload_changed_impl(fs, root, paths, true, true, true)
     }
 
     /// Reload as explicitly requested by the user ("Reload" on a notice bar), applying disk
@@ -434,7 +456,7 @@ impl Project {
         root: &str,
         paths: &[String],
     ) -> ReloadReport {
-        self.reload_changed_impl(fs, root, paths, false, true)
+        self.reload_changed_impl(fs, root, paths, false, true, true)
     }
 
     fn reload_changed_impl(
@@ -444,6 +466,7 @@ impl Project {
         paths: &[String],
         ignore_own_saves: bool,
         refresh_clean: bool,
+        track_seen: bool,
     ) -> ReloadReport {
         let mut report = ReloadReport::default();
         let unique: BTreeSet<String> = paths
@@ -456,12 +479,15 @@ impl Project {
             Result<Option<super::graphics::GfxMetaFile>, ProjectError>,
         > = BTreeMap::new();
         for relative in unique {
-            if ignore_own_saves && self.matches_saved_content_normalized(fs, root, &relative) {
+            if ignore_own_saves && self.matches_seen_content_normalized(fs, root, &relative) {
                 continue;
             }
             let changes_before = report.changes.len();
             let errors_before = report.errors.len();
             let repaired_before = report.lock_repaired;
+            if track_seen {
+                self.remember_seen_disk(fs, root, &relative);
+            }
             self.reload_one(fs, root, &relative, &mut report, &mut gfx_meta_cache);
             if report.errors.len() == errors_before
                 && (report.changes.len() > changes_before
@@ -532,7 +558,8 @@ impl Project {
             files: &overlay,
         };
         if !paths.is_empty() {
-            let mut result = self.reload_changed_impl(&overlay_fs, root, &paths, false, false);
+            let mut result =
+                self.reload_changed_impl(&overlay_fs, root, &paths, false, false, false);
             report.changes.append(&mut result.changes);
             report.notes.append(&mut result.notes);
             report.errors.append(&mut result.errors);
@@ -1539,8 +1566,9 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::{Fs, MemoryFs, Project, blank_record};
+    use crate::project::{DirEntry, Fs, FsError, MemoryFs, Project, blank_record};
     use crate::record::Value;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn key(name: &str) -> Key {
         Key::new(name).expect("valid key")
@@ -1548,6 +1576,88 @@ mod tests {
 
     fn path(name: &str) -> String {
         format!("proj/{name}")
+    }
+
+    struct ChangingFs<'a> {
+        inner: &'a MemoryFs,
+        target: String,
+        first: Vec<u8>,
+        second: Vec<u8>,
+        reads: AtomicUsize,
+    }
+
+    impl Fs for ChangingFs<'_> {
+        fn read(&self, path: &str) -> Result<Vec<u8>, FsError> {
+            if path == self.target {
+                let index = self.reads.fetch_add(1, Ordering::Relaxed);
+                return Ok(if index < 2 {
+                    self.first.clone()
+                } else {
+                    self.second.clone()
+                });
+            }
+            self.inner.read(path)
+        }
+
+        fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FsError> {
+            self.inner.write(path, bytes)
+        }
+
+        fn create_dir_all(&self, path: &str) -> Result<(), FsError> {
+            self.inner.create_dir_all(path)
+        }
+
+        fn list_dir(&self, path: &str) -> Result<Vec<DirEntry>, FsError> {
+            self.inner.list_dir(path)
+        }
+
+        fn exists(&self, path: &str) -> Result<bool, FsError> {
+            self.inner.exists(path)
+        }
+
+        fn remove_file(&self, path: &str) -> Result<(), FsError> {
+            self.inner.remove_file(path)
+        }
+    }
+
+    #[test]
+    fn reload_records_seen_content_before_reading_the_new_content() {
+        let fs = MemoryFs::new();
+        let mut project = Project::from_preset("0.3.x", "Reload Race").unwrap();
+        let schema = project.schema("items").unwrap().clone();
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str("Sword".to_owned()));
+        project.insert_record("items", key("sword"), record);
+        project.save(&fs, "proj").unwrap();
+        let mut project = Project::load(&fs, "proj").unwrap();
+
+        let relative = "items/sword.toml";
+        let target = path(relative);
+        let original = String::from_utf8(fs.read(&target).unwrap()).unwrap();
+        let first = original.replace("Sword", "First");
+        let second = original.replace("Sword", "Second");
+        assert_ne!(original, first);
+        // The own-save filter and the seen-content snapshot read the first
+        // bytes; the actual reload then reads bytes changed in between.
+        let changing = ChangingFs {
+            inner: &fs,
+            target,
+            first: first.into_bytes(),
+            second: second.into_bytes(),
+            reads: AtomicUsize::new(0),
+        };
+
+        let report = project.reload_changed(&changing, "proj", &[relative.to_owned()]);
+        assert_eq!(report.errors, Vec::new());
+        assert_eq!(
+            project.tables["items"][&key("sword")].get("name"),
+            Some(&Value::Str("Second".to_owned())),
+            "reload reads the bytes that changed after the seen-content read"
+        );
+        assert!(
+            !project.matches_seen_content(&changing, "proj", relative),
+            "content changing between the seen read and reload stays reportable"
+        );
     }
 
     #[test]

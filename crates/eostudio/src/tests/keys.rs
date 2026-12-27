@@ -82,7 +82,7 @@ fn start_page_tab_order_reaches_actions_and_recent_projects() {
     fs::write(
         config.join("settings.toml"),
         format!(
-            "recent_projects = [\"{}\"]\n",
+            "recent_projects = [\"{}\"]\nreopen_last_project = false\n",
             recent.to_string_lossy().escape_default()
         ),
     )
@@ -339,7 +339,9 @@ fn record_editor_tab_order_and_accessible_names() {
     );
     m47_v1_close_all_docs(&mut h);
 
-    // Shop editor grid: Tab reaches the list toolbar buttons after the grid.
+    // Shop editor grid: Tab reaches the Trades grid, where entry mode walks
+    // cells. Esc leaves the grid (or Esc twice closes the cell editor then
+    // leaves), so Tab can reach the Add button and Shift+Tab returns to grid.
     let shop_key = u1_find_shop_with_trades_and_crafts(&project)
         .map(|(key, _)| key)
         .or_else(|| m47_v1_sorted_keys(&project, "shops").first().cloned())
@@ -347,22 +349,99 @@ fn record_editor_tab_order_and_accessible_names() {
     m47_v1_open_record(&mut h, "shops", &shop_key);
     w2_settle_thumbs(&mut h);
     settle(&mut h);
-    let shop_names = focus_cycle(&mut h, 96);
-    let trades = shop_names
-        .iter()
-        .position(|name| name == "Trades")
-        .expect("Trades grid stop");
-    let add = shop_names
-        .iter()
-        .position(|name| name == "Add")
-        .expect("Add button stop");
+    let trades_grid = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find_map(|document| document.editor.as_ref())
+            .expect("shop editor");
+        editor
+            .grids
+            .get(&FieldPath::new("trades"))
+            .expect("trades grid")
+            .grid
+    };
     assert!(
-        add > trades,
-        "Tab reaches the Add button after the Trades grid: {shop_names:?}"
+        h.ui()[trades_grid].rows() > 0,
+        "the shop fixture has trade rows for the open-editor case"
     );
+    let mut tabs = 0;
+    while focused_name(&mut h) != "Trades" && tabs < 140 {
+        h.press_key(InputKey::Tab, Modifiers::NONE);
+        settle(&mut h);
+        tabs += 1;
+    }
+    assert_eq!(
+        focused_name(&mut h),
+        "Trades",
+        "Tab reaches the Trades grid (stopped after {tabs} tabs)"
+    );
+    // Esc on the focused grid leaves it without an open cell editor.
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert_ne!(focused_name(&mut h), "Trades", "Esc leaves the Trades grid");
+    let mut tabs_to_add = 0;
+    while focused_name(&mut h) != "Add" && tabs_to_add < 12 {
+        h.press_key(InputKey::Tab, Modifiers::NONE);
+        settle(&mut h);
+        tabs_to_add += 1;
+    }
+    assert_eq!(
+        focused_name(&mut h),
+        "Add",
+        "Tab reaches the Add button after leaving the grid"
+    );
+    h.press_key(InputKey::Tab, Modifiers::SHIFT);
+    settle(&mut h);
+    assert_eq!(
+        focused_name(&mut h),
+        "Trades",
+        "Shift+Tab from Add returns to the Trades grid"
+    );
+    // With a cell editor open, the first Esc only closes it; the second Esc
+    // leaves the grid, and Tab/Shift+Tab still walk past/back to it. The first
+    // trades column is a reference picker, so step to the text Buy price cell.
+    h.press_key(InputKey::Right, Modifiers::NONE);
+    settle(&mut h);
+    h.press_key(InputKey::F(2), Modifiers::NONE);
+    settle(&mut h);
     assert!(
-        shop_names.iter().all(|name| name != "Find results"),
-        "shop editor keeps Tab inside its document: {shop_names:?}"
+        h.ui()[trades_grid].editing().is_some(),
+        "F2 opens the focused grid cell editor"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.ui()[trades_grid].editing().is_none());
+    assert_eq!(
+        focused_name(&mut h),
+        "Trades",
+        "the first Esc only closes the cell editor"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert_ne!(
+        focused_name(&mut h),
+        "Trades",
+        "the second Esc leaves the grid"
+    );
+    let mut tabs_to_add = 0;
+    while focused_name(&mut h) != "Add" && tabs_to_add < 12 {
+        h.press_key(InputKey::Tab, Modifiers::NONE);
+        settle(&mut h);
+        tabs_to_add += 1;
+    }
+    assert_eq!(
+        focused_name(&mut h),
+        "Add",
+        "Tab reaches Add after leaving an open cell editor"
+    );
+    h.press_key(InputKey::Tab, Modifiers::SHIFT);
+    settle(&mut h);
+    assert_eq!(
+        focused_name(&mut h),
+        "Trades",
+        "Shift+Tab from Add returns to the grid again"
     );
 }
 

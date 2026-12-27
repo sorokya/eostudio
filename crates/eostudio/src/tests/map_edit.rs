@@ -6834,7 +6834,7 @@ fn r2_mappaint_tool_tile_and_stamps_carry_between_maps() {
         if h.app().documents.is_empty() {
             break;
         }
-        h.send(Msg::Document(DocumentMsg::ClosePromptResult(
+        h.send(Msg::Document(DocumentMsg::CloseBulkPromptResult(
             bevel::ModalResult::No,
         )));
         let _ = h.render();

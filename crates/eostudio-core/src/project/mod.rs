@@ -31,6 +31,7 @@ pub mod reload;
 pub use reload::{RecoveryRestoreItem, ReloadChange, ReloadError, ReloadReport};
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use thiserror::Error;
@@ -554,6 +555,67 @@ impl Dirty {
     }
 }
 
+/// What the app last saw on disk for each project-relative path: the content
+/// hash (`Some`) or that the path was absent (`None`). Decoders and thumbnail
+/// services share this tracker only to fill in a missing entry; saves and
+/// handled reloads replace entries authoritatively.
+#[derive(Clone, Debug, Default)]
+pub struct SeenContentTracker {
+    entries: Arc<Mutex<BTreeMap<String, Option<String>>>>,
+}
+
+impl SeenContentTracker {
+    fn from_baseline(baseline: &BTreeMap<String, String>) -> Self {
+        let entries = baseline
+            .iter()
+            .map(|(path, hash)| (path.clone(), Some(hash.clone())))
+            .collect();
+        Self {
+            entries: Arc::new(Mutex::new(entries)),
+        }
+    }
+
+    /// Records bytes read from disk only when this path has no entry yet, so a
+    /// read between an external change and the watcher batch cannot hide it.
+    pub fn record(&self, relative: &str, bytes: &[u8]) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        entries
+            .entry(relative.to_owned())
+            .or_insert_with(|| Some(hash_bytes(bytes)));
+    }
+
+    /// Replaces the last seen disk content (a content hash or absent).
+    pub fn set(&self, relative: &str, value: Option<String>) {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(relative.to_owned(), value);
+    }
+
+    pub fn value(&self, relative: &str) -> Option<Option<String>> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(relative)
+            .cloned()
+    }
+}
+
+/// Whether saves from this Project instance should update the shared seen
+/// content map. Clones used as independent snapshots start detached; the live
+/// project (and an `Arc::make_mut` continuation) claims ownership explicitly.
+#[derive(Debug)]
+struct SeenWriter(bool);
+
+impl Clone for SeenWriter {
+    fn clone(&self) -> Self {
+        Self(false)
+    }
+}
+
 /// The in-memory project model.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -602,10 +664,12 @@ pub struct Project {
     /// Monotonic revision of map data that can affect walkability (specs,
     /// warps, relog positions and maps themselves).
     walkability_revision: u64,
-    /// Content hashes of files last written (or deleted) by the studio's own
-    /// saves, keyed by project-relative path. A `None` value records a deleted
-    /// file. Watcher events matching this snapshot are the studio's own writes.
-    saved_content: BTreeMap<String, Option<String>>,
+    /// The one answer to "what did the app last see on disk for this path?":
+    /// a content hash or absence. Updated on load, save, deletion, handled
+    /// reloads and Keep Mine; the watcher filter asks only this.
+    seen_content: SeenContentTracker,
+    /// This instance owns the live disk-seen map (see [`SeenWriter`]).
+    seen_writer: SeenWriter,
     /// Canonical content hashes of the project files at load/save, used to clear
     /// dirty markers when undo returns an item to its saved content.
     clean_content: BTreeMap<String, String>,
@@ -691,12 +755,23 @@ impl Project {
             schema_backups: IndexMap::new(),
             revision: 0,
             walkability_revision: 0,
-            saved_content: BTreeMap::new(),
+            seen_content: SeenContentTracker::default(),
+            seen_writer: SeenWriter(true),
             clean_content: BTreeMap::new(),
             disk_baseline: BTreeMap::new(),
             save_generation: 0,
             dirty,
         })
+    }
+
+    /// Shared tracker for content read on demand by decoders and thumbnails.
+    pub fn seen_content_tracker(&self) -> SeenContentTracker {
+        self.seen_content.clone()
+    }
+
+    /// Marks this project as the live instance whose saves update the seen map.
+    pub fn claim_seen_writer(&mut self) {
+        self.seen_writer = SeenWriter(true);
     }
 
     pub fn schema(&self, table: &str) -> Option<&Schema> {
@@ -1391,6 +1466,7 @@ impl Project {
     /// Records the disk-version hash the user accepted with Keep Mine for a
     /// path, so the next save only asks again if the file changes after that.
     pub fn accept_disk_version(&mut self, relative: &str, hash: Option<String>) {
+        self.seen_content.set(relative, hash.clone());
         match hash {
             Some(hash) => {
                 self.disk_baseline.insert(relative.to_owned(), hash);
@@ -2221,6 +2297,7 @@ impl Project {
             }
             None => (Catalog::default_catalog(), None),
         };
+        let seen_content = SeenContentTracker::from_baseline(&disk_baseline);
         let mut project = Self {
             manifest,
             schemas,
@@ -2243,7 +2320,8 @@ impl Project {
             schema_backups: IndexMap::new(),
             revision: 0,
             walkability_revision: 0,
-            saved_content: BTreeMap::new(),
+            seen_content,
+            seen_writer: SeenWriter(true),
             clean_content: BTreeMap::new(),
             disk_baseline,
             save_generation: 0,
@@ -2449,7 +2527,11 @@ impl Project {
                 bitmap.pending_png = None;
             }
         }
-        self.saved_content.extend(saved);
+        if self.seen_writer.0 && !root.is_empty() {
+            for (path, value) in &saved {
+                self.seen_content.set(path, value.clone());
+            }
+        }
         self.save_generation = self.save_generation.wrapping_add(1);
         if let Some((path, message)) = failures.into_iter().next() {
             return Err(ProjectError::Save { path, message });

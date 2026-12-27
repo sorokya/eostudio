@@ -221,6 +221,7 @@ impl App {
             return;
         }
         let committed = self.commit_focused_edit(ui);
+        crate::editor::grid_ops::finish_pending_row(self, ui);
         if self.block_save_if_invalid(ui) || !committed {
             return;
         }
