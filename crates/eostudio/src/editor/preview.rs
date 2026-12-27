@@ -541,6 +541,7 @@ pub(crate) fn item_character_preview_frame_with(
         action,
         frame,
         crate::gfx_preview::character_stage_anchor(stage.anchor),
+        source,
     );
     let subject = sprite_bounds(&sprites, source);
     let view = display_character_viewport();
@@ -602,6 +603,7 @@ pub(crate) fn spell_preview_frame_scene(
         CharacterAction::Stand,
         0,
         crate::gfx_preview::character_stage_anchor(tile_anchor),
+        source,
     ));
     for layer in [EffectLayer::Blend, EffectLayer::Front] {
         sprites.extend(effect_sprites(

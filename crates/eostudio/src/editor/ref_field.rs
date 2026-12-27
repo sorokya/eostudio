@@ -165,14 +165,14 @@ impl RefField {
             return;
         }
         *self.help.borrow_mut() = help.clone();
-        if ui[self.focus].hint_text() != help {
-            ui[self.focus].set_hint(help.clone());
+        if ui[self.focus].accessible_description_text() != Some(help.as_str()) {
+            ui[self.focus].set_accessible_description(help.clone());
         }
-        if ui[self.link].hint_text() != help {
-            ui[self.link].set_hint(help.clone());
+        if ui[self.link].accessible_description_text() != Some(help.as_str()) {
+            ui[self.link].set_accessible_description(help.clone());
         }
-        if ui[self.none].hint_text() != help {
-            ui[self.none].set_hint(help.clone());
+        if ui[self.none].accessible_description_text() != Some(help.as_str()) {
+            ui[self.none].set_accessible_description(help.clone());
         }
         if ui[self.drop].hint_text() != "Choose a record (Alt+Down)" {
             ui[self.drop].set_hint("Choose a record (Alt+Down)");
@@ -283,7 +283,7 @@ pub(crate) fn build_ref_field_with_path(
             .show_accel_char(false)
             .text_color(ColorRole::WindowText)
             .bounds(x, y + 3, 10, 14)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .visible(false),
     );
     let broken = ui.add(
@@ -307,7 +307,7 @@ pub(crate) fn build_ref_field_with_path(
                 ROW_HEIGHT - 2,
             )
             .focusable(true)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .on_key({
                 let doc = doc_key.clone();
                 let path = path.clone();
@@ -366,7 +366,7 @@ pub(crate) fn build_ref_field_with_path(
             .tab_stop(false)
             .image(table_icon(""))
             .bounds(x + 4, y + 1, 10, 18)
-            .hint(help.clone())
+            .accessible_description(help.clone())
             .on_click(Msg::Editor(EditorMsg::OpenRef {
                 doc: doc_key.clone(),
                 path: path.current(),
@@ -798,9 +798,9 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
 }
 
 /// The link's caption is icon + name only; the raw id is available in the
-/// link's tooltip (appended to the field help when there is one).
-fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, _id: Option<u32>) {
-    let hint = field.help.borrow().clone();
+/// link's short tooltip, while the full field help is its accessible description.
+fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, id: Option<u32>) {
+    let hint = id.map(|id| format!("#{id}")).unwrap_or_default();
     if ui[field.link].hint_text() != hint {
         ui[field.link].set_hint(hint);
     }
@@ -827,7 +827,8 @@ pub struct PickerEntry {
     /// The row's primary text.
     #[allow(dead_code)] // read by picker tests
     pub label: String,
-    /// The row's right-aligned detail text (type, level or price from the schema).
+    /// The row's right-aligned detail text: what differs from same-named
+    /// records, else the type, level or price. Never the raw key.
     #[allow(dead_code)] // read by picker tests
     pub detail: Option<String>,
     /// When set, this is the "Create ..." row for the typed name.
@@ -1093,6 +1094,18 @@ pub(crate) fn map_picker_rows(
     (entries, rows)
 }
 
+/// The full picker list of `table` with its rows, for pickers outside the
+/// record editor (the quest editor).
+pub(crate) fn build_picker_rows(
+    project: &Project,
+    table: &str,
+    service: Option<&ThumbService>,
+) -> (Vec<PickerEntry>, Vec<PickRow>) {
+    let entries = build_picker_base(project, table, service);
+    let rows = picker_rows(&entries, table, service);
+    (entries, rows)
+}
+
 fn build_picker_base(
     project: &Project,
     table: &str,
@@ -1106,27 +1119,55 @@ fn build_picker_base(
         detail: None,
         create_name: None,
     }];
-    let records = table_records(project, table);
-    let keys: Vec<Key> = records.iter().map(|record| record.key.clone()).collect();
-    let labels: HashMap<Key, String> = crate::display::record_choice_labels(project, table, &keys)
-        .into_iter()
-        .collect();
-    for record in records {
-        let label = labels
-            .get(&record.key)
-            .cloned()
-            .unwrap_or_else(|| record.name.clone());
+    for record in table_records(project, table) {
         let detail = crate::display::record_picker_detail(project, table, &record.key);
         entries.push(PickerEntry {
             key: Some(record.key),
             value: None,
             icon_key: record.icon_key,
-            label,
+            label: record.name,
             detail,
             create_name: None,
         });
     }
+    assign_duplicate_details(project, table, &mut entries);
     entries
+}
+
+/// Gives equal-named picker rows the differing detail from
+/// `display::duplicate_details`; unique rows keep their type, level or price.
+fn assign_duplicate_details(project: &Project, table: &str, entries: &mut [PickerEntry]) {
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.key.is_some() {
+            groups
+                .entry(entry.label.to_lowercase())
+                .or_default()
+                .push(index);
+        }
+    }
+    for indices in groups.into_values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let items: Vec<_> = indices
+            .iter()
+            .filter_map(|&index| {
+                entries[index]
+                    .key
+                    .as_ref()
+                    .map(|key| crate::display::duplicate_item(table, key))
+            })
+            .collect();
+        for (index, detail) in indices
+            .into_iter()
+            .zip(crate::display::duplicate_details(project, &items))
+        {
+            if !detail.is_empty() {
+                entries[index].detail = Some(detail);
+            }
+        }
+    }
 }
 
 fn build_lookup_base(
@@ -1162,6 +1203,7 @@ fn build_lookup_base(
             create_name: None,
         });
     }
+    assign_duplicate_details(project, &lookup.table, &mut entries);
     entries
 }
 

@@ -87,10 +87,19 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     );
 }
 
-const HELP_WIDTH: i32 = 520;
-const HELP_HEIGHT: i32 = 669;
+const HELP_WIDTH: i32 = 940;
+const HELP_HEIGHT: i32 = 680;
 
-/// Shows the F1 Help summary: what the main areas do and the core shortcuts.
+/// A small "?" toolbar button that opens Help > Keyboard and Mouse.
+pub fn help_button() -> Button<Msg> {
+    Button::new("?")
+        .accessible_name("Keyboard and Mouse")
+        .hint("Keyboard and Mouse (F1)")
+        .on_click(Msg::Help(HelpMsg::Help))
+}
+
+/// Shows the F1 Help dialog: what the main areas do, the keyboard shortcuts and the
+/// mouse and key controls for each editor.
 pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     let width = HELP_WIDTH;
     let height = HELP_HEIGHT;
@@ -119,68 +128,56 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .show_accel_char(false)
         .word_wrap(true)
         .auto_size(false)
-        .bounds(16, 40, width - 32, 46),
+        .bounds(16, 38, width - 32, 40),
     );
     form.add(
         Label::new("Keyboard Shortcuts")
             .show_accel_char(false)
             .bold(true)
-            .bounds(16, 94, width - 32, 16),
+            .bounds(16, 88, 420, 16),
     );
     let shortcuts = [
-        (
-            "Ctrl+N",
-            "New project (or a new record in the Project tree)",
-        ),
+        ("Ctrl+N", "New project or record"),
         ("Ctrl+O", "Open project"),
         ("Ctrl+S / Ctrl+Shift+S", "Save project / save all"),
         ("Ctrl+F, F3, Shift+F3", "Find, find next, find previous"),
-        (
-            "Ctrl+P / Cmd+P",
-            "Command palette: search and run any command",
-        ),
+        ("Ctrl+P / Cmd+P", "Search and run any command"),
         ("Ctrl+,", "Go to a record or map"),
         ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
         ("Ctrl+W / Ctrl+F4", "Close the active document"),
         ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous document"),
         ("F6 / Shift+F6", "Next / previous pane"),
         (
-            "Ctrl+A / Ctrl+Shift+H / Ctrl+Shift+J",
-            "Select all map tiles / mirror selection left-right or top-bottom (graphics stay unflipped)",
+            "Ctrl+A / Ctrl+Shift+H/J",
+            "Select all map tiles / mirror selection",
         ),
         ("F7", "Build the project"),
         ("F8 / Shift+F8", "Next / previous problem"),
-        ("F2", "Rename the selected item in the Project tree"),
+        ("F2", "Rename the item in the Project tree"),
         ("Ctrl+Enter", "Commit in the Git panel"),
         ("Ctrl+Shift+T", "Reopen the last closed tab"),
-        (
-            "Ctrl+Shift+L",
-            "Show the active document in the Project tree",
-        ),
+        ("Ctrl+Shift+L", "Show active document in the tree"),
         ("Tab / Shift+Tab", "Next / previous grid cell"),
         ("Enter", "Commit a grid cell and move down"),
         ("Ctrl+D / Insert", "Duplicate / insert blank grid rows"),
         ("Alt+Up / Alt+Down", "Move selected grid rows"),
         ("Delete", "Remove selected grid rows"),
-        (
-            "Esc",
-            "Close a cell editor, restore an invalid cell, then leave",
-        ),
+        ("Esc", "Close a cell editor or leave the grid"),
     ];
-    let mut y = 116;
+    let mut y = 110;
     for (keys, description) in shortcuts {
         form.add(
             Label::new(keys)
                 .show_accel_char(false)
                 .bold(true)
-                .bounds(16, y, 190, 16),
+                .bounds(16, y, 224, 16),
         );
         form.add(
             Label::new(description)
                 .show_accel_char(false)
-                .bounds(210, y, width - 226, 16),
+                .bounds(246, y, 262, 16),
         );
-        y += 19;
+        y += 18;
     }
     form.add(
         Label::new(
@@ -191,7 +188,78 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .word_wrap(true)
         .auto_size(false)
         .text_color(ColorRole::GrayText)
-        .bounds(16, y + 8, width - 32, 36),
+        .bounds(16, 540, 480, 32),
+    );
+
+    form.add(
+        Label::new("Keyboard and Mouse")
+            .show_accel_char(false)
+            .bold(true)
+            .bounds(530, 88, 390, 16),
+    );
+    let editors = [
+        (
+            "Map Editor",
+            "Right- or middle-drag pans; wheel zooms; B Brush, E Eraser, G Fill, I Eye Dropper, \
+             S Select; Alt+Left/Right history; Enter or double-click follows a warp.",
+        ),
+        (
+            "Map Selection",
+            "Drag to select; Ctrl+C/X/V copy, cut, paste; Delete clears; drag a handle to \
+             resize or the middle to move; Esc cancels.",
+        ),
+        (
+            "Graphics Library",
+            "Double-click opens an entry; Add, Replace, Remove and Export act on the selected \
+             entry; drop a PNG or BMP to add or replace.",
+        ),
+        (
+            "Paint Editor",
+            "S Select, M Move, P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper, L Line, \
+             R Rectangle; [ ] size; + - zoom; PgUp/PgDn frame; middle-drag pans.",
+        ),
+        (
+            "Frame Grid",
+            "Arrow keys move; Ctrl+click adds frames; Ctrl+wheel zooms; drop a PNG on a \
+             frame to replace it.",
+        ),
+        (
+            "Quest Editor and Graph",
+            "Ctrl+Space completes; F12 goes to a state; Shift+F12 finds references; F2 renames. \
+             On the graph drag to pan, + and - zoom, 0 fits.",
+        ),
+        (
+            "Help Pages",
+            "Edit the source on the left; click a link in the preview to open that page.",
+        ),
+    ];
+    let mut y = 110;
+    for (heading, body) in editors {
+        form.add(
+            Label::new(heading)
+                .show_accel_char(false)
+                .bold(true)
+                .bounds(530, y, 390, 14),
+        );
+        form.add(
+            Label::new(body)
+                .show_accel_char(false)
+                .word_wrap(true)
+                .auto_size(false)
+                .bounds(530, y + 15, 390, 42),
+        );
+        y += 59;
+    }
+    form.add(
+        Label::new(
+            "F1 opens this list in any editor. The status bar shows a short tip for whatever \
+             is under the pointer.",
+        )
+        .show_accel_char(false)
+        .word_wrap(true)
+        .auto_size(false)
+        .text_color(ColorRole::GrayText)
+        .bounds(530, y + 8, 390, 32),
     );
     form.add(
         Button::new("&Close")

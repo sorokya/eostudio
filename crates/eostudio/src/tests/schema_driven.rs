@@ -799,7 +799,10 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
             .scene()
             .clone();
         assert!(
-            scene.sprites.iter().any(|sprite| sprite.src.gfx == 14),
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
             "female armor preview draws the female armor library"
         );
     }
@@ -850,7 +853,10 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
             .scene()
             .clone();
         assert!(
-            scene.sprites.iter().any(|sprite| sprite.src.gfx == 13),
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
             "male armor preview draws the male armor library"
         );
     }

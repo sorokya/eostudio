@@ -151,18 +151,31 @@ pub fn map_path(path: &str) -> ProjectPath {
             if let (Some(file), Some(leaf)) = (parts.next(), parts.next())
                 && !file.is_empty()
                 && !leaf.is_empty()
-                && parts.next().is_none()
             {
-                let key = leaf
-                    .strip_suffix(".png")
-                    .or_else(|| leaf.strip_suffix("_meta.toml"))
-                    .unwrap_or(leaf);
-                return ProjectPath {
-                    path: path.to_owned(),
-                    kind: PathKind::Graphics,
-                    table: Some(GFX_DIR.to_owned()),
-                    key: Some(format!("{file}/{key}")),
-                };
+                if leaf == "layers" {
+                    let rest: Vec<&str> = parts.collect();
+                    if !rest.is_empty() && rest.iter().all(|part| !part.is_empty()) {
+                        return ProjectPath {
+                            path: path.to_owned(),
+                            kind: PathKind::Graphics,
+                            table: Some(GFX_DIR.to_owned()),
+                            key: Some(format!("{file}/{leaf}/{}", rest.join("/"))),
+                        };
+                    }
+                    return base(PathKind::Other);
+                }
+                if parts.next().is_none() {
+                    let key = leaf
+                        .strip_suffix(".png")
+                        .or_else(|| leaf.strip_suffix("_meta.toml"))
+                        .unwrap_or(leaf);
+                    return ProjectPath {
+                        path: path.to_owned(),
+                        kind: PathKind::Graphics,
+                        table: Some(GFX_DIR.to_owned()),
+                        key: Some(format!("{file}/{key}")),
+                    };
+                }
             }
             base(PathKind::Other)
         }

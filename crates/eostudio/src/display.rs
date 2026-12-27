@@ -19,9 +19,9 @@ use eostudio_core::validate::{
     BEHAVIOR_TARGET_MISSING, BROKEN_FILE, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF,
     ENTITY_REQUIRES, HELP_BROKEN_LINK, HELP_ENCODING, HELP_UNKNOWN_TAG, LEVEL_ABOVE_CAP,
     LINKABLE_NUMBERS, LIST_SIZE, Location, MERGE_CONFLICT, MISSING_GRAPHIC, MISSING_REF,
-    ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP, STRING_ENCODING, TILE_OFF_MAP,
-    UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, UNREADABLE_REF, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE,
-    WARP_OFF_MAP, WARP_TARGET_OFF_MAP, WORD_FILTER_DELIMITER,
+    ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP, STALE_LAYERS, STRING_ENCODING,
+    TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, UNREADABLE_REF, VALUE_OUT_OF_BOUNDS,
+    VALUE_OUT_OF_RANGE, WARP_OFF_MAP, WARP_TARGET_OFF_MAP, WORD_FILTER_DELIMITER,
 };
 use eostudio_formats::loss::{LossAction, LossEntry};
 
@@ -152,6 +152,73 @@ pub fn duplicate_details(project: &Project, items: &[DuplicateItem]) -> Vec<Stri
         }
     }
     details
+}
+
+/// The [`DuplicateItem`] describing a record in `table`.
+pub fn duplicate_item(table: &str, key: &Key) -> DuplicateItem {
+    match table {
+        "maps" => DuplicateItem::Map(key.clone()),
+        "quests" => DuplicateItem::Quest(key.clone()),
+        _ => DuplicateItem::Record {
+            table: table.to_owned(),
+            key: key.clone(),
+        },
+    }
+}
+
+/// The differing detail for one record among all records in `table` that share its
+/// display name, or `None` when its name is unique. Used by pickers, completion, the
+/// quest side panel and hover cards so equal names say what differs.
+pub fn duplicate_detail_for(project: &Project, table: &str, key: &Key) -> Option<String> {
+    let exists = match table {
+        "maps" => project.map_documents.contains_key(key),
+        "quests" => project.quests.contains_key(key),
+        _ => project
+            .tables
+            .get(table)
+            .is_some_and(|records| records.contains_key(key)),
+    };
+    if !exists {
+        return None;
+    }
+    let name = record_name(project, table, key).to_lowercase();
+    let keys: Vec<Key> = match table {
+        "maps" => project
+            .map_documents
+            .keys()
+            .filter(|candidate| record_name(project, table, candidate).to_lowercase() == name)
+            .cloned()
+            .collect(),
+        "quests" => project
+            .quests
+            .keys()
+            .filter(|candidate| record_name(project, table, candidate).to_lowercase() == name)
+            .cloned()
+            .collect(),
+        _ => project
+            .tables
+            .get(table)
+            .map(|records| {
+                records
+                    .keys()
+                    .filter(|candidate| {
+                        record_name(project, table, candidate).to_lowercase() == name
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    if keys.len() < 2 {
+        return None;
+    }
+    let items: Vec<DuplicateItem> = keys.iter().map(|k| duplicate_item(table, k)).collect();
+    let details = duplicate_details(project, &items);
+    let index = keys.iter().position(|candidate| candidate == key)?;
+    details
+        .get(index)
+        .filter(|detail| !detail.is_empty())
+        .cloned()
 }
 
 fn duplicate_facts(project: &Project, item: &DuplicateItem) -> DuplicateFacts {
@@ -595,21 +662,40 @@ pub fn gfx_sheet_title(project: Option<&Project>, file: &str, entry_id: u32) -> 
     format!("{subject} \u{2014} {}", gfx_usage_noun(file))
 }
 
+/// The plain subject name of a graphic, as the tree and record lists show it
+/// (`Goat`, `Fierce Rat and 2 more`), falling back to the graphics caption
+/// (`NPC graphic 1`). Never includes raw ids or file names.
+pub fn gfx_subject_title(project: Option<&Project>, file: &str, entry_id: u32) -> String {
+    let Some(project) = project else {
+        return gfx_entry_caption(file, entry_id);
+    };
+    let usages = gfx_sheet_usages(project, file, entry_id);
+    let Some(first) = usages.first() else {
+        return gfx_entry_caption(file, entry_id);
+    };
+    match usages.len() {
+        1 => first.name.clone(),
+        count => format!("{} and {} more", first.name, count - 1),
+    }
+}
+
+/// Plain-language notice shown when saved paint layers no longer match a
+/// graphic that changed outside Paint. Names the graphic as the tree does and
+/// never includes raw ids or file names.
+pub fn gfx_layers_stale_message(project: Option<&Project>, file: &str, entry_id: u32) -> String {
+    let subject = gfx_subject_title(project, file, entry_id);
+    format!(
+        "The picture of {subject} was changed outside Paint, so its saved layers no longer fit. They will be removed when you save."
+    )
+}
+
 /// Plain title of a paint canvas tab: the graphic's subject and "Paint"
 /// (`Goat — Paint`, `NPC graphic 1 — Paint`). Never includes raw ids.
 pub fn gfx_paint_title(project: Option<&Project>, file: &str, entry_id: u32) -> String {
-    let subject = match project {
-        Some(project) => {
-            let usages = gfx_sheet_usages(project, file, entry_id);
-            match usages.first() {
-                Some(first) if usages.len() == 1 => first.name.clone(),
-                Some(first) => format!("{} and {} more", first.name, usages.len() - 1),
-                None => gfx_entry_caption(file, entry_id),
-            }
-        }
-        None => gfx_entry_caption(file, entry_id),
-    };
-    format!("{subject} \u{2014} Paint")
+    format!(
+        "{} \u{2014} Paint",
+        gfx_subject_title(project, file, entry_id)
+    )
 }
 
 /// Plain humanised text for a key-like slug (`getting_started` -> `Getting
@@ -730,7 +816,20 @@ pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
             eostudio_git::PathKind::Manifest => {
                 return project.manifest.name.clone();
             }
-            eostudio_git::PathKind::Graphics | eostudio_git::PathKind::Passthrough => {
+            eostudio_git::PathKind::Graphics => {
+                if let Some(key) = mapping.key.as_deref()
+                    && let Some((file, leaf)) = key.split_once('/')
+                {
+                    if let Some(layer_rest) = leaf.strip_prefix("layers/")
+                        && let Some(entry) = layer_rest.split('/').next()
+                        && let Ok(entry_id) = entry.parse::<u32>()
+                    {
+                        return gfx_sheet_title(Some(project), file, entry_id);
+                    }
+                    return key.to_owned();
+                }
+            }
+            eostudio_git::PathKind::Passthrough => {
                 if let Some(key) = mapping.key.as_deref() {
                     return key.to_owned();
                 }
@@ -785,6 +884,12 @@ pub fn changed_path_title(project: Option<&Project>, path: &str) -> String {
                     return project
                         .map(|project| project.gfx_display_name(file))
                         .unwrap_or_else(|| gfx_entry_noun(file).to_owned());
+                }
+                if let Some(layer_rest) = leaf.strip_prefix("layers/")
+                    && let Some(entry) = layer_rest.split('/').next()
+                    && let Ok(entry_id) = entry.parse::<u32>()
+                {
+                    return gfx_sheet_title(project, file, entry_id);
                 }
                 if let Ok(resource) = leaf.parse::<u32>() {
                     let entry = eostudio_core::gfx_lib::entry_id_for_resource(file, resource);
@@ -1967,6 +2072,7 @@ pub fn problem_category(code: &str) -> String {
         LINKABLE_NUMBERS => "Link numbers",
         DANGLING_REF | MISSING_REF => "Missing reference",
         UNREADABLE_REF | BROKEN_FILE => "File can't be read",
+        STALE_LAYERS => "Saved layers don't fit",
         MERGE_CONFLICT => "Merge conflict",
         VALUE_OUT_OF_BOUNDS => "Value out of bounds",
         VALUE_OUT_OF_RANGE => "Value out of range",
@@ -2019,6 +2125,7 @@ pub fn problem_location(project: Option<&Project>, problem: &Problem) -> String 
             }
         }
         Location::File { path } => file_location_label(project, path),
+        Location::Gfx { file, entry_id } => gfx_sheet_title(project, file, *entry_id),
     }
 }
 
@@ -2030,6 +2137,13 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
         _ => (path, None),
     };
     let line_suffix = line.map(|line| format!(" \u{00b7} Line {line}"));
+    if eostudio_core::gfx_layers::parse_layer_path(file).is_some() {
+        return format!(
+            "{}{}",
+            changed_path_title(project, file),
+            line_suffix.unwrap_or_default()
+        );
+    }
     if let Some(relative) = file.strip_prefix("client/") {
         let title = client_file_title_in(project, relative);
         return format!("{title}{}", line_suffix.unwrap_or_default());
@@ -2061,6 +2175,14 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
 pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
     let raw = problem.message.trim();
     match problem.code {
+        STALE_LAYERS => {
+            return match &problem.location {
+                Location::Gfx { file, entry_id } => {
+                    gfx_layers_stale_message(project, file, *entry_id)
+                }
+                _ => "The picture was changed outside Paint, so its saved layers no longer fit. They will be removed when you save.".to_owned(),
+            };
+        }
         LINKABLE_NUMBERS => return raw.to_owned(),
         DANGLING_REF => {
             if let Some((id, table)) = parse_dangling(raw) {
@@ -2154,6 +2276,7 @@ fn problem_subject(project: Option<&Project>, location: &Location) -> String {
             }
         }
         Location::File { path } => file_location_label(project, path),
+        Location::Gfx { file, entry_id } => gfx_sheet_title(project, file, *entry_id),
     }
 }
 

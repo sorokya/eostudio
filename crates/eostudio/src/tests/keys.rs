@@ -472,7 +472,9 @@ fn f6_cycles_focus_between_panes_and_shift_f6_reverses() {
         if name == "Map view" && visited.len() > 1 {
             break;
         }
-        visited.push(name);
+        if visited.last() != Some(&name) {
+            visited.push(name);
+        }
     }
     assert!(
         visited.len() >= 4,
@@ -497,7 +499,6 @@ fn f6_cycles_focus_between_panes_and_shift_f6_reverses() {
             || name == "Map Properties"
             || name == "Graphics"
             || name == "Recent tiles"
-            || name == "Map Minimap"
             || name.contains("Layer")
             || name.contains("Tile")),
         "F6 reaches the map right dock: {visited:?}"
@@ -510,9 +511,20 @@ fn f6_cycles_focus_between_panes_and_shift_f6_reverses() {
     }
 
     // Shift+F6 reverses to the previous pane's first control, and F6 returns to the map.
+    // The minimap pane has no focusable control (its canvas is not a Tab stop), so a pass
+    // over that pane leaves the focus where it was and one more press reaches the next pane.
     let previous = visited[visited.len() - 1].clone();
     h.press_key(InputKey::F(6), Modifiers::SHIFT);
     settle(&mut h);
+    if focused_name(&mut h) != previous {
+        assert_eq!(
+            focused_name(&mut h),
+            "Map view",
+            "Shift+F6 lands on the minimap pane without a focusable control: {visited:?}"
+        );
+        h.press_key(InputKey::F(6), Modifiers::SHIFT);
+        settle(&mut h);
+    }
     assert_eq!(
         focused_name(&mut h),
         previous,
@@ -520,6 +532,10 @@ fn f6_cycles_focus_between_panes_and_shift_f6_reverses() {
     );
     h.press_key(InputKey::F(6), Modifiers::NONE);
     settle(&mut h);
+    if focused_name(&mut h) != "Map view" {
+        h.press_key(InputKey::F(6), Modifiers::NONE);
+        settle(&mut h);
+    }
     assert_eq!(
         focused_name(&mut h),
         "Map view",
@@ -920,10 +936,13 @@ fn map_palette_tile_and_spec_grids_use_arrow_keys_and_scroll_selection_into_view
         accessible.name
     );
     if entries[0] == 0 {
+        let description = h
+            .accessible(canvas)
+            .and_then(|a| a.description)
+            .unwrap_or_default();
         assert!(
-            h.ui()[canvas].hint_text().contains("Blank"),
-            "blank tile description updates the hint: {:?}",
-            h.ui()[canvas].hint_text()
+            description.contains("Blank"),
+            "blank tile description updates the accessible description: {description:?}"
         );
     }
     h.press_key(InputKey::Right, Modifiers::NONE);
@@ -1023,16 +1042,19 @@ fn map_palette_tile_and_spec_grids_use_arrow_keys_and_scroll_selection_into_view
     h.press_key(InputKey::Right, Modifiers::NONE);
     settle(&mut h);
     assert_eq!(spec_selected(&h), specs[1].0, "Right selects the next spec");
-    assert_eq!(
-        h.ui()[spec_canvas].hint_text(),
-        specs[1].1,
-        "spec hint names the current spec"
-    );
     let spec_access = h.accessible(spec_canvas).expect("spec palette accessible");
     assert!(
         spec_access.name.contains(&spec.label) && spec_access.name.contains(&specs[1].1),
         "spec accessible name names the layer and spec: {:?}",
         spec_access.name
+    );
+    assert!(
+        spec_access
+            .description
+            .as_deref()
+            .is_some_and(|text| text.contains(&specs[1].1)),
+        "spec accessible description names the current spec: {:?}",
+        spec_access.description
     );
     h.press_key(InputKey::Down, Modifiers::NONE);
     settle(&mut h);

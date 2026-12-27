@@ -1455,7 +1455,10 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         "spell preview has iso ground tiles"
     );
     assert!(
-        spell_scene.sprites.iter().any(|sprite| sprite.src.gfx == 8),
+        spell_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
         "spell preview draws a target character body"
     );
     assert!(
@@ -1468,7 +1471,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     let character_index = spell_scene
         .sprites
         .iter()
-        .position(|sprite| sprite.src.gfx == 8)
+        .position(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
         .expect("character sprite");
     let last_effect_index = spell_scene
         .sprites
@@ -1696,6 +1699,11 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .expect("active ref picker")
         .to_vec();
     assert!(entries.len() > 1, "picker lists maps");
+    let mut label_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for entry in entries.iter().skip(1) {
+        *label_counts.entry(entry.label.to_lowercase()).or_default() += 1;
+    }
     for entry in entries.iter().skip(1) {
         let key = entry.key.as_ref().expect("picker record key");
         assert!(
@@ -1706,11 +1714,21 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
                     .is_none_or(|detail| !detail.contains('#')),
             "picker row has no raw #id: {entry:?}"
         );
-        assert_ne!(
-            entry.detail.as_deref(),
-            Some(key.as_str()),
-            "picker does not show the raw key as detail: {entry:?}"
-        );
+        if label_counts[&entry.label.to_lowercase()] == 1 {
+            assert_eq!(
+                entry.detail.as_deref(),
+                None,
+                "unique picker rows leave the right column empty, never a raw key: {entry:?}"
+            );
+        } else {
+            assert!(
+                entry
+                    .detail
+                    .as_deref()
+                    .is_some_and(|detail| !detail.is_empty() && detail != key.as_str()),
+                "equal-named picker rows say what differs, not the raw key: {entry:?}"
+            );
+        }
         let map_name = project
             .map_documents
             .get(key)

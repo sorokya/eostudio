@@ -1,18 +1,21 @@
 //! Player paperdoll/actor scene builder (`docs/rendering/actors.md` §2).
 //!
 //! The client composites each state into a 68x84 frame slot of a front sheet
-//! (Down-facing pixels) or back sheet (Left-facing pixels), then blits that
-//! slot to the map with an optional horizontal mirror
-//! (`K/Gfx_player.cpp:25-30,216-224`; `K/Gfx_global_sprites.cpp:871-1134`;
-//! `docs/rendering/actors.md` §2.2, §2.4). This module turns the same layer
-//! calls directly into view-space [`Sprite`]s by clipping each layer to the
-//! 68x84 cell and applying the final blit's rectangle and mirror.
+//! (Down-facing pixels) or back sheet (Left-facing pixels) and then blits that
+//! finished cell to the map with the black colour key, an optional horizontal
+//! mirror and the finished cell's blend mode
+//! (`K/Gfx_player.cpp:25-30,78-83,216-224`;
+//! `K/Gfx_global_sprites.cpp:417-445,871-1134`;
+//! `docs/rendering/actors.md` §2.2, §2.4). This module makes the same layer
+//! calls as composition layers; the source composes them on the CPU into one
+//! cached 68x84 cell bitmap, and the returned [`Sprite`] is that finished cell
+//! at the final blit rectangle with mirror and blend.
 
 use eostudio_core::gfx_lib::SheetKind;
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::{Role, Schema};
 
-use crate::types::{BitmapRef, Blend, IRect, Sprite};
+use crate::types::{BitmapRef, BitmapSource, Blend, ComposeLayer, IRect, Sprite};
 
 use super::{CharacterAction, Direction, Gender};
 
@@ -252,6 +255,37 @@ pub fn character_sprites(
     action: CharacterAction,
     frame: u8,
     anchor: (i32, i32),
+    source: &dyn BitmapSource,
+) -> Vec<Sprite> {
+    character_sprites_with_blend(
+        appearance,
+        equipment,
+        direction,
+        action,
+        frame,
+        anchor,
+        source,
+        Blend::Keyed,
+    )
+}
+
+/// Builds the finished 68x84 character cell and blits it with `blend`.
+///
+/// The client blits the composed sheet cell with black as the source colour
+/// key (`K/Gfx_global_sprites.cpp:1226-1300`); translucent/dying players use
+/// [`Blend::Alpha`] (`K/Gfx_global_sprites.cpp:1260-1292,1304-1339`) and
+/// effects/fades can use [`Blend::Half`]. Every mode skips pure black in the
+/// finished cell, so black hat pixels cut through what is underneath.
+#[allow(clippy::too_many_arguments)]
+pub fn character_sprites_with_blend(
+    appearance: Appearance,
+    equipment: Equipment,
+    direction: Direction,
+    action: CharacterAction,
+    frame: u8,
+    anchor: (i32, i32),
+    source: &dyn BitmapSource,
+    blend: Blend,
 ) -> Vec<Sprite> {
     let screen_x = anchor.0.saturating_add(32);
     let screen_y = anchor.1.saturating_sub(32);
@@ -262,12 +296,31 @@ pub fn character_sprites(
         resolve_destination(direction, action, frame, screen_x, screen_y, weapon_ranged);
     let side = side_for(direction);
     let layers = build_layers(appearance, equipment, side, destination.slot);
-    layers
+    let compose_layers: Vec<ComposeLayer> = layers
         .into_iter()
-        .filter_map(|layer| {
-            layer_to_sprite(layer, destination.left, destination.top, destination.mirror)
+        .map(|layer| {
+            ComposeLayer::new(
+                BitmapRef::new(layer.gfx, layer.resource),
+                layer.crop,
+                layer.offset,
+                layer.pixel_keyed,
+            )
         })
-        .collect()
+        .collect();
+    let Some(cell) = source.compose_cell(
+        PLAYER_FRAME_WIDTH as u32,
+        PLAYER_FRAME_HEIGHT as u32,
+        &compose_layers,
+    ) else {
+        return Vec::new();
+    };
+    vec![Sprite {
+        src: cell,
+        src_rect: None,
+        dst: (destination.left, destination.top),
+        flip_x: destination.mirror,
+        blend,
+    }]
 }
 
 /// Internal observation point for the worked example in
@@ -481,63 +534,6 @@ fn apply_ranged_attack(
         resolved.left = left;
         resolved.top = top;
     }
-}
-
-fn layer_to_sprite(
-    layer: SheetLayer,
-    frame_left: i32,
-    frame_top: i32,
-    mirror: bool,
-) -> Option<Sprite> {
-    // Intersect the layer's cell rectangle with the 68x84 frame cell. Whole
-    // bitmaps have no known size here; virtual cell bounds let the rasteriser
-    // skip source coordinates outside the actual bitmap.
-    let (cx0, cx1, cy0, cy1, src_x, src_y) = match layer.crop {
-        Some(crop) => {
-            let ox = layer.offset.0;
-            let oy = layer.offset.1;
-            let cx0 = ox.max(0);
-            let cx1 = (ox.saturating_add(crop.width)).min(PLAYER_FRAME_WIDTH);
-            let cy0 = oy.max(0);
-            let cy1 = (oy.saturating_add(crop.height)).min(PLAYER_FRAME_HEIGHT);
-            if cx0 >= cx1 || cy0 >= cy1 {
-                return None;
-            }
-            (cx0, cx1, cy0, cy1, crop.x + (cx0 - ox), crop.y + (cy0 - oy))
-        }
-        None => {
-            let ox = layer.offset.0;
-            let oy = layer.offset.1;
-            let cx0 = ox.max(0);
-            let cx1 = PLAYER_FRAME_WIDTH;
-            let cy0 = oy.max(0);
-            let cy1 = PLAYER_FRAME_HEIGHT;
-            if cx0 >= cx1 || cy0 >= cy1 {
-                return None;
-            }
-            (cx0, cx1, cy0, cy1, cx0 - ox, cy0 - oy)
-        }
-    };
-
-    let width = cx1 - cx0;
-    let height = cy1 - cy0;
-    let left = if mirror {
-        frame_left + (PLAYER_FRAME_WIDTH - cx1)
-    } else {
-        frame_left + cx0
-    };
-    let top = frame_top + cy0;
-    Some(Sprite {
-        src: BitmapRef::new(layer.gfx, layer.resource),
-        src_rect: Some(IRect::new(src_x, src_y, width, height)),
-        dst: (left, top),
-        flip_x: mirror,
-        blend: if layer.pixel_keyed {
-            Blend::PixelKeyed
-        } else {
-            Blend::Keyed
-        },
-    })
 }
 
 fn clamp_skin(skin: i64) -> i64 {

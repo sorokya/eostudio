@@ -3398,13 +3398,15 @@ fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
     let blank = Point::new(rect.x + 18, rect.y + 18);
     h.pointer_move(blank);
     let _ = h.render();
+    let hint = status_message_text(&mut h);
     assert!(
-        h.ui()[canvas]
-            .hint_text()
-            .starts_with("Blank — no ground; overrides the fill tile")
-            && h.ui()[canvas].hint_text().contains("used"),
-        "the first palette cell hovers as Blank with its usage: {:?}",
-        h.ui()[canvas].hint_text()
+        hint.starts_with("Blank — no ground; overrides the fill tile") && hint.contains("used"),
+        "the first palette cell hovers as Blank with its usage: {hint:?}"
+    );
+    assert_eq!(
+        h.ui()[canvas].hint_text(),
+        "",
+        "the palette canvas shows no tooltip"
     );
     // Paint an explicit tile, then pick Blank from the palette and paint over
     // it: an explicit 0 overrides the fill tile (no ground drawn).
@@ -3470,9 +3472,7 @@ fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
     h.pointer_move(Point::new(rect.x + 18, rect.y + 18));
     let _ = h.render();
     assert!(
-        !h.ui()[canvas]
-            .hint_text()
-            .starts_with("Blank — no ground; overrides the fill tile"),
+        !status_message_text(&mut h).starts_with("Blank — no ground; overrides the fill tile"),
         "the Objects palette has no Blank cell"
     );
     h.click(Point::new(rect.x + 18, rect.y + 18));
@@ -7366,9 +7366,12 @@ fn r2_mappaint_palette_ctrl_click_mix_recent_width_hover_uses_and_hint() {
     let palette_ui = h.app().palette_dock.as_ref().expect("palette");
     let canvas = palette_ui.canvas.expect("palette canvas");
     assert!(
-        !h.ui()[canvas].hint_text().contains("paints with it"),
-        "palette hint does not claim Enter/Space paints: {:?}",
-        h.ui()[canvas].hint_text()
+        !h.ui()[canvas]
+            .accessible_description_text()
+            .unwrap_or("")
+            .contains("paints with it"),
+        "palette description does not claim Enter/Space paints: {:?}",
+        h.ui()[canvas].accessible_description_text()
     );
     let rect = h.widget_rect(canvas).expect("palette canvas visible");
     let columns = (((rect.width - 2) / 36).max(1)) as usize;
@@ -7470,7 +7473,7 @@ fn r2_mappaint_palette_ctrl_click_mix_recent_width_hover_uses_and_hint() {
     );
     h.pointer_move(point);
     let _ = h.render();
-    let hint = h.ui()[canvas].hint_text().to_owned();
+    let hint = status_message_text(&mut h);
     assert!(
         hint.contains("used once on this map"),
         "hover hint reports the tile's uses: {hint:?}"
@@ -7831,8 +7834,16 @@ fn r2_mappaint_resize_from_anchor_moves_content_and_inbound_warps_one_undo_and_l
     let _ = h.render();
     let hint = h.ui()[resize_button].hint_text().to_owned();
     assert!(
-        hint.contains("removed after confirmation") && !hint.contains("reported"),
-        "resize tooltip explains removals after confirmation: {hint:?}"
+        hint.chars().count() <= 80 && !hint.contains('\n'),
+        "resize tooltip stays one short line: {hint:?}"
+    );
+    let description = h
+        .accessible(resize_button)
+        .and_then(|accessible| accessible.description)
+        .unwrap_or_default();
+    assert!(
+        description.contains("removed after confirmation") && !description.contains("reported"),
+        "resize accessible description explains removals after confirmation: {description:?}"
     );
     // Click the bottom-right anchor cell.
     let rect = h.widget_rect(anchor_canvas).expect("anchor canvas visible");
@@ -9072,10 +9083,10 @@ fn r2_mappaint_review_screenshots_at_1024_and_1920() {
         h.pointer_move(point);
         let _ = h.render();
         let _ = h.render();
+        let hint = status_message_text(&mut h);
         assert!(
-            h.ui()[canvas].hint_text().contains("on this map"),
-            "hovered palette tile shows its usage count at {label}: {:?}",
-            h.ui()[canvas].hint_text()
+            hint.contains("on this map"),
+            "hovered palette tile shows its usage count at {label}: {hint:?}"
         );
         assert_eq!(
             h.app()

@@ -11,7 +11,9 @@ use eostudio_formats::client::{self, ClientFile};
 use eostudio_formats::vanilla::{self, VanillaFile};
 
 use crate::testing::{MemoryBitmapSource, ProjectBitmapSource, assert_local_golden};
-use crate::types::{BitmapRef, BitmapSource, Blend, CLIENT_CLEAR, Camera, IRect, Rgba8, Sprite};
+use crate::types::{
+    BitmapRef, BitmapSource, Blend, CLIENT_CLEAR, Camera, IRect, Rgba8, Sprite, source_pixel_key,
+};
 use crate::{Clock, Scene, rasterise};
 
 use super::character::{
@@ -499,9 +501,9 @@ fn character_worked_example_sheet_layers_match_act6() {
 #[test]
 fn character_worked_example_final_draw_calls() {
     // `docs/rendering/actors.md` §6 final map draw call: Right is the
-    // front_sheet slot 3, mirrored, destination relative to screen anchor
-    // (-24,-23)-(+44,+61) (68x84).  With tile anchor (0,0), screen anchor is
-    // (32,-32), so the frame left/top is (8,-55).
+    // front_sheet slot 3, composed into one 68x84 cell and blitted mirrored
+    // with black as the transparent key. With tile anchor (0,0), screen
+    // anchor is (32,-32), so the frame left/top is (8,-55).
     let appearance = Appearance {
         gender: Gender::Female,
         skin: 0,
@@ -515,6 +517,7 @@ fn character_worked_example_final_draw_calls() {
         weapon: Some(DollGraphic::new(5)),
         shield: Some(DollGraphic::new(2)),
     };
+    let source = MemoryBitmapSource::new();
     let sprites = character_sprites(
         appearance,
         equipment,
@@ -522,43 +525,39 @@ fn character_worked_example_final_draw_calls() {
         CharacterAction::Walk,
         2,
         (0, 0),
+        &source,
     );
-    assert_eq!(sprites.len(), 8);
-    assert!(sprites.iter().all(|sprite| sprite.flip_x));
+    assert_eq!(
+        sprites.len(),
+        1,
+        "one composed cell sprite, not per-layer sprites"
+    );
+    let sprite = sprites[0];
+    assert_eq!(sprite.src.gfx, crate::types::CHARACTER_CELL_GFX);
+    assert_eq!(sprite.src_rect, None);
+    assert_eq!(sprite.dst, (8, -55));
+    assert!(sprite.flip_x);
+    assert_eq!(sprite.blend, Blend::Keyed);
+    assert_eq!(source.size(sprite.src), Some((68, 84)));
 
-    // Weapon: whole 68x84 resource at cell (0,0).
-    assert_eq!(
-        sprites[0],
-        Sprite {
-            src: BitmapRef::new(18, 505),
-            src_rect: Some(IRect::new(0, 0, 68, 84)),
-            dst: (8, -55),
-            flip_x: true,
-            blend: Blend::Keyed,
-        }
-    );
-    // Body crop (52,0,26,61) at cell (30,19); mirrored x = 68 - (30+26) = 12.
-    assert_eq!(
-        sprites[2],
-        Sprite {
-            src: BitmapRef::new(8, 102),
-            src_rect: Some(IRect::new(52, 0, 26, 61)),
-            dst: (20, -36),
-            flip_x: true,
-            blend: Blend::Keyed,
-        }
-    );
-    // Hat: pixel-keyed, cell offset (28,5).
-    assert_eq!(
-        sprites[6],
-        Sprite {
-            src: BitmapRef::new(16, 131),
-            src_rect: Some(IRect::new(0, 0, 40, 79)),
-            dst: (8, -50),
-            flip_x: true,
-            blend: Blend::PixelKeyed,
-        }
-    );
+    // The same finished cell can be blitted with the client's translucent
+    // alpha or half blend; the cell is one sprite in both cases.
+    for blend in [Blend::Alpha(100), Blend::Half] {
+        let blended = character_sprites_with_blend(
+            appearance,
+            equipment,
+            Direction::Right,
+            CharacterAction::Walk,
+            2,
+            (0, 0),
+            &source,
+            blend,
+        );
+        assert_eq!(blended.len(), 1);
+        assert_eq!(blended[0].blend, blend);
+        assert_eq!(blended[0].src, sprite.src);
+        assert!(blended[0].flip_x);
+    }
 }
 
 #[test]
@@ -1028,12 +1027,14 @@ fn actor_preview_builds_centred_scene_with_clear_colour() {
     assert_eq!(preview.clear, Some(CLIENT_CLEAR));
 
     let appearance = Appearance::new(Gender::Female);
+    let actor_source = MemoryBitmapSource::new();
     let scene = preview.character_scene(
         appearance,
         Equipment::none(),
         Direction::Down,
         CharacterAction::Stand,
         0,
+        &actor_source,
     );
     assert_eq!(scene.clear, Some(CLIENT_CLEAR));
     assert_eq!(
@@ -1044,7 +1045,8 @@ fn actor_preview_builds_centred_scene_with_clear_colour() {
             Direction::Down,
             CharacterAction::Stand,
             0,
-            preview.anchor
+            preview.anchor,
+            &actor_source
         )
     );
 
@@ -1091,6 +1093,7 @@ fn actor_preview_builds_centred_scene_with_clear_colour() {
         CharacterAction::Stand,
         0,
         (0, 0),
+        &actor_source,
     );
     assert_eq!(scene.clear, Some(CLIENT_CLEAR));
 }
@@ -1199,6 +1202,137 @@ fn rasteriser_pixel_keyed_uses_the_source_1_32_pixel() {
     assert_eq!(image.pixel(2, 0), Some([0, 0, 0, 255]));
     // The key pixel itself is transparent.
     assert_eq!(image.pixel(1, 32), Some([1, 2, 3, 255]));
+}
+
+#[test]
+fn synthetic_hat_black_pixels_cut_through_hair_and_key_pixels_leave_it() {
+    // Female stand, hair style 1 / colour 0 -> hair base 101 (front/back
+    // 101/103, top 102/104 on gfx010); hat doll 4 -> base 131 (front/back
+    // 131/133 on gfx016); body gfx008 resource 101.
+    let hair = [200, 120, 40, 255];
+    let skin = [230, 180, 140, 255];
+    let hat_art = [250, 240, 20, 255];
+    let key = [8, 0, 0, 255];
+    let background = [5, 10, 20];
+
+    let mut source = MemoryBitmapSource::new();
+    source.insert(BitmapRef::new(8, 101), Rgba8::filled(72, 58, skin));
+    for resource in [101u32, 102, 103, 104] {
+        source.insert(BitmapRef::new(10, resource), Rgba8::filled(40, 78, hair));
+    }
+    for resource in [131u32, 133] {
+        let mut image = Rgba8::filled(40, 40, key);
+        // Hat image local coordinates land in the 68x84 cell at offset (28,4).
+        image.set_pixel(4, 10, [0, 0, 0, 255]); // black -> cuts hair away
+        image.set_pixel(6, 10, hat_art); // opaque hat pixel
+        image.set_pixel(8, 10, key); // key-colour hole -> hair stays
+        source.insert(BitmapRef::new(16, resource), image);
+    }
+    let appearance = Appearance {
+        gender: Gender::Female,
+        skin: 0,
+        hair_style: 1,
+        hair_color: 0,
+    };
+    let equipment = Equipment {
+        hat: Some(DollGraphic::new(4)),
+        ..Equipment::none()
+    };
+
+    for direction in Direction::ALL {
+        let mut scene = Scene::new();
+        scene.clear = Some(background);
+        let sprites = character_sprites(
+            appearance,
+            equipment,
+            direction,
+            CharacterAction::Stand,
+            0,
+            (100, 100),
+            &source,
+        );
+        assert_eq!(sprites.len(), 1, "{direction:?}: one finished cell");
+        let sprite = sprites[0];
+        assert_eq!(sprite.blend, Blend::Keyed);
+        assert_eq!(sprite.flip_x, direction.is_mirrored());
+        assert_eq!(sprite.src_rect, None);
+        let cell = source.pixels(sprite.src).expect("composed cell");
+        assert_eq!((cell.width, cell.height), (68, 84));
+        // The composed cell itself keeps the black pixels (the map blit keys
+        // them out); hair/hat/key coordinates use cell local pixels.
+        assert_eq!(cell.pixel(32, 14), Some([0, 0, 0, 255]));
+        assert_eq!(cell.pixel(34, 14), Some(hat_art));
+        assert_eq!(cell.pixel(36, 14), Some(hair));
+
+        scene.push(sprite);
+        let image = rasterise(&scene, &source, 200, 200, Camera::identity());
+        let at = |local_x: i32, local_y: i32| -> [u8; 4] {
+            let x = if sprite.flip_x {
+                sprite.dst.0 + (67 - local_x)
+            } else {
+                sprite.dst.0 + local_x
+            };
+            let y = sprite.dst.1 + local_y;
+            image.pixel(x as u32, y as u32).expect("pixel in view")
+        };
+        assert_eq!(
+            at(32, 14),
+            [background[0], background[1], background[2], 255],
+            "{direction:?}: black hat pixel cuts the hair away so the map shows"
+        );
+        assert_eq!(
+            at(36, 14),
+            hair,
+            "{direction:?}: key-coloured hat pixel leaves hair underneath"
+        );
+        assert_eq!(at(34, 14), hat_art, "{direction:?}: opaque hat pixel shows");
+    }
+
+    // Same layers on unchanged inputs reuse the cached cell; editing the hat
+    // bitmap produces a fresh composed cell on the next frame.
+    let first = character_sprites(
+        appearance,
+        equipment,
+        Direction::Down,
+        CharacterAction::Stand,
+        0,
+        (100, 100),
+        &source,
+    );
+    let second = character_sprites(
+        appearance,
+        equipment,
+        Direction::Down,
+        CharacterAction::Stand,
+        0,
+        (100, 100),
+        &source,
+    );
+    assert_eq!(
+        first[0].src, second[0].src,
+        "unchanged layers reuse the cell"
+    );
+    let mut edited = Rgba8::filled(40, 40, key);
+    edited.set_pixel(4, 10, [0, 0, 0, 255]);
+    edited.set_pixel(6, 10, [12, 34, 56, 255]);
+    source.insert(BitmapRef::new(16, 131), edited);
+    let third = character_sprites(
+        appearance,
+        equipment,
+        Direction::Down,
+        CharacterAction::Stand,
+        0,
+        (100, 100),
+        &source,
+    );
+    assert_ne!(third[0].src, first[0].src, "edited layer rebuilds the cell");
+    assert_eq!(
+        source
+            .pixels(third[0].src)
+            .expect("rebuilt cell")
+            .pixel(34, 14),
+        Some([12, 34, 56, 255])
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1564,7 +1698,7 @@ fn real_data_npc_and_character_contact_sheets() {
                 let equipped = if full { equipment } else { Equipment::none() };
                 for (action_index, (action, frame)) in CHAR_ACTIONS.iter().enumerate() {
                     let scene = char_preview
-                        .character_scene(appearance, equipped, direction, *action, *frame);
+                        .character_scene(appearance, equipped, direction, *action, *frame, &source);
                     let cell = rasterise(
                         &scene,
                         &source,
@@ -1588,6 +1722,175 @@ fn real_data_npc_and_character_contact_sheets() {
         &crate::tests::review_dir().join("characters.png"),
     );
     assert_local_golden("actors_characters", &char_sheet);
+
+    // ---- Real-data hat cut-out check ------------------------------------
+    // Find a shipped hat item with pure black pixels and its `(1,32)` key
+    // colour lying over hair on the composed front sheet cell. The black hat
+    // pixels must cut through the hair so the map shows, never a black box.
+    let project = source.project();
+    let schema = project.schema("items").expect("items schema");
+    let mut hat_values: Vec<i64> = Vec::new();
+    if let Some(items) = project.tables.get("items") {
+        for record in items.values() {
+            let Some(kind) = project.item_paperdoll(record) else {
+                continue;
+            };
+            let Some(slot) = EquipSlot::from_sheet_kind(kind) else {
+                continue;
+            };
+            if slot != EquipSlot::Hat {
+                continue;
+            }
+            let Some(doll) = doll_from_item(record, schema, slot) else {
+                continue;
+            };
+            if doll.hair_hidden() || doll.hair_over_hat() {
+                continue;
+            }
+            if !hat_values.contains(&doll.value) {
+                hat_values.push(doll.value);
+            }
+        }
+    }
+    let appearance = Appearance {
+        gender: Gender::Female,
+        skin: 0,
+        hair_style: 1,
+        hair_color: 0,
+    };
+    let bald = Appearance {
+        hair_style: 0,
+        ..appearance
+    };
+    let anchor = (60, 60);
+    let base_sprites = character_sprites(
+        appearance,
+        Equipment::none(),
+        Direction::Down,
+        CharacterAction::Stand,
+        0,
+        anchor,
+        &source,
+    );
+    let base_cell = source
+        .pixels(base_sprites[0].src)
+        .expect("real base composed cell");
+    let bald_sprites = character_sprites(
+        bald,
+        Equipment::none(),
+        Direction::Down,
+        CharacterAction::Stand,
+        0,
+        anchor,
+        &source,
+    );
+    let bald_cell = source
+        .pixels(bald_sprites[0].src)
+        .expect("real bald composed cell");
+    let mut real_found = None;
+    for value in hat_values {
+        let Some(hat_resource) = u32::try_from(10i64.saturating_mul(value).saturating_add(91)).ok()
+        else {
+            continue;
+        };
+        let Some(hat_image) = source.pixels(BitmapRef::new(16, hat_resource)) else {
+            continue;
+        };
+        let key_color = source_pixel_key(&hat_image);
+        if key_color == [0, 0, 0] {
+            continue;
+        }
+        let equipment = Equipment {
+            hat: Some(DollGraphic::with_slot(value, EquipSlot::Hat)),
+            ..Equipment::none()
+        };
+        let sprites = character_sprites(
+            appearance,
+            equipment,
+            Direction::Down,
+            CharacterAction::Stand,
+            0,
+            anchor,
+            &source,
+        );
+        let Some(cell) = source.pixels(sprites[0].src) else {
+            continue;
+        };
+        let mut black_over_hair = None;
+        let mut key_over_hair = None;
+        for y in 0..84u32 {
+            for x in 0..68u32 {
+                let base = base_cell.pixel(x, y).expect("base pixel");
+                let bare = bald_cell.pixel(x, y).expect("bald pixel");
+                let with_hat = cell.pixel(x, y).expect("hat pixel");
+                if base[..3] == [0, 0, 0] || base == bare {
+                    continue;
+                }
+                if with_hat[..3] == [0, 0, 0] && black_over_hair.is_none() {
+                    black_over_hair = Some((x, y));
+                }
+                if with_hat == base && key_over_hair.is_none() {
+                    let lx = i32::try_from(x).unwrap_or(0) - 28;
+                    let ly = i32::try_from(y).unwrap_or(0) - 4;
+                    if lx >= 0
+                        && ly >= 0
+                        && let Some(source_pixel) = hat_image.pixel(lx as u32, ly as u32)
+                        && source_pixel[..3] == key_color
+                    {
+                        key_over_hair = Some((x, y));
+                    }
+                }
+            }
+        }
+        if let (Some(black), Some(key)) = (black_over_hair, key_over_hair) {
+            real_found = Some((
+                equipment,
+                black,
+                key,
+                base_cell.pixel(key.0, key.1).unwrap(),
+            ));
+            break;
+        }
+    }
+    let (hat_equipment, black_over_hair, key_over_hair, hair_color) =
+        real_found.expect("a shipped hat with black and key-coloured pixels over hair");
+    for direction in [Direction::Down, Direction::Right] {
+        let sprites = character_sprites(
+            appearance,
+            hat_equipment,
+            direction,
+            CharacterAction::Stand,
+            0,
+            anchor,
+            &source,
+        );
+        assert_eq!(sprites.len(), 1);
+        let sprite = sprites[0];
+        assert_eq!(sprite.flip_x, direction.is_mirrored());
+        let mut scene = Scene::new();
+        scene.clear = Some([13, 17, 19]);
+        scene.push(sprite);
+        let image = rasterise(&scene, &source, 160, 140, Camera::identity());
+        let sample = |local: (u32, u32)| -> [u8; 4] {
+            let x = if sprite.flip_x {
+                sprite.dst.0 + i32::try_from(67 - local.0).unwrap()
+            } else {
+                sprite.dst.0 + i32::try_from(local.0).unwrap()
+            };
+            let y = sprite.dst.1 + i32::try_from(local.1).unwrap();
+            image.pixel(x as u32, y as u32).expect("real map pixel")
+        };
+        assert_eq!(
+            sample(black_over_hair),
+            [13, 17, 19, 255],
+            "{direction:?}: real hat black cuts the hair away to the map"
+        );
+        assert_eq!(
+            sample(key_over_hair),
+            hair_color,
+            "{direction:?}: real hat key colour leaves hair underneath"
+        );
+    }
 }
 
 #[test]
