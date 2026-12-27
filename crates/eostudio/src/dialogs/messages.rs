@@ -177,6 +177,8 @@ pub enum WorkMsg {
     BuildStartAll,
     BuildResult(ModalResult),
     BuildOverrideResult(ModalResult),
+    /// Validation Errors dialog: close it and bring Problems to the front.
+    BuildShowProblems,
     BuildFinished {
         token: u64,
         names: Vec<String>,
@@ -201,6 +203,7 @@ pub enum WorkMsg {
     SettingsExportFolder(String),
     SettingsResetLayout,
     SettingsClearRecent,
+    SettingsReopenLastProject(bool),
     SettingsResult(ModalResult),
 
     // Shared background job progress.

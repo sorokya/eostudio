@@ -9,7 +9,7 @@
 
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Project, ServerSchema, TargetFormat};
-use eostudio_core::record::Value;
+use eostudio_core::record::{RefValue, Value};
 use eostudio_core::schema::{
     EntityLayerDef, EnumAttrValue, Field, FieldRef, FieldType, Role, Schema, Stat, StringEncoding,
 };
@@ -61,6 +61,187 @@ pub fn map_disambiguator(project: &Project, key: &Key) -> String {
         return id.to_string();
     }
     raw.to_owned()
+}
+
+/// One project item whose display name may collide with another item's name.
+/// Used by the Project tree, Search and the reference picker to describe what
+/// actually differs between same-named rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DuplicateItem {
+    Record { table: String, key: Key },
+    Map(Key),
+    Quest(Key),
+    Other,
+}
+
+#[derive(Debug, Default)]
+struct DuplicateFacts {
+    record_type: Option<String>,
+    record_level: Option<String>,
+    map_size: Option<String>,
+    map_disambiguator: Option<String>,
+    map_same_size: bool,
+    quest_states: Option<String>,
+}
+
+impl DuplicateFacts {
+    fn attribute(&self, key: &str) -> Option<&str> {
+        match key {
+            "type" => self.record_type.as_deref(),
+            "level" => self.record_level.as_deref(),
+            "map" => {
+                if self.map_same_size {
+                    self.map_disambiguator.as_deref()
+                } else {
+                    self.map_size.as_deref()
+                }
+            }
+            "states" => self.quest_states.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Details for rows that share a display name. Returns one string per item:
+/// the differing schema-driven attributes in words, else numbering like
+/// `"2 of 4"` when nothing else distinguishes them.
+pub fn duplicate_details(project: &Project, items: &[DuplicateItem]) -> Vec<String> {
+    let len = items.len();
+    if len <= 1 {
+        return vec![String::new(); len];
+    }
+    let mut facts: Vec<DuplicateFacts> = items
+        .iter()
+        .map(|item| duplicate_facts(project, item))
+        .collect();
+    // Same-sized maps fall back to the map number/key disambiguator.
+    let map_sizes: Vec<Option<&str>> = facts.iter().map(|f| f.map_size.as_deref()).collect();
+    let all_maps = map_sizes.iter().all(Option::is_some);
+    let same_size = all_maps && map_sizes.windows(2).all(|pair| pair[0] == pair[1]);
+    if all_maps {
+        for item in &mut facts {
+            item.map_same_size = same_size;
+        }
+    }
+    let keys = ["type", "level", "map", "states"];
+    let varying: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|key| {
+            let values: Vec<Option<&str>> = facts.iter().map(|f| f.attribute(key)).collect();
+            values.iter().any(Option::is_some) && values.windows(2).any(|pair| pair[0] != pair[1])
+        })
+        .collect();
+    let mut details: Vec<String> = facts
+        .iter()
+        .map(|f| {
+            varying
+                .iter()
+                .filter_map(|key| f.attribute(key))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .collect();
+    if varying.is_empty() {
+        return (1..=len).map(|index| format!("{index} of {len}")).collect();
+    }
+    // Number rows whose differing attributes still coincide, and any item
+    // that had no comparable attribute at all.
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for detail in &details {
+        *counts.entry(detail.clone()).or_default() += 1;
+    }
+    for (index, detail) in details.iter_mut().enumerate() {
+        let duplicate = detail.is_empty() || counts.get(detail).copied().unwrap_or(0) > 1;
+        if duplicate {
+            if detail.is_empty() {
+                *detail = format!("{} of {len}", index + 1);
+            } else {
+                detail.push_str(&format!(" \u{00b7} {} of {len}", index + 1));
+            }
+        }
+    }
+    details
+}
+
+fn duplicate_facts(project: &Project, item: &DuplicateItem) -> DuplicateFacts {
+    match item {
+        DuplicateItem::Record { table, key } => record_duplicate_facts(project, table, key),
+        DuplicateItem::Map(key) => {
+            let mut facts = DuplicateFacts::default();
+            if let (Some(schema), Some(map)) =
+                (project.map_schema(), project.map_documents.get(key))
+            {
+                let (width, height) = eostudio_core::map_model::map_tile_size(map, schema);
+                facts.map_size = Some(format!("{width} \u{00d7} {height}"));
+            }
+            facts.map_disambiguator = Some(map_disambiguator(project, key));
+            facts
+        }
+        DuplicateItem::Quest(key) => {
+            let mut facts = DuplicateFacts::default();
+            if let Some(source) = project.quests.get(key) {
+                let dialect = eostudio_core::quest::language_dialect(source.dialect);
+                let parsed = eostudio_quest::parse(&source.text, dialect);
+                let states = parsed.ast.states.len();
+                facts.quest_states = Some(format!(
+                    "{states} state{}",
+                    if states == 1 { "" } else { "s" }
+                ));
+            }
+            facts
+        }
+        DuplicateItem::Other => DuplicateFacts::default(),
+    }
+}
+
+fn record_duplicate_facts(project: &Project, table: &str, key: &Key) -> DuplicateFacts {
+    let mut facts = DuplicateFacts::default();
+    let Some(schema) = project.schema(table) else {
+        return facts;
+    };
+    let Some(record) = project.tables.get(table).and_then(|rows| rows.get(key)) else {
+        return facts;
+    };
+    for field in &schema.fields {
+        if !field.applies_to(record) {
+            continue;
+        }
+        let presentation = field.presentation_for(record);
+        let is_type = presentation
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::ItemType | Role::NpcType));
+        if is_type
+            && facts.record_type.is_none()
+            && let Some(value) = record.get(&field.name)
+        {
+            facts.record_type = field_display_value(schema, field, value);
+        }
+        let is_level = presentation
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::LevelRequirement))
+            || presentation.unit.as_deref() == Some("level");
+        if is_level
+            && facts.record_level.is_none()
+            && let Some(Value::Int(level)) = record.get(&field.name)
+        {
+            facts.record_level = Some(format!("Level {level}"));
+        }
+    }
+    facts
+}
+
+fn field_display_value(schema: &Schema, field: &Field, value: &Value) -> Option<String> {
+    if let Some(label) = field_enum_label(schema, field, value) {
+        return Some(label);
+    }
+    match value {
+        Value::Str(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
+        Value::Int(number) => Some(number.to_string()),
+        _ => None,
+    }
 }
 
 /// Formats a non-negative count with comma thousands separators (`5091` ->
@@ -126,6 +307,135 @@ pub fn record_name(project: &Project, table: &str, key: &Key) -> String {
         "maps" => map_name(project, key),
         "quests" => quest_name(project, key),
         _ => eostudio_core::edit::record_display_name(project, table, key),
+    }
+}
+
+/// Sorted labels for a record picker, with same-named records told apart by
+/// the schema fields whose values differ in words, and numbered `(1 of 2)`
+/// when nothing readable differs. Never shows a raw record key. r2-find is
+/// adding a shared helper here; this small function is the seam to replace.
+pub fn record_choice_labels(project: &Project, table: &str, keys: &[Key]) -> Vec<(Key, String)> {
+    let mut rows: Vec<(Key, String)> = keys
+        .iter()
+        .map(|key| (key.clone(), record_name(project, table, key)))
+        .collect();
+    rows.sort_by(|left, right| {
+        left.1
+            .to_lowercase()
+            .cmp(&right.1.to_lowercase())
+            .then_with(|| left.0.as_str().cmp(right.0.as_str()))
+    });
+    let mut out = Vec::with_capacity(rows.len());
+    let mut start = 0;
+    while start < rows.len() {
+        let mut end = start + 1;
+        while end < rows.len() && rows[end].1.eq_ignore_ascii_case(&rows[start].1) {
+            end += 1;
+        }
+        if end - start == 1 {
+            out.push(rows[start].clone());
+        } else {
+            let group = &rows[start..end];
+            let differing = differing_choice_fields(project, table, group);
+            for (index, (key, name)) in group.iter().enumerate() {
+                let count = group.len();
+                let ordinal = index + 1;
+                let details: Vec<String> = differing
+                    .iter()
+                    .filter_map(|(field, values)| {
+                        let value = values.get(index)?.as_ref()?;
+                        Some(format!("{} {}", field_label(field), value))
+                    })
+                    .collect();
+                let label = if details.is_empty() {
+                    format!("{name} ({ordinal} of {count})")
+                } else {
+                    format!(
+                        "{name} \u{2014} {} ({ordinal} of {count})",
+                        details.join(", ")
+                    )
+                };
+                out.push((key.clone(), label));
+            }
+        }
+        start = end;
+    }
+    out
+}
+
+/// Schema fields whose readable value differs between same-named records, with
+/// one display value per record (None when the field is a list/struct).
+fn differing_choice_fields(
+    project: &Project,
+    table: &str,
+    group: &[(Key, String)],
+) -> Vec<(Field, Vec<Option<String>>)> {
+    let Some(schema) = project.schema(table) else {
+        return Vec::new();
+    };
+    let Some(records) = project.tables.get(table) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(Field, Vec<Option<String>>)> = Vec::new();
+    for field in &schema.fields {
+        if field.role(&Role::Name) {
+            continue;
+        }
+        let values: Vec<Option<String>> = group
+            .iter()
+            .map(|(key, _)| {
+                let record = records.get(key)?;
+                choice_field_display(project, schema, field, record)
+            })
+            .collect();
+        if values.iter().all(Option::is_none) {
+            continue;
+        }
+        let first = &values[0];
+        if values.iter().skip(1).any(|value| value != first) {
+            out.push((field.clone(), values));
+            if out.len() == 3 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn choice_field_display(
+    project: &Project,
+    schema: &Schema,
+    field: &Field,
+    record: &eostudio_core::record::Record,
+) -> Option<String> {
+    let value = record.get(&field.name)?;
+    match value {
+        Value::Str(text) => Some(if text.trim().is_empty() {
+            "empty".to_owned()
+        } else {
+            text.trim().to_owned()
+        }),
+        Value::Bool(flag) => Some(if *flag { "yes" } else { "no" }.to_owned()),
+        Value::Enum(_) => field_enum_label(schema, field, value),
+        Value::Ref(RefValue::None) => Some("(none)".to_owned()),
+        Value::Ref(RefValue::Dangling(_)) => Some("missing record".to_owned()),
+        Value::Ref(RefValue::Key(key)) => {
+            let table =
+                eostudio_core::edit::field_reference_table(field, &schema.fields, schema, record)?;
+            Some(record_name(project, &table, key))
+        }
+        Value::Int(number) => {
+            if let Some(table) =
+                eostudio_core::edit::field_reference_table(field, &schema.fields, schema, record)
+                && *number > 0
+                && let Ok(id) = u32::try_from(*number)
+                && let Some(key) = project.lock.table(&table).and_then(|lock| lock.key_of(id))
+            {
+                return Some(record_name(project, &table, key));
+            }
+            Some(number.to_string())
+        }
+        Value::List(_) | Value::Struct(_) => None,
     }
 }
 

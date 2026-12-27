@@ -260,6 +260,11 @@ fn ux_tree_no_raw_ids_plain_captions_and_tooltips() {
             .to_vec();
         assert!(!children.is_empty(), "{table} has rows");
         let first_key = h.ui()[tree].key(children[0]).expect("row key").to_owned();
+        let mut caption_counts = std::collections::HashMap::new();
+        for child in &children {
+            let caption = h.ui()[tree].caption(*child).unwrap_or("").to_owned();
+            *caption_counts.entry(caption).or_insert(0usize) += 1;
+        }
         for child in &children {
             let (caption, row_key, detail) = {
                 let ui = h.ui();
@@ -274,7 +279,16 @@ fn ux_tree_no_raw_ids_plain_captions_and_tooltips() {
                 !caption.ends_with(&format!(" #{}", row_key.rsplit(':').next().unwrap_or(""))),
                 "{table} caption has no appended #id: {caption:?}"
             );
-            assert_eq!(detail, "", "{table} rows have no grey #id detail");
+            let duplicate = caption_counts.get(&caption).copied().unwrap_or(0) > 1;
+            if duplicate {
+                assert!(!detail.is_empty(), "{table} duplicate row gets detail");
+            } else {
+                assert_eq!(detail, "", "{table} unique row has no detail");
+            }
+            assert!(
+                !detail.contains('#'),
+                "{table} detail has no #id: {detail:?}"
+            );
         }
         let tooltip = h
             .app()
@@ -668,11 +682,18 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
         .filter_map(|node| h.ui()[tree].key(*node).map(str::to_owned))
         .collect();
     assert!(visible_keys.contains(&"record:items:wooden_protector".to_owned()));
+    let filtered_details: Vec<String> = h.ui()[tree]
+        .visible_nodes()
+        .iter()
+        .map(|node| h.ui()[tree].detail(*node).unwrap_or("").to_owned())
+        .collect();
     assert!(
-        h.ui()[tree]
-            .visible_nodes()
-            .iter()
-            .all(|node| h.ui()[tree].detail(*node).unwrap_or("").is_empty())
+        filtered_details.iter().any(|detail| !detail.is_empty()),
+        "duplicate names keep their detail while filtered: {filtered_details:?}"
+    );
+    assert!(
+        filtered_details.iter().all(|detail| !detail.contains('#')),
+        "no raw #id details in filtered rows: {filtered_details:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     settle(&mut h);
@@ -702,7 +723,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
         "Git History",
         "New Item",
         "Duplicate",
-        "Rename Key…",
+        "Rename File Key…",
         "Delete…",
         "Copy Key",
     ] {
@@ -716,7 +737,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
         "item menu has no simulator entry: {captions:?}"
     );
     assert!(
-        captions.iter().position(|c| c == "Rename Key…")
+        captions.iter().position(|c| c == "Rename File Key…")
             < captions.iter().position(|c| c == "Delete…"),
         "Rename precedes Delete: {captions:?}"
     );
@@ -808,7 +829,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
         "Open",
         "Git History",
         "New Help Page…",
-        "Rename Help Page…",
+        "Rename File Key…",
         "Delete…",
         "Copy Key",
     ] {
@@ -1798,4 +1819,748 @@ fn ux_polish_filter_boxes_consistent_and_project_filter_hidden_without_project()
         h.find::<Label>("Find:").is_none(),
         "Find uses its placeholder, not a separate Find: label"
     );
+}
+
+fn open_synthetic_tree_app(
+    label: &str,
+    items: &[(&str, &str)],
+) -> (Harness<App>, TempDir, TestHooks) {
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Tree Test").expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+    let name_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .expect("name role")
+        .name
+        .clone();
+    for (key_text, name) in items {
+        let mut record = eostudio_core::project::blank_record(&schema);
+        record.insert(name_field.clone(), Value::Str((*name).to_owned()));
+        project.insert_record("items", Key::new(*key_text).expect("key"), record);
+    }
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    settle(&mut h);
+    tree_expand(&mut h, "items");
+    (h, temp, hooks)
+}
+
+fn tree_label_point(h: &mut Harness<App>, target: bevel::NodeId) -> Option<Point> {
+    let tree = h.app().project_tree;
+    let rect = h.widget_rect(tree)?;
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    for y in (0..rect.height).step_by(2) {
+        for x in (45..rect.width.saturating_sub(4)).step_by(4) {
+            if h.ui()[tree].hit_test(Point::new(x, y), font.as_ref(), &metrics) == Some(target) {
+                return Some(Point::new(rect.x + x, rect.y + y));
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn r2_find_tree_duplicate_names_get_dimmed_detail() {
+    let (mut h, _temp, _hooks) = open_synthetic_tree_app(
+        "r2-tree-duplicate-detail",
+        &[("alpha", "Alpha"), ("alpha_2", "Alpha"), ("beta", "Beta")],
+    );
+    let first = tree_detail(&mut h, "record:items:alpha").expect("first detail");
+    let second = tree_detail(&mut h, "record:items:alpha_2").expect("second detail");
+    assert_eq!(
+        first, "1 of 2",
+        "identical duplicate rows are numbered in words, not by raw key"
+    );
+    assert_eq!(second, "2 of 2");
+    assert!(!first.contains("alpha") && !second.contains("alpha"));
+    assert_eq!(
+        tree_detail(&mut h, "record:items:beta").as_deref(),
+        Some(""),
+        "unique names keep no detail"
+    );
+}
+
+#[test]
+fn r2_fix_duplicate_details_use_schema_words_in_tree_and_search() {
+    let temp = TempDir::new("r2-tree-schema-details");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Duplicate Details").expect("preset");
+    let items_schema = project.schema("items").expect("items schema").clone();
+    let name = items_schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .expect("name field")
+        .name
+        .clone();
+    let item_type = items_schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::ItemType))
+        .expect("item type role")
+        .name
+        .clone();
+    let item_level = items_schema
+        .fields
+        .iter()
+        .find(|field| field.hints.unit.as_deref() == Some("level"))
+        .expect("level unit field")
+        .name
+        .clone();
+    let cases = [
+        ("potion_a", "Potion", Some(("Weapon", 5i64))),
+        ("potion_b", "Potion", Some(("Armor", 9))),
+        ("same_a", "Same", None),
+        ("same_b", "Same", None),
+    ];
+    for (key_text, display, ty) in cases {
+        let mut record = eostudio_core::project::blank_record(&items_schema);
+        record.insert(name.clone(), Value::Str(display.to_owned()));
+        if let Some((variant, level)) = ty {
+            record.insert(item_type.clone(), Value::Enum(variant.to_owned()));
+            record.insert(item_level.clone(), Value::Int(level));
+        }
+        project.insert_record("items", Key::new(key_text).expect("key"), record);
+    }
+    let map_schema = project.map_schema().expect("maps schema").clone();
+    for (key_text, display, size) in [
+        ("arena_1", "Arena", 9),
+        ("arena_2", "Arena", 19),
+        ("cave_1", "Cave", 5),
+        ("cave_2", "Cave", 5),
+    ] {
+        let mut map = eostudio_core::map_model::MapDocument::empty(&map_schema);
+        eostudio_core::map_model::set_map_name(&mut map, &map_schema, display);
+        eostudio_core::map_model::set_map_size(&mut map, &map_schema, size, size);
+        project.insert_map_document(Key::new(key_text).expect("map key"), map);
+    }
+    for (key_text, states) in [("story_a", 1), ("story_b", 2)] {
+        let mut text = String::new();
+        for index in 0..states {
+            text.push_str(&format!("state S{index}\n{{\n}}\n"));
+        }
+        let key = Key::new(key_text).expect("quest key");
+        project.insert_quest(
+            key.clone(),
+            eostudio_core::project::QuestSource {
+                dialect: eostudio_core::project::QuestDialect::Original,
+                text,
+            },
+        );
+        project.set_quest_meta(
+            key,
+            Some(eostudio_core::project::QuestMeta {
+                title: "Story".to_owned(),
+            }),
+        );
+    }
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1200, 800).expect("GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    settle(&mut h);
+    tree_expand(&mut h, "items");
+    tree_expand(&mut h, "maps");
+    tree_expand(&mut h, "quests");
+
+    assert_eq!(
+        tree_detail(&mut h, "record:items:potion_a").as_deref(),
+        Some("Weapon, Level 5")
+    );
+    assert_eq!(
+        tree_detail(&mut h, "record:items:potion_b").as_deref(),
+        Some("Armor, Level 9")
+    );
+    assert_eq!(
+        tree_detail(&mut h, "record:items:same_a").as_deref(),
+        Some("1 of 2")
+    );
+    assert_eq!(
+        tree_detail(&mut h, "record:items:same_b").as_deref(),
+        Some("2 of 2")
+    );
+    assert_eq!(
+        tree_detail(&mut h, "map:arena_1").as_deref(),
+        Some("10 \u{00d7} 10")
+    );
+    assert_eq!(
+        tree_detail(&mut h, "map:arena_2").as_deref(),
+        Some("20 \u{00d7} 20")
+    );
+    assert_eq!(tree_detail(&mut h, "map:cave_1").as_deref(), Some("1"));
+    assert_eq!(tree_detail(&mut h, "map:cave_2").as_deref(), Some("2"));
+    assert_eq!(
+        tree_detail(&mut h, "quest:story_a").as_deref(),
+        Some("1 state")
+    );
+    assert_eq!(
+        tree_detail(&mut h, "quest:story_b").as_deref(),
+        Some("2 states")
+    );
+    // The section already says Item; no tree detail repeats a raw key.
+    for key in [
+        "record:items:potion_a",
+        "record:items:potion_b",
+        "map:arena_1",
+        "map:cave_1",
+        "quest:story_a",
+    ] {
+        let detail = tree_detail(&mut h, key).unwrap_or_default();
+        assert!(
+            !detail.contains("potion_")
+                && !detail.contains("arena_")
+                && !detail.contains("cave_")
+                && !detail.contains("story_"),
+            "tree detail {detail:?} for {key} has no raw key"
+        );
+    }
+
+    // Search uses the same helper and keeps its kind prefix.
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    settle(&mut h);
+    h.type_text("Potion");
+    settle(&mut h);
+    let mut details: Vec<String> = h
+        .app()
+        .search_state
+        .entries
+        .iter()
+        .filter(|entry| entry.text == "Potion" && entry.kind == "Item")
+        .map(|entry| entry.detail.clone())
+        .collect();
+    details.sort();
+    assert_eq!(
+        details,
+        vec![
+            "Item \u{00b7} Armor, Level 9".to_owned(),
+            "Item \u{00b7} Weapon, Level 5".to_owned(),
+        ]
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+}
+
+#[test]
+fn r2_fix_delete_on_focused_button_or_disabled_command_does_nothing() {
+    let (mut h, _temp, _hooks) = open_synthetic_tree_app(
+        "r2-fix-delete-focus",
+        &[("alpha", "Alpha"), ("beta", "Beta")],
+    );
+    let tree = h.app().project_tree;
+    let alpha = tree_node_key(&mut h, "record:items:alpha").expect("alpha row");
+    let point = tree_label_point(&mut h, alpha).expect("alpha point");
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(h.ui()[tree].selection(), Some(alpha));
+
+    let button = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .find(|button| h.widget_rect(*button).is_some())
+        .expect("a visible focusable button");
+    h.focus_widget(button);
+    let _ = h.render();
+    h.press_key(InputKey::Delete, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.app().delete_dialog.is_none(),
+        "Delete on a focused button does nothing"
+    );
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["items"].len(),
+        2,
+        "no record was deleted from the focused button"
+    );
+    assert!(h.has_focus(button), "focus stays on the button");
+
+    // A disabled command (disabled Problems severity button) also does nothing.
+    if let Some(disabled) = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .find(|button| h.widget_rect(*button).is_some() && !h.ui()[*button].is_enabled())
+    {
+        h.focus_widget(disabled);
+        let _ = h.render();
+        h.press_key(InputKey::Delete, Modifiers::NONE);
+        let _ = h.render();
+        assert!(h.app().delete_dialog.is_none());
+        assert_eq!(
+            h.app().open.as_ref().unwrap().project.tables["items"].len(),
+            2
+        );
+    }
+}
+
+#[test]
+fn r2_fix_duplicate_opens_one_copy_and_selects_all_new_rows() {
+    let names: Vec<(String, String)> = (0..12)
+        .map(|index| (format!("item_{index}"), format!("Item {index}")))
+        .collect();
+    let refs: Vec<(&str, &str)> = names
+        .iter()
+        .map(|(key, name)| (key.as_str(), name.as_str()))
+        .collect();
+    let (mut h, _temp, _hooks) = open_synthetic_tree_app("r2-fix-duplicate-many", &refs);
+    let tree = h.app().project_tree;
+    let root = h.ui()[tree].find("table:items").expect("Items node");
+    let rows = h.ui()[tree].children(root).expect("items rows").to_vec();
+    assert_eq!(rows.len(), 12);
+    let before: BTreeSet<String> = h.app().open.as_ref().unwrap().project.tables["items"]
+        .keys()
+        .map(|key| key.as_str().to_owned())
+        .collect();
+    let first_key = h.ui()[tree].key(rows[0]).expect("first row key").to_owned();
+    h.ui()[tree].select_many(rows);
+    let _ = h.render();
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Duplicate,
+        node_key: first_key,
+    }));
+    settle(&mut h);
+    let project = &h.app().open.as_ref().unwrap().project;
+    assert_eq!(
+        project.tables["items"].len(),
+        24,
+        "all 12 selected rows are duplicated"
+    );
+    assert_eq!(
+        h.app().documents.len(),
+        1,
+        "Duplicate opens only the first copy, not a tab for every row"
+    );
+    let tree = h.app().project_tree;
+    let selected = h.ui()[tree].selected_nodes();
+    assert_eq!(selected.len(), 12, "all new rows are selected in the tree");
+    let selected_keys: Vec<String> = selected
+        .iter()
+        .filter_map(|node| h.ui()[tree].key(*node).map(str::to_owned))
+        .collect();
+    assert!(
+        selected_keys
+            .iter()
+            .all(|key| key.starts_with("record:items:")
+                && !before.contains(key.rsplit(':').next().unwrap_or(""))),
+        "selection contains only the new copies: {selected_keys:?}"
+    );
+}
+
+#[test]
+fn r2_fix_open_many_asks_above_ten_rows() {
+    let names: Vec<(String, String)> = (0..11)
+        .map(|index| (format!("open_{index}"), format!("Open {index}")))
+        .collect();
+    let refs: Vec<(&str, &str)> = names
+        .iter()
+        .map(|(key, name)| (key.as_str(), name.as_str()))
+        .collect();
+    let (mut h, _temp, _hooks) = open_synthetic_tree_app("r2-fix-open-many", &refs);
+    let tree = h.app().project_tree;
+    let root = h.ui()[tree].find("table:items").expect("Items node");
+    let rows = h.ui()[tree].children(root).expect("items rows").to_vec();
+    assert_eq!(rows.len(), 11);
+    let first_key = h.ui()[tree].key(rows[0]).expect("first key").to_owned();
+    h.ui()[tree].select_many(rows);
+    let _ = h.render();
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Open,
+        node_key: first_key.clone(),
+    }));
+    let _ = h.render();
+    assert!(
+        h.app().documents.is_empty(),
+        "more than ten rows wait for confirmation"
+    );
+    let open_all = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.widget_rect(*button).is_some()
+                && h.ui()[*button].caption().replace('&', "") == "Open All"
+        })
+        .expect("Open All button");
+    let cancel = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.widget_rect(*button).is_some()
+                && h.ui()[*button].caption().replace('&', "") == "Cancel"
+        })
+        .expect("Cancel button");
+    h.click_widget(cancel);
+    let _ = h.render();
+    assert!(h.app().documents.is_empty(), "Cancel opens no tabs");
+
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Open,
+        node_key: first_key,
+    }));
+    let _ = h.render();
+    let open_all = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.widget_rect(*button).is_some()
+                && h.ui()[*button].caption().replace('&', "") == "Open All"
+        })
+        .unwrap_or(open_all);
+    h.click_widget(open_all);
+    settle(&mut h);
+    assert_eq!(
+        h.app().documents.len(),
+        11,
+        "Open All opens every selected row"
+    );
+}
+
+#[test]
+fn r2_find_tree_f2_renames_display_name_in_place() {
+    let (mut h, _temp, _hooks) =
+        open_synthetic_tree_app("r2-tree-inline-rename", &[("alpha", "Alpha")]);
+    let tree = h.app().project_tree;
+    let node = tree_node_key(&mut h, "record:items:alpha").expect("item row");
+    let point = tree_label_point(&mut h, node).expect("row point");
+    h.click(point);
+    let _ = h.render();
+    h.focus_widget(tree);
+    h.press_key(InputKey::F(2), Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[tree].editing(),
+        Some(node),
+        "F2 edits the tree label in place"
+    );
+    assert!(
+        h.app().rename_key_dialog.is_none(),
+        "F2 does not open the file-key dialog"
+    );
+    h.type_text("Renamed");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["items"][&Key::new("alpha").unwrap()]
+            .get("name"),
+        Some(&Value::Str("Renamed".to_owned())),
+        "the display name field changed"
+    );
+    assert_eq!(
+        tree_caption(&mut h, "record:items:alpha").as_deref(),
+        Some("Renamed")
+    );
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["items"][&Key::new("alpha").unwrap()]
+            .get("name"),
+        Some(&Value::Str("Alpha".to_owned())),
+        "one undo restores the old display name"
+    );
+}
+
+#[test]
+fn r2_find_tree_multi_select_delete_duplicate_and_open() {
+    let (mut h, _temp, _hooks) = open_synthetic_tree_app(
+        "r2-tree-multi",
+        &[("alpha", "Alpha"), ("beta", "Beta"), ("gamma", "Gamma")],
+    );
+    let tree = h.app().project_tree;
+    let alpha = tree_node_key(&mut h, "record:items:alpha").expect("alpha");
+    let beta = tree_node_key(&mut h, "record:items:beta").expect("beta");
+    let gamma = tree_node_key(&mut h, "record:items:gamma").expect("gamma");
+    let alpha_point = tree_label_point(&mut h, alpha).expect("alpha point");
+    let beta_point = tree_label_point(&mut h, beta).expect("beta point");
+    let gamma_point = tree_label_point(&mut h, gamma).expect("gamma point");
+
+    // Ctrl+click selects two rows; Delete shows one dialog and is one undo step.
+    h.click(alpha_point);
+    h.hold(Modifiers::CTRL);
+    h.click(beta_point);
+    h.hold(Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[tree].selected_nodes().len(),
+        2,
+        "two tree rows selected"
+    );
+    h.focus_widget(tree);
+    h.press_key(InputKey::Delete, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.app().delete_dialog.is_some(),
+        "Delete for the selection opens one dialog"
+    );
+    let delete = find_dialog_button(&mut h, "Delete").expect("Delete button");
+    h.click_widget(delete);
+    settle(&mut h);
+    {
+        let items = &h.app().open.as_ref().unwrap().project.tables["items"];
+        assert!(!items.contains_key(&Key::new("alpha").unwrap()));
+        assert!(!items.contains_key(&Key::new("beta").unwrap()));
+        assert!(items.contains_key(&Key::new("gamma").unwrap()));
+    }
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["items"].len(),
+        3,
+        "one undo restores every deleted selected record"
+    );
+
+    // Duplicate duplicates both selected rows and opens their documents.
+    let alpha = tree_node_key(&mut h, "record:items:alpha").expect("alpha");
+    let beta = tree_node_key(&mut h, "record:items:beta").expect("beta");
+    let alpha_point = tree_label_point(&mut h, alpha).expect("alpha point");
+    let beta_point = tree_label_point(&mut h, beta).expect("beta point");
+    h.click(alpha_point);
+    h.hold(Modifiers::CTRL);
+    h.click(beta_point);
+    h.hold(Modifiers::NONE);
+    let before_len = h.app().open.as_ref().unwrap().project.tables["items"].len();
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Duplicate,
+        node_key: "record:items:alpha".to_owned(),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["items"].len(),
+        before_len + 2,
+        "Duplicate creates a copy for every selected row"
+    );
+
+    // Open opens every selected document.
+    let alpha = tree_node_key(&mut h, "record:items:alpha").expect("alpha");
+    let beta = tree_node_key(&mut h, "record:items:beta").expect("beta");
+    let alpha_point = tree_label_point(&mut h, alpha).expect("alpha point");
+    let beta_point = tree_label_point(&mut h, beta).expect("beta point");
+    h.click(alpha_point);
+    h.hold(Modifiers::CTRL);
+    h.click(beta_point);
+    h.hold(Modifiers::NONE);
+    m47_v1_close_all_docs(&mut h);
+    settle(&mut h);
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Open,
+        node_key: "record:items:alpha".to_owned(),
+    }));
+    settle(&mut h);
+    assert!(h.app().documents.iter().any(|doc| doc.key
+        == DocKey::Record {
+            table: "items".to_owned(),
+            key: Key::new("alpha").unwrap(),
+        }));
+    assert!(h.app().documents.iter().any(|doc| doc.key
+        == DocKey::Record {
+            table: "items".to_owned(),
+            key: Key::new("beta").unwrap(),
+        }));
+    let _ = gamma_point;
+}
+
+#[test]
+fn r2_find_tree_show_in_tree_and_status_has_no_raw_key() {
+    let (mut h, _temp, _hooks) =
+        open_synthetic_tree_app("r2-tree-show", &[("alpha", "Alpha"), ("beta", "Beta")]);
+    let tree = h.app().project_tree;
+    // Put the tree selection on Beta, then open Alpha's document.
+    let beta = tree_node_key(&mut h, "record:items:beta").expect("beta row");
+    let beta_point = tree_label_point(&mut h, beta).expect("beta point");
+    h.click(beta_point);
+    let _ = h.render();
+    let alpha_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: Key::new("alpha").expect("key"),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(alpha_doc.clone())));
+    let _ = h.render();
+    h.press_key(
+        InputKey::Char('l'),
+        Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Modifiers::NONE
+        },
+    );
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[tree]
+            .selection()
+            .and_then(|node| h.ui()[tree].key(node).map(str::to_owned)),
+        Some("record:items:alpha".to_owned()),
+        "Ctrl+Shift+L selects the active document in the Project tree"
+    );
+    assert!(h.has_focus(tree), "Show in Project Tree focuses the tree");
+
+    // Copy Key keeps the key on the clipboard but not in the status bar.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::CopyKey,
+        node_key: "record:items:alpha".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(h.clipboard(), "alpha");
+    let status = status_text(&mut h);
+    assert!(
+        !status.contains("alpha"),
+        "status bar shows no raw key: {status:?}"
+    );
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_duplicate_and_delete_one_and_hundred_items() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-perf-tree-bulk") else {
+        eprintln!("skipping perf_duplicate_and_delete: test data is missing");
+        return;
+    };
+    let _ = project;
+    tree_expand(&mut h, "items");
+    settle(&mut h);
+
+    let item_count = |h: &Harness<App>| {
+        h.app()
+            .open
+            .as_ref()
+            .and_then(|open| open.project.tables.get("items"))
+            .map_or(0, |items| items.len())
+    };
+    let rows = |h: &mut Harness<App>| -> Vec<bevel::NodeId> {
+        let tree = h.app().project_tree;
+        let root = h.ui()[tree].find("table:items").expect("Items node");
+        h.ui()[tree]
+            .children(root)
+            .expect("expanded Items children")
+            .to_vec()
+    };
+
+    for count in [1usize, 100usize] {
+        tree_expand(&mut h, "items");
+        settle(&mut h);
+        let rows = rows(&mut h);
+        assert!(rows.len() >= count, "enough item rows");
+        let tree = h.app().project_tree;
+        h.ui()[tree].select_many(rows[..count].iter().copied());
+        let _ = h.render();
+        let first_key = h.ui()[tree]
+            .key(rows[0])
+            .expect("first selected row key")
+            .to_owned();
+        let before = item_count(&h);
+        let start = Instant::now();
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::Duplicate,
+            node_key: first_key,
+        }));
+        let _ = h.render();
+        let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(
+            item_count(&h),
+            before + count,
+            "Duplicate added {count} rows"
+        );
+        eprintln!("perf Duplicate {count} item(s) on full project: {elapsed:.3} ms");
+        perf_budget(&format!("Duplicate {count} item(s)"), elapsed, 2000.0, true);
+    }
+
+    for count in [1usize, 100usize] {
+        tree_expand(&mut h, "items");
+        settle(&mut h);
+        let rows = rows(&mut h);
+        assert!(rows.len() >= count, "enough item rows to delete");
+        let tree = h.app().project_tree;
+        h.ui()[tree].select_many(rows[..count].iter().copied());
+        let _ = h.render();
+        let first_key = h.ui()[tree]
+            .key(rows[0])
+            .expect("first selected row key")
+            .to_owned();
+        let before = item_count(&h);
+        let start = Instant::now();
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::Delete,
+            node_key: first_key,
+        }));
+        let _ = h.render();
+        h.send(Msg::Tree(TreeMsg::DeleteResult(ModalResult::Ok)));
+        let _ = h.render();
+        let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(
+            item_count(&h),
+            before - count,
+            "Delete removed {count} rows"
+        );
+        eprintln!("perf Delete {count} item(s) on full project: {elapsed:.3} ms");
+        perf_budget(&format!("Delete {count} item(s)"), elapsed, 2000.0, true);
+    }
+}
+
+#[test]
+fn r2_fix2_duplicate_numbering_is_the_same_record_in_tree_and_search() {
+    let (mut h, _temp, _hooks) = open_synthetic_tree_app(
+        "r2-fix2-same-numbering",
+        &[("alpha", "Same"), ("beta", "Same")],
+    );
+    let tree = h.app().project_tree;
+    let alpha_node = tree_node_key(&mut h, "record:items:alpha").expect("alpha node");
+    let beta_node = tree_node_key(&mut h, "record:items:beta").expect("beta node");
+    let tree_one_key = if h.ui()[tree].detail(alpha_node) == Some("1 of 2") {
+        "alpha"
+    } else {
+        assert_eq!(
+            h.ui()[tree].detail(beta_node),
+            Some("1 of 2"),
+            "tree numbers the duplicate pair 1 and 2"
+        );
+        "beta"
+    };
+    assert_eq!(
+        h.ui()[tree].detail(if tree_one_key == "alpha" {
+            alpha_node
+        } else {
+            beta_node
+        }),
+        Some("1 of 2")
+    );
+
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    settle(&mut h);
+    h.type_text("Same");
+    settle(&mut h);
+    let search_one_key = h
+        .app()
+        .search_state
+        .entries
+        .iter()
+        .find(|entry| {
+            entry.text == "Same" && entry.kind == "Item" && entry.detail == "Item \u{00b7} 1 of 2"
+        })
+        .and_then(|entry| entry.key.clone())
+        .expect("Search has an Item · 1 of 2 entry");
+    assert_eq!(
+        search_one_key, tree_one_key,
+        "tree and Search number the same record as 1 of 2"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
 }

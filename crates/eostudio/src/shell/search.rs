@@ -24,6 +24,7 @@ const PICK_WIDTH: i32 = 600;
 const PICK_ROWS: usize = 12;
 const MAX_ICON_REQUESTS: usize = 80;
 const RECENT_LIMIT: usize = 14;
+const BEST_MATCH_LIMIT: usize = 5;
 
 /// Which mode opened the picker. Ctrl+P opens with commands and everything;
 /// Ctrl+, opens with records and maps first. Both search the same index.
@@ -91,6 +92,7 @@ pub enum SearchAction {
 /// The visible group heading a search entry belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SearchGroup {
+    BestMatches,
     Commands,
     Table(String),
     Maps,
@@ -107,6 +109,7 @@ pub enum SearchGroup {
 impl SearchGroup {
     pub fn title(&self) -> String {
         match self {
+            Self::BestMatches => "Best Matches".to_owned(),
             Self::Commands => "Commands".to_owned(),
             Self::Table(table) => crate::display::table_title(table),
             Self::Maps => "Maps".to_owned(),
@@ -145,7 +148,6 @@ pub struct SearchEntry {
     pub lower_terms: String,
     pub id: Option<u32>,
     pub id_digits: String,
-    disambiguator: Option<String>,
 }
 
 /// One rendered picker row: a non-selectable group heading or an entry.
@@ -234,7 +236,6 @@ fn entry(
     fallback: Option<Image>,
     id: Option<u32>,
     terms: &str,
-    disambiguator: Option<String>,
 ) -> SearchEntry {
     let lower_name = text.to_lowercase();
     let lower_key = key.as_deref().unwrap_or("").to_lowercase();
@@ -255,7 +256,6 @@ fn entry(
         lower_terms,
         id,
         id_digits: id.map(|value| value.to_string()).unwrap_or_default(),
-        disambiguator,
     }
 }
 
@@ -315,7 +315,6 @@ fn command_entries(app: &App, ui: &Ui<Msg>) -> Vec<SearchEntry> {
                 lower_terms: search_terms,
                 id: None,
                 id_digits: String::new(),
-                disambiguator: None,
             }
         })
         .collect()
@@ -345,7 +344,6 @@ fn settings_entries() -> Vec<SearchEntry> {
             fallback.clone(),
             None,
             page.search_terms(),
-            None,
         )
     })
     .collect()
@@ -437,7 +435,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
                 fallback.clone(),
                 id,
                 key.as_str(),
-                Some(key.as_str().to_owned()),
             ));
         }
     }
@@ -467,10 +464,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             map_fallback.clone(),
             id,
             key.as_str(),
-            Some(match id {
-                Some(number) => number.to_string(),
-                None => key.as_str().to_owned(),
-            }),
         ));
     }
 
@@ -499,7 +492,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             quest_fallback.clone(),
             id,
             key.as_str(),
-            Some(key.as_str().to_owned()),
         ));
     }
 
@@ -522,7 +514,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             graphics_fallback.clone(),
             gfx_lib::library_number(file),
             file,
-            Some(file.to_owned()),
         ));
     }
     for file in gfx_files.iter().copied() {
@@ -547,7 +538,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
                 graphics_fallback.clone(),
                 Some(item.id),
                 &format!("{file} {library_name} #{}", item.id),
-                Some(format!("{library_name} {}", item.id)),
             ));
         }
     }
@@ -595,7 +585,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             string_fallback.clone(),
             None,
             &file,
-            Some(file.clone()),
         ));
     }
 
@@ -622,7 +611,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             help_fallback.clone(),
             None,
             file,
-            Some(file.clone()),
         ));
     }
 
@@ -641,7 +629,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
         formula_fallback.clone(),
         None,
         "formulas formulas.toml",
-        Some("Formulas".to_owned()),
     ));
     for (row, (field, _)) in project.formulas.items().into_iter().enumerate() {
         let label = crate::display::formula_label(&field);
@@ -658,7 +645,6 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             formula_fallback.clone(),
             None,
             &raw,
-            Some(raw.clone()),
         ));
     }
 
@@ -681,29 +667,43 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             schema_fallback.clone(),
             None,
             &format!("{table} schema"),
-            Some(table.clone()),
         ));
     }
 
     entries.extend(settings_entries());
 
-    // Duplicate display names in one group get what tells them apart in the
-    // dimmed detail column (key, map number or graphics entry number).
-    let mut counts: HashMap<(SearchGroup, String), usize> = HashMap::new();
-    for item in &entries {
-        *counts
+    // Duplicate display names in one group show what differs in words from the
+    // schema, or a plain position when nothing else distinguishes them.
+    let mut groups: HashMap<(SearchGroup, String), Vec<usize>> = HashMap::new();
+    for (index, item) in entries.iter().enumerate() {
+        groups
             .entry((item.group.clone(), item.lower_name.clone()))
-            .or_default() += 1;
+            .or_default()
+            .push(index);
     }
-    for item in &mut entries {
-        if counts
-            .get(&(item.group.clone(), item.lower_name.clone()))
-            .copied()
-            .unwrap_or(0)
-            > 1
-            && let Some(extra) = item.disambiguator.clone()
+    for indices in groups.into_values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let items: Vec<crate::display::DuplicateItem> = indices
+            .iter()
+            .map(|&index| match &entries[index].doc {
+                Some(DocKey::Record { table, key }) => crate::display::DuplicateItem::Record {
+                    table: table.clone(),
+                    key: key.clone(),
+                },
+                Some(DocKey::Map(key)) => crate::display::DuplicateItem::Map(key.clone()),
+                Some(DocKey::Quest(key)) => crate::display::DuplicateItem::Quest(key.clone()),
+                _ => crate::display::DuplicateItem::Other,
+            })
+            .collect();
+        for (index, extra) in indices
+            .into_iter()
+            .zip(crate::display::duplicate_details(project, &items))
         {
-            item.detail = format!("{} \u{00b7} {extra}", item.kind);
+            if !extra.is_empty() {
+                entries[index].detail = format!("{} \u{00b7} {extra}", entries[index].kind);
+            }
         }
     }
     entries
@@ -715,6 +715,7 @@ fn group_order(mode: SearchMode, group: &SearchGroup) -> i32 {
         _ => 0,
     };
     let project_order = match group {
+        SearchGroup::BestMatches => -1,
         SearchGroup::Table(_) => 10 + table_rank,
         SearchGroup::Maps => 100,
         SearchGroup::Quests => 110,
@@ -776,32 +777,80 @@ fn subsequence_rank(haystack: &str, needle: &str) -> Option<i32> {
     Some(1000 + gaps * 3 + last as i32)
 }
 
-fn entry_rank(item: &SearchEntry, needle: &str) -> Option<i32> {
+/// A match rank and whether it is only a loose (letter-by-letter) command match.
+#[derive(Debug, Clone, Copy)]
+struct EntryMatch {
+    rank: i32,
+    loose: bool,
+}
+
+fn word_rank(item: &SearchEntry, word: &str) -> Option<i32> {
     let mut best: Option<i32> = None;
     let mut consider = |rank: Option<i32>| {
         if let Some(rank) = rank {
             best = Some(best.map_or(rank, |current| current.min(rank)));
         }
     };
-    consider(match_rank(&item.lower_name, needle));
+    consider(match_rank(&item.lower_name, word));
     if !item.lower_key.is_empty() {
-        consider(match_rank(&item.lower_key, needle).map(|rank| rank + 5));
+        consider(match_rank(&item.lower_key, word).map(|rank| rank + 5));
     }
     if !item.lower_terms.is_empty() && item.lower_terms != item.lower_name {
-        consider(match_rank(&item.lower_terms, needle).map(|rank| rank + 20));
+        consider(match_rank(&item.lower_terms, word).map(|rank| rank + 20));
     }
     if let Some(id) = item.id {
-        let id_text = if needle.starts_with('#') {
+        let id_text = if word.starts_with('#') {
             format!("#{id}")
         } else {
             item.id_digits.clone()
         };
-        consider(match_rank(&id_text, needle).map(|rank| rank + 30));
-    }
-    if best.is_none() && matches!(item.group, SearchGroup::Commands) {
-        return subsequence_rank(&item.lower_name, needle);
+        consider(match_rank(&id_text, word).map(|rank| rank + 30));
     }
     best
+}
+
+fn entry_rank(item: &SearchEntry, needle: &str) -> Option<EntryMatch> {
+    let words: Vec<&str> = needle.split_whitespace().collect();
+    if words.is_empty() {
+        return None;
+    }
+    let mut total = 0i32;
+    let mut all_direct = true;
+    for word in &words {
+        let Some(rank) = word_rank(item, word) else {
+            all_direct = false;
+            break;
+        };
+        total = total.saturating_add(rank);
+    }
+    if all_direct {
+        let mut rank = total;
+        if item.lower_name == needle {
+            // An exact name always comes first.
+            rank = -1_000_000;
+        } else if item.lower_name.starts_with(needle) {
+            rank = rank.saturating_sub(60);
+        } else if match_rank(&item.lower_name, needle).is_some() {
+            rank = rank.saturating_sub(30);
+        }
+        return Some(EntryMatch { rank, loose: false });
+    }
+    if matches!(item.group, SearchGroup::Commands) {
+        let compact: String = words.concat();
+        let rank = match (
+            subsequence_rank(&item.lower_name, needle),
+            subsequence_rank(&item.lower_name, &compact),
+        ) {
+            (Some(left), Some(right)) => Some(left.min(right)),
+            (Some(rank), None) | (None, Some(rank)) => Some(rank),
+            (None, None) => None,
+        }?;
+        return Some(EntryMatch {
+            rank: 500_000 + rank,
+            loose: true,
+        });
+    }
+    None
 }
 
 fn compute_results(state: &mut SearchState) {
@@ -859,23 +908,73 @@ fn compute_results(state: &mut SearchState) {
             }
         }
     } else {
-        let mut buckets: Vec<(SearchGroup, Vec<(i32, usize)>)> = Vec::new();
+        let mut matches: Vec<(usize, EntryMatch)> = Vec::new();
         for (index, entry) in state.entries.iter().enumerate() {
             if command_only && !matches!(entry.group, SearchGroup::Commands) {
                 continue;
             }
-            let Some(rank) = entry_rank(entry, &needle) else {
-                continue;
-            };
-            if let Some((_, members)) = buckets.iter_mut().find(|(group, _)| group == &entry.group)
-            {
-                members.push((rank, index));
-            } else {
-                buckets.push((entry.group.clone(), vec![(rank, index)]));
+            if let Some(matched) = entry_rank(entry, &needle) {
+                matches.push((index, matched));
             }
         }
-        buckets.sort_by_key(|(group, _)| group_order(state.mode, group));
-        for (group, mut members) in buckets {
+        let mut best_order: Vec<usize> = (0..matches.len()).collect();
+        best_order.sort_by_key(|&position| {
+            let (index, matched) = matches[position];
+            let entry = &state.entries[index];
+            (matched.rank, group_order(state.mode, &entry.group), index)
+        });
+        let best: Vec<usize> = best_order
+            .iter()
+            .take(BEST_MATCH_LIMIT)
+            .map(|&position| matches[position].0)
+            .collect();
+        let best_set: BTreeSet<usize> = best.iter().copied().collect();
+        if !best.is_empty() {
+            rows.push(SearchRow::Heading(SearchGroup::BestMatches.title()));
+            for &index in &best {
+                rows.push(SearchRow::Entry(index));
+                shown.push(index);
+            }
+        }
+        let mut regular: Vec<(SearchGroup, Vec<(i32, usize)>)> = Vec::new();
+        let mut loose: Vec<(i32, usize)> = Vec::new();
+        for &(index, matched) in &matches {
+            if best_set.contains(&index) {
+                continue;
+            }
+            let entry = &state.entries[index];
+            if matched.loose {
+                loose.push((matched.rank, index));
+                continue;
+            }
+            if let Some((_, members)) = regular.iter_mut().find(|(group, _)| group == &entry.group)
+            {
+                members.push((matched.rank, index));
+            } else {
+                regular.push((entry.group.clone(), vec![(matched.rank, index)]));
+            }
+        }
+        regular.sort_by_key(|(group, _)| group_order(state.mode, group));
+        let had_loose = !loose.is_empty();
+        if had_loose {
+            if let Some((_, members)) = regular
+                .iter_mut()
+                .find(|(group, _)| matches!(group, SearchGroup::Commands))
+            {
+                members.append(&mut loose);
+            } else {
+                regular.push((SearchGroup::Commands, std::mem::take(&mut loose)));
+            }
+        }
+        if had_loose
+            && let Some(position) = regular
+                .iter()
+                .position(|(group, _)| matches!(group, SearchGroup::Commands))
+        {
+            let commands = regular.remove(position);
+            regular.push(commands);
+        }
+        for (group, mut members) in regular {
             members.sort_by_key(|&(rank, index)| (rank, index));
             rows.push(SearchRow::Heading(group.title()));
             for (_, index) in members {
