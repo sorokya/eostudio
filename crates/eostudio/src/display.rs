@@ -1869,6 +1869,8 @@ fn role_label(role: &Role) -> String {
         Role::TalkMessage => "talk message",
         Role::MapWidth => "map width",
         Role::MapHeight => "map height",
+        Role::MapRelogX => "map relog X",
+        Role::MapRelogY => "map relog Y",
         Role::MapMusic => "map music",
         Role::Direction => "direction",
     }

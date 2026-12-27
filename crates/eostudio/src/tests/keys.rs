@@ -496,6 +496,8 @@ fn f6_cycles_focus_between_panes_and_shift_f6_reverses() {
             || name == "Entity List"
             || name == "Map Properties"
             || name == "Graphics"
+            || name == "Recent tiles"
+            || name == "Map Minimap"
             || name.contains("Layer")
             || name.contains("Tile")),
         "F6 reaches the map right dock: {visited:?}"

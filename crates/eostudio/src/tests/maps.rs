@@ -1,5 +1,6 @@
 use super::harness::*;
 use crate::map_edit::layers::LayerId;
+use crate::map_edit::select;
 use crate::map_edit::tools::Tool;
 
 #[test]
@@ -3123,7 +3124,8 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
         "selection size appears in the status strip: {context:?}"
     );
 
-    // Interior of the selection shows a move cursor; an edge shows a resize cursor.
+    // Interior of the selection shows a move cursor; a small edge handle shows
+    // a resize cursor (a tile edge away from the handle stays a move).
     let (middle, _) = m47_v1_map_tile_point(&h, &doc, center).expect("center visible");
     h.pointer_move(middle);
     let _ = h.render();
@@ -3134,8 +3136,25 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
     let _ = h.render();
     assert_eq!(
         h.cursor(),
+        bevel::Cursor::Move,
+        "a tile edge away from a small handle moves the selection"
+    );
+    let left_handle = {
+        let map = m47_v1_map_doc(&h, &doc).expect("map doc");
+        let selection = map.edit.selection.expect("selection");
+        let rect = h.widget_rect(map.viewport).expect("map viewport");
+        let (_, (hx, hy)) = select::handle_screen_positions(selection, map)
+            .into_iter()
+            .find(|(handle, _)| *handle == select::Handle::Left)
+            .expect("left resize handle");
+        Point::new(rect.x + hx, rect.y + hy)
+    };
+    h.pointer_move(left_handle);
+    let _ = h.render();
+    assert_eq!(
+        h.cursor(),
         bevel::Cursor::ResizeHorizontal,
-        "selection edge resizes"
+        "a small left handle resizes horizontally"
     );
 
     // Paste preview reports its size and target and cancels with Esc.
@@ -3173,9 +3192,10 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
             .paste_preview
             .is_none()
     );
+    let expected_hint = format!("{} · Layers: All Layers", map_doc::SELECT_HINT);
     assert_eq!(
         h.ui()[status].text(map_doc::PANEL_SPECIALS),
-        Some(map_doc::SELECT_HINT)
+        Some(expected_hint.as_str())
     );
 
     // Right-drag panning shows a grabbing cursor while held and restores it after.

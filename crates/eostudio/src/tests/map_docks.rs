@@ -463,11 +463,14 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         open.project.map_documents[&map_key].clone()
     };
     let expected_clipped = properties::clipped_entities(&old_map, &schema, new_width, new_height);
+    let open = h.app().open.as_ref().expect("open project");
     let plan = edit::plan_map_resize(
-        &h.app().open.as_ref().expect("open project").project,
+        &open.project,
+        &open.refs,
         &map_key,
         new_width,
         new_height,
+        edit::MapResizeAnchor::TopLeft,
     )
     .expect("resize plan");
     assert_eq!(
@@ -1493,23 +1496,43 @@ fn w3_minimap_geometry_and_viewport_rectangle() {
     assert!(geometry.y + geometry.height <= 220);
     assert_eq!(geometry.cells_x, 81);
     assert_eq!(geometry.cells_y, 61);
-    assert_eq!(geometry.tile_origin((0, 0)), (geometry.x, geometry.y));
+    // The map is drawn as an isometric diamond (about 2:1 bounding box).
+    let ratio = f64::from(geometry.width) / f64::from(geometry.height);
+    assert!(
+        (1.8..=2.2).contains(&ratio),
+        "minimap diamond keeps the map's 2:1 iso proportions: {geometry:?}"
+    );
     let last = (geometry.cells_x - 1, geometry.cells_y - 1);
-    assert_eq!(
-        geometry.point_to_tile(Point::new(geometry.x, geometry.y)),
-        (0, 0)
+    let top_left = geometry.tile_origin((0, 0));
+    let left = geometry.tile_origin((0, last.1));
+    let right = geometry.tile_origin((last.0, 0));
+    let bottom_right = geometry.tile_origin(last);
+    assert_eq!(top_left.1, geometry.y, "top tile starts at the top edge");
+    assert_eq!(left.0, geometry.x, "left tile starts at the left edge");
+    assert!(
+        right.0 > top_left.0 && bottom_right.1 > left.1,
+        "projection spreads tiles diagonally"
     );
-    let bottom_right = geometry.tile_origin((geometry.cells_x, geometry.cells_y));
-    assert_eq!(
-        geometry.point_to_tile(Point::new(
-            (bottom_right.0 - 1).max(geometry.x),
-            (bottom_right.1 - 1).max(geometry.y)
-        )),
-        last
-    );
+    let units = (geometry.cells_x + geometry.cells_y) as f64;
+    let dx = f64::from(geometry.width) / units;
+    let dy = f64::from(geometry.height) / units;
+    for tile in [(0, 0), (3, 4), last] {
+        let (ox, oy) = geometry.tile_origin(tile);
+        let center = Point::new(
+            (f64::from(ox) + dx).round() as i32,
+            (f64::from(oy) + dy).round() as i32,
+        );
+        assert_eq!(
+            geometry.point_to_tile(center),
+            tile,
+            "diamond centre round-trips to {tile:?}"
+        );
+    }
     let cell = geometry.tile_rect(3, 4, 3, 4);
     assert!(cell.width >= 1 && cell.height >= 1);
     assert!(cell.x >= geometry.x && cell.y >= geometry.y);
+    assert!(cell.right() <= geometry.x + geometry.width);
+    assert!(cell.bottom() <= geometry.y + geometry.height);
     assert!(
         crate::map_edit::minimap::geometry((16, 16), 80, 60).is_none(),
         "a canvas too small for any margin has no geometry"
@@ -2132,4 +2155,912 @@ fn w3_docs_split_keeps_map_docks_with_a_side_by_side_map_and_record() {
         h.ui()[dock].document_group_of(&item_doc.panel_id()),
         Some(1)
     );
+}
+
+// ---------------------------------------------------------------------------
+// r2-mapbuild: Entity List empty/open and Leads Here
+// ---------------------------------------------------------------------------
+
+fn r2_mb_entity_list_map(
+    schema: &Schema,
+    name: &str,
+    npc_key: Option<&Key>,
+    warp_to: Option<(&Key, (i32, i32))>,
+    item_key: Option<&Key>,
+) -> map_model::MapDocument {
+    let mut map = map_model::MapDocument::empty(schema);
+    map_model::set_map_name(&mut map, schema, name);
+    map_model::set_map_size(&mut map, schema, 6, 6);
+    if let Some(npc_key) = npc_key {
+        let npc_layer = entity_layer_by_role(schema, "npc_spawn").unwrap();
+        let mut record = map_model::entity_record(schema, &npc_layer.key, &[]);
+        map_model::set_entity_coord(npc_layer, &mut record, 2, 2);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "npc",
+            Value::Ref(RefValue::Key(npc_key.clone())),
+        );
+        map.entity_layers
+            .entry(npc_layer.key.clone())
+            .or_default()
+            .push(record);
+    }
+    if let Some((dest_key, (dx, dy))) = warp_to {
+        let warp_layer = entity_layer_by_role(schema, "warp").unwrap();
+        let mut record = map_model::entity_record(schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(warp_layer, &mut record, 1, 1);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.map",
+            Value::Ref(RefValue::Key(dest_key.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.x",
+            Value::Int(i64::from(dx)),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.y",
+            Value::Int(i64::from(dy)),
+        );
+        map.entity_layers
+            .entry(warp_layer.key.clone())
+            .or_default()
+            .push(record);
+    }
+    if let Some(item_key) = item_key {
+        let item_layer = entity_layer_by_role(schema, "item_spawn").unwrap();
+        let mut record = map_model::entity_record(schema, &item_layer.key, &[]);
+        map_model::set_entity_coord(item_layer, &mut record, 3, 3);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &item_layer.fields,
+            "item",
+            Value::Ref(RefValue::Key(item_key.clone())),
+        );
+        map.entity_layers
+            .entry(item_layer.key.clone())
+            .or_default()
+            .push(record);
+    }
+    map
+}
+
+#[test]
+fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
+    let temp = TempDir::new("r2-mb-docks");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "R2 Mapbuild Docks").expect("preset");
+    let schema = project.map_schema().expect("maps schema").clone();
+
+    // A minimal NPC and a teleport item that leads to the destination map.
+    let npc_key = Key::new("guide").unwrap();
+    let npc_schema = project.schema("npcs").unwrap().clone();
+    let mut npc = eostudio_core::project::blank_record(&npc_schema);
+    npc.insert("name".into(), Value::Str("Guide".into()));
+    project.insert_record("npcs", npc_key.clone(), npc);
+
+    let dest_key = Key::new("dest_map").unwrap();
+    let source_key = Key::new("source_map").unwrap();
+    let empty_key = Key::new("empty_map").unwrap();
+
+    let item_key = Key::new("warp_scroll").unwrap();
+    let item_schema = project.schema("items").unwrap().clone();
+    let mut item = eostudio_core::project::blank_record(&item_schema);
+    item.insert("name".into(), Value::Str("Warp Scroll".into()));
+    item.insert("type".into(), Value::Enum("Teleport".into()));
+    item.insert("spec1".into(), Value::Int(0));
+    item.insert("spec2".into(), Value::Int(3));
+    item.insert("spec3".into(), Value::Int(4));
+    project.insert_record("items", item_key.clone(), item);
+
+    let inn_key = Key::new("test_inn").unwrap();
+    let inn_schema = project.schema("inns").unwrap().clone();
+    let mut inn = eostudio_core::project::blank_record(&inn_schema);
+    inn.insert("name".into(), Value::Str("Test Inn".into()));
+    inn.insert(
+        "spawn_map".into(),
+        Value::Ref(RefValue::Key(dest_key.clone())),
+    );
+    inn.insert("spawn_x".into(), Value::Int(1));
+    inn.insert("spawn_y".into(), Value::Int(2));
+    inn.insert(
+        "sleep_map".into(),
+        Value::Ref(RefValue::Key(dest_key.clone())),
+    );
+    inn.insert("sleep_x".into(), Value::Int(3));
+    inn.insert("sleep_y".into(), Value::Int(4));
+    project.insert_record("inns", inn_key.clone(), inn);
+
+    let dest_map = r2_mb_entity_list_map(&schema, "Dest Map", None, None, None);
+    let source_map = r2_mb_entity_list_map(
+        &schema,
+        "Source Map",
+        Some(&npc_key),
+        Some((&dest_key, (2, 2))),
+        Some(&item_key),
+    );
+    let empty_map = r2_mb_entity_list_map(&schema, "Empty Map", None, None, None);
+    project.insert_map_document(dest_key.clone(), dest_map);
+    project.insert_map_document(source_key.clone(), source_map);
+    project.insert_map_document(empty_key.clone(), empty_map);
+
+    let quest_key = Key::new("visit_dest").unwrap();
+    project.insert_quest(
+        quest_key.clone(),
+        eostudio_core::project::QuestSource {
+            dialect: eostudio_core::project::QuestDialect::Original,
+            text: "questname \"Visit Dest\"\nstate Begin\n{\n\trule EnterMap( @map:dest_map ) goto End\n}\nstate Extra\n{\n\trule EnterMap( @map:dest_map ) goto End\n}\nstate End\n{\n}\n"
+                .to_owned(),
+        },
+    );
+    let root = project_dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save project");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project_open(&mut h);
+
+    let source_doc = m47_v1_open_map(&mut h, &source_key);
+    let _ = h.render();
+    let (tree, filter, empty_label, panel) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.tree, dock.filter, dock.empty, dock.panel)
+    };
+    assert_eq!(
+        h.ui()[empty_label].caption(),
+        "",
+        "populated map has no empty message"
+    );
+    // Ctrl+A in the Entity List filter selects its text, not the whole map.
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    h.ui()[filter].set_text("Guide");
+    let _ = h.render();
+    h.focus_widget(filter);
+    let _ = h.render();
+    h.press_key(BevelKey::Char('a'), Modifiers::CTRL);
+    let _ = h.render();
+    h.type_text("x");
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[filter].text(),
+        "x",
+        "Ctrl+A selected the filter text before typing"
+    );
+    assert_ne!(
+        m47_v1_map_doc(&h, &source_doc)
+            .expect("source map")
+            .edit
+            .selection,
+        Some(crate::map_edit::select::Selection {
+            x0: 0,
+            y0: 0,
+            x1: 5,
+            y1: 5
+        }),
+        "Ctrl+A in the filter did not select the whole map"
+    );
+    h.send(Msg::Map(MapMsg::EntityFilter {
+        doc: source_doc.clone(),
+        text: String::new(),
+    }));
+    let _ = h.render();
+    // Clicking an Entity List row edits in place and switches to Select even
+    // when another tool was active.
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: source_doc.clone(),
+        edit: crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
+    }));
+    let _ = h.render();
+    let warp_row = entity_list::collect_entities(
+        &h.app().open.as_ref().unwrap().project,
+        &h.app().open.as_ref().unwrap().project.map_documents[&source_key],
+        &schema,
+    )
+    .into_iter()
+    .find(|row| row.layer_label == "Warps")
+    .expect("warp row");
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    let warp_node = h.ui()[tree].find(&warp_row.key).expect("warp node");
+    let warp_point = tree_node_point(&mut h, tree, warp_node).expect("warp row point");
+    h.click(warp_point);
+    let _ = h.render();
+    let editing = m47_v1_map_doc(&h, &source_doc)
+        .expect("source map open")
+        .edit
+        .editing
+        .as_ref()
+        .expect("row click edits the entity in place")
+        .clone();
+    assert_eq!(editing.tile, (1, 1));
+    assert_eq!(
+        m47_v1_map_doc(&h, &source_doc).unwrap().edit.tool,
+        crate::map_edit::tools::Tool::Select,
+        "choosing an Entity List row switches to Select instead of painting with Brush"
+    );
+    let editing_title = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        palette
+            .help_title
+            .map(|label| h.ui()[label].caption().to_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(editing_title, "Editing warp at 1, 1");
+
+    // Enter/double-click opens an NPC, an item or the destination map.
+    let open_node = |h: &mut Harness<App>, key: &str| {
+        let node = h.ui()[tree].find(key).expect("row node");
+        h.send(Msg::Map(MapMsg::EntityOpen {
+            doc: source_doc.clone(),
+            node,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+    };
+    open_node(&mut h, &warp_row.key);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.map_documents.contains_key(&dest_key)),
+        "destination map exists"
+    );
+    let dest_doc = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == DocKey::Map(dest_key.clone()))
+        .expect("Entity List opens the warp destination map");
+    assert_eq!(
+        dest_doc.map.as_ref().expect("dest map view").center,
+        (2, 2),
+        "destination map opens centred on the warp destination tile"
+    );
+    // Filtering out every row says so (back on the source map's Entity List).
+    h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::EntityFilter {
+        doc: source_doc.clone(),
+        text: "nothing-matches".into(),
+    }));
+    let _ = h.render();
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    assert!(
+        h.ui()[empty_label].is_visible(),
+        "filtered-out Entity List shows its empty message"
+    );
+    assert!(
+        h.ui()[empty_label].caption().contains("No entities match"),
+        "filtered-out message explains the filter: {:?}",
+        h.ui()[empty_label].caption()
+    );
+    h.send(Msg::Map(MapMsg::EntityFilter {
+        doc: source_doc.clone(),
+        text: String::new(),
+    }));
+    let _ = h.render();
+    let rows = entity_list::collect_entities(
+        &h.app().open.as_ref().unwrap().project,
+        &h.app().open.as_ref().unwrap().project.map_documents[&source_key],
+        &schema,
+    );
+    let npc_row = rows
+        .iter()
+        .find(|row| row.layer_label == "NPC Spawns")
+        .unwrap();
+    let item_row = rows
+        .iter()
+        .find(|row| row.layer_label == "Item Spawns")
+        .unwrap();
+    open_node(&mut h, &npc_row.key);
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "npcs".into(),
+                    key: npc_key.clone(),
+                }
+        }),
+        "Entity List opens the NPC record"
+    );
+    // Return to the source map for the item row.
+    h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
+    let _ = h.render();
+    let item_node = h.ui()[tree].find(&item_row.key).expect("item row node");
+    h.send(Msg::Map(MapMsg::EntityOpen {
+        doc: source_doc.clone(),
+        node: item_node,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "items".into(),
+                    key: item_key.clone(),
+                }
+        }),
+        "Entity List opens the item record"
+    );
+
+    // Empty map Entity List says it has no entities.
+    let empty_doc = m47_v1_open_map(&mut h, &empty_key);
+    let _ = h.render();
+    let _ = h.render();
+    let dock = h.app().entity_list_dock.as_ref().expect("dock");
+    let empty_label = dock.empty;
+    assert!(
+        h.ui()[empty_label].is_visible(),
+        "an empty map's Entity List shows its message"
+    );
+    assert_eq!(h.ui()[empty_label].caption(), "This map has no entities");
+    let _ = empty_doc;
+
+    // Leads Here: the warp, the quest and the teleport item lead to dest_map.
+    let dest_doc = m47_v1_open_map(&mut h, &dest_key);
+    let _ = h.render();
+    let _ = h.render();
+    let (props_panel, leads_list, leads) = {
+        let props = h.app().properties_dock.as_ref().expect("properties dock");
+        (props.panel, props.leads_list, props.leads.clone())
+    };
+    let warp_lead = leads
+        .iter()
+        .position(|lead| lead.kind == "Warp" && lead.name == "Source Map")
+        .expect("warp lead");
+    assert_eq!(leads[warp_lead].tile, Some((1, 1)));
+    let quest_leads: Vec<&crate::map_edit::properties::LeadEntry> =
+        leads.iter().filter(|lead| lead.kind == "Quest").collect();
+    assert_eq!(quest_leads.len(), 1, "a quest is listed once");
+    let quest_lead = leads
+        .iter()
+        .position(|lead| lead.kind == "Quest")
+        .expect("quest lead");
+    assert!(leads[quest_lead].name.contains("Visit Dest"));
+    assert!(
+        leads[quest_lead].name.contains("Begin") || leads[quest_lead].name.contains("Extra"),
+        "the quest lead names its state: {}",
+        leads[quest_lead].name
+    );
+    let inn_spawn = leads
+        .iter()
+        .position(|lead| {
+            lead.kind == "Inns" && lead.name == "Test Inn" && lead.tile == Some((1, 2))
+        })
+        .expect("inn spawn coordinate is a lead");
+    assert!(
+        leads.iter().any(|lead| lead.kind == "Inns"
+            && lead.name == "Test Inn"
+            && lead.tile == Some((3, 4))),
+        "the inn's sleep coordinate is listed under the table's own label"
+    );
+    let inn_row = leads
+        .iter()
+        .position(|lead| {
+            lead.kind == "Inns"
+                && lead.target
+                    == crate::map_edit::properties::LeadTarget::Record {
+                        table: "inns".to_owned(),
+                        key: inn_key.clone(),
+                    }
+        })
+        .expect("inn lead record target");
+    assert_eq!(h.ui()[leads_list].len(), leads.len());
+    let inn_text = h.ui()[leads_list].item(inn_spawn).text(0).to_owned();
+    assert!(
+        inn_text.contains("Inns: Test Inn"),
+        "inn row shows its table label: {inn_text:?}"
+    );
+    // Row 0's Name and Tile columns show the name and tile.
+    let warp_first = leads.iter().position(|lead| lead.kind == "Warp").unwrap();
+    let text = h.ui()[leads_list].item(warp_first).text(0).to_owned();
+    assert!(
+        text.contains("Source Map"),
+        "lead row names the source: {text}"
+    );
+    // Clicking a lead row goes there: warp -> source map centred on its tile.
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::LeadActivate {
+        doc: dest_doc.clone(),
+        row: warp_lead,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let source_view = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == DocKey::Map(source_key.clone()))
+        .and_then(|document| document.map.as_ref())
+        .expect("source map opened by lead");
+    assert_eq!(
+        source_view.center,
+        (1, 1),
+        "lead click centres the warp tile"
+    );
+    // Clicking an inn lead opens the inn record.
+    h.send(Msg::Document(DocumentMsg::Activate(dest_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::LeadActivate {
+        doc: dest_doc.clone(),
+        row: inn_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "inns".to_owned(),
+                    key: inn_key.clone(),
+                }
+        }),
+        "clicking an inn lead opens the inn record"
+    );
+    let _ = filter;
+    let _ = item_key;
+}
+
+#[test]
+fn r2_mb_leads_here_lists_and_opens_teleport_item() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2 leads item test: test data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r2 leads item test: client test data missing");
+        return;
+    };
+    let temp = TempDir::new("r2-mb-leads-item");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let items = project.tables.get("items").expect("items table");
+    let map_key_of = |record: &Record| -> Option<Key> {
+        match record.get("spec1")? {
+            Value::Ref(RefValue::Key(key)) if project.map_documents.contains_key(key) => {
+                Some(key.clone())
+            }
+            Value::Int(id) if *id > 0 => u32::try_from(*id)
+                .ok()
+                .and_then(|id| project.lock.table("maps").and_then(|lock| lock.key_of(id)))
+                .filter(|key| project.map_documents.contains_key(key.as_str()))
+                .cloned(),
+            Value::Ref(RefValue::Dangling(id)) => project
+                .lock
+                .table("maps")
+                .and_then(|lock| lock.key_of(*id))
+                .filter(|key| project.map_documents.contains_key(key.as_str()))
+                .cloned(),
+            _ => None,
+        }
+    };
+    let (item_key, dest_key, old_name) = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .find_map(|key| {
+            let record = items.get(&key)?;
+            if !matches!(record.get("type"), Some(Value::Enum(kind)) if kind == "Teleport") {
+                return None;
+            }
+            let dest = map_key_of(record)?;
+            let name = match record.get("name")? {
+                Value::Str(name) => name.clone(),
+                _ => return None,
+            };
+            Some((key, dest, name))
+        })
+        .expect("a teleport scroll with a destination map");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let dest_doc = m47_v1_open_map(&mut h, &dest_key);
+    let _ = h.render();
+    let _ = h.render();
+    let (props_panel, leads_list, leads) = {
+        let props = h.app().properties_dock.as_ref().expect("properties dock");
+        (props.panel, props.leads_list, props.leads.clone())
+    };
+    let item_row = leads
+        .iter()
+        .position(|lead| {
+            lead.kind == "Items"
+                && lead.target
+                    == crate::map_edit::properties::LeadTarget::Record {
+                        table: "items".to_owned(),
+                        key: item_key.clone(),
+                    }
+        })
+        .expect("Leads Here lists the teleport item");
+    assert!(
+        leads[item_row].name.contains(&old_name),
+        "item lead uses its display name: {:?}",
+        leads[item_row]
+    );
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    let row_text = h.ui()[leads_list].item(item_row).text(0).to_owned();
+    assert!(
+        row_text.contains(&old_name),
+        "Leads Here row names the item: {row_text:?}"
+    );
+    let tile_text = h.ui()[leads_list].item(item_row).text(1).to_owned();
+    assert!(
+        tile_text.starts_with('(') && tile_text.ends_with(')'),
+        "Leads Here row shows the item's tile: {tile_text:?}"
+    );
+
+    // A project revision refreshes the cached Leads Here list.
+    let renamed = "Renamed Warp Scroll";
+    let command = Command::SetValue {
+        target: RecordRef::new("items", item_key.clone()),
+        path: eostudio_core::edit::FieldPath::new("name"),
+        old: Value::Str(old_name),
+        new: Value::Str(renamed.to_owned()),
+    };
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: dest_doc.clone(),
+        command,
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (panel, leads_list, leads) = {
+        let props = h.app().properties_dock.as_ref().expect("properties dock");
+        (props.panel, props.leads_list, props.leads.clone())
+    };
+    let item_row = leads
+        .iter()
+        .position(|lead| lead.kind == "Items" && lead.name == renamed)
+        .expect("Leads Here refreshes after the item is renamed");
+    let _ = (panel, leads_list);
+
+    // Clicking the item lead opens its record editor.
+    h.send(Msg::Map(MapMsg::LeadActivate {
+        doc: dest_doc.clone(),
+        row: item_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "items".to_owned(),
+                    key: item_key.clone(),
+                }
+        }),
+        "clicking the item lead opens the item record"
+    );
+}
+
+#[test]
+fn r2_mappaint_minimap_average_fill_colors_diamond_and_frame_follows_pan() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r2-mappaint-minimap") else {
+        eprintln!("skipping r2 minimap color test: test data missing");
+        return;
+    };
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    let map = project.map_documents.get(&map_key).expect("map").clone();
+    let ground = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.graphic_layers.first())
+        .cloned()
+        .expect("ground layer");
+    let fill_field = ground.fill_field.clone().expect("ground layer fill field");
+    let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
+    let graphics = crate::map_edit::palette::graphic_palette_graphics(&project, &ground);
+    let average = |graphic: i32| -> Option<[u8; 3]> {
+        let resource = u32::try_from(graphic + ground.resource_offset).ok()?;
+        crate::map_edit::minimap::average_bitmap_color(&source, &ground.gfx, resource)
+    };
+    let fill_graphic = graphics
+        .iter()
+        .copied()
+        .find(|graphic| average(*graphic).is_some())
+        .expect("a decodable ground graphic");
+    let other_graphic = graphics
+        .iter()
+        .copied()
+        .find(|graphic| *graphic != fill_graphic && average(*graphic).is_some())
+        .expect("a second decodable ground graphic");
+    let mut test_map = map.clone();
+    test_map
+        .header
+        .insert(fill_field, Value::Int(i64::from(fill_graphic)));
+    let width = map_width(&test_map, &schema);
+    let height = map_height(&test_map, &schema);
+    let tile = (0..=width)
+        .flat_map(|x| (0..=height).map(move |y| (x, y)))
+        .find(|&(x, y)| map_model::graphic_cell(&test_map, &ground.key, x, y).is_none())
+        .unwrap_or((2, 2));
+    let expected_fill = average(fill_graphic).expect("fill average");
+    let mut colors = std::collections::HashMap::new();
+    assert_eq!(
+        crate::map_edit::minimap::tile_color(&test_map, &schema, tile, &source, &mut colors),
+        Some(bevel::Color::new(
+            expected_fill[0],
+            expected_fill[1],
+            expected_fill[2],
+            255
+        )),
+        "a fill-tile ground cell uses the average colour of the fill bitmap"
+    );
+    map_model::set_graphic_cell(
+        &mut test_map,
+        &ground.key,
+        tile.0,
+        tile.1,
+        Some(other_graphic),
+    );
+    let expected_other = average(other_graphic).expect("other average");
+    assert_eq!(
+        crate::map_edit::minimap::tile_color(&test_map, &schema, tile, &source, &mut colors),
+        Some(bevel::Color::new(
+            expected_other[0],
+            expected_other[1],
+            expected_other[2],
+            255
+        )),
+        "an explicit ground cell uses its own tile average"
+    );
+    map_model::set_graphic_cell(&mut test_map, &ground.key, tile.0, tile.1, Some(0));
+    assert_eq!(
+        crate::map_edit::minimap::tile_color(&test_map, &schema, tile, &source, &mut colors),
+        None,
+        "an explicit blank ground tile stays empty on the minimap"
+    );
+
+    // The view frame follows panning immediately, without waiting for the dock timer.
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+    let viewport = m47_v1_map_doc(&h, &doc).expect("map").viewport;
+    let rect = h.widget_rect(viewport).expect("viewport visible");
+    let start = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let (before_signature, before_frame, before_draws) = {
+        let dock = h.app().minimap_dock.as_ref().expect("Minimap dock");
+        let signature = dock
+            .last_signature
+            .as_ref()
+            .map(|signature| signature.camera);
+        let frame = crate::map_edit::minimap::viewport_rect(
+            dock.size,
+            width,
+            height,
+            m47_v1_map_doc(&h, &doc).expect("map"),
+        )
+        .expect("frame");
+        (signature, frame, dock.draw_count)
+    };
+    h.pointer_move(start);
+    h.mouse_button(MouseButton::Right, true);
+    let _ = h.render();
+    h.pointer_move(Point::new(start.x + 60, start.y + 30));
+    let _ = h.render();
+    let dock = h.app().minimap_dock.as_ref().expect("Minimap dock");
+    let after_signature = dock
+        .last_signature
+        .as_ref()
+        .map(|signature| signature.camera);
+    assert_ne!(
+        after_signature, before_signature,
+        "the minimap camera signature follows a live pan without waiting for a timer"
+    );
+    assert!(
+        dock.draw_count > before_draws,
+        "the minimap redraws its frame while panning"
+    );
+    let after_frame = crate::map_edit::minimap::viewport_rect(
+        dock.size,
+        width,
+        height,
+        m47_v1_map_doc(&h, &doc).expect("map"),
+    )
+    .expect("frame");
+    assert_ne!(
+        after_frame, before_frame,
+        "the minimap view frame moves with the panned map view"
+    );
+    h.mouse_button(MouseButton::Right, false);
+    let _ = h.render();
+}
+
+#[test]
+fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r2 minimap 1920 test: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r2 minimap 1920 test: client data missing");
+        return;
+    };
+    let temp = TempDir::new("r2-mappaint-minimap-1920");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_map_with_ground(&project)
+        .or_else(|| find_town_map(&project))
+        .expect("a map");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1920, 1080);
+    wait_project_open(&mut h);
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let pending = h
+            .app()
+            .minimap_dock
+            .as_ref()
+            .is_some_and(|dock| dock.pending_colors);
+        if !pending {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "minimap colours did not finish decoding"
+        );
+        source.wait_idle();
+        h.run_timers_after(crate::map_edit::minimap::COLOR_RETRY_INTERVAL);
+        let _ = h.render();
+    }
+    assert!(
+        !h.app()
+            .minimap_dock
+            .as_ref()
+            .expect("minimap dock")
+            .pending_colors,
+        "minimap colours are complete"
+    );
+    let canvas = h.app().minimap_dock.as_ref().expect("minimap dock").canvas;
+    let rect = h.widget_rect(canvas).expect("minimap canvas visible");
+    let image = h.render();
+    let mut colored = 0usize;
+    for y in rect.y.max(0)..rect.bottom().min(image.height as i32) {
+        for x in rect.x.max(0)..rect.right().min(image.width as i32) {
+            let pixel = image.pixel(x as u32, y as u32);
+            let rgb = [pixel[0], pixel[1], pixel[2]];
+            if rgb != [0x18, 0x1c, 0x20] && rgb != [0xff, 0xff, 0xff] && rgb != [0x20, 0xa0, 0xff] {
+                colored += 1;
+            }
+        }
+    }
+    assert!(
+        colored > 300,
+        "the 1920x1080 minimap draws the map's tile colours, not a blank image: {colored} colored pixels"
+    );
+    save_app_screenshot(&mut h, "r2-mappaint-minimap-1920x1080.png");
+
+    // A cold base-image build must not synchronously decode ground bitmaps.
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map = project.map_documents.get(&map_key).expect("map");
+    let root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open")
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let cold = crate::bitmap_source::AppBitmapSource::new(std::sync::Arc::new(NativeFs), root);
+    let (ms, pending) =
+        crate::map_edit::minimap::timed_base_image_build(map, &schema, (276, 224), &cold);
+    eprintln!("cold minimap build on {map_key}: {ms:.3} ms, pending={pending}");
+    assert!(
+        pending,
+        "a cold first minimap draw leaves missing bitmaps for background decoding"
+    );
+    cold.wait_idle();
+    let _ = doc;
+    drop(h);
+}
+
+#[test]
+fn r2_mappaint_minimap_pixel_sampling_fills_both_sizes_and_maps() {
+    let Some((h, _temp, _hooks, project)) = g1_import_project("r2-mappaint-minimap-pixels") else {
+        eprintln!("skipping r2 minimap pixel coverage test: test data missing");
+        return;
+    };
+    let schema = project.map_schema().expect("maps schema").clone();
+    let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
+    let aeven = find_town_map(&project).expect("Aeven");
+    let largest = project
+        .map_documents
+        .iter()
+        .max_by_key(|(_, map)| {
+            let w = map_model::map_width(map, &schema) + 1;
+            let h = map_model::map_height(map, &schema) + 1;
+            (w.saturating_mul(h), w.max(h))
+        })
+        .map(|(key, _)| key.clone())
+        .expect("largest map");
+    let background = [0x18, 0x1c, 0x20];
+    for (label, key) in [("aeven", aeven), ("largest", largest)] {
+        let map = project.map_documents.get(&key).expect("map");
+        let map_w = map_model::map_width(map, &schema);
+        let map_h = map_model::map_height(map, &schema);
+        for size in [(260, 200), (276, 224)] {
+            let mut colors = std::collections::HashMap::new();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let (pixels, geometry) = loop {
+                let (pixels, geometry, pending) = crate::map_edit::minimap::base_pixels_for_test(
+                    map,
+                    &schema,
+                    size,
+                    &source,
+                    &mut colors,
+                );
+                if !pending {
+                    break (pixels, geometry);
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "minimap tile colours did not finish decoding for {label} at {size:?}"
+                );
+                source.wait_idle();
+            };
+            let geometry = geometry.expect("minimap geometry");
+            let units = f64::from(geometry.cells_x + geometry.cells_y).max(1.0);
+            let dx = f64::from(geometry.width) / units;
+            let dy = f64::from(geometry.height) / units;
+            let (w, h) = size;
+            let mut checked = 0usize;
+            for py in 0..h {
+                for px in 0..w {
+                    let v = (f64::from(py) - f64::from(geometry.y)) / dy;
+                    let b = v - 1.0;
+                    let u = (f64::from(px) - f64::from(geometry.x)) / dx;
+                    let a = u - f64::from(geometry.cells_y);
+                    let tx = (a + b) * 0.5;
+                    let ty = (b - a) * 0.5;
+                    let well_inside = tx >= -0.25
+                        && tx <= map_w as f64 + 0.25
+                        && ty >= -0.25
+                        && ty <= map_h as f64 + 0.25;
+                    if !well_inside {
+                        continue;
+                    }
+                    let at = ((py as usize) * (w as usize) + px as usize) * 4;
+                    let pixel = [pixels[at], pixels[at + 1], pixels[at + 2]];
+                    assert_ne!(
+                        pixel, background,
+                        "{label} at {size:?}: pixel ({px},{py}) inside the map is background, not a tile colour"
+                    );
+                    checked += 1;
+                }
+            }
+            assert!(
+                checked > 1000,
+                "{label} at {size:?}: sampled enough interior pixels ({checked})"
+            );
+        }
+    }
 }

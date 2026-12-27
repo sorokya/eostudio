@@ -907,6 +907,10 @@ pub enum MapMsg {
         doc: DocKey,
         visible: bool,
     },
+    ToggleWalkability {
+        doc: DocKey,
+        visible: bool,
+    },
     CenterOn {
         doc: DocKey,
         tile: Option<(i32, i32)>,
@@ -922,9 +926,11 @@ pub enum MapMsg {
         doc: DocKey,
         edit: MapEditMsg,
     },
-    /// The pointer moved over a palette cell; sets the palette canvas tooltip.
+    /// The pointer moved over a palette cell; sets the palette canvas tooltip
+    /// and the larger preview strip's hovered value.
     PaletteHint {
         hint: String,
+        value: Option<i32>,
     },
     /// The Brush Shape dialog closed (clears its stored cell handles).
     BrushShapeResult {
@@ -944,6 +950,25 @@ pub enum MapMsg {
     EntityActivate {
         doc: DocKey,
         node: Option<NodeId>,
+    },
+    /// An Entity List row was opened with Enter or a double-click.
+    EntityOpen {
+        doc: DocKey,
+        node: NodeId,
+    },
+    /// A Map Properties "Leads Here" row was clicked.
+    LeadActivate {
+        doc: DocKey,
+        row: usize,
+    },
+    /// The context menu asked for a return warp for the warp at `tile`.
+    CreateReturnWarp {
+        doc: DocKey,
+        tile: (i32, i32),
+    },
+    /// The Create Return Warp prompt/conflict dialog closed.
+    ReturnWarpResult {
+        result: ModalResult,
     },
     /// A stacked Entity List row was expanded.
     EntityExpand {
@@ -972,7 +997,19 @@ pub enum MapMsg {
         doc: DocKey,
         width: i32,
         height: i32,
+        anchor: eostudio_core::edit::MapResizeAnchor,
         result: ModalResult,
+    },
+    /// An anchor cell was clicked in Map Properties.
+    ResizeAnchor {
+        doc: DocKey,
+        anchor: eostudio_core::edit::MapResizeAnchor,
+    },
+    /// Arrow keys moved the resize anchor focus cell.
+    ResizeAnchorMove {
+        doc: DocKey,
+        dx: i32,
+        dy: i32,
     },
     /// A Map Properties door-key grid cell was selected.
     DoorKeySelect {
@@ -1208,6 +1245,9 @@ pub enum MenuMsg {
     Paste,
     Delete,
     SelectNone,
+    SelectAll,
+    MirrorLeftRight,
+    MirrorTopBottom,
     Find,
     FindNext,
     FindPrevious,
@@ -1340,6 +1380,7 @@ pub enum ViewMsg {
     ToggleMapGrid,
     ToggleMapSpecs,
     ToggleMapMinimap,
+    ToggleMapWalkability,
     ToggleMapAnimate,
     ToggleMapOverlays,
     /// Main toolbar map tool radio buttons.
@@ -1542,6 +1583,9 @@ pub enum CommandMsg {
         command: Command,
         coalesce: bool,
     },
+    /// Test hook: apply a project-wide command on the project undo stack.
+    #[cfg(test)]
+    ApplyProjectForTest { command: Command, coalesce: bool },
 }
 
 /// Events from the generated record form.
