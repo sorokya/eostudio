@@ -717,12 +717,38 @@ pub fn reload_sheet_document(
 ) {
     let gfx = gfx_lib::library_number(&doc.file).and_then(|n| u16::try_from(n).ok());
     let stored = project.gfx_ids(&doc.file);
-    let frames = match gfx {
+    let old_frames = doc.frames.clone();
+    let mut frames = match gfx {
         Some(gfx) => gfx_sheet::sheet_frames(&doc.file, doc.entry_id, &stored, &|resource| {
             source.size(BitmapRef::new(gfx, resource))
         }),
         None => Vec::new(),
     };
+    // An unreadable or not-yet-written bitmap has no size, so `sheet_frames` skips its
+    // resources. Keep the frames we already knew for resources the project still stores, so
+    // a broken file on disk does not make frames vanish or move the selection onto another
+    // resource.
+    let stored_set: std::collections::BTreeSet<u32> = stored.iter().copied().collect();
+    let mut old_by_resource: std::collections::BTreeMap<u32, Vec<SheetFrame>> =
+        std::collections::BTreeMap::new();
+    for frame in old_frames {
+        old_by_resource
+            .entry(frame.resource)
+            .or_default()
+            .push(frame);
+    }
+    let present: std::collections::BTreeSet<u32> =
+        frames.iter().map(|frame| frame.resource).collect();
+    let mut reused = false;
+    for (resource, old) in old_by_resource {
+        if stored_set.contains(&resource) && !present.contains(&resource) {
+            frames.extend(old);
+            reused = true;
+        }
+    }
+    if reused {
+        frames.sort_by_key(|frame| frame.resource);
+    }
     let mut images = Vec::with_capacity(frames.len());
     for frame in &frames {
         let image = gfx.and_then(|gfx| {
@@ -1032,7 +1058,7 @@ pub fn build_gfx_sheet_document(
         Canvas::new()
             .focusable(true)
             .accessible_name("Frame grid")
-            .hint("Arrow keys move the selection; Ctrl+click selects several frames; Ctrl+wheel zooms; drop a PNG on a frame to replace it.")
+            .accessible_description("Arrow keys move the selection; Ctrl+click selects several frames; Ctrl+wheel zooms; drop a PNG on a frame to replace it.")
             .bounds(0, 0, 600, 400)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Down(MouseButton::Left) => Some(Msg::Gfx(GfxMsg::SheetClick {
@@ -1575,13 +1601,34 @@ impl App {
                 }
             }
             GfxMsg::SheetHover { doc, point } => {
-                let Some(sheet_doc) = project_doc(self, &doc) else {
-                    return;
+                let hint = {
+                    let Some(sheet_doc) = project_doc(self, &doc) else {
+                        return;
+                    };
+                    let hovered = point.and_then(|point| hit_frame(sheet_doc, point));
+                    let hint = match point {
+                        None => None,
+                        Some(_) => Some(match hovered.and_then(|index| sheet_doc.frames.get(index)) {
+                            Some(frame) => format!(
+                                "Frame {} of {}: {} \u{00b7} {} \u{00d7} {} px \u{00b7} Ctrl+click selects more",
+                                hovered.unwrap_or(0) + 1,
+                                sheet_doc.frames.len(),
+                                frame.caption,
+                                frame.rect.width,
+                                frame.rect.height
+                            ),
+                            None => "Arrow keys select frames \u{00b7} Ctrl+click selects more \u{00b7} Ctrl+wheel zooms".to_owned(),
+                        }),
+                    };
+                    if sheet_doc.hovered != hovered {
+                        sheet_doc.hovered = hovered;
+                        draw_canvas(ui, sheet_doc);
+                    }
+                    hint
                 };
-                let hovered = point.and_then(|point| hit_frame(sheet_doc, point));
-                if sheet_doc.hovered != hovered {
-                    sheet_doc.hovered = hovered;
-                    draw_canvas(ui, sheet_doc);
+                match hint {
+                    Some(hint) => self.set_status_hint(ui, &hint),
+                    None => self.clear_status_hint(ui),
                 }
             }
             GfxMsg::SheetKey { doc, event } => {
