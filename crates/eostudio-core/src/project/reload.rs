@@ -492,23 +492,60 @@ impl Project {
                 out.insert(path);
             }
         };
+        // Broken files can live under any folder, including folders whose
+        // model bucket returns early below.
+        for path in self.broken_files.keys() {
+            add(path.clone());
+        }
         let rest = prefix.strip_suffix('/').unwrap_or(prefix);
-        if let Some(after) = rest.strip_prefix(&format!("{GFX_DIR}/")) {
-            // Graphics paths are only `gfx/<file>/_meta.toml` and
-            // `gfx/<file>/<id>.png`: a folder below that level has no model files.
-            if after.is_empty() {
-                for (file, gfx) in &self.graphics.files {
+        if rest == GFX_DIR || rest.starts_with(&format!("{GFX_DIR}/")) {
+            let after = rest.strip_prefix(&format!("{GFX_DIR}/")).unwrap_or("");
+            let (file_filter, tail) = if rest == GFX_DIR {
+                (None, None)
+            } else {
+                match after.split_once('/') {
+                    Some((file, tail)) => (Some(file), Some(tail)),
+                    None => (Some(after), None),
+                }
+            };
+            // Ordinary graphics files live directly under `gfx/<file>/`; only
+            // a prefix at the folder or file level can contain them.
+            if tail.is_none() {
+                let files: Vec<(&String, &super::graphics::GfxFile)> = match file_filter {
+                    Some(file) => self
+                        .graphics
+                        .files
+                        .get_key_value(file)
+                        .map(|(file, gfx)| vec![(file, gfx)])
+                        .unwrap_or_default(),
+                    None => self.graphics.files.iter().collect(),
+                };
+                for (file, gfx) in files {
                     add(format!("{GFX_DIR}/{file}/_meta.toml"));
                     for id in gfx.bitmaps.keys() {
                         add(format!("{GFX_DIR}/{file}/{id}.png"));
                     }
                 }
-            } else if !after.contains('/')
-                && let Some(gfx) = self.graphics.files.get(after)
-            {
-                add(format!("{GFX_DIR}/{after}/_meta.toml"));
-                for id in gfx.bitmaps.keys() {
-                    add(format!("{GFX_DIR}/{after}/{id}.png"));
+            }
+            // Per-frame paint layers live under `gfx/<file>/layers/...`.
+            let layers_file = match (rest == GFX_DIR, file_filter, tail) {
+                (true, _, _) => Some(None),
+                (false, Some(file), None) => Some(Some(file)),
+                (false, Some(file), Some(tail))
+                    if tail == "layers" || tail.starts_with("layers/") =>
+                {
+                    Some(Some(file))
+                }
+                _ => None,
+            };
+            if let Some(file_filter) = layers_file {
+                for (key, frame) in &self.gfx_layers {
+                    if file_filter.is_some_and(|file| key.file != file) {
+                        continue;
+                    }
+                    for path in crate::gfx_layers::layer_stack_paths(key, frame.layers.len()) {
+                        add(path);
+                    }
                 }
             }
             return out;
@@ -521,7 +558,7 @@ impl Project {
         }
         if rest == PASSTHROUGH_DIR || rest.starts_with(&format!("{PASSTHROUGH_DIR}/")) {
             for relative in self.passthrough.keys() {
-                add(relative.clone());
+                add(format!("{PASSTHROUGH_DIR}/{relative}"));
             }
             return out;
         }
@@ -556,9 +593,6 @@ impl Project {
         if !rest.contains('/') {
             for path in [MANIFEST_FILE, LOCK_FILE, FORMULAS_FILE] {
                 add(path.to_owned());
-            }
-            for path in self.broken_files.keys() {
-                add(path.clone());
             }
         }
         // Record tables: `records/<key>.toml`; a deeper folder contains none.
@@ -2038,6 +2072,173 @@ mod tests {
 
         fn remove_file(&self, path: &str) -> Result<(), FsError> {
             self.inner.remove_file(path)
+        }
+    }
+
+    /// Plain reference: every path the model can know, regardless of any
+    /// bucket optimisation in `known_paths_under`.
+    fn all_known_paths(project: &Project) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for path in [
+            super::super::MANIFEST_FILE,
+            super::super::LOCK_FILE,
+            crate::formulas::FORMULAS_FILE,
+        ] {
+            out.insert(path.to_owned());
+        }
+        for (table, records) in &project.tables {
+            for key in records.keys() {
+                out.insert(format!("{table}/{key}.toml"));
+            }
+        }
+        for key in project.map_documents.keys() {
+            out.insert(format!("maps/{key}.toml"));
+        }
+        for (key, source) in &project.quests {
+            out.insert(format!("quests/{key}.{}", source.dialect.extension()));
+        }
+        for key in project.quest_meta.keys() {
+            out.insert(format!("quests/{key}.toml"));
+        }
+        for table in project.schemas.keys().chain(project.schema_files.keys()) {
+            out.insert(format!("schema/{table}.toml"));
+        }
+        for relative in project.client_files.keys() {
+            out.insert(format!("client/{relative}"));
+        }
+        for relative in project.passthrough.keys() {
+            out.insert(format!("passthrough/{relative}"));
+        }
+        for (file, gfx) in &project.graphics.files {
+            out.insert(format!("gfx/{file}/_meta.toml"));
+            for id in gfx.bitmaps.keys() {
+                out.insert(format!("gfx/{file}/{id}.png"));
+            }
+        }
+        for (key, frame) in &project.gfx_layers {
+            out.extend(crate::gfx_layers::layer_stack_paths(
+                key,
+                frame.layers.len(),
+            ));
+        }
+        out.extend(project.broken_files.keys().cloned());
+        out
+    }
+
+    #[test]
+    fn known_paths_under_matches_all_model_paths_for_every_folder() {
+        use crate::gfx_layers::{GfxFrameLayers, GfxLayer, GfxLayerKey};
+        use crate::gfx_sheet::SheetRect;
+        use crate::map_model::MapDocument;
+        use crate::project::{BrokenFile, QuestMeta};
+        use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image};
+
+        let mut project = Project::from_preset("0.3.x", "Everything").unwrap();
+        let schema = project.schema("items").unwrap().clone();
+        let mut record = blank_record(&schema);
+        record.insert("name".into(), Value::Str("Sword".into()));
+        project.insert_record("items", key("sword"), record);
+        if let Some(map_schema) = project.schema("maps").cloned() {
+            project.insert_map_document(key("test_map"), MapDocument::empty(&map_schema));
+        }
+        project.insert_quest(
+            key("intro"),
+            QuestSource {
+                dialect: QuestDialect::Original,
+                text: "state Start\n{\n}\n".to_owned(),
+            },
+        );
+        project.set_quest_meta(
+            key("intro"),
+            Some(QuestMeta {
+                title: "Intro".to_owned(),
+            }),
+        );
+        project.insert_client_file("help/index.txt".to_owned(), b"hello\n".to_vec());
+        project.insert_passthrough("server/plugins.txt".to_owned(), b"plugin".to_vec());
+        project.insert_passthrough("client/extra.bin".to_owned(), vec![1, 2, 3]);
+
+        let format = BitmapFormat::default_new();
+        let image = Rgba8Image::new(2, 2, [255, 0, 0, 255].repeat(4)).unwrap();
+        project
+            .gfx_insert_image("gfx003", 7, &image, format.clone())
+            .unwrap();
+        project
+            .gfx_insert_image("gfx010", 1, &image, format)
+            .unwrap();
+        let layer_key = GfxLayerKey::new("gfx003", 7, 7, 0);
+        let frame = GfxFrameLayers {
+            rect: SheetRect::new(0, 0, 2, 2),
+            layers: vec![
+                GfxLayer {
+                    name: "Background".to_owned(),
+                    visible: true,
+                    image: image.clone(),
+                },
+                GfxLayer {
+                    name: "Top".to_owned(),
+                    visible: true,
+                    image,
+                },
+            ],
+        };
+        project.set_gfx_frame_layers(layer_key, Some(frame));
+
+        for path in [
+            "maps/bad_map.toml",
+            "quests/bad_quest.oqf",
+            "schema/bad_schema.toml",
+            "gfx/bad_gfx/_meta.toml",
+            "gfx/gfx003/layers/7/bad.toml",
+            "x/mystery.toml",
+            "client/broken.txt",
+            "passthrough/server/broken.txt",
+            "items/bad.toml",
+        ] {
+            project.broken_files.insert(
+                path.to_owned(),
+                BrokenFile {
+                    path: path.to_owned(),
+                    message: "bad file".to_owned(),
+                    line: Some(1),
+                    merge_conflict: false,
+                },
+            );
+        }
+
+        let expected = all_known_paths(&project);
+        let mut prefixes: BTreeSet<String> = BTreeSet::new();
+        for path in &expected {
+            let mut end = 0;
+            while let Some(offset) = path[end..].find('/') {
+                let cut = end + offset + 1;
+                prefixes.insert(path[..cut].to_owned());
+                end = cut;
+            }
+        }
+        for prefix in [
+            "gfx/",
+            "gfx/gfx003/",
+            "gfx/gfx003/layers/",
+            "gfx/gfx003/7.png/",
+            "maps/",
+            "quests/",
+            "schema/",
+            "client/",
+            "passthrough/",
+            "items/",
+            "x/",
+        ] {
+            prefixes.insert(prefix.to_owned());
+        }
+        for prefix in prefixes {
+            let want: BTreeSet<String> = expected
+                .iter()
+                .filter(|path| path.starts_with(&prefix))
+                .cloned()
+                .collect();
+            let got = project.known_paths_under(&prefix);
+            assert_eq!(got, want, "prefix {prefix:?}");
         }
     }
 
