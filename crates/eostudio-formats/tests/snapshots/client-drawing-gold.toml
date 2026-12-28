@@ -1,0 +1,44 @@
+# EO Studio client drawing tables.
+# Preset: 0.3.x
+# Units: pixels; x grows right and y grows down as the player sees them.
+# Directions: down=0, left=1, up=2, right=3.
+# Graphic ids count from 1; character skin values count from 0.
+format_version = 1
+preset = "0.3.x"
+changed_only = false
+
+[[place]]
+key = "item_anchor"
+name = "item_anchor"
+x = 32
+y = 16
+
+[[gold]]
+key = "1"
+id = 1
+min_amount = 0
+graphic = 134
+
+[[gold]]
+key = "2"
+id = 2
+min_amount = 2
+graphic = 135
+
+[[gold]]
+key = "3"
+id = 3
+min_amount = 100
+graphic = 136
+
+[[gold]]
+key = "4"
+id = 4
+min_amount = 10000
+graphic = 137
+
+[[gold]]
+key = "5"
+id = 5
+min_amount = 100000
+graphic = 138

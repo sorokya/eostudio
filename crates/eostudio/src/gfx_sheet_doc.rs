@@ -21,8 +21,8 @@ use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    BitmapRef, BitmapSource, Camera, CharacterAction, Clock, Direction, NpcAction, effect_timing,
-    npc_frame_for,
+    BitmapRef, BitmapSource, Camera, CharacterAction, Clock, Direction, NpcAction,
+    effect_timing_with, npc_frame_for_with,
 };
 
 use crate::app::App;
@@ -502,7 +502,10 @@ fn sheet_kind_animates(doc: &GfxSheetDocument) -> bool {
     }
 }
 
-fn effect_frame_value(doc: &GfxSheetDocument) -> u32 {
+fn effect_frame_value(
+    doc: &GfxSheetDocument,
+    tables: &eostudio_core::client_tables::ClientTables,
+) -> u32 {
     let graphic = i64::from(doc.entry_id);
     if graphic <= 0 {
         return 0;
@@ -510,14 +513,17 @@ fn effect_frame_value(doc: &GfxSheetDocument) -> u32 {
     let Ok(effect_id) = u8::try_from(graphic - 1) else {
         return 0;
     };
-    let Some(timing) = effect_timing(effect_id) else {
+    let Some(timing) = effect_timing_with(tables, effect_id) else {
         return 0;
     };
     let frames = u64::from(timing.frames.max(1));
     (doc.clock.animate_passes() % frames) as u32
 }
 
-fn preview_spec(doc: &GfxSheetDocument) -> (Direction, NpcAction, CharacterAction, u8, bool, bool) {
+fn preview_spec(
+    doc: &GfxSheetDocument,
+    tables: &eostudio_core::client_tables::ClientTables,
+) -> (Direction, NpcAction, CharacterAction, u8, bool, bool) {
     let index = doc
         .current
         .filter(|index| *index < doc.frames.len())
@@ -543,7 +549,8 @@ fn preview_spec(doc: &GfxSheetDocument) -> (Direction, NpcAction, CharacterActio
             };
             let frame = match action {
                 NpcAction::Stand => {
-                    npc_frame_for(doc.clock, i64::from(doc.entry_id), action, 0).unwrap_or(0)
+                    npc_frame_for_with(doc.clock, tables, i64::from(doc.entry_id), action, 0)
+                        .unwrap_or(0)
                 }
                 _ => animated_step,
             };
@@ -677,9 +684,11 @@ fn refresh_preview(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument, source: &AppBit
         },
     };
     let kind = GfxDocKind::for_library(&doc.file);
-    let (direction, npc_action, character_action, frame, male, hovered) = preview_spec(doc);
+    let tables = source.client_tables();
+    let (direction, npc_action, character_action, frame, male, hovered) =
+        preview_spec(doc, &tables);
     let effect_frame = if kind == GfxDocKind::Effect {
-        effect_frame_value(doc)
+        effect_frame_value(doc, &tables)
     } else {
         0
     };

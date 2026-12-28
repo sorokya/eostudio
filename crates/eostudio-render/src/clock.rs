@@ -37,52 +37,28 @@ pub struct EffectTiming {
     pub loops: u8,
 }
 
-/// Returns the frame and loop counts for effect ids 0..=33.
-///
-/// The 0.3.29K `MagicMapper` constructor only initialises ids `0..=33`
-/// (`Sys_magicmap.cpp:8-112`); ids outside that range are unsupported and
-/// return `None`. Source: `Sys_magicmap.cpp:119-169` (frame counts) and
-/// `Sys_magicmap.cpp:172-228` (loop counts); table in
-/// `docs/rendering/effects.md` §3.2.
-pub const fn effect_timing(effect_id: u8) -> Option<EffectTiming> {
-    let (frames, loops) = match effect_id {
-        0 => (4, 2),
-        1 => (4, 4),
-        2 => (8, 1),
-        3 => (8, 1),
-        4 => (7, 2),
-        5 => (5, 1),
-        6 => (4, 4),
-        7 => (4, 4),
-        8 => (6, 1),
-        9 => (5, 1),
-        10 => (4, 2),
-        11 => (4, 8),
-        12 => (4, 3),
-        13 => (6, 1),
-        14 => (6, 1),
-        15 => (4, 3),
-        16 => (7, 1),
-        17 => (7, 1),
-        18 => (4, 2),
-        19 => (5, 3),
-        20 => (7, 1),
-        21 => (5, 4),
-        22 => (6, 1),
-        23 => (5, 4),
-        24 => (4, 2),
-        25 => (5, 2),
-        26 => (5, 2),
-        27 => (4, 1),
-        28 => (5, 2),
-        29 => (6, 2),
-        30 => (15, 1),
-        31 => (6, 2),
-        32 => (4, 4),
-        33 => (5, 1),
-        _ => return None,
-    };
+/// Returns the frame and loop counts for an effect id from a table.
+pub fn effect_timing_with(
+    tables: &eostudio_core::client_tables::ClientTables,
+    effect_id: u8,
+) -> Option<EffectTiming> {
+    let row = tables.effect(effect_id)?;
+    if row.id == 0 {
+        return None;
+    }
+    if !row.behind && !row.blend && !row.front {
+        return None;
+    }
+    let frames = u8::try_from(row.frames).ok()?;
+    let loops = u8::try_from(row.loops).ok()?;
     Some(EffectTiming { frames, loops })
+}
+
+/// Returns the frame and loop counts for effect ids using the default 0.3.x
+/// tables. Ids outside the client's initialised range return `None`.
+pub fn effect_timing(effect_id: u8) -> Option<EffectTiming> {
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    effect_timing_with(&tables, effect_id)
 }
 
 impl Clock {
@@ -343,7 +319,7 @@ impl Clock {
 
     /// Actor spell effect frame using the magic mapper's timing for
     /// `effect_id` (`docs/rendering/effects.md` §3.3).
-    pub const fn actor_spell_effect_frame(self, started_at: u64, effect_id: u8) -> Option<u8> {
+    pub fn actor_spell_effect_frame(self, started_at: u64, effect_id: u8) -> Option<u8> {
         match effect_timing(effect_id) {
             Some(timing) => {
                 self.actor_effect_frame(started_at, timing.frames as u32, timing.loops as u32)
@@ -352,15 +328,45 @@ impl Clock {
         }
     }
 
+    /// Frame helper using explicit tables.
+    pub fn actor_spell_effect_frame_with(
+        self,
+        started_at: u64,
+        tables: &eostudio_core::client_tables::ClientTables,
+        effect_id: u8,
+    ) -> Option<u8> {
+        let timing = effect_timing_with(tables, effect_id)?;
+        self.actor_effect_frame(
+            started_at,
+            u32::from(timing.frames),
+            u32::from(timing.loops),
+        )
+    }
+
     /// Map/tile spell effect frame using the magic mapper's timing for
     /// `effect_id` (`docs/rendering/effects.md` §3.3).
-    pub const fn map_spell_effect_frame(self, created_at: u64, effect_id: u8) -> Option<u8> {
+    pub fn map_spell_effect_frame(self, created_at: u64, effect_id: u8) -> Option<u8> {
         match effect_timing(effect_id) {
             Some(timing) => {
                 self.map_effect_frame(created_at, timing.frames as u32, timing.loops as u32)
             }
             None => None,
         }
+    }
+
+    /// Frame helper using explicit tables.
+    pub fn map_spell_effect_frame_with(
+        self,
+        created_at: u64,
+        tables: &eostudio_core::client_tables::ClientTables,
+        effect_id: u8,
+    ) -> Option<u8> {
+        let timing = effect_timing_with(tables, effect_id)?;
+        self.map_effect_frame(
+            created_at,
+            u32::from(timing.frames),
+            u32::from(timing.loops),
+        )
     }
 }
 

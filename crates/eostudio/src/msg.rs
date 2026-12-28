@@ -42,6 +42,7 @@ pub enum Msg {
     CoordPicker(CoordPickerMsg),
     Preview(PreviewMsg),
     Formula(FormulaMsg),
+    ClientDrawing(ClientDrawingMsg),
     Gfx(GfxMsg),
     Paint(PaintMsg),
     Schema(SchemaMsg),
@@ -56,6 +57,56 @@ pub enum Msg {
     Status(StatusMsg),
     Compare(CompareMsg),
     Start(StartMsg),
+}
+
+/// Events from the shared Client Drawing editor panels.
+#[derive(Debug, Clone)]
+pub enum ClientDrawingMsg {
+    /// A grid edit could not be used.
+    Noop,
+    /// The Client Drawing document was resized.
+    Resize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    /// The Client Drawing document switched tabs.
+    Tab { doc: DocKey, tab: usize },
+    /// A row in a Client Drawing document list was selected.
+    SelectRow { doc: DocKey, tab: usize, row: usize },
+    /// A scalar value was edited.
+    SetField {
+        doc: DocKey,
+        row: usize,
+        value: eostudio_core::client_tables::FieldValue,
+    },
+    /// A per-frame effect position grid cell was edited.
+    SetGridField {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        value: i64,
+    },
+    /// One scalar value was reset to the client default.
+    ResetField { doc: DocKey, row: usize },
+    /// Every value of the current entry was reset to the client default.
+    ResetAll { doc: DocKey },
+    /// Open the Export Client Drawing dialog.
+    ExportOpen,
+    /// The export dialog chose a format row.
+    ExportFormat(usize),
+    /// The export dialog's output folder changed.
+    ExportOutput(String),
+    /// Browse for the export dialog's output folder.
+    ExportBrowse,
+    /// One category check box changed in the export dialog.
+    ExportCategory { index: usize, checked: bool },
+    /// Only changed values was toggled in the export dialog.
+    ExportChangedOnly(bool),
+    /// Start writing the Client Drawing export.
+    ExportStart,
+    /// The export dialog closed.
+    ExportResult(bevel::ModalResult),
 }
 
 /// Events from the Start page (dashboard, recent documents, quick create, builds).
@@ -1625,6 +1676,7 @@ pub enum MenuMsg {
     UpdateSchemas,
     ImportProject,
     ExportProject(usize),
+    ExportClientDrawing,
     BuildProject,
     BuildTarget(String),
     BuildAll,

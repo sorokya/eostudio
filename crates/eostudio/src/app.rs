@@ -106,6 +106,30 @@ fn quest_env_handles(documents: &[Document]) -> Vec<Arc<crate::quest_doc::QuestE
         .collect()
 }
 
+/// Full validation including the client-drawing picture checks that need
+/// bitmap dimensions from the app's bitmap source.
+pub(crate) fn validate_with_source(
+    project: &Project,
+    refs: &RefIndex,
+    source: Option<&AppBitmapSource>,
+) -> Vec<validate::Problem> {
+    let mut problems = validate::validate(project, refs);
+    if let Some(source) = source {
+        problems.extend(validate::validate_client_drawing_pictures(
+            project,
+            |file, id| {
+                let gfx = file.strip_prefix("gfx")?.parse::<u16>().ok()?;
+                eostudio_render::BitmapSource::size(
+                    source,
+                    eostudio_render::BitmapRef::new(gfx, id),
+                )
+            },
+        ));
+        validate::sort_problems(&mut problems);
+    }
+    problems
+}
+
 fn edit_project_fields<R>(
     open: &mut Option<OpenProject>,
     tree: &ProjectTreeState,
@@ -483,6 +507,8 @@ pub struct App {
     pub(crate) import_dialog: Option<dialogs::import::ImportDialog>,
     pub(crate) import_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) export_dialog: Option<dialogs::export::ExportDialog>,
+    pub(crate) client_drawing_export_dialog:
+        Option<crate::client_drawing_export::ClientDrawingExportDialog>,
     pub(crate) build_dialog: Option<dialogs::build::BuildDialog>,
     /// The visible Validation Errors build dialog, if any.
     pub(crate) build_blocked_form: Option<FormId>,
@@ -510,6 +536,8 @@ pub struct App {
     pub(crate) quest_pick_session: Option<crate::quest_doc::QuestPickSession>,
     /// Shared renderer bitmap source for the open project.
     pub(crate) bitmaps: Option<AppBitmapSource>,
+    /// Project drawing-value generation last pushed to `bitmaps`.
+    pub(crate) bitmaps_tables_generation: u64,
     /// The document waiting for the answer to its "Save changes?" prompt.
     pub(crate) pending_close: Option<DocKey>,
     /// Documents waiting for the one Close All / Close Others prompt answer.
@@ -811,6 +839,7 @@ impl Application for App {
             import_dialog: None,
             import_file_dialog: None,
             export_dialog: None,
+            client_drawing_export_dialog: None,
             build_dialog: None,
             build_blocked_form: None,
             targets_dialog: None,
@@ -829,6 +858,7 @@ impl Application for App {
             quest_pick,
             quest_pick_session: None,
             bitmaps: None,
+            bitmaps_tables_generation: 0,
             pending_close: None,
             pending_bulk_close: None,
             closed_tabs: Vec::new(),
@@ -1188,10 +1218,26 @@ impl App {
     /// record editors (reference grids and fields), open tab titles, the
     /// window menu, the search index and Find results.
     fn refresh_after_project_revision(&mut self, ui: &mut Ui<Msg>) {
-        if self.open.is_none() {
+        let Some(open) = self.open.as_ref() else {
             return;
-        }
+        };
+        let generation = open.project.client_tables_generation();
+        let tables_changed = if generation != self.bitmaps_tables_generation {
+            let tables = open.project.client_tables.clone();
+            if let Some(source) = self.bitmaps.as_ref() {
+                source.set_client_tables(&tables);
+            }
+            self.bitmaps_tables_generation = generation;
+            true
+        } else {
+            false
+        };
         self.refresh_open_record_editors(ui);
+        if tables_changed {
+            self.refresh_client_drawing_previews(ui);
+            self.refresh_client_drawing_documents(ui);
+            self.schedule_validation(ui, None, false);
+        }
         let compare_keys: Vec<DocKey> = self
             .documents
             .iter()
@@ -1482,6 +1528,7 @@ impl App {
             Msg::CoordPicker(message) => self.handle_coord_picker_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
             Msg::Formula(message) => self.handle_formula_message(ui, message),
+            Msg::ClientDrawing(message) => self.handle_client_drawing_message(ui, message),
             Msg::Gfx(message) => self.handle_gfx_message(ui, message),
             Msg::Paint(message) => self.handle_paint_message(ui, message),
             Msg::Schema(message) => crate::schema_doc::handle_message(self, ui, message),
@@ -1585,6 +1632,7 @@ impl App {
             MenuMsg::UpdateSchemas => self.open_schema_update_dialog(ui),
             MenuMsg::ImportProject => self.open_import_dialog(ui),
             MenuMsg::ExportProject(format) => self.open_export_dialog(ui, format),
+            MenuMsg::ExportClientDrawing => self.open_client_drawing_export_dialog(ui),
             MenuMsg::BuildProject => self.open_build_dialog(ui),
             MenuMsg::BuildTarget(name) => self.start_build_target(ui, &name),
             MenuMsg::BuildAll => self.start_build_all(ui),
@@ -3328,7 +3376,12 @@ impl App {
                 Ok(project) => {
                     let refs = RefIndex::build(&project);
                     let validate_start = std::time::Instant::now();
-                    let problems = validate::validate(&project, &refs);
+                    let check_source = AppBitmapSource::with_content_tracker(
+                        Arc::new(NativeFs),
+                        root.clone(),
+                        project.seen_content_tracker(),
+                    );
+                    let problems = validate_with_source(&project, &refs, Some(&check_source));
                     let validate_ms = validate_start
                         .elapsed()
                         .as_millis()
@@ -3481,6 +3534,10 @@ impl App {
             bitmaps.set_map_schema(schema);
         }
         bitmaps.set_project_outfit(self.settings.outfit_for(&project_key));
+        if let Some(open) = self.open.as_ref() {
+            bitmaps.set_client_tables(&open.project.client_tables);
+            self.bitmaps_tables_generation = open.project.client_tables_generation();
+        }
         self.bitmaps = Some(bitmaps);
         self.watch.attach(ui, Path::new(&path));
         // The notes are taken after the new project is installed, and via the
@@ -4503,6 +4560,40 @@ impl App {
             status::set_message(ui, self.status, message);
             return;
         }
+        if key == DocKey::ClientDrawing {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(source) = self.bitmaps.as_ref() else {
+                return;
+            };
+            let title = document_title(Some(&open.project), &key);
+            let id = key.panel_id();
+            let root = Panel::new().bevel_outer(Bevel::None);
+            let (panel, root) = ui.dock_document(
+                self.dock,
+                DockPanel::new(title.as_str())
+                    .id(id)
+                    .hint("gfx/client_tables.toml")
+                    .preview(preview),
+                root,
+            );
+            let drawing =
+                crate::client_drawing::build_document(ui, root, &key, &open.project, source);
+            let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.preview = preview;
+            document.client_drawing = Some(drawing);
+            self.documents.push(document);
+            ui.activate_panel(panel);
+            self.focus_document(ui, &key);
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.sync_caption(ui);
+            let message = format!("Opened {title}");
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
+            return;
+        }
 
         if let DocKey::Gfx(file) = &key {
             let file = file.clone();
@@ -5384,6 +5475,30 @@ impl App {
             ui.set_panel_dirty(panel, dirty);
         }
         dropped
+    }
+
+    /// Rebuilds every open graphics-family preview after the drawing values
+    /// changed; record previews are refreshed with their editors.
+    pub(crate) fn refresh_client_drawing_previews(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = Arc::clone(&open.project);
+        let Some(source) = self.bitmaps.as_ref().cloned() else {
+            return;
+        };
+        let service = self.ref_ui.service();
+        for document in &mut self.documents {
+            if let Some(gfx) = document.gfx.as_mut() {
+                crate::gfx_doc::refresh_document(ui, gfx, &project, &source, service);
+            }
+            if let Some(sheet) = document.sheet.as_mut() {
+                crate::gfx_sheet_doc::reload_sheet_document(ui, sheet, &project, &source);
+            }
+            if let Some(paint) = document.paint.as_mut() {
+                crate::gfx_paint_doc::refresh_paint_preview(ui, paint, &project, &source);
+            }
+        }
     }
 
     /// Refreshes every open record editor, for example after a `formulas.toml`
@@ -12429,6 +12544,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         Command::SetFormula { field, .. } => {
             format!("Change {} formula", crate::display::formula_label(field))
         }
+        Command::SetClientTables { .. } => "Change client drawing values".to_owned(),
         Command::SetGfxName {
             number: _,
             old,
@@ -12899,6 +13015,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
         | Command::InsertMapEntity { .. }
         | Command::RemoveMapEntity { .. }
         | Command::SetFormula { .. }
+        | Command::SetClientTables { .. }
         | Command::SetGfxName { .. }
         | Command::SetMapGraphicTile { .. }
         | Command::SetMapGridTile { .. }

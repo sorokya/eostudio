@@ -20,12 +20,11 @@ use eostudio_core::gfx_ids;
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::project::Project;
 use eostudio_core::schema::{Anchor, AnimationRule, DrawPass};
-use eostudio_render::effects::{
-    EffectAnchor, EffectLayer, effect_flags, effect_sprites, ground_item_sprites,
-};
+use eostudio_render::effects::effect_flags_with;
+use eostudio_render::effects::{EffectAnchor, EffectLayer, effect_sprites, ground_item_sprites};
 use eostudio_render::{
     Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Direction, Equipment,
-    Gender, IRect, NpcAction, Rgba8, Scene, Sprite, character_sprites, effect_timing,
+    Gender, IRect, NpcAction, Rgba8, Scene, Sprite, character_sprites, effect_timing_with,
     npc_preview_sprites, rasterise,
 };
 
@@ -480,8 +479,9 @@ fn effect_best_frame(source: &AppBitmapSource, gfx: u16, entry: &GfxEntry) -> Op
         return None;
     }
     let effect_id = u8::try_from(graphic - 1).ok()?;
-    let timing = effect_timing(effect_id)?;
-    let flags = effect_flags(effect_id)?;
+    let tables = source.client_tables();
+    let timing = effect_timing_with(&tables, effect_id)?;
+    let flags = effect_flags_with(&tables, effect_id)?;
     let ids = gfx_ids::spell_effect_layers(graphic)?;
     let frames = u32::from(timing.frames.max(1));
     let mut best: Option<(usize, Rgba8)> = None;
@@ -1189,7 +1189,8 @@ pub fn effect_thumbnail(
     if graphic <= 0 {
         return None;
     }
-    let timing = effect_timing(u8::try_from(graphic - 1).ok()?)?;
+    let tables = source.client_tables();
+    let timing = effect_timing_with(&tables, u8::try_from(graphic - 1).ok()?)?;
     let frames = u32::from(timing.frames.max(1));
     let bitmap = BitmapRef::new(24, resource);
     let raw = source.pixels(bitmap)?;

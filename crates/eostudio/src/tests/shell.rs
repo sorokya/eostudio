@@ -246,7 +246,7 @@ fn project_tree_expands_filters_and_opens_record() {
         .iter()
         .position(|key| key == "table:graphics")
         .unwrap();
-    assert_eq!(root_captions[gfx_root_index], "Graphics (25)");
+    assert_eq!(root_captions[gfx_root_index], "Graphics (26)");
 
     // Expand Items with the keyboard (Right on the selected root). Children are
     // created lazily on that first expand.
@@ -1964,7 +1964,7 @@ fn r5_exit_waiting_is_dropped_when_tab_close_prompt_is_canceled() {
     );
     assert!(h.app().open.is_some(), "Cancel keeps the project open");
     r5_assert_no_waiting_actions(&h);
-    // A later save must not trigger the cancelled Exit.
+    // A later save must not trigger the canceled Exit.
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: false,
         hold: None,
