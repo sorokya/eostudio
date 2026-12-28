@@ -2212,46 +2212,102 @@ pub fn apply_bitmaps_changed(
     thumbs: Option<&ThumbService>,
     changed_resources: &[u32],
 ) -> bool {
-    let layout = gfx_lib::library_info(&document.file).map(|info| info.layout);
-    let all_entry_ids: Vec<u32> = if layout == Some(LibraryLayout::CharacterBodies) {
-        document.entries.iter().map(|entry| entry.id).collect()
-    } else {
-        changed_resources
-            .iter()
-            .filter_map(|resource| {
-                gfx_lib::entry_id_for_resource(&document.file, *resource)
-                    .or_else(|| (layout == Some(LibraryLayout::Resources)).then_some(*resource))
-            })
-            .collect()
-    };
-    if all_entry_ids.is_empty() {
+    if changed_resources.is_empty() {
         return false;
     }
-    for &entry_id in &all_entry_ids {
-        let Some(entry) = document.entries.iter().find(|entry| entry.id == entry_id) else {
+    let layout = gfx_lib::library_info(&document.file).map(|info| info.layout);
+    let ids = project.gfx_ids(&document.file);
+    let project_entries = if document.resources_mode {
+        gfx_lib::group_resources(&ids)
+    } else {
+        gfx_lib::group_entries_with_body_skins(
+            &document.file,
+            &ids,
+            gfx_preview::body_skins(source),
+        )
+    };
+    let same_entry = |entry_id: u32| -> bool {
+        let Some(project_entry) = project_entries.iter().find(|entry| entry.id == entry_id) else {
             return false;
         };
-        if layout != Some(LibraryLayout::CharacterBodies) {
-            for resource in changed_resources {
-                let belongs = match layout {
-                    Some(LibraryLayout::Resources) => entry_id == *resource,
-                    Some(LibraryLayout::OffsetResources { .. }) => {
-                        gfx_lib::entry_id_for_resource(&document.file, *resource) == Some(entry_id)
+        document
+            .entries
+            .iter()
+            .find(|entry| entry.id == entry_id)
+            .is_some_and(|entry| entry.resources == project_entry.resources)
+    };
+    let mut affected: Vec<u32> = Vec::new();
+    if layout == Some(LibraryLayout::CharacterBodies) {
+        let body_sheet_changed = changed_resources
+            .iter()
+            .any(|resource| gfx_lib::BODY_SHEETS.contains(resource));
+        if body_sheet_changed {
+            if gfx_preview::body_skins(source) != document.body_skins {
+                return false;
+            }
+            if document.resources_mode {
+                for resource in changed_resources {
+                    if !same_entry(*resource) {
+                        return false;
                     }
-                    Some(LibraryLayout::Sheets(_)) => {
-                        gfx_lib::entry_id_for_resource(&document.file, *resource) == Some(entry_id)
+                    if !affected.contains(resource) {
+                        affected.push(*resource);
                     }
-                    _ => false,
-                };
-                if belongs
-                    && !entry.resources.contains(resource)
-                    && layout != Some(LibraryLayout::Resources)
-                {
+                }
+            } else {
+                let project_ids: Vec<u32> = project_entries.iter().map(|entry| entry.id).collect();
+                let document_ids: Vec<u32> =
+                    document.entries.iter().map(|entry| entry.id).collect();
+                if project_ids != document_ids {
                     return false;
+                }
+                affected.extend(document_ids);
+            }
+        } else {
+            if !document.resources_mode {
+                return false;
+            }
+            for resource in changed_resources {
+                if !same_entry(*resource) {
+                    return false;
+                }
+                if !affected.contains(resource) {
+                    affected.push(*resource);
                 }
             }
         }
-        let entry = entry.clone();
+    } else {
+        for resource in changed_resources {
+            let entry_id = match layout {
+                Some(LibraryLayout::Resources) => *resource,
+                Some(LibraryLayout::OffsetResources { .. }) | Some(LibraryLayout::Sheets(_)) => {
+                    match gfx_lib::entry_id_for_resource(&document.file, *resource) {
+                        Some(entry_id) => entry_id,
+                        None => return false,
+                    }
+                }
+                _ => return false,
+            };
+            if !same_entry(entry_id) {
+                return false;
+            }
+            if !affected.contains(&entry_id) {
+                affected.push(entry_id);
+            }
+        }
+    }
+    if affected.is_empty() {
+        return false;
+    }
+    for &entry_id in &affected {
+        let Some(entry) = document
+            .entries
+            .iter()
+            .find(|entry| entry.id == entry_id)
+            .cloned()
+        else {
+            return false;
+        };
         if let Some(thumbs) = thumbs
             && let Some(image) =
                 thumbs.request_entry_priority(&document.file, &entry, ThumbSize::Large64)
@@ -2263,14 +2319,14 @@ pub fn apply_bitmaps_changed(
         }
     }
     if let Ok(mut model) = document.tooltip_model.lock() {
-        for entry_id in &all_entry_ids {
+        for entry_id in &affected {
             model.images.remove(entry_id);
         }
     }
     let selected_affected = document
         .selected
         .and_then(|index| document.entries.get(index))
-        .is_some_and(|entry| all_entry_ids.contains(&entry.id));
+        .is_some_and(|entry| affected.contains(&entry.id));
     if selected_affected {
         refresh_document(ui, document, project, source, thumbs);
     }
