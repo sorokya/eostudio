@@ -103,7 +103,7 @@ fn incoming_entries(counts: &BTreeMap<String, usize>) -> Vec<String> {
         if *count == 0 || count_label(key).is_some() || key == "gfx_bitmaps" {
             continue;
         }
-        let label = crate::display::table_title(key).to_ascii_lowercase();
+        let label = eostudio_core::link::sentence_case_label(&crate::display::table_title(key));
         entries.push(format!("{} {}", format_count(*count), label));
     }
     entries

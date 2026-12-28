@@ -295,6 +295,11 @@ fn british_spelling(text: &str) -> Option<String> {
     None
 }
 
+fn has_lowercase_word(text: &str, needle: &str) -> bool {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .any(|word| word == needle)
+}
+
 fn scan_visible_text(h: &mut Harness<App>, context: &str, problems: &mut Vec<String>) {
     let mut check = |widget: &str, text: &str| {
         if text.trim().is_empty() {
@@ -316,6 +321,11 @@ fn scan_visible_text(h: &mut Harness<App>, context: &str, problems: &mut Vec<Str
         if let Some(word) = british_spelling(text) {
             problems.push(format!(
                 "{context}: {widget} uses British spelling {word:?}: {text:?}"
+            ));
+        }
+        if has_lowercase_word(text, "npc") {
+            problems.push(format!(
+                "{context}: {widget} lower-cases the NPC abbreviation: {text:?}"
             ));
         }
     };
@@ -1236,6 +1246,53 @@ fn shell_and_dialog_captions_are_title_case_with_unicode_ellipsis() {
             &crate::shell::commands::spec_for(crate::shell::commands::CommandId::GoTo).caption
         ),
         "Go To\u{2026}"
+    );
+}
+
+#[test]
+fn r6_map_brush_title_and_visible_text_keep_npc_caps() {
+    let Some((mut h, _temp, _hooks)) = open_app("r6-npc-caps", 1024, 768) else {
+        eprintln!("skipping r6_map_brush_title_and_visible_text_keep_npc_caps: test data missing");
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| {
+            map.entity_layers
+                .iter()
+                .find(|layer| layer.role.as_deref() == Some("npc_spawn"))
+        })
+        .expect("NPC Spawn layer");
+    let map_key = project.map_documents.keys().next().cloned().expect("map");
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+    h.send(Msg::Map(MapMsg::Edit {
+        doc,
+        edit: crate::map_edit::MapEditMsg::SetActiveLayer(
+            crate::map_edit::layers::LayerId::Entity(layer.key.clone()),
+        ),
+    }));
+    settle(&mut h);
+    let title = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        palette
+            .help_title
+            .map(|label| h.ui()[label].caption().to_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        title, "Brush: new NPC spawn",
+        "the brush mode title keeps NPC uppercase"
+    );
+    let problems = visible_captions_problems(&mut h, "map NPC spawn brush");
+    assert!(
+        problems.is_empty(),
+        "visible interface text has no lower-case npc word:\n{}",
+        problems.join("\n")
     );
 }
 

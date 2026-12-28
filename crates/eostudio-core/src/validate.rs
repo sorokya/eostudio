@@ -1783,7 +1783,7 @@ fn requires_noun(layer: &crate::schema::EntityLayerDef, count: usize) -> String 
         Some("warp") => "warp",
         Some("sign") => "sign",
         Some("door_key") => "legacy door key",
-        _ => return layer.label.to_lowercase(),
+        _ => return crate::link::sentence_case_label(&layer.label),
     };
     if count == 1 {
         singular.to_owned()

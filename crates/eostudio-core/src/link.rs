@@ -197,7 +197,9 @@ fn humanize_words(text: &str) -> String {
         .to_lowercase()
 }
 
-fn sentence_case_label(text: &str) -> String {
+/// Sentence-case a label while keeping short abbreviations such as `NPC`, `HP`
+/// and `UI` uppercase (`NPC Spawns` -> `NPC spawns`).
+pub fn sentence_case_label(text: &str) -> String {
     let mut words = Vec::new();
     for word in text.split_whitespace() {
         let letters: Vec<char> = word.chars().filter(|ch| ch.is_alphabetic()).collect();

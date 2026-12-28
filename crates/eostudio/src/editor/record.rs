@@ -3604,7 +3604,7 @@ fn build_list_cell(
         }
     }
 
-    let noun = field_label(field).to_lowercase();
+    let noun = eostudio_core::link::sentence_case_label(&field_label(field));
     let empty_text = if help.is_empty() {
         format!("No {noun} yet. Add a row, or paste rows from a spreadsheet.")
     } else {
