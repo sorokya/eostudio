@@ -2672,4 +2672,59 @@ fn r5_used_by_shows_several_rows_at_1024() {
         panel_rect.y >= preview_rect.bottom(),
         "Used By sits below the preview without overlap: preview {preview_rect:?}, panel {panel_rect:?}"
     );
+    assert!(
+        scroll_rect.height >= panel_rect.height - 24,
+        "Used By uses the free height below the preview: scroll {scroll_rect:?}, panel {panel_rect:?}"
+    );
+
+    // A single usage gets the same free height and needs no tiny scroll bar.
+    let single_row = {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("graphics document");
+        gfx.entries
+            .iter()
+            .enumerate()
+            .find_map(|(index, _)| {
+                (gfx.usage.get(index).map_or(0, Vec::len) == 1).then(|| {
+                    gfx.visible
+                        .iter()
+                        .position(|visible| *visible == index)
+                        .unwrap_or(index)
+                })
+            })
+            .expect("an entry used by one record")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc.clone(),
+        row: single_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let gfx = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gfx.as_ref())
+        .expect("graphics document");
+    let scroll = gfx.used_by_scroll;
+    let panel = gfx.used_by;
+    let link = *gfx.usage_links.first().expect("one usage link");
+    let scroll_rect = h.widget_rect(scroll).expect("Used by list visible");
+    let panel_rect = h.widget_rect(panel).expect("Used by panel visible");
+    let link_rect = h.widget_rect(link).expect("usage link visible");
+    assert_eq!(gfx.usage_links.len(), 1);
+    assert!(
+        scroll_rect.height >= 100 && scroll_rect.height >= panel_rect.height - 24,
+        "one usage still gets the free height below: scroll {scroll_rect:?}, panel {panel_rect:?}"
+    );
+    assert!(
+        link_rect.bottom() <= scroll_rect.bottom() - 4,
+        "one usage fits the list without a tiny scroll bar: link {link_rect:?}, scroll {scroll_rect:?}"
+    );
 }
