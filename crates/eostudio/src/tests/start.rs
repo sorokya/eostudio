@@ -214,9 +214,16 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
         .map(|(table, records)| (table.clone(), records.len()))
         .collect();
     by_count.sort_by(|left, right| {
-        right.1.cmp(&left.1).then_with(|| {
-            crate::display::table_title(&left.0).cmp(&crate::display::table_title(&right.0))
-        })
+        right
+            .1
+            .cmp(&left.1)
+            .then_with(|| {
+                crate::shell::project_tree::table_order_rank(&left.0)
+                    .cmp(&crate::shell::project_tree::table_order_rank(&right.0))
+            })
+            .then_with(|| {
+                crate::display::table_title(&left.0).cmp(&crate::display::table_title(&right.0))
+            })
     });
     let top: Vec<String> = by_count
         .into_iter()
@@ -368,10 +375,10 @@ fn start_page_tab_order_moves_left_to_right_and_reaches_every_control() {
     }
     assert!(
         names.starts_with(&[
-            "New Class\u{2026}".to_owned(),
-            "New Inn\u{2026}".to_owned(),
             "New Item\u{2026}".to_owned(),
             "New NPC\u{2026}".to_owned(),
+            "New Spell\u{2026}".to_owned(),
+            "New Class\u{2026}".to_owned(),
             "New Map\u{2026}".to_owned(),
             "New Quest\u{2026}".to_owned(),
         ]),

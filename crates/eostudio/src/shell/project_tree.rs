@@ -1328,6 +1328,24 @@ fn humanize_stem(text: &str) -> String {
 
 /// Title-case singular label for a record table, used in "New Item" style
 /// commands and status messages.
+/// Order of the fixed table sections in the Project tree, used when a
+/// Start page tie-breaks equal record counts.
+pub(crate) fn table_order_rank(table: &str) -> usize {
+    const ORDER: [&str; 7] = [
+        "items",
+        "npcs",
+        "spells",
+        "classes",
+        "shops",
+        "inns",
+        "skill_masters",
+    ];
+    ORDER
+        .iter()
+        .position(|candidate| *candidate == table)
+        .unwrap_or(ORDER.len())
+}
+
 fn table_singular_title(table: &str) -> String {
     match table {
         "items" => "Item".to_owned(),

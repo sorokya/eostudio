@@ -256,6 +256,10 @@ fn quick_actions(project: &Project) -> Vec<QuickAction> {
         right
             .1
             .cmp(&left.1)
+            .then_with(|| {
+                crate::shell::project_tree::table_order_rank(&left.0)
+                    .cmp(&crate::shell::project_tree::table_order_rank(&right.0))
+            })
             .then_with(|| display::table_title(&left.0).cmp(&display::table_title(&right.0)))
     });
     let mut actions: Vec<QuickAction> = tables
