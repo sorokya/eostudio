@@ -3937,3 +3937,50 @@ fn r7_ground_tiles_draw_on_the_client_near_black() {
         "the ground tile preview clears to the client near-black"
     );
 }
+
+#[test]
+fn r7_paint_interface_keyed_resource_shows_checkerboard() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-interface-keyed")
+    else {
+        eprintln!(
+            "skipping r7_paint_interface_keyed_resource_shows_checkerboard: test data is missing"
+        );
+        return;
+    };
+    if !project.gfx_ids("gfx002").contains(&124) {
+        eprintln!(
+            "skipping r7_paint_interface_keyed_resource_shows_checkerboard: gfx002 #124 missing"
+        );
+        return;
+    }
+    let key = open_paint(&mut h, "gfx002", 124);
+    let thumb = paint_doc(&h, &key).frames[0]
+        .thumb
+        .clone()
+        .expect("frame thumbnail");
+    assert!(
+        thumb
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] == 0),
+        "a keyed interface resource shows the checkerboard in Paint"
+    );
+    if project.gfx_ids("gfx002").contains(&125) {
+        let plain = open_paint(&mut h, "gfx002", 125);
+        let thumb = paint_doc(&h, &plain).frames[0]
+            .thumb
+            .clone()
+            .expect("frame thumbnail");
+        assert!(
+            thumb
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255),
+            "an unkeyed interface resource stays on black"
+        );
+    }
+}

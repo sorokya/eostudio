@@ -730,7 +730,7 @@ fn load_frame_layers_for(
     source: &AppBitmapSource,
 ) -> (Vec<PaintLayer>, PaintKey, Option<Rgba8Image>) {
     let resource_image = resource_image_for(source, file, frame.resource);
-    let key = PaintKey::for_file(file, resource_image.as_ref());
+    let key = PaintKey::for_resource(file, frame.resource, resource_image.as_ref());
     let layer_key = GfxLayerKey::new(file.to_owned(), entry_id, frame.resource, frame.slice);
     if let Some(saved) = project.gfx_frame_layers(&layer_key) {
         return (
@@ -774,7 +774,7 @@ fn composite_frame_from_project(
     source: &AppBitmapSource,
 ) -> Option<Rgba8Image> {
     let resource = resource_image_for(source, file, frame.resource)?;
-    let key = PaintKey::for_file(file, Some(&resource));
+    let key = PaintKey::for_resource(file, frame.resource, Some(&resource));
     let layer_key = GfxLayerKey::new(file.to_owned(), entry_id, frame.resource, frame.slice);
     if let Some(saved) = project.gfx_frame_layers(&layer_key) {
         return Some(gfx_layers::flatten_layers(saved, key));
@@ -796,7 +796,7 @@ fn ensure_thumb(
         Some(image) => image,
         None => return,
     };
-    let key = PaintKey::for_file(file, Some(&resource));
+    let key = PaintKey::for_resource(file, frame.resource, Some(&resource));
     let layer_key = GfxLayerKey::new(file.to_owned(), entry_id, frame.resource, frame.slice);
     let flat = match project.gfx_frame_layers(&layer_key) {
         Some(saved) => gfx_layers::flatten_layers(saved, key),

@@ -2736,3 +2736,43 @@ fn r5_used_by_shows_several_rows_at_1024() {
         "one usage fits the list without a tiny scroll bar: link {link_rect:?}, scroll {scroll_rect:?}"
     );
 }
+
+#[test]
+fn r7_interface_thumbnails_are_keyed_per_resource() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-interface-keyed") else {
+        eprintln!("skipping r7_interface_thumbnails_are_keyed_per_resource: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let _ = h.render();
+    for (file, resource, keyed) in [
+        ("gfx002", 124u32, true),
+        ("gfx002", 125, false),
+        ("gfx002", 140, true),
+        ("gfx002", 127, false),
+        ("gfx001", 104, true),
+        ("gfx001", 101, false),
+    ] {
+        if !project.gfx_ids(file).contains(&resource) {
+            continue;
+        }
+        let entry = gfx_lib::GfxEntry {
+            id: resource,
+            resources: vec![resource],
+        };
+        let image = crate::gfx_preview::entry_thumbnail(&project, &source, file, &entry)
+            .unwrap_or_else(|| panic!("{file} #{resource} thumbnail"));
+        let pixels = image.rgba().as_chunks::<4>().0;
+        if keyed {
+            assert!(
+                pixels.iter().any(|pixel| pixel[3] == 0),
+                "{file} #{resource} is see-through in the client"
+            );
+        } else {
+            assert!(
+                pixels.iter().all(|pixel| pixel[3] == 255),
+                "{file} #{resource} stays opaque on black"
+            );
+        }
+    }
+}

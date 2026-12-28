@@ -250,10 +250,69 @@ pub fn graphic_backdrop_for_gfx(
 }
 
 /// Whether one bitmap in an interface library is drawn see-through by the
-/// client. Filled in with the per-resource table from the client load sites.
+/// client. The table comes from the client's per-resource load sites (the
+/// interface files are not uniformly keyed):
+///
+/// `gfx001` (Menu Interface), keyed surfaces:
+/// - 104 Form Sheet (`Gfx_menu.cpp:396-400`, loaded at `Gfxprotection.cpp:584`)
+/// - 112 Label Sheet (`Gfx_menu.cpp:366-371`, `Gfxprotection.cpp:593`)
+/// - 113/114/115 Main Menu/Wide/Small Buttons (`Gfx_menu.cpp:417-436`,
+///   `Gfxprotection.cpp:594-596`)
+/// - 122 Slot Icons (`Gfx_menu.cpp:469-474`, `Gfxprotection.cpp:600`)
+/// - 124 Corner Button (`Gfx_menu.cpp:438-443`, `Gfxprotection.cpp:601`)
+/// - 141-144 menu artwork, `random(4)+141` (`Gfxprotection.cpp:810-813`)
+///   and 161-168 side artwork, `random(8)+161` (`Gfxprotection.cpp:824-829,
+///   842-851,864-873,913-917`), both loaded keyed by `Gfx_menu.cpp:408-415`
+/// - The menu backgrounds (130-136, `Gfxprotection.cpp:786,795-798`), panels,
+///   sheets and buttons loaded by `LoadBackground`, `LoadLowerPanel`,
+///   `LoadUpperPanel`, `LoadKeySheet`, `LoadCheckboxSheet`, `LoadSlotFrame`,
+///   `LoadListBoxBackground`, `LoadMessageBoxBackground`,
+///   `LoadProgressBar`, `LoadCreateCharacterBackground`, `LoadAnimationSheet`
+///   (`Gfx_menu.cpp:354-480`) are unkeyed.
+///
+/// `gfx002` (Game Interface), keyed or black-skipped surfaces:
+/// - 124 Tile Cursor (`Gfx_interface.cpp:994-998`)
+/// - 132 Small Icons (`Gfx_interface.cpp:920-924`)
+/// - 139 Corner Button (`Gfx_interface.cpp:953-957`)
+/// - 140 Weapon Effects (`Gfx_interface.cpp:877-881`; blended with black
+///   skipped)
+/// - 141 Popup Menu (`Gfx_game.cpp:2940-2944`)
+/// - 155 HUD Icons (`Gfx_interface.cpp:1050-1054`)
+/// - 158 HUD Sheet (`Gfx_interface.cpp:927-931`)
+/// - 168 List Icons (`Gfx_interface.cpp:946-950`)
+/// - 170 Element Icons (`Gfx_interface.cpp:1039-1042`)
+/// - 171 Popup Icons (`Gfx_interface.cpp:1044-1048`)
+/// - 173 Resource Bitmap edit surface (`Gfx_edits.cpp:92-106`)
+/// - 174 Crafter Window (`Gfx_crafter.cpp:94-111`)
+/// - 138 Emote Sheet (`Gfx_interface.cpp:871-874`; drawn through
+///   `BlitClippedAlpha`, whose blend skips black, `Gfx_alpha.cpp:2904`,
+///   `Sys_player.cpp:281-292`)
+/// - 145 Minimap Tiles (`Gfx_interface.cpp:970-973`; drawn through
+///   `BlitClippedAlpha`/`BlitClippedHalfBlend`, which skip black,
+///   `Gfx_interface.cpp:2771-3348`, `Gfx_alpha.cpp:2904,3174`)
+/// - 146 Status Icons (`Gfx_interface.cpp:934-937`; drawn through `AlphaBlt`,
+///   `TMainForm.cpp:2397-2439`, `Gfx_alpha.cpp:2904`)
+/// - The window backgrounds (149-154, 156,157,159-161,164-167,169), panel
+///   backgrounds 128,134,136,142,144,147,148,162,163, HUD 101, clock 120,
+///   tooltip 126, chat input 130/tabs 135/mode icons 131, small/inventory
+///   buttons 122/123, scroll icons 129, control sheet 127, map loading box
+///   137, group icons 143, spare/book/captcha/visual-doc surfaces 172,176,177
+///   are loaded unkeyed (`Gfx_interface.cpp:892-1036`,
+///   `Gfx_game.cpp:2947-2994`) and stay on black. Resource 127 (Control
+///   Sheet) is alpha-blended in some places but also blitted opaque, so it is
+///   left unkeyed.
 fn interface_resource_keyed(gfx: u32, resource: u32) -> bool {
-    let _ = (gfx, resource);
-    false
+    match gfx {
+        1 => matches!(
+            resource,
+            104 | 112..=115 | 122 | 124 | 141..=144 | 161..=168
+        ),
+        2 => matches!(
+            resource,
+            124 | 132 | 138..=141 | 145 | 146 | 155 | 158 | 168 | 170 | 171 | 173 | 174
+        ),
+        _ => false,
+    }
 }
 
 /// Whether pure black in this one resource is a transparent colour key.
@@ -766,6 +825,28 @@ mod tests {
             graphic_backdrop("gfx004", 101, None),
             GraphicBackdrop::SeeThrough
         );
+    }
+
+    #[test]
+    fn r7_interface_keyed_resources_follow_the_client_load_sites() {
+        assert_eq!(
+            graphic_backdrop("gfx002", 124, None),
+            GraphicBackdrop::SeeThrough
+        );
+        assert_eq!(
+            graphic_backdrop("gfx002", 125, None),
+            GraphicBackdrop::NearBlack
+        );
+        assert_eq!(
+            graphic_backdrop("gfx001", 104, None),
+            GraphicBackdrop::SeeThrough
+        );
+        assert_eq!(
+            graphic_backdrop("gfx001", 101, None),
+            GraphicBackdrop::NearBlack
+        );
+        assert!(resource_uses_black_key("gfx002", 124));
+        assert!(!resource_uses_black_key("gfx002", 125));
     }
 
     #[test]
