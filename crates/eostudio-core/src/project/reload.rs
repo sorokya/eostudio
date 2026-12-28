@@ -1392,6 +1392,7 @@ impl Project {
             self.broken_files.remove(CLIENT_TABLES_FILE);
             if self.client_tables != defaults {
                 self.client_tables = defaults;
+                self.client_tables_generation = self.client_tables_generation.wrapping_add(1);
                 self.touch();
                 report.change(ReloadChange::ClientTables);
             }
@@ -1406,6 +1407,7 @@ impl Project {
                 self.broken_files.remove(CLIENT_TABLES_FILE);
                 if tables != self.client_tables {
                     self.client_tables = tables;
+                    self.client_tables_generation = self.client_tables_generation.wrapping_add(1);
                     self.touch();
                     report.change(ReloadChange::ClientTables);
                 }

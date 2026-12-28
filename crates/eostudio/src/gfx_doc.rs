@@ -24,8 +24,8 @@ use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    BitmapRef, BitmapSource, CharacterAction, Clock, Direction, NpcAction, Scene, effect_timing,
-    npc_frame_for,
+    BitmapRef, BitmapSource, CharacterAction, Clock, Direction, NpcAction, Scene,
+    effect_timing_with, npc_frame_for_with,
 };
 
 use crate::bitmap_source::AppBitmapSource;
@@ -1203,13 +1203,17 @@ fn sync_controls(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
     document.synced_controls = Some(desired);
 }
 
-fn npc_frame(document: &GfxDocument, graphic: i64) -> u8 {
+fn npc_frame(
+    document: &GfxDocument,
+    tables: &eostudio_core::client_tables::ClientTables,
+    graphic: i64,
+) -> u8 {
     if !document.animate {
         return 0;
     }
     match document.npc_action {
         NpcAction::Stand => {
-            npc_frame_for(document.clock, graphic, NpcAction::Stand, 0).unwrap_or(0)
+            npc_frame_for_with(document.clock, tables, graphic, NpcAction::Stand, 0).unwrap_or(0)
         }
         NpcAction::Walk | NpcAction::Attack | NpcAction::AltAttack => {
             (document.clock.animate_passes() % 4) as u8
@@ -1284,20 +1288,26 @@ fn map_layer_frame(document: &GfxDocument, source: &AppBitmapSource) -> (u8, boo
     (frame, true)
 }
 
-fn effect_frame(document: &GfxDocument, graphic: i64) -> u32 {
+fn effect_frame(
+    document: &GfxDocument,
+    tables: &eostudio_core::client_tables::ClientTables,
+    graphic: i64,
+) -> u32 {
     if graphic <= 0 {
         return 0;
     }
     let Ok(effect_id) = u8::try_from(graphic - 1) else {
         return 0;
     };
-    let Some(timing) = effect_timing(effect_id) else {
+    let Some(timing) = effect_timing_with(tables, effect_id) else {
         return 0;
     };
     let frames = u64::from(timing.frames.max(1));
     let total = frames.saturating_mul(u64::from(timing.loops.max(1)));
     let passes = document.clock.animate_passes();
-    let start = u64::from(eostudio_render::effect_preview_start_frame(graphic));
+    let start = u64::from(eostudio_render::effect_preview_start_frame_with(
+        tables, graphic,
+    ));
     let frame_passes = passes.saturating_add(start);
     if document.looping {
         (frame_passes % frames) as u32
@@ -1564,17 +1574,18 @@ pub fn refresh_document(
         ui[document.preview].set_visible(true);
     }
 
+    let tables = source.client_tables();
     let (frame, effect_frame, animating) = match document.kind {
-        GfxDocKind::Npc => (npc_frame(document, graphic), 0, document.animate),
+        GfxDocKind::Npc => (npc_frame(document, &tables, graphic), 0, document.animate),
         GfxDocKind::Paperdoll(_) => (character_frame(document), 0, document.animate),
         GfxDocKind::Bodies => (character_frame(document), 0, document.animate),
         GfxDocKind::Effect => {
-            let frame = effect_frame(document, graphic);
+            let frame = effect_frame(document, &tables, graphic);
             let playing = document.playing;
             if !playing || !document.looping {
                 let total = u8::try_from(graphic - 1)
                     .ok()
-                    .and_then(effect_timing)
+                    .and_then(|id| effect_timing_with(&tables, id))
                     .map(|timing| u64::from(timing.frames.max(1)) * u64::from(timing.loops.max(1)))
                     .unwrap_or(0);
                 if !document.looping && document.clock.animate_passes() >= total {

@@ -11,6 +11,7 @@
 //! here is stored with the opposite sign so positive y always moves down.
 
 use std::fmt::Write as _;
+use std::sync::{Arc, OnceLock};
 
 use thiserror::Error;
 
@@ -630,6 +631,22 @@ pub struct GoldPile {
     pub min_amount: i64,
     /// Zero-based `gfx023` item graphic id (`134..138`).
     pub graphic: i32,
+}
+
+/// Shared default tables for the 0.3.x preset, cheap to clone.
+pub fn defaults_03x_shared() -> Arc<ClientTables> {
+    static DEFAULT: OnceLock<Arc<ClientTables>> = OnceLock::new();
+    DEFAULT
+        .get_or_init(|| Arc::new(ClientTables::defaults_03x()))
+        .clone()
+}
+
+/// Shared default tables for the 0.0.28 preset, cheap to clone.
+pub fn defaults_0028_shared() -> Arc<ClientTables> {
+    static DEFAULT: OnceLock<Arc<ClientTables>> = OnceLock::new();
+    DEFAULT
+        .get_or_init(|| Arc::new(ClientTables::defaults_0028()))
+        .clone()
 }
 
 /// All client drawing values for a project.

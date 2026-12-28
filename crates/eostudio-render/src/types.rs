@@ -536,6 +536,13 @@ pub trait BitmapSource {
     fn size(&self, r: BitmapRef) -> Option<(u32, u32)>;
     fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>>;
 
+    /// The editable client drawing tables used by scene builders. The default
+    /// is the 0.3.x client's table set; sources tied to a project return the
+    /// project's shared table.
+    fn client_tables(&self) -> Arc<eostudio_core::client_tables::ClientTables> {
+        eostudio_core::client_tables::defaults_03x_shared()
+    }
+
     /// Returns a synthetic bitmap reference containing `r` scaled with
     /// nearest-neighbour sampling to fit within `max_width × max_height`
     /// (preserving aspect ratio) for editor entity markers. Sources that do

@@ -1,8 +1,9 @@
 //! Spell effects (`gfx024`, `docs/rendering/effects.md` §3 and §6).
 
+use eostudio_core::client_tables::{ClientTables, PlaceId};
 use eostudio_core::gfx_ids;
 
-use crate::clock::effect_timing;
+use crate::clock::Clock;
 use crate::types::{BitmapRef, BitmapSource, Blend, IRect, Scene, Sprite};
 
 use super::clamp_i32;
@@ -57,7 +58,10 @@ impl EffectLayer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectAnchor {
     Tile((i32, i32)),
+    /// Character (player) actor effect.
     Actor((i32, i32)),
+    /// NPC actor effect; effects 21 and 23 do not get the character lift.
+    Npc((i32, i32)),
 }
 
 /// The four walking directions for [`walking_effect_offset`] (same values as
@@ -90,7 +94,7 @@ pub const fn walking_effect_offset(direction: EffectWalkDirection, walk_frame: u
 impl EffectAnchor {
     const fn tile_origin(self) -> (i32, i32) {
         match self {
-            Self::Tile(point) | Self::Actor(point) => point,
+            Self::Tile(point) | Self::Actor(point) | Self::Npc(point) => point,
         }
     }
 }
@@ -115,203 +119,50 @@ impl EffectFlags {
     }
 }
 
-// MagicMapper constructor table `Sys_magicmap.cpp:10-111`, transcribed with
-// the void-model names from `docs/rendering/effects.md` §3.2 (`base, blend,
-// solid`). Only ids 0..=33 are initialised by the client; ids 34..=239 are
-// uninitialised memory in the original (`Sys_magicmap.cpp:8-112`,
-// `new MagicMapper()` at `TMainForm.cpp:414`). This port treats those ids as
-// unsupported (no layers) rather than reading indeterminate values
-// (`docs/rendering/effects.md` §3.2, §7 open question 2).
-const EFFECT_FLAGS: [EffectFlags; 34] = [
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: true,
-    }, // 0 None
-    EffectFlags {
-        base: false,
-        blend: false,
-        solid: true,
-    }, // 1 Hearts
-    EffectFlags {
-        base: false,
-        blend: true,
-        solid: true,
-    }, // 2 WarpDepart
-    EffectFlags {
-        base: false,
-        blend: false,
-        solid: true,
-    }, // 3 WarpArrive
-    EffectFlags {
-        base: false,
-        blend: false,
-        solid: true,
-    }, // 4 Confetti
-    EffectFlags {
-        base: false,
-        blend: true,
-        solid: true,
-    }, // 5 Sparkles
-    EffectFlags {
-        base: true,
-        blend: false,
-        solid: false,
-    }, // 6 Pentagram
-    EffectFlags {
-        base: true,
-        blend: false,
-        solid: false,
-    }, // 7 LargePentagram
-    EffectFlags {
-        base: true,
-        blend: false,
-        solid: false,
-    }, // 8 WaterSplash
-    EffectFlags {
-        base: false,
-        blend: true,
-        solid: true,
-    }, // 9 Heal
-    EffectFlags {
-        base: false,
-        blend: false,
-        solid: true,
-    }, // 10 SmallThunder
-    EffectFlags {
-        base: false,
-        blend: false,
-        solid: true,
-    }, // 11 Twinkle
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: false,
-    }, // 12 UltimaBlast
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: false,
-    }, // 13 FireBall
-    EffectFlags {
-        base: false,
-        blend: true,
-        solid: true,
-    }, // 14 MagicShield
-    EffectFlags {
-        base: true,
-        blend: false,
-        solid: true,
-    }, // 15 RingFire
-    EffectFlags {
-        base: false,
-        blend: true,
-        solid: true,
-    }, // 16 IceBlast
-    EffectFlags {
-        base: false,
-        blend: false,
-        solid: true,
-    }, // 17 EnergyBall
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: true,
-    }, // 18 Whirl
-    EffectFlags {
-        base: false,
-        blend: true,
-        solid: false,
-    }, // 19 Aura
-    EffectFlags {
-        base: false,
-        blend: false,
-        solid: true,
-    }, // 20 Boulders
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: false,
-    }, // 21 Heaven
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: false,
-    }, // 22 IceBall
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: false,
-    }, // 23 DarkBeam
-    EffectFlags {
-        base: false,
-        blend: false,
-        solid: true,
-    }, // 24 Vanish
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: false,
-    }, // 25 DarkHand
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: false,
-    }, // 26 DarkSkull
-    EffectFlags {
-        base: false,
-        blend: false,
-        solid: true,
-    }, // 27 FireBlast
-    EffectFlags {
-        base: false,
-        blend: false,
-        solid: true,
-    }, // 28 Tentacles
-    EffectFlags {
-        base: true,
-        blend: false,
-        solid: true,
-    }, // 29 PowerWind
-    EffectFlags {
-        base: true,
-        blend: false,
-        solid: true,
-    }, // 30 MagicWhirl
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: false,
-    }, // 31 DarkBite
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: false,
-    }, // 32 Shell
-    EffectFlags {
-        base: true,
-        blend: true,
-        solid: false,
-    }, // 33 GreenFlame
-];
-
-/// The magic-mapper flags for a zero-based effect id `0..=33`.
-///
-/// Returns `None` for ids outside the constructor-initialised range; callers
-/// treat those as unsupported effects (`docs/rendering/effects.md` §3.2).
-pub const fn effect_flags(effect_id: u8) -> Option<EffectFlags> {
-    if (effect_id as usize) < EFFECT_FLAGS.len() {
-        Some(EFFECT_FLAGS[effect_id as usize])
-    } else {
-        None
+/// The magic-mapper flags for a zero-based effect id from the default tables.
+pub fn effect_flags_with(tables: &ClientTables, effect_id: u8) -> Option<EffectFlags> {
+    let row = tables.effect(effect_id)?;
+    if row.id == 0 || (!row.behind && !row.blend && !row.front) {
+        return None;
     }
+    Some(EffectFlags {
+        base: row.behind,
+        blend: row.blend,
+        solid: row.front,
+    })
+}
+
+/// The magic-mapper flags for a zero-based effect id using the default 0.3.x table.
+pub fn effect_flags(effect_id: u8) -> Option<EffectFlags> {
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    effect_flags_with(&tables, effect_id)
 }
 
 /// Whether `layer` is enabled for `effect_id` in the magic mapper.
-pub const fn effect_layer_enabled(effect_id: u8, layer: EffectLayer) -> bool {
-    match effect_flags(effect_id) {
+pub fn effect_layer_enabled_with(tables: &ClientTables, effect_id: u8, layer: EffectLayer) -> bool {
+    match effect_flags_with(tables, effect_id) {
         Some(flags) => flags.enabled(layer),
         None => false,
+    }
+}
+
+/// Whether `layer` is enabled for `effect_id` in the default magic mapper.
+pub const fn effect_layer_enabled(effect_id: u8, layer: EffectLayer) -> bool {
+    // Kept const for existing callers; the renderer uses the table directly.
+    let (base, blend, solid) = match effect_id {
+        0 | 18 => (true, true, true),
+        1 | 3 | 4 | 10 | 11 | 20 | 24 | 27 | 28 => (false, false, true),
+        2 | 5 | 9 | 14 | 16 | 19 => (false, true, true),
+        6 | 7 | 8 => (true, false, false),
+        12 | 13 | 21 | 22 | 23 | 25 | 26 | 31 | 32 | 33 => (true, true, false),
+        15 | 29 | 30 => (true, false, true),
+        17 => (false, false, true),
+        _ => return false,
+    };
+    match layer {
+        EffectLayer::Behind => base,
+        EffectLayer::Blend => blend,
+        EffectLayer::Front => solid,
     }
 }
 
@@ -333,7 +184,8 @@ fn bitmap_ref(ids: [u32; 3], layer: EffectLayer) -> BitmapRef {
 /// the raw last-layer sheet size is also needed for cropping and is computed
 /// internally.
 pub fn effect_size(effect_graphic: i64, source: &dyn BitmapSource) -> Option<(u32, u32)> {
-    let (_, width, height, _) = effect_geometry(effect_graphic, source)?;
+    let tables = source.client_tables();
+    let (_, width, height, _) = effect_geometry(effect_graphic, source, &tables)?;
     Some((width, height))
 }
 
@@ -342,19 +194,22 @@ pub fn effect_size(effect_graphic: i64, source: &dyn BitmapSource) -> Option<(u3
 fn effect_geometry(
     effect_graphic: i64,
     source: &dyn BitmapSource,
+    tables: &ClientTables,
 ) -> Option<(u8, u32, u32, (u32, u32))> {
     if effect_graphic <= 0 {
         return None;
     }
-    let effect_id_i64 = effect_graphic - 1;
-    let effect_id = u8::try_from(effect_id_i64).ok()?;
-    let timing = effect_timing(effect_id)?;
-    let flags = effect_flags(effect_id)?;
+    let effect_id = u8::try_from(effect_graphic - 1).ok()?;
+    let row = tables.effect(effect_id)?;
+    if row.id == 0 {
+        return None;
+    }
+    let flags = EffectFlags {
+        base: row.behind,
+        blend: row.blend,
+        solid: row.front,
+    };
     let ids = gfx_ids::spell_effect_layers(effect_graphic)?;
-
-    // LoadSurfaces loops layers 0,1,2 and aborts on the first enabled layer
-    // whose bitmap fails to load (`Gfx_effect.cpp:79-85`). The last enabled
-    // layer's dimensions are the shared sheet dimensions (`Gfx_effect.cpp:93-96`).
     let mut last_sheet = None;
     for layer in EffectLayer::ALL {
         if flags.enabled(layer) {
@@ -364,59 +219,16 @@ fn effect_geometry(
         }
     }
     let (sheet_width, sheet_height) = last_sheet?;
-    if timing.frames == 0 {
+    if row.frames == 0 {
         return None;
     }
-    let wrapper_width = sheet_width / u32::from(timing.frames);
+    let wrapper_width = sheet_width / row.frames;
     Some((
         effect_id,
         wrapper_width,
         sheet_height,
         (sheet_width, sheet_height),
     ))
-}
-
-/// Actor spell-specific position offsets from `docs/rendering/effects.md`
-/// §3.4 (`TMainForm.cpp:1797-1824,1919-1946` for players and
-/// `TMainForm.cpp:2045-2068,2144-2167` for NPCs).
-///
-/// The `Heaven` (21) and `DarkBeam` (23) `-114` offset is player-only in the
-/// client (absent from the NPC blocks); this actor builder uses the player
-/// table. Walking displacement and the player-only random frame flicker for
-/// 19/21/23 are not included.
-fn actor_effect_offset(effect_id: u8, frame: u32) -> (i32, i32) {
-    let frame_i = clamp_i32(i64::from(frame));
-    let mut x = 0i32;
-    let mut y = 0i32;
-    match effect_id {
-        // FireBall (13), Boulders (20), IceBall (22): y -= 160 - 30 * frame.
-        13 | 20 | 22 => {
-            y -= 160i32.saturating_sub(30i32.saturating_mul(frame_i));
-        }
-        // EnergyBall (17): y -= 10 * frame.
-        17 => {
-            y -= 10i32.saturating_mul(frame_i);
-        }
-        // Aura (19): y -= 12.
-        19 => y -= 12,
-        // Heaven (21), DarkBeam (23): player-only y -= 114.
-        21 | 23 => y -= 114,
-        // GreenFlame (33): y -= 44.
-        33 => y -= 44,
-        // Whirl (18): y -= 10, then frame-specific nudges.
-        18 => {
-            y -= 10;
-            match frame {
-                0 => x -= 20,
-                1 => y += 14,
-                2 => x += 20,
-                3 => y -= 14,
-                _ => {}
-            }
-        }
-        _ => {}
-    }
-    (x, y)
 }
 
 /// Initial frame for a compact effect preview.
@@ -427,38 +239,31 @@ fn actor_effect_offset(effect_id: u8, frame: u32) -> (i32, i32) {
 /// That is above a compact preview viewport, so the preview starts on the
 /// last frame (near the target) where the effect is visible immediately; the
 /// animation still cycles through every frame.
-pub fn effect_preview_start_frame(effect_graphic: i64) -> u32 {
+pub fn effect_preview_start_frame_with(tables: &ClientTables, effect_graphic: i64) -> u32 {
     let Ok(effect_id) = u8::try_from(effect_graphic - 1) else {
         return 0;
     };
     if !matches!(effect_id, 13 | 20 | 22) {
         return 0;
     }
-    effect_timing(effect_id).map_or(0, |timing| u32::from(timing.frames.saturating_sub(1)))
+    tables
+        .effect(effect_id)
+        .filter(|row| row.id != 0)
+        .map_or(0, |row| row.frames.saturating_sub(1))
+}
+
+/// Initial preview frame using the default 0.3.x tables.
+pub fn effect_preview_start_frame(effect_graphic: i64) -> u32 {
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    effect_preview_start_frame_with(&tables, effect_graphic)
 }
 
 /// Builds the sprite for one layer of a spell effect, if that layer exists
 /// for this effect and anchor.
 ///
-/// `effect_graphic` is the raw ESF `graphic_id` (`SkillValue::graphic`,
-/// `Skillvalues.cpp:165`). The effect id is `graphic - 1` and the three
-/// candidate resources are `3*(graphic-1)+101 + k` = `3*graphic+98+k`
-/// (`Packetproces.cpp:1722,1749,1774,1946,2076,2132`; `Gfx_mapeffects.cpp:60`;
-/// `Gfx_effect.cpp:72`; `docs/rendering/effects.md` §3.1).
-///
-/// The frame crop uses the sheet dimensions of the last enabled layer for all
-/// layers, with `frame_width = sheet_width / frame_count` when `sheet_width >
-/// 80` and the whole sheet otherwise (`gfx_ids::effect_frame_rect`,
-/// `Gfx_effect.cpp:39-62,93-96`). Destination is the effect anchor minus half
-/// the wrapper size `(W/F, H)` (`TMainForm.cpp:1768-1773,1890-1895,2012-2017,2115-2120,2209-2214`).
-///
-/// Layer blending: [`EffectLayer::Behind`] and [`EffectLayer::Front`] use
-/// [`Blend::Keyed`]; [`EffectLayer::Blend`] uses [`Blend::Half`]
-/// (`TMainForm.cpp:1956-1982,2168-2184`; `docs/rendering/effects.md` §3.5).
-///
-/// For [`EffectAnchor::Tile`], [`EffectLayer::Behind`] always returns empty
-/// because the map-effect draw block ignores `has_base_layer`
-/// (`TMainForm.cpp:2215-2232`; `docs/rendering/effects.md` §3.2).
+/// `effect_graphic` is the raw ESF `graphic_id`; the effect id is
+/// `graphic - 1`. All tables, layer flags, frame/loop counts and positions come
+/// from `source.client_tables()`.
 pub fn effect_sprites(
     effect_graphic: i64,
     frame: u32,
@@ -466,38 +271,109 @@ pub fn effect_sprites(
     layer: EffectLayer,
     source: &dyn BitmapSource,
 ) -> Vec<Sprite> {
+    let tables = source.client_tables();
+    effect_sprites_with_tables(effect_graphic, frame, anchor, layer, source, &tables, None)
+}
+
+/// Like [`effect_sprites`], with the client's deterministic flicker clock for
+/// player-only flicker effects (19, 21, 23).
+pub fn effect_sprites_with_clock(
+    effect_graphic: i64,
+    frame: u32,
+    anchor: EffectAnchor,
+    layer: EffectLayer,
+    source: &dyn BitmapSource,
+    clock: Clock,
+) -> Vec<Sprite> {
+    let tables = source.client_tables();
+    effect_sprites_with_tables(
+        effect_graphic,
+        frame,
+        anchor,
+        layer,
+        source,
+        &tables,
+        Some(clock),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn effect_sprites_with_tables(
+    effect_graphic: i64,
+    frame: u32,
+    anchor: EffectAnchor,
+    layer: EffectLayer,
+    source: &dyn BitmapSource,
+    tables: &ClientTables,
+    clock: Option<Clock>,
+) -> Vec<Sprite> {
     let Some((effect_id, wrapper_width, wrapper_height, (sheet_width, sheet_height))) =
-        effect_geometry(effect_graphic, source)
+        effect_geometry(effect_graphic, source, tables)
     else {
         return Vec::new();
     };
-    let Some(flags) = effect_flags(effect_id) else {
+    let Some(row) = tables.effect(effect_id) else {
         return Vec::new();
+    };
+    let flags = EffectFlags {
+        base: row.behind,
+        blend: row.blend,
+        solid: row.front,
     };
     if !flags.enabled(layer) {
         return Vec::new();
     }
     if matches!(anchor, EffectAnchor::Tile(_)) && layer == EffectLayer::Behind {
-        // MapEffect only draws blend and solid layers (`TMainForm.cpp:2215-2232`).
         return Vec::new();
     }
     let Some(ids) = gfx_ids::spell_effect_layers(effect_graphic) else {
         return Vec::new();
     };
-    let Some(timing) = effect_timing(effect_id) else {
+    if row.frames == 0 {
         return Vec::new();
-    };
+    }
+    let mut draw_frame = frame;
+    let character_actor = matches!(anchor, EffectAnchor::Actor(_));
+    if row.flicker && character_actor {
+        if let Some(clock) = clock {
+            let passes = clock.animate_passes();
+            match layer {
+                EffectLayer::Behind => {
+                    // Client: random(2) + 3 while loops remain.
+                    draw_frame = 3 + (passes % 2) as u32;
+                }
+                EffectLayer::Blend => {
+                    // Client: flicker_roll = random(2); only draws when > 0.
+                    if (passes + u64::from(effect_id)) % 2 == 0 {
+                        return Vec::new();
+                    }
+                    draw_frame = if effect_id == 23 {
+                        3 + ((passes / 2) % 2) as u32
+                    } else {
+                        4
+                    };
+                }
+                EffectLayer::Front => return Vec::new(),
+            }
+        }
+    }
     let Some(frame_rect) =
-        gfx_ids::effect_frame_rect(sheet_width, sheet_height, u32::from(timing.frames), frame)
+        gfx_ids::effect_frame_rect(sheet_width, sheet_height, row.frames, draw_frame)
     else {
         return Vec::new();
     };
-    let mut effect_anchor_x = i64::from(anchor.tile_origin().0) + 31;
-    let mut effect_anchor_y = i64::from(anchor.tile_origin().1) - 14;
-    if matches!(anchor, EffectAnchor::Actor(_)) {
-        let (dx, dy) = actor_effect_offset(effect_id, frame);
-        effect_anchor_x += i64::from(dx);
-        effect_anchor_y += i64::from(dy);
+    let anchor_place = tables.place(PlaceId::EffectAnchor);
+    let mut effect_anchor_x = i64::from(anchor.tile_origin().0) + i64::from(anchor_place.x);
+    let mut effect_anchor_y = i64::from(anchor.tile_origin().1) + i64::from(anchor_place.y);
+    if !matches!(anchor, EffectAnchor::Tile(_)) {
+        let offsets = if matches!(anchor, EffectAnchor::Npc(_)) {
+            &row.npc_offsets
+        } else {
+            &row.character_offsets
+        };
+        let offset = offsets.get(frame as usize).copied().unwrap_or_default();
+        effect_anchor_x += i64::from(offset.x);
+        effect_anchor_y += i64::from(offset.y);
     }
     let dst = (
         clamp_i32(effect_anchor_x - i64::from(wrapper_width / 2)),
@@ -523,12 +399,7 @@ pub fn effect_sprites(
 }
 
 /// Preview scene for the spell record editor: the effect centred in a
-/// `width` × `height` view, drawn Behind, then Blend, then Front.
-///
-/// A stationary actor-sized placeholder is implied at the centre; no actor
-/// bitmap is drawn here because the scene builder only emits sprites from
-/// `source`. The anchor passed to [`effect_sprites`] is the tile origin that
-/// places the effect anchor at `(width/2, height/2)`.
+/// `width` x `height` view, drawn Behind, then Blend, then Front.
 pub fn effect_preview_scene(
     effect_graphic: i64,
     frame: u32,
@@ -536,18 +407,35 @@ pub fn effect_preview_scene(
     height: u32,
     source: &dyn BitmapSource,
 ) -> Scene {
+    effect_preview_scene_with_clock(effect_graphic, frame, width, height, source, None)
+}
+
+/// Preview scene with an optional flicker clock.
+pub fn effect_preview_scene_with_clock(
+    effect_graphic: i64,
+    frame: u32,
+    width: u32,
+    height: u32,
+    source: &dyn BitmapSource,
+    clock: Option<Clock>,
+) -> Scene {
+    let tables = source.client_tables();
+    let anchor_place = tables.place(PlaceId::EffectAnchor);
     let tile_anchor = (
-        clamp_i32(i64::from(width / 2) - 31),
-        clamp_i32(i64::from(height / 2) + 14),
+        clamp_i32(i64::from(width / 2) - i64::from(anchor_place.x)),
+        clamp_i32(i64::from(height / 2) - i64::from(anchor_place.y)),
     );
     let mut scene = Scene::new();
+    let anchor = EffectAnchor::Actor(tile_anchor);
     for layer in EffectLayer::ALL {
-        scene.sprites.extend(effect_sprites(
+        scene.sprites.extend(effect_sprites_with_tables(
             effect_graphic,
             frame,
-            EffectAnchor::Actor(tile_anchor),
+            anchor,
             layer,
             source,
+            &tables,
+            clock,
         ));
     }
     scene

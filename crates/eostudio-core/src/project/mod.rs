@@ -776,6 +776,9 @@ pub struct Project {
     /// True when `gfx/client_tables.toml` was absent at open/reload; the next
     /// save of any change writes the defaults there.
     client_tables_missing: bool,
+    /// Bumped whenever the drawing values change, so previews can cheaply see
+    /// whether they need to rebuild.
+    client_tables_generation: u64,
     /// Merged quest signature catalogue (built-in plus `schema/quests.toml`).
     pub quest_catalog: Catalog,
     /// Raw `schema/quests.toml` override when the project has one.
@@ -892,6 +895,7 @@ impl Project {
                 }
             })?,
             client_tables_missing: false,
+            client_tables_generation: 0,
             quest_catalog: Catalog::default_catalog(),
             quest_catalog_override: None,
             load_notes: Vec::new(),
@@ -1127,9 +1131,15 @@ impl Project {
         }
         self.client_tables = tables;
         self.client_tables_missing = false;
+        self.client_tables_generation = self.client_tables_generation.wrapping_add(1);
         self.dirty.client_tables = true;
         self.touch();
         true
+    }
+
+    /// Revision of the drawing values for preview invalidation.
+    pub fn client_tables_generation(&self) -> u64 {
+        self.client_tables_generation
     }
 
     /// Replaces one formula expression and marks `formulas.toml` dirty.
@@ -2566,6 +2576,7 @@ impl Project {
             formulas,
             client_tables,
             client_tables_missing,
+            client_tables_generation: 0,
             quest_catalog,
             quest_catalog_override,
             load_notes,

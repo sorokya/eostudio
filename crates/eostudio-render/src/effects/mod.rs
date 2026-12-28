@@ -14,6 +14,7 @@
 pub mod emotes;
 pub mod icons;
 pub mod items;
+pub mod overlays;
 pub mod spells;
 
 pub use emotes::{
@@ -24,12 +25,19 @@ pub use icons::{
     record_icon_source_rect, spell_icon, spell_icon_at_frame,
 };
 pub use items::{
-    GroundItem, ground_item_resource, ground_item_sprites, ground_item_sprites_for_tile,
+    GroundItem, ground_item_resource, ground_item_resource_with_tables, ground_item_sprites,
+    ground_item_sprites_for_tile,
+};
+pub use overlays::{
+    HUD_SHEET, HealthBarPose, HealthBarTarget, SWING_SHEET, health_bar_sprites, item_name_position,
+    npc_balloon_position, npc_name_position, player_balloon_position, player_name_position,
+    player_text_position, swing_effect_sprites,
 };
 pub use spells::{
-    EffectAnchor, EffectFlags, EffectLayer, EffectWalkDirection, effect_flags,
-    effect_layer_enabled, effect_preview_scene, effect_preview_start_frame, effect_size,
-    effect_sprites, walking_effect_offset,
+    EffectAnchor, EffectFlags, EffectLayer, EffectWalkDirection, effect_flags, effect_flags_with,
+    effect_layer_enabled, effect_layer_enabled_with, effect_preview_scene,
+    effect_preview_scene_with_clock, effect_preview_start_frame, effect_preview_start_frame_with,
+    effect_size, effect_sprites, effect_sprites_with_clock, walking_effect_offset,
 };
 
 /// Clamps an `i64` coordinate into `i32` without panicking on bad input.

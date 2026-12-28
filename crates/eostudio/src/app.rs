@@ -510,6 +510,8 @@ pub struct App {
     pub(crate) quest_pick_session: Option<crate::quest_doc::QuestPickSession>,
     /// Shared renderer bitmap source for the open project.
     pub(crate) bitmaps: Option<AppBitmapSource>,
+    /// Project drawing-value generation last pushed to `bitmaps`.
+    pub(crate) bitmaps_tables_generation: u64,
     /// The document waiting for the answer to its "Save changes?" prompt.
     pub(crate) pending_close: Option<DocKey>,
     /// Documents waiting for the one Close All / Close Others prompt answer.
@@ -829,6 +831,7 @@ impl Application for App {
             quest_pick,
             quest_pick_session: None,
             bitmaps: None,
+            bitmaps_tables_generation: 0,
             pending_close: None,
             pending_bulk_close: None,
             closed_tabs: Vec::new(),
@@ -1188,10 +1191,24 @@ impl App {
     /// record editors (reference grids and fields), open tab titles, the
     /// window menu, the search index and Find results.
     fn refresh_after_project_revision(&mut self, ui: &mut Ui<Msg>) {
-        if self.open.is_none() {
+        let Some(open) = self.open.as_ref() else {
             return;
-        }
+        };
+        let generation = open.project.client_tables_generation();
+        let tables_changed = if generation != self.bitmaps_tables_generation {
+            let tables = open.project.client_tables.clone();
+            if let Some(source) = self.bitmaps.as_ref() {
+                source.set_client_tables(&tables);
+            }
+            self.bitmaps_tables_generation = generation;
+            true
+        } else {
+            false
+        };
         self.refresh_open_record_editors(ui);
+        if tables_changed {
+            self.refresh_client_drawing_previews(ui);
+        }
         let compare_keys: Vec<DocKey> = self
             .documents
             .iter()
@@ -3448,6 +3465,10 @@ impl App {
             bitmaps.set_map_schema(schema);
         }
         bitmaps.set_project_outfit(self.settings.outfit_for(&project_key));
+        if let Some(open) = self.open.as_ref() {
+            bitmaps.set_client_tables(&open.project.client_tables);
+            self.bitmaps_tables_generation = open.project.client_tables_generation();
+        }
         self.bitmaps = Some(bitmaps);
         self.watch.attach(ui, Path::new(&path));
         // The notes are taken after the new project is installed, and via the
@@ -5347,6 +5368,30 @@ impl App {
             ui.set_panel_dirty(panel, dirty);
         }
         dropped
+    }
+
+    /// Rebuilds every open graphics-family preview after the drawing values
+    /// changed; record previews are refreshed with their editors.
+    fn refresh_client_drawing_previews(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = Arc::clone(&open.project);
+        let Some(source) = self.bitmaps.as_ref().cloned() else {
+            return;
+        };
+        let service = self.ref_ui.service();
+        for document in &mut self.documents {
+            if let Some(gfx) = document.gfx.as_mut() {
+                crate::gfx_doc::refresh_document(ui, gfx, &project, &source, service);
+            }
+            if let Some(sheet) = document.sheet.as_mut() {
+                crate::gfx_sheet_doc::reload_sheet_document(ui, sheet, &project, &source);
+            }
+            if let Some(paint) = document.paint.as_mut() {
+                crate::gfx_paint_doc::refresh_paint_preview(ui, paint, &project, &source);
+            }
+        }
     }
 
     /// Refreshes every open record editor, for example after a `formulas.toml`

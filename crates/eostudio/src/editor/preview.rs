@@ -90,6 +90,7 @@ pub const SPELL_PREVIEW_HEIGHT: u32 = 200;
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NpcSceneKey {
     view_revision: u64,
+    tables_generation: u64,
     graphic: i64,
     direction: Direction,
     action: NpcAction,
@@ -101,6 +102,7 @@ struct NpcSceneKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ItemSceneKey {
     view_revision: u64,
+    tables_generation: u64,
     graphic: i64,
     size: u8,
     equipment: Equipment,
@@ -113,6 +115,7 @@ struct ItemSceneKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IconSceneKey {
     view_revision: u64,
+    tables_generation: u64,
     graphic: i64,
     tile: Option<BitmapRef>,
 }
@@ -120,6 +123,7 @@ struct IconSceneKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct InventorySceneKey {
     view_revision: u64,
+    tables_generation: u64,
     graphic: i64,
     size: u8,
 }
@@ -127,6 +131,7 @@ struct InventorySceneKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SpellSceneKey {
     view_revision: u64,
+    tables_generation: u64,
     graphic: i64,
     frame: u32,
 }
@@ -616,6 +621,16 @@ pub(crate) fn spell_preview_frame_scene(
     source: &AppBitmapSource,
     ground: Option<BitmapRef>,
 ) -> PreviewFrame {
+    spell_preview_frame_scene_with_clock(graphic, frame, source, ground, None)
+}
+
+pub(crate) fn spell_preview_frame_scene_with_clock(
+    graphic: i64,
+    frame: u32,
+    source: &AppBitmapSource,
+    ground: Option<BitmapRef>,
+    clock: Option<Clock>,
+) -> PreviewFrame {
     let stage = iso_stage::iso_stage(
         source,
         ground,
@@ -623,30 +638,39 @@ pub(crate) fn spell_preview_frame_scene(
         SPELL_PREVIEW_HEIGHT as i32,
     );
     let tile_anchor = stage.anchor;
-    let mut sprites = effect_sprites(
-        graphic,
-        frame,
-        EffectAnchor::Actor(tile_anchor),
-        EffectLayer::Behind,
-        source,
-    );
-    sprites.extend(character_sprites(
-        Appearance::new(Gender::Female),
-        Equipment::none(),
-        Direction::Down,
-        CharacterAction::Stand,
-        0,
-        crate::gfx_preview::character_stage_anchor(tile_anchor),
-        source,
-    ));
-    for layer in [EffectLayer::Blend, EffectLayer::Front] {
-        sprites.extend(effect_sprites(
-            graphic,
-            frame,
-            EffectAnchor::Actor(tile_anchor),
-            layer,
-            source,
-        ));
+    let mut sprites = Vec::new();
+    for layer in EffectLayer::ALL {
+        let layer_sprites = match clock {
+            Some(clock) => eostudio_render::effects::effect_sprites_with_clock(
+                graphic,
+                frame,
+                EffectAnchor::Actor(tile_anchor),
+                layer,
+                source,
+                clock,
+            ),
+            None => effect_sprites(
+                graphic,
+                frame,
+                EffectAnchor::Actor(tile_anchor),
+                layer,
+                source,
+            ),
+        };
+        if layer == EffectLayer::Behind {
+            sprites.extend(layer_sprites);
+            sprites.extend(character_sprites(
+                Appearance::new(Gender::Female),
+                Equipment::none(),
+                Direction::Down,
+                CharacterAction::Stand,
+                0,
+                crate::gfx_preview::character_stage_anchor(tile_anchor),
+                source,
+            ));
+        } else {
+            sprites.extend(layer_sprites);
+        }
     }
     let subject = sprite_bounds(&sprites, source);
     let view = SPELL_VIEW_SIZE;
@@ -1210,12 +1234,21 @@ pub(crate) fn build_preview(
     }
 }
 
-fn npc_preview_frame(clock: Clock, graphic: i64, action: NpcAction, animate: bool) -> u8 {
+fn npc_preview_frame(
+    clock: Clock,
+    tables: &eostudio_core::client_tables::ClientTables,
+    graphic: i64,
+    action: NpcAction,
+    animate: bool,
+) -> u8 {
     if !animate {
         return 0;
     }
     match action {
-        NpcAction::Stand => npc_frame_for(clock, graphic, NpcAction::Stand, 0).unwrap_or(0),
+        NpcAction::Stand => {
+            eostudio_render::npc_frame_for_with(clock, tables, graphic, NpcAction::Stand, 0)
+                .unwrap_or(0)
+        }
         NpcAction::Walk | NpcAction::Attack | NpcAction::AltAttack => {
             (clock.animate_passes() % 4) as u8
         }
@@ -1232,9 +1265,17 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
         state.graphic = graphic;
         state.clock = Clock::default();
     }
-    let frame = npc_preview_frame(state.clock, state.graphic, state.action, state.animate);
+    let tables = preview.source.client_tables();
+    let frame = npc_preview_frame(
+        state.clock,
+        &tables,
+        state.graphic,
+        state.action,
+        state.animate,
+    );
     let scene_key = NpcSceneKey {
         view_revision: state.view_revision,
+        tables_generation: preview.source.client_tables_generation(),
         graphic: state.graphic,
         direction: state.direction,
         action: state.action,
@@ -1606,6 +1647,7 @@ fn refresh_item(
     let mut state = preview.state.borrow_mut();
     let inventory_key = InventorySceneKey {
         view_revision: state.view_revision,
+        tables_generation: preview.source.client_tables_generation(),
         graphic,
         size,
     };
@@ -1629,6 +1671,7 @@ fn refresh_item(
     }
     let ground_key = IconSceneKey {
         view_revision: state.view_revision,
+        tables_generation: preview.source.client_tables_generation(),
         graphic,
         tile: preview.ground_tile,
     };
@@ -1645,6 +1688,7 @@ fn refresh_item(
     let frame = item_pose_frame(action);
     let char_key = ItemSceneKey {
         view_revision: state.view_revision,
+        tables_generation: preview.source.client_tables_generation(),
         graphic,
         size,
         equipment,
@@ -1676,20 +1720,27 @@ fn refresh_item(
     }
 }
 
-fn spell_frame_and_finished(graphic: i64, clock: Clock, looping: bool) -> (u32, bool) {
+fn spell_frame_and_finished(
+    tables: &eostudio_core::client_tables::ClientTables,
+    graphic: i64,
+    clock: Clock,
+    looping: bool,
+) -> (u32, bool) {
     if graphic <= 0 {
         return (0, false);
     }
     let Ok(effect_id) = u8::try_from(graphic - 1) else {
         return (0, false);
     };
-    let Some(timing) = effect_timing(effect_id) else {
+    let Some(timing) = eostudio_render::effect_timing_with(tables, effect_id) else {
         return (0, false);
     };
     let frames = u64::from(timing.frames.max(1));
     let total = frames.saturating_mul(u64::from(timing.loops.max(1)));
     let passes = clock.animate_passes();
-    let start = u64::from(effect_preview_start_frame(graphic));
+    let start = u64::from(eostudio_render::effect_preview_start_frame_with(
+        tables, graphic,
+    ));
     let frame_passes = passes.saturating_add(start);
     if looping {
         ((frame_passes % frames) as u32, false)
@@ -1716,9 +1767,12 @@ fn refresh_spell(
         state.graphic = graphic;
         state.clock = Clock::default();
     }
-    let (frame, finished) = spell_frame_and_finished(state.graphic, state.clock, state.looping);
+    let tables = preview.source.client_tables();
+    let (frame, finished) =
+        spell_frame_and_finished(&tables, state.graphic, state.clock, state.looping);
     let scene_key = SpellSceneKey {
         view_revision: state.view_revision,
+        tables_generation: preview.source.client_tables_generation(),
         graphic: state.graphic,
         frame,
     };
@@ -1728,8 +1782,13 @@ fn refresh_spell(
         // half-blended and solid layers on top
         // (`eo-verity/client/game-0.3.29k/TMainForm.cpp:1760-1849,1956-1982`;
         // `docs/rendering/effects.md` §3.4-3.6).
-        let rendered =
-            spell_preview_frame_scene(state.graphic, frame, &preview.source, preview.ground_tile);
+        let rendered = spell_preview_frame_scene_with_clock(
+            state.graphic,
+            frame,
+            &preview.source,
+            preview.ground_tile,
+            Some(state.clock),
+        );
         let camera = state.view.apply(rendered.camera);
         ui[preview.viewport]
             .renderer_mut()

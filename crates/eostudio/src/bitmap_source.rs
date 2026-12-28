@@ -524,6 +524,8 @@ struct Shared {
     /// CPU-composed sprite cells (player/equipment sheets), cached by their
     /// layer list and current input images.
     composed: Mutex<ComposeCache>,
+    /// Editable client drawing values shared by every preview.
+    client_tables: Mutex<(Arc<eostudio_core::client_tables::ClientTables>, u64)>,
 }
 
 #[derive(Default)]
@@ -702,6 +704,7 @@ impl AppBitmapSource {
             outfit: Mutex::new(crate::outfit::OutfitSettings::default()),
             fitted: Mutex::new(FittedMarkers::default()),
             composed: Mutex::new(ComposeCache::new()),
+            client_tables: Mutex::new((eostudio_core::client_tables::defaults_03x_shared(), 0)),
         });
         let mut handles = Vec::new();
         for index in 0..workers.max(1) {
@@ -789,6 +792,23 @@ impl AppBitmapSource {
     /// Replaces the equipment-preview outfit shown by item and Paint previews.
     pub fn set_project_outfit(&self, outfit: crate::outfit::OutfitSettings) {
         *lock(&self.inner.shared.outfit) = outfit;
+    }
+
+    /// Replaces the editable client drawing values shared by all previews.
+    /// Returns whether anything changed.
+    pub fn set_client_tables(&self, tables: &eostudio_core::client_tables::ClientTables) -> bool {
+        let mut guard = lock(&self.inner.shared.client_tables);
+        if *guard.0 == *tables {
+            return false;
+        }
+        guard.0 = Arc::new(tables.clone());
+        guard.1 = guard.1.wrapping_add(1);
+        true
+    }
+
+    /// Generation of the drawing values; scene cache keys include it.
+    pub fn client_tables_generation(&self) -> u64 {
+        lock(&self.inner.shared.client_tables).1
     }
 
     /// Installs the project map schema used to render synthetic spec markers
@@ -998,6 +1018,10 @@ impl AppBitmapSource {
 }
 
 impl BitmapSource for AppBitmapSource {
+    fn client_tables(&self) -> Arc<eostudio_core::client_tables::ClientTables> {
+        lock(&self.inner.shared.client_tables).0.clone()
+    }
+
     fn size(&self, r: BitmapRef) -> Option<(u32, u32)> {
         self.load(r).map(|image| (image.width, image.height))
     }

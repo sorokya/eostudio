@@ -110,6 +110,10 @@ pub(crate) fn reload_project_from_disk(app: &mut App, ui: &mut Ui<Msg>) -> bool 
     {
         bitmaps.set_map_schema(schema);
     }
+    if let Some(open) = app.open.as_ref() {
+        bitmaps.set_client_tables(&open.project.client_tables);
+        app.bitmaps_tables_generation = open.project.client_tables_generation();
+    }
     app.bitmaps = Some(bitmaps);
     app.ref_project_loaded(ui);
 

@@ -43,7 +43,7 @@ use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldPresentation, FieldRef, FieldType, Role, Schema};
 use eostudio_render::effects::record_icon_bitmap;
-use eostudio_render::{BitmapSource, effect_timing};
+use eostudio_render::{BitmapSource, effect_timing_with};
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
@@ -9302,7 +9302,7 @@ pub(crate) fn graphic_field_thumbnail(
     if gfx_file == gfx_ids::GFX_EFFECTS
         && crop.is_none()
         && let Ok(effect_id) = u8::try_from(value - 1)
-        && let Some(timing) = effect_timing(effect_id)
+        && let Some(timing) = effect_timing_with(&source.client_tables(), effect_id)
         && let Some((width, height)) = source.size(bitmap)
         && let Some(frame) =
             gfx_ids::effect_frame_rect(width, height, u32::from(timing.frames.max(1)), 0)
