@@ -102,6 +102,10 @@ struct GraphicGridState {
     /// Source and layer geometry used to decode full-size graphic previews.
     preview_source: Option<AppBitmapSource>,
     preview_gfx: Option<(String, i32)>,
+    /// Map layer whose render rules decide the backdrop (Ground opaque
+    /// near-black, Top see-through on the shared `gfx003` file); `None` for
+    /// spec palettes.
+    layer: Option<GraphicLayerDef>,
 }
 
 impl PaletteUi {
@@ -150,6 +154,24 @@ impl PaletteUi {
         Some((image.width(), image.height()))
     }
 
+    /// Grid thumbnail for one palette value (tests).
+    #[cfg(test)]
+    pub fn thumbnail_image(&self, value: i32) -> Option<Image> {
+        let grid = self.grid.as_ref()?;
+        let state = grid.lock().unwrap_or_else(|error| error.into_inner());
+        state.image(value).cloned()
+    }
+
+    /// Full-size preview for one palette value (tests).
+    #[cfg(test)]
+    pub fn preview_image_for(&self, value: i32) -> Option<Image> {
+        let grid = self.grid.as_ref()?;
+        let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
+        state
+            .preview_image(value)
+            .or_else(|| state.image(value).cloned())
+    }
+
     /// Number of animation frame thumbnails currently cached (tests).
     #[cfg(test)]
     pub fn animated_frame_count(&self) -> usize {
@@ -177,7 +199,13 @@ impl GraphicGridState {
             let resource = i64::from(value)
                 .checked_add(i64::from(*offset))
                 .and_then(|resource| u32::try_from(resource).ok())?;
-            crate::gfx_preview::bitmap_thumbnail(source, BitmapRef::new(gfx, resource), None, None)
+            crate::gfx_preview::bitmap_thumbnail_with_layer(
+                source,
+                BitmapRef::new(gfx, resource),
+                None,
+                None,
+                self.layer.as_ref(),
+            )
         })();
         self.previews.insert(value, computed.clone());
         computed
@@ -556,11 +584,12 @@ fn graphic_frame_thumbnail(
         return None;
     }
     let frame = u32::from(frame % def.animation_frames);
-    crate::gfx_preview::bitmap_thumbnail(
+    crate::gfx_preview::bitmap_thumbnail_with_layer(
         source,
         bitmap,
         Some((frame_width * frame, 0, frame_width, height)),
         Some(32),
+        Some(def),
     )
 }
 
@@ -1033,6 +1062,7 @@ fn build_graphic_palette(
         previews: HashMap::new(),
         preview_source: Some(source.clone()),
         preview_gfx: Some((def.gfx.clone(), def.resource_offset)),
+        layer: Some(def.clone()),
     }));
 
     palette.grid_label = def.label.clone();
@@ -1208,7 +1238,8 @@ fn build_graphic_palette(
             if graphic == 0 {
                 continue;
             }
-            let key = ThumbKey::new(def.gfx.clone(), resource, ThumbSize::Large32);
+            let key =
+                ThumbKey::new(def.gfx.clone(), resource, ThumbSize::Large32).with_layer(Some(def));
             let image = thumbs.get(&key).or_else(|| thumbs.request(key.clone()));
             if let Some(image) = image {
                 state.thumbs.insert(graphic, image);
@@ -1342,6 +1373,7 @@ fn build_grid_palette(
         previews: HashMap::new(),
         preview_source: None,
         preview_gfx: None,
+        layer: None,
     }));
     palette.grid_label = def.label.clone();
     build_recent_canvas(
@@ -3973,6 +4005,14 @@ fn apply_palette_thumb_ready(
     if let Some(grid) = &palette.grid
         && let Ok(mut state) = grid.lock()
     {
+        let expected = crate::gfx_preview::bitmap_backdrop(
+            &key.gfx_file,
+            key.resource_id,
+            state.layer.as_ref(),
+        );
+        if key.backdrop != expected {
+            return;
+        }
         state.thumbs.insert(graphic, image.clone());
     }
     draw_graphic_canvas(ui, palette);

@@ -23,7 +23,7 @@ use eostudio_core::gfx_usage::MapUsageCache;
 use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_core::record::Value;
-use eostudio_core::schema::Role;
+use eostudio_core::schema::{GraphicLayerDef, Role};
 use eostudio_egf::bitmap::{Rgba8Image, encode_dib};
 use eostudio_egf::png::encode_png;
 
@@ -73,6 +73,7 @@ struct PickerTooltipModel {
     names: HashMap<String, String>,
     source: Option<AppBitmapSource>,
     images: HashMap<(String, u32), Option<Image>>,
+    layer: Option<GraphicLayerDef>,
 }
 
 impl PickerTooltipModel {
@@ -106,7 +107,12 @@ impl PickerTooltipModel {
                     id: entry.value,
                     resources: entry.resources.clone(),
                 };
-                let image = gfx_preview::entry_full_image(source, &entry.file, &gfx_entry);
+                let image = gfx_preview::entry_full_image_with_layer(
+                    source,
+                    &entry.file,
+                    &gfx_entry,
+                    self.layer.as_ref(),
+                );
                 self.images.insert(key, image.clone());
                 image
             };
@@ -179,6 +185,14 @@ impl GfxPicker {
     #[cfg(test)]
     pub(crate) fn image_indices(&self) -> &HashMap<usize, usize> {
         &self.image_indices
+    }
+
+    /// Grid thumbnail for one entry value (tests).
+    #[cfg(test)]
+    pub(crate) fn thumbnail_image(&self, value: u32) -> Option<Image> {
+        let index = self.entries.iter().position(|entry| entry.value == value)?;
+        let slot = *self.image_indices.get(&index)?;
+        self.images.get(slot).cloned()
     }
 
     fn entry_matches(&self, index: usize, query: &str) -> bool {
@@ -443,6 +457,7 @@ pub fn open_picker(
         library_files,
         current_value,
         None,
+        None,
     )
 }
 
@@ -539,6 +554,7 @@ pub fn open_map_header_picker(
         vec![file],
         current_value,
         Some(title),
+        layer.cloned(),
     )
 }
 
@@ -555,6 +571,7 @@ fn build_picker_dialog(
     library_files: Vec<String>,
     current_value: Option<u32>,
     title: Option<String>,
+    layer: Option<GraphicLayerDef>,
 ) -> Option<GfxPicker> {
     let title = match title {
         Some(title) => title,
@@ -582,6 +599,7 @@ fn build_picker_dialog(
         names,
         source: source.cloned(),
         images: HashMap::new(),
+        layer: layer.clone(),
     }));
     let initial_selected =
         current_value.and_then(|value| entries.iter().position(|entry| entry.value == value));
@@ -713,8 +731,20 @@ fn build_picker_dialog(
                         resources: other_resources.clone(),
                     };
                     match (
-                        gfx_preview::entry_thumbnail(project, source, &entry.file, &gfx_entry),
-                        gfx_preview::entry_thumbnail(project, source, other_file, &other),
+                        gfx_preview::entry_thumbnail_with_layer(
+                            project,
+                            source,
+                            &entry.file,
+                            &gfx_entry,
+                            layer.as_ref(),
+                        ),
+                        gfx_preview::entry_thumbnail_with_layer(
+                            project,
+                            source,
+                            other_file,
+                            &other,
+                            layer.as_ref(),
+                        ),
                     ) {
                         (Some(male), Some(female)) => Some(overlay_side_by_side(
                             &male,
@@ -725,7 +755,13 @@ fn build_picker_dialog(
                         (None, None) => None,
                     }
                 }
-                None => gfx_preview::entry_thumbnail(project, source, &entry.file, &gfx_entry),
+                None => gfx_preview::entry_thumbnail_with_layer(
+                    project,
+                    source,
+                    &entry.file,
+                    &gfx_entry,
+                    layer.as_ref(),
+                ),
             };
             if let Some(image) = image {
                 let image_index = images.push(image);
