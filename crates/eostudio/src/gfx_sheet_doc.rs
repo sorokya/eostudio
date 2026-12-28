@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevel::{
     Align, Anchors, Bevel, Button, Canvas, ColorRole, DockHost, DockPanel, Handle, Image,
-    MouseButton, MouseKind, Panel, Point, Rect, ScrollBox, Ui, Viewport,
+    MouseButton, MouseKind, Panel, Point, Rect, ScrollBox, ScrollZoom, ScrollZoomAction, Ui,
+    Viewport,
 };
 use eostudio_core::edit::GfxSnapshot;
 use eostudio_core::gfx_lib::{self, GfxEntry, SheetKind};
@@ -87,6 +88,8 @@ pub struct GfxSheetDocument {
     pub cell_rects: Vec<SheetCellRect>,
     pub content_size: (i32, i32),
     pub grid_size: (i32, i32),
+    gesture: ScrollZoom,
+    preview_view: crate::preview_view::PreviewView,
     pub entry_resources: Vec<u32>,
     pub iso_ground: Option<BitmapRef>,
     preview_animating: bool,
@@ -694,9 +697,8 @@ fn refresh_preview(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument, source: &AppBit
         hovered,
     )
     .unwrap_or_default();
-    ui[doc.preview]
-        .renderer_mut()
-        .set_scene(scene, Camera::identity());
+    let camera = doc.preview_view.apply(Camera::identity());
+    ui[doc.preview].renderer_mut().set_scene(scene, camera);
     let animating = sheet_kind_animates(doc);
     if ui[doc.preview].is_animating() != animating {
         ui[doc.preview].set_animating(animating);
@@ -918,7 +920,7 @@ pub fn build_gfx_sheet_document(
         ),
         (
             "Export Sheet\u{2026}",
-            "Export every underlying sheet bitmap as PNG files to a folder",
+            "Export every frame of the sheet as PNG files to a folder",
             242,
             26,
             112,
@@ -1072,12 +1074,13 @@ pub fn build_gfx_sheet_document(
                     doc: mouse_key.clone(),
                     point: None,
                 })),
-                MouseKind::Wheel(lines) if event.modifiers.ctrl && lines != 0 => {
-                    Some(Msg::Gfx(GfxMsg::SheetZoomWheel {
-                        doc: mouse_key.clone(),
-                        delta: if lines > 0 { 1 } else { -1 },
-                    }))
-                }
+                MouseKind::Wheel(_)
+                | MouseKind::HorizontalWheel(_)
+                | MouseKind::WheelPixels { .. }
+                | MouseKind::Zoom { .. } => Some(Msg::Gfx(GfxMsg::SheetMouse {
+                    doc: mouse_key.clone(),
+                    event,
+                })),
                 _ => None,
             })
             .on_key(move |event| {
@@ -1132,6 +1135,19 @@ pub fn build_gfx_sheet_document(
                     doc: frame_key.clone(),
                     since,
                 })
+            })
+            .on_mouse({
+                let doc = doc_key.clone();
+                move |event| match event.kind {
+                    MouseKind::Wheel(_)
+                    | MouseKind::HorizontalWheel(_)
+                    | MouseKind::WheelPixels { .. }
+                    | MouseKind::Zoom { .. } => Some(Msg::Gfx(GfxMsg::SheetPreviewMouse {
+                        doc: doc.clone(),
+                        event,
+                    })),
+                    _ => None,
+                }
             }),
     );
     let frame_label = ui.add(
@@ -1183,6 +1199,8 @@ pub fn build_gfx_sheet_document(
         cell_rects: Vec::new(),
         content_size: (600, 400),
         grid_size: (760, 500),
+        gesture: ScrollZoom::new(),
+        preview_view: crate::preview_view::PreviewView::new(),
         entry_resources: Vec::new(),
         iso_ground: None,
         preview_animating: false,
@@ -1223,6 +1241,53 @@ fn zoom_step(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument, delta: i32) {
             .unwrap_or(ZOOM_LEVELS[0])
     };
     set_zoom(ui, doc, next);
+}
+
+/// Zooms the frame grid one step keeping the cell (or content point) under the
+/// pointer at the same viewport position.
+fn zoom_step_at(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument, delta: i32, pointer: Point) {
+    if delta == 0 {
+        return;
+    }
+    let scroll_pos = ui[doc.scroll].position();
+    let viewport_point = Point::new(pointer.x - scroll_pos.x, pointer.y - scroll_pos.y);
+    let hit = hit_frame(doc, pointer).and_then(|index| {
+        let rect = doc.cell_rects.get(index).copied()?;
+        let fx = if rect.2 > 0 {
+            (pointer.x - rect.0) as f32 / rect.2 as f32
+        } else {
+            0.5
+        };
+        let fy = if rect.3 > 0 {
+            (pointer.y - rect.1) as f32 / rect.3 as f32
+        } else {
+            0.5
+        };
+        Some((index, fx, fy, pointer))
+    });
+    let old_zoom = doc.zoom;
+    zoom_step(ui, doc, delta);
+    if doc.zoom == old_zoom {
+        return;
+    }
+    let target_canvas = if let Some((index, fx, fy, _)) = hit
+        && let Some(rect) = doc.cell_rects.get(index).copied()
+    {
+        Some((
+            rect.0 as f32 + fx * rect.2 as f32,
+            rect.1 as f32 + fy * rect.3 as f32,
+        ))
+    } else {
+        let scale = doc.zoom as f32 / old_zoom.max(1) as f32;
+        Some((pointer.x as f32 * scale, pointer.y as f32 * scale))
+    };
+    if let Some((cx, cy)) = target_canvas {
+        let next = Point::new(
+            (cx.round() as i32 - viewport_point.x).max(0),
+            (cy.round() as i32 - viewport_point.y).max(0),
+        );
+        ui[doc.scroll].scroll_to(next);
+    }
 }
 
 fn zoom_fit(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument) {
@@ -1716,6 +1781,70 @@ impl App {
                     update_buttons(ui, sheet_doc);
                 }
             }
+            GfxMsg::SheetPreviewMouse { doc, event } => {
+                let Some(source) = self.bitmaps.clone() else {
+                    return;
+                };
+                let Some(sheet_doc) = project_doc(self, &doc) else {
+                    return;
+                };
+                if sheet_doc
+                    .preview_view
+                    .handle(event.kind, event.modifiers, event.position, 100)
+                {
+                    refresh_preview(ui, sheet_doc, &source);
+                }
+            }
+            GfxMsg::SheetMouse { doc, event } => {
+                let project = self.open.as_ref().map(|open| open.project.clone());
+                let Some(sheet_doc) = project_doc(self, &doc) else {
+                    return;
+                };
+                let before_zoom = sheet_doc.zoom;
+                match event.kind {
+                    MouseKind::Wheel(lines) if lines != 0 => {
+                        if event.modifiers.ctrl {
+                            let delta = if lines > 0 { 1 } else { -1 };
+                            zoom_step_at(ui, sheet_doc, delta, event.position);
+                        } else {
+                            let pos = ui[sheet_doc.scroll].position();
+                            ui[sheet_doc.scroll]
+                                .scroll_to(Point::new(pos.x, (pos.y - lines * 24).max(0)));
+                        }
+                    }
+                    MouseKind::HorizontalWheel(lines) if lines != 0 => {
+                        let pos = ui[sheet_doc.scroll].position();
+                        ui[sheet_doc.scroll]
+                            .scroll_to(Point::new((pos.x + lines * 24).max(0), pos.y));
+                    }
+                    MouseKind::WheelPixels { .. } | MouseKind::Zoom { .. } => {
+                        let action = sheet_doc.gesture.handle(event.kind, event.modifiers);
+                        match action {
+                            ScrollZoomAction::Zoom { steps } => {
+                                let direction = steps.signum();
+                                for _ in 0..steps.abs() {
+                                    zoom_step_at(ui, sheet_doc, direction, event.position);
+                                }
+                            }
+                            ScrollZoomAction::Pan { x, y } => {
+                                let pos = ui[sheet_doc.scroll].position();
+                                ui[sheet_doc.scroll].scroll_to(Point::new(
+                                    (pos.x + x.round() as i32).max(0),
+                                    (pos.y - y.round() as i32).max(0),
+                                ));
+                            }
+                            ScrollZoomAction::None => {}
+                        }
+                    }
+                    _ => {}
+                }
+                if sheet_doc.zoom != before_zoom
+                    && let Some(project) = project
+                {
+                    update_labels(ui, sheet_doc, &project);
+                    update_buttons(ui, sheet_doc);
+                }
+            }
             GfxMsg::SheetResize { doc, width, height } => {
                 let project = self.open.as_ref().map(|open| open.project.clone());
                 let Some(sheet_doc) = project_doc(self, &doc) else {
@@ -1785,10 +1914,7 @@ impl App {
                     status::set_message(ui, self.status, "Select a frame first");
                     return;
                 }
-                let initial_dir = self
-                    .open
-                    .as_ref()
-                    .map(|open| open.path.to_string_lossy().into_owned());
+                let initial_dir = self.import_dialog_dir();
                 let title = format!(
                     "Replace Frame in {}",
                     display::gfx_sheet_title(Some(&project), &sheet_doc.file, sheet_doc.entry_id)
@@ -1814,10 +1940,7 @@ impl App {
                     status::set_message(ui, self.status, "Select a frame first");
                     return;
                 }
-                let initial_dir = self
-                    .open
-                    .as_ref()
-                    .map(|open| open.path.to_string_lossy().into_owned());
+                let initial_dir = self.export_dialog_dir();
                 let title = format!(
                     "Export Frames from {}",
                     display::gfx_sheet_title(Some(&project), &sheet_doc.file, sheet_doc.entry_id)
@@ -1848,10 +1971,8 @@ impl App {
                     status::set_message(ui, self.status, "This sheet has no frames to export");
                     return;
                 }
-                let initial_dir = self
-                    .open
-                    .as_ref()
-                    .map(|open| open.path.to_string_lossy().into_owned());
+                let frames: Vec<usize> = (0..sheet_doc.frames.len()).collect();
+                let initial_dir = self.export_dialog_dir();
                 let title = format!(
                     "Export Whole Sheet from {}",
                     display::gfx_sheet_title(Some(&project), &sheet_doc.file, sheet_doc.entry_id)
@@ -1868,7 +1989,10 @@ impl App {
                     entry_id: sheet_doc.entry_id,
                     resources: sheet_doc.entry_resources.clone(),
                     format: dialogs::GfxExportFormat::Png,
-                    sheet: Some(GfxSheetFolderPurpose::Resources { doc: doc.clone() }),
+                    sheet: Some(GfxSheetFolderPurpose::Frames {
+                        doc: doc.clone(),
+                        frames,
+                    }),
                 });
             }
             GfxSheetAction::Clear => {
@@ -2370,48 +2494,6 @@ impl App {
                     ui,
                     self.status,
                     format!("Exported {written} {frames_word} from {title} to {path}"),
-                );
-            }
-            GfxSheetFolderPurpose::Resources { doc } => {
-                let Some(sheet_doc) = sheet_doc_ref(self, &doc) else {
-                    return;
-                };
-                let file = sheet_doc.file.clone();
-                let entry_id = sheet_doc.entry_id;
-                let resources = sheet_doc.entry_resources.clone();
-                let mut written = 0usize;
-                for resource in resources {
-                    let bytes = match project.gfx_png_bytes(
-                        &eostudio_core::project::NativeFs,
-                        &root,
-                        &file,
-                        resource,
-                    ) {
-                        Ok(bytes) => bytes,
-                        Err(error) => {
-                            self.show_sheet_error(
-                                ui,
-                                &format!("Could not read sheet bitmap: {error}"),
-                            );
-                            return;
-                        }
-                    };
-                    let target = folder.join(format!("{file}-{resource}.png"));
-                    if let Err(error) = std::fs::write(&target, bytes) {
-                        self.show_sheet_error(
-                            ui,
-                            &format!("Could not write {}: {error}", target.display()),
-                        );
-                        return;
-                    }
-                    written += 1;
-                }
-                let title = display::gfx_sheet_title(Some(&project), &file, entry_id);
-                let bitmaps_word = if written == 1 { "bitmap" } else { "bitmaps" };
-                status::set_message(
-                    ui,
-                    self.status,
-                    format!("Exported {written} sheet {bitmaps_word} from {title} to {path}"),
                 );
             }
         }

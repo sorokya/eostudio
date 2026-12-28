@@ -52,8 +52,8 @@ pub(super) use crate::editor::record::FieldBinding;
 pub(super) use crate::editor::ref_field::RefField;
 pub(super) use crate::map_doc;
 pub(super) use crate::msg::{
-    CommandMsg, DocumentMsg, EditorMsg, FormulaMsg, GfxMsg, HelpMsg, MapMsg, MenuMsg, Msg,
-    PanelKind, PreviewMsg, ProblemAction, ProblemsMsg, RefMsg, TreeAction, TreeMsg, ViewMsg,
+    CommandMsg, DocumentMsg, EditorMsg, FormulaMsg, GfxAddSource, GfxMsg, HelpMsg, MapMsg, MenuMsg,
+    Msg, PanelKind, PreviewMsg, ProblemAction, ProblemsMsg, RefMsg, TreeAction, TreeMsg, ViewMsg,
 };
 pub(super) use crate::settings::{self, RECENT_LIMIT, Settings};
 
@@ -63,6 +63,40 @@ pub(super) use crate::settings::{self, RECENT_LIMIT, Settings};
 /// only warn when `cargo xtask check` sets `EOSTUDIO_PERF_WARN_ONLY=1`.
 /// `release_only` budgets are printed in debug builds but only enforced in
 /// release builds, matching the original release-budget tests.
+/// A deliberately large UI font: only the 12-point strike of the bundled Wine face, so
+/// every widget picks that strike instead of the usual 8-point classic face.
+pub(super) fn large_font() -> bevel::Font {
+    const DATA: &[u8] = include_bytes!("../../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
+    let mut out = vec![b'B', b'V', b'L', b'F', 1, 1];
+    let mut offset = 6usize;
+    for _ in 0..DATA[5] {
+        let start = offset;
+        let name_len = u16::from_le_bytes([DATA[offset], DATA[offset + 1]]) as usize;
+        offset += 2 + name_len;
+        let point_size = u16::from_le_bytes([DATA[offset], DATA[offset + 1]]);
+        offset += 7; // point_size, height, ascent, bits
+        let glyphs = u32::from_le_bytes([
+            DATA[offset],
+            DATA[offset + 1],
+            DATA[offset + 2],
+            DATA[offset + 3],
+        ]) as usize;
+        offset += 4 + glyphs * 18;
+        let data_len = u32::from_le_bytes([
+            DATA[offset],
+            DATA[offset + 1],
+            DATA[offset + 2],
+            DATA[offset + 3],
+        ]) as usize;
+        offset += 4 + data_len;
+        if point_size == 12 {
+            out.extend_from_slice(&DATA[start..offset]);
+            return bevel::Font::from_bytes(&out).expect("the 12-point Wine strike is valid");
+        }
+    }
+    panic!("the bundled Wine font has a 12-point strike");
+}
+
 pub(super) fn perf_budget(label: &str, measured_ms: f64, budget_ms: f64, release_only: bool) {
     let checked = !release_only || !cfg!(debug_assertions);
     let status = if !checked {
