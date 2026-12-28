@@ -1139,10 +1139,26 @@ fn r7_link_question_waits_behind_recovery_question() {
 fn r7_add_unlinked_item(project_dir: &Path, key_name: &str) {
     let root = project_dir.to_string_lossy().into_owned();
     let mut project = Project::load(&NativeFs, &root).expect("load project from disk");
+    let mage = Key::new("mage").unwrap();
+    project
+        .lock
+        .insert_if_missing("classes", mage.clone(), 3)
+        .expect("lock mage id");
+    project.mark_lock_dirty();
+    if !project
+        .tables
+        .get("classes")
+        .is_some_and(|classes| classes.contains_key(&mage))
+    {
+        let classes = project.schema("classes").expect("classes schema").clone();
+        let mut record = eostudio_core::project::blank_record(&classes);
+        record.insert("name".into(), Value::Str("Mage".to_owned()));
+        project.insert_record("classes", mage, record);
+    }
     let items = project.schema("items").expect("items schema").clone();
     let mut record = eostudio_core::project::blank_record(&items);
     record.insert("name".into(), Value::Str(key_name.to_owned()));
-    record.insert("class_requirement".into(), Value::Int(2));
+    record.insert("class_requirement".into(), Value::Int(3));
     project.insert_record("items", Key::new(key_name).unwrap(), record);
     project.save(&NativeFs, &root).expect("save project");
 }
@@ -1174,13 +1190,27 @@ fn r7_link_question_no_is_remembered_and_new_numbers_ask_again() {
     assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
     let settings = Settings::load();
     let project_key = Settings::project_key(&project_dir);
-    let declined = settings
-        .declined_link_hash(&project_key)
-        .expect("the declined numbers are remembered in settings");
-    assert_eq!(declined.len(), 16, "a short hash, not the number list");
+    let declined = settings.declined_link_items(&project_key);
+    assert_eq!(
+        declined.len(),
+        3,
+        "one hash per distinct declined item, not the number list: {declined:?}"
+    );
     assert!(
-        !declined.contains("witch") && !declined.contains("sword"),
-        "only a hash is stored: {declined}"
+        declined
+            .iter()
+            .all(|hash| hash.len() == 8 && hash.chars().all(|ch| ch.is_ascii_hexdigit())),
+        "each item is a short 8-digit hex hash: {declined:?}"
+    );
+    assert!(
+        declined.windows(2).all(|pair| pair[0] < pair[1]),
+        "the hashes are sorted: {declined:?}"
+    );
+    assert!(
+        declined
+            .iter()
+            .all(|hash| !hash.contains("witch") && !hash.contains("sword")),
+        "only hashes are stored: {declined:?}"
     );
     drop(h);
     drop(hooks);
@@ -1224,7 +1254,7 @@ fn r7_link_question_no_is_remembered_and_new_numbers_ask_again() {
     let open = h.app().open.as_ref().unwrap();
     assert_eq!(
         open.project.tables["items"][&Key::new("shield").unwrap()]["class_requirement"],
-        Value::Ref(RefValue::Key(Key::new("priest").unwrap()))
+        Value::Ref(RefValue::Key(Key::new("mage").unwrap()))
     );
     drop(hooks);
     drop(temp);
@@ -1480,4 +1510,126 @@ fn r7_link_has_no_project_menu_or_palette_command() {
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     settle(&mut h);
+}
+
+fn r7_open_declined_fixture(label: &str) -> (TempDir, PathBuf, PathBuf) {
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    {
+        let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        assert!(
+            r7_link_prompt_form(&mut h).is_some(),
+            "first open asks the Link Records question"
+        );
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+        assert!(
+            r7_link_prompt_form(&mut h).is_none(),
+            "No closes the Link Records question"
+        );
+        assert!(
+            h.app().link_prompt.pending.is_none(),
+            "No leaves nothing pending"
+        );
+        drop(h);
+        drop(hooks);
+    }
+    (temp, config, project_dir)
+}
+
+fn r7_reopen(config: &Path, project_dir: &Path) -> (Harness<App>, TestHooks) {
+    let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    (h, hooks)
+}
+
+#[test]
+fn r7_link_declined_set_survives_quest_typing_above_the_number() {
+    let (_temp, config, project_dir) = r7_open_declined_fixture("r7-link2-quest-typing");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("load project");
+    let caller = Key::new("caller").unwrap();
+    let old = project.quests[&caller].clone();
+    let new_text = old
+        .text
+        .replace("state begin\n{", "state begin\n{\n\t// typed above\n");
+    assert_ne!(new_text, old.text);
+    project.insert_quest(
+        caller,
+        eostudio_core::project::QuestSource {
+            dialect: old.dialect,
+            text: new_text,
+        },
+    );
+    project.save(&NativeFs, &root).expect("save changed quest");
+
+    let (mut h, hooks) = r7_reopen(&config, &project_dir);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "a quest byte offset change is not a new linkable item"
+    );
+    drop(hooks);
+}
+
+#[test]
+fn r7_link_declined_set_survives_linking_one_number_by_hand() {
+    let (_temp, config, project_dir) = r7_open_declined_fixture("r7-link2-manual-link");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("load project");
+    let sword = Key::new("sword").unwrap();
+    project
+        .tables
+        .get_mut("items")
+        .and_then(|items| items.get_mut(&sword))
+        .expect("sword record")
+        .insert(
+            "class_requirement".into(),
+            Value::Ref(RefValue::Key(Key::new("priest").unwrap())),
+        );
+    project.mark_record_dirty("items", &sword);
+    project.save(&NativeFs, &root).expect("save linked item");
+
+    let (mut h, hooks) = r7_reopen(&config, &project_dir);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "linking one declined number by hand does not ask about the rest"
+    );
+    drop(hooks);
+}
+
+#[test]
+fn r7_link_declined_set_survives_removing_a_record() {
+    let (_temp, config, project_dir) = r7_open_declined_fixture("r7-link2-remove-record");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("load project");
+    let sword = Key::new("sword").unwrap();
+    project.remove_record("items", &sword);
+    project.save(&NativeFs, &root).expect("save removed item");
+
+    let (mut h, hooks) = r7_reopen(&config, &project_dir);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "removing a record does not ask about the remaining declined numbers"
+    );
+    drop(hooks);
+}
+
+#[test]
+fn r7_link_declined_set_asks_for_a_new_number_with_total_count() {
+    let (_temp, config, project_dir) = r7_open_declined_fixture("r7-link2-new-number");
+    r7_add_unlinked_item(&project_dir, "shield");
+
+    let (mut h, hooks) = r7_reopen(&config, &project_dir);
+    let form = r7_link_prompt_form(&mut h).expect("a new number asks again");
+    let text = r7_dialog_text(&mut h, form);
+    assert!(
+        text.contains("4 references") && text.contains("Items: 2"),
+        "the question counts all current linkable numbers: {text}"
+    );
+    drop(hooks);
 }

@@ -414,11 +414,11 @@ pub fn convert_numbers_to_refs(
     convert_numbers_to_refs_counted(source, dialect, catalog, env).0
 }
 
-/// One typed numeric quest argument that a linking pass would convert: its
-/// byte offset in the source and the number it holds.
+/// One typed numeric quest argument that a linking pass would convert: the
+/// reference kind and the number it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QuestNumberLink {
-    pub offset: usize,
+    pub kind: &'static str,
     pub id: i64,
 }
 
@@ -453,10 +453,12 @@ pub fn convert_numbers_to_refs_entries(
                     };
                     if let Some(reference) = env.format_ref(param.ty, *id) {
                         edits.push(TextEdit::new(arg.span, reference.text()));
-                        entries.push(QuestNumberLink {
-                            offset: arg.span.start,
-                            id: *id,
-                        });
+                        let kind = param
+                            .ty
+                            .ref_kind()
+                            .map(|kind| kind.name())
+                            .unwrap_or_else(|| param.ty.name());
+                        entries.push(QuestNumberLink { kind, id: *id });
                     }
                 }
             }

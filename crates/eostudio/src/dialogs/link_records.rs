@@ -186,10 +186,12 @@ impl App {
         let Some(project_key) = self.current_project_key.clone() else {
             return;
         };
-        if self
-            .settings
-            .declined_link_hash(&project_key)
-            .is_some_and(|declined| declined == summary.digest)
+        let declined = self.settings.declined_link_items(&project_key);
+        if !summary.items.is_empty()
+            && summary
+                .items
+                .iter()
+                .all(|item| declined.iter().any(|declined| declined == item))
         {
             return;
         }
@@ -294,10 +296,10 @@ impl App {
         if self.open.is_some()
             && self.open_generation == pending.project_token
             && self.current_project_key.as_deref() == Some(pending.project_key.as_str())
-            && !pending.summary.digest.is_empty()
+            && !pending.summary.items.is_empty()
         {
             self.settings
-                .set_declined_link_hash(&pending.project_key, &pending.summary.digest);
+                .set_declined_link_items(&pending.project_key, &pending.summary.items);
             self.save_settings(ui);
         }
     }

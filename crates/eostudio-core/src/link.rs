@@ -28,13 +28,15 @@ pub struct LinkableKind {
 }
 
 /// A cheap background summary of what a linking pass would link right now: the
-/// total count, the count by source kind and a digest of the sorted places and
-/// numbers for remembering a declined offer.
+/// total count, the count by source kind and a sorted set of short hashes for
+/// each distinct linkable item, for remembering a declined offer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LinkableSummary {
     pub total: usize,
     pub kinds: Vec<LinkableKind>,
-    pub digest: String,
+    /// One 8-hex-digit hash per distinct item (source table + field path
+    /// without list positions + number, or quest key + reference kind + number).
+    pub items: Vec<String>,
 }
 
 impl LinkableSummary {
@@ -343,7 +345,7 @@ struct Plan {
     linked: BTreeMap<String, usize>,
     linked_records: BTreeMap<String, BTreeSet<String>>,
     labels: BTreeMap<String, TableLabel>,
-    linkable_places: Vec<String>,
+    linkable_items: BTreeSet<String>,
     quest_entries: usize,
     dangling: Vec<PendingDangling>,
     dangling_refs: Vec<DanglingRef>,
@@ -411,9 +413,10 @@ impl<'a> Planner<'a> {
             .labels
             .entry(table.to_owned())
             .or_insert_with(|| table_labels(self.project, table));
-        self.plan
-            .linkable_places
-            .push(format!("{table}:{record_id}:{path}={id}"));
+        self.plan.linkable_items.insert(format!(
+            "{table}|{}|{id}",
+            path_without_list_positions(path)
+        ));
     }
 
     fn record_dangling(
@@ -851,10 +854,10 @@ impl<'a> Planner<'a> {
                 continue;
             }
             for number in &numbers {
-                self.plan.linkable_places.push(format!(
-                    "quests:{}:{}={}",
+                self.plan.linkable_items.insert(format!(
+                    "quests|{}|{}|{}",
                     key.as_str(),
-                    number.offset,
+                    number.kind,
                     number.id
                 ));
             }
@@ -1050,8 +1053,33 @@ fn capitalize_label(label: &str) -> String {
     }
 }
 
+/// Removes list positions such as `[0]` from a field path.
+fn path_without_list_positions(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut chars = path.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '[' {
+            for skipped in chars.by_ref() {
+                if skipped == ']' {
+                    break;
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn short_item_hash(item: &str) -> String {
+    crate::project::hash_bytes(item.as_bytes())
+        .chars()
+        .take(8)
+        .collect()
+}
+
 /// Summarises what a linking pass would link right now: total references, up
-/// to one count per source kind and a digest over the sorted places and numbers.
+/// to one count per source kind and sorted short hashes of distinct items.
 pub fn linkable_summary(project: &Project) -> LinkableSummary {
     let plan = plan_project(project);
     let total = plan.linked.values().sum::<usize>() + plan.quest_entries;
@@ -1082,17 +1110,17 @@ pub fn linkable_summary(project: &Project) -> LinkableSummary {
             .then_with(|| left.label.cmp(&right.label))
             .then_with(|| left.table.cmp(&right.table))
     });
-    let mut places = plan.linkable_places;
-    places.sort();
-    let digest = if places.is_empty() {
-        String::new()
-    } else {
-        crate::project::hash_bytes(places.join("\n").as_bytes())
-    };
+    let mut items: Vec<String> = plan
+        .linkable_items
+        .into_iter()
+        .map(|item| short_item_hash(&item))
+        .collect();
+    items.sort();
+    items.dedup();
     LinkableSummary {
         total,
         kinds,
-        digest,
+        items,
     }
 }
 
