@@ -156,6 +156,8 @@ pub enum WorkMsg {
         token: u64,
         result: Result<ImportJobOk, String>,
     },
+    /// The Save changes? prompt before importing into the open project.
+    ImportPromptResult(bevel::ModalResult),
 
     // Schema update dialog.
     SchemaUpdatePreset(usize),

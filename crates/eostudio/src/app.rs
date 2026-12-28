@@ -278,6 +278,7 @@ struct ActiveSave {
     root: String,
     ops: Vec<eostudio_core::project::SaveOp>,
     snapshots: Vec<DocumentSaveSnapshot>,
+    excluded: BTreeSet<String>,
     revision_at_start: u64,
     after: Option<PendingAfterSave>,
 }
@@ -419,6 +420,8 @@ pub struct App {
     pending_app_close: Option<PendingAppClose>,
     /// The visible "ID Lock Repaired" prompt, replaced if another repair happens.
     lock_repair_prompt: Option<FormId>,
+    /// An import waiting for the Save changes? prompt answer.
+    pending_import: Option<Box<crate::shell::build::ImportRequest>>,
     /// Opening or creating another project waiting for the save-changes prompt.
     pending_switch: Option<PendingSwitch>,
     /// Action to continue after a save triggered by closing/exiting/switching/importing.
@@ -709,6 +712,7 @@ impl Application for App {
             closed_tabs: Vec::new(),
             pending_app_close: None,
             lock_repair_prompt: None,
+            pending_import: None,
             pending_switch: None,
             pending_after_save: None,
             pending_after_save_excluded: Vec::new(),
@@ -1714,19 +1718,47 @@ impl App {
 
     /// Whether closing the project or exiting would lose unsaved edits.
     pub(crate) fn has_unsaved_changes(&self) -> bool {
-        self.open
-            .as_ref()
-            .is_some_and(|open| open.project.is_dirty())
-            || self.documents.iter().any(|document| document.dirty)
-            || self.any_invalid_input()
+        self.has_unsaved_changes_excluding(&BTreeSet::new())
+    }
+
+    /// Whether changes outside `excluded` are still unsaved. Paths the user
+    /// knowingly left out of a save do not count.
+    fn has_unsaved_changes_excluding(&self, excluded: &BTreeSet<String>) -> bool {
+        let project = self.open.as_ref().map(|open| open.project.as_ref());
+        let project_dirty = project.is_some_and(|project| {
+            if excluded.is_empty() {
+                project.is_dirty()
+            } else {
+                project
+                    .pending_save_paths()
+                    .iter()
+                    .any(|path| !excluded.contains(path))
+            }
+        });
+        project_dirty
+            || self.documents.iter().any(|document| {
+                (document.dirty || self.document_has_invalid_input(document))
+                    && !crate::shell::git_reload::document_is_excluded(
+                        project,
+                        &document.key,
+                        excluded,
+                    )
+            })
+            || (excluded.is_empty() && self.any_invalid_input())
     }
 
     /// Human-readable list of what would be lost on close or exit.
     fn unsaved_items(&self) -> Vec<String> {
+        self.unsaved_items_excluding(&BTreeSet::new())
+    }
+
+    fn unsaved_items_excluding(&self, excluded: &BTreeSet<String>) -> Vec<String> {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
         let mut items: Vec<String> = Vec::new();
         for document in &self.documents {
-            if document.dirty || self.document_has_invalid_input(document) {
+            if (document.dirty || self.document_has_invalid_input(document))
+                && !crate::shell::git_reload::document_is_excluded(project, &document.key, excluded)
+            {
                 let title = document_title(project, &document.key);
                 if !items.contains(&title) {
                     items.push(title);
@@ -1737,6 +1769,9 @@ impl App {
             && project.is_dirty()
         {
             for path in project.pending_save_paths() {
+                if excluded.contains(&path) {
+                    continue;
+                }
                 let title = crate::display::changed_path_title(Some(project), &path);
                 if !items.contains(&title) {
                     items.push(title);
@@ -1750,17 +1785,22 @@ impl App {
     }
 
     fn request_close_project(&mut self, ui: &mut Ui<Msg>) {
+        self.request_close_project_excluding(ui, &BTreeSet::new());
+    }
+
+    fn request_close_project_excluding(&mut self, ui: &mut Ui<Msg>, excluded: &BTreeSet<String>) {
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
         if self.wait_for_active_save(PendingAfterSave::CloseProject) {
             return;
         }
-        if !self.has_unsaved_changes() {
+        if !self.has_unsaved_changes_excluding(excluded) {
             self.close_project_now(ui);
             return;
         }
-        let items = self.unsaved_items();
+        let items = self.unsaved_items_excluding(excluded);
         self.pending_app_close = Some(PendingAppClose::Project);
+        self.pending_after_save_excluded = excluded.iter().cloned().collect();
         dialogs::unsaved::show_unsaved_dialog(
             ui,
             self.form,
@@ -1771,17 +1811,22 @@ impl App {
     }
 
     fn request_exit(&mut self, ui: &mut Ui<Msg>) {
+        self.request_exit_excluding(ui, &BTreeSet::new());
+    }
+
+    fn request_exit_excluding(&mut self, ui: &mut Ui<Msg>, excluded: &BTreeSet<String>) {
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
         if self.wait_for_active_save(PendingAfterSave::Exit) {
             return;
         }
-        if !self.has_unsaved_changes() {
+        if !self.has_unsaved_changes_excluding(excluded) {
             self.exit_now(ui);
             return;
         }
-        let items = self.unsaved_items();
+        let items = self.unsaved_items_excluding(excluded);
         self.pending_app_close = Some(PendingAppClose::Exit);
+        self.pending_after_save_excluded = excluded.iter().cloned().collect();
         dialogs::unsaved::show_unsaved_dialog(
             ui,
             self.form,
@@ -1795,21 +1840,21 @@ impl App {
         let Some(action) = self.pending_app_close.take() else {
             return;
         };
-        match action {
-            PendingAppClose::Project => match result {
-                ModalResult::Yes => {
-                    self.save_project_for(ui, PendingAfterSave::CloseProject);
+        let excluded = std::mem::take(&mut self.pending_after_save_excluded);
+        let after = match action {
+            PendingAppClose::Project => PendingAfterSave::CloseProject,
+            PendingAppClose::Exit => PendingAfterSave::Exit,
+        };
+        match result {
+            ModalResult::Yes => {
+                if excluded.is_empty() {
+                    self.save_project_for(ui, after);
+                } else {
+                    self.save_project_excluding_after(ui, &excluded, after);
                 }
-                ModalResult::No => self.close_project_now(ui),
-                _ => {}
-            },
-            PendingAppClose::Exit => match result {
-                ModalResult::Yes => {
-                    self.save_project_for(ui, PendingAfterSave::Exit);
-                }
-                ModalResult::No => self.exit_now(ui),
-                _ => {}
-            },
+            }
+            ModalResult::No => self.run_after_save(ui, after),
+            _ => {}
         }
     }
 
@@ -2555,9 +2600,18 @@ impl App {
     /// Opens or creates another project, asking Save / Don't Save / Cancel first when the
     /// current project has unsaved edits (matching Close Project and Exit).
     pub(crate) fn request_project_switch(&mut self, ui: &mut Ui<Msg>, target: PendingSwitch) {
+        self.request_project_switch_excluding(ui, target, &BTreeSet::new());
+    }
+
+    fn request_project_switch_excluding(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        target: PendingSwitch,
+        excluded: &BTreeSet<String>,
+    ) {
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
-        if self.open.is_none() || !self.has_unsaved_changes() {
+        if self.open.is_none() || !self.has_unsaved_changes_excluding(excluded) {
             self.complete_project_switch(ui, target);
             return;
         }
@@ -2565,8 +2619,9 @@ impl App {
             PendingSwitch::OpenProject(_) => "Save changes before opening another project?",
             PendingSwitch::NewProject { .. } => "Save changes before creating a new project?",
         };
-        let items = self.unsaved_items();
+        let items = self.unsaved_items_excluding(excluded);
         self.pending_switch = Some(target);
+        self.pending_after_save_excluded = excluded.iter().cloned().collect();
         dialogs::unsaved::show_unsaved_dialog(
             ui,
             self.form,
@@ -2580,11 +2635,58 @@ impl App {
         let Some(target) = self.pending_switch.take() else {
             return;
         };
+        let excluded = std::mem::take(&mut self.pending_after_save_excluded);
         match result {
             ModalResult::Yes => {
-                self.save_project_for(ui, PendingAfterSave::Switch(target));
+                let after = PendingAfterSave::Switch(target);
+                if excluded.is_empty() {
+                    self.save_project_for(ui, after);
+                } else {
+                    self.save_project_excluding_after(ui, &excluded, after);
+                }
             }
             ModalResult::No => self.complete_project_switch(ui, target),
+            _ => {}
+        }
+    }
+
+    fn request_import_after_save(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        request: Box<crate::shell::build::ImportRequest>,
+        excluded: &BTreeSet<String>,
+    ) {
+        if !self.has_unsaved_changes_excluding(excluded) {
+            self.launch_import_request(ui, *request);
+            return;
+        }
+        let items = self.unsaved_items_excluding(excluded);
+        self.pending_import = Some(request);
+        self.pending_after_save_excluded = excluded.iter().cloned().collect();
+        dialogs::unsaved::show_unsaved_dialog(
+            ui,
+            self.form,
+            "Save changes before importing into this project?",
+            &items,
+            dialogs::unsaved::UnsavedAction::Import,
+        );
+    }
+
+    pub(crate) fn finish_import_prompt(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(request) = self.pending_import.take() else {
+            return;
+        };
+        let excluded = std::mem::take(&mut self.pending_after_save_excluded);
+        match result {
+            ModalResult::Yes => {
+                let after = PendingAfterSave::Import(request);
+                if excluded.is_empty() {
+                    self.save_project_for(ui, after);
+                } else {
+                    self.save_project_excluding_after(ui, &excluded, after);
+                }
+            }
+            ModalResult::No => self.launch_import_request(ui, *request),
             _ => {}
         }
     }
@@ -2956,6 +3058,27 @@ impl App {
         }
     }
 
+    /// After a save, re-check for edits made while it was running: closing,
+    /// switching and importing ask again instead of discarding them.
+    fn continue_after_save(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        action: PendingAfterSave,
+        excluded: &BTreeSet<String>,
+    ) {
+        match action {
+            PendingAfterSave::Exit => self.request_exit_excluding(ui, excluded),
+            PendingAfterSave::CloseProject => self.request_close_project_excluding(ui, excluded),
+            PendingAfterSave::Switch(target) => {
+                self.request_project_switch_excluding(ui, target, excluded)
+            }
+            PendingAfterSave::Import(request) => {
+                self.request_import_after_save(ui, request, excluded)
+            }
+            other => self.run_after_save(ui, other),
+        }
+    }
+
     /// Saves while excluding `excluded_paths`, then continues `action`. When
     /// the save opens the Changed on Disk dialog the action and the excluded
     /// paths are remembered and continued after the user resolves the dialog.
@@ -3057,6 +3180,7 @@ impl App {
             root: root.clone(),
             ops: ops.clone(),
             snapshots,
+            excluded: excluded.clone(),
             revision_at_start: revision,
             after: action,
         });
@@ -3213,7 +3337,7 @@ impl App {
             let action = queued_action.or(active.after.take());
             let _ = self.start_save_now(ui, &queued_excluded, action);
         } else if success && let Some(action) = active.after.take() {
-            self.run_after_save(ui, action);
+            self.continue_after_save(ui, action, &active.excluded);
         }
         success
     }

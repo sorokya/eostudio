@@ -39,6 +39,10 @@ impl App {
                 let result = result.clone();
                 self.handle_import_finished(ui, token, result);
             }
+            WorkMsg::ImportPromptResult(result) => {
+                let result = *result;
+                self.finish_import_prompt(ui, result);
+            }
             WorkMsg::SaveFinished { token, report } => {
                 let token = *token;
                 let report = report.clone();
