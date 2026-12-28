@@ -657,3 +657,109 @@ fn r2_mappaint_walkability_icon_screenshots() {
     save_walkability_icon_shot::<1024, 768>("r2-mappaint2-icon-1024x768.png");
     save_walkability_icon_shot::<1920, 1080>("r2-mappaint2-icon-1920x1080.png");
 }
+#[test]
+fn r7_map_spec_icons_on_grass_stone_and_wood_sheets() {
+    let schema = eostudio_core::schema::presets::load_table(
+        eostudio_core::schema::presets::DEFAULT_PRESET,
+        "maps",
+    )
+    .expect("maps schema");
+    let dir = review_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let grounds: [(&str, [u8; 3], [u8; 3], [u8; 3]); 3] = [
+        ("grass", [58, 140, 52], [88, 172, 68], [38, 106, 38]),
+        ("stone", [142, 140, 134], [168, 165, 157], [112, 110, 104]),
+        ("wood", [150, 96, 54], [188, 132, 78], [108, 62, 34]),
+    ];
+    for (scale, filename) in [
+        (1u32, "r7-map-spec-icons-1x.png"),
+        (3u32, "r7-map-spec-icons-3x.png"),
+    ] {
+        let icon_w = 64 * scale;
+        let icon_h = 32 * scale;
+        let cell_w = icon_w + 2 * scale;
+        let cell_h = icon_h + 2 * scale;
+        let cols = 8u32;
+        let rows_per_ground = 37u32.div_ceil(cols);
+        let width = cols * cell_w;
+        let height = grounds.len() as u32 * rows_per_ground * cell_h;
+        let mut sheet = vec![0u8; (width * height * 4) as usize];
+        fn put(sheet: &mut [u8], width: u32, height: u32, x: u32, y: u32, rgb: [u8; 3]) {
+            if x >= width || y >= height {
+                return;
+            }
+            let at = ((y * width + x) * 4) as usize;
+            sheet[at] = rgb[0];
+            sheet[at + 1] = rgb[1];
+            sheet[at + 2] = rgb[2];
+            sheet[at + 3] = 255;
+        }
+        for (ground_index, (_, base, light, dark)) in grounds.iter().enumerate() {
+            let ground_top = ground_index as u32 * rows_per_ground * cell_h;
+            for value in 0..=36i32 {
+                let col = value as u32 % cols;
+                let row = value as u32 / cols;
+                let cell_x = col * cell_w;
+                let cell_y = ground_top + row * cell_h;
+                for cy in 0..icon_h {
+                    for cx in 0..icon_w {
+                        let pattern = ((cx / scale) / 5 + (cy / scale) / 3) % 7;
+                        let color = match pattern {
+                            1 => *light,
+                            4 => *dark,
+                            6 => {
+                                if ((cx / scale) + (cy / scale)) % 2 == 0 {
+                                    *light
+                                } else {
+                                    *base
+                                }
+                            }
+                            _ => *base,
+                        };
+                        put(
+                            &mut sheet,
+                            width,
+                            height,
+                            cell_x + scale + cx,
+                            cell_y + scale + cy,
+                            color,
+                        );
+                    }
+                }
+                let icon = eostudio_render::map::spec_bitmap(&schema, value);
+                for sy in 0..icon.height {
+                    for sx in 0..icon.width {
+                        let Some(src) = icon.pixel(sx, sy) else {
+                            continue;
+                        };
+                        if src[3] == 0 || src[..3] == [0, 0, 0] {
+                            continue;
+                        }
+                        let dst_x = cell_x + scale + sx * scale;
+                        let dst_y = cell_y + scale + sy * scale;
+                        let at = ((dst_y * width + dst_x) * 4) as usize;
+                        let alpha = u32::from(src[3]);
+                        let inv = 255 - alpha;
+                        let blend = |c: u8, b: u8| -> u8 {
+                            ((u32::from(c) * alpha + u32::from(b) * inv) / 255) as u8
+                        };
+                        let rgb = [
+                            blend(src[0], sheet[at]),
+                            blend(src[1], sheet[at + 1]),
+                            blend(src[2], sheet[at + 2]),
+                        ];
+                        for dy in 0..scale {
+                            for dx in 0..scale {
+                                put(&mut sheet, width, height, dst_x + dx, dst_y + dy, rgb);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let image =
+            eostudio_egf::bitmap::Rgba8Image::new(width, height, sheet).expect("sheet image");
+        let png = eostudio_egf::png::encode_png(&image).expect("encode sheet PNG");
+        std::fs::write(dir.join(filename), png).expect("write sheet PNG");
+    }
+}
