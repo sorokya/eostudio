@@ -2141,7 +2141,7 @@ impl App {
                 let button = self
                     .documents
                     .iter()
-                    .find(|document| &document.key == &session.doc)
+                    .find(|document| document.key == session.doc)
                     .and_then(|document| document.editor.as_ref())
                     .and_then(|editor| editor.references.attach_button);
                 if let Some(button) = button {

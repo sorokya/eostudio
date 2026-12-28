@@ -6566,6 +6566,7 @@ fn discriminator_value_at(
     value_at(project, target, &FieldPath::new(disc_path)).ok()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn polymorphic_table_matches(
     project: &Project,
     target: &RecordRef,
@@ -6584,7 +6585,7 @@ fn polymorphic_table_matches(
             .and_then(|info| match info.ty {
                 FieldType::Enum { name } => project
                     .schema(&target.table)
-                    .and_then(|schema| schema.enum_def(&name))
+                    .and_then(|schema| schema.enum_def(name))
                     .and_then(|definition| definition.variant(number))
                     .map(str::to_owned),
                 _ => None,

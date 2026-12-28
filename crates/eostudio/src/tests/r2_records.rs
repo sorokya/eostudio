@@ -1128,9 +1128,9 @@ fn has_horizontal_scrollbar(
     let bar = h.ui().theme_metrics().scrollbar_size.max(0);
     let inner_w = scroll_rect.width - 4;
     let inner_h = scroll_rect.height - 4;
-    let (mut v, mut hbar) = (false, false);
+    let mut hbar = false;
     for _ in 0..2 {
-        v = content_rect.height > inner_h - if hbar { bar } else { 0 };
+        let v = content_rect.height > inner_h - if hbar { bar } else { 0 };
         hbar = content_rect.width > inner_w - if v { bar } else { 0 };
     }
     hbar
