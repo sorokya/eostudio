@@ -3281,3 +3281,59 @@ fn r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help() {
         "Help > Keyboard and Mouse names Ctrl+C and Ctrl+V: {labels:?}"
     );
 }
+
+#[test]
+fn r4_libraries_add_dialog_children_fit_client_area() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-add-dialog-bounds") else {
+        eprintln!(
+            "skipping r4_libraries_add_dialog_children_fit_client_area: test data is missing"
+        );
+        return;
+    };
+    let check = |h: &mut Harness<App>, label: &str| {
+        let _ = h.render();
+        let _ = h.render();
+        let dialog = match h.app().gfx_dialog.as_ref() {
+            Some(GfxDialog::Add(dialog)) => dialog,
+            _ => panic!("{label}: Add dialog open"),
+        };
+        let form = dialog.form;
+        let client = h.form_client_rect(form).expect("dialog client rect");
+        let children = h.ui().form_child_rects(form);
+        assert!(!children.is_empty(), "{label}: dialog has children");
+        for (name, rect) in &children {
+            assert!(
+                rect.x >= 0
+                    && rect.y >= 0
+                    && rect.right() <= client.width
+                    && rect.bottom() <= client.height,
+                "{label}: {name:?} is outside the client {client:?}: {rect:?}"
+            );
+        }
+    };
+    for (file, entry) in [
+        ("gfx003", project.gfx_ids("gfx003")[0]),
+        ("gfx021", 1),
+        ("gfx008", 0),
+    ] {
+        let _ = open_gfx_and_select(&mut h, file, entry);
+        let doc = DocKey::Gfx(file.to_owned());
+        h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+            doc,
+            action: GfxResourceAction::Add,
+        }));
+        check(&mut h, file);
+        h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+        let _ = h.render();
+    }
+    h.ui().set_font(large_font());
+    let _ = h.render();
+    let _ = open_gfx_and_select(&mut h, "gfx021", 1);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: DocKey::Gfx("gfx021".to_owned()),
+        action: GfxResourceAction::Add,
+    }));
+    check(&mut h, "gfx021 with the large font");
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+}
