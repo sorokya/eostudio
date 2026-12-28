@@ -108,6 +108,9 @@ pub struct Settings {
     /// Remembered Problems dock height in logical pixels (`None` uses the 120 px default).
     #[serde(default)]
     pub problems_dock_height: Option<i32>,
+    /// Remembered client-strings detail pane height in logical pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strings_detail_height: Option<i32>,
     /// App-wide map viewer toggles (grid, specs, overlays, layer groups,
     /// animation), shared across maps and sessions.
     #[serde(default)]
@@ -149,6 +152,7 @@ impl Default for Settings {
             project_workspace: BTreeMap::new(),
             quest_side_panels: BTreeMap::new(),
             problems_dock_height: None,
+            strings_detail_height: None,
             map_view: MapViewState::default(),
             default_projects_folder: String::new(),
             default_import_folder: String::new(),

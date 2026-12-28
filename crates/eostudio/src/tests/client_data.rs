@@ -1474,6 +1474,30 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
         (strings.grid, strings.info)
     };
     let columns = h.ui()[grid].columns().to_vec();
+    assert_eq!(
+        columns.len(),
+        5,
+        "default shows only the two chosen languages"
+    );
+    assert_eq!(
+        columns
+            .iter()
+            .map(|column| column.caption())
+            .collect::<Vec<_>>(),
+        vec![
+            "No.",
+            "English Title",
+            "English Message",
+            "Dutch Title",
+            "Dutch Message",
+        ]
+    );
+    h.send(Msg::Strings(StringsMsg::AllLanguages {
+        doc: dialog.clone(),
+        checked: true,
+    }));
+    let _ = h.render();
+    let columns = h.ui()[grid].columns().to_vec();
     assert_eq!(columns.len(), 9, "No. plus Title/Message per language");
     assert_eq!(
         columns
@@ -1545,19 +1569,27 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
     }));
     let _ = h.render();
     assert_eq!(h.ui()[grid].hint_text(), long_text);
-    let source_editor = h
+    let (source_title_editor, source_editor) = h
         .app()
         .documents
         .iter()
         .find(|document| document.key == dialog)
         .and_then(|document| document.strings.as_ref())
-        .map(|strings| strings.source_editor)
-        .expect("source editor");
-    assert_eq!(
-        h.ui()[source_editor].text(),
-        long_text,
-        "translator view shows the full source text beside its translation"
-    );
+        .map(|strings| (strings.source_title_editor, strings.source_editor))
+        .expect("source editors");
+    if long_line % 2 == 0 {
+        assert_eq!(
+            h.ui()[source_title_editor].text(),
+            long_text,
+            "translator view shows the full source title"
+        );
+    } else {
+        assert_eq!(
+            h.ui()[source_editor].text(),
+            long_text,
+            "translator view shows the full source message"
+        );
+    }
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: 0,
@@ -1628,12 +1660,25 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
             .iter()
             .map(|column| column.caption())
             .collect::<Vec<_>>(),
-        vec!["No.", "English", "Dutch", "Swedish", "Portuguese"]
+        vec!["No.", "English", "Dutch"]
     );
     assert_eq!(h.ui()[ui_grid].cell(0, 1), "Exit game and go back to menu");
     assert_eq!(
         h.ui()[ui_grid].cell(0, 2),
         "Spel verlaten en terug naar menu"
+    );
+    h.send(Msg::Strings(StringsMsg::AllLanguages {
+        doc: ui.clone(),
+        checked: true,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[ui_grid]
+            .columns()
+            .iter()
+            .map(|column| column.caption())
+            .collect::<Vec<_>>(),
+        vec!["No.", "English", "Dutch", "Swedish", "Portuguese"]
     );
     let ui_info = h
         .app()
@@ -1748,6 +1793,11 @@ fn fb5_client_string_schema_drives_group_title_and_languages() {
         .and_then(|document| document.strings.as_ref())
         .map(|strings| strings.grid)
         .expect("dialog grid");
+    h.send(Msg::Strings(StringsMsg::AllLanguages {
+        doc: dialog.clone(),
+        checked: true,
+    }));
+    let _ = h.render();
     assert_eq!(
         h.ui()[grid]
             .columns()
@@ -2006,7 +2056,11 @@ fn fb5_client_string_screenshots() {
             .iter()
             .map(|column| column.get_width())
             .collect();
-        assert_eq!(column_widths.len(), 9, "No. + Title/Message per language");
+        assert_eq!(
+            column_widths.len(),
+            5,
+            "No. plus the two chosen language columns"
+        );
         assert_eq!(column_widths[0], 58, "No. column is compact");
         assert!(
             column_widths[1..].iter().all(|width_col| *width_col >= 80),
@@ -2039,8 +2093,8 @@ fn w9_strings_toolbars_and_grid_look_are_consistent() {
         ("strings/dat001.toml", "No.", "Add Line", 2, false, false),
         ("strings/dat003.toml", "No.", "Add Word", 2, true, false),
         ("strings/dat004.toml", "No.", "Add at End", 2, false, true),
-        ("strings/dat005.toml", "No.", "Add at End", 9, false, true),
-        ("strings/dat006.toml", "No.", "Add at End", 5, false, true),
+        ("strings/dat005.toml", "No.", "Add at End", 5, false, true),
+        ("strings/dat006.toml", "No.", "Add at End", 3, false, true),
     ];
     for (file, first_caption, add_caption, column_count, has_sort, indexed) in cases {
         let doc = DocKey::Text(file.to_owned());
@@ -3292,6 +3346,11 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
     let doc = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::AllLanguages {
+        doc: doc.clone(),
+        checked: true,
+    }));
+    let _ = h.render();
     let grid = r2_strings_doc(&h, &doc).grid;
 
     // Copy dialog 1 (a full grid row) and paste it on dialog 5: every language
@@ -3950,6 +4009,11 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
     let dialog = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
     let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::AllLanguages {
+        doc: dialog.clone(),
+        checked: true,
+    }));
+    let _ = h.render();
     let english_baseline = project_edf(&current_project(&h), "strings/dat005.toml").lines;
     let grid = r2_strings_doc(&h, &dialog).grid;
     let paste_at = |h: &mut Harness<App>, row: usize, col: usize, text: &str| {
@@ -4157,7 +4221,9 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         grid,
         source_combo,
         target_combo,
+        source_title_editor,
         source_editor,
+        target_title_editor,
         detail_editor,
         detail_warning,
         untranslated_check,
@@ -4174,7 +4240,9 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
             strings.grid,
             strings.source_combo,
             strings.target_combo,
+            strings.source_title_editor,
             strings.source_editor,
+            strings.target_title_editor,
             strings.detail_editor,
             strings.detail_warning,
             strings.untranslated_check,
@@ -4200,12 +4268,17 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         row: 0,
     }));
     let _ = h.render();
-    assert_eq!(h.ui()[source_editor].text(), "Hello %s [name]");
-    assert_eq!(h.ui()[detail_editor].text(), "Hallo");
+    assert_eq!(h.ui()[source_title_editor].text(), "Hello %s [name]");
+    assert_eq!(
+        h.ui()[source_editor].text(),
+        "The server could not process the login. Please try again in a few seconds."
+    );
+    assert_eq!(h.ui()[target_title_editor].text(), "Hallo");
+    assert_eq!(h.ui()[detail_editor].text(), "");
     let warning = h.ui()[detail_warning].caption().to_owned();
     assert!(
-        h.ui()[detail_warning].is_visible() && warning.contains("%s") && warning.contains('['),
-        "missing placeholder and special characters warn: {warning}"
+        h.ui()[detail_warning].is_visible() && warning.contains("%s") && !warning.contains('['),
+        "missing placeholders warn, ordinary brackets do not: {warning}"
     );
     assert_eq!(
         h.ui()[progress_label].caption(),
@@ -4283,14 +4356,16 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
     let _ = h.render();
     let portuguese = project_edf(&current_project(&h), "strings/dat011.toml");
     assert_eq!(h.ui()[target_combo].selection(), Some(3));
-    assert_eq!(h.ui()[detail_editor].text(), portuguese.lines[0]);
+    assert_eq!(h.ui()[target_title_editor].text(), portuguese.lines[0]);
+    assert_eq!(h.ui()[detail_editor].text(), portuguese.lines[1]);
     h.send(Msg::Strings(StringsMsg::SourceLanguage {
         doc: doc.clone(),
         row: 1,
     }));
     let _ = h.render();
     assert_eq!(h.ui()[source_combo].selection(), Some(1));
-    assert_eq!(h.ui()[source_editor].text(), "Hallo");
+    assert_eq!(h.ui()[source_title_editor].text(), "Hallo");
+    assert_eq!(h.ui()[source_editor].text(), "Probeer later");
 
     // The fixed-position dialog table keeps only Add at End and Clear.
     assert!(button_with_caption(&mut h, "Add at End").is_some());
@@ -4302,12 +4377,14 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         );
     }
 
-    // Placeholder and special-character checks are also unit-testable.
+    // Placeholder and client-special checks are also unit-testable.
     let warnings = crate::strings_doc::translation_warnings("Hi %s ~ [x]", "Hallo");
     let joined = warnings.join(" ");
     assert!(joined.contains("%s"), "{joined}");
-    assert!(joined.contains("~") && joined.contains('['), "{joined}");
+    assert!(!joined.contains('~') && !joined.contains('['), "{joined}");
     assert!(crate::strings_doc::translation_warnings("Hi %s ~ [x]", "Hallo %s ~ [x]").is_empty());
+    let link = crate::strings_doc::translation_warnings("*Click here", "Klik hier").join(" ");
+    assert!(link.contains('*'), "{link}");
 }
 
 // ---------------------------------------------------------------------------
@@ -4532,4 +4609,514 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
         h.ui()[scroll].position().y > 0,
         "preview scrolls to the caret line"
     );
+}
+
+// ---------------------------------------------------------------------------
+// r4-texts review round 1: translator layout, title/message, languages,
+// filtered editing, splitter and warnings.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn r4_translations_review_layout_title_message_languages_and_splitter() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture_at("r4-tr-review-layout", 1024, 768)
+    else {
+        eprintln!("skipping r4_translations_review_layout: test data is missing");
+        return;
+    };
+    let doc = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let _ = h.render();
+    let (
+        grid,
+        detail_group,
+        detail_splitter,
+        source_combo,
+        target_combo,
+        untranslated_check,
+        all_languages_check,
+        progress_label,
+        source_title_editor,
+        source_editor,
+        target_title_editor,
+        detail_editor,
+    ) = {
+        let strings = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.strings.as_ref())
+            .expect("strings doc");
+        (
+            strings.grid,
+            strings.detail_group,
+            strings.detail_splitter,
+            strings.source_combo,
+            strings.target_combo,
+            strings.untranslated_check,
+            strings.all_languages_check,
+            strings.progress_label,
+            strings.source_title_editor,
+            strings.source_editor,
+            strings.target_title_editor,
+            strings.detail_editor,
+        )
+    };
+    // No group caption over the controls; one line for choosers, filter and progress.
+    assert_eq!(
+        h.ui()[detail_group].caption(),
+        "",
+        "translator view leaves out the Selected Text caption"
+    );
+    let control_rects = [
+        h.widget_rect(source_combo).expect("source combo visible"),
+        h.widget_rect(target_combo).expect("target combo visible"),
+        h.widget_rect(all_languages_check)
+            .expect("all languages visible"),
+        h.widget_rect(untranslated_check)
+            .expect("untranslated visible"),
+        h.widget_rect(progress_label).expect("progress visible"),
+    ];
+    let mut last_right: i32 = 0;
+    let row_y = h.widget_rect(source_combo).expect("source combo visible").y;
+    for rect in control_rects {
+        assert!(
+            (rect.y - row_y).abs() <= 6,
+            "choosers, filter and progress are in one line: {rect:?}"
+        );
+        assert!(rect.x >= last_right.saturating_sub(1));
+        last_right = rect.right();
+    }
+    let grid_rect = h.widget_rect(grid).expect("grid visible");
+    let detail_rect = h.widget_rect(detail_group).expect("detail visible");
+    let splitter_rect = h
+        .widget_rect(detail_splitter)
+        .expect("detail splitter visible");
+    assert!(
+        splitter_rect.y >= grid_rect.bottom() - 4 && splitter_rect.bottom() <= detail_rect.y + 4,
+        "splitter sits between table and detail: {splitter_rect:?} / {grid_rect:?} / {detail_rect:?}"
+    );
+
+    // Dialog texts show both title and message for source and translation.
+    let source_title_rect = h
+        .widget_rect(source_title_editor)
+        .expect("source title visible");
+    let source_message_rect = h
+        .widget_rect(source_editor)
+        .expect("source message visible");
+    let target_title_rect = h
+        .widget_rect(target_title_editor)
+        .expect("target title visible");
+    let target_message_rect = h
+        .widget_rect(detail_editor)
+        .expect("target message visible");
+    assert!(source_title_rect.bottom() <= source_message_rect.y);
+    assert!(target_title_rect.bottom() <= target_message_rect.y);
+    assert!(source_title_rect.right() <= target_title_rect.x);
+    assert!(source_message_rect.right() <= target_message_rect.x);
+    assert_eq!(h.ui()[source_title_editor].text(), "Server busy");
+    assert_eq!(
+        h.ui()[source_editor].text(),
+        "The server could not process the login. Please try again in a few seconds."
+    );
+    assert_eq!(h.ui()[target_title_editor].text(), "Server bezet");
+    assert_eq!(
+        h.ui()[detail_editor].text(),
+        "De server kon de login niet verwerken. Probeer het straks nog een keer."
+    );
+    // Tab moves from the one-line title to the message below.
+    h.focus_widget(target_title_editor);
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.has_focus(detail_editor),
+        "Tab goes from translation title to its message"
+    );
+
+    // Only the two chosen languages are shown until All Languages is checked.
+    let captions = |h: &mut Harness<App>| -> Vec<String> {
+        h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.caption().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        captions(&mut h),
+        [
+            "No.",
+            "English Title",
+            "English Message",
+            "Dutch Title",
+            "Dutch Message"
+        ]
+    );
+    let grid_rect = h.widget_rect(grid).expect("grid visible");
+    assert!(
+        h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|c| c.get_width())
+            .sum::<i32>()
+            <= grid_rect.width + 12,
+        "two language columns fit at 1024 without cut-off columns"
+    );
+    h.send(Msg::Strings(StringsMsg::AllLanguages {
+        doc: doc.clone(),
+        checked: true,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        captions(&mut h).len(),
+        9,
+        "All Languages shows every language"
+    );
+    assert!(h.ui()[all_languages_check].is_checked());
+    h.send(Msg::Strings(StringsMsg::AllLanguages {
+        doc: doc.clone(),
+        checked: false,
+    }));
+    let _ = h.render();
+    assert_eq!(captions(&mut h).len(), 5);
+    h.send(Msg::Strings(StringsMsg::TargetLanguage {
+        doc: doc.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        captions(&mut h),
+        [
+            "No.",
+            "English Title",
+            "English Message",
+            "Swedish Title",
+            "Swedish Message"
+        ],
+        "choosing Swedish swaps the second language column"
+    );
+    let project = current_project(&h);
+    let swedish = project_edf(&project, "strings/dat009.toml");
+    assert_eq!(h.ui()[grid].cell(0, 3), swedish.lines[0]);
+    assert_eq!(h.ui()[grid].cell(0, 4), swedish.lines[1]);
+
+    // The splitter between table and boxes resizes the boxes and is remembered.
+    let before_height = detail_rect.height;
+    let from = bevel::Point::new(
+        splitter_rect.x + splitter_rect.width / 2,
+        splitter_rect.y + splitter_rect.height / 2,
+    );
+    h.drag(from, bevel::Point::new(from.x, from.y - 48));
+    let _ = h.render();
+    let _ = h.render();
+    let _ = h.render();
+    let after_rect = h.widget_rect(detail_group).expect("detail after drag");
+    assert!(
+        after_rect.height >= before_height + 24,
+        "dragging the splitter up grows the boxes: {before_height} -> {}",
+        after_rect.height
+    );
+    assert_eq!(
+        h.app().settings.strings_detail_height,
+        Some(after_rect.height),
+        "splitter height is saved in settings"
+    );
+    // The boxes use the new height: their bottom is close to the pane bottom.
+    let message_rect = h.widget_rect(detail_editor).expect("message editor");
+    let warning_or_bottom = detail_rect.bottom().max(after_rect.bottom());
+    assert!(
+        message_rect.height > 80 && message_rect.bottom() + 42 >= warning_or_bottom,
+        "message box fills the detail pane: {message_rect:?} in {after_rect:?}"
+    );
+}
+
+#[test]
+fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
+    let Some((mut h, _temp, _hooks, _project)) =
+        load_fixture_with("r4-tr-review-edit", |project| {
+            let dutch = "strings/dat007.toml";
+            let bytes = project
+                .client_files
+                .get(dutch)
+                .cloned()
+                .expect("Dutch dialog file");
+            let mut edf = edf_project_from_toml(dutch, &bytes).expect("parse Dutch");
+            // Row 0 message missing; row 1 title/message missing; row 5 title text, message missing.
+            edf.lines[1].clear();
+            edf.lines[1 * 2].clear();
+            edf.lines[1 * 2 + 1].clear();
+            edf.lines[5 * 2] = "Zeldzaam".to_owned();
+            edf.lines[5 * 2 + 1] = String::new();
+            let updated = edf_project_to_toml(&edf).expect("serialise Dutch");
+            project.insert_client_file(dutch.to_owned(), updated);
+        })
+    else {
+        eprintln!("skipping r4_translations_review_edit: test data is missing");
+        return;
+    };
+    let doc = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (grid, target_title_editor, detail_editor, untranslated_check, detail_group, splitter) = {
+        let strings = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.strings.as_ref())
+            .expect("strings doc");
+        (
+            strings.grid,
+            strings.target_title_editor,
+            strings.detail_editor,
+            strings.untranslated_check,
+            strings.detail_group,
+            strings.detail_splitter,
+        )
+    };
+    let _ = (detail_group, splitter);
+    let visible = |h: &Harness<App>| -> Vec<usize> {
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.strings.as_ref())
+            .map(|strings| strings.visible.clone())
+            .expect("strings visible")
+    };
+    let selected = |h: &Harness<App>| -> Option<usize> {
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.strings.as_ref())
+            .and_then(|strings| strings.selected)
+    };
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[target_title_editor].text(), "Server bezet");
+    assert_eq!(h.ui()[detail_editor].text(), "");
+    h.focus_widget(detail_editor);
+    h.type_text("Probeer het later.");
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat007.toml").lines[1],
+        "Probeer het later.",
+        "typing goes into the message part"
+    );
+    // Both parts are filled: Ctrl+Enter moves to the next missing row.
+    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    let _ = h.render();
+    assert_eq!(selected(&h), Some(1), "moves to the next untranslated row");
+    assert!(
+        h.ui()[target_title_editor].text().is_empty() && h.ui()[detail_editor].text().is_empty(),
+        "next row starts with empty title and message"
+    );
+
+    // Ctrl+Enter when one part is empty stays on the row and focuses that part.
+    h.focus_widget(target_title_editor);
+    h.type_text("Nog een titel");
+    let _ = h.render();
+    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    let _ = h.render();
+    assert_eq!(selected(&h), Some(1));
+    assert!(
+        h.has_focus(detail_editor),
+        "moves focus to the missing message"
+    );
+    assert!(
+        status_message_text(&mut h).contains("message"),
+        "status says which part is missing"
+    );
+
+    // Untranslated filter keeps the row visible while its missing text is typed.
+    h.send(Msg::Strings(StringsMsg::UntranslatedFilter {
+        doc: doc.clone(),
+        checked: true,
+    }));
+    let _ = h.render();
+    let count_before = visible(&h).len();
+    assert!(visible(&h).contains(&1) && visible(&h).contains(&5));
+    assert_eq!(h.ui()[grid].rows(), count_before);
+    h.focus_widget(detail_editor);
+    h.type_text("Een hele zin die in dezelfde rij landt.");
+    for _ in 0..4 {
+        let _ = h.render();
+    }
+    assert_eq!(
+        selected(&h),
+        Some(1),
+        "the edited row stays selected while typing in the filter"
+    );
+    assert!(
+        visible(&h).contains(&1),
+        "the untranslated row does not vanish while typing"
+    );
+    assert_eq!(h.ui()[grid].rows(), count_before);
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat007.toml").lines[1 * 2 + 1],
+        "Een hele zin die in dezelfde rij landt.",
+        "the whole sentence lands in the same row"
+    );
+    // Moving on drops the now-translated row from the filter.
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    let _ = h.render();
+    assert!(
+        !visible(&h).contains(&1),
+        "row leaves the Untranslated filter only when moving on: {:?}",
+        visible(&h)
+    );
+    assert_eq!(h.ui()[grid].rows() + 1, count_before);
+
+    // Search filter: a match remains while its text is being edited, then leaves.
+    h.send(Msg::Strings(StringsMsg::UntranslatedFilter {
+        doc: doc.clone(),
+        checked: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::Filter {
+        doc: doc.clone(),
+        text: "Zeldzaam".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(visible(&h), vec![5]);
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.focus_widget(target_title_editor);
+    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.type_text("Gewoon");
+    let _ = h.render();
+    assert!(
+        visible(&h).contains(&5),
+        "search filter keeps the row while typing in it"
+    );
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    // Move on by clearing the search; then the row is no longer held.
+    h.send(Msg::Strings(StringsMsg::Filter {
+        doc: doc.clone(),
+        text: String::new(),
+    }));
+    let _ = h.render();
+    assert!(selected(&h).is_some());
+    let _ = untranslated_check;
+}
+
+#[test]
+fn r4_translations_review_warnings_only_placeholders_and_client_specials() {
+    // Commas, full stops and quotes are ordinary translated prose.
+    assert!(
+        crate::strings_doc::translation_warnings("Hello, friend. It's fine.", "Hallo vriend.")
+            .is_empty()
+    );
+    let missing_placeholder = crate::strings_doc::translation_warnings("Hi %s", "Hallo");
+    assert!(missing_placeholder.join(" ").contains("%s"));
+    let missing_star = crate::strings_doc::translation_warnings("*Click here", "Klik hier");
+    assert!(missing_star.join(" ").contains('*'));
+    assert!(crate::strings_doc::translation_warnings("*Click here", "*Klik hier").is_empty());
+    assert!(crate::strings_doc::translation_warnings("Hi [name]", "Hallo").is_empty());
+
+    let Some((h, _temp, _hooks, project)) = load_fixture("r4-tr-review-warnings") else {
+        eprintln!("skipping r4_translations_review_warnings: test data is missing");
+        return;
+    };
+    let files = [
+        ("dat005", "dat007", true, "Dutch dialogs"),
+        ("dat005", "dat009", true, "Swedish dialogs"),
+        ("dat006", "dat008", false, "Dutch UI"),
+        ("dat006", "dat010", false, "Swedish UI"),
+    ];
+    let mut total = 0usize;
+    for (source_stem, target_stem, paired, label) in files {
+        let source = project_edf(&project, &format!("strings/{source_stem}.toml")).lines;
+        let target = project_edf(&project, &format!("strings/{target_stem}.toml")).lines;
+        let mut source_warnings = 0usize;
+        if paired {
+            for row in 0..source.len() / 2 {
+                for part in 0..2 {
+                    let index = row * 2 + part;
+                    let src = source.get(index).map(String::as_str).unwrap_or("");
+                    let trg = target.get(index).map(String::as_str).unwrap_or("");
+                    if !trg.trim().is_empty() {
+                        source_warnings += crate::strings_doc::translation_warnings(src, trg).len();
+                    }
+                }
+            }
+        } else {
+            for index in 0..source.len() {
+                let src = source.get(index).map(String::as_str).unwrap_or("");
+                let trg = target.get(index).map(String::as_str).unwrap_or("");
+                if !trg.trim().is_empty() {
+                    source_warnings += crate::strings_doc::translation_warnings(src, trg).len();
+                }
+            }
+        }
+        assert!(
+            source_warnings <= 5,
+            "{label}: a handful of warnings, not hundreds: {source_warnings}"
+        );
+        total += source_warnings;
+    }
+    assert!(
+        total <= 10,
+        "real Dutch and Swedish files warn a handful, not hundreds: {total}"
+    );
+    let _ = h;
+}
+
+#[test]
+fn r4_translations_review_real_file_warning_count_is_reported() {
+    let Some((_h, _temp, _hooks, project)) = load_fixture("r4-tr-review-count") else {
+        eprintln!("skipping r4_translations_review_count: test data is missing");
+        return;
+    };
+    let mut counts = Vec::new();
+    for (source_stem, target_stem, paired) in [
+        ("dat005", "dat007", true),
+        ("dat005", "dat009", true),
+        ("dat006", "dat008", false),
+        ("dat006", "dat010", false),
+    ] {
+        let source = project_edf(&project, &format!("strings/{source_stem}.toml")).lines;
+        let target = project_edf(&project, &format!("strings/{target_stem}.toml")).lines;
+        let mut count = 0usize;
+        let total = if paired {
+            source.len() / 2
+        } else {
+            source.len()
+        };
+        for row in 0..total {
+            if paired {
+                for part in 0..2 {
+                    let index = row * 2 + part;
+                    let src = source.get(index).map(String::as_str).unwrap_or("");
+                    let trg = target.get(index).map(String::as_str).unwrap_or("");
+                    if !trg.trim().is_empty() {
+                        count += crate::strings_doc::translation_warnings(src, trg).len();
+                    }
+                }
+            } else {
+                let src = source.get(row).map(String::as_str).unwrap_or("");
+                let trg = target.get(row).map(String::as_str).unwrap_or("");
+                if !trg.trim().is_empty() {
+                    count += crate::strings_doc::translation_warnings(src, trg).len();
+                }
+            }
+        }
+        counts.push(format!("{source_stem}->{target_stem}={count}"));
+    }
+    eprintln!("real translation warnings: {}", counts.join(", "));
 }
