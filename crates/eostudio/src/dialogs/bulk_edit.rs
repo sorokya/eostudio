@@ -29,7 +29,7 @@ use crate::shell::status;
 
 const DIALOG_WIDTH: i32 = 920;
 const DIALOG_HEIGHT: i32 = 620;
-const ROW_HEIGHT: i32 = 44;
+const ROW_HEIGHT: i32 = 26;
 const LIST_COLUMN_WIDTH: i32 = 250;
 const MIXED_TEXT: &str = "(multiple values)";
 
@@ -390,20 +390,20 @@ pub(crate) fn show_bulk_edit_dialog(
     );
 
     let right_group = form.add(GroupBox::new("Values to Apply").bounds(314, 44, 592, 460));
-    let scroll = form.add_to(right_group, ScrollBox::new().bounds(12, 28, 568, 276));
+    let scroll = form.add_to(right_group, ScrollBox::new().bounds(12, 28, 568, 212));
     form.add_to(
         right_group,
         Label::new("Before / After:")
             .show_accel_char(false)
-            .bounds(12, 310, 568, 14),
+            .bounds(12, 246, 568, 14),
     );
     let preview = form.add_to(
         right_group,
         Memo::new("")
             .read_only(true)
-            .word_wrap(true)
+            .word_wrap(false)
             .scroll_bars(ScrollBars::Vertical)
-            .bounds(12, 326, 568, 116),
+            .bounds(12, 262, 568, 178),
     );
 
     let message = form.add(
@@ -491,7 +491,7 @@ pub(crate) fn show_bulk_edit_dialog(
             scroll,
             Label::new(caption)
                 .hint(help.clone())
-                .bounds(6, y + 3, 166, 14),
+                .bounds(6, y + 3, 130, 14),
         );
         let widget = match kind {
             BulkKind::Int => {
@@ -500,7 +500,7 @@ pub(crate) fn show_bulk_edit_dialog(
                     Edit::new("")
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
-                        .bounds(178, y, 158, 21)
+                        .bounds(142, y, 150, 21)
                         .on_change({
                             let path = path.clone();
                             move |text| {
@@ -527,7 +527,7 @@ pub(crate) fn show_bulk_edit_dialog(
                         .style(ComboStyle::DropDownList)
                         .items(op_labels)
                         .hint("Set a value, or add, subtract or change by a percent within the field's limits.")
-                        .bounds(342, y, 88, 21)
+                        .bounds(298, y, 86, 21)
                         .on_change({
                             let path = path.clone();
                             move |row| {
@@ -553,7 +553,7 @@ pub(crate) fn show_bulk_edit_dialog(
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
                         .max_length(max_length)
-                        .bounds(178, y, 250, 21)
+                        .bounds(142, y, 240, 21)
                         .on_change({
                             let path = path.clone();
                             move |text| {
@@ -572,7 +572,7 @@ pub(crate) fn show_bulk_edit_dialog(
                     CheckBox::new("")
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
-                        .bounds(178, y + 2, 250, 17)
+                        .bounds(142, y + 2, 240, 17)
                         .on_change({
                             let path = path.clone();
                             move |value| {
@@ -591,7 +591,7 @@ pub(crate) fn show_bulk_edit_dialog(
                     CheckBox::new("")
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
-                        .bounds(178, y + 2, 250, 17)
+                        .bounds(142, y + 2, 240, 17)
                         .on_state({
                             let path = path.clone();
                             move |state| {
@@ -612,7 +612,7 @@ pub(crate) fn show_bulk_edit_dialog(
                         .style(ComboStyle::DropDownList)
                         .items(labels.clone())
                         .hint(help.clone())
-                        .bounds(178, y, 250, 21)
+                        .bounds(142, y, 240, 21)
                         .on_change({
                             let path = path.clone();
                             move |row| {
@@ -637,7 +637,7 @@ pub(crate) fn show_bulk_edit_dialog(
                         .style(ComboStyle::DropDownList)
                         .items(labels.clone())
                         .hint(help.clone())
-                        .bounds(178, y, 250, 21)
+                        .bounds(142, y, 240, 21)
                         .on_change({
                             let path = path.clone();
                             move |row| {
@@ -661,14 +661,14 @@ pub(crate) fn show_bulk_edit_dialog(
                     Label::new("(none)")
                         .show_accel_char(false)
                         .hint(help.clone())
-                        .bounds(178, y + 3, 180, 14),
+                        .bounds(142, y + 3, 160, 14),
                 );
                 let button = ui.add(
                     scroll,
                     Button::new("Choose\u{2026}")
                         .accessible_name(format!("Choose {full_label}"))
                         .hint(format!("Choose the {full_label} for all chosen records"))
-                        .bounds(366, y, 74, 21)
+                        .bounds(310, y, 78, 21)
                         .on_click(Msg::Bulk(BulkMsg::OpenRef { path: path.clone() })),
                 );
                 BulkWidget::Ref {
@@ -683,14 +683,15 @@ pub(crate) fn show_bulk_edit_dialog(
             Label::new("")
                 .show_accel_char(false)
                 .text_color(ColorRole::GrayText)
-                .bounds(444, y + 3, 118, 14),
+                .bounds(390, y + 3, 172, 14),
         );
         let error = ui.add(
             scroll,
             Label::new("")
                 .show_accel_char(false)
+                .word_wrap(true)
                 .text_color(ColorRole::ErrorText)
-                .bounds(178, y + 23, 376, 14)
+                .bounds(390, y, 172, 26)
                 .visible(false),
         );
         dialog.fields.push(BulkFieldRow {
@@ -949,6 +950,7 @@ struct BulkPlan {
     changes: Vec<PlannedChange>,
     errors: Vec<Option<String>>,
     changed_keys: BTreeSet<Key>,
+    limit_unchanged: BTreeSet<Key>,
 }
 
 fn edit_error_message(error: edit::EditError) -> String {
@@ -958,6 +960,11 @@ fn edit_error_message(error: edit::EditError) -> String {
     }
 }
 
+struct ResolvedDraft {
+    value: Value,
+    limited: bool,
+}
+
 fn resolve_draft_value(
     project: &Project,
     table: &str,
@@ -965,7 +972,7 @@ fn resolve_draft_value(
     row: &BulkFieldRow,
     draft: &BulkDraft,
     record: &Record,
-) -> Result<Value, String> {
+) -> Result<ResolvedDraft, String> {
     match draft {
         BulkDraft::Int { text, op } => {
             let trimmed = text.trim();
@@ -976,7 +983,10 @@ fn resolve_draft_value(
                 .parse::<i64>()
                 .map_err(|_| format!("`{trimmed}` is not a whole number."))?;
             if *op == BulkNumberOp::Set {
-                return Ok(Value::Int(number));
+                return Ok(ResolvedDraft {
+                    value: Value::Int(number),
+                    limited: false,
+                });
             }
             let current = match record.get(&field.name) {
                 Some(Value::Int(value)) => *value,
@@ -996,13 +1006,28 @@ fn resolve_draft_value(
             };
             let clamped = raw.clamp(min as i128, max as i128) as i64;
             let _ = (project, table, row);
-            Ok(Value::Int(clamped))
+            Ok(ResolvedDraft {
+                value: Value::Int(clamped),
+                limited: raw != i128::from(clamped),
+            })
         }
-        BulkDraft::Str(text) => Ok(Value::Str(text.clone())),
-        BulkDraft::Bool(flag) => Ok(Value::Bool(*flag)),
-        BulkDraft::IntCheckbox(flag) => Ok(Value::Int(i64::from(*flag))),
+        BulkDraft::Str(text) => Ok(ResolvedDraft {
+            value: Value::Str(text.clone()),
+            limited: false,
+        }),
+        BulkDraft::Bool(flag) => Ok(ResolvedDraft {
+            value: Value::Bool(*flag),
+            limited: false,
+        }),
+        BulkDraft::IntCheckbox(flag) => Ok(ResolvedDraft {
+            value: Value::Int(i64::from(*flag)),
+            limited: false,
+        }),
         BulkDraft::Choice(index) => match &row.widget {
-            BulkWidget::Choice { .. } => Ok(Value::Int(*index as i64)),
+            BulkWidget::Choice { .. } => Ok(ResolvedDraft {
+                value: Value::Int(*index as i64),
+                limited: false,
+            }),
             _ => Err("Choose one of the listed options.".to_owned()),
         },
         BulkDraft::Enum(index) => match &row.widget {
@@ -1010,13 +1035,20 @@ fn resolve_draft_value(
                 .get(*index)
                 .cloned()
                 .map(Value::Enum)
+                .map(|value| ResolvedDraft {
+                    value,
+                    limited: false,
+                })
                 .ok_or_else(|| "Choose one of the listed options.".to_owned()),
             _ => Err("Choose one of the listed options.".to_owned()),
         },
-        BulkDraft::Ref(key) => Ok(Value::Ref(match key {
-            Some(key) => RefValue::Key(key.clone()),
-            None => RefValue::None,
-        })),
+        BulkDraft::Ref(key) => Ok(ResolvedDraft {
+            value: Value::Ref(match key {
+                Some(key) => RefValue::Key(key.clone()),
+                None => RefValue::None,
+            }),
+            limited: false,
+        }),
     }
 }
 
@@ -1032,6 +1064,7 @@ fn plan_bulk(project: &Project, table: &str, keys: &[Key], fields: &[BulkFieldRo
     let mut errors: Vec<Option<String>> = vec![None; fields.len()];
     let mut changes = Vec::new();
     let mut changed_keys = BTreeSet::new();
+    let mut limit_unchanged = BTreeSet::new();
     let schema = project.schema(table);
     for (field_index, row) in fields.iter().enumerate() {
         let Some(draft) = &row.draft else {
@@ -1047,19 +1080,24 @@ fn plan_bulk(project: &Project, table: &str, keys: &[Key], fields: &[BulkFieldRo
             let Some(current) = record.get(&row.field.name).cloned() else {
                 continue;
             };
-            let value = match resolve_draft_value(project, table, &row.field, row, draft, record) {
+            let resolved = match resolve_draft_value(project, table, &row.field, row, draft, record)
+            {
                 Ok(value) => value,
                 Err(message) => {
                     errors[field_index] = Some(message);
                     break;
                 }
             };
+            let value = resolved.value;
             let target = RecordRef::new(table.to_owned(), key.clone());
             if let Err(error) = edit::validate_value(project, &target, &row.path, &value) {
                 errors[field_index] = Some(edit_error_message(error));
                 break;
             }
             if value == current {
+                if resolved.limited {
+                    limit_unchanged.insert(key.clone());
+                }
                 continue;
             }
             let dependents = edit::polymorphic_dependent_changes_for(
@@ -1100,6 +1138,7 @@ fn plan_bulk(project: &Project, table: &str, keys: &[Key], fields: &[BulkFieldRo
         changes,
         errors,
         changed_keys,
+        limit_unchanged,
     }
 }
 
@@ -1115,13 +1154,43 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
     let keys = selected_keys(dialog);
     let table = dialog.table.clone();
     let plan = plan_bulk(project, &table, &keys, &dialog.fields);
+    let number_ops: Vec<(FieldPath, Handle<ComboBox<Msg>>, BulkNumberOp)> = dialog
+        .number_ops
+        .iter()
+        .map(|(path, combo)| {
+            (
+                path.clone(),
+                *combo,
+                ui[*combo]
+                    .selection()
+                    .map(BulkNumberOp::from_index)
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
     for (index, row) in dialog.fields.iter_mut().enumerate() {
         let active = row_is_active(&plan, row, &keys);
         set_widget_enabled(ui, &row.widget, active);
-        if let Some(op) = dialog.number_ops.get(&row.path).copied() {
-            ui[op].set_enabled(active);
+        let number_op = number_ops
+            .iter()
+            .find(|(path, _, _)| path == &row.path)
+            .map(|(_, _, op)| *op);
+        if let Some((_, combo, _)) = number_ops.iter().find(|(path, _, _)| path == &row.path) {
+            ui[*combo].set_enabled(active);
         }
-        if row.draft.is_some() {
+        if let Some(draft) = &row.draft {
+            if let BulkDraft::Int { text, op } = draft {
+                if let BulkWidget::Int { edit } = &row.widget
+                    && ui[*edit].text() != text.as_str()
+                {
+                    ui[*edit].set_text(text.clone());
+                }
+                if let Some(combo) = dialog.number_ops.get(&row.path).copied()
+                    && ui[combo].selection() != Some(op.index())
+                {
+                    ui[combo].select(Some(op.index()));
+                }
+            }
             if !active && !keys.is_empty() {
                 set_state(ui, row, "Not used");
             } else if plan.errors[index].is_none() {
@@ -1183,23 +1252,35 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
             .collect();
         let common = common_value(&plan.working, &row.field, &applicable);
         match &row.widget {
-            BulkWidget::Int { edit } => match common {
-                Some(CommonValue::Uniform(Value::Int(number))) => {
-                    ui[*edit].set_text(number.to_string());
-                    ui[*edit].set_placeholder("");
-                    set_state(ui, row, "");
-                }
-                Some(CommonValue::Uniform(Value::Ref(reference))) => {
-                    ui[*edit].set_text(ref_display(project, &table, &Value::Ref(reference)));
-                    ui[*edit].set_placeholder("");
-                    set_state(ui, row, "");
-                }
-                _ => {
+            BulkWidget::Int { edit } => {
+                if number_op.is_some_and(|op| op != BulkNumberOp::Set) {
                     ui[*edit].set_text("");
-                    ui[*edit].set_placeholder(MIXED_TEXT);
-                    set_state(ui, row, MIXED_TEXT);
+                    ui[*edit].set_placeholder("");
+                    set_state(ui, row, "");
+                } else {
+                    match common {
+                        Some(CommonValue::Uniform(Value::Int(number))) => {
+                            ui[*edit].set_text(number.to_string());
+                            ui[*edit].set_placeholder("");
+                            set_state(ui, row, "");
+                        }
+                        Some(CommonValue::Uniform(Value::Ref(reference))) => {
+                            ui[*edit].set_text(ref_display(
+                                project,
+                                &table,
+                                &Value::Ref(reference),
+                            ));
+                            ui[*edit].set_placeholder("");
+                            set_state(ui, row, "");
+                        }
+                        _ => {
+                            ui[*edit].set_text("");
+                            ui[*edit].set_placeholder(MIXED_TEXT);
+                            set_state(ui, row, MIXED_TEXT);
+                        }
+                    }
                 }
-            },
+            }
             BulkWidget::Str { edit } => match common {
                 Some(CommonValue::Uniform(Value::Str(text))) => {
                     ui[*edit].set_text(text);
@@ -1364,8 +1445,26 @@ fn preview_value_text(
     }
 }
 
+fn pad_end(text: &str, width: usize) -> String {
+    let len = text.chars().count();
+    if len >= width {
+        text.to_owned()
+    } else {
+        format!("{text}{}", " ".repeat(width - len))
+    }
+}
+
+fn pad_start(text: &str, width: usize) -> String {
+    let len = text.chars().count();
+    if len >= width {
+        text.to_owned()
+    } else {
+        format!("{}{text}", " ".repeat(width - len))
+    }
+}
+
 fn refresh_preview(ui: &mut Ui<Msg>, dialog: &BulkEditDialog, project: &Project, plan: &BulkPlan) {
-    let mut lines = Vec::new();
+    let mut rows: Vec<(String, String, String, String)> = Vec::new();
     for change in &plan.changes {
         let Some(row) = dialog.fields.get(change.field_index) else {
             continue;
@@ -1373,14 +1472,49 @@ fn refresh_preview(ui: &mut Ui<Msg>, dialog: &BulkEditDialog, project: &Project,
         let name = display::record_name(project, &dialog.table, &change.key);
         let old = preview_value_text(project, &dialog.schema, row, &change.old);
         let new = preview_value_text(project, &dialog.schema, row, &change.new);
-        lines.push(format!("{name}: {}  {old} -> {new}", change.label));
+        rows.push((name, change.label.clone(), old, new));
     }
+    let name_width = rows
+        .iter()
+        .map(|(name, _, _, _)| name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let label_width = rows
+        .iter()
+        .map(|(_, label, _, _)| label.chars().count())
+        .max()
+        .unwrap_or(0);
+    let old_width = rows
+        .iter()
+        .map(|(_, _, old, _)| old.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut lines: Vec<String> = rows
+        .iter()
+        .map(|(name, label, old, new)| {
+            format!(
+                "{}  {}  {} \u{2192} {new}",
+                pad_end(name, name_width),
+                pad_end(label, label_width),
+                pad_start(old, old_width)
+            )
+        })
+        .collect();
     if lines.is_empty() {
         lines.push("Edit a field to preview the before and after values.".to_owned());
     } else if lines.len() > 200 {
         let remaining = lines.len() - 200;
         lines.truncate(200);
         lines.push(format!("\u{2026} and {remaining} more changes"));
+    }
+    let unchanged = plan.limit_unchanged.len();
+    if unchanged > 0 {
+        let verb = if unchanged == 1 {
+            "record stays"
+        } else {
+            "records stay"
+        };
+        lines.push(format!("{unchanged} {verb} the same because of a limit."));
     }
     ui[dialog.preview].set_text(lines.join("\n"));
 }
@@ -1411,7 +1545,7 @@ fn refresh_message(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, project: &Proj
     for (index, row) in dialog.fields.iter().enumerate() {
         if row.draft.is_some() {
             if plan.errors[index].is_some() {
-                set_state(ui, row, "Invalid");
+                set_state(ui, row, "");
             } else if !keys.is_empty() && !row_is_active(&plan, row, &keys) {
                 set_state(ui, row, "Not used");
             } else if plan.errors[index].is_none() {
@@ -1716,17 +1850,15 @@ impl App {
                     if let Some(combo) = dialog.number_ops.get(&path).copied() {
                         ui[combo].select(Some(op.index()));
                     }
-                    let mut changed = false;
-                    if let Some(BulkDraft::Int { op: existing, .. }) =
-                        &mut dialog.fields[index].draft
-                    {
-                        *existing = op;
-                        changed = true;
+                    // Choosing an arithmetic operation starts a fresh amount:
+                    // clear any typed text so the field, preview and applied
+                    // values cannot disagree.
+                    dialog.fields[index].draft = None;
+                    if let BulkWidget::Int { edit } = &dialog.fields[index].widget {
+                        ui[*edit].set_text("");
                     }
-                    if changed {
-                        refresh_untouched_fields(ui, &mut dialog, project);
-                        refresh_message(ui, &mut dialog, project);
-                    }
+                    refresh_untouched_fields(ui, &mut dialog, project);
+                    refresh_message(ui, &mut dialog, project);
                 }
             }
             BulkMsg::IntText { path, text } => {

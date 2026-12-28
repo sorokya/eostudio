@@ -1329,7 +1329,7 @@ fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
         };
         let preview = h.ui()[preview_handle].text().to_owned();
         assert!(
-            preview.contains("-> 4"),
+            preview.contains("\u{2192} 4"),
             "preview shows the clamped after value: {preview}"
         );
         assert!(
@@ -1394,7 +1394,7 @@ fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
         let preview_handle = h.app().bulk_edit_dialog.as_ref().expect("dialog").preview;
         let preview = h.ui()[preview_handle].text().to_owned();
         assert!(
-            preview.contains(&format!("{old_str} -> {expected_percent}")),
+            preview.contains(&format!("{old_str} \u{2192} {expected_percent}")),
             "percent preview shows before and after: {preview}"
         );
     }
@@ -1411,10 +1411,252 @@ fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
         let preview_handle = h.app().bulk_edit_dialog.as_ref().expect("dialog").preview;
         let preview = h.ui()[preview_handle].text().to_owned();
         assert!(
-            preview.contains(&format!("{old_str} -> 0")),
+            preview.contains(&format!("{old_str} \u{2192} 0")),
             "subtract clamps at the lower limit: {preview}"
         );
     }
+    close_bulk(&mut h);
+}
+
+#[test]
+fn r2_review_bulk_typing_keyboard_operation_and_preview_format() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-review-bulk-keys", 1024, 768) else {
+        eprintln!(
+            "skipping r2_review_bulk_typing_keyboard_operation_and_preview_format: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let classes = project.tables.get("classes").expect("classes");
+    let str_field = project
+        .schema("classes")
+        .and_then(|schema| schema.field("str"))
+        .expect("class STR field");
+    let FieldType::Int { max: str_max, .. } = str_field.ty else {
+        panic!("STR is an int field");
+    };
+    let (key1, old_str) = classes
+        .iter()
+        .find_map(|(key, record)| match record.get("str") {
+            Some(Value::Int(value)) if *value > 0 && *value + 5 <= str_max => {
+                Some((key.clone(), *value))
+            }
+            _ => None,
+        })
+        .expect("a class with room to add and subtract");
+    let class_name = display::record_name(&project, "classes", &key1);
+
+    open_bulk(&mut h, "classes");
+    // Field rows are 26 px high and the preview has room for at least 8 rows.
+    {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+        let y0 = h
+            .widget_rect(dialog.fields[0].label)
+            .expect("first field label")
+            .y;
+        let y1 = h
+            .widget_rect(dialog.fields[1].label)
+            .expect("second field label")
+            .y;
+        assert_eq!(y1 - y0, 26, "bulk field rows are 26 px high");
+        let preview = dialog.preview;
+        let rect = h.widget_rect(preview).expect("preview visible");
+        let line_height = h.ui()[preview].line_height();
+        assert!(
+            rect.height >= line_height * 8,
+            "preview has room for at least 8 rows: {rect:?}, line {line_height}"
+        );
+    }
+    h.send(Msg::Bulk(BulkMsg::Filter(class_name)));
+    settle(&mut h);
+    let row = {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+        let record_index = dialog
+            .records
+            .iter()
+            .position(|(key, _)| key == &key1)
+            .expect("class listed");
+        dialog
+            .shown
+            .iter()
+            .position(|&shown| shown == record_index)
+            .expect("class shown")
+    };
+    h.send(Msg::Bulk(BulkMsg::ToggleRow { row, checked: true }));
+    settle(&mut h);
+    let str_path = FieldPath::new("str");
+    let (str_edit, op_combo, preview) = {
+        let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
+        let BulkWidget::Int { edit } = &dialog
+            .fields
+            .iter()
+            .find(|row| row.path == str_path)
+            .expect("STR row")
+            .widget
+        else {
+            panic!("STR is an int edit");
+        };
+        (
+            *edit,
+            dialog.number_ops.get(&str_path).copied().expect("op combo"),
+            dialog.preview,
+        )
+    };
+    // Picking Add with the keyboard clears the field instead of leaving the
+    // record's current value in it.
+    assert_eq!(h.ui()[str_edit].text(), old_str.to_string());
+    h.focus_widget(op_combo);
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(h.ui()[op_combo].selection(), Some(1), "Down picks Add");
+    assert_eq!(
+        h.ui()[str_edit].text(),
+        "",
+        "Add starts with an empty field"
+    );
+    assert!(
+        !h.ui()[preview].text().contains('\u{2192}'),
+        "no stale preview before an amount is typed"
+    );
+
+    // Real typing updates the field and the preview together.
+    h.focus_widget(str_edit);
+    h.type_text("5");
+    settle(&mut h);
+    assert_eq!(h.ui()[str_edit].text(), "5");
+    {
+        let preview_text = h.ui()[preview].text().to_owned();
+        assert!(
+            preview_text.contains(&format!("{old_str} \u{2192} {}", old_str + 5)),
+            "preview uses the arrow and matches the typed amount: {preview_text}"
+        );
+        assert!(!preview_text.contains("->"), "preview has no ASCII arrow");
+    }
+    // Changing the operation after typing clears the field and preview again.
+    h.focus_widget(op_combo);
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        h.ui()[op_combo].selection(),
+        Some(2),
+        "Down again picks Subtract"
+    );
+    assert_eq!(
+        h.ui()[str_edit].text(),
+        "",
+        "changing operation clears the field"
+    );
+    let preview_text = h.ui()[preview].text().to_owned();
+    assert!(
+        !preview_text.contains(&format!("\u{2192} {}", old_str + 5)),
+        "the old Add preview is gone: {preview_text}"
+    );
+    h.focus_widget(str_edit);
+    h.type_text("1");
+    settle(&mut h);
+    assert_eq!(h.ui()[str_edit].text(), "1");
+    {
+        let preview_text = h.ui()[preview].text().to_owned();
+        assert!(
+            preview_text.contains(&format!("{old_str} \u{2192} {}", old_str - 1)),
+            "subtract preview: {preview_text}"
+        );
+    }
+    let ok = h.app().bulk_edit_dialog.as_ref().expect("dialog").ok_button;
+    h.focus_widget(ok);
+    h.press_key(InputKey::Space, Modifiers::NONE);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            open.project.tables["classes"][&key1].get("str"),
+            Some(&Value::Int(old_str - 1)),
+            "the applied value equals the preview"
+        );
+    }
+
+    // Select all classes and clamp to a schema limit: preview lines line up,
+    // and the records already at the limit are counted.
+    let current_project = h.app().open.as_ref().unwrap().project.clone();
+    let current_classes = current_project.tables.get("classes").expect("classes");
+    let schema = current_project.schema("classes").expect("classes schema");
+    let candidate = schema
+        .fields
+        .iter()
+        .filter(|field| {
+            !field.reserved
+                && !field.role(&Role::Name)
+                && !field.role(&Role::Id)
+                && field.reference.is_none()
+                && field.hints.widget.is_none()
+        })
+        .find_map(|field| {
+            let FieldType::Int { min, max } = field.ty else {
+                return None;
+            };
+            let at_min = current_classes
+                .values()
+                .filter(
+                    |record| matches!(record.get(&field.name), Some(Value::Int(v)) if *v == min),
+                )
+                .count();
+            let at_max = current_classes
+                .values()
+                .filter(
+                    |record| matches!(record.get(&field.name), Some(Value::Int(v)) if *v == max),
+                )
+                .count();
+            if at_min > 0 {
+                Some((field.name.clone(), BulkNumberOp::Subtract, at_min))
+            } else if at_max > 0 {
+                Some((field.name.clone(), BulkNumberOp::Add, at_max))
+            } else {
+                None
+            }
+        })
+        .expect("a class int field with a record already at a limit");
+    let (limit_field, limit_op, at_limit) = candidate;
+    open_bulk(&mut h, "classes");
+    h.send(Msg::Bulk(BulkMsg::SelectAll));
+    settle(&mut h);
+    let limit_path = FieldPath::new(limit_field);
+    h.send(Msg::Bulk(BulkMsg::IntOp {
+        path: limit_path.clone(),
+        op: limit_op,
+    }));
+    h.send(Msg::Bulk(BulkMsg::IntText {
+        path: limit_path,
+        text: "999999".to_owned(),
+    }));
+    settle(&mut h);
+    let preview_handle = h.app().bulk_edit_dialog.as_ref().expect("dialog").preview;
+    let preview_text = h.ui()[preview_handle].text().to_owned();
+    assert!(
+        preview_text.contains("\u{2192}") && !preview_text.contains("->"),
+        "preview uses the arrow: {preview_text}"
+    );
+    let arrow_columns: Vec<usize> = preview_text
+        .lines()
+        .filter(|line| line.contains('\u{2192}'))
+        .filter_map(|line| line.chars().position(|ch| ch == '\u{2192}'))
+        .collect();
+    assert!(
+        arrow_columns.len() >= 2,
+        "preview lists changes: {preview_text}"
+    );
+    assert!(
+        arrow_columns.windows(2).all(|pair| pair[0] == pair[1]),
+        "preview columns line up: {preview_text}"
+    );
+    let noun = if at_limit == 1 {
+        "record stays"
+    } else {
+        "records stay"
+    };
+    assert!(
+        preview_text.contains(&format!("{at_limit} {noun} the same because of a limit.")),
+        "preview counts records left unchanged by the limit: {preview_text}"
+    );
     close_bulk(&mut h);
 }
 
