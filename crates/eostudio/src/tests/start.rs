@@ -130,6 +130,23 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
             .filter(|link| h.ui()[**link].is_visible())
             .count();
         assert!(visible_links >= 1, "first problems are listed");
+        let rows = h.app().start_state.model.problem_rows.clone();
+        assert!(
+            rows.iter()
+                .any(|row| row.location.contains("Castle maze (8 places)")),
+            "the Start page uses the Problems panel's grouped rows: {rows:?}"
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        for row in &rows {
+            assert!(
+                seen.insert((row.location.clone(), row.message.clone())),
+                "a grouped problem row is not repeated: {rows:?}"
+            );
+            assert!(
+                !row.location.contains("(180,80)"),
+                "grouped map rows do not show a single tile: {rows:?}"
+            );
+        }
         let model = &h.app().start_state.model;
         let problem_index = model
             .problems

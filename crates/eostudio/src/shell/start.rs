@@ -344,20 +344,21 @@ pub fn build_model(app: &App) -> StartModel {
             Severity::Info => info_count += 1,
         }
     }
-    let mut ordered: Vec<Problem> = app.problem_state.all.clone();
-    ordered.sort_by_key(|problem| match problem.severity {
-        Severity::Error => 0u8,
-        Severity::Warning => 1,
-        Severity::Info => 2,
-    });
-    ordered.truncate(START_PROBLEM_ROWS);
-    let problem_rows = ordered
+    let grouped =
+        crate::shell::problems::grouped_problem_rows(Some(project), &app.problem_state.all);
+    let problem_rows: Vec<StartProblemRow> = grouped
         .iter()
-        .map(|problem| StartProblemRow {
-            severity: problem.severity,
-            location: display::problem_location(Some(project), problem),
-            message: display::problem_message(Some(project), problem),
+        .take(START_PROBLEM_ROWS)
+        .map(|row| StartProblemRow {
+            severity: row.problem.severity,
+            location: row.location.clone(),
+            message: row.message.clone(),
         })
+        .collect();
+    let problems: Vec<Problem> = grouped
+        .iter()
+        .take(START_PROBLEM_ROWS)
+        .map(|row| row.problem.clone())
         .collect();
 
     let git = if app.git.repo_root.is_some() && !app.git.not_repo {
@@ -403,7 +404,7 @@ pub fn build_model(app: &App) -> StartModel {
 
     StartModel {
         recent_docs,
-        problems: ordered,
+        problems,
         problem_rows,
         error_count,
         warning_count,

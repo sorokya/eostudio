@@ -531,6 +531,17 @@ fn build_problem_rows(project: Option<&Project>, problems: &[Problem]) -> Vec<Pr
         .collect()
 }
 
+/// Grouped problem rows in the Problems panel's default order, for the Start
+/// page's short problem list.
+pub(crate) fn grouped_problem_rows(
+    project: Option<&Project>,
+    problems: &[Problem],
+) -> Vec<ProblemRow> {
+    let mut rows = build_problem_rows(project, problems);
+    sort_rows(&mut rows, 0, true);
+    rows
+}
+
 pub(crate) fn counts(problems: &[Problem]) -> (usize, usize, usize) {
     let mut errors = 0;
     let mut warnings = 0;
