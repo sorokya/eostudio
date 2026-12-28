@@ -1,4 +1,4 @@
-//! Project-wide linking and the "Link Numbers to Records" command.
+//! Project-wide linking, the open-project question and the Problems action.
 
 use super::harness::*;
 
@@ -88,6 +88,11 @@ fn r3_link_numbers_command_links_everything_in_one_undo_step() {
     while h.app().open.is_none() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
+    settle(&mut h);
+    if r7_link_prompt_form(&mut h).is_some() {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+    }
     let npc_doc = DocKey::Record {
         table: "npcs".to_owned(),
         key: npc_key.clone(),
@@ -99,7 +104,17 @@ fn r3_link_numbers_command_links_everything_in_one_undo_step() {
     h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
     settle(&mut h);
 
-    h.send(Msg::Menu(MenuMsg::LinkNumbers));
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
+        .expect("linkable numbers hint");
+    h.send(Msg::Problems(ProblemsMsg::ContextAction {
+        row,
+        action: ProblemAction::LinkNumbers,
+    }));
     settle(&mut h);
 
     let status = h.app().status;
@@ -184,24 +199,6 @@ fn r3_link_numbers_command_links_everything_in_one_undo_step() {
             .iter()
             .any(|dir| crate::recovery::newest_snapshot_dir_for_test(dir).is_some()),
         "a recovery snapshot was written for the linked files"
-    );
-
-    // Running it again says everything is already linked and adds no undo step.
-    let undo_before = format!(
-        "{:?}",
-        h.app().project_undo.undo_command().map(Command::label)
-    );
-    h.send(Msg::Menu(MenuMsg::LinkNumbers));
-    settle(&mut h);
-    let message = h.ui()[status].text(0).unwrap_or_default().to_owned();
-    assert_eq!(message, "Everything is already linked");
-    assert_eq!(
-        format!(
-            "{:?}",
-            h.app().project_undo.undo_command().map(Command::label)
-        ),
-        undo_before,
-        "a second run is a no-op"
     );
 
     // One undo restores all records and quests.
@@ -326,7 +323,14 @@ fn open_link_undo_fixture(
 }
 
 fn link_once(h: &mut Harness<App>) {
-    h.send(Msg::Menu(MenuMsg::LinkNumbers));
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
+        .expect("linkable numbers hint");
+    h.send(Msg::Problems(ProblemsMsg::Activate(row)));
     settle(h);
 }
 
@@ -352,7 +356,7 @@ fn r3_link_undo_from_tree_keeps_edits_made_after_linking() {
     settle(&mut h);
     assert_eq!(quest_text(&h), edited);
 
-    // Undo Link Numbers from the project tree: unmodified linked fields revert,
+    // Undo Link Records from the project tree: unmodified linked fields revert,
     // while the later quest edit is not overwritten.
     let tree = h.app().project_tree;
     h.focus_widget(tree);
@@ -486,7 +490,7 @@ fn r3_link_undo_in_open_quest_tab_after_quest_typing_does_not_mix_edits() {
         "the link was not undone by the quest edit's undo"
     );
 
-    // The next Undo from the quest tab undoes Link Numbers itself.
+    // The next Undo from the quest tab undoes Link Records itself.
     h.send(Msg::Menu(MenuMsg::Undo));
     settle(&mut h);
     assert!(quest_text(&h).contains("StartQuest( 7 )"));
@@ -1431,4 +1435,49 @@ fn r7_link_question_not_asked_after_new_project_with_import() {
         0,
         "the import linked everything by itself"
     );
+}
+
+#[test]
+fn r7_link_has_no_project_menu_or_palette_command() {
+    let (mut h, _temp, _hooks, _npc_doc, _quest_doc) =
+        open_link_undo_fixture("r7-link-no-menu", (1100, 720));
+
+    h.press_key(InputKey::Char('p'), Modifiers::ALT);
+    settle(&mut h);
+    let project_menu = h.menu_items();
+    assert!(
+        project_menu
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "") == "Validate"),
+        "Alt+P opens the Project menu: {project_menu:?}"
+    );
+    assert!(
+        !project_menu.iter().any(|(caption, _)| {
+            let text = caption.replace('&', "").to_lowercase();
+            text.contains("link numbers") || text.contains("link records")
+        }),
+        "the Project menu has no link numbers item: {project_menu:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+
+    h.send(Msg::Menu(MenuMsg::ShowPalette));
+    settle(&mut h);
+    let labels: Vec<String> = h
+        .app()
+        .search_state
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.group, crate::shell::search::SearchGroup::Commands))
+        .map(|entry| entry.text.clone())
+        .collect();
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label.to_lowercase().contains("link numbers")
+                || label.to_lowercase().contains("link records")),
+        "the command palette has no link numbers command: {labels:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
 }

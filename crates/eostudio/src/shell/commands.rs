@@ -135,7 +135,6 @@ pub enum CommandId {
     Walkability,
     CommandPalette,
     Validate,
-    LinkNumbers,
     ImportProject,
     ExportVanillaServer,
     ExportVanillaClient,
@@ -214,7 +213,6 @@ impl CommandId {
         Self::Walkability,
         Self::CommandPalette,
         Self::Validate,
-        Self::LinkNumbers,
         Self::ImportProject,
         Self::ExportVanillaServer,
         Self::ExportVanillaClient,
@@ -700,17 +698,6 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             s.enabled = false;
             s
         }
-        CommandId::LinkNumbers => {
-            let mut s = spec(
-                "Link &Numbers to Records",
-                None,
-                None,
-                None,
-                Menu(MenuMsg::LinkNumbers),
-            );
-            s.enabled = false;
-            s
-        }
         CommandId::ImportProject => spec(
             "&Import\u{2026}",
             None,
@@ -1137,7 +1124,6 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::GoTo
         | CommandId::InsertReference
         | CommandId::Validate
-        | CommandId::LinkNumbers
         | CommandId::ExportVanillaServer
         | CommandId::ExportVanillaClient
         | CommandId::ExportEoserv

@@ -1608,7 +1608,6 @@ impl App {
                 }
             }
             MenuMsg::Validate => self.validate_project(ui),
-            MenuMsg::LinkNumbers => self.link_numbers_to_records(ui),
             MenuMsg::UpdateSchemas => self.open_schema_update_dialog(ui),
             MenuMsg::ImportProject => self.open_import_dialog(ui),
             MenuMsg::ExportProject(format) => self.open_export_dialog(ui, format),
