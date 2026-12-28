@@ -4731,3 +4731,600 @@ fn perf_paint_client_view_stroke_step_keeps_map_cached() {
         true,
     );
 }
+
+#[test]
+fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-toolbar") else {
+        eprintln!(
+            "skipping r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings: test data is missing"
+        );
+        return;
+    };
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let walk = paint_doc(&h, &key)
+        .frames
+        .iter()
+        .position(|frame| frame.caption.starts_with("Walk Down"))
+        .expect("a walk frame");
+    let cell = paint_doc(&h, &key)
+        .frame_cell_center(walk)
+        .expect("frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    let names = [
+        "Client Zoom Out",
+        "Client View Zoom",
+        "Client Zoom In",
+        "Client Fit",
+        "Client Grid",
+        "Client Play",
+        "Client Direction Down",
+        "Client Direction Left",
+        "Client Direction Up",
+        "Client Direction Right",
+        "Map and Coordinates",
+        "Random Place",
+    ];
+    let buttons: Vec<_> = names
+        .iter()
+        .map(|name| {
+            h.find::<Button<Msg>>(name)
+                .unwrap_or_else(|| panic!("toolbar button {name}"))
+        })
+        .collect();
+    let mut ys = BTreeSet::new();
+    for (name, handle) in names.iter().zip(buttons.iter()) {
+        let rect = h
+            .widget_rect(*handle)
+            .unwrap_or_else(|| panic!("{name} laid out at 1024"));
+        assert!(rect.width > 0 && rect.height > 0, "{name} visible");
+        assert!(
+            rect.x >= 0 && rect.x + rect.width <= 1024,
+            "{name} fits window: {rect:?}"
+        );
+        ys.insert(rect.y);
+        let hint = h.ui()[*handle].hint_text();
+        assert!(!hint.is_empty(), "{name} has a short tooltip");
+        assert!(
+            !hint.contains('\n') && hint.chars().count() <= 80,
+            "{name} hint: {hint:?}"
+        );
+    }
+    assert_eq!(
+        ys.len(),
+        1,
+        "all Client View toolbar controls share one row: {ys:?}"
+    );
+    let view = paint_doc(&h, &key).client_view;
+    assert!(
+        h.ui()[view].hint_text().is_empty(),
+        "no help tooltip over the Client View"
+    );
+    let project_key =
+        crate::settings::Settings::project_key(&h.app().open.as_ref().expect("open").path);
+    let zoom_button = h
+        .find::<Button<Msg>>("Client View Zoom")
+        .expect("zoom percentage");
+    let zoom_in_button = h.find::<Button<Msg>>("Client Zoom In").expect("zoom in");
+    let zoom_out_button = h.find::<Button<Msg>>("Client Zoom Out").expect("zoom out");
+    let fit_button = h.find::<Button<Msg>>("Client Fit").expect("fit");
+    let grid_button = h.find::<Button<Msg>>("Client Grid").expect("grid");
+    let play_button = h.find::<Button<Msg>>("Client Play").expect("play");
+    let left_button = h
+        .find::<Button<Msg>>("Client Direction Left")
+        .expect("direction left");
+
+    h.click_widget(zoom_in_button);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 300);
+    assert_eq!(h.ui()[zoom_button].caption(), "300%");
+    assert_eq!(
+        crate::settings::Settings::load()
+            .paint_client_for(&project_key)
+            .zoom,
+        Some(300),
+        "zoom persists per project"
+    );
+    assert_eq!(h.ui()[view].renderer().camera().zoom_percent(), 300);
+    h.click_widget(zoom_out_button);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 200);
+    h.click_widget(zoom_in_button);
+    let _ = h.render();
+    h.click_widget(fit_button);
+    let _ = h.render();
+    let fitted = paint_doc(&h, &key).client_state.zoom;
+    assert!(
+        fitted >= 100 && fitted % 100 == 0,
+        "Fit uses a whole zoom: {fitted}"
+    );
+    assert_eq!(h.ui()[zoom_button].caption(), format!("{fitted}%"));
+
+    // Grid toggles the tile grid overlay and saves per project.
+    assert!(h.ui()[view].renderer().scene().lines.is_empty());
+    h.click_widget(grid_button);
+    let _ = h.render();
+    assert!(paint_doc(&h, &key).client_state.grid);
+    assert!(
+        !h.ui()[view].renderer().scene().lines.is_empty(),
+        "Grid draws the tile grid"
+    );
+    assert_eq!(
+        crate::settings::Settings::load()
+            .paint_client_for(&project_key)
+            .grid,
+        Some(true)
+    );
+    h.click_widget(grid_button);
+    let _ = h.render();
+    assert!(!paint_doc(&h, &key).client_state.grid);
+
+    // Play animates the viewport and drives the map/subject clock.
+    h.click_widget(play_button);
+    let _ = h.render();
+    assert!(paint_doc(&h, &key).client_state.playing);
+    assert!(
+        h.ui()[view].is_animating(),
+        "Play starts viewport animation"
+    );
+    h.send(Msg::Paint(PaintMsg::ClientEvent {
+        doc: key.clone(),
+        event: crate::client_view::ClientViewEvent::Frame {
+            since: std::time::Duration::from_millis(1200),
+        },
+    }));
+    let _ = h.render();
+    assert!(paint_doc(&h, &key).client_state.clock.ticks() > 0);
+    h.click_widget(play_button);
+    let _ = h.render();
+    assert!(!paint_doc(&h, &key).client_state.playing);
+    assert!(
+        !h.ui()[view].is_animating(),
+        "pausing stops viewport animation"
+    );
+
+    // Direction buttons face the subject and update the checked state.
+    let before = h.ui()[view].renderer().scene().clone();
+    h.click_widget(left_button);
+    let _ = h.render();
+    assert_eq!(
+        paint_doc(&h, &key).client_state.direction_override,
+        Some(eostudio_render::Direction::Left)
+    );
+    assert!(h.ui()[left_button].is_checked());
+    let after = h.ui()[view].renderer().scene().clone();
+    assert_ne!(before.sprites, after.sprites, "direction turns the NPC");
+}
+
+#[test]
+fn r7_paint_client_view_shared_library_has_a_layer_chooser() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-layers-ui")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_view_shared_library_has_a_layer_chooser: test data is missing"
+        );
+        return;
+    };
+    let wall = gfx_lib::group_entries("gfx006", &project.gfx_ids("gfx006"))
+        .into_iter()
+        .find(|entry| entry.id >= 101)
+        .expect("a wall entry");
+    let key = open_paint(&mut h, "gfx006", wall.id);
+    let _ = h.render();
+    let layer_button = h
+        .find::<Button<Msg>>("Map Layer")
+        .expect("shared library has a layer chooser");
+    assert!(h.widget_rect(layer_button).is_some());
+    assert!(
+        h.ui()[layer_button].hint_text().contains("Down Wall"),
+        "tooltip names the current layer: {}",
+        h.ui()[layer_button].hint_text()
+    );
+    let view = paint_doc(&h, &key).client_view;
+    let before = h.ui()[view].renderer().scene().clone();
+    h.click_widget(layer_button);
+    let _ = h.render();
+    assert_eq!(
+        paint_doc(&h, &key).client_state.layer.as_deref(),
+        Some("right_wall")
+    );
+    assert!(
+        h.ui()[layer_button].hint_text().contains("Right Wall"),
+        "tooltip follows the chosen layer"
+    );
+    let after = h.ui()[view].renderer().scene().clone();
+    assert_ne!(
+        before.sprites, after.sprites,
+        "layer choice redraws the subject"
+    );
+    // A non-shared library has no layer chooser.
+    let npc = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let npc_key = open_paint(&mut h, "gfx021", npc.id);
+    let _ = h.render();
+    let npc_layer = paint_doc(&h, &npc_key).client_toolbar.layer;
+    assert!(
+        h.widget_rect(npc_layer).is_none(),
+        "no chooser for one-layer files"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-gestures") else {
+        eprintln!(
+            "skipping r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let rect = h.widget_rect(view).expect("client view visible");
+    let point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let project_key =
+        crate::settings::Settings::project_key(&h.app().open.as_ref().expect("open").path);
+
+    // Wheel zooms in whole levels around the pointer.
+    h.wheel(point, 1);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 300);
+    h.wheel(point, -1);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 200);
+    // Pinch zooms in and out.
+    h.pinch(point, 0.2);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 300);
+    let zoom = paint_doc(&h, &key).client_state.zoom;
+    assert_eq!(zoom, 300);
+
+    // Two-finger scroll pans instead of zooming.
+    let camera_before = paint_doc(&h, &key).client_state.camera;
+    h.wheel_pixels(point, 12.0, 6.0);
+    let _ = h.render();
+    let camera_after = paint_doc(&h, &key).client_state.camera;
+    assert_ne!(
+        camera_before, camera_after,
+        "two-finger scroll pans the view"
+    );
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, zoom);
+
+    // Right-drag and middle-drag pan 1:1 at the current zoom.
+    for button in [bevel::MouseButton::Right, bevel::MouseButton::Middle] {
+        let before = paint_doc(&h, &key).client_state.camera.unwrap();
+        let start = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        h.pointer_move(start);
+        h.mouse_button(button, true);
+        h.pointer_move(Point::new(start.x + 24, start.y + 8));
+        h.mouse_button(button, false);
+        let _ = h.render();
+        let after = paint_doc(&h, &key).client_state.camera.unwrap();
+        assert_ne!(before, after, "{button:?} drag pans the view");
+    }
+
+    // A left click moves the sample to the tile under the pointer.
+    let place_before = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("sample place");
+    let camel = paint_doc(&h, &key)
+        .client_state
+        .resolved_camera(&project)
+        .unwrap();
+    let zoom_now = paint_doc(&h, &key).client_state.zoom;
+    let mut chosen = None;
+    for (dx, dy) in [
+        (80, 40),
+        (-80, 40),
+        (80, -40),
+        (-80, -40),
+        (120, 0),
+        (0, 80),
+        (100, 60),
+        (-100, 60),
+    ] {
+        let local = (rect.width / 2 + dx, rect.height / 2 + dy);
+        if local.0 < 4 || local.1 < 4 || local.0 >= rect.width - 4 || local.1 >= rect.height - 4 {
+            continue;
+        }
+        let world = (
+            (camel.0 + f64::from(local.0) * 100.0 / f64::from(zoom_now)).floor() as i32,
+            (camel.1 + f64::from(local.1) * 100.0 / f64::from(zoom_now)).floor() as i32,
+        );
+        let tile = eostudio_render::map::view_to_tile((0, 0), world);
+        if tile != (place_before.x, place_before.y) {
+            chosen = Some((Point::new(rect.x + local.0, rect.y + local.1), tile));
+            break;
+        }
+    }
+    let (click, expected_tile) = chosen.expect("an off-centre tile inside the viewport");
+    h.click(click);
+    let _ = h.render();
+    let place_after = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("sample place after click");
+    assert_eq!(
+        (place_after.x, place_after.y),
+        expected_tile,
+        "left click moves the sample to the tile under the pointer"
+    );
+    assert_eq!(place_after.map, place_before.map);
+    assert_ne!(
+        (place_after.x, place_after.y),
+        (place_before.x, place_before.y),
+        "clicked an off-centre tile"
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .map_documents
+            .len(),
+        project.map_documents.len()
+    );
+    let saved = crate::settings::Settings::load()
+        .paint_client_for(&project_key)
+        .place
+        .expect("clicked place saved");
+    assert_eq!(
+        saved,
+        crate::client_view::ClientPlace {
+            map: place_after.map.clone(),
+            x: place_after.x,
+            y: place_after.y,
+        }
+    );
+}
+
+#[test]
+fn r7_paint_client_view_map_button_uses_the_coordinate_picker() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-place-picker")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_view_map_button_uses_the_coordinate_picker: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let button = h
+        .find::<Button<Msg>>("Map and Coordinates")
+        .expect("Map and Coordinates button");
+    h.click_widget(button);
+    let _ = h.render();
+    let picker = h
+        .app()
+        .coord_picker
+        .as_ref()
+        .expect("coordinate picker opened");
+    let start_map = picker.map_key.clone();
+    let schema = project.map_schema().expect("map schema");
+    let map = project.map_documents.get(&start_map).expect("pick map");
+    let (width, height) = eostudio_core::map_model::map_tile_size(map, &schema);
+    let current = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("current place");
+    let target = if current.x > 0 {
+        (0, current.y)
+    } else {
+        (width.min(2).saturating_sub(1), current.y)
+    };
+    assert!(target.0 >= 0 && target.0 < width && target.1 >= 0 && target.1 < height);
+    h.send(Msg::CoordPicker(crate::msg::CoordPickerMsg::CenterOn {
+        tile: Some(target),
+    }));
+    let _ = h.render();
+    let picker = h.app().coord_picker.as_ref().expect("picker still open");
+    let map_view = &picker.map_view;
+    let rect = h.widget_rect(map_view.viewport).expect("picker viewport");
+    let (sx, sy) = map_view.tile_screen_point(target);
+    h.click(Point::new(rect.x + sx, rect.y + sy));
+    let _ = h.render();
+    assert!(
+        h.app().coord_picker.is_none(),
+        "picker closes after picking"
+    );
+    let place = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("picked place");
+    assert_eq!(
+        (place.map.clone(), place.x, place.y),
+        (start_map.clone(), target.0, target.1)
+    );
+    assert_eq!(
+        paint_doc(&h, &key).client_state.camera,
+        None,
+        "picking centers on the chosen tile"
+    );
+    assert_eq!(
+        paint_doc(&h, &key).client_state.resolved_place(&project),
+        Some(place)
+    );
+}
+
+#[test]
+fn r7_paint_client_view_random_place_is_seeded_and_never_repeats() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-random") else {
+        eprintln!(
+            "skipping r7_paint_client_view_random_place_is_seeded_and_never_repeats: test data is missing"
+        );
+        return;
+    };
+    let first = crate::client_view::random_place(&project, None, 42).expect("a random place");
+    let again = crate::client_view::random_place(&project, None, 42).expect("same random place");
+    assert_eq!(first, again, "the same seed picks the same place");
+    let schema = project.map_schema().expect("map schema");
+    let map = project.map_documents.get(&first.map).expect("valid map");
+    let (width, height) = eostudio_core::map_model::map_tile_size(map, &schema);
+    assert!(first.x >= 0 && first.x < width && first.y >= 0 && first.y < height);
+    let mut current = Some(first.clone());
+    for seed in 0..20u64 {
+        let next = crate::client_view::random_place(&project, current.as_ref(), seed)
+            .expect("another random place");
+        assert_ne!(
+            next,
+            *current.as_ref().unwrap(),
+            "random place never repeats the current place"
+        );
+        current = Some(next);
+    }
+    // The toolbar button moves the sample twice to different places and saves it.
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let button = h
+        .find::<Button<Msg>>("Random Place")
+        .expect("Random Place button");
+    let before = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("initial place");
+    h.click_widget(button);
+    let _ = h.render();
+    let first_random = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("first random");
+    assert_ne!(first_random, before, "Random Place moves the sample");
+    h.click_widget(button);
+    let _ = h.render();
+    let second_random = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("second random");
+    assert_ne!(second_random, first_random, "no repeat on the next click");
+    let project_key =
+        crate::settings::Settings::project_key(&h.app().open.as_ref().expect("open").path);
+    assert_eq!(
+        crate::settings::Settings::load()
+            .paint_client_for(&project_key)
+            .place,
+        Some(second_random)
+    );
+}
+
+#[test]
+fn r7_paint_client_view_loads_a_slow_map_on_a_worker_thread() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-worker") else {
+        eprintln!(
+            "skipping r7_paint_client_view_loads_a_slow_map_on_a_worker_thread: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let before = paint_doc(&h, &key).client_state.stats();
+    h.send(Msg::Paint(PaintMsg::ForceAsyncMapForTest {
+        doc: key.clone(),
+    }));
+    // A key-changing action starts the background map load instead of blocking.
+    h.send(Msg::Paint(PaintMsg::ClientAction {
+        doc: key.clone(),
+        action: crate::msg::ClientViewAction::Grid(true),
+    }));
+    let view = paint_doc(&h, &key).client_view;
+    let pending = paint_doc(&h, &key).client_state.stats();
+    assert_eq!(
+        pending.map_builds, before.map_builds,
+        "the UI thread did not build the map synchronously"
+    );
+    assert_eq!(
+        pending.async_loads, before.async_loads,
+        "the worker result has not arrived yet"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while paint_doc(&h, &key).client_state.stats().async_loads == before.async_loads {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "background map load timed out"
+        );
+        let _ = h.wait_for_message(std::time::Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let after = paint_doc(&h, &key).client_state.stats();
+    assert!(
+        after.async_loads > before.async_loads,
+        "worker built the scene"
+    );
+    assert!(after.map_builds > before.map_builds);
+    assert!(!h.ui()[view].renderer().scene().lines.is_empty());
+}
+
+#[test]
+fn r7_paint_client_view_remembers_zoom_grid_and_place_for_the_project() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-remember") else {
+        eprintln!(
+            "skipping r7_paint_client_view_remembers_zoom_grid_and_place_for_the_project: test data is missing"
+        );
+        return;
+    };
+    let entries = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"));
+    let first = entries.first().expect("an NPC entry").id;
+    let key = open_paint(&mut h, "gfx021", first);
+    let _ = h.render();
+    let zoom_in = h.find::<Button<Msg>>("Client Zoom In").expect("zoom in");
+    let grid = h.find::<Button<Msg>>("Client Grid").expect("grid");
+    h.click_widget(zoom_in);
+    let _ = h.render();
+    h.click_widget(grid);
+    let _ = h.render();
+    let saved_zoom = paint_doc(&h, &key).client_state.zoom;
+    let saved_place = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("place");
+    // Open another Paint document in the same project: it starts with the saved prefs.
+    let second = entries
+        .iter()
+        .find(|entry| entry.id != first)
+        .map(|entry| entry.id)
+        .unwrap_or(first);
+    let key2 = open_paint(&mut h, "gfx021", second);
+    let _ = h.render();
+    let paint = paint_doc(&h, &key2);
+    assert_eq!(paint.client_state.zoom, saved_zoom);
+    assert!(paint.client_state.grid);
+    assert_eq!(
+        paint.client_state.resolved_place(&project),
+        Some(saved_place)
+    );
+}

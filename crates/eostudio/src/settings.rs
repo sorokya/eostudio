@@ -493,6 +493,15 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    /// Saves (or clears) the Client View prefs for `project`.
+    pub fn set_paint_client(&mut self, project: &str, prefs: PaintClientPrefs) {
+        if prefs == PaintClientPrefs::default() {
+            self.paint_client_projects.remove(project);
+        } else {
+            self.paint_client_projects.insert(project.to_owned(), prefs);
+        }
+    }
+
     /// Remembered editor tabs for `project`.
     pub fn tabs_for(&self, project: &str) -> BTreeMap<String, String> {
         self.project_tabs.get(project).cloned().unwrap_or_default()

@@ -850,6 +850,21 @@ pub enum PaintLayerAction {
     MergeDown,
 }
 
+/// Toolbar and pointer actions for Paint's live Client View.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientViewAction {
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
+    Fit,
+    Grid(bool),
+    Play(bool),
+    Direction(Direction),
+    PickPlace,
+    RandomPlace,
+    NextLayer,
+}
+
 /// Events from the graphics paint canvas document (Wave 3).
 #[derive(Debug, Clone)]
 pub enum PaintMsg {
@@ -957,6 +972,21 @@ pub enum PaintMsg {
     ClientEvent {
         doc: DocKey,
         event: crate::client_view::ClientViewEvent,
+    },
+    /// Toolbar action inside the live Client View.
+    ClientAction {
+        doc: DocKey,
+        action: ClientViewAction,
+    },
+    /// A slow Client View map scene finished building on a worker thread.
+    ClientSceneReady {
+        doc: DocKey,
+        result: Box<crate::client_view::ClientAsyncResult>,
+    },
+    /// Test hook: force the Client View's next full map build onto a worker.
+    #[cfg(test)]
+    ForceAsyncMapForTest {
+        doc: DocKey,
     },
 }
 

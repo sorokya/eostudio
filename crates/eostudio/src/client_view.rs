@@ -7,10 +7,14 @@
 //! override for the frame being painted) and a sample place, and it builds the
 //! real map scene with the same renderer as the map editor.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use bevel::{Handle, KeyEvent, MouseEvent, Panel, ScrollZoom, Ui, Viewport};
+use bevel::{
+    Handle, KeyEvent, MouseButton, MouseEvent, MouseKind, Panel, ScrollZoom, ScrollZoomAction, Ui,
+    Viewport,
+};
 use eostudio_core::gfx_lib::{self, SheetKind};
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::map_tile_size;
@@ -39,6 +43,12 @@ pub const ZOOM_DEFAULT: u16 = 200;
 pub const ZOOM_MIN: u16 = 100;
 /// Largest zoom level.
 pub const ZOOM_MAX: u16 = 1600;
+/// A full map scene build that takes longer than this many milliseconds marks
+/// its map as slow so later loads run on a worker thread.
+pub const ASYNC_MAP_LOAD_MS: f64 = 100.0;
+/// Very large maps also pre-emptively load their first Client View scene on a
+/// worker thread instead of blocking the UI.
+pub const ASYNC_MAP_TILE_AREA: i64 = 180 * 180;
 
 /// A remembered sample map place for the client view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,7 +95,11 @@ pub enum ClientSubject {
     /// A ground item (`gfx023`).
     GroundItem { graphic: i64 },
     /// A spell effect (`gfx024`) on a character.
-    Effect { graphic: i64, frame: u32 },
+    Effect {
+        graphic: i64,
+        frame: u32,
+        direction: Direction,
+    },
     /// A map graphic library frame placed in its schema layer.
     MapGraphic {
         file: String,
@@ -127,6 +141,8 @@ pub struct ClientViewStats {
     pub scene_builds: u64,
     /// Cheap live updates that reused the cached map scene.
     pub live_updates: u64,
+    /// Full map scenes brought in by a background worker thread.
+    pub async_loads: u64,
 }
 
 /// Sprites replacing a contiguous range in the cached scene (one actor or
@@ -147,6 +163,76 @@ pub struct ClientUpdate {
     pub replace: Option<ClientSpriteReplace>,
     /// Raw bitmaps whose pixels changed; their atlas entries must be re-uploaded.
     pub invalidate: Vec<BitmapRef>,
+}
+
+/// A full Client View scene built on a worker thread.
+#[derive(Debug, Clone)]
+pub struct ClientAsyncResult {
+    pub(crate) token: u64,
+    pub(crate) key: SceneKey,
+    pub(crate) scene: Scene,
+    pub(crate) camera: Camera,
+    pub(crate) place: Option<ClientPlace>,
+    pub(crate) anchor: (i32, i32),
+    pub(crate) subject_slot: Option<(usize, usize)>,
+    pub(crate) built_map: bool,
+    pub(crate) invalidate: Vec<BitmapRef>,
+}
+
+/// Work handed to a background task to build a slow Client View map scene.
+#[derive(Debug)]
+pub(crate) struct ClientAsyncJob {
+    pub(crate) token: u64,
+    pub(crate) key: SceneKey,
+    pub(crate) view: ClientView,
+    pub(crate) subject: ClientSubject,
+    pub(crate) outfit: OutfitSettings,
+    pub(crate) painted: Option<BitmapRef>,
+}
+
+impl ClientAsyncJob {
+    pub(crate) fn build(self, project: Arc<Project>, source: AppBitmapSource) -> ClientAsyncResult {
+        let mut map_cache = MapSceneCache::new();
+        let built = self.view.build_scene_parts(
+            &project,
+            &source,
+            &self.subject,
+            &self.outfit,
+            &mut map_cache,
+        );
+        let mut invalidate = Vec::new();
+        if let Some(bitmap) = self.painted {
+            invalidate.push(bitmap);
+        } else {
+            if let Some((start, count)) = built.subject_slot
+                && let Some(slice) = built.scene.sprites.get(start..start + count)
+            {
+                for sprite in slice {
+                    if sprite.src.gfx != eostudio_render::CHARACTER_CELL_GFX
+                        && !invalidate.contains(&sprite.src)
+                    {
+                        invalidate.push(sprite.src);
+                    }
+                }
+            }
+            if let Some(bitmap) = subject_bitmap(&self.subject)
+                && !invalidate.contains(&bitmap)
+            {
+                invalidate.push(bitmap);
+            }
+        }
+        ClientAsyncResult {
+            token: self.token,
+            key: self.key,
+            scene: built.scene,
+            camera: built.camera,
+            place: built.place,
+            anchor: built.anchor,
+            subject_slot: built.subject_slot,
+            built_map: built.built_map,
+            invalidate,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,12 +283,14 @@ impl SceneSubjectKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct SceneKey {
+pub(crate) struct SceneKey {
     place: Option<ClientPlace>,
     view_size: (i32, i32),
     camera: Option<(f64, f64)>,
     zoom: u16,
     playing: bool,
+    map_frame: u8,
+    grid: bool,
     layer: Option<String>,
     subject: SceneSubjectKind,
 }
@@ -221,6 +309,12 @@ struct ClientRenderCache {
     map_builds: u64,
     scene_builds: u64,
     live_updates: u64,
+    last_map_build_ms: f64,
+    slow_maps: BTreeSet<Key>,
+    pending_token: Option<u64>,
+    pending_key: Option<SceneKey>,
+    next_async_token: u64,
+    async_loads: u64,
 }
 
 impl Default for ClientRenderCache {
@@ -238,6 +332,12 @@ impl Default for ClientRenderCache {
             map_builds: 0,
             scene_builds: 0,
             live_updates: 0,
+            last_map_build_ms: 0.0,
+            slow_maps: BTreeSet::new(),
+            pending_token: None,
+            pending_key: None,
+            next_async_token: 0,
+            async_loads: 0,
         }
     }
 }
@@ -251,6 +351,22 @@ struct BuiltClientScene {
     built_map: bool,
 }
 
+/// Where a right/middle-button pan started.
+#[derive(Debug, Clone, Copy)]
+struct ClientDrag {
+    start: (i32, i32),
+    camera: (f64, f64),
+    zoom: u16,
+}
+
+/// What one pointer event did in the Client View.
+#[derive(Debug, Clone, Default)]
+pub struct ClientMouseOutcome {
+    pub changed: bool,
+    pub place_changed: Option<ClientPlace>,
+    pub zoom_changed: bool,
+}
+
 /// The client view's interactive state, independent of Paint.
 #[derive(Debug)]
 pub struct ClientView {
@@ -260,10 +376,17 @@ pub struct ClientView {
     pub grid: bool,
     pub playing: bool,
     pub direction: Direction,
+    /// Explicit facing chosen with the toolbar direction buttons; `None`
+    /// follows the direction of the frame being painted.
+    pub direction_override: Option<Direction>,
     pub place: Option<ClientPlace>,
     pub layer: Option<String>,
     pub gesture: ScrollZoom,
     pub clock: Clock,
+    pub random_seed: u64,
+    /// Test hook: force the background map-load path even for small maps.
+    pub(crate) force_async_map_load: bool,
+    drag: Option<ClientDrag>,
     cache: Mutex<ClientRenderCache>,
 }
 
@@ -276,10 +399,15 @@ impl Default for ClientView {
             grid: false,
             playing: false,
             direction: Direction::Down,
+            direction_override: None,
             place: None,
             layer: None,
-            gesture: ScrollZoom::new().scroll_zooms(true),
+            // Touchpad two-finger scroll pans; Ctrl+scroll, wheel and pinch zoom.
+            gesture: ScrollZoom::new(),
             clock: Clock::default(),
+            random_seed: 1,
+            force_async_map_load: false,
+            drag: None,
             cache: Mutex::new(ClientRenderCache::default()),
         }
     }
@@ -324,7 +452,126 @@ impl ClientView {
             map_builds: cache.map_builds,
             scene_builds: cache.scene_builds,
             live_updates: cache.live_updates,
+            async_loads: cache.async_loads,
         }
+    }
+
+    fn snapshot_for_worker(&self) -> ClientView {
+        ClientView {
+            zoom: self.zoom,
+            camera: self.camera,
+            view_size: self.view_size,
+            grid: self.grid,
+            playing: self.playing,
+            direction: self.direction,
+            direction_override: self.direction_override,
+            place: self.place.clone(),
+            layer: self.layer.clone(),
+            gesture: self.gesture.clone(),
+            clock: self.clock,
+            random_seed: self.random_seed,
+            force_async_map_load: false,
+            drag: None,
+            cache: Mutex::new(ClientRenderCache::default()),
+        }
+    }
+
+    /// Starts an asynchronous full map load when the map is large or was slow
+    /// before, returning the job for a background task. Returns `None` when
+    /// the scene is already current or the map can build synchronously.
+    pub(crate) fn start_async_map_load(
+        &self,
+        project: &Project,
+        subject: &ClientSubject,
+        outfit: &OutfitSettings,
+        painted: Option<BitmapRef>,
+    ) -> Option<ClientAsyncJob> {
+        let place = self.resolved_place(project);
+        let zoom = self.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        let key = SceneKey {
+            place: place.clone(),
+            view_size: self.view_size,
+            camera: self.camera,
+            zoom,
+            playing: self.playing,
+            map_frame: if self.playing {
+                self.clock.map_tile_frame()
+            } else {
+                0
+            },
+            grid: self.grid,
+            layer: self.layer.clone(),
+            subject: SceneSubjectKind::of(subject),
+        };
+        let mut cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cache.key.as_ref() == Some(&key) || cache.pending_key.as_ref() == Some(&key) {
+            return None;
+        }
+        let area = place.as_ref().and_then(|place| {
+            let map = project.map_documents.get(&place.map)?;
+            let schema = project.map_schema()?;
+            let (width, height) = map_tile_size(map, &schema);
+            Some(i64::from(width.max(0)) * i64::from(height.max(0)))
+        });
+        let slow = place
+            .as_ref()
+            .is_some_and(|place| cache.slow_maps.contains(&place.map));
+        let heavy = self.force_async_map_load
+            || slow
+            || area.is_some_and(|area| area >= ASYNC_MAP_TILE_AREA)
+            || cache.last_map_build_ms > ASYNC_MAP_LOAD_MS;
+        if !heavy {
+            return None;
+        }
+        cache.next_async_token = cache.next_async_token.wrapping_add(1);
+        let token = cache.next_async_token;
+        cache.pending_token = Some(token);
+        cache.pending_key = Some(key.clone());
+        Some(ClientAsyncJob {
+            token,
+            key,
+            view: self.snapshot_for_worker(),
+            subject: subject.clone(),
+            outfit: outfit.clone(),
+            painted,
+        })
+    }
+
+    /// Installs a scene produced by a background map load, ignoring stale
+    /// results whose token was superseded.
+    pub(crate) fn finish_async_map_load(&self, result: ClientAsyncResult) -> Option<ClientUpdate> {
+        let mut cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cache.pending_token != Some(result.token) {
+            return None;
+        }
+        cache.pending_token = None;
+        cache.pending_key = None;
+        cache.key = Some(result.key);
+        cache.scene = result.scene.clone();
+        cache.camera = result.camera;
+        cache.place = result.place.clone();
+        cache.anchor = result.anchor;
+        cache.subject_slot = result.subject_slot;
+        cache.map_cache.invalidate();
+        cache.map_key = result.place.as_ref().map(|place| place.map.clone());
+        cache.initialized = true;
+        cache.scene_builds += 1;
+        if result.built_map {
+            cache.map_builds += 1;
+            cache.async_loads += 1;
+        }
+        cache.live_updates += 1;
+        Some(ClientUpdate {
+            full: Some((result.scene, result.camera)),
+            replace: None,
+            invalidate: result.invalidate,
+        })
     }
 
     /// The remembered place when its map still exists (clamped to that map),
@@ -347,6 +594,306 @@ impl ClientView {
             }
         }
         default_place(project)
+    }
+
+    /// Facing direction for a subject whose frame has `base` direction.
+    pub fn effective_direction(&self, base: Direction) -> Direction {
+        self.direction_override.unwrap_or(base)
+    }
+
+    /// Current view-space top-left camera, resolving the centred default when
+    /// the user has not panned.
+    pub fn resolved_camera(&self, project: &Project) -> Option<(f64, f64)> {
+        let place = self.resolved_place(project)?;
+        let zoom = self.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        Some(
+            self.camera
+                .unwrap_or_else(|| map_doc::camera_for_center(self.view_size, place.tile(), zoom)),
+        )
+    }
+
+    fn zoom_around(&mut self, project: &Project, new_zoom: u16, anchor: (f64, f64)) -> bool {
+        let new_zoom = new_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        if new_zoom == self.zoom {
+            return false;
+        }
+        let Some(place) = self.resolved_place(project) else {
+            self.zoom = new_zoom;
+            return true;
+        };
+        let zoom = self.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        let old_camera = self
+            .camera
+            .unwrap_or_else(|| map_doc::camera_for_center(self.view_size, place.tile(), zoom));
+        self.camera = Some(map_doc::zoom_camera_around(
+            old_camera, zoom, new_zoom, anchor,
+        ));
+        self.zoom = new_zoom;
+        true
+    }
+
+    /// Zooms in one whole level around `anchor` (logical viewport pixels), or
+    /// around the viewport centre.
+    pub fn zoom_in(&mut self, project: &Project, anchor: Option<(f64, f64)>) -> bool {
+        let target = self.zoom_in_level();
+        let anchor = anchor.unwrap_or((
+            f64::from(self.view_size.0.max(1)) / 2.0,
+            f64::from(self.view_size.1.max(1)) / 2.0,
+        ));
+        self.zoom_around(project, target, anchor)
+    }
+
+    /// Zooms out one whole level around `anchor`, or the viewport centre.
+    pub fn zoom_out(&mut self, project: &Project, anchor: Option<(f64, f64)>) -> bool {
+        let target = self.zoom_out_level();
+        let anchor = anchor.unwrap_or((
+            f64::from(self.view_size.0.max(1)) / 2.0,
+            f64::from(self.view_size.1.max(1)) / 2.0,
+        ));
+        self.zoom_around(project, target, anchor)
+    }
+
+    /// Resets to 100% (1:1) centred on the sample tile.
+    pub fn reset_zoom(&mut self, _project: &Project) -> bool {
+        let changed = self.zoom != ZOOM_MIN || self.camera.is_some();
+        self.zoom = ZOOM_MIN;
+        self.camera = None;
+        changed
+    }
+
+    /// Fits the painted subject and its sample tile into the pane at the
+    /// largest whole zoom level (100% or more) that fits.
+    pub fn fit(
+        &mut self,
+        project: &Project,
+        source: &AppBitmapSource,
+        subject: &ClientSubject,
+        outfit: &OutfitSettings,
+    ) -> bool {
+        if matches!(subject, ClientSubject::Picture { .. }) {
+            return false;
+        }
+        let Some(place) = self.resolved_place(project) else {
+            return false;
+        };
+        let anchor = eostudio_render::map::tile_to_view((0, 0), place.tile());
+        let mut bounds = crate::editor::preview::SpriteBounds {
+            min_x: f64::from(anchor.0),
+            min_y: f64::from(anchor.1),
+            max_x: f64::from(anchor.0 + 64),
+            max_y: f64::from(anchor.1 + 32),
+        };
+        let mut sprites = subject_sprites_at(project, source, outfit, subject, anchor);
+        if sprites.is_empty()
+            && let ClientSubject::MapGraphic {
+                file,
+                resource,
+                src_rect,
+            } = subject
+            && let Some((_, layer)) = resolved_layer(project, file, self.layer.as_deref())
+        {
+            let mut scene = Scene::new();
+            for (dx, dy) in map_graphic_cells(layer, place.tile()) {
+                let origin = (
+                    anchor.0 + 32 * (dx - place.x) - 32 * (dy - place.y),
+                    anchor.1 + 16 * (dx - place.x) + 16 * (dy - place.y),
+                );
+                push_map_graphic_sprite(
+                    source, file, *resource, *src_rect, layer, origin, &mut scene,
+                );
+            }
+            sprites = scene.sprites;
+        }
+        if let Some(subject_bounds) = crate::editor::preview::sprite_bounds(&sprites, source) {
+            bounds.min_x = bounds.min_x.min(subject_bounds.min_x);
+            bounds.min_y = bounds.min_y.min(subject_bounds.min_y);
+            bounds.max_x = bounds.max_x.max(subject_bounds.max_x);
+            bounds.max_y = bounds.max_y.max(subject_bounds.max_y);
+        }
+        let view_w = f64::from(self.view_size.0.max(1) - 16);
+        let view_h = f64::from(self.view_size.1.max(1) - 16);
+        let width = (bounds.max_x - bounds.min_x).max(1.0);
+        let height = (bounds.max_y - bounds.min_y).max(1.0);
+        let target = ZOOM_LEVELS
+            .iter()
+            .rev()
+            .copied()
+            .find(|level| {
+                width * f64::from(*level) / 100.0 <= view_w
+                    && height * f64::from(*level) / 100.0 <= view_h
+            })
+            .unwrap_or(ZOOM_MIN);
+        let factor = f64::from(target) / 100.0;
+        let centre_x = (bounds.min_x + bounds.max_x) / 2.0;
+        let centre_y = (bounds.min_y + bounds.max_y) / 2.0;
+        let camera = (
+            centre_x - f64::from(self.view_size.0.max(1)) / (2.0 * factor),
+            centre_y - f64::from(self.view_size.1.max(1)) / (2.0 * factor),
+        );
+        let changed = self.zoom != target || self.camera != Some(camera);
+        self.zoom = target;
+        self.camera = Some(camera);
+        changed
+    }
+
+    /// Moves the sample to a deterministic-seeded random valid map tile that
+    /// differs from the current place whenever the project has another tile.
+    pub fn random_next_place(&mut self, project: &Project) -> Option<ClientPlace> {
+        self.random_seed = self
+            .random_seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1);
+        let current = self.resolved_place(project);
+        let place = random_place(project, current.as_ref(), self.random_seed)?;
+        self.place = Some(place.clone());
+        self.camera = None;
+        Some(place)
+    }
+
+    /// Cycles to the next schema layer for a shared map graphics library.
+    /// Returns `(key, label)` for the newly selected layer.
+    pub fn cycle_layer(&mut self, project: &Project, file: &str) -> Option<(String, String)> {
+        let choices = layers_for_file(project, file);
+        if choices.len() < 2 {
+            return None;
+        }
+        let current_key = resolved_layer(project, file, self.layer.as_deref())
+            .map(|(_, layer)| layer.key.clone());
+        let index = choices
+            .iter()
+            .position(|(_, layer)| Some(&layer.key) == current_key.as_ref())
+            .unwrap_or(0);
+        let (_, next) = choices[(index + 1) % choices.len()];
+        self.layer = Some(next.key.clone());
+        Some((next.key.clone(), next.label.clone()))
+    }
+
+    /// Handles one pointer event on the Client View viewport.
+    pub fn handle_mouse(&mut self, project: &Project, event: &MouseEvent) -> ClientMouseOutcome {
+        let mut outcome = ClientMouseOutcome::default();
+        let point = (event.position.x, event.position.y);
+        match event.kind {
+            MouseKind::Down(MouseButton::Left) => {
+                if let Some(place) = self.place_at_point(project, point) {
+                    self.place = Some(place.clone());
+                    outcome.changed = true;
+                    outcome.place_changed = Some(place);
+                }
+            }
+            MouseKind::Down(MouseButton::Middle) | MouseKind::Down(MouseButton::Right) => {
+                if let Some(camera) = self.resolved_camera(project) {
+                    self.drag = Some(ClientDrag {
+                        start: point,
+                        camera,
+                        zoom: self.zoom.clamp(ZOOM_MIN, ZOOM_MAX),
+                    });
+                }
+            }
+            MouseKind::Up(_) => {
+                self.drag = None;
+            }
+            MouseKind::Move => {
+                if let Some(drag) = self.drag
+                    && (event.buttons.middle || event.buttons.right)
+                {
+                    let dx = point.0.saturating_sub(drag.start.0);
+                    let dy = point.1.saturating_sub(drag.start.1);
+                    let camera = map_doc::pan_camera_for_drag(drag.camera, drag.zoom, dx, dy);
+                    if Some(camera) != self.resolved_camera(project) {
+                        self.camera = Some(camera);
+                        outcome.changed = true;
+                    }
+                }
+            }
+            MouseKind::Wheel(delta) if delta != 0 => {
+                let steps = (delta.abs() / 3).max(1);
+                let direction = delta.signum();
+                let anchor = (f64::from(point.0), f64::from(point.1));
+                for _ in 0..steps {
+                    let changed = if direction > 0 {
+                        self.zoom_in(project, Some(anchor))
+                    } else {
+                        self.zoom_out(project, Some(anchor))
+                    };
+                    if changed {
+                        outcome.changed = true;
+                        outcome.zoom_changed = true;
+                    }
+                }
+            }
+            MouseKind::HorizontalWheel(delta) if delta != 0 => {
+                let steps = (delta.abs() / 3).max(1);
+                let direction = delta.signum();
+                let anchor = (f64::from(point.0), f64::from(point.1));
+                for _ in 0..steps {
+                    let changed = if direction > 0 {
+                        self.zoom_in(project, Some(anchor))
+                    } else {
+                        self.zoom_out(project, Some(anchor))
+                    };
+                    if changed {
+                        outcome.changed = true;
+                        outcome.zoom_changed = true;
+                    }
+                }
+            }
+            MouseKind::WheelPixels { .. } | MouseKind::Zoom { .. } => {
+                let action = self.gesture.handle(event.kind, event.modifiers);
+                match action {
+                    ScrollZoomAction::Zoom { steps } => {
+                        let anchor = (f64::from(point.0), f64::from(point.1));
+                        for _ in 0..steps.abs() {
+                            let changed = if steps > 0 {
+                                self.zoom_in(project, Some(anchor))
+                            } else {
+                                self.zoom_out(project, Some(anchor))
+                            };
+                            if changed {
+                                outcome.changed = true;
+                                outcome.zoom_changed = true;
+                            }
+                        }
+                    }
+                    ScrollZoomAction::Pan { x, y } => {
+                        if let Some(camera) = self.resolved_camera(project) {
+                            let next = map_doc::scroll_camera(
+                                camera,
+                                self.zoom.clamp(ZOOM_MIN, ZOOM_MAX),
+                                x.round() as i32,
+                                -(y.round() as i32),
+                            );
+                            if next != camera {
+                                self.camera = Some(next);
+                                outcome.changed = true;
+                            }
+                        }
+                    }
+                    ScrollZoomAction::None => {}
+                }
+            }
+            _ => {}
+        }
+        outcome
+    }
+
+    /// Tile under a logical viewport point on the current sample map.
+    pub fn place_at_point(&self, project: &Project, point: (i32, i32)) -> Option<ClientPlace> {
+        let place = self.resolved_place(project)?;
+        let map = project.map_documents.get(&place.map)?;
+        let schema = project.map_schema()?;
+        let (width, height) = map_tile_size(map, &schema);
+        let camera = self.resolved_camera(project)?;
+        let zoom = f64::from(self.zoom.clamp(ZOOM_MIN, ZOOM_MAX));
+        let world = (
+            (camera.0 + f64::from(point.0) * 100.0 / zoom).floor() as i32,
+            (camera.1 + f64::from(point.1) * 100.0 / zoom).floor() as i32,
+        );
+        let (x, y) = eostudio_render::map::view_to_tile((0, 0), world);
+        (x >= 0 && y >= 0 && x < width && y < height).then(|| ClientPlace {
+            map: place.map,
+            x,
+            y,
+        })
     }
 
     /// Builds a fresh Client View scene for `subject` without touching the
@@ -387,6 +934,12 @@ impl ClientView {
             camera: self.camera,
             zoom,
             playing: self.playing,
+            map_frame: if self.playing {
+                self.clock.map_tile_frame()
+            } else {
+                0
+            },
+            grid: self.grid,
             layer: self.layer.clone(),
             subject: SceneSubjectKind::of(subject),
         };
@@ -394,8 +947,20 @@ impl ClientView {
             .cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cache
+            .pending_key
+            .as_ref()
+            .is_some_and(|pending| pending != &key)
+        {
+            cache.pending_key = None;
+            cache.pending_token = None;
+        }
+        if cache.pending_key.as_ref() == Some(&key) {
+            return ClientUpdate::default();
+        }
         let full_rebuild = !cache.initialized || cache.key.as_ref() != Some(&key);
         if full_rebuild {
+            let started = Instant::now();
             let key_map = place.as_ref().map(|sample| sample.map.clone());
             if cache.map_key != key_map {
                 cache.map_cache.invalidate();
@@ -403,6 +968,14 @@ impl ClientView {
             }
             let built =
                 self.build_scene_parts(project, source, subject, outfit, &mut cache.map_cache);
+            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            cache.last_map_build_ms = elapsed_ms;
+            if built.built_map
+                && elapsed_ms > ASYNC_MAP_LOAD_MS
+                && let Some(place) = built.place.as_ref()
+            {
+                cache.slow_maps.insert(place.map.clone());
+            }
             cache.key = Some(key);
             cache.scene = built.scene.clone();
             cache.camera = built.camera;
@@ -532,7 +1105,7 @@ impl ClientView {
         options.animate = self.playing;
         options.show_editor_overlays = false;
         options.show_specs = false;
-        options.show_iso_grid = false;
+        options.show_iso_grid = self.grid;
         options.show_npcs = true;
         options.show_items = true;
         options.hidden_entity_layers.clear();
@@ -642,6 +1215,58 @@ fn subject_bitmap(subject: &ClientSubject) -> Option<BitmapRef> {
 fn bitmap_ref(file: &str, resource: u32) -> Option<BitmapRef> {
     let gfx = gfx_lib::library_number(file).and_then(|number| u16::try_from(number).ok())?;
     Some(BitmapRef::new(gfx, resource))
+}
+
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+}
+
+/// Deterministic seeded random sample place. Chooses a valid tile on any
+/// project map, rerolling instead of repeating `current` when another place
+/// exists.
+pub fn random_place(
+    project: &Project,
+    current: Option<&ClientPlace>,
+    seed: u64,
+) -> Option<ClientPlace> {
+    let schema = project.map_schema()?;
+    let maps: Vec<(&Key, (i32, i32))> = project
+        .map_documents
+        .iter()
+        .filter_map(|(key, map)| {
+            let (width, height) = map_tile_size(map, &schema);
+            (width > 0 && height > 0).then_some((key, (width, height)))
+        })
+        .collect();
+    if maps.is_empty() {
+        return None;
+    }
+    let mut rng = SplitMix64(seed ^ 0xa076_1d64_78bd_642f);
+    let mut candidate = None;
+    for _ in 0..32 {
+        let (key, (width, height)) = maps[(rng.next() % maps.len() as u64) as usize];
+        let x = (rng.next() % u64::from(width as u32)) as i32;
+        let y = (rng.next() % u64::from(height as u32)) as i32;
+        let place = ClientPlace {
+            map: key.clone(),
+            x,
+            y,
+        };
+        let repeats = current.is_some_and(|old| old == &place);
+        candidate = Some(place);
+        if !repeats {
+            break;
+        }
+    }
+    candidate
 }
 
 /// Default sample place: the middle of the first real map in the project.
@@ -889,7 +1514,7 @@ fn subject_sprites_at(
         ClientSubject::GroundItem { graphic } => {
             ground_item_sprites(source, *graphic, 1, false, anchor)
         }
-        ClientSubject::Effect { graphic, frame } => {
+        ClientSubject::Effect { graphic, frame, .. } => {
             let Some((appearance, equipment)) = subject_character(project, source, outfit, subject)
             else {
                 return Vec::new();

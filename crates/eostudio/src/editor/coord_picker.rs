@@ -21,6 +21,7 @@ use eostudio_core::schema::{Field, FieldType, Role, Schema};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
+use crate::client_view::ClientPlace;
 use crate::documents::DocKey;
 use crate::editor::record::RecordEditor;
 use crate::editor::ref_field::{self, PickerEntry};
@@ -405,6 +406,12 @@ pub(crate) enum CoordPickPurpose {
         start_x: i32,
         start_y: i32,
     },
+    /// The sample place of a Paint document's Client View.
+    ClientPlace {
+        start_map: Option<Key>,
+        start_x: i32,
+        start_y: i32,
+    },
 }
 
 /// State of the open modal map coordinate picker.
@@ -647,6 +654,36 @@ pub(crate) fn open_quest(
     )
 }
 
+/// Opens the coordinate picker for a Paint Client View sample place.
+pub(crate) fn open_client_place(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
+    doc: DocKey,
+    place: Option<ClientPlace>,
+) -> Option<CoordPicker> {
+    let purpose = CoordPickPurpose::ClientPlace {
+        start_map: place.as_ref().map(|place| place.map.clone()),
+        start_x: place.as_ref().map_or(0, |place| place.x),
+        start_y: place.as_ref().map_or(0, |place| place.y),
+    };
+    open_purpose(
+        ui,
+        owner,
+        project,
+        source,
+        thumbs,
+        doc,
+        purpose,
+        (0, i64::from(i32::MAX)),
+        (0, i64::from(i32::MAX)),
+        place.as_ref().map(|place| place.map.clone()),
+        None,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn open_purpose(
     ui: &mut Ui<Msg>,
@@ -691,6 +728,11 @@ fn open_purpose(
             start_x,
             start_y,
             ..
+        }
+        | CoordPickPurpose::ClientPlace {
+            start_map,
+            start_x,
+            start_y,
         } => (start_map.clone(), *start_x, *start_y),
     };
     let had_forced_map = forced_map.is_some();
@@ -1101,6 +1143,20 @@ impl App {
                 crate::quest_doc::finish_coord_picker(self, ui, &doc, &picker.map_key, tile);
                 return;
             }
+            CoordPickPurpose::ClientPlace { .. } => {
+                let place = ClientPlace {
+                    map: picker.map_key.clone(),
+                    x: tile.0,
+                    y: tile.1,
+                };
+                self.set_paint_client_place(ui, &doc, place, true);
+                status::set_message(
+                    ui,
+                    self.status,
+                    format!("Sample tile ({}, {}) on {map_name}", tile.0, tile.1),
+                );
+                return;
+            }
             CoordPickPurpose::MapStamp {
                 layer,
                 map_path,
@@ -1156,7 +1212,9 @@ impl App {
         }
         let refresh_path = match &picker.purpose {
             CoordPickPurpose::Record { refresh_path, .. } => refresh_path.clone(),
-            CoordPickPurpose::Quest { .. } | CoordPickPurpose::MapStamp { .. } => None,
+            CoordPickPurpose::Quest { .. }
+            | CoordPickPurpose::MapStamp { .. }
+            | CoordPickPurpose::ClientPlace { .. } => None,
         };
         let Some(command) = picker.pick_command(&open.project, tile) else {
             return;
@@ -1468,5 +1526,38 @@ impl App {
     /// Handles an `EditorMsg::PickOnMap` request from the record editor.
     pub(crate) fn open_coord_picker_for(&mut self, ui: &mut Ui<Msg>, request: EditorMsg) {
         self.open_coord_picker(ui, request);
+    }
+
+    /// Opens the coordinate picker to choose a Paint Client View sample place.
+    pub(crate) fn open_client_place_picker(&mut self, ui: &mut Ui<Msg>, doc: DocKey) {
+        if self.coord_picker.is_some() {
+            status::set_message(ui, self.status, "The coordinate picker is already open");
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(source) = self.bitmaps.as_ref() else {
+            return;
+        };
+        let place = self
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.paint.as_ref())
+            .and_then(|paint| paint.client_state.resolved_place(&open.project));
+        let picker = self::open_client_place(
+            ui,
+            self.form,
+            &open.project,
+            source,
+            self.ref_ui.service(),
+            doc,
+            place,
+        );
+        match picker {
+            Some(picker) => self.coord_picker = Some(picker),
+            None => status::set_message(ui, self.status, "No maps are available"),
+        }
     }
 }
