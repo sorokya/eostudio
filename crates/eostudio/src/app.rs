@@ -272,16 +272,6 @@ pub(crate) enum PendingAfterSave {
     },
 }
 
-impl PendingAfterSave {
-    /// Whether the user already chose Don't Save for this close/exit.
-    fn discards_unsaved(&self) -> bool {
-        matches!(
-            self,
-            Self::Exit { discard: true } | Self::CloseProject { discard: true }
-        )
-    }
-}
-
 /// A project switch waiting for the Save / Don't Save / Cancel prompt.
 #[derive(Debug, Clone)]
 pub(crate) enum PendingSwitch {
@@ -3588,11 +3578,6 @@ impl App {
             }
             return false;
         }
-        let discard_waiting = active
-            .after
-            .iter()
-            .chain(self.pending_after_save_remaining.iter())
-            .any(PendingAfterSave::discards_unsaved);
         let result =
             self.edit_project(|project, _| project.finish_save(&active.root, &active.ops, report));
         let success = match result {
@@ -3619,24 +3604,17 @@ impl App {
                 };
                 status::set_message(ui, self.status, "Save failed");
                 self.log_output(ui, format!("Save failed: {detail}"));
-                if discard_waiting {
-                    self.log_output(
-                        ui,
-                        "Continuing without saving the failed changes".to_owned(),
-                    );
-                } else {
-                    let text = format!(
-                        "{detail}\n\nYour changes are still open. Check that the project folder is writable and has free disk space, then try File > Save again."
-                    );
-                    ui.message_box(
-                        self.form,
-                        &text,
-                        "Save Project",
-                        MessageIcon::Error,
-                        MessageButtons::Ok,
-                        |_| Msg::Help(HelpMsg::MessageBoxClosed),
-                    );
-                }
+                let text = format!(
+                    "{detail}\n\nYour changes are still open. Check that the project folder is writable and has free disk space, then try File > Save again."
+                );
+                ui.message_box(
+                    self.form,
+                    &text,
+                    "Save Project",
+                    MessageIcon::Error,
+                    MessageButtons::Ok,
+                    |_| Msg::Help(HelpMsg::MessageBoxClosed),
+                );
                 false
             }
             None => false,
@@ -3645,16 +3623,7 @@ impl App {
             self.pending_after_save = None;
             self.pending_after_save_excluded.clear();
             self.save_state.queued_after.clear();
-            let mut all_actions = std::mem::take(&mut active.after);
-            all_actions.append(&mut self.pending_after_save_remaining);
-            self.pending_after_save_remaining_excluded.clear();
-            let discards: Vec<PendingAfterSave> = all_actions
-                .into_iter()
-                .filter(PendingAfterSave::discards_unsaved)
-                .collect();
-            for action in discards {
-                self.run_after_save(ui, action);
-            }
+            self.cancel_remaining_after_save_actions();
             return false;
         }
         let again = std::mem::take(&mut self.save_state.again);

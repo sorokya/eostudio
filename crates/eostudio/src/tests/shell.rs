@@ -2033,7 +2033,7 @@ fn r5_exit_queued_without_discard_still_asks_for_later_edits() {
 }
 
 #[cfg(unix)]
-fn r5_discard_continues_when_running_save_fails(label: &str, close_project: bool) {
+fn r5_failed_save_with_discard_waiting_keeps_app_open(label: &str, close_project: bool) {
     use std::os::unix::fs::PermissionsExt;
     struct RestoreModes(Vec<(PathBuf, u32)>);
     impl Drop for RestoreModes {
@@ -2054,6 +2054,14 @@ fn r5_discard_continues_when_running_save_fails(label: &str, close_project: bool
         panic!("NPC document key");
     };
     let npc_path = root.join(format!("npcs/{}.toml", key.as_str()));
+    let npc_rel = format!("npcs/{}.toml", key.as_str());
+    crate::recovery::snapshot_now_for_test(h.app()).expect("recovery snapshot");
+    assert!(
+        crate::recovery::session_dirs_for_test(&root)
+            .iter()
+            .any(|dir| crate::recovery::newest_snapshot_dir_for_test(dir).is_some()),
+        "{label}: a recovery snapshot exists before the failed save"
+    );
     if close_project {
         h.send(Msg::Menu(MenuMsg::CloseProject));
     } else {
@@ -2097,36 +2105,106 @@ fn r5_discard_continues_when_running_save_fails(label: &str, close_project: bool
     let output = h.app().output_lines.join("\n");
     assert!(
         output.contains("Save failed") && output.contains("Could not save the project"),
-        "{label}: the failure is reported first: {output}"
+        "{label}: the failure is reported: {output}"
     );
     assert!(
-        output.contains("without saving"),
-        "{label}: the output says it continued without saving: {output}"
+        h.form_state(main_form).is_some(),
+        "{label}: the window stays open after the failed save"
+    );
+    assert!(
+        h.app().open.is_some(),
+        "{label}: the project stays open after the failed save"
+    );
+    assert!(
+        h.find::<Button<Msg>>("OK").is_some(),
+        "{label}: the normal Could not save message box is shown"
+    );
+    let labels: Vec<String> = h
+        .widgets::<Label>()
+        .iter()
+        .map(|label| h.ui()[*label].caption().to_owned())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("Could not save the project")),
+        "{label}: the message box names the failed save: {labels:?}"
+    );
+    let open = h.app().open.as_ref().expect("project open");
+    assert!(
+        open.project.is_dirty(),
+        "{label}: the unwritten changes stay dirty"
+    );
+    assert!(
+        open.project
+            .pending_save_paths()
+            .iter()
+            .any(|path| path == &npc_rel),
+        "{label}: the unwritten NPC file stays pending"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .is_some_and(|document| document.dirty),
+        "{label}: the document stays dirty"
+    );
+    assert!(
+        crate::recovery::session_dirs_for_test(&root)
+            .iter()
+            .any(|dir| crate::recovery::newest_snapshot_dir_for_test(dir).is_some()),
+        "{label}: the recovery snapshot is still there after the failed save"
+    );
+    let ok = h.find::<Button<Msg>>("OK").expect("message box OK");
+    h.click_widget(ok);
+    let _ = h.render();
+    assert!(
+        h.find::<Button<Msg>>("OK").is_none(),
+        "{label}: the error message box closes"
+    );
+    // With no save running now, Don't Save closes immediately.
+    if close_project {
+        h.send(Msg::Menu(MenuMsg::CloseProject));
+    } else {
+        h.send(Msg::Menu(MenuMsg::Exit));
+    }
+    let _ = h.render();
+    assert!(
+        r5_wait_visible_button(&mut h, "Don't Save"),
+        "{label}: the user can choose Don't Save again"
+    );
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
+    h.click_widget(dont);
+    let _ = h.render();
+    assert!(
+        !h.app().save_in_progress_for_test(),
+        "{label}: no save is running after the failed attempt"
     );
     if close_project {
         assert!(
             h.app().open.is_none(),
-            "{label}: Close Project continues after the failed save"
+            "{label}: the second Close Project + Don't Save closes"
         );
     } else {
         assert_eq!(
             h.form_state(main_form),
             None,
-            "{label}: Exit continues after the failed save"
+            "{label}: the second Exit + Don't Save closes"
         );
     }
 }
 
 #[cfg(unix)]
 #[test]
-fn r5_discard_exit_continues_when_running_save_fails() {
-    r5_discard_continues_when_running_save_fails("r5-discard-fail-exit", false);
+fn r5_discard_exit_stays_open_when_running_save_fails() {
+    r5_failed_save_with_discard_waiting_keeps_app_open("r5-discard-fail-exit", false);
 }
 
 #[cfg(unix)]
 #[test]
-fn r5_discard_close_project_continues_when_running_save_fails() {
-    r5_discard_continues_when_running_save_fails("r5-discard-fail-close", true);
+fn r5_discard_close_project_stays_open_when_running_save_fails() {
+    r5_failed_save_with_discard_waiting_keeps_app_open("r5-discard-fail-close", true);
 }
 
 #[test]
