@@ -180,6 +180,39 @@ fn exports_are_deterministic_and_every_field_is_named() {
 }
 
 #[test]
+fn every_commented_export_has_the_same_head_comment() {
+    let tables = edited_tables();
+    let expected = [
+        "EO Studio client drawing tables.",
+        "Preset: 0.3.x",
+        "Units: pixels; x grows right and y grows down as the player sees them.",
+        "Directions: down=0, left=1, up=2, right=3.",
+        "Graphic ids count from 1; character skin values count from 0.",
+    ];
+    for format in [
+        ClientDrawingFormat::Ini,
+        ClientDrawingFormat::Toml,
+        ClientDrawingFormat::CHeader,
+        ClientDrawingFormat::Rust,
+    ] {
+        let rendered = render_client_drawing(&tables, format, &ClientDrawingExportOptions::all())
+            .expect("render");
+        for line in expected {
+            assert!(
+                rendered.contents.contains(line),
+                "{format:?} head comment is missing {line:?}:\n{}",
+                rendered
+                    .contents
+                    .lines()
+                    .take(10)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+        }
+    }
+}
+
+#[test]
 fn c_header_compiles_as_c89_and_cpp() {
     let tables = edited_tables();
     let rendered = render_client_drawing(
