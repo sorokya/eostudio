@@ -92,6 +92,12 @@ pub struct Settings {
     /// Remembered record-editor tab captions per canonical project path and table.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_tabs: BTreeMap<String, BTreeMap<String, String>>,
+    /// Last folder used by a graphics import file dialog per canonical project path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_import_folders: BTreeMap<String, String>,
+    /// Last folder used by a graphics export file or folder dialog per canonical project path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_export_folders: BTreeMap<String, String>,
     /// Remembered list-column widths per canonical project path and panel id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_columns: BTreeMap<String, BTreeMap<String, Vec<i32>>>,
@@ -148,6 +154,8 @@ impl Default for Settings {
             project_layouts: BTreeMap::new(),
             project_layout_sizes: BTreeMap::new(),
             project_tabs: BTreeMap::new(),
+            project_import_folders: BTreeMap::new(),
+            project_export_folders: BTreeMap::new(),
             project_columns: BTreeMap::new(),
             project_grid_columns: BTreeMap::new(),
             project_workspace: BTreeMap::new(),
@@ -338,6 +346,36 @@ impl Settings {
             self.project_tabs.remove(project);
         } else {
             self.project_tabs.insert(project.to_owned(), tabs);
+        }
+    }
+
+    /// The last import folder used in `project`, if any.
+    pub fn import_folder_for(&self, project: &str) -> Option<String> {
+        self.project_import_folders.get(project).cloned()
+    }
+
+    /// Remembers the last graphics import folder for `project`.
+    pub fn set_import_folder(&mut self, project: &str, folder: &str) {
+        if folder.trim().is_empty() {
+            self.project_import_folders.remove(project);
+        } else {
+            self.project_import_folders
+                .insert(project.to_owned(), folder.to_owned());
+        }
+    }
+
+    /// The last export folder used in `project`, if any.
+    pub fn export_folder_for(&self, project: &str) -> Option<String> {
+        self.project_export_folders.get(project).cloned()
+    }
+
+    /// Remembers the last graphics export folder for `project`.
+    pub fn set_export_folder(&mut self, project: &str, folder: &str) {
+        if folder.trim().is_empty() {
+            self.project_export_folders.remove(project);
+        } else {
+            self.project_export_folders
+                .insert(project.to_owned(), folder.to_owned());
         }
     }
 

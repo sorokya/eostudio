@@ -875,6 +875,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     let iface_doc = DocKey::Gfx("gfx002".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(iface_doc.clone())));
     h.render();
+    w2_settle_thumbs(&mut h);
     let (iface_row, iface_id, iface_preview, iface_image_view, iface_images, iface_indices) = {
         let gfx = h.app().documents[doc_index(&h, &iface_doc)]
             .gfx

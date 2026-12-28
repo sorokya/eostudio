@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use bevel::{
     Align, Bevel, Button, Canvas, Cursor, DockHost, DockPanel, Handle, Key as BevelKey, KeyEvent,
-    Label, MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow, Point, Rect, Size,
-    StatusBar, StatusPanel, TimerId, Ui, Viewport,
+    Label, MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow, Point, Rect, ScrollZoom,
+    ScrollZoomAction, Size, StatusBar, StatusPanel, TimerId, Ui, Viewport,
 };
 use eostudio_core::gfx_ids::GOLD_ITEM_ID;
 use eostudio_core::keys::Key;
@@ -48,8 +48,6 @@ use eostudio::thumbs::ThumbService;
 /// Zoom levels offered by the map view (percent): a fine ladder so one wheel
 /// notch or touchpad step makes a gentle change.
 pub const ZOOM_LEVELS: [u16; 11] = [25, 33, 50, 67, 75, 100, 125, 150, 200, 300, 400];
-/// Logical-pixels of smooth touchpad scroll equivalent to one wheel notch.
-pub const WHEEL_ZOOM_PIXELS: f64 = 15.0;
 /// Default zoom level in percent.
 pub const ZOOM_DEFAULT: u16 = 100;
 /// Arrow-key scroll step in screen pixels (kept for compatibility; arrow keys do nothing).
@@ -284,8 +282,8 @@ pub struct MapDocument {
     /// Tile offsets of resize commands by undo sequence number, so undo/redo
     /// can keep the view on the same content and move remembered tiles.
     pub resize_shifts: HashMap<u64, (i32, i32)>,
-    /// Accumulated smooth-scroll pixels towards the next zoom ladder step.
-    wheel_accum: f64,
+    /// Shared touchpad pan/zoom gesture accumulator for smooth scroll and pinch.
+    gesture: ScrollZoom,
     pub clock: Clock,
     /// Tile highlighted after following a warp.
     pub highlight: Option<(i32, i32)>,
@@ -397,7 +395,6 @@ pub fn pan_camera_for_drag(camera: (f64, f64), zoom_percent: u16, dx: i32, dy: i
 
 /// Move the camera by a scroll of `(dx, dy)` screen pixels (positive = the
 /// viewport moves right/down, content moves left/up).
-#[allow(dead_code)]
 pub fn scroll_camera(camera: (f64, f64), zoom_percent: u16, dx: i32, dy: i32) -> (f64, f64) {
     let zoom = f64::from(zoom_percent.max(1));
     (
@@ -737,7 +734,7 @@ impl MapDocument {
         self.walkability_cache = None;
         self.fill_preview_cache = None;
         self.resize_shifts = old.resize_shifts.clone();
-        self.wheel_accum = old.wheel_accum;
+        self.gesture = old.gesture.clone();
         self.clock = old.clock;
         self.highlight = old.highlight;
         self.highlight_token = old.highlight_token;
@@ -2834,7 +2831,7 @@ pub(crate) fn build_map_view_inner(
         walkability_cache: None,
         fill_preview_cache: None,
         resize_shifts: HashMap::new(),
-        wheel_accum: 0.0,
+        gesture: ScrollZoom::new().scroll_zooms(true),
         clock: Clock::default(),
         highlight,
         highlight_token: if highlight_present { 1 } else { 0 },
@@ -3468,20 +3465,6 @@ pub fn handle_mouse(
                 zoom_step_at(ui, doc, map, project, source, direction, point);
             }
         }
-        MouseKind::WheelPixels { y, .. } if y != 0.0 => {
-            // Wayland touchpads send many small pixel deltas. Accumulate them
-            // and step once per 15 logical pixels (one notch equivalent),
-            // keeping the world point under the pointer fixed at each step.
-            doc.wheel_accum += y;
-            while doc.wheel_accum <= -WHEEL_ZOOM_PIXELS {
-                doc.wheel_accum += WHEEL_ZOOM_PIXELS;
-                zoom_step_at(ui, doc, map, project, source, 1, point);
-            }
-            while doc.wheel_accum >= WHEEL_ZOOM_PIXELS {
-                doc.wheel_accum -= WHEEL_ZOOM_PIXELS;
-                zoom_step_at(ui, doc, map, project, source, -1, point);
-            }
-        }
         MouseKind::HorizontalWheel(delta) if delta != 0 => {
             let steps = (delta.abs() / 3).max(1);
             let direction = if delta > 0 { 1 } else { -1 };
@@ -3489,9 +3472,28 @@ pub fn handle_mouse(
                 zoom_step_at(ui, doc, map, project, source, direction, point);
             }
         }
-        MouseKind::Zoom { delta, .. } if delta != 0.0 => {
-            let direction = if delta > 0.0 { 1 } else { -1 };
-            zoom_step_at(ui, doc, map, project, source, direction, point);
+        MouseKind::WheelPixels { .. } | MouseKind::Zoom { .. } => {
+            let action = doc.gesture.handle(event.kind, event.modifiers);
+            match action {
+                ScrollZoomAction::Zoom { steps } => {
+                    let direction = steps.signum();
+                    for _ in 0..steps.abs() {
+                        zoom_step_at(ui, doc, map, project, source, direction, point);
+                    }
+                }
+                ScrollZoomAction::Pan { x, y } => {
+                    // Unused with `scroll_zooms(true)` but kept for a view configured to pan.
+                    let camera =
+                        scroll_camera(doc.camera, doc.zoom, x.round() as i32, -(y.round() as i32));
+                    if camera != doc.camera {
+                        doc.camera = camera;
+                        doc.sync_center();
+                        doc.last_pointer = Some(point);
+                        update_hover_inner(ui, doc, map, project, source, true);
+                    }
+                }
+                ScrollZoomAction::None => {}
+            }
         }
         _ => {}
     }

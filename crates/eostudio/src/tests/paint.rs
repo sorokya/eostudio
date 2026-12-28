@@ -1224,25 +1224,35 @@ fn r3_paint_touchpad_zoom_accumulates_and_space_pans_without_drawing() {
     let key = open_paint(&mut h, "gfx021", 7);
     let old_zoom = paint_doc(&h, &key).zoom;
     let pixel_point = paint_doc(&h, &key).canvas_point_for_pixel(3, 4);
-    // Many tiny touchpad steps below the threshold do not zoom at all.
+    // Many tiny plain touchpad steps below the threshold do not zoom at all.
     for _ in 0..5 {
-        send_mouse(
+        send_mouse_mod(
             &mut h,
             &key,
-            MouseKind::WheelPixels { x: 0.0, y: -2.0 },
+            MouseKind::WheelPixels {
+                x: 0.0,
+                y: -2.0,
+                source: bevel::ScrollSource::Touchpad,
+            },
             pixel_point,
             bevel::MouseButton::Left,
+            Modifiers::NONE,
         );
     }
     let _ = h.render();
     assert_eq!(paint_doc(&h, &key).zoom, old_zoom);
     // Crossing the threshold zooms exactly one level, at the pointer.
-    send_mouse(
+    send_mouse_mod(
         &mut h,
         &key,
-        MouseKind::WheelPixels { x: 0.0, y: -6.0 },
+        MouseKind::WheelPixels {
+            x: 0.0,
+            y: -6.0,
+            source: bevel::ScrollSource::Touchpad,
+        },
         pixel_point,
         bevel::MouseButton::Left,
+        Modifiers::NONE,
     );
     let _ = h.render();
     let new_zoom = paint_doc(&h, &key).zoom;
@@ -1256,6 +1266,33 @@ fn r3_paint_touchpad_zoom_accumulates_and_space_pans_without_drawing() {
     assert!(
         (moved_point.x - pixel_point.x).abs() <= 1 && (moved_point.y - pixel_point.y).abs() <= 1,
         "zoom keeps the pixel under the pointer: {pixel_point:?} -> {moved_point:?}"
+    );
+
+    // Plain two-finger scroll zooms with the same sign as master: positive y
+    // (away from the user) zooms out, keeping the pixel under the pointer.
+    let before_out_point = paint_doc(&h, &key).canvas_point_for_pixel(3, 4);
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::WheelPixels {
+            x: 0.0,
+            y: 30.0,
+            source: bevel::ScrollSource::Touchpad,
+        },
+        pixel_point,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    assert!(
+        paint_doc(&h, &key).zoom < new_zoom,
+        "plain touchpad swipe away from the user zooms out"
+    );
+    assert!(paint_doc(&h, &key).zoom >= old_zoom);
+    let out_point = paint_doc(&h, &key).canvas_point_for_pixel(3, 4);
+    assert!(
+        (out_point.x - before_out_point.x).abs() <= 1
+            && (out_point.y - before_out_point.y).abs() <= 1,
+        "plain scroll zoom keeps the pixel under the pointer: {before_out_point:?} -> {out_point:?}"
     );
 
     // Space must not start a tool; Space+left-drag pans instead of drawing.

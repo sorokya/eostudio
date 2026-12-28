@@ -17,7 +17,8 @@ use std::collections::BTreeSet;
 use bevel::{
     Align, Bevel, BorderStyle, Button, Canvas, CheckBox, Color, Cursor, DockHost, DockPanel,
     EdgeStyle, Edit, FormId, Handle, Image, Label, Menu, MenuItem, ModalResult, MouseButton,
-    MouseEvent, MouseKind, Panel, Point, Rect, ScrollBox, SpinEdit, Splitter, Ui, Viewport,
+    MouseEvent, MouseKind, Panel, Point, Rect, ScrollBox, ScrollZoom, ScrollZoomAction, SpinEdit,
+    Splitter, Ui, Viewport,
 };
 use eostudio_core::edit::{Command, GfxLayerSnapshot, GfxLayersSnapshot, GfxSnapshot};
 use eostudio_core::gfx_layers::{self, DEFAULT_LAYER_NAME, GfxFrameLayers, GfxLayer, GfxLayerKey};
@@ -49,7 +50,6 @@ const EYE_WIDTH: i32 = 22;
 const TOOL_BUTTON: i32 = 24;
 const ZOOM_LEVELS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
 const MAX_BRUSH: i32 = 8;
-const WHEEL_ZOOM_PIXELS: f64 = 15.0;
 const PIXEL_GRID_ZOOM: u32 = 8;
 const PALETTE_COLS: usize = 14;
 const PALETTE_ROWS: usize = 2;
@@ -140,7 +140,7 @@ struct FrameView {
     selection: Option<SheetRect>,
     active_layer: usize,
     last_point: Option<(i32, i32)>,
-    wheel_accum: f64,
+    gesture: ScrollZoom,
     fitted: bool,
 }
 
@@ -152,7 +152,7 @@ impl Default for FrameView {
             selection: None,
             active_layer: 0,
             last_point: None,
-            wheel_accum: 0.0,
+            gesture: ScrollZoom::new().scroll_zooms(true),
             fitted: false,
         }
     }
@@ -4603,6 +4603,9 @@ impl App {
                 paint.selected,
             )
         };
+        if let Ok(image) = Image::from_rgba(copied.width, copied.height, copied.pixels.clone()) {
+            ui.set_clipboard_image(image);
+        }
         self.paint_clipboard = Some(PaintClipboard { image: copied });
         if !cut {
             status::set_message(ui, self.status, "Copied selection");
@@ -4634,7 +4637,17 @@ impl App {
     }
 
     fn paint_paste_clipboard(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
-        let Some(clipboard) = self.paint_clipboard.clone() else {
+        let clipboard = ui
+            .clipboard_image()
+            .map(|image| PaintClipboard {
+                image: Rgba8Image {
+                    width: image.width(),
+                    height: image.height(),
+                    pixels: image.rgba().to_vec(),
+                },
+            })
+            .or_else(|| self.paint_clipboard.clone());
+        let Some(clipboard) = clipboard else {
             status::set_message(ui, self.status, "Nothing to paste");
             return;
         };
@@ -5255,51 +5268,36 @@ impl App {
                         format!("Zoom {}%", paint.zoom.saturating_mul(100)),
                     );
                 }
-                MouseKind::WheelPixels { y, .. } if y.abs() > 0.01 => {
-                    let mut steps = Vec::new();
-                    if let Some(view) = paint.frame_view_mut() {
-                        view.wheel_accum += y;
-                        while view.wheel_accum <= -WHEEL_ZOOM_PIXELS {
-                            view.wheel_accum += WHEEL_ZOOM_PIXELS;
-                            steps.push(1);
+                MouseKind::WheelPixels { .. } | MouseKind::Zoom { .. } => {
+                    let action = paint
+                        .frame_view_mut()
+                        .map(|view| view.gesture.handle(event.kind, event.modifiers))
+                        .unwrap_or(ScrollZoomAction::None);
+                    match action {
+                        ScrollZoomAction::Zoom { steps } => {
+                            let direction = steps.signum();
+                            for _ in 0..steps.abs() {
+                                let target = zoom_step_value(paint.zoom, direction);
+                                zoom_to_at(paint, target, Some(event.position));
+                            }
+                            after_zoom_change(ui, paint, &project, &source);
+                            status::set_message(
+                                ui,
+                                self.status,
+                                format!("Zoom {}%", paint.zoom.saturating_mul(100)),
+                            );
                         }
-                        while view.wheel_accum >= WHEEL_ZOOM_PIXELS {
-                            view.wheel_accum -= WHEEL_ZOOM_PIXELS;
-                            steps.push(-1);
+                        ScrollZoomAction::Pan { x, y } => {
+                            if let Some(view) = paint.frame_view_mut() {
+                                view.pan.x += x.round() as i32;
+                                view.pan.y += y.round() as i32;
+                                view.fitted = true;
+                            }
+                            invalidate_caches(paint);
+                            draw_checker_and_canvas(ui, paint);
+                            refresh_preview_with_project(ui, paint, &project, &source);
                         }
-                    }
-                    if !steps.is_empty() {
-                        for dir in steps {
-                            let target = zoom_step_value(paint.zoom, dir);
-                            zoom_to_at(paint, target, Some(event.position));
-                        }
-                        after_zoom_change(ui, paint, &project, &source);
-                        status::set_message(
-                            ui,
-                            self.status,
-                            format!("Zoom {}%", paint.zoom.saturating_mul(100)),
-                        );
-                    }
-                }
-                MouseKind::Zoom { delta, .. } if delta.abs() > 0.01 => {
-                    let mut steps = Vec::new();
-                    if let Some(view) = paint.frame_view_mut() {
-                        view.wheel_accum += delta * WHEEL_ZOOM_PIXELS;
-                        while view.wheel_accum <= -WHEEL_ZOOM_PIXELS {
-                            view.wheel_accum += WHEEL_ZOOM_PIXELS;
-                            steps.push(1);
-                        }
-                        while view.wheel_accum >= WHEEL_ZOOM_PIXELS {
-                            view.wheel_accum -= WHEEL_ZOOM_PIXELS;
-                            steps.push(-1);
-                        }
-                    }
-                    if !steps.is_empty() {
-                        for dir in steps {
-                            let target = zoom_step_value(paint.zoom, dir);
-                            zoom_to_at(paint, target, Some(event.position));
-                        }
-                        after_zoom_change(ui, paint, &project, &source);
+                        ScrollZoomAction::None => {}
                     }
                 }
                 _ => {}

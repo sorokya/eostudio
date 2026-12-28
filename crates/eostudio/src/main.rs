@@ -24,6 +24,7 @@ mod map_doc;
 mod map_edit;
 mod msg;
 mod outfit;
+mod preview_view;
 mod quest_doc;
 mod recovery;
 mod schema_doc;

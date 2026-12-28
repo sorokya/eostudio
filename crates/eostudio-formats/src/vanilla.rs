@@ -666,8 +666,7 @@ pub(crate) fn import_with_policy_mode(
             let record = ids_to_refs(&raw, &schema, &lookup_to_key);
             let linked_during_import = record != raw;
             project.insert_record(&pending.table, key.clone(), record);
-            if linked_during_import
-                && !matches!(pending.table.as_str(), "maps" | "npcs" | "items")
+            if linked_during_import && !matches!(pending.table.as_str(), "maps" | "npcs" | "items")
             {
                 report
                     .link

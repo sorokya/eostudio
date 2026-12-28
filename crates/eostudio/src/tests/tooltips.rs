@@ -198,6 +198,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
     let hat_doc = DocKey::Gfx("gfx015".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(hat_doc.clone())));
     h.render();
+    w2_settle_thumbs(&mut h);
     let hat_index = doc_index(&h, &hat_doc);
     let hat_list = h.app().documents[hat_index]
         .gfx
@@ -245,6 +246,8 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
 
     let npc_doc = DocKey::Gfx("gfx021".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(npc_doc)));
+    h.render();
+    w2_settle_thumbs(&mut h);
     h.render()
         .save_png(&scratch.join("f7-gfx-npcs.png"))
         .expect("save f7-gfx-npcs.png");

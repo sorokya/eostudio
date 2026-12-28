@@ -1430,6 +1430,45 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
         "wheel zooms the graph"
     );
 
+    // Plain two-finger scroll zooms the graph as on master (positive y zooms
+    // in around the pointer).
+    let zoom_before_scroll = quest_doc_state(&h, &doc).graph_zoom;
+    let anchor_before = crate::quest_doc::graph::world_at(
+        quest_doc_state(&h, &doc).graph_pan,
+        quest_doc_state(&h, &doc).graph_zoom,
+        Point::new(220, 160),
+    );
+    h.send(Msg::Quest(QuestMsg::GraphMouse {
+        doc: doc.clone(),
+        event: MouseEvent {
+            kind: MouseKind::WheelPixels {
+                x: 4.0,
+                y: 10.0,
+                source: bevel::ScrollSource::Touchpad,
+            },
+            position: Point::new(220, 160),
+            buttons: MouseButtons::default(),
+            modifiers: Modifiers::NONE,
+            clicks: 0,
+        },
+    }));
+    let _ = h.render();
+    let zoomed_scroll = quest_doc_state(&h, &doc);
+    assert!(
+        zoomed_scroll.graph_zoom > zoom_before_scroll,
+        "plain two-finger scroll zooms the graph as on master"
+    );
+    let anchor_after = crate::quest_doc::graph::world_at(
+        zoomed_scroll.graph_pan,
+        zoomed_scroll.graph_zoom,
+        Point::new(220, 160),
+    );
+    assert!(
+        (anchor_after.0 - anchor_before.0).abs() < 0.5
+            && (anchor_after.1 - anchor_before.1).abs() < 0.5,
+        "plain scroll zooms around the pointer: {anchor_before:?} -> {anchor_after:?}"
+    );
+
     // Left-drag pans without activating a node.
     let before_pan = quest_doc_state(&h, &doc).graph_pan;
     let down = Point::new(120, 120);
