@@ -1780,3 +1780,124 @@ fn custom_schema_graphic_layer_renders_with_offsets_and_animation() {
     let reparsed = MapDocument::from_toml(&schema, &loaded.to_toml(&schema)).expect("re-serialize");
     assert_eq!(reparsed, loaded);
 }
+
+fn warp_entry(
+    source: (i32, i32),
+    dest_map: Option<&'static str>,
+    dest_tile: (i32, i32),
+) -> crate::map::WarpEntry<'static> {
+    crate::map::WarpEntry {
+        source_tile: Some(source),
+        dest_map,
+        dest_tile,
+        valid_destination: dest_map.is_some(),
+    }
+}
+
+#[test]
+fn warp_groups_local_same_landing_joins_even_when_far_apart() {
+    let entries = [
+        warp_entry((0, 0), Some("home"), (9, 9)),
+        warp_entry((20, 20), Some("home"), (9, 9)),
+        warp_entry((4, 4), Some("home"), (1, 1)),
+    ];
+    let groups = crate::map::WarpGroups::compute("home", &entries);
+    assert_eq!(groups.groups().len(), 2, "same landing tile is one group");
+    let first = groups.group_of(0).expect("group 0");
+    let second = groups.group_of(1).expect("group 1");
+    let other = groups.group_of(2).expect("group 2");
+    assert_eq!(first, second, "same local landing tile groups warps");
+    assert_ne!(first, other, "another landing tile is another group");
+    assert_eq!(
+        groups.groups()[first].landing_tiles,
+        vec![(9, 9)],
+        "local group landing tile"
+    );
+    assert_eq!(groups.groups()[first].warps.len(), 2);
+    assert_eq!(
+        groups.groups_at_landing((9, 9)),
+        vec![first],
+        "landing lookup finds the local group"
+    );
+}
+
+#[test]
+fn warp_groups_touch_transitively_for_local_doorways() {
+    let entries = [
+        warp_entry((0, 0), Some("home"), (10, 10)),
+        warp_entry((1, 1), Some("home"), (11, 11)),
+        warp_entry((2, 2), Some("home"), (12, 12)),
+    ];
+    let groups = crate::map::WarpGroups::compute("home", &entries);
+    assert_eq!(
+        groups.groups().len(),
+        1,
+        "a diagonal touching doorway is one group"
+    );
+    let group = &groups.groups()[0];
+    assert!(group.local);
+    assert_eq!(group.warps.len(), 3);
+    assert_eq!(group.source_tiles, vec![(0, 0), (1, 1), (2, 2)]);
+    assert_eq!(group.landing_tiles, vec![(10, 10), (11, 11), (12, 12)]);
+}
+
+#[test]
+fn warp_groups_other_map_doorway_needs_touching_tiles_and_landings() {
+    let entries = [
+        // Doorway of two tiles going to the same other map and touching landings.
+        warp_entry((0, 0), Some("cave"), (4, 4)),
+        warp_entry((1, 0), Some("cave"), (5, 4)),
+        // Another separate door to the same other map and landing tile.
+        warp_entry((8, 8), Some("cave"), (4, 4)),
+        // Touching source tiles but far-apart landings are not one doorway.
+        warp_entry((20, 0), Some("cave"), (1, 1)),
+        warp_entry((21, 0), Some("cave"), (9, 9)),
+        // Same landing tile but touching? not here: far away is separate.
+    ];
+    let groups = crate::map::WarpGroups::compute("home", &entries);
+    let g = |index: usize| groups.group_of(index).expect("group");
+    assert_eq!(
+        g(0),
+        g(1),
+        "touching doorway tiles with touching landings group"
+    );
+    assert_ne!(g(0), g(2), "a separate door stays a separate group");
+    assert_ne!(
+        g(3),
+        g(4),
+        "touching sources with distant landings stay apart"
+    );
+    assert_eq!(groups.groups().len(), 4);
+    assert!(
+        groups.groups_at_landing((4, 4)).is_empty(),
+        "other-map landings are not local landings on this map"
+    );
+}
+
+#[test]
+fn warp_groups_ignore_invalid_destinations_and_support_stacks() {
+    let entries = [
+        crate::map::WarpEntry {
+            source_tile: Some((1, 1)),
+            dest_map: Some("missing"),
+            dest_tile: (0, 0),
+            valid_destination: false,
+        },
+        warp_entry((1, 1), Some("other"), (2, 2)),
+        warp_entry((1, 1), Some("other"), (2, 2)),
+        warp_entry((1, 1), Some("home"), (3, 3)),
+    ];
+    let groups = crate::map::WarpGroups::compute("home", &entries);
+    assert!(
+        groups.group_of(0).is_none(),
+        "invalid destination has no group"
+    );
+    assert_eq!(
+        groups.group_of(1),
+        groups.group_of(2),
+        "two warps stacked on one tile with the same destination share a group"
+    );
+    assert_ne!(groups.group_of(1), groups.group_of(3));
+    assert_eq!(groups.groups_at_source((1, 1)).len(), 2);
+    assert_eq!(groups.warp_count_at_source((1, 1)), 4);
+}

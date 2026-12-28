@@ -8,7 +8,7 @@
 //! (solid, outline, ringed, striped). A warp without a valid destination is
 //! drawn grey with a question mark.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::types::BitmapRef;
 
@@ -241,4 +241,311 @@ pub fn assign_warp_styles(current_map: &str, warps: &[WarpDest<'_>]) -> Vec<Warp
             }
         })
         .collect()
+}
+
+/// One warp input for [`WarpGroups`], independent of field names and order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WarpEntry<'a> {
+    /// Source tile on the map the warp stands on.
+    pub source_tile: Option<(i32, i32)>,
+    /// Destination map key, when the warp has one.
+    pub dest_map: Option<&'a str>,
+    /// Landing tile on the destination map.
+    pub dest_tile: (i32, i32),
+    /// Whether the destination map exists in the project.
+    pub valid_destination: bool,
+}
+
+/// One linked group of warps on a map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WarpGroup {
+    /// Group id (index in [`WarpGroups::groups`]).
+    pub id: usize,
+    /// Whether this group stays on the current map.
+    pub local: bool,
+    /// Destination map key (the current map for local groups).
+    pub dest_map: Option<String>,
+    /// Warp indices (record order) in this group.
+    pub warps: Vec<usize>,
+    /// Unique source tiles of the warps in this group, sorted.
+    pub source_tiles: Vec<(i32, i32)>,
+    /// Unique landing tiles of the warps in this group, sorted.
+    pub landing_tiles: Vec<(i32, i32)>,
+}
+
+/// Resolved group of one warp input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WarpRecordGroup {
+    pub source_tile: Option<(i32, i32)>,
+    pub dest_map: Option<String>,
+    pub dest_tile: (i32, i32),
+    pub valid: bool,
+    pub local: bool,
+    pub group: Option<usize>,
+}
+
+/// Grouped warps of one map. Computed once per map revision and cached.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WarpGroups {
+    records: Vec<WarpRecordGroup>,
+    groups: Vec<WarpGroup>,
+    source_groups: HashMap<(i32, i32), Vec<usize>>,
+    landing_groups: HashMap<(i32, i32), Vec<usize>>,
+    source_counts: HashMap<(i32, i32), usize>,
+}
+
+fn group_find(parent: &mut [usize], mut index: usize) -> usize {
+    let mut root = index;
+    while parent[root] != root {
+        root = parent[root];
+    }
+    while parent[index] != root {
+        let next = parent[index];
+        parent[index] = root;
+        index = next;
+    }
+    root
+}
+
+fn group_union(parent: &mut [usize], a: usize, b: usize) {
+    let ra = group_find(parent, a);
+    let rb = group_find(parent, b);
+    if ra != rb {
+        let (keep, drop) = if ra <= rb { (ra, rb) } else { (rb, ra) };
+        parent[drop] = keep;
+    }
+}
+
+impl WarpGroups {
+    /// Groups every warp on `current_map`.
+    ///
+    /// Two valid warps belong to one group when:
+    /// - both are local and have the same landing tile, or
+    /// - they lead to the same map, their source tiles touch (including
+    ///   diagonally) and their landing tiles are the same or touch.
+    ///
+    /// The relation is transitive. Hashing by tile keeps this O(n) even on the
+    /// 883-warp Castle maze map.
+    pub fn compute(current_map: &str, entries: &[WarpEntry<'_>]) -> Self {
+        let mut records: Vec<WarpRecordGroup> = entries
+            .iter()
+            .map(|entry| WarpRecordGroup {
+                source_tile: entry.source_tile,
+                dest_map: entry.dest_map.map(str::to_owned),
+                dest_tile: entry.dest_tile,
+                valid: entry.valid_destination && entry.dest_map.is_some(),
+                local: entry.valid_destination && entry.dest_map == Some(current_map),
+                group: None,
+            })
+            .collect();
+        let mut source_counts: HashMap<(i32, i32), usize> = HashMap::new();
+        for entry in entries {
+            if let Some(tile) = entry.source_tile {
+                *source_counts.entry(tile).or_insert(0) += 1;
+            }
+        }
+
+        let mut parent: Vec<usize> = (0..entries.len()).collect();
+        let mut map_ids: HashMap<String, usize> = HashMap::new();
+        let mut next_map_id = 0usize;
+        let mut active: Vec<(usize, usize, (i32, i32), (i32, i32), bool)> = Vec::new();
+        for (index, entry) in entries.iter().enumerate() {
+            if !records[index].valid {
+                continue;
+            }
+            let Some(source) = entry.source_tile else {
+                continue;
+            };
+            let Some(dest_map) = entry.dest_map else {
+                continue;
+            };
+            let map_id = match map_ids.get(dest_map) {
+                Some(&id) => id,
+                None => {
+                    let id = next_map_id;
+                    next_map_id += 1;
+                    map_ids.insert(dest_map.to_owned(), id);
+                    id
+                }
+            };
+            active.push((index, map_id, source, entry.dest_tile, records[index].local));
+        }
+
+        // (a) Local warps with the same landing tile.
+        let mut local_first: HashMap<(i32, i32), usize> = HashMap::new();
+        for &(index, _, _, dest_tile, local) in &active {
+            if !local {
+                continue;
+            }
+            if let Some(&first) = local_first.get(&dest_tile) {
+                group_union(&mut parent, first, index);
+            } else {
+                local_first.insert(dest_tile, index);
+            }
+        }
+
+        // (b) Same destination map, touching source tiles and same/touching
+        // landing tiles. Hash by (destination map, source tile) and check the
+        // nine neighbouring source tiles instead of all warp pairs.
+        let mut by_source: HashMap<(usize, (i32, i32)), Vec<usize>> = HashMap::new();
+        for &(index, map_id, source, _, _) in &active {
+            by_source.entry((map_id, source)).or_default().push(index);
+        }
+        let dest_of = |index: usize| entries[index].dest_tile;
+        for &(index, map_id, source, dest_tile, _) in &active {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let neighbour = (source.0 + dx, source.1 + dy);
+                    let Some(candidates) = by_source.get(&(map_id, neighbour)) else {
+                        continue;
+                    };
+                    for &other in candidates {
+                        if other <= index {
+                            continue;
+                        }
+                        let other_dest = dest_of(other);
+                        if (dest_tile.0 - other_dest.0).abs() <= 1
+                            && (dest_tile.1 - other_dest.1).abs() <= 1
+                        {
+                            group_union(&mut parent, index, other);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut root_members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &(index, _, _, _, _) in &active {
+            let root = group_find(&mut parent, index);
+            root_members.entry(root).or_default().push(index);
+        }
+        let mut drafts: Vec<(String, bool, Vec<usize>)> = root_members
+            .into_values()
+            .map(|members| {
+                let first = members[0];
+                let dest_map = records[first].dest_map.clone().unwrap_or_default();
+                let local = records[first].local;
+                (dest_map, local, members)
+            })
+            .collect();
+        drafts.sort_by(|left, right| {
+            let key = |draft: &(String, bool, Vec<usize>)| {
+                let mut sources: Vec<(i32, i32)> = draft
+                    .2
+                    .iter()
+                    .filter_map(|&index| records[index].source_tile)
+                    .collect();
+                sources.sort_unstable();
+                let mut landings: Vec<(i32, i32)> = draft
+                    .2
+                    .iter()
+                    .map(|&index| records[index].dest_tile)
+                    .collect();
+                landings.sort_unstable();
+                (
+                    draft.0.clone(),
+                    draft.1,
+                    landings.first().copied().unwrap_or((0, 0)),
+                    sources.first().copied().unwrap_or((0, 0)),
+                )
+            };
+            key(left).cmp(&key(right))
+        });
+
+        let mut groups = Vec::with_capacity(drafts.len());
+        for (id, (dest_map, local, mut members)) in drafts.into_iter().enumerate() {
+            members.sort_unstable();
+            let mut source_tiles: Vec<(i32, i32)> = members
+                .iter()
+                .filter_map(|&index| records[index].source_tile)
+                .collect();
+            source_tiles.sort_unstable();
+            source_tiles.dedup();
+            let mut landing_tiles: Vec<(i32, i32)> = members
+                .iter()
+                .map(|&index| records[index].dest_tile)
+                .collect();
+            landing_tiles.sort_unstable();
+            landing_tiles.dedup();
+            for &index in &members {
+                records[index].group = Some(id);
+            }
+            groups.push(WarpGroup {
+                id,
+                local,
+                dest_map: Some(dest_map),
+                warps: members,
+                source_tiles,
+                landing_tiles,
+            });
+        }
+
+        let mut source_groups: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut landing_groups: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        for group in &groups {
+            for &tile in &group.source_tiles {
+                let list = source_groups.entry(tile).or_default();
+                if !list.contains(&group.id) {
+                    list.push(group.id);
+                }
+            }
+            if group.local {
+                for &tile in &group.landing_tiles {
+                    let list = landing_groups.entry(tile).or_default();
+                    if !list.contains(&group.id) {
+                        list.push(group.id);
+                    }
+                }
+            }
+        }
+        Self {
+            records,
+            groups,
+            source_groups,
+            landing_groups,
+            source_counts,
+        }
+    }
+
+    /// Resolved info for every input warp, in input order.
+    pub fn records(&self) -> &[WarpRecordGroup] {
+        &self.records
+    }
+
+    /// All groups, in deterministic id order.
+    pub fn groups(&self) -> &[WarpGroup] {
+        &self.groups
+    }
+
+    /// Group of warp input `index`, if it has a valid destination and source tile.
+    pub fn group_of(&self, index: usize) -> Option<usize> {
+        self.records.get(index).and_then(|record| record.group)
+    }
+
+    /// Group by id.
+    pub fn group(&self, id: usize) -> Option<&WarpGroup> {
+        self.groups.get(id)
+    }
+
+    /// Group ids containing a warp on source tile `tile`.
+    pub fn groups_at_source(&self, tile: (i32, i32)) -> Vec<usize> {
+        self.source_groups.get(&tile).cloned().unwrap_or_default()
+    }
+
+    /// Local group ids whose landing tiles include `tile`.
+    pub fn groups_at_landing(&self, tile: (i32, i32)) -> Vec<usize> {
+        self.landing_groups.get(&tile).cloned().unwrap_or_default()
+    }
+
+    /// Number of warp records (including invalid ones) standing on `tile`.
+    pub fn warp_count_at_source(&self, tile: (i32, i32)) -> usize {
+        self.source_counts.get(&tile).copied().unwrap_or(0)
+    }
+
+    /// Every local landing tile on the map, sorted.
+    pub fn local_landing_tiles(&self) -> Vec<(i32, i32)> {
+        let mut tiles: Vec<(i32, i32)> = self.landing_groups.keys().copied().collect();
+        tiles.sort_unstable();
+        tiles
+    }
 }

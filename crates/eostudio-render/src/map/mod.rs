@@ -23,8 +23,8 @@ pub use markers::{
 pub use spec::{ChairFacing, SpecGlyph, SpecStyle, spec_bitmap, spec_name, spec_style};
 pub use warps::{
     WARP_COLOR_COUNT, WARP_INVALID_COLOR, WARP_INVALID_MARKER, WARP_MARKER_BASE, WARP_PALETTE,
-    WARP_PATTERN_COUNT, WarpDest, WarpStyle, assign_warp_styles, warp_color_rgb, warp_marker_parts,
-    warp_marker_ref,
+    WARP_PATTERN_COUNT, WarpDest, WarpEntry, WarpGroup, WarpGroups, WarpStyle, assign_warp_styles,
+    warp_color_rgb, warp_marker_parts, warp_marker_ref,
 };
 
 #[cfg(test)]
