@@ -1534,6 +1534,37 @@ fn start_app_sized(
 }
 
 #[test]
+fn r5_git_panel_shows_several_rows_at_1024() {
+    let temp = TempDir::new("r5-git-rows");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    edit_working_tree(&mut project);
+    save_project(&mut project, &repo);
+    let (_hooks, mut h) = start_app_sized(&repo, &config, 1024, 768);
+    wait_git_idle(&mut h);
+    let panel = h.app().git_panel;
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    let list = h.app().git.widgets.list;
+    let rect = h.widget_rect(list).expect("Git list visible at 1024");
+    let row_h = h.ui()[list].fixed_row_height().unwrap_or(18);
+    let header = h.ui().theme_metrics().header_height;
+    let visible = ((rect.height - header).max(0)) / row_h.max(1);
+    assert!(
+        visible >= 4,
+        "Git panel shows several rows at 1024: {visible} rows in {rect:?} (row height {row_h})"
+    );
+    assert!(
+        h.app().git.rows.len() >= 4,
+        "fixture has several changed paths: {:?}",
+        h.app().git.rows.len()
+    );
+}
+
+#[test]
 fn git_panel_states_explain_and_disable_actions() {
     let temp = TempDir::new("git-ui-states");
     let config = temp.path.join("config");

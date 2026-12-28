@@ -75,12 +75,12 @@ pub fn show_targets_dialog(
     let width = 900;
     let list_width = width - 24 - 24;
     let metrics = ui.theme_metrics();
-    let row_h = ui.text_size("Ag", false).height.max(1) + 1;
+    let row_h = crate::list_style::TEXT_ROW_HEIGHT;
     let list_height = (metrics.field_border.max(0) * 2
         + metrics.header_height
         + targets.len() as i32 * row_h
-        + 2)
-    .clamp(44, 140);
+        + 4)
+    .clamp(44, 180);
     let targets_group_height = 60 + list_height;
     let settings_y = 44 + targets_group_height + 10;
     let settings_height = 196;

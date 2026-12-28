@@ -2356,6 +2356,64 @@ fn ux_import_build_targets_settings_copy_and_states() {
 }
 
 #[test]
+fn r5_build_and_targets_dialogs_show_all_targets_without_scrolling() {
+    let temp = TempDir::new("r5-build-targets-rows");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project_dir = new_empty_project(&temp, "project");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    maximize_main_form(&mut h);
+    wait_for_open(&mut h);
+    let _ = h.render();
+
+    let check_list = |h: &mut Harness<App>,
+                      label: &str,
+                      list: Handle<bevel::ListView<Msg>>,
+                      expected: usize| {
+        let _ = h.render();
+        let rect = h.widget_rect(list).expect("dialog list visible");
+        let row_h = h.ui()[list].fixed_row_height().unwrap_or(18);
+        let header = h.ui().theme_metrics().header_height;
+        let visible = ((rect.height - header).max(0)) / row_h.max(1);
+        assert!(
+            visible >= i32::try_from(expected).unwrap_or(i32::MAX),
+            "{label}: all {expected} targets fit without scrolling (visible {visible}, row {row_h}, list {rect:?})"
+        );
+        let widths: Vec<i32> = h.ui()[list]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        assert!(
+            widths.iter().sum::<i32>() <= rect.width - 4,
+            "{label}: columns fit the list without a horizontal scrollbar: {widths:?} in {rect:?}"
+        );
+    };
+
+    h.send(Msg::Menu(MenuMsg::BuildProject));
+    let _ = h.render();
+    let build = h.app().build_dialog.as_ref().expect("Build dialog opens");
+    let (build_list, build_count) = (build.list, build.targets.len());
+    assert_eq!(build_count, 4, "a new project has four build targets");
+    check_list(&mut h, "Build", build_list, build_count);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    h.send(Msg::Menu(MenuMsg::ManageTargets));
+    let _ = h.render();
+    let targets = h
+        .app()
+        .targets_dialog
+        .as_ref()
+        .expect("Manage Targets dialog opens");
+    let (targets_list, targets_count) = (targets.list, targets.names.len());
+    assert_eq!(targets_count, 4, "a new project has four targets");
+    check_list(&mut h, "Manage Targets", targets_list, targets_count);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+}
+
+#[test]
 fn w3_targets_client_hides_sql_migrations_and_matches_id_wording() {
     let temp = TempDir::new("w3-targets");
     let config = temp.path.join("config");
