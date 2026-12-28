@@ -18,6 +18,7 @@ use super::{
     CLIENT_DIR, GFX_DIR, LOCK_FILE, MANIFEST_FILE, MAPS_DIR, PASSTHROUGH_DIR, Project,
     ProjectError, QUESTS_DIR, QuestDialect, QuestSource, SCHEMA_DIR, join,
 };
+use crate::client_tables::{CLIENT_TABLES_FILE, ClientTables};
 use crate::formulas::{FORMULAS_FILE, Formulas};
 use crate::idlock::{self, IdLock};
 use crate::keys::Key;
@@ -89,6 +90,7 @@ pub enum ReloadChange {
     Manifest,
     Lock,
     Formulas,
+    ClientTables,
 }
 
 impl ReloadChange {
@@ -157,6 +159,7 @@ impl ReloadChange {
             Self::Manifest => "Reloaded eostudio.toml".to_owned(),
             Self::Lock => "Reloaded ids.lock.toml".to_owned(),
             Self::Formulas => "Reloaded formulas.toml".to_owned(),
+            Self::ClientTables => "Reloaded gfx/client_tables.toml".to_owned(),
         }
     }
 }
@@ -382,6 +385,10 @@ impl Project {
             MANIFEST_FILE => return self.dirty.manifest,
             LOCK_FILE => return self.dirty.lock,
             FORMULAS_FILE => return self.dirty.formulas,
+            CLIENT_TABLES_FILE => {
+                return self.dirty.client_tables
+                    || (self.client_tables_missing && !self.dirty.is_empty());
+            }
             _ => {}
         }
         if self.dirty.gfx_layer_files.contains(&relative)
@@ -499,6 +506,7 @@ impl Project {
         }
         let rest = prefix.strip_suffix('/').unwrap_or(prefix);
         if rest == GFX_DIR || rest.starts_with(&format!("{GFX_DIR}/")) {
+            add(CLIENT_TABLES_FILE.to_owned());
             let after = rest.strip_prefix(&format!("{GFX_DIR}/")).unwrap_or("");
             let (file_filter, tail) = if rest == GFX_DIR {
                 (None, None)
@@ -965,6 +973,10 @@ impl Project {
             MANIFEST_FILE => self.dirty.manifest = true,
             LOCK_FILE => self.dirty.lock = true,
             FORMULAS_FILE => self.dirty.formulas = true,
+            CLIENT_TABLES_FILE => {
+                self.dirty.client_tables = true;
+                self.client_tables_missing = !present;
+            }
             _ => {
                 if let Some(rest) = relative.strip_prefix(&format!("{SCHEMA_DIR}/"))
                     && !rest.contains('/')
@@ -1071,6 +1083,7 @@ impl Project {
             MANIFEST_FILE => self.reload_manifest(fs, &full, report),
             LOCK_FILE => self.reload_lock(fs, &full, report),
             FORMULAS_FILE => self.reload_formulas(fs, &full, report),
+            CLIENT_TABLES_FILE => self.reload_client_tables(fs, &full, report),
             _ => {
                 if let Some(rest) = relative.strip_prefix(&format!("{SCHEMA_DIR}/"))
                     && !rest.contains('/')
@@ -1368,6 +1381,37 @@ impl Project {
                 }
             }
             Err(error) => report.error(FORMULAS_FILE, error),
+        }
+    }
+
+    fn reload_client_tables(&mut self, fs: &dyn super::Fs, path: &str, report: &mut ReloadReport) {
+        if !fs.exists(path).unwrap_or(false) {
+            let defaults = ClientTables::for_preset(&self.manifest.preset)
+                .unwrap_or_else(|_| ClientTables::defaults_03x());
+            self.client_tables_missing = true;
+            self.broken_files.remove(CLIENT_TABLES_FILE);
+            if self.client_tables != defaults {
+                self.client_tables = defaults;
+                self.touch();
+                report.change(ReloadChange::ClientTables);
+            }
+            self.dirty.client_tables = false;
+            return;
+        }
+        match read_utf8(fs, path)
+            .and_then(|text| ClientTables::from_toml(&text).map_err(|error| error.to_string()))
+        {
+            Ok(tables) => {
+                self.client_tables_missing = false;
+                self.broken_files.remove(CLIENT_TABLES_FILE);
+                if tables != self.client_tables {
+                    self.client_tables = tables;
+                    self.touch();
+                    report.change(ReloadChange::ClientTables);
+                }
+                self.dirty.client_tables = false;
+            }
+            Err(error) => report.error(CLIENT_TABLES_FILE, error),
         }
     }
 
@@ -2083,6 +2127,7 @@ mod tests {
             super::super::MANIFEST_FILE,
             super::super::LOCK_FILE,
             crate::formulas::FORMULAS_FILE,
+            crate::client_tables::CLIENT_TABLES_FILE,
         ] {
             out.insert(path.to_owned());
         }

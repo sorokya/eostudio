@@ -12312,6 +12312,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         Command::SetFormula { field, .. } => {
             format!("Change {} formula", crate::display::formula_label(field))
         }
+        Command::SetClientTables { .. } => "Change client drawing values".to_owned(),
         Command::SetGfxName {
             number: _,
             old,
@@ -12782,6 +12783,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
         | Command::InsertMapEntity { .. }
         | Command::RemoveMapEntity { .. }
         | Command::SetFormula { .. }
+        | Command::SetClientTables { .. }
         | Command::SetGfxName { .. }
         | Command::SetMapGraphicTile { .. }
         | Command::SetMapGridTile { .. }

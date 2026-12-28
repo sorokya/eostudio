@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use eostudio_egf::bitmap::BitmapFormat;
 use thiserror::Error;
 
+use crate::client_tables::ClientTables;
 use crate::formulas::FormulaField;
 pub use crate::index::FieldPath;
 use crate::index::{MapSite, RefIndex, RefSite, Source};
@@ -138,6 +139,11 @@ pub enum Command {
         field: FormulaField,
         old: String,
         new: String,
+    },
+    /// Replace the project's client drawing tables (`gfx/client_tables.toml`).
+    SetClientTables {
+        before: ClientTables,
+        after: ClientTables,
     },
     /// Rename a graphics library in the project manifest (`[gfx.names]`).
     SetGfxName {
@@ -384,6 +390,7 @@ impl Command {
             | Self::InsertAttachedRecord { target, .. }
             | Self::WithCreatedAttached { target, .. } => Some(target),
             Self::SetFormula { .. } => None,
+            Self::SetClientTables { .. } => None,
             Self::SetGfxName { .. } => None,
             Self::SetGfxBitmap { .. } => None,
             Self::SetGfxFrame { .. } => None,
@@ -454,6 +461,7 @@ impl Command {
             }
             Self::WithCreatedAttached { command, .. } => command.label(),
             Self::SetFormula { field, .. } => format!("Edit formula {field}"),
+            Self::SetClientTables { .. } => "Edit Client Drawing".to_owned(),
             Self::SetGfxName { number, .. } => format!("Rename gfx{number:03}"),
             Self::SetGfxBitmap {
                 file,
@@ -700,6 +708,7 @@ impl Command {
                     })
                 }
             }
+            Self::SetClientTables { .. } => Ok(()),
             Self::SetGfxName { .. } => Ok(()),
             Self::SetGfxBitmap { .. } => Ok(()),
             Self::SetGfxFrame { .. } => Ok(()),
@@ -955,6 +964,10 @@ impl Command {
                         reason: "unknown formula".to_owned(),
                     })
                 }
+            }
+            Self::SetClientTables { after, .. } => {
+                project.set_client_tables(after.clone());
+                Ok(())
             }
             Self::SetGfxName { number, new, .. } => {
                 project.set_gfx_name(*number, new.as_deref());
@@ -1310,6 +1323,10 @@ impl Command {
                         reason: "unknown formula".to_owned(),
                     })
                 }
+            }
+            Self::SetClientTables { before, .. } => {
+                project.set_client_tables(before.clone());
+                Ok(())
             }
             Self::SetGfxName { number, old, .. } => {
                 project.set_gfx_name(*number, old.as_deref());
@@ -6072,6 +6089,25 @@ impl UndoStack {
                 return true;
             }
             *last_new = new.clone();
+            bump_entry(last, &mut self.next_id);
+            return true;
+        }
+        if let (
+            Command::SetClientTables {
+                before: last_before,
+                after: last_after,
+            },
+            Command::SetClientTables { before, after },
+        ) = (&mut last.command, command)
+        {
+            if last_after != before {
+                return false;
+            }
+            if last_before == after {
+                self.entries.pop();
+                return true;
+            }
+            *last_after = after.clone();
             bump_entry(last, &mut self.next_id);
             return true;
         }

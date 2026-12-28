@@ -27,6 +27,7 @@ quests/<key>.eqf           EO+ quest sources (verbatim text)
 gfx/gfxNNN/<id>.png        one PNG per EGF RT_BITMAP resource id
 gfx/gfxNNN/_meta.toml      the file's most common BitmapFormat as `default` and
                            per-id `overrides` where a bitmap's format differs
+gfx/client_tables.toml     editable client drawing values (offsets, tables, fixed places)
 client/strings/datNNN.toml EDF string tables (encoding, lines, trailing_newline)
 client/help/<name>.txt     EHF help pages as UTF-8 text with LF, tags kept as written
 client/help/_meta.toml     per-page encoding / line ending / trailing newline details
@@ -276,10 +277,47 @@ Byte-identical export needs the original record order:
 The 0.0.28 test data happens to be sorted by id for every table and attached
 file, so its manifest entries have no `order` lists.
 
+
+## Client drawing values
+
+`gfx/client_tables.toml` stores the drawing values the original Endless Online
+client compiles into its code: NPC frame and attack offsets, idle and
+see-through flags; spell-effect layers, frame/loop counts, per-frame positions
+on characters and NPCs, and the player-only flicker; weapon swing rows, ranged
+and instrument flags; hat hair modes; shield back-wearing; extra body-part
+skins; character pose layer offsets and screen positions; fixed places for name
+tags, speech balloons, health bars, damage numbers and swing effects; drawing
+constants; and the gold pile pictures by amount.
+
+The file is canonical TOML with a header comment, `version = 1`, `preset`
+(`0.3.x` or `0.0.28`), and one inline-table line per graphic or row in stable
+group and field order. Every value is written out, so another program can read
+it without knowing the built-in defaults. Units are pixels: x grows to the
+right and y grows downward as the player sees them; directions are
+`down=0, left=1, up=2, right=3`; graphic ids count from 1 (character skin
+values count from 0).
+
+- A new project and every import write the preset's defaults; `0.3.x` matches
+  the 0.3.29K client and `0.0.28` keeps the 0.0.28 values where they differ
+  (NPC graphic 11's frame offset, the NPC anchor and NPC health/damage places,
+  floor-sit and ranged back-shield offsets, and no kind-skin layers).
+- A project without the file loads the defaults of its manifest preset and is
+  not marked dirty; the file is written at the next save that has any change.
+- A malformed file is listed under Problems with the place of the error; the
+  project opens with the preset defaults and the malformed file is never
+  overwritten, deleted or renamed until the user fixes or removes it.
+- Editing the values is an ordinary project edit: undo/redo, dirty state,
+  crash recovery, external reload, Git diff and export all treat
+  `gfx/client_tables.toml` like the other canonical project files.
+
+The same values can be exported from the app or the CLI as JSON, INI, TOML, a
+C header or a Rust module (see `docs/project.md` Export section below).
+
 ## Save behaviour
 
 The project tracks dirtiness per schema file, record, map, quest, client
-text file, graphics PNG / `_meta.toml` and passthrough file:
+text file, graphics PNG / `_meta.toml`, `gfx/client_tables.toml`,
+`formulas.toml` and passthrough file:
 
 - Saving writes only dirty items, and compares the canonical bytes with the
   existing file first, so an unchanged file is never rewritten.

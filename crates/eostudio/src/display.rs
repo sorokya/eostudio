@@ -847,6 +847,7 @@ pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
                     return key.to_owned();
                 }
             }
+            eostudio_git::PathKind::ClientTables => return "Client Drawing".to_owned(),
             eostudio_git::PathKind::Lock
             | eostudio_git::PathKind::Formulas
             | eostudio_git::PathKind::Other => {}
@@ -918,6 +919,7 @@ pub fn changed_path_title(project: Option<&Project>, path: &str) -> String {
         }
         eostudio_git::PathKind::Lock => "Project IDs".to_owned(),
         eostudio_git::PathKind::Formulas => "Formulas".to_owned(),
+        eostudio_git::PathKind::ClientTables => "Client Drawing".to_owned(),
         _ => repo_path_title(project, path),
     }
 }
@@ -2173,6 +2175,9 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
     }
     if file == "formulas.toml" {
         return "Formulas".to_owned();
+    }
+    if file == eostudio_core::client_tables::CLIENT_TABLES_FILE {
+        return "Client Drawing".to_owned();
     }
     if let Some(relative) = file.strip_prefix("client/") {
         let title = client_file_title_in(project, relative);
