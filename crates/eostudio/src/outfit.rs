@@ -87,18 +87,6 @@ impl OutfitSlot {
         }
     }
 
-    /// Maps a schema paperdoll kind back to an outfit slot.
-    pub fn from_sheet_kind(kind: SheetKind) -> Option<Self> {
-        match kind {
-            SheetKind::Armor => Some(Self::Armor),
-            SheetKind::Hat => Some(Self::Hat),
-            SheetKind::Boots => Some(Self::Boots),
-            SheetKind::Weapon => Some(Self::Weapon),
-            SheetKind::Shield => Some(Self::Shield),
-            _ => None,
-        }
-    }
-
     /// Maps an actor layer back to an outfit slot.
     pub fn from_equip_slot(slot: EquipSlot) -> Option<Self> {
         match slot {

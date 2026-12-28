@@ -116,6 +116,7 @@ pub struct LossDoc {
     pub sort_ascending: bool,
     pub exported_json: Option<String>,
     /// Import summary lines (linked, replaced/kept, losses), when this is an Import Report.
+    #[allow(dead_code)] // read by report tests
     pub import_lines: Option<Handle<Label>>,
     /// Link that expands the skipped-files list.
     pub skipped_link: Option<Handle<LinkLabel<Msg>>>,
@@ -128,6 +129,7 @@ pub struct LossDoc {
     /// Panel holding the raw import notes, hidden until expanded.
     pub details_panel: Option<Handle<Panel>>,
     /// Read-only memo with the raw import notes.
+    #[allow(dead_code)] // read by report tests
     pub details_memo: Option<Handle<Memo<Msg>>>,
     pub skipped_expanded: bool,
     pub details_expanded: bool,

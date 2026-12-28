@@ -1246,12 +1246,14 @@ fn r6_outfit_piece_updates_live_for_every_equipment_slot() {
 fn r6_outfit_settings_round_trip_per_project() {
     let hat = Key::new("travel_hat").expect("test key");
     let mut settings = Settings::default();
-    let mut outfit = OutfitSettings::default();
-    outfit.hat = Some(hat.clone());
-    outfit.male = Some(true);
-    outfit.skin = 2;
-    outfit.hair_style = 1;
-    outfit.hair_color = 3;
+    let outfit = OutfitSettings {
+        hat: Some(hat.clone()),
+        male: Some(true),
+        skin: 2,
+        hair_style: 1,
+        hair_color: 3,
+        ..OutfitSettings::default()
+    };
     settings.set_outfit("project-a", outfit.clone());
     assert_eq!(settings.outfit_for("project-a"), outfit);
     assert_eq!(settings.outfit_for("project-b"), OutfitSettings::default());

@@ -45,7 +45,7 @@ pub fn format_count(count: usize) -> String {
     let digits = count.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -114,7 +114,7 @@ fn conflicts_sentence(conflicts: &ConflictCounts) -> String {
     let replaced = conflicts.overwritten;
     let kept = conflicts.skipped;
     let entry = |count: usize| if count == 1 { "entry" } else { "entries" };
-    let sentence = if added == 0 && replaced == 0 && kept == 0 {
+    if added == 0 && replaced == 0 && kept == 0 {
         "No records were added, replaced or kept.".to_owned()
     } else if added > 0 && replaced == 0 && kept == 0 {
         format!(
@@ -164,8 +164,7 @@ fn conflicts_sentence(conflicts: &ConflictCounts) -> String {
             text = first.to_uppercase().collect::<String>() + chars.as_str();
         }
         text
-    };
-    sentence
+    }
 }
 
 fn linked_sentence(link: &LinkReport) -> String {
@@ -186,13 +185,10 @@ pub fn plain_skip_reason(name: &str, reason: &str) -> String {
     if let Some(start) = text.find(name) {
         let prefix = &text[..start];
         // Keep text before a preceding path separator too (`Could not read /tmp/x`).
-        if prefix.ends_with('/') || prefix.ends_with('\\') {
-            if let Some(cut) = text[..start]
-                .rfind(|ch: char| ch == ' ' || ch == '(')
-                .map(|index| index + 1)
-            {
-                text = format!("{}{}", &text[..cut], &text[start..]);
-            }
+        if (prefix.ends_with('/') || prefix.ends_with('\\'))
+            && let Some(cut) = text[..start].rfind([' ', '(']).map(|index| index + 1)
+        {
+            text = format!("{}{}", &text[..cut], &text[start..]);
         }
     }
     text = text.replace(

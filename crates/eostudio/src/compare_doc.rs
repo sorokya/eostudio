@@ -208,7 +208,7 @@ fn inner_fields(ty: &FieldType) -> Vec<Field> {
     }
 }
 
-fn element_type<'a>(ty: &'a FieldType) -> Option<&'a FieldType> {
+fn element_type(ty: &FieldType) -> Option<&FieldType> {
     match ty {
         FieldType::List { item, .. } => Some(item),
         _ => None,
@@ -995,7 +995,7 @@ pub(crate) fn refresh_compare_document(app: &mut App, ui: &mut Ui<Msg>, key: &Do
     }
 }
 
-fn side_key<'a>(doc: &'a CompareDoc, side: CompareSide) -> &'a Key {
+fn side_key(doc: &CompareDoc, side: CompareSide) -> &Key {
     match side {
         CompareSide::Left => &doc.left_key,
         CompareSide::Right => &doc.right_key,
@@ -1435,7 +1435,7 @@ impl App {
         let Some(compare) = self
             .documents
             .iter()
-            .find(|document| &document.key == &active)
+            .find(|document| document.key == active)
             .and_then(|document| document.compare.as_ref())
         else {
             return;
@@ -1447,14 +1447,14 @@ impl App {
         let list = compare.list;
         let left_to_right = entry.differs && entry.left_value.is_some();
         let right_to_left = entry.differs && entry.right_value.is_some();
-        let group_left_to_right = entry.group != ""
+        let group_left_to_right = !entry.group.is_empty()
             && compare.rows.iter().any(|candidate| {
                 candidate.group == entry.group
                     && candidate.depth == 0
                     && candidate.differs
                     && candidate.left_value.is_some()
             });
-        let group_right_to_left = entry.group != ""
+        let group_right_to_left = !entry.group.is_empty()
             && compare.rows.iter().any(|candidate| {
                 candidate.group == entry.group
                     && candidate.depth == 0
@@ -1465,7 +1465,7 @@ impl App {
         if let Some(compare) = self
             .documents
             .iter_mut()
-            .find(|document| &document.key == &active)
+            .find(|document| document.key == active)
             .and_then(|document| document.compare.as_mut())
         {
             compare.selected_id = compare.row_id_for_display(row);

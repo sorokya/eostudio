@@ -369,7 +369,6 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
         .iter()
         .position(|&index| compare.rows[index].label == "Name")
         .expect("map name row visible");
-    drop(compare);
     h.ui()[map_list].select(Some(name_row));
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(name_row))));
     h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
