@@ -5159,7 +5159,7 @@ pub fn layout_editor_in(
             && preferred_ref_w >= 160
             && fields_width_side >= all_in_one_required
     };
-    let (fields_width, refs_x, refs_w) = if references_side {
+    let (fields_width, mut refs_x, mut refs_w) = if references_side {
         (
             fields_width_side.max(1),
             TAB_MARGIN + fields_width_side + REFERENCES_GAP,
@@ -5232,6 +5232,24 @@ pub fn layout_editor_in(
             row += 1;
         }
         header_row_count = row.max(1);
+    }
+    if references_side
+        && !placements.is_empty()
+        && placements.iter().all(|(_, _, row, _, _)| *row == 0)
+    {
+        // A short Record row (for example a class with only a Name field)
+        // does not need its whole column: give the free width to Referenced by
+        // so its rows read in full instead of being ellipsized.
+        let used: i32 = placements
+            .iter()
+            .map(|(_, _, _, _, width)| *width)
+            .sum::<i32>()
+            + HEADER_COLUMN_GAP * (placements.len() as i32 - 1);
+        let extra = (header_available - used).max(0);
+        if extra > 0 {
+            refs_w += extra;
+            refs_x = (refs_x - extra).max(TAB_MARGIN);
+        }
     }
     let mut header_metrics: Vec<(i32, i32)> = vec![(ROW_HEIGHT, 21); header_row_count];
     for (index, _, cell_row, _, _) in &placements {

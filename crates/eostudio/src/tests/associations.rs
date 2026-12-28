@@ -1483,3 +1483,55 @@ fn r5_reference_heading_and_attach_button_do_not_overlap_narrow() {
         "inns, shops and skill masters checked normally and split"
     );
 }
+
+#[test]
+fn r5_short_record_box_references_use_the_free_width() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-short-record-refs", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_short_record_box_references_use_the_free_width: test data is missing"
+        );
+        return;
+    };
+    let key = m47_v1_sorted_keys(&project, "classes")
+        .into_iter()
+        .find(|key| {
+            crate::editor::associations::reference_groups(
+                &project,
+                &h.app().open.as_ref().expect("open").refs,
+                "classes",
+                key,
+            )
+            .iter()
+            .any(|group| !group.rows.is_empty())
+        })
+        .expect("a class with references");
+    let doc = m47_v1_open_record(&mut h, "classes", &key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let _ = h.render();
+    let editor = w2_editor(&h, &doc);
+    let group_rect = h
+        .widget_rect(editor.record_group())
+        .expect("class Record group");
+    let refs_rect = h
+        .widget_rect(editor.references.panel)
+        .expect("class references panel");
+    assert!(
+        refs_rect.width >= 300,
+        "Referenced by grows into the free Record width: {refs_rect:?} in {group_rect:?}"
+    );
+    for (link, full) in editor
+        .references
+        .links
+        .iter()
+        .zip(&editor.references.captions)
+    {
+        assert_eq!(
+            h.ui()[*link].caption(),
+            full.as_str(),
+            "each reference row shows its full caption instead of an ellipsis"
+        );
+    }
+}
