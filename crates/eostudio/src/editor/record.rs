@@ -4926,8 +4926,6 @@ fn cell_row_height(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i3
         .is_some_and(|gfx| gfx.visible.get())
     {
         GRAPHIC_ROW_HEIGHT
-    } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
-        coord_picker::COORD_ROW_HEIGHT
     } else {
         ROW_HEIGHT
     }
@@ -4951,6 +4949,9 @@ fn cell_trailing_width(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -
     }
     if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
         width += 4 + coord_picker::COORD_BUTTON_WIDTH;
+        if cell.action_link.is_some_and(|link| ui[link].is_visible()) {
+            width += 4 + LINK_WIDTH;
+        }
     } else if cell.action_link.is_some_and(|link| ui[link].is_visible()) {
         width += 4 + LINK_WIDTH;
     }
@@ -5223,9 +5224,6 @@ pub fn layout_editor_in(
             let bottom = GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
             metrics.0 = height.max(GRAPHIC_ROW_HEIGHT).max(metrics.0);
             metrics.1 = bottom.max(metrics.1);
-        } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
-            metrics.0 = height.max(metrics.0);
-            metrics.1 = height.max(metrics.1);
         } else {
             metrics.0 = metrics.0.max(height);
         }
@@ -6435,9 +6433,6 @@ fn scalar_row_metrics(ui: &Ui<Msg>, editor: &RecordEditor, cells: &[ScalarCell])
                 GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
             height = height.max(cell_height.max(GRAPHIC_ROW_HEIGHT));
             bottom = bottom.max(gfx_bottom);
-        } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
-            height = height.max(cell_height);
-            bottom = bottom.max(cell_height);
         } else {
             height = height.max(cell_height);
         }
@@ -6766,15 +6761,22 @@ fn layout_scalar_at_impl(
     let coord_visible = cell.coord_pick.is_some_and(|pick| ui[pick].is_visible());
     if coord_visible {
         trailing_x += 4;
-        let stack_height = 21 + 2 + 15;
-        let stack_y = y + ((row_height - stack_height) / 2).max(0);
         if let Some(pick) = cell.coord_pick {
-            ui[pick].set_bounds(trailing_x, stack_y, coord_picker::COORD_BUTTON_WIDTH, 21);
-        }
-        if let Some(link) = cell.action_link {
-            ui[link].set_bounds(trailing_x, stack_y + 23, LINK_WIDTH, 15);
+            ui[pick].set_bounds(
+                trailing_x,
+                y + input_dy,
+                coord_picker::COORD_BUTTON_WIDTH,
+                21,
+            );
         }
         trailing_x += coord_picker::COORD_BUTTON_WIDTH;
+        if let Some(link) = cell.action_link
+            && ui[link].is_visible()
+        {
+            trailing_x += 4;
+            ui[link].set_bounds(trailing_x, y + trailing_dy, LINK_WIDTH, 15);
+            trailing_x += LINK_WIDTH;
+        }
     } else if let Some(link) = cell.action_link
         && ui[link].is_visible()
     {

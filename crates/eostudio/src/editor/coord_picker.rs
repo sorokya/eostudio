@@ -31,8 +31,6 @@ use crate::shell::status;
 
 /// Width of the "Pick on Map…" button in the record editor's trailing column.
 pub(crate) const COORD_BUTTON_WIDTH: i32 = 98;
-/// Row height for a coordinate field (button + link stacked beside the input).
-pub(crate) const COORD_ROW_HEIGHT: i32 = 44;
 
 /// A coordinate triple resolved for a schema field list and record.
 #[derive(Debug, Clone, Copy)]
