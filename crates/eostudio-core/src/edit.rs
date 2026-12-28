@@ -6,7 +6,7 @@
 //! the owning record dirty. New values are checked against the schema before
 //! they are applied so the UI can refuse invalid input with a readable reason.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -2223,7 +2223,7 @@ pub fn default_list_item_editor(
     }
 }
 
-/// Builds a command that creates a blank record (schema defaults) in `table`./// Builds a command that creates a blank record (schema defaults) in `table`.
+/// Builds a command that creates a blank record (schema defaults) in `table`.
 pub fn create_record_command(project: &Project, table: &str) -> Result<Command, EditError> {
     create_named_record_command(project, table, "")
 }
@@ -6376,8 +6376,14 @@ impl UndoStack {
     /// Rewrites record targets and stored reference values in this stack after
     /// `table/old` was renamed to `table/new` (or back).
     pub fn remap_record(&mut self, project: Option<&Project>, table: &str, old: &Key, new: &Key) {
+        let mut state = RemapState::default();
+        if project.is_some() {
+            for entry in &self.entries {
+                state.seed_command(&entry.command);
+            }
+        }
         for entry in &mut self.entries {
-            remap_command_record(&mut entry.command, project, table, old, new);
+            remap_command_record(&mut entry.command, project, table, old, new, &mut state);
         }
     }
 
@@ -6473,22 +6479,131 @@ impl UndoStack {
     }
 }
 
-fn remap_value_refs(value: &mut Value, table: &str, old: &Key, new: &Key) {
+fn remap_value_refs(value: &mut Value, old: &Key, new: &Key) {
     match value {
         Value::Ref(RefValue::Key(key)) if key == old => *key = new.clone(),
         Value::List(items) => {
             for item in items {
-                remap_value_refs(item, table, old, new);
+                remap_value_refs(item, old, new);
             }
         }
         Value::Struct(record) => {
             for item in record.values_mut() {
-                remap_value_refs(item, table, old, new);
+                remap_value_refs(item, old, new);
             }
         }
         _ => {}
     }
-    let _ = table;
+}
+
+/// Discriminator values implied by the undo history while it is walked in
+/// chronological order. Only scalar changes are tracked; anything not touched
+/// by the history falls back to the live project record.
+#[derive(Default)]
+struct RemapState {
+    values: HashMap<(RecordRef, String), Value>,
+}
+
+impl RemapState {
+    fn seed_command(&mut self, command: &Command) {
+        match command {
+            Command::SetValue {
+                target, path, old, ..
+            } => {
+                let key = (target.clone(), path.as_str().to_owned());
+                self.values.entry(key).or_insert_with(|| old.clone());
+            }
+            Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
+                for command in commands {
+                    self.seed_command(command);
+                }
+            }
+            Command::WithLabel { command, .. } | Command::WithCreatedAttached { command, .. } => {
+                self.seed_command(command)
+            }
+            _ => {}
+        }
+    }
+
+    fn get(&self, target: &RecordRef, path: &str) -> Option<&Value> {
+        self.values.get(&(target.clone(), path.to_owned()))
+    }
+
+    fn set(&mut self, target: &RecordRef, path: &str, value: Value) {
+        self.values.insert((target.clone(), path.to_owned()), value);
+    }
+}
+
+fn sibling_field_path(path: &str, sibling: &str) -> String {
+    match path.rsplit_once('.') {
+        Some((prefix, _)) => format!("{prefix}.{sibling}"),
+        None => sibling.to_owned(),
+    }
+}
+
+fn table_has_key(project: &Project, table: &str, key: &Key) -> bool {
+    match table {
+        "maps" => project.map_documents.contains_key(key),
+        "quests" => project.quests.contains_key(key),
+        _ => project
+            .tables
+            .get(table)
+            .is_some_and(|records| records.contains_key(key)),
+    }
+}
+
+fn discriminator_value_at(
+    project: &Project,
+    target: &RecordRef,
+    path: &str,
+    by: &str,
+    state: &RemapState,
+) -> Option<Value> {
+    let disc_path = sibling_field_path(path, by);
+    if let Some(value) = state.get(target, &disc_path) {
+        return Some(value.clone());
+    }
+    value_at(project, target, &FieldPath::new(disc_path)).ok()
+}
+
+fn polymorphic_table_matches(
+    project: &Project,
+    target: &RecordRef,
+    path: &str,
+    by: &str,
+    map: &indexmap::IndexMap<String, String>,
+    table: &str,
+    old: &Key,
+    state: &RemapState,
+) -> bool {
+    let disc_path = sibling_field_path(path, by);
+    let variant = match discriminator_value_at(project, target, path, by, state) {
+        Some(Value::Enum(variant)) => Some(variant),
+        Some(Value::Int(number)) => type_at(project, target, &FieldPath::new(&disc_path))
+            .ok()
+            .and_then(|info| match info.ty {
+                FieldType::Enum { name } => project
+                    .schema(&target.table)
+                    .and_then(|schema| schema.enum_def(&name))
+                    .and_then(|definition| definition.variant(number))
+                    .map(str::to_owned),
+                _ => None,
+            }),
+        _ => None,
+    };
+    if let Some(variant) = variant {
+        return map.get(&variant).is_some_and(|mapped| mapped == table);
+    }
+    // Unknown discriminator: leave the value alone if the old key also names a
+    // record in another table this polymorphic reference can point at.
+    let other_has_old = map
+        .values()
+        .any(|candidate| candidate != table && table_has_key(project, candidate, old));
+    if other_has_old {
+        false
+    } else {
+        map.values().any(|mapped| mapped == table)
+    }
 }
 
 fn command_path_refers_to_table(
@@ -6496,24 +6611,36 @@ fn command_path_refers_to_table(
     target: &RecordRef,
     path: &FieldPath,
     table: &str,
+    old: &Key,
+    state: &RemapState,
 ) -> bool {
     let Some(project) = project else {
         return true;
     };
+    if let Ok(type_info) = type_at(project, target, path)
+        && let Some(field) = type_info.reference
+    {
+        match &field.reference {
+            Some(FieldRef::Table(target_table)) => return target_table == table,
+            Some(FieldRef::Polymorphic { by, map }) => {
+                return polymorphic_table_matches(
+                    project,
+                    target,
+                    path.as_str(),
+                    by,
+                    map,
+                    table,
+                    old,
+                    state,
+                );
+            }
+            None => {}
+        }
+    }
     if let Ok(Some(info)) = reference_info(project, target, path) {
         return info.table.as_deref() == Some(table);
     }
-    let Ok(type_info) = type_at(project, target, path) else {
-        return false;
-    };
-    match type_info
-        .reference
-        .and_then(|field| field.reference.as_ref())
-    {
-        Some(FieldRef::Table(target_table)) => target_table == table,
-        Some(FieldRef::Polymorphic { map, .. }) => map.values().any(|value| value == table),
-        None => false,
-    }
+    false
 }
 
 fn remap_command_record(
@@ -6522,6 +6649,7 @@ fn remap_command_record(
     table: &str,
     old: &Key,
     new: &Key,
+    state: &mut RemapState,
 ) {
     let remap = |target: &mut RecordRef| {
         if target.table == table && target.key == *old {
@@ -6540,12 +6668,15 @@ fn remap_command_record(
             old: old_value,
             new: new_value,
         } => {
-            let is_ref = command_path_refers_to_table(project, target, path, table);
+            let state_target = target.clone();
+            let is_ref =
+                command_path_refers_to_table(project, &state_target, path, table, old, state);
             remap(target);
             if is_ref {
-                remap_value_refs(old_value, table, old, new);
-                remap_value_refs(new_value, table, old, new);
+                remap_value_refs(old_value, old, new);
+                remap_value_refs(new_value, old, new);
             }
+            state.set(&state_target, path.as_str(), new_value.clone());
         }
         Command::InsertListItem {
             target,
@@ -6559,10 +6690,12 @@ fn remap_command_record(
             value,
             ..
         } => {
-            let is_ref = command_path_refers_to_table(project, target, path, table);
+            let state_target = target.clone();
+            let is_ref =
+                command_path_refers_to_table(project, &state_target, path, table, old, state);
             remap(target);
             if is_ref {
-                remap_value_refs(value, table, old, new);
+                remap_value_refs(value, old, new);
             }
         }
         Command::MoveListItem { target, .. } | Command::InsertAttachedRecord { target, .. } => {
@@ -6572,7 +6705,7 @@ fn remap_command_record(
             target, command, ..
         } => {
             remap(target);
-            remap_command_record(command, project, table, old, new);
+            remap_command_record(command, project, table, old, new, state);
         }
         Command::SetMapHeader { map, .. }
         | Command::SetMapEntity { map, .. }
@@ -6580,8 +6713,11 @@ fn remap_command_record(
         | Command::RemoveMapEntity { map, .. } => remap_map(map),
         Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
             for command in commands {
-                remap_command_record(command, project, table, old, new);
+                remap_command_record(command, project, table, old, new, state);
             }
+        }
+        Command::WithLabel { command, .. } => {
+            remap_command_record(command, project, table, old, new, state);
         }
         _ => {}
     }
@@ -7807,6 +7943,121 @@ mod tests {
         );
         assert_eq!(project.tables["classes"].len(), 2);
         assert!(!project.tables["classes"].contains_key(&class_a));
+    }
+
+    #[test]
+    fn remap_record_uses_the_discriminator_at_each_history_point() {
+        let mut project = Project::from_preset("0.3.x", "Remap polymorphic").unwrap();
+        let npcs = project.schema("npcs").unwrap().clone();
+        let shops = project.schema("shops").unwrap().clone();
+        let inns = project.schema("inns").unwrap().clone();
+        let shared = key("shared");
+        project.insert_record(
+            "shops",
+            shared.clone(),
+            record_with(&shops, &[("name", Value::Str("Shop".into()))]),
+        );
+        project.insert_record(
+            "inns",
+            shared.clone(),
+            record_with(&inns, &[("name", Value::Str("Inn".into()))]),
+        );
+        let inn_npc_key = key("inn_npc");
+        project.insert_record(
+            "npcs",
+            inn_npc_key.clone(),
+            record_with(
+                &npcs,
+                &[
+                    ("name", Value::Str("Inn Bob".into())),
+                    ("type", Value::Enum("Inn".into())),
+                    ("behavior_id", Value::Ref(RefValue::Key(shared.clone()))),
+                ],
+            ),
+        );
+        let shop_npc_key = key("shop_npc");
+        project.insert_record(
+            "npcs",
+            shop_npc_key.clone(),
+            record_with(
+                &npcs,
+                &[
+                    ("name", Value::Str("Shop Sue".into())),
+                    ("type", Value::Enum("Shop".into())),
+                    ("behavior_id", Value::Ref(RefValue::Key(shared.clone()))),
+                ],
+            ),
+        );
+        let mut refs = RefIndex::build(&project);
+        let mut stack = UndoStack::new();
+        let behavior = FieldPath::new("behavior_id");
+        let kind = FieldPath::new("type");
+        let inn_target = RecordRef::new("npcs", inn_npc_key.clone());
+        let shop_target = RecordRef::new("npcs", shop_npc_key.clone());
+
+        // Inn Bob changed his behaviour while he was an Inn, then became a Shop.
+        for command in [
+            Command::SetValue {
+                target: inn_target.clone(),
+                path: behavior.clone(),
+                old: Value::Ref(RefValue::Key(shared.clone())),
+                new: Value::Ref(RefValue::Key(key("other"))),
+            },
+            Command::SetValue {
+                target: inn_target.clone(),
+                path: kind.clone(),
+                old: Value::Enum("Inn".into()),
+                new: Value::Enum("Shop".into()),
+            },
+        ] {
+            command.validate(&project).unwrap();
+            command.apply(&mut project, &mut refs).unwrap();
+            stack.push(command, false);
+        }
+        // Shop Sue changed her behaviour while she was a Shop, then became an Inn.
+        for command in [
+            Command::SetValue {
+                target: shop_target.clone(),
+                path: behavior.clone(),
+                old: Value::Ref(RefValue::Key(shared.clone())),
+                new: Value::Ref(RefValue::Key(key("other"))),
+            },
+            Command::SetValue {
+                target: shop_target.clone(),
+                path: kind.clone(),
+                old: Value::Enum("Shop".into()),
+                new: Value::Enum("Inn".into()),
+            },
+        ] {
+            command.validate(&project).unwrap();
+            command.apply(&mut project, &mut refs).unwrap();
+            stack.push(command, false);
+        }
+
+        let renamed = key("shop_new");
+        let rename = rename_key_command(&project, "shops", &shared, &renamed).unwrap();
+        rename.validate(&project).unwrap();
+        rename.apply(&mut project, &mut refs).unwrap();
+        stack.remap_record(Some(&project), "shops", &shared, &renamed);
+
+        // Undo the last two steps for each NPC: the Inn link keeps the shared
+        // inn key, the Shop link follows the renamed shop key.
+        for _ in 0..2 {
+            assert!(stack.undo(&mut project, &mut refs).unwrap());
+        }
+        assert_eq!(
+            value_at(&project, &shop_target, &behavior).unwrap(),
+            Value::Ref(RefValue::Key(renamed.clone())),
+            "the older Shop link is remapped"
+        );
+        for _ in 0..2 {
+            assert!(stack.undo(&mut project, &mut refs).unwrap());
+        }
+        assert_eq!(
+            value_at(&project, &inn_target, &behavior).unwrap(),
+            Value::Ref(RefValue::Key(shared.clone())),
+            "the older Inn link is not rewritten by a shop rename"
+        );
     }
 
     #[test]

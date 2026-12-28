@@ -290,18 +290,17 @@ pub(crate) fn attach_specs(project: &Project, target_table: &str) -> Vec<AttachS
             let Some(FieldRef::Polymorphic { by, map }) = &field.reference else {
                 continue;
             };
-            let Some(discriminator) = schema.fields.iter().find(|candidate| {
+            if !schema.fields.iter().any(|candidate| {
                 candidate.name == *by && matches!(candidate.ty, FieldType::Enum { .. })
-            }) else {
+            }) {
                 continue;
-            };
+            }
             let Some(variant) = map
                 .iter()
                 .find_map(|(variant, table)| (table == target_table).then(|| variant.clone()))
             else {
                 continue;
             };
-            let _ = discriminator;
             let spec = AttachSpec {
                 source_table: schema.table.clone(),
                 source_field: field.name.clone(),

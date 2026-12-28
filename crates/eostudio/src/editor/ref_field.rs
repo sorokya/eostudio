@@ -886,7 +886,7 @@ impl RecordPicker {
         filter: Option<String>,
         value_kind: PickerValueKind,
     ) {
-        let base = build_picker_base(project, table, service);
+        let base = build_picker_base(project, table);
         let filter_text = filter.unwrap_or_default();
         let allow_create = !matches!(doc, DocKey::Map(_));
         let mut session = PickerSession {
@@ -901,7 +901,7 @@ impl RecordPicker {
             allow_create,
             attach: None,
         };
-        rebuild_picker_session(ui, self.pick, project, service, &mut session);
+        rebuild_picker_session(project, &mut session);
         ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
         ui.open_pick_list(self.pick, anchor);
         ui[self.pick].set_filter(filter_text.clone());
@@ -931,7 +931,7 @@ impl RecordPicker {
         filter: Option<String>,
         apply_all: bool,
     ) {
-        let base = build_lookup_base(project, lookup, service);
+        let base = build_lookup_base(project, lookup);
         let filter_text = filter.unwrap_or_default();
         let allow_create = false;
         let mut session = PickerSession {
@@ -946,7 +946,7 @@ impl RecordPicker {
             allow_create,
             attach: None,
         };
-        rebuild_picker_session(ui, self.pick, project, service, &mut session);
+        rebuild_picker_session(project, &mut session);
         ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
         ui.open_pick_list(self.pick, anchor);
         ui[self.pick].set_filter(filter_text.clone());
@@ -986,7 +986,7 @@ impl RecordPicker {
         spec: &AttachSpec,
         anchor: Rect,
     ) {
-        let mut base = build_picker_base(project, &spec.source_table, service);
+        let mut base = build_picker_base(project, &spec.source_table);
         if base.first().is_some_and(|entry| entry.key.is_none()) {
             base.remove(0);
         }
@@ -1005,7 +1005,7 @@ impl RecordPicker {
                 target_key,
             }),
         };
-        rebuild_picker_session(ui, self.pick, project, service, &mut session);
+        rebuild_picker_session(project, &mut session);
         ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
         ui.open_pick_list(self.pick, anchor);
         ui[self.pick].set_filter("");
@@ -1028,7 +1028,7 @@ impl RecordPicker {
             return;
         }
         session.filter = text;
-        rebuild_picker_session(ui, self.pick, project, service, session);
+        rebuild_picker_session(project, session);
         ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
         ui.update_pick_list(self.pick);
         let filtered = !session.filter.trim().is_empty();
@@ -1077,7 +1077,7 @@ pub(crate) fn map_picker_rows(
     project: &Project,
     service: Option<&ThumbService>,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
-    let mut entries = build_picker_base(project, "maps", service);
+    let mut entries = build_picker_base(project, "maps");
     if entries.first().is_some_and(|entry| entry.key.is_none()) {
         entries.remove(0);
     }
@@ -1092,16 +1092,12 @@ pub(crate) fn build_picker_rows(
     table: &str,
     service: Option<&ThumbService>,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
-    let entries = build_picker_base(project, table, service);
+    let entries = build_picker_base(project, table);
     let rows = picker_rows(&entries, table, service);
     (entries, rows)
 }
 
-fn build_picker_base(
-    project: &Project,
-    table: &str,
-    _service: Option<&ThumbService>,
-) -> Vec<PickerEntry> {
+fn build_picker_base(project: &Project, table: &str) -> Vec<PickerEntry> {
     let mut entries = vec![PickerEntry {
         key: None,
         value: None,
@@ -1161,11 +1157,7 @@ fn assign_duplicate_details(project: &Project, table: &str, entries: &mut [Picke
     }
 }
 
-fn build_lookup_base(
-    project: &Project,
-    lookup: &FieldLookup,
-    _service: Option<&ThumbService>,
-) -> Vec<PickerEntry> {
+fn build_lookup_base(project: &Project, lookup: &FieldLookup) -> Vec<PickerEntry> {
     let mut entries = vec![PickerEntry {
         key: None,
         value: None,
@@ -1222,13 +1214,7 @@ fn picker_table_creatable(project: &Project, table: &str) -> bool {
     }
 }
 
-fn rebuild_picker_session(
-    ui: &mut Ui<Msg>,
-    pick: Handle<PickList<Msg>>,
-    project: &Project,
-    _service: Option<&ThumbService>,
-    session: &mut PickerSession,
-) {
+fn rebuild_picker_session(project: &Project, session: &mut PickerSession) {
     let filter = session.filter.trim().to_owned();
     let query = filter.to_lowercase();
     let mut entries: Vec<PickerEntry> = session
@@ -1259,7 +1245,6 @@ fn rebuild_picker_session(
         });
     }
     session.entries = entries;
-    let _ = (ui, pick);
 }
 
 fn preferred_filtered_index(entries: &[PickerEntry]) -> Option<usize> {
