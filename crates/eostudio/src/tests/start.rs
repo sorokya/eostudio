@@ -512,6 +512,109 @@ fn start_page_multi_target_build_reports_each_target_truthfully() {
 }
 
 #[test]
+fn start_page_panels_are_content_sized_and_problems_use_available_height() {
+    let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-content-layout");
+    let page = h.app().start_page.clone().expect("start page");
+    let mut model = h.app().start_state.model.clone();
+    model.recent_docs = (0..12)
+        .map(|index| crate::shell::start::RecentDocEntry {
+            key: DocKey::Record {
+                table: "items".to_owned(),
+                key: Key::new(format!("item_{index}")).expect("key"),
+            },
+            name: format!("Item {index}"),
+            kind: "Item".to_owned(),
+            icon: 0,
+            thumb: None,
+            thumb_image: None,
+        })
+        .collect();
+    model.build_targets = (0..12)
+        .map(|index| crate::shell::start::BuildTargetEntry {
+            name: format!("target_{index}"),
+            label: format!("Target {index}"),
+            status: None,
+        })
+        .collect();
+    model.problem_rows = (0..30)
+        .map(|index| crate::shell::start::StartProblemRow {
+            severity: Severity::Error,
+            location: format!("Map {index} (3 places)"),
+            message: format!("Problem {index}"),
+        })
+        .collect();
+    model.problems = vec![
+        h.app()
+            .problem_state
+            .all
+            .first()
+            .cloned()
+            .unwrap_or_else(|| Problem {
+                severity: Severity::Error,
+                code: "test",
+                location: Location::File {
+                    path: "test".to_owned(),
+                },
+                message: "Problem".to_owned(),
+            }),
+    ];
+
+    let geometry_at = |h: &mut Harness<App>, width: i32, height: i32| {
+        let mut geom = crate::shell::start::StartGeometry::default();
+        crate::shell::start::layout_and_apply(h.ui(), &page, &model, &mut geom, width, height);
+        geom
+    };
+    let wide = geometry_at(&mut h, 1800, 980);
+    // geom.panel_rects is in PanelKind order: Recent, Quick, Problems, Git,
+    // Build, Shortcuts.
+    let recent = wide.panel_rects[0];
+    let problems = wide.panel_rects[2];
+    let build = wide.panel_rects[4];
+    let shortcuts = wide.panel_rects[5];
+    assert_eq!(
+        wide.problem_visible_rows, 30,
+        "a 1920 window fits all grouped problems"
+    );
+    assert!(
+        recent.3 < 340,
+        "Recent Documents grows to 10 rows, not the whole window: {}",
+        recent.3
+    );
+    assert!(
+        build.3 < 380,
+        "Build Targets grows to 8 rows, not the whole window: {}",
+        build.3
+    );
+    assert!(
+        shortcuts.3 < 160,
+        "Shortcuts stays compact: {}",
+        shortcuts.3
+    );
+    assert!(
+        recent.3 < 980 - 300 && build.3 < 980 - 300,
+        "panels are content-sized instead of stretched to the viewport"
+    );
+    assert!(
+        problems.3 > recent.3,
+        "Problems shows all 30 grouped rows at 1920"
+    );
+
+    let tall = geometry_at(&mut h, 1800, 1800);
+    assert_eq!(tall.panel_rects[0], recent, "Recent stays content-sized");
+    assert_eq!(tall.panel_rects[4], build, "Build stays content-sized");
+    assert_eq!(
+        tall.panel_rects[5], shortcuts,
+        "Shortcuts stays content-sized"
+    );
+
+    let small = geometry_at(&mut h, 360, 260);
+    assert_eq!(
+        small.problem_visible_rows, 3,
+        "a small window keeps three problem rows"
+    );
+}
+
+#[test]
 fn start_page_tab_order_moves_left_to_right_and_reaches_every_control() {
     let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-tab");
     let page = h.app().start_page.clone().expect("start page");

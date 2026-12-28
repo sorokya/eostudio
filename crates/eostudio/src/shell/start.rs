@@ -27,8 +27,14 @@ use crate::shell::build::TargetBuildStatus;
 
 /// How often the visible Start page checks for changed data.
 pub const START_TICK: Duration = Duration::from_millis(250);
-/// Maximum problem rows shown on the Start page.
+/// Minimum problem rows shown on the Start page when there is room.
 pub const START_PROBLEM_ROWS: usize = 3;
+/// Most grouped problem rows the Start page can show on a tall window.
+pub const START_PROBLEM_MAX_ROWS: usize = 32;
+/// Most build-target rows the Start page list grows to show.
+pub const START_BUILD_ROWS: usize = 8;
+/// Most recent-document rows the Start page list grows to show.
+pub const START_RECENT_ROWS: usize = 10;
 /// Size of one shortcut key/description pair on the Start page.
 pub const SHORTCUT_COUNT: usize = 8;
 
@@ -123,6 +129,7 @@ pub struct StartGeometry {
     pub quick_cols: usize,
     pub quick_rects: Vec<(i32, i32, i32, i32)>,
     pub panel_rects: Vec<(i32, i32, i32, i32)>,
+    pub problem_visible_rows: usize,
 }
 
 impl Default for StartGeometry {
@@ -136,6 +143,7 @@ impl Default for StartGeometry {
             quick_cols: 2,
             quick_rects: Vec::new(),
             panel_rects: Vec::new(),
+            problem_visible_rows: START_PROBLEM_ROWS,
         }
     }
 }
@@ -383,7 +391,7 @@ pub fn build_model(app: &App) -> StartModel {
         crate::shell::problems::grouped_problem_rows(Some(project), &app.problem_state.all);
     let problem_rows: Vec<StartProblemRow> = grouped
         .iter()
-        .take(START_PROBLEM_ROWS)
+        .take(START_PROBLEM_MAX_ROWS)
         .map(|row| StartProblemRow {
             severity: row.problem.severity,
             location: row.location.clone(),
@@ -392,7 +400,7 @@ pub fn build_model(app: &App) -> StartModel {
         .collect();
     let problems: Vec<Problem> = grouped
         .iter()
-        .take(START_PROBLEM_ROWS)
+        .take(START_PROBLEM_MAX_ROWS)
         .map(|row| row.problem.clone())
         .collect();
 
@@ -630,7 +638,7 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
             .on_click(Msg::Start(StartMsg::ShowProblemsSeverity(2))),
     );
     let mut problem_links = Vec::new();
-    for index in 0..START_PROBLEM_ROWS {
+    for index in 0..START_PROBLEM_MAX_ROWS {
         problem_links.push(
             ui.add(
                 panel_problems,
@@ -845,21 +853,19 @@ pub fn layout_and_apply(
     let quick_h =
         PAD * 2 + caption_h + 4 + quick_rows as i32 * button_h + (quick_rows as i32 - 1).max(0) * 4;
 
-    let problems_rows = if model.problems.is_empty() {
-        0
-    } else {
-        model.problems.len() as i32
+    let problems_body_h = |rows: i32| -> i32 {
+        PAD * 2
+            + caption_h
+            + 4
+            + link_h
+            + 3
+            + if model.problems.is_empty() {
+                2 * line_h + 4
+            } else {
+                rows * link_h + LINK_GAP * (rows - 1).max(0)
+            }
     };
-    let problems_h = PAD * 2
-        + caption_h
-        + 4
-        + link_h
-        + 3
-        + if model.problems.is_empty() {
-            2 * line_h + 4
-        } else {
-            problems_rows * link_h + LINK_GAP * (problems_rows - 1).max(0)
-        };
+    let problems_min_h = problems_body_h(START_PROBLEM_ROWS as i32);
 
     let git_lines = match &model.git {
         Some(GitSummary::Repo { .. }) => 2,
@@ -867,7 +873,7 @@ pub fn layout_and_apply(
     };
     let git_h = PAD * 2 + caption_h + 4 + git_lines * link_h + (git_lines - 1).max(0) * LINK_GAP;
 
-    let build_rows = model.build_targets.len().clamp(1, 5) as i32;
+    let build_rows = model.build_targets.len().clamp(1, START_BUILD_ROWS) as i32;
     let build_h = PAD * 2
         + caption_h
         + 4
@@ -878,35 +884,73 @@ pub fn layout_and_apply(
     let shortcut_rows = (SHORTCUT_COUNT / 2) as i32;
     let shortcuts_h = PAD * 2 + caption_h + 4 + shortcut_rows * row_h;
 
-    let recent_min_h =
-        PAD * 2 + caption_h + 4 + list_height_for(3, row_h, header_h, border).max(line_h * 3 + 10);
+    let recent_rows = model.recent_docs.len().clamp(3, START_RECENT_ROWS) as i32;
+    let recent_min_h = PAD * 2
+        + caption_h
+        + 4
+        + list_height_for(recent_rows as usize, row_h, header_h, border).max(line_h * 3 + 10);
 
     let min_height = |kind: PanelKind| -> i32 {
         match kind {
             PanelKind::Recent => recent_min_h,
             PanelKind::Quick => quick_h,
-            PanelKind::Problems => problems_h,
+            PanelKind::Problems => problems_min_h,
             PanelKind::Git => git_h,
             PanelKind::Build => build_h,
             PanelKind::Shortcuts => shortcuts_h,
         }
     };
 
-    let mut col_bottoms = Vec::new();
-    let mut col_extra = Vec::new();
+    // All panels are content-sized. Problems may use the space left in its
+    // column to show more grouped rows, but stops at the number it has.
+    let total_problem_rows = if model.problems.is_empty() {
+        0
+    } else {
+        model
+            .problem_rows
+            .len()
+            .clamp(START_PROBLEM_ROWS, START_PROBLEM_MAX_ROWS)
+    };
+    let mut panel_heights: std::collections::BTreeMap<PanelKind, i32> =
+        std::collections::BTreeMap::new();
     for col in &cols {
-        let total: i32 = col.iter().map(|kind| min_height(*kind)).sum::<i32>()
+        let base_total: i32 = col.iter().map(|kind| min_height(*kind)).sum::<i32>()
             + GAP * (col.len() as i32 - 1).max(0);
-        col_bottoms.push(total);
-        col_extra.push((panel_count_height - total).max(0));
+        let extra = (panel_count_height - base_total).max(0);
+        for kind in col {
+            let h = if *kind == PanelKind::Problems && total_problem_rows > START_PROBLEM_ROWS {
+                let allowed = min_height(*kind) + extra;
+                let fixed = PAD * 2 + caption_h + 4 + link_h + 3;
+                let stride = link_h + LINK_GAP;
+                let capacity =
+                    ((allowed - fixed + LINK_GAP) / stride).max(START_PROBLEM_ROWS as i32) as usize;
+                let rows = total_problem_rows.min(capacity).max(START_PROBLEM_ROWS);
+                problems_body_h(rows as i32)
+            } else {
+                min_height(*kind)
+            };
+            panel_heights.insert(*kind, h);
+        }
+    }
+    let mut col_bottoms = Vec::new();
+    for col in &cols {
+        let mut bottom = MARGIN;
+        for (index, kind) in col.iter().enumerate() {
+            let h = panel_heights
+                .get(kind)
+                .copied()
+                .unwrap_or_else(|| min_height(*kind));
+            bottom += h + if index + 1 < col.len() { GAP } else { 0 };
+        }
+        col_bottoms.push(bottom);
     }
     let needed_h = col_bottoms
         .iter()
         .copied()
         .max()
-        .unwrap_or(panel_count_height)
-        .max(panel_count_height);
-    let root_h = (needed_h + MARGIN * 2).max(height);
+        .unwrap_or(panel_count_height + MARGIN)
+        + MARGIN;
+    let root_h = needed_h.max(height);
     ui[page.root].set_bounds(0, 0, width, root_h);
 
     geom.panel_rects.clear();
@@ -916,33 +960,12 @@ pub fn layout_and_apply(
         std::collections::BTreeMap::new();
     for (col_index, col) in cols.iter().enumerate() {
         let col_x = MARGIN + col_index as i32 * (col_w + GAP);
-        let flexible: Vec<PanelKind> = col
-            .iter()
-            .copied()
-            .filter(|kind| {
-                matches!(
-                    kind,
-                    PanelKind::Recent | PanelKind::Problems | PanelKind::Build
-                )
-            })
-            .collect();
-        let extra = col_extra[col_index];
         let mut y = MARGIN;
         for kind in col {
-            let min = min_height(*kind);
-            let add = if flexible.is_empty() {
-                0
-            } else if flexible.contains(kind) {
-                extra / flexible.len() as i32
-                    + if flexible.last() == Some(kind) {
-                        extra % flexible.len() as i32
-                    } else {
-                        0
-                    }
-            } else {
-                0
-            };
-            let h = min + add;
+            let h = panel_heights
+                .get(kind)
+                .copied()
+                .unwrap_or_else(|| min_height(*kind));
             panel_rects.insert(*kind, (col_x, y, col_w, h));
             y += h + GAP;
         }
@@ -978,7 +1001,7 @@ pub fn layout_and_apply(
     {
         let (_, _, _, h) = panel_rects[&PanelKind::Recent];
         let body_h = (h - content_y - PAD).max(line_h * 2);
-        let scroll_w = if model.recent_docs.len() > 3 {
+        let scroll_w = if model.recent_docs.len() > START_RECENT_ROWS {
             metrics.scrollbar_size.max(0)
         } else {
             0
@@ -1025,7 +1048,18 @@ pub fn layout_and_apply(
     // Problems.
     {
         let (_, _, _, h) = panel_rects[&PanelKind::Problems];
-        let _ = h;
+        let fixed = PAD * 2 + caption_h + 4 + link_h + 3;
+        let stride = link_h + LINK_GAP;
+        geom.problem_visible_rows = if model.problems.is_empty() {
+            0
+        } else {
+            let capacity =
+                ((h - fixed + LINK_GAP) / stride).max(START_PROBLEM_ROWS as i32) as usize;
+            total_problem_rows
+                .min(capacity)
+                .max(START_PROBLEM_ROWS)
+                .min(START_PROBLEM_MAX_ROWS)
+        };
         let count_captions = [
             format!("Errors ({})", model.error_count),
             format!("Warnings ({})", model.warning_count),
@@ -1062,6 +1096,10 @@ pub fn layout_and_apply(
         for (index, link) in page.problem_links.iter().enumerate() {
             let y = links_y + index as i32 * (link_h + LINK_GAP);
             ui[*link].set_bounds(inner_x, y, inner_w, link_h);
+            if index >= geom.problem_visible_rows {
+                ui[*link].set_visible(false);
+                ui[*link].set_tab_stop(false);
+            }
         }
         ui[page.problems_empty].set_bounds(inner_x, links_y, inner_w, 2 * line_h + 2);
     }
@@ -1085,7 +1123,7 @@ pub fn layout_and_apply(
         let btn_w = ui.text_size("Build", false).width + 44;
         let btn_y = h - PAD - button_h;
         let list_h = (btn_y - 4 - content_y).max(row_h + header_h + border * 2);
-        let scroll_w = if model.build_targets.len() > 5 {
+        let scroll_w = if model.build_targets.len() > START_BUILD_ROWS {
             metrics.scrollbar_size.max(0)
         } else {
             0
@@ -1178,25 +1216,27 @@ pub fn apply_model(ui: &mut Ui<Msg>, page: &StartPage, model: &StartModel, geom:
     ui[page.warning_link].set_enabled(model.warning_count > 0);
     ui[page.info_link].set_enabled(model.info_count > 0);
     for (index, link) in page.problem_links.iter().enumerate() {
-        if let Some(problem) = model.problem_rows.get(index) {
-            let caption = fit_text(
-                ui,
-                &format!("{}: {}", problem.location, problem.message),
-                geom.problem_link_width,
-            );
-            ui[*link].set_caption(caption);
-            let icon = match problem.severity {
-                Severity::Error => Icon::Error,
-                Severity::Warning => Icon::Warning,
-                Severity::Info => Icon::Info,
-            };
-            ui[*link].set_image(Some(icons::image(icon)));
-            ui[*link].set_visible(true);
-            ui[*link].set_tab_stop(true);
-        } else {
-            ui[*link].set_visible(false);
-            ui[*link].set_tab_stop(false);
+        if index < geom.problem_visible_rows {
+            if let Some(problem) = model.problem_rows.get(index) {
+                let caption = fit_text(
+                    ui,
+                    &format!("{}: {}", problem.location, problem.message),
+                    geom.problem_link_width,
+                );
+                ui[*link].set_caption(caption);
+                let icon = match problem.severity {
+                    Severity::Error => Icon::Error,
+                    Severity::Warning => Icon::Warning,
+                    Severity::Info => Icon::Info,
+                };
+                ui[*link].set_image(Some(icons::image(icon)));
+                ui[*link].set_visible(true);
+                ui[*link].set_tab_stop(true);
+                continue;
+            }
         }
+        ui[*link].set_visible(false);
+        ui[*link].set_tab_stop(false);
     }
     let total_problems = model.error_count + model.warning_count + model.info_count;
     ui[page.problems_empty].set_visible(total_problems == 0);
