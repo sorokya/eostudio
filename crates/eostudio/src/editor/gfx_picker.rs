@@ -1414,11 +1414,11 @@ impl App {
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
-        if let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_mut() {
-            if let Some(entry) = dialog.sheet_slot_assignments.get_mut(slot) {
-                *entry = None;
-                dialogs::refresh_gfx_add_dialog(ui, dialog, &project);
-            }
+        if let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_mut()
+            && let Some(entry) = dialog.sheet_slot_assignments.get_mut(slot)
+        {
+            *entry = None;
+            dialogs::refresh_gfx_add_dialog(ui, dialog, &project);
         }
     }
 

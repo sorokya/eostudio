@@ -1166,10 +1166,11 @@ impl ThumbService {
         }
         let mut scheduled = false;
         if let Some(&generation) = state.pending.get(&key) {
-            if priority && let Some(position) = state.queue.iter().position(|(k, _)| k == &key) {
-                if let Some(item) = state.queue.remove(position) {
-                    state.queue.push_front(item);
-                }
+            if priority
+                && let Some(position) = state.queue.iter().position(|(k, _)| k == &key)
+                && let Some(item) = state.queue.remove(position)
+            {
+                state.queue.push_front(item);
             }
             let _ = generation;
         } else {

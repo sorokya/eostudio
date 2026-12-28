@@ -2252,15 +2252,14 @@ pub fn apply_bitmaps_changed(
             }
         }
         let entry = entry.clone();
-        if let Some(thumbs) = thumbs {
-            if let Some(image) =
+        if let Some(thumbs) = thumbs
+            && let Some(image) =
                 thumbs.request_entry_priority(&document.file, &entry, ThumbSize::Large64)
-                && let Some(&slot) = document.image_slots.get(&entry.id)
-                && document.images.set(slot, image.clone())
-            {
-                document.image_indices.insert(entry.id, slot);
-                ui[document.list].set_image(slot, image);
-            }
+            && let Some(&slot) = document.image_slots.get(&entry.id)
+            && document.images.set(slot, image.clone())
+        {
+            document.image_indices.insert(entry.id, slot);
+            ui[document.list].set_image(slot, image);
         }
     }
     if let Ok(mut model) = document.tooltip_model.lock() {

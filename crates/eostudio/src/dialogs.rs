@@ -2546,10 +2546,8 @@ pub fn show_gfx_add_dialog_with_drop(
     let mut slot_file_labels = Vec::new();
     let mut slot_buttons = Vec::new();
     let warnings_label;
-    let ok;
     let mut sheet_file_label = None;
     let mut sheet_button = None;
-    let blank_button;
     let mut template_label = None;
     let mut sheet_unused_label = None;
     let mut sheet_slot_captions = Vec::new();
@@ -2789,13 +2787,13 @@ pub fn show_gfx_add_dialog_with_drop(
     let add_x = cancel_x - 8 - 75;
     let blank_x = add_x - 8 - 78;
     let copy_x = blank_x - 8 - 140;
-    ok = form.add(
+    let ok = form.add(
         Button::new("&Add Entry")
             .default(true)
             .modal_result(ModalResult::Ok)
             .bounds(add_x, button_y, 75, 23),
     );
-    blank_button = Some(
+    let blank_button = Some(
         form.add(
             Button::new("&Blank")
                 .hint("Create a blank entry at this width and height")

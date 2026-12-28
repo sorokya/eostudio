@@ -2829,7 +2829,7 @@ fn r4_libraries_paint_edit_updates_only_its_library_entry_and_never_rebuilds_tre
     let external = bevel::Image::from_rgba(
         7,
         5,
-        vec![220, 40, 160, 255]
+        [220, 40, 160, 255]
             .iter()
             .copied()
             .cycle()
