@@ -910,6 +910,93 @@ fn m7_int_editor_and_chest_warning_screenshots() {
 }
 
 #[test]
+fn r5_project_tree_keeps_useful_width_when_map_opens() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r5-tree-1920", 1920, 1080)
+    else {
+        eprintln!("skipping r5_project_tree_keeps_useful_width_when_map_opens: test data missing");
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let tree = h.app().project_tree;
+    let tree_before = h.widget_rect(tree).expect("tree visible before map");
+    let longest = "Leather Gloves 1 of 2";
+    let label_w = h.ui().text_size(longest, false).width;
+    assert!(
+        tree_before.width >= label_w + 36,
+        "1920 tree shows long record names before a map opens: {tree_before:?}, name {label_w}"
+    );
+    let _doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let tree_after = h.widget_rect(tree).expect("tree visible with map open");
+    let panel_after = h
+        .widget_rect(h.app().project_panel)
+        .expect("project panel with map open");
+    assert!(
+        panel_after.width >= 232 && tree_after.width >= label_w + 36,
+        "1920 Project tree keeps a useful width while a map is open: panel {panel_after:?}, tree {tree_after:?}, name {label_w}"
+    );
+
+    // A width the user set survives map switches and other documents.
+    let host = h.app().dock;
+    let mut layout = h.ui()[host].layout();
+    layout.sizes.left = 320;
+    h.ui().apply_dock_layout(host, &layout);
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+    let _ = h.render();
+    let _ = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].layout().sizes.left,
+        320,
+        "the user's Project tree width stays when a map opens"
+    );
+    drop(h);
+    drop(_hooks);
+
+    // At 1024 the Project tree still keeps its width; the map panels give way.
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r5-tree-1024", 1024, 768)
+    else {
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let tree_before = h
+        .widget_rect(h.app().project_tree)
+        .expect("tree visible before map at 1024");
+    let _doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let tree_after = h
+        .widget_rect(h.app().project_tree)
+        .expect("tree visible with map at 1024");
+    let palette_panel = h.app().palette_dock.as_ref().expect("palette dock").panel;
+    let palette_rect = h
+        .widget_rect(palette_panel)
+        .expect("palette panel visible at 1024");
+    let viewport = h
+        .widget_rect(m47_v1_map_doc(&h, &_doc).expect("map open").viewport)
+        .expect("map viewport visible at 1024");
+    assert!(
+        tree_after.width >= tree_before.width - 4 && tree_after.width >= 200,
+        "1024 Project tree keeps its width when the map opens: before {tree_before:?}, after {tree_after:?}"
+    );
+    assert!(
+        palette_rect.width < crate::map_edit::palette::PALETTE_WIDTH,
+        "map panels give way at 1024: palette {palette_rect:?}, tree {tree_after:?}"
+    );
+    assert!(
+        viewport.width >= 300,
+        "map canvas remains usable at 1024: {viewport:?}"
+    );
+}
+
+#[test]
 fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping m11_final_map_docks_hide_without_active_map: server data missing");

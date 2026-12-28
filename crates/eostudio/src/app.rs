@@ -4275,7 +4275,7 @@ impl App {
 
     /// The map editor's default arrangement: one right-hand tab group with the
     /// dynamic layer palette/properties, Entity List and Map Properties tabs.
-    fn map_docks_layout(&self, mut layout: DockLayout) -> DockLayout {
+    fn map_docks_layout(&self, mut layout: DockLayout, host_width: Option<i32>) -> DockLayout {
         const MAP_PANELS: [&str; 4] = [
             crate::map_edit::palette::PALETTE_PANEL_ID,
             crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
@@ -4356,19 +4356,25 @@ impl App {
                     pinned: false,
                 });
             }
-            // Map documents give the canvas more room than record editors:
-            // a narrower Project dock while the Palette / Properties column
-            // keeps its full palette width; the bottom dock is auto-hidden
-            // separately for the map workspace.
-            layout.sizes.left = 144;
-            layout.sizes.right = crate::map_edit::palette::PALETTE_WIDTH;
+            // Map documents keep the Project tree at its current width (also a
+            // width the user set). The map panels on the right give way first
+            // when the window is narrow, leaving the tree and canvas usable.
+            let minimum_document = 520;
+            let splitters = 6;
+            let right = if let Some(width) = host_width {
+                crate::map_edit::palette::PALETTE_WIDTH
+                    .min((width - layout.sizes.left - splitters - minimum_document).max(180))
+            } else {
+                crate::map_edit::palette::PALETTE_WIDTH
+            };
+            layout.sizes.right = right;
         }
         layout
     }
 
     fn default_layout_with_map_docks(&self) -> Option<DockLayout> {
         let layout = self.default_layout.clone()?;
-        Some(self.map_docks_layout(layout))
+        Some(self.map_docks_layout(layout, None))
     }
 
     /// Applies a layout while keeping the currently open document tabs and their
@@ -4498,7 +4504,8 @@ impl App {
                 .or_else(|| self.default_layout.clone())
             {
                 let before = current.sizes;
-                let layout = self.map_docks_layout(current);
+                let host_width = ui.widget_rect(self.dock).map(|rect| rect.width);
+                let layout = self.map_docks_layout(current, host_width);
                 let applied = layout.sizes;
                 self.apply_layout_keep_documents(ui, layout);
                 self.map_workspace_sizes = Some((before, applied));
