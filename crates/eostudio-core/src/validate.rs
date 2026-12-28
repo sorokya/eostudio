@@ -345,7 +345,7 @@ fn push_missing_library_warnings(
             MISSING_GRAPHICS_LIBRARY,
             Location::GfxLibrary { file: file.clone() },
             format!(
-                "{} are not in this project: graphics cannot be checked",
+                "The graphics library {} is not in this project, so its graphics cannot be checked",
                 project.gfx_display_name(file)
             ),
         );
@@ -4296,16 +4296,16 @@ mod tests {
         assert_eq!(tiles.severity, Severity::Warning);
         assert_eq!(
             tiles.message,
-            "Map Tiles are not in this project: graphics cannot be checked"
+            "The graphics library Map Tiles is not in this project, so its graphics cannot be checked"
         );
         assert!(
             library("gfx004").is_some_and(|problem| problem.message
-                == "Map Objects are not in this project: graphics cannot be checked"),
+                == "The graphics library Map Objects is not in this project, so its graphics cannot be checked"),
             "one Map Objects warning for all cells: {warnings:?}"
         );
         assert!(
             library("gfx023").is_some_and(|problem| problem.message
-                == "Map Items are not in this project: graphics cannot be checked"),
+                == "The graphics library Map Items is not in this project, so its graphics cannot be checked"),
             "one Map Items warning for both items: {warnings:?}"
         );
 

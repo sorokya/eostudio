@@ -2403,13 +2403,13 @@ fn r6_missing_graphics_library_is_one_warning_and_import_opens() {
         .find(|problem| {
             problem
                 .message
-                .starts_with("Map Tiles are not in this project")
+                .starts_with("The graphics library Map Tiles is not in this project")
         })
         .expect("Map Tiles warning");
     assert_eq!(map_tiles.severity, Severity::Warning);
     assert_eq!(
         map_tiles.message,
-        "Map Tiles are not in this project: graphics cannot be checked"
+        "The graphics library Map Tiles is not in this project, so its graphics cannot be checked"
     );
     assert!(
         warnings
@@ -2429,7 +2429,7 @@ fn r6_missing_graphics_library_is_one_warning_and_import_opens() {
     assert_eq!(entry.category, "Graphics not in project");
     assert_eq!(
         entry.message,
-        "Map Tiles are not in this project: graphics cannot be checked"
+        "The graphics library Map Tiles is not in this project, so its graphics cannot be checked"
     );
     assert_eq!(entry.location, "Map Tiles");
     assert!(
