@@ -2957,3 +2957,83 @@ fn perf_open_largest_graphics_library() {
     assert_eq!(gfx.image_slots.len(), entry_count);
     perf_budget("open the largest graphics library", elapsed, 100.0, true);
 }
+
+#[test]
+fn r4_libraries_screenshots_at_both_sizes() {
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, temp, _hooks, project)) =
+            open_review_project(&format!("r4-lib-shots-{label}"), width, height)
+        else {
+            eprintln!("skipping r4_libraries_screenshots_at_both_sizes: test data is missing");
+            return;
+        };
+
+        // A library open with its thumbnails loaded and a used entry selected.
+        let library = DocKey::Gfx("gfx021".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(library.clone())));
+        let _ = h.render();
+        w2_settle_thumbs(&mut h);
+        let used_row = {
+            let gfx = h.app().documents[doc_index(&h, &library)]
+                .gfx
+                .as_ref()
+                .expect("gfx021 document");
+            gfx.visible
+                .iter()
+                .position(|index| !gfx.usage[*index].is_empty())
+                .expect("a used NPC sheet")
+        };
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: library.clone(),
+            row: used_row,
+        }));
+        let _ = h.render();
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r4-lib-{label}-library.png"));
+
+        // Export an NPC sheet and open it in the Add dialog via a dropped folder,
+        // so every frame slot shows its picture preview.
+        let original_id = 7u32;
+        let sheet_key = DocKey::GfxSheet {
+            file: "gfx021".to_owned(),
+            id: original_id,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(sheet_key.clone())));
+        let _ = h.render();
+        let export_dir = temp.path.join(format!("exported-sheet-{label}"));
+        fs::create_dir_all(&export_dir).expect("export folder");
+        h.send(Msg::Gfx(GfxMsg::SheetAction {
+            doc: sheet_key,
+            action: crate::msg::GfxSheetAction::ExportSheet,
+        }));
+        h.send(Msg::Gfx(GfxMsg::GfxFolderDialogResult(
+            bevel::FolderDialogResult::Folder {
+                path: export_dir.to_string_lossy().into_owned(),
+            },
+        )));
+        let _ = h.render();
+        h.send(Msg::Gfx(GfxMsg::DocFilesDropped {
+            doc: library,
+            item: None,
+            files: vec![DroppedFile::from_path(export_dir)],
+        }));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r4-lib-{label}-sheet-import.png"));
+        h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+        let _ = h.render();
+
+        // The Add dialog for a tile, showing Blank width/height and Copy of Selected.
+        let tile_id = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))[0].id;
+        let tile_doc = open_gfx_and_select(&mut h, "gfx003", tile_id);
+        w2_settle_thumbs(&mut h);
+        h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+            doc: tile_doc,
+            action: GfxResourceAction::Add,
+        }));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r4-lib-{label}-blank.png"));
+        h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+        let _ = h.render();
+    }
+}
