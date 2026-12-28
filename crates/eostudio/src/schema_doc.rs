@@ -2718,13 +2718,82 @@ fn add_field_parent_path(dialog: &AddFieldDialog) -> Vec<String> {
 }
 
 fn add_field_effective_type(dialog: &AddFieldDialog, schema: &Schema) -> Result<FieldType, String> {
-    if !dialog.ref_value.is_empty() {
-        return Ok(FieldType::Int {
-            min: 0,
-            max: eostudio_core::schema::EO_INT_MAX,
-        });
+    let Some(reference) = (!dialog.ref_value.is_empty()).then_some(dialog.ref_value.as_str())
+    else {
+        return add_field_type_from_value(schema, &dialog.type_value);
+    };
+    Ok(reference_field_type(schema, reference, &dialog.store_value))
+}
+
+/// Finds the largest int range another field in `schema` uses for a direct or
+/// list-element reference to `table`. Nested list/struct fields are included.
+fn reference_example_bounds(fields: &[Field], table: &str) -> Option<(i64, i64)> {
+    fn visit(fields: &[Field], table: &str, best: &mut Option<(i64, i64)>) {
+        let references = |reference: &Option<FieldRef>| matches!(reference, Some(FieldRef::Table(target)) if target == table);
+        for field in fields {
+            match &field.ty {
+                FieldType::Int { min, max } if references(&field.reference) => {
+                    let candidate = (*min, *max);
+                    *best = Some(match *best {
+                        Some(current) if current.1 >= candidate.1 => current,
+                        _ => candidate,
+                    });
+                }
+                FieldType::Struct(subfields) => visit(subfields, table, best),
+                FieldType::List { item, .. } => {
+                    if let FieldType::Int { min, max } = item.as_ref()
+                        && references(&field.element_reference)
+                    {
+                        let candidate = (*min, *max);
+                        *best = Some(match *best {
+                            Some(current) if current.1 >= candidate.1 => current,
+                            _ => candidate,
+                        });
+                    }
+                    if let FieldType::Struct(subfields) = item.as_ref() {
+                        visit(subfields, table, best);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
-    add_field_type_from_value(schema, &dialog.type_value)
+    let mut best = None;
+    visit(fields, table, &mut best);
+    best
+}
+
+/// A game file reference is a 16-bit Endless record number (0..64,008), as in
+/// the preset layouts. Only a target with no example and no game-file layout
+/// needs the full 32-bit int range.
+fn reference_field_type(schema: &Schema, table: &str, layout: &str) -> FieldType {
+    if let Some((min, max)) = reference_example_bounds(&schema.fields, table) {
+        return FieldType::Int { min, max };
+    }
+    let max = if matches!(layout, "vanilla" | "deep" | "emf") {
+        eostudio_core::schema::EO_SHORT_MAX
+    } else {
+        eostudio_core::schema::EO_INT_MAX
+    };
+    FieldType::Int { min: 0, max }
+}
+
+fn reference_type_option(schema: &Schema, table: &str, layout: &str) -> &'static str {
+    let FieldType::Int { max, .. } = reference_field_type(schema, table, layout) else {
+        return WHOLE_NUMBER_OPTIONS[3].0;
+    };
+    for (value, _) in WHOLE_NUMBER_OPTIONS {
+        let option_max = match *value {
+            "int:char" => eostudio_core::schema::EO_CHAR_MAX,
+            "int:short" => eostudio_core::schema::EO_SHORT_MAX,
+            "int:three" => eostudio_core::schema::EO_THREE_MAX,
+            _ => eostudio_core::schema::EO_INT_MAX,
+        };
+        if max <= option_max {
+            return value;
+        }
+    }
+    WHOLE_NUMBER_OPTIONS[3].0
 }
 
 fn add_field_dialog_error(dialog: &AddFieldDialog, schema: &Schema) -> Option<String> {
@@ -3080,7 +3149,6 @@ fn add_field_option(
                     if was_empty {
                         dialog.type_before_ref = Some(dialog.type_value.clone());
                     }
-                    dialog.type_value = WHOLE_NUMBER_OPTIONS[3].0.to_owned();
                 } else if !was_empty && now_empty {
                     dialog.type_value = dialog
                         .type_before_ref
@@ -3091,6 +3159,10 @@ fn add_field_option(
         }
         AddFieldOption::Group => dialog.group_value = value.to_owned(),
         AddFieldOption::Store => dialog.store_value = value.to_owned(),
+    }
+    if !dialog.ref_value.is_empty() {
+        dialog.type_value =
+            reference_type_option(&schema, &dialog.ref_value, &dialog.store_value).to_owned();
     }
     if ui[dialog.label_edit].text() != dialog.label {
         ui[dialog.label_edit].set_text(dialog.label.clone());

@@ -2658,7 +2658,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
         .add_field_dialog
         .as_ref()
         .expect("dialog still open");
-    assert_eq!(dialog.type_value, "int:int");
+    assert_eq!(dialog.type_value, "int:short");
     h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
         doc: schema_doc.clone(),
         key: crate::msg::AddFieldOption::Type,
@@ -2671,7 +2671,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
             .as_ref()
             .unwrap()
             .type_value,
-        "int:int",
+        "int:short",
         "typing cannot contradict the reference type"
     );
     h.click_widget(ok);
@@ -2689,7 +2689,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
             field.ty,
             eostudio_core::schema::FieldType::Int {
                 min: 0,
-                max: eostudio_core::schema::EO_INT_MAX
+                max: eostudio_core::schema::EO_SHORT_MAX
             },
             "a reference is a whole number that holds a record number"
         );
@@ -2707,7 +2707,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
                 .items
                 .iter()
                 .any(|item| item.field.as_deref() == Some("mana_regen")
-                    && item.encoding == eostudio_core::schema::Encoding::Int),
+                    && item.encoding == eostudio_core::schema::Encoding::Short),
             "the field is stored in the chosen file layout with the matching encoding"
         );
     }
@@ -2776,7 +2776,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
             .ty,
         eostudio_core::schema::FieldType::Int {
             min: 0,
-            max: eostudio_core::schema::EO_INT_MAX
+            max: eostudio_core::schema::EO_SHORT_MAX
         }
     );
     send_schema(
@@ -2835,6 +2835,112 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
             .unwrap_or_default()
             .contains("No table named")
     );
+}
+
+#[test]
+fn r4_schema_add_field_reference_size_uses_examples_and_layout() {
+    let temp = TempDir::new("r4-schema-ref-size");
+    let project_dir = temp.path.join("project");
+    build_schema_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1200, 780);
+    let items_doc = open_schema(&mut h);
+
+    // No direct reference example in items; a non-game layout can use 4 billion.
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddField {
+        doc: items_doc.clone(),
+        name: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: items_doc.clone(),
+        key: crate::msg::AddFieldOption::Ref,
+        value: "maps".into(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        schema_state(&h, &items_doc)
+            .add_field_dialog
+            .as_ref()
+            .unwrap()
+            .type_value,
+        "int:int",
+        "no example and Not exported uses a 4 billion reference"
+    );
+    // A game-file layout uses the game's 16-bit record reference range.
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: items_doc.clone(),
+        key: crate::msg::AddFieldOption::Store,
+        value: "vanilla".into(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        schema_state(&h, &items_doc)
+            .add_field_dialog
+            .as_ref()
+            .unwrap()
+            .type_value,
+        "int:short",
+        "a game-file layout uses 0..64,008 for references"
+    );
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldResult {
+        doc: items_doc,
+        result: bevel::ModalResult::Cancel,
+    }));
+    let _ = h.render();
+
+    // In classes, parent_type is an existing reference to classes (0..252).
+    let classes_doc = DocKey::Schema("classes".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(classes_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddField {
+        doc: classes_doc.clone(),
+        name: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: classes_doc.clone(),
+        key: crate::msg::AddFieldOption::Label,
+        value: "Parent Class".into(),
+    }));
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: classes_doc.clone(),
+        key: crate::msg::AddFieldOption::Ref,
+        value: "classes".into(),
+    }));
+    let _ = h.render();
+    let dialog = schema_state(&h, &classes_doc)
+        .add_field_dialog
+        .as_ref()
+        .expect("Add Field dialog");
+    assert_eq!(
+        dialog.type_value, "int:char",
+        "the schema's other class reference uses 0..252"
+    );
+    let ok = dialog.ok;
+    h.click_widget(ok);
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let field = open
+            .project
+            .schema("classes")
+            .unwrap()
+            .field("parent_class")
+            .expect("new class reference field");
+        assert_eq!(
+            field.ty,
+            eostudio_core::schema::FieldType::Int {
+                min: 0,
+                max: eostudio_core::schema::EO_CHAR_MAX
+            }
+        );
+        assert_eq!(
+            field.reference,
+            Some(eostudio_core::schema::FieldRef::Table("classes".into()))
+        );
+    }
 }
 
 #[test]
