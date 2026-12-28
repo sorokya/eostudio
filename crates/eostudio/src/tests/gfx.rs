@@ -2170,7 +2170,7 @@ fn w7_missing_graphic_problem_names_record_and_opens_it() {
     // Validation reports the broken reference in Problems with a plain message.
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        if h.app().problem_state.all.iter().any(|problem| {
+        if h.app().problem_state.all().iter().any(|problem| {
             problem.code == "missing-graphic"
                 && problem.location
                     == Location::Record {
@@ -2193,7 +2193,7 @@ fn w7_missing_graphic_problem_names_record_and_opens_it() {
     let problem = h
         .app()
         .problem_state
-        .all
+        .all()
         .iter()
         .find(|problem| {
             problem.code == "missing-graphic"
@@ -2327,7 +2327,7 @@ fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
         let _ = h.render();
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            if h.app().problem_state.all.iter().any(|problem| {
+            if h.app().problem_state.all().iter().any(|problem| {
                 problem.code == "missing-graphic"
                     && problem.location
                         == Location::Record {
@@ -2383,7 +2383,7 @@ fn r6_missing_graphics_library_is_one_warning_and_import_opens() {
     }
     let _ = h.render();
 
-    let problems = h.app().problem_state.all.clone();
+    let problems = h.app().problem_state.all().to_vec();
     assert!(
         !problems
             .iter()
@@ -2520,7 +2520,7 @@ fn r6_missing_library_warnings_stay_single_through_incremental_edits() {
     let _ = h.render();
     let library_counts = |h: &Harness<App>| -> BTreeMap<String, usize> {
         let mut counts = BTreeMap::new();
-        for problem in &h.app().problem_state.all {
+        for problem in h.app().problem_state.all() {
             if problem.code == eostudio_core::validate::MISSING_GRAPHICS_LIBRARY
                 && let Location::GfxLibrary { file } = &problem.location
             {

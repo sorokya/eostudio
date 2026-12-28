@@ -590,7 +590,8 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     {
         let app = h.app();
         assert_eq!(
-            app.problem_state.all, expected,
+            app.problem_state.all(),
+            expected,
             "loaded problems match validate()"
         );
         assert_eq!(app.problems_list, app.problem_state.list);
@@ -740,7 +741,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         };
         (focus, target_doc.panel_id())
     };
-    let before_count = h.app().problem_state.all.len();
+    let before_count = h.app().problem_state.all().len();
 
     let command = Command::SetValue {
         target: RecordRef::new(&target_table, target_key.clone()),
@@ -754,12 +755,12 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         coalesce: false,
     }));
     assert_eq!(
-        h.app().problem_state.all.len(),
+        h.app().problem_state.all().len(),
         before_count,
         "validation waits for the debounce timer"
     );
     h.run_timers_after(Duration::from_millis(300));
-    let after_edit_count = h.app().problem_state.all.len();
+    let after_edit_count = h.app().problem_state.all().len();
     let incremental_us = h.app().problem_state.last_incremental_us;
     eprintln!(
         "incremental validate per edit ({} build): {} us (problems {} -> {})",
@@ -787,7 +788,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         let refs = RefIndex::build(&open.project);
         let full = validate::validate(&open.project, &refs);
         assert_eq!(
-            h.app().problem_state.all,
+            h.app().problem_state.all(),
             full,
             "incremental result equals full validate()"
         );
@@ -799,12 +800,12 @@ fn problems_incremental_edits_focus_and_goto_picker() {
             })
             .expect("setting a dangling id adds dangling-ref");
         assert!(found.message.contains("12345"));
-        assert!(h.app().problem_state.all.iter().any(|problem| {
+        assert!(h.app().problem_state.all().iter().any(|problem| {
             problem.code == validate::DANGLING_REF && problem.location == dangling_problem.location
         }));
     }
     // Status bar counts follow the updated panel.
-    let expected_summary = crate::shell::status::problem_summary(&h.app().problem_state.all);
+    let expected_summary = crate::shell::status::problem_summary(h.app().problem_state.all());
     let status = h.app().status;
     assert_eq!(
         h.ui()[status].text(crate::shell::status::PROBLEMS),
@@ -852,9 +853,9 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         let open = h.app().open.as_ref().expect("project open");
         let refs = RefIndex::build(&open.project);
         let full = validate::validate(&open.project, &refs);
-        assert_eq!(h.app().problem_state.all, full);
+        assert_eq!(h.app().problem_state.all(), full);
         assert!(
-            !h.app().problem_state.all.iter().any(|problem| {
+            !h.app().problem_state.all().iter().any(|problem| {
                 problem.code == validate::DANGLING_REF
                     && problem.location == dangling_problem.location
             }),
@@ -2029,7 +2030,7 @@ fn ux_shell_review_layouts_and_screenshots() {
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("ux-shell-problems-{width}.png"));
         let view = h.app().problem_state.view.clone();
-        let raw = h.app().problem_state.all.len();
+        let raw = h.app().problem_state.all().len();
         assert!(
             count <= raw,
             "Problems groups duplicate findings: {count} rows of {raw}"
@@ -2104,7 +2105,7 @@ fn ux_shell_problems_grouping_plain_messages_and_navigation() {
     }
     let _ = h.render();
     let view = h.app().problem_state.view.clone();
-    let raw = h.app().problem_state.all.clone();
+    let raw = h.app().problem_state.all().to_vec();
     assert_eq!(
         view.iter().map(|row| row.count).sum::<usize>(),
         raw.len(),
@@ -3890,7 +3891,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     w4_wait_project(&mut h);
-    if h.app().problem_state.all.is_empty() {
+    if h.app().problem_state.all().is_empty() {
         let panel = h.app().problems_panel;
         h.ui().activate_panel(panel);
         let _ = h.render();
@@ -4663,7 +4664,7 @@ fn r2_find_validation_reruns_after_stale_edit() {
         stale_token,
         "the edit bumped the validation generation"
     );
-    let expected_problems = h.app().problem_state.all.len();
+    let expected_problems = h.app().problem_state.all().len();
     h.send(Msg::Problems(ProblemsMsg::FullReady {
         linkable_numbers: 0,
         token: stale_token,
@@ -4690,7 +4691,7 @@ fn r2_find_validation_reruns_after_stale_edit() {
         "a stale validation result runs again and replaces the status: {message:?}"
     );
     assert_eq!(
-        h.app().problem_state.all.len(),
+        h.app().problem_state.all().len(),
         expected_problems,
         "the rerun validates the current project instead of dropping the result"
     );
@@ -5149,7 +5150,7 @@ fn bottom_tab_badges_follow_problems_find_output_git_and_reset_on_close() {
     let Some((mut h, _temp, _hooks)) = save_badge_project("r3-badges-all", true, true, true) else {
         return;
     };
-    let (errors, warnings, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+    let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
     assert!(
         errors > 0 && warnings > 0,
         "fixture has errors and warnings"
@@ -5287,7 +5288,7 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
     else {
         return;
     };
-    let (errors, warnings, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+    let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
     assert_eq!(errors, 0, "fixture has no errors");
     assert!(warnings > 0, "fixture has a warning");
     let host = h.app().dock;
@@ -5308,7 +5309,7 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
     else {
         return;
     };
-    let before_errors = crate::shell::problems::counts(&h.app().problem_state.all).0;
+    let before_errors = crate::shell::problems::counts(h.app().problem_state.all()).0;
     assert!(before_errors > 0);
     let doc = m47_v1_open_record(&mut h, "items", &Key::new("broken_blade").unwrap());
     let _ = h.render();
@@ -5321,7 +5322,7 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
     let _ = h.render();
     h.run_timers_after(crate::shell::problems::VALIDATE_DEBOUNCE + Duration::from_millis(50));
     let _ = h.render();
-    let (after_edit, _, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+    let (after_edit, _, _) = crate::shell::problems::counts(h.app().problem_state.all());
     assert!(
         after_edit < before_errors,
         "edit removes the error: {before_errors} -> {after_edit}"
@@ -5334,7 +5335,7 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
     let _ = h.render();
     h.run_timers_after(crate::shell::problems::VALIDATE_DEBOUNCE + Duration::from_millis(50));
     let _ = h.render();
-    let (after_undo, _, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+    let (after_undo, _, _) = crate::shell::problems::counts(h.app().problem_state.all());
     assert_eq!(after_undo, before_errors, "undo restores the problem");
     assert_eq!(
         badge_text(&mut h, crate::shell::dock::PROBLEMS_ID),
@@ -5351,7 +5352,7 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
     let _ = h.render();
     h.run_timers_after(crate::shell::problems::VALIDATE_DEBOUNCE + Duration::from_millis(50));
     let _ = h.render();
-    let (after_save, _, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+    let (after_save, _, _) = crate::shell::problems::counts(h.app().problem_state.all());
     assert!(
         after_save < before_errors,
         "save keeps the fixed value: {after_save} vs {before_errors}"
@@ -5500,7 +5501,7 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
         else {
             return;
         };
-        let (errors, warnings, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+        let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
         assert_eq!(
             (errors, warnings),
             (22, 59),
@@ -5612,7 +5613,7 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
         ) else {
             return;
         };
-        let (errors, warnings, _) = crate::shell::problems::counts(&h.app().problem_state.all);
+        let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
         assert_eq!(errors, 0, "the warnings-only fixture has no errors");
         assert!(warnings > 0, "the warnings-only fixture has warnings");
         let host = h.app().dock;

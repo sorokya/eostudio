@@ -380,7 +380,7 @@ pub fn build_model(app: &App) -> StartModel {
     let mut error_count = 0usize;
     let mut warning_count = 0usize;
     let mut info_count = 0usize;
-    for problem in &app.problem_state.all {
+    for problem in app.problem_state.all() {
         match problem.severity {
             Severity::Error => error_count += 1,
             Severity::Warning => warning_count += 1,
@@ -388,7 +388,7 @@ pub fn build_model(app: &App) -> StartModel {
         }
     }
     let grouped =
-        crate::shell::problems::grouped_problem_rows(Some(project), &app.problem_state.all);
+        crate::shell::problems::grouped_problem_rows(Some(project), app.problem_state.all());
     let problem_rows: Vec<StartProblemRow> = grouped
         .iter()
         .take(START_PROBLEM_MAX_ROWS)
@@ -467,35 +467,11 @@ pub fn fingerprint(app: &App) -> u64 {
     if let Some(open) = app.open.as_ref() {
         open.project.revision().hash(&mut hasher);
     }
-    app.problem_state.generation.hash(&mut hasher);
-    app.problem_state.all.len().hash(&mut hasher);
-    for problem in &app.problem_state.all {
-        std::mem::discriminant(&problem.severity).hash(&mut hasher);
-        problem.code.hash(&mut hasher);
-        problem.message.hash(&mut hasher);
-        format!("{:?}", problem.location).hash(&mut hasher);
-    }
-    app.git.branches.current.hash(&mut hasher);
-    app.git.status.len().hash(&mut hasher);
-    app.git.not_repo.hash(&mut hasher);
-    app.git.repo_root.is_some().hash(&mut hasher);
-    app.git.git_available.hash(&mut hasher);
-    app.git.busy.is_some().hash(&mut hasher);
-    for entry in &app.git.status {
-        entry.path.hash(&mut hasher);
-        entry.staged.map(|kind| kind as u8).hash(&mut hasher);
-        entry.unstaged.map(|kind| kind as u8).hash(&mut hasher);
-        entry.untracked.hash(&mut hasher);
-        entry.conflicted.hash(&mut hasher);
-    }
+    app.problem_state.revision.hash(&mut hasher);
+    app.git.revision.hash(&mut hasher);
     app.build_state.target_results_revision.hash(&mut hasher);
     app.build_state.active_token.hash(&mut hasher);
-    if let Some(project_key) = project_key(app) {
-        project_key.hash(&mut hasher);
-        app.settings
-            .recent_documents_for(&project_key)
-            .hash(&mut hasher);
-    }
+    app.settings.recent_documents_revision.hash(&mut hasher);
     hasher.finish()
 }
 

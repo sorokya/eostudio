@@ -144,6 +144,10 @@ pub struct Settings {
     /// first (encoded with `documents::encode_document_key`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_recent_documents: BTreeMap<String, Vec<String>>,
+    /// Counter raised whenever the recent-document list or the current project
+    /// changes, for the Start page's cheap change check. Not saved.
+    #[serde(skip)]
+    pub recent_documents_revision: u64,
     /// Reopen the last project when the app starts.
     #[serde(default = "default_true")]
     pub reopen_last_project: bool,
@@ -185,6 +189,7 @@ impl Default for Settings {
             default_import_folder: String::new(),
             default_export_folder: String::new(),
             project_recent_documents: BTreeMap::new(),
+            recent_documents_revision: 0,
             reopen_last_project: true,
             show_start_page_on_open: true,
             auto_open_in_progress: false,
@@ -309,7 +314,17 @@ impl Settings {
         entry.retain(|existing| existing != encoded);
         entry.insert(0, encoded.to_owned());
         entry.truncate(RECENT_DOCUMENTS_LIMIT);
-        *entry != before
+        let changed = *entry != before;
+        if changed {
+            self.recent_documents_revision = self.recent_documents_revision.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Marks the Start page's recent-document view as changed (for example
+    /// when another project opens or closes).
+    pub fn mark_recent_documents_changed(&mut self) {
+        self.recent_documents_revision = self.recent_documents_revision.wrapping_add(1);
     }
 
     /// Stable comparison key for a recent-project path. Existing paths are

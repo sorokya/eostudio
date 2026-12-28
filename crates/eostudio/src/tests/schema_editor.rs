@@ -328,6 +328,91 @@ fn m5_c2_type_change_refused_with_failing_records() {
 }
 
 #[test]
+fn schema_error_text_change_with_same_count_refreshes_start_page() {
+    let temp = TempDir::new("r5-schema-problem-refresh");
+    let project_dir = temp.path.join("project");
+    build_schema_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1100, 720);
+    let schema_doc = open_schema(&mut h);
+    let row = field_row(&h, &schema_doc, "special");
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    let _ = h.render();
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(400));
+    let _ = h.render();
+    let refreshes = h.app().start_refresh_count;
+
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::FieldCell {
+            doc: schema_doc.clone(),
+            row,
+            col: crate::schema_doc::FIELD_COL_REF,
+            text: "missing_table".into(),
+        },
+    );
+    h.run_timers_after(Duration::from_millis(300));
+    let _ = h.render();
+    let count = h.app().problem_state.all().len();
+    let schema_errors = |h: &Harness<App>| -> Vec<String> {
+        h.app()
+            .problem_state
+            .all()
+            .iter()
+            .filter(|problem| problem.code == "schema-error")
+            .map(|problem| problem.message.clone())
+            .collect()
+    };
+    let first = schema_errors(&h);
+    assert_eq!(first.len(), 1, "one schema error after the first edit");
+    let after_first = h.app().start_refresh_count;
+    assert_eq!(
+        after_first,
+        refreshes + 1,
+        "a schema error refreshes the Start page"
+    );
+
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::FieldCell {
+            doc: schema_doc.clone(),
+            row,
+            col: crate::schema_doc::FIELD_COL_REF,
+            text: "other_missing_table".into(),
+        },
+    );
+    h.run_timers_after(Duration::from_millis(300));
+    let _ = h.render();
+    let second = schema_errors(&h);
+    assert_eq!(
+        h.app().problem_state.all().len(),
+        count,
+        "the total problem count is unchanged"
+    );
+    assert_eq!(second.len(), 1, "still one schema error");
+    assert_ne!(first, second, "the schema error text changed");
+    assert_eq!(
+        h.app().start_refresh_count,
+        after_first + 1,
+        "the schema editor problem mutation refreshes the Start page"
+    );
+    assert!(
+        h.app().start_state.model.problem_rows.iter().any(|row| row
+            .message
+            .to_ascii_lowercase()
+            .contains("other missing table")),
+        "the Start page shows the new schema error text: {:?}",
+        h.app()
+            .start_state
+            .model
+            .problem_rows
+            .iter()
+            .map(|row| &row.message)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn m5_c2_schema_error_in_problems_marks_row() {
     let temp = TempDir::new("m5-c2-error");
     let project_dir = temp.path.join("project");
@@ -351,7 +436,7 @@ fn m5_c2_schema_error_in_problems_marks_row() {
             text: "missing_table".into(),
         },
     );
-    let problems = &h.app().problem_state.all;
+    let problems = h.app().problem_state.all();
     let schema_problem = problems
         .iter()
         .find(|problem| problem.code == "schema-error")

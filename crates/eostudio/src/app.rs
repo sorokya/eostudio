@@ -2815,6 +2815,7 @@ impl App {
         self.open = Some(open);
         self.sync_shell_tab_stops(ui);
         self.current_project_key = Some(project_key.clone());
+        self.settings.mark_recent_documents_changed();
         self.remembered_tabs = self.settings.tabs_for(&project_key);
         self.activate_palette_tab = false;
         self.restore_project_layout(ui, &project_key);
@@ -3249,6 +3250,7 @@ impl App {
         self.map_workspace_active = false;
         self.sync_shell_tab_stops(ui);
         self.current_project_key = None;
+        self.settings.mark_recent_documents_changed();
         self.activate_palette_tab = false;
         self.bitmaps = None;
         self.tree_project_closed(ui);

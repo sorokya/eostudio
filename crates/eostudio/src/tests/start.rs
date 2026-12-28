@@ -158,7 +158,7 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
                 .starts_with("Warnings (")
         );
         assert!(h.ui()[page.info_link].caption().starts_with("Info ("));
-        let total = h.app().problem_state.all.len();
+        let total = h.app().problem_state.all().len();
         assert!(total > 0, "the full project has validation problems");
         for (link, severity, expected) in [
             (page.error_link, 0u8, "error"),
@@ -593,7 +593,7 @@ fn start_page_panels_are_content_sized_and_problems_use_available_height() {
     model.problems = vec![
         h.app()
             .problem_state
-            .all
+            .all()
             .first()
             .cloned()
             .unwrap_or_else(|| Problem {
@@ -940,6 +940,198 @@ fn start_page_refreshes_only_while_visible_and_at_a_bounded_rate() {
         h.app().start_refresh_count,
         hidden_count + 3,
         "rapid changes collapse into one refresh per interval"
+    );
+}
+
+#[test]
+fn start_page_fingerprint_cost_stays_small_with_many_problems_and_git_entries() {
+    let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-fingerprint-cost");
+    let problems: Vec<Problem> = (0..5000)
+        .map(|index| Problem {
+            severity: Severity::Warning,
+            code: "test-problem",
+            location: Location::File {
+                path: format!("test/{index}.toml"),
+            },
+            message: format!("Problem {index}"),
+        })
+        .collect();
+    let token = h.app().problem_state.generation;
+    h.send(Msg::Problems(ProblemsMsg::FullReady {
+        token,
+        problems,
+        linkable_numbers: 0,
+        validate_ms: 1,
+        announce: false,
+    }));
+    settle(&mut h);
+    let status: Vec<eostudio_git::FileStatus> = (0..2000)
+        .map(|index| eostudio_git::FileStatus {
+            path: format!("items/item_{index}.toml"),
+            staged: None,
+            unstaged: Some(eostudio_git::StatusKind::Modified),
+            untracked: false,
+            conflicted: false,
+            conflict_kind: None,
+            binary: false,
+        })
+        .collect();
+    let snapshot = crate::shell::git_panel::GitSnapshot {
+        status,
+        branches: eostudio_git::BranchList {
+            current: Some("main".to_owned()),
+            branches: Vec::new(),
+        },
+        remotes: Vec::new(),
+        operation: eostudio_git::RepoOperation::None,
+    };
+    let token = h.app().git.refresh_token;
+    h.send(Msg::Git(crate::msg::GitMsg::StatusReady {
+        token,
+        result: Ok(snapshot),
+    }));
+    settle(&mut h);
+    assert_eq!(h.app().problem_state.all().len(), 5000);
+    assert_eq!(h.app().git.status.len(), 2000);
+
+    let rounds = 1000;
+    let start = Instant::now();
+    let mut checksum = 0u64;
+    for _ in 0..rounds {
+        checksum ^= crate::shell::start::fingerprint(std::hint::black_box(h.app()));
+    }
+    let average_ms = start.elapsed().as_secs_f64() * 1000.0 / rounds as f64;
+    std::hint::black_box(checksum);
+    eprintln!("fingerprint average with 5,000 problems and 2,000 Git entries: {average_ms:.4} ms");
+    assert!(
+        average_ms < 0.05,
+        "fingerprint must use counters only, average {average_ms:.4} ms"
+    );
+}
+
+#[test]
+fn start_page_refreshes_when_problem_text_changes_with_the_same_count() {
+    let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-problem-text-refresh");
+    h.run_timers_after(Duration::from_millis(400));
+    settle(&mut h);
+    let problems = |message: &str| {
+        vec![Problem {
+            severity: Severity::Error,
+            code: "test-problem",
+            location: Location::File {
+                path: "test.toml".to_owned(),
+            },
+            message: message.to_owned(),
+        }]
+    };
+    let token = h.app().problem_state.generation;
+    h.send(Msg::Problems(ProblemsMsg::FullReady {
+        token,
+        problems: problems("first text"),
+        linkable_numbers: 0,
+        validate_ms: 1,
+        announce: false,
+    }));
+    h.run_timers_after(Duration::from_millis(300));
+    settle(&mut h);
+    let refreshes = h.app().start_refresh_count;
+    assert_eq!(
+        h.app().problem_state.all().len(),
+        1,
+        "one problem before the text change"
+    );
+    assert_eq!(
+        h.app()
+            .start_state
+            .model
+            .problem_rows
+            .first()
+            .map(|row| row.message.as_str()),
+        Some("First text")
+    );
+
+    let token = h.app().problem_state.generation;
+    h.send(Msg::Problems(ProblemsMsg::FullReady {
+        token,
+        problems: problems("second text"),
+        linkable_numbers: 0,
+        validate_ms: 1,
+        announce: false,
+    }));
+    h.run_timers_after(Duration::from_millis(300));
+    settle(&mut h);
+    assert_eq!(
+        h.app().problem_state.all().len(),
+        1,
+        "the problem count is unchanged"
+    );
+    assert_eq!(
+        h.app().start_refresh_count,
+        refreshes + 1,
+        "changing one problem's text refreshes the Start page"
+    );
+    assert_eq!(
+        h.app()
+            .start_state
+            .model
+            .problem_rows
+            .first()
+            .map(|row| row.message.as_str()),
+        Some("Second text")
+    );
+}
+
+#[test]
+fn start_page_refreshes_when_a_git_entry_moves_from_unstaged_to_staged() {
+    let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-git-state-refresh");
+    h.run_timers_after(Duration::from_millis(400));
+    settle(&mut h);
+    let snapshot = |staged: bool| crate::shell::git_panel::GitSnapshot {
+        status: vec![eostudio_git::FileStatus {
+            path: "items/wooden_shield.toml".to_owned(),
+            staged: staged.then_some(eostudio_git::StatusKind::Modified),
+            unstaged: (!staged).then_some(eostudio_git::StatusKind::Modified),
+            untracked: false,
+            conflicted: false,
+            conflict_kind: None,
+            binary: false,
+        }],
+        branches: eostudio_git::BranchList {
+            current: Some("main".to_owned()),
+            branches: Vec::new(),
+        },
+        remotes: Vec::new(),
+        operation: eostudio_git::RepoOperation::None,
+    };
+    let token = h.app().git.refresh_token;
+    h.send(Msg::Git(crate::msg::GitMsg::StatusReady {
+        token,
+        result: Ok(snapshot(false)),
+    }));
+    h.run_timers_after(Duration::from_millis(300));
+    settle(&mut h);
+    let refreshes = h.app().start_refresh_count;
+    let before = crate::shell::start::fingerprint(h.app());
+    assert_eq!(
+        h.app().git.status[0].unstaged,
+        Some(eostudio_git::StatusKind::Modified)
+    );
+
+    h.send(Msg::Git(crate::msg::GitMsg::StatusReady {
+        token,
+        result: Ok(snapshot(true)),
+    }));
+    h.run_timers_after(Duration::from_millis(300));
+    settle(&mut h);
+    assert_ne!(
+        crate::shell::start::fingerprint(h.app()),
+        before,
+        "moving an entry from unstaged to staged changes the fingerprint"
+    );
+    assert_eq!(
+        h.app().start_refresh_count,
+        refreshes + 1,
+        "the staged change refreshes the Start page"
     );
 }
 

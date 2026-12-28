@@ -712,7 +712,7 @@ fn m8_quest_editor_edits_update_refs_problems_and_key_rename() {
     h.run_timers_after(Duration::from_millis(300));
     let _ = h.render();
     assert!(
-        h.app().problem_state.all.iter().any(|problem| {
+        h.app().problem_state.all().iter().any(|problem| {
             problem.code == eostudio_core::validate::MISSING_REF
                 && problem.message.contains(missing.as_str())
                 && matches!(

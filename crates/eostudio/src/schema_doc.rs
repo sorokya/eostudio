@@ -5227,18 +5227,26 @@ fn layout_remove(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
 
 pub(crate) fn clear_schema_problems(app: &mut App, ui: &mut Ui<Msg>, table: &str) {
     let prefix = format!("schema/{table}.toml");
-    app.problem_state.all.retain(|problem| {
-        !(problem.code == "schema-error"
-            && matches!(&problem.location, Location::File { path } if path.starts_with(&prefix)))
+    app.problem_state.edit_all(|all| {
+        all.retain(|problem| {
+            !(problem.code == "schema-error"
+                && matches!(&problem.location, Location::File { path } if path.starts_with(&prefix)))
+        });
     });
     if let Some(open) = app.open.as_mut() {
-        open.problems = app.problem_state.all.clone();
+        open.problems = app.problem_state.all().to_vec();
     }
     app.refresh_problems_ui(ui);
 }
 
-fn set_schema_problems(app: &mut App, ui: &mut Ui<Msg>, table: &str, errors: &[SchemaError]) {
+pub(crate) fn set_schema_problems(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    table: &str,
+    errors: &[SchemaError],
+) {
     clear_schema_problems(app, ui, table);
+    let mut added = Vec::new();
     for error in errors {
         let location = match (error.line, error.column) {
             (Some(line), Some(column)) => format!("{}:{line}:{column}", error.file),
@@ -5250,15 +5258,16 @@ fn set_schema_problems(app: &mut App, ui: &mut Ui<Msg>, table: &str, errors: &[S
         } else {
             format!("{} (at {})", error.kind, error.path)
         };
-        app.problem_state.all.push(Problem {
+        added.push(Problem {
             severity: Severity::Error,
             code: "schema-error",
             location: Location::File { path: location },
             message,
         });
     }
+    app.problem_state.edit_all(|all| all.extend(added));
     if let Some(open) = app.open.as_mut() {
-        open.problems = app.problem_state.all.clone();
+        open.problems = app.problem_state.all().to_vec();
     }
     app.refresh_problems_ui(ui);
 }

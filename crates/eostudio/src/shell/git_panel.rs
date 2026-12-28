@@ -157,6 +157,9 @@ pub struct GitPanelState {
     pub confirm_dialog: Option<GitConfirmDialog>,
     /// Notice shown while a finished pull waits on unsaved edits.
     pub pull_notice: Option<String>,
+    /// Counter raised whenever the status, branch, repository or busy state the
+    /// Start page shows changes.
+    pub revision: u64,
 }
 
 impl GitPanelState {
@@ -187,7 +190,13 @@ impl GitPanelState {
             dialog: None,
             confirm_dialog: None,
             pull_notice: None,
+            revision: 0,
         }
+    }
+
+    /// Records that the Start page's Git data may have changed.
+    pub fn touch(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
     }
 }
 
@@ -1048,6 +1057,7 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
             app.git.repo_root = Some(repo.root().to_path_buf());
             app.git.not_repo = false;
             app.git.remotes = repo.remotes();
+            app.git.touch();
             // Restore the project's saved Git layout: docked, pinned, floating,
             // auto-hidden or closed. Only show it for layouts that never named it
             // (for example an older settings file) or when there is no layout yet.
@@ -1080,6 +1090,7 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
         Err(_) => {
             app.git.repo_root = None;
             app.git.not_repo = true;
+            app.git.touch();
             // Keep the panel visible as a tab so it can explain why Git is
             // unavailable instead of silently disappearing (without hiding the
             // Problems panel that reports the newly loaded project).
@@ -1117,6 +1128,7 @@ pub(crate) fn project_closed(app: &mut App, ui: &mut Ui<Msg>) {
     app.git.busy = None;
     app.git.notice.clear();
     app.git.message.clear();
+    app.git.touch();
     ui.close_panel(app.git_panel);
     refresh_git_ui(app, ui);
 }
@@ -1167,6 +1179,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
                     app.git.branches = snapshot.branches;
                     app.git.remotes = snapshot.remotes;
                     app.git.operation = snapshot.operation;
+                    app.git.touch();
                     if let RepoOperation::Merge { message, .. } = &app.git.operation
                         && !matches!(previous, RepoOperation::Merge { .. })
                         && app.git.message.trim().is_empty()
@@ -1287,6 +1300,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
             }
             app.git.network_task = None;
             app.git.busy = None;
+            app.git.touch();
             match result {
                 Ok(output) => {
                     let done = format!("git {} complete", operation_label(operation));
@@ -1355,6 +1369,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
         #[cfg(test)]
         GitMsg::TestGitAvailable(available) => {
             app.git.git_available = available;
+            app.git.touch();
             app.git.notice.clear();
             app.git.notice_error = false;
             refresh_git_ui(app, ui);
@@ -2460,6 +2475,7 @@ fn start_network_now(app: &mut App, ui: &mut Ui<Msg>, operation: GitOperation) {
     app.git.network_token = app.git.network_token.wrapping_add(1);
     let token = app.git.network_token;
     app.git.busy = Some(operation);
+    app.git.touch();
     if let Some(task) = app.git.network_task.take() {
         task.abort();
     }
@@ -2876,6 +2892,7 @@ pub(crate) fn initialize_repository(app: &mut App, ui: &mut Ui<Msg>) {
                     app.git.not_repo = false;
                     app.git.git_available = true;
                     app.git.remotes = repo.remotes();
+                    app.git.touch();
                     app.git.notice.clear();
                     app.git.notice_error = false;
                     ui.show_panel(app.git_panel);
@@ -2906,6 +2923,7 @@ pub(crate) fn initialize_repository(app: &mut App, ui: &mut Ui<Msg>) {
         }
         Err(error) => {
             app.git.git_available = false;
+            app.git.touch();
             set_error_notice(
                 app,
                 ui,

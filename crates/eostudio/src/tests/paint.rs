@@ -2665,7 +2665,7 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
         "Output has no raw ids, file names or jargon: {matching_output:?}"
     );
 
-    let problems = h.app().problem_state.all.clone();
+    let problems = h.app().problem_state.all().to_vec();
     let stale_problems: Vec<_> = problems
         .iter()
         .filter(|problem| problem.code == eostudio_core::validate::STALE_LAYERS)
@@ -2744,7 +2744,7 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
     while h
         .app()
         .problem_state
-        .all
+        .all()
         .iter()
         .any(|problem| problem.code == eostudio_core::validate::STALE_LAYERS)
     {

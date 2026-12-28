@@ -116,7 +116,10 @@ pub struct ProblemsState {
     /// rather than the panel-width-derived defaults.
     pub custom_widths: bool,
     /// Every current problem before severity filtering or column sorting.
-    pub all: Vec<Problem>,
+    all: Vec<Problem>,
+    /// Counter raised by every replacement or mutation of `all`, for the
+    /// Start page's cheap change check.
+    pub revision: u64,
     /// The filtered, sorted rows currently shown in the virtual list.
     pub view: Arc<Vec<ProblemRow>>,
     pub show_error: bool,
@@ -155,6 +158,7 @@ impl ProblemsState {
             panel_width: 0,
             custom_widths: false,
             all: Vec::new(),
+            revision: 0,
             view: Arc::new(Vec::new()),
             show_error: true,
             show_warning: true,
@@ -171,6 +175,23 @@ impl ProblemsState {
             last_incremental_us: 0,
             last_validate_us: 0,
         }
+    }
+
+    /// Every current problem before filtering or sorting.
+    pub fn all(&self) -> &[Problem] {
+        &self.all
+    }
+
+    /// Replaces the whole problem set and raises the revision counter.
+    pub fn set_all(&mut self, problems: Vec<Problem>) {
+        self.all = problems;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Mutates the problem set in place and raises the revision counter.
+    pub fn edit_all(&mut self, edit: impl FnOnce(&mut Vec<Problem>)) {
+        edit(&mut self.all);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     fn severity_enabled(&self, severity: Severity) -> bool {
@@ -599,9 +620,10 @@ impl App {
         self.problem_state.pending_full = false;
         self.problem_state.generation = self.problem_state.generation.wrapping_add(1);
         self.problem_state.last_full_ms = validate_ms;
-        self.problem_state.all = with_linkable_hint(problems, linkable_numbers);
+        let all = with_linkable_hint(problems, linkable_numbers);
+        self.problem_state.set_all(all);
         if let Some(open) = self.open.as_mut() {
-            open.problems = self.problem_state.all.clone();
+            open.problems = self.problem_state.all().to_vec();
         }
         self.refresh_problems_view(ui);
         self.sync_problem_status(ui);
@@ -623,14 +645,14 @@ impl App {
 
     /// Replaces the synthetic linkable-numbers info row with the latest count.
     pub(crate) fn set_linkable_numbers(&mut self, ui: &mut Ui<Msg>, count: usize) {
-        self.problem_state
-            .all
-            .retain(|problem| problem.code != LINKABLE_NUMBERS);
-        if let Some(hint) = linkable_numbers_problem(count) {
-            self.problem_state.all.push(hint);
-        }
+        self.problem_state.edit_all(|all| {
+            all.retain(|problem| problem.code != LINKABLE_NUMBERS);
+            if let Some(hint) = linkable_numbers_problem(count) {
+                all.push(hint);
+            }
+        });
         if let Some(open) = self.open.as_mut() {
-            open.problems = self.problem_state.all.clone();
+            open.problems = self.problem_state.all().to_vec();
         }
         self.refresh_problems_view(ui);
         self.sync_problem_status(ui);
@@ -643,7 +665,7 @@ impl App {
         self.problem_state.pending_records.clear();
         self.problem_state.pending_full = false;
         self.problem_state.generation = self.problem_state.generation.wrapping_add(1);
-        self.problem_state.all.clear();
+        self.problem_state.set_all(Vec::new());
         self.refresh_problems_view(ui);
         self.sync_problem_status(ui);
     }
@@ -711,16 +733,17 @@ impl App {
                     return;
                 }
                 self.problem_state.last_full_ms = validate_ms;
-                self.problem_state.all = with_linkable_hint(problems, linkable_numbers);
+                let all = with_linkable_hint(problems, linkable_numbers);
+                self.problem_state.set_all(all);
                 if let Some(open) = self.open.as_mut() {
-                    open.problems = self.problem_state.all.clone();
+                    open.problems = self.problem_state.all().to_vec();
                 }
                 self.refresh_problems_view(ui);
                 self.sync_problem_status(ui);
                 if announce {
                     let message = format!(
                         "Validated project: {} problem(s)",
-                        self.problem_state.all.len()
+                        self.problem_state.all().len()
                     );
                     status::set_message(ui, self.status, message.clone());
                     self.log_output(ui, message);
@@ -889,11 +912,10 @@ impl App {
         let elapsed = start.elapsed();
         self.problem_state.last_incremental_us = elapsed.as_micros();
         self.problem_state.last_validate_us = elapsed.as_micros();
-        let mut all = std::mem::take(&mut self.problem_state.all);
-        validate::apply_incremental(&mut all, &update);
-        self.problem_state.all = all;
+        self.problem_state
+            .edit_all(|all| validate::apply_incremental(all, &update));
         if let Some(open) = self.open.as_mut() {
-            open.problems = self.problem_state.all.clone();
+            open.problems = self.problem_state.all().to_vec();
         }
         self.refresh_problems_view(ui);
         self.sync_problem_status(ui);
@@ -945,16 +967,17 @@ impl App {
         self.problem_state.last_validate_us = elapsed.as_micros();
         let existing_hint = self
             .problem_state
-            .all
+            .all()
             .iter()
             .find(|problem| problem.code == LINKABLE_NUMBERS)
             .cloned();
-        self.problem_state.all = problems;
+        let mut problems = problems;
         if let Some(hint) = existing_hint {
-            self.problem_state.all.push(hint);
+            problems.push(hint);
         }
+        self.problem_state.set_all(problems);
         if let Some(open) = self.open.as_mut() {
-            open.problems = self.problem_state.all.clone();
+            open.problems = self.problem_state.all().to_vec();
         }
         self.refresh_problems_view(ui);
         self.sync_problem_status(ui);
@@ -967,7 +990,7 @@ impl App {
         if announce {
             let message = format!(
                 "Validated project: {} problem(s)",
-                self.problem_state.all.len()
+                self.problem_state.all().len()
             );
             status::set_message(ui, self.status, message.clone());
             self.log_output(ui, message);
@@ -977,7 +1000,7 @@ impl App {
     fn refresh_rule_combo(&mut self, ui: &mut Ui<Msg>) {
         let mut categories: Vec<String> = self
             .problem_state
-            .all
+            .all()
             .iter()
             .map(|problem| crate::display::problem_category(problem.code))
             .collect();
@@ -1014,7 +1037,7 @@ impl App {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
         let filtered: Vec<Problem> = self
             .problem_state
-            .all
+            .all()
             .iter()
             .filter(|problem| self.problem_state.severity_enabled(problem.severity))
             .filter(|problem| {
@@ -1065,7 +1088,7 @@ impl App {
     }
 
     fn refresh_problem_buttons(&mut self, ui: &mut Ui<Msg>) {
-        let (errors, warnings, infos) = counts(&self.problem_state.all);
+        let (errors, warnings, infos) = counts(self.problem_state.all());
         let error_button = self.problem_state.error_button;
         ui[error_button].set_caption(format!("Errors ({errors})"));
         ui[error_button].set_checked(self.problem_state.show_error);
@@ -1101,7 +1124,7 @@ impl App {
             ui.widget_rect(list).map_or(600, |rect| rect.width)
         };
         let empty = self.problem_state.view.is_empty() && !self.problem_state.collapsed;
-        let all_empty = self.problem_state.all.is_empty();
+        let all_empty = self.problem_state.all().is_empty();
         let all_hidden = !self.problem_state.show_error
             && !self.problem_state.show_warning
             && !self.problem_state.show_info;
@@ -1164,7 +1187,7 @@ impl App {
     }
 
     pub(crate) fn sync_problem_status(&mut self, ui: &mut Ui<Msg>) {
-        status::set_problems(ui, self.status, &self.problem_state.all);
+        status::set_problems(ui, self.status, self.problem_state.all());
         crate::shell::badges::update_problems(self, ui);
     }
 

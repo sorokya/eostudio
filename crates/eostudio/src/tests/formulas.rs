@@ -651,7 +651,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
     while !h
         .app()
         .problem_state
-        .all
+        .all()
         .iter()
         .any(|problem| problem.message.contains("nope"))
     {
@@ -661,7 +661,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
     let problem = h
         .app()
         .problem_state
-        .all
+        .all()
         .iter()
         .find(|problem| problem.message.contains("nope"))
         .cloned()
@@ -890,7 +890,7 @@ fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
     while !h
         .app()
         .problem_state
-        .all
+        .all()
         .iter()
         .any(|problem| problem.message.contains("does not receive npc_armor"))
     {
@@ -903,7 +903,7 @@ fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
     let problem = h
         .app()
         .problem_state
-        .all
+        .all()
         .iter()
         .find(|problem| problem.message.contains("does not receive npc_armor"))
         .cloned()
