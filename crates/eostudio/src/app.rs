@@ -312,6 +312,7 @@ fn push_waiting_action(actions: &mut Vec<PendingAfterSave>, action: PendingAfter
 struct ActiveSave {
     token: u64,
     root: String,
+    project_name: String,
     ops: Vec<eostudio_core::project::SaveOp>,
     snapshots: Vec<DocumentSaveSnapshot>,
     excluded: BTreeSet<String>,
@@ -3392,11 +3393,12 @@ impl App {
             return false;
         }
         let excluded: BTreeSet<String> = excluded_paths.iter().cloned().collect();
-        let (ops, revision, seen) = match self.open.as_ref() {
+        let (ops, revision, seen, project_name) = match self.open.as_ref() {
             Some(open) => (
                 open.project.prepare_save_excluding(&excluded),
                 open.project.revision(),
                 open.project.seen_content_tracker(),
+                open.project.manifest.name.clone(),
             ),
             None => return false,
         };
@@ -3406,6 +3408,7 @@ impl App {
         self.save_state.active = Some(ActiveSave {
             token,
             root: root.clone(),
+            project_name,
             ops: ops.clone(),
             snapshots,
             excluded: excluded.clone(),
@@ -3552,6 +3555,21 @@ impl App {
                         format!(
                             "Save failed for the previous project: Could not save {name} ({path}): {message}"
                         ),
+                    );
+                }
+                if let Some((path, message)) = report.failures.first() {
+                    let name = crate::display::changed_path_title(None, path);
+                    let text = format!(
+                        "Could not save the previous project {}: {name} ({path}): {message}\n\nThat project's changes were not saved completely. Open {} again and try saving once its folder is writable and has free disk space.",
+                        active.project_name, active.project_name
+                    );
+                    ui.message_box(
+                        self.form,
+                        &text,
+                        "Save Project",
+                        MessageIcon::Error,
+                        MessageButtons::Ok,
+                        |_| Msg::Help(HelpMsg::MessageBoxClosed),
                     );
                 }
             }

@@ -3021,6 +3021,130 @@ fn r5_old_save_failure_is_reported_and_waiting_exit_continues_after_project_repl
 }
 
 #[test]
+fn r5_old_save_failure_after_switch_shows_message_box() {
+    use crate::dialogs::messages::WorkMsg;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
+    struct RestoreModes(Vec<(PathBuf, u32)>);
+    #[cfg(unix)]
+    impl Drop for RestoreModes {
+        fn drop(&mut self) {
+            for (path, mode) in &self.0 {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(*mode));
+            }
+        }
+    }
+    let temp = TempDir::new("r5-old-save-failure-box");
+    let config = temp.path.join("config");
+    let project_a = temp.path.join("project-a");
+    let project_b = temp.path.join("project-b");
+    fs::create_dir_all(&config).expect("config dir");
+    r5_write_small_project(&project_a, "Project A", "item_a");
+    r5_write_small_project(&project_b, "Project B", "item_b");
+    let _hooks = TestHooks::set(Some(config), Some(project_a.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "Project A load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let item_a = Key::new("item_a").unwrap();
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_a,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc,
+        path: FieldPath::new("name"),
+        value: "A edited before save".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(h.app().save_in_progress_for_test());
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
+    let _ = h.render();
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("switch prompt Don't Save");
+    h.click_widget(dont);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !h
+        .app()
+        .open
+        .as_ref()
+        .is_some_and(|open| open.path == project_b)
+    {
+        assert!(Instant::now() < deadline, "Project B did not open");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let _ = h.render();
+    }
+    let old_item = project_a.join("items/item_a.toml");
+    #[cfg(unix)]
+    let mut restore = Vec::new();
+    #[cfg(unix)]
+    for path in [project_a.clone(), project_a.join("items"), old_item.clone()] {
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        restore.push((path, mode));
+    }
+    #[cfg(unix)]
+    let _restore = RestoreModes(restore);
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&old_item, fs::Permissions::from_mode(0o444))
+            .expect("make old item read-only");
+        fs::set_permissions(project_a.join("items"), fs::Permissions::from_mode(0o555))
+            .expect("make old items folder read-only");
+        fs::set_permissions(&project_a, fs::Permissions::from_mode(0o555))
+            .expect("make old project folder read-only");
+    }
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app().save_in_progress_for_test() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let _ = h.render();
+    assert!(
+        !h.app().save_in_progress_for_test(),
+        "the old save finished"
+    );
+    assert!(
+        h.find::<Button<Msg>>("OK").is_some(),
+        "the failed old save shows the usual error message box"
+    );
+    let labels: Vec<String> = h
+        .widgets::<Label>()
+        .iter()
+        .map(|label| h.ui()[*label].caption().to_owned())
+        .collect();
+    assert!(
+        labels.iter().any(|label| {
+            label.contains("Project A")
+                && !label.contains("Project B")
+                && label.contains("item_a.toml")
+                && label.contains("changes were not saved completely")
+        }),
+        "the message box names the old project and file and says its changes were not saved completely: {labels:?}"
+    );
+    let ok = h.find::<Button<Msg>>("OK").expect("message box OK");
+    h.click_widget(ok);
+    let _ = h.render();
+    let open = h.app().open.as_ref().expect("Project B stays open");
+    assert_eq!(open.path, project_b);
+    r5_assert_no_waiting_actions(&h);
+}
+
+#[test]
 fn r5_other_waiting_actions_are_dropped_after_project_replacement() {
     use crate::dialogs::messages::WorkMsg;
     let temp = TempDir::new("r5-old-save-drop-actions");
