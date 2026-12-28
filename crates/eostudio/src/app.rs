@@ -3492,12 +3492,32 @@ impl App {
         if active.generation != self.open_generation
             || current_root.as_deref() != Some(active.root.as_str())
         {
-            self.log_output(ui, "Finished saving the previous project".to_owned());
-            status::set_message(ui, self.status, "Finished saving the previous project");
+            if report.failures.is_empty() {
+                self.log_output(ui, "Finished saving the previous project".to_owned());
+                status::set_message(ui, self.status, "Finished saving the previous project");
+            } else {
+                status::set_message(ui, self.status, "Save failed");
+                for (path, message) in &report.failures {
+                    let name = crate::display::changed_path_title(None, path);
+                    self.log_output(
+                        ui,
+                        format!(
+                            "Save failed for the previous project: Could not save {name} ({path}): {message}"
+                        ),
+                    );
+                }
+            }
+            let waiting_exit = active
+                .after
+                .iter()
+                .any(|action| matches!(action, PendingAfterSave::Exit { .. }));
             self.save_state.again = false;
             self.save_state.queued_after.clear();
             self.pending_after_save = None;
             self.pending_after_save_excluded.clear();
+            if waiting_exit {
+                self.request_exit(ui);
+            }
             return false;
         }
         let discard_waiting = active.after.iter().any(PendingAfterSave::discards_unsaved);
