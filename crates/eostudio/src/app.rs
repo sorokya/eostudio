@@ -818,6 +818,7 @@ impl Application for App {
         self.capture_active_map_edit(ui);
         self.track_recent_document(ui);
         self.sync_start_visibility(ui);
+        self.check_start_data_changes(ui);
         crate::recovery::on_app_update(self, ui);
     }
 }
@@ -2193,7 +2194,6 @@ impl App {
         ui.activate_panel(panel);
         self.refresh_start_now(ui);
         self.start_state.was_active = true;
-        self.start_timer(ui);
     }
 
     /// Removes the open-project Start page document and stops its timer.
@@ -2211,6 +2211,7 @@ impl App {
         let Some(page) = self.start_page.clone() else {
             return;
         };
+        self.stop_start_timer(ui);
         let model = start::build_model(self);
         let mut geom = std::mem::take(&mut self.start_state.geometry);
         let width = if self.start_state.layout_width > 40 {
@@ -2227,6 +2228,7 @@ impl App {
         self.start_state.geometry = geom;
         self.start_state.model = model;
         self.start_state.fingerprint = start::fingerprint(self);
+        self.start_state.last_refresh = Some(Instant::now());
         #[cfg(test)]
         {
             self.start_refresh_count += 1;
@@ -2250,10 +2252,13 @@ impl App {
         self.start_state.geometry = geom;
     }
 
-    fn start_timer(&mut self, ui: &mut Ui<Msg>) {
+    /// Schedules one single-shot check of the Start page data after `wait`.
+    fn schedule_start_timer(&mut self, ui: &mut Ui<Msg>, wait: Duration) {
         if self.start_state.timer.is_none() {
-            self.start_state.timer =
-                Some(ui.set_timer(start::START_TICK, Msg::Start(crate::msg::StartMsg::Tick)));
+            self.start_state.timer = Some(ui.set_timer(
+                wait.max(Duration::from_millis(10)),
+                Msg::Start(crate::msg::StartMsg::Tick),
+            ));
         }
     }
 
@@ -2283,7 +2288,6 @@ impl App {
                 ui.activate_panel(page.panel);
                 self.refresh_start_now(ui);
                 self.start_state.was_active = true;
-                self.start_timer(ui);
                 start::focus_first(ui, &page);
             }
         }
@@ -2301,10 +2305,34 @@ impl App {
                 self.refresh_start_now(ui);
             }
             self.start_state.was_active = true;
-            self.start_timer(ui);
         } else {
             self.stop_start_timer(ui);
             self.start_state.was_active = false;
+        }
+    }
+
+    /// Looks for changed Start page data once per handled message; if it changed
+    /// less than 250 ms after the last refresh, schedules one single-shot timer
+    /// for the rest of the interval instead of polling.
+    fn check_start_data_changes(&mut self, ui: &mut Ui<Msg>) {
+        if self.start_page.is_none()
+            || ui[self.dock].active_document_id() != Some(welcome::EMPTY_WORKSPACE_ID)
+        {
+            self.stop_start_timer(ui);
+            return;
+        }
+        let fingerprint = start::fingerprint(self);
+        if fingerprint == self.start_state.fingerprint {
+            return;
+        }
+        let elapsed = self
+            .start_state
+            .last_refresh
+            .map_or(start::START_TICK, |last| last.elapsed());
+        if elapsed >= start::START_TICK {
+            self.refresh_start_now(ui);
+        } else if self.start_state.timer.is_none() {
+            self.schedule_start_timer(ui, start::START_TICK - elapsed);
         }
     }
 
@@ -2347,10 +2375,10 @@ impl App {
         match message {
             StartMsg::Resize { width, height } => self.relayout_start(ui, width, height),
             StartMsg::Tick => {
+                self.stop_start_timer(ui);
                 if self.start_page.is_none()
                     || ui[self.dock].active_document_id() != Some(welcome::EMPTY_WORKSPACE_ID)
                 {
-                    self.stop_start_timer(ui);
                     self.start_state.was_active = false;
                     return;
                 }

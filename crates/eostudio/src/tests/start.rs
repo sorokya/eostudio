@@ -654,8 +654,28 @@ fn start_page_build_button_records_target_result() {
 #[test]
 fn start_page_refreshes_only_while_visible_and_at_a_bounded_rate() {
     let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-refresh");
+    // Let any one-shot scheduled by the project-open data settle, then check idle.
+    h.run_timers_after(Duration::from_millis(400));
+    settle(&mut h);
     let start_count = h.app().start_refresh_count;
     assert!(start_count >= 1, "the start page refreshed when shown");
+    assert!(
+        h.app().start_state.timer.is_none(),
+        "an idle page has no repeating timer"
+    );
+    let idle_messages = h.app().handled_messages;
+    h.run_timers_after(Duration::from_millis(1000));
+    settle(&mut h);
+    assert!(
+        h.app().start_state.timer.is_none(),
+        "an idle visible Start page has no timer"
+    );
+    assert_eq!(
+        h.app().handled_messages,
+        idle_messages,
+        "an idle visible Start page sends no messages or redraw work"
+    );
+    assert_eq!(h.app().start_refresh_count, start_count);
 
     // A project change while visible refreshes once on the next tick; idle ticks do nothing.
     let project = h.app().open.as_ref().expect("project").project.clone();
@@ -727,6 +747,7 @@ fn start_page_refreshes_only_while_visible_and_at_a_bounded_rate() {
         hidden_count + 1,
         "showing the Start page refreshes it once"
     );
+    assert!(h.app().start_state.timer.is_none());
     let project = h.app().open.as_ref().expect("project").project.clone();
     let command =
         eostudio_core::edit::create_record_command(&project, "items").expect("create item command");
@@ -734,8 +755,17 @@ fn start_page_refreshes_only_while_visible_and_at_a_bounded_rate() {
         command,
         coalesce: false,
     }));
+    settle(&mut h);
+    assert!(
+        h.app().start_state.timer.is_some(),
+        "a change within 250 ms schedules one single-shot timer"
+    );
     h.run_timers_after(Duration::from_millis(300));
     settle(&mut h);
+    assert!(
+        h.app().start_state.timer.is_none(),
+        "the delayed timer fires once and is cleared"
+    );
     assert_eq!(h.app().start_refresh_count, hidden_count + 2);
     // Several rapid changes in one interval still refresh at most once per interval.
     for _ in 0..8 {

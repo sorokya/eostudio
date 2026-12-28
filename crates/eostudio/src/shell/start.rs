@@ -148,6 +148,7 @@ pub struct StartState {
     pub geometry: StartGeometry,
     pub fingerprint: u64,
     pub was_active: bool,
+    pub last_refresh: Option<std::time::Instant>,
     pub layout_width: i32,
     pub layout_height: i32,
 }
