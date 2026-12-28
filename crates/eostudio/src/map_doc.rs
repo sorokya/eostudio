@@ -34,7 +34,7 @@ use eostudio_render::map::{
     MapRenderOptions, MapSceneCache, MapSpatialIndex, OPACITY_MAX, OPACITY_MIN, PreviewEntityKind,
     SPEC_OPACITY_DEFAULT, WARP_HOVER_FILL_ALPHA, WalkabilityKind, WalkabilityOverlay, WarpStyle,
     effective_spec_opacity, group_marker_sprite, stack_badge_ref, tile_to_view, view_to_tile,
-    warp_fill_marker_ref,
+    warp_fill_marker_ref, warp_outline_marker_ref,
 };
 use eostudio_render::{
     BitmapRef, BitmapSource, Blend, Camera, Clock, Direction, IRect, Line, NpcAction, Scene,
@@ -2093,14 +2093,59 @@ fn tile_center_view(tile: (i32, i32)) -> (i32, i32) {
     (origin.0 + 32, origin.1 + 16)
 }
 
-fn push_tile_outline(scene: &mut Scene, tile: (i32, i32), color: [u8; 3], alpha: u8) {
-    let origin = tile_to_view((0, 0), tile);
-    let top = (origin.0 + 32, origin.1);
-    let right = (origin.0 + 64, origin.1 + 16);
-    let bottom = (origin.0 + 32, origin.1 + 32);
-    let left = (origin.0, origin.1 + 16);
-    for (a, b) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
-        scene.lines.push(Line::new(a, b, color, alpha));
+const WARP_HOVER_DARK: [u8; 3] = [24, 24, 34];
+
+fn push_parallel_segment(
+    scene: &mut Scene,
+    a: (f64, f64),
+    b: (f64, f64),
+    nx: f64,
+    ny: f64,
+    offset: f64,
+    color: [u8; 3],
+    bounds: (f64, f64, f64, f64),
+) {
+    let start = (
+        (a.0 + nx * offset).round() as i32,
+        (a.1 + ny * offset).round() as i32,
+    );
+    let end = (
+        (b.0 + nx * offset).round() as i32,
+        (b.1 + ny * offset).round() as i32,
+    );
+    if let Some((clipped_start, clipped_end)) = clip_segment_to_view(start, end, bounds) {
+        scene
+            .lines
+            .push(Line::new(clipped_start, clipped_end, color, 255));
+    }
+}
+
+/// A two-pixel warp-colour line with a one-pixel dark edge on each side.
+#[allow(clippy::too_many_arguments)]
+fn append_warp_line(
+    scene: &mut Scene,
+    start: (i32, i32),
+    end: (i32, i32),
+    color: [u8; 3],
+    bounds: (f64, f64, f64, f64),
+) {
+    let dx = f64::from(end.0 - start.0);
+    let dy = f64::from(end.1 - start.1);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 0.5 {
+        return;
+    }
+    let nx = -dy / len;
+    let ny = dx / len;
+    let a = (f64::from(start.0), f64::from(start.1));
+    let b = (f64::from(end.0), f64::from(end.1));
+    for (offset, line_color) in [
+        (-2.0, WARP_HOVER_DARK),
+        (-1.0, color),
+        (0.0, color),
+        (1.0, WARP_HOVER_DARK),
+    ] {
+        push_parallel_segment(scene, a, b, nx, ny, offset, line_color, bounds);
     }
 }
 
@@ -2113,9 +2158,17 @@ fn append_tile_warp_highlight(scene: &mut Scene, tile: (i32, i32), style: WarpSt
         flip_x: false,
         blend: Blend::Alpha(WARP_HOVER_FILL_ALPHA),
     });
-    push_tile_outline(scene, tile, style.color_rgb(), 255);
+    scene.sprites.push(Sprite {
+        src: warp_outline_marker_ref(style.color),
+        src_rect: None,
+        dst: origin,
+        flip_x: false,
+        blend: Blend::Keyed,
+    });
 }
 
+/// Small arrow head at `tip` pointing from `from` towards `to`.
+#[allow(clippy::too_many_arguments)]
 fn append_warp_arrow(
     scene: &mut Scene,
     tip: (i32, i32),
@@ -2123,6 +2176,7 @@ fn append_warp_arrow(
     to: (i32, i32),
     color: [u8; 3],
     zoom: u16,
+    bounds: (f64, f64, f64, f64),
 ) {
     let dx = f64::from(to.0 - from.0);
     let dy = f64::from(to.1 - from.1);
@@ -2147,8 +2201,8 @@ fn append_warp_arrow(
         (base.0 + uy * half_width).round() as i32,
         (base.1 - ux * half_width).round() as i32,
     );
-    scene.lines.push(Line::new(tip, left, color, 255));
-    scene.lines.push(Line::new(tip, right, color, 255));
+    append_warp_line(scene, tip, left, color, bounds);
+    append_warp_line(scene, tip, right, color, bounds);
 }
 
 fn append_warp_hover_overlay(
@@ -2177,17 +2231,34 @@ fn append_warp_hover_overlay(
         }
         let start = tile_center_view(link.warp_tile);
         let end = tile_center_view(link.dest_tile);
-        if let Some((a, b)) = clip_segment_to_view(start, end, bounds) {
-            scene
-                .lines
-                .push(Line::new(a, b, link.style.color_rgb(), 220));
-            if !inside {
-                append_warp_arrow(scene, b, start, end, link.style.color_rgb(), doc.zoom);
-            }
+        append_warp_line(scene, start, end, link.style.color_rgb(), bounds);
+        if inside {
+            append_warp_arrow(
+                scene,
+                end,
+                start,
+                end,
+                link.style.color_rgb(),
+                doc.zoom,
+                bounds,
+            );
+        } else if let Some((_, border)) = clip_segment_to_view(start, end, bounds) {
+            append_warp_arrow(
+                scene,
+                border,
+                start,
+                end,
+                link.style.color_rgb(),
+                doc.zoom,
+                bounds,
+            );
         }
     }
     for link in &incoming {
         append_tile_warp_highlight(scene, link.warp_tile, link.style);
+        let start = tile_center_view(link.warp_tile);
+        let end = tile_center_view(link.dest_tile);
+        append_warp_line(scene, start, end, link.style.color_rgb(), bounds);
     }
 }
 

@@ -25,7 +25,7 @@ use eostudio_render::map::{
     BLANK_PREVIEW_MARKER, EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE,
     STACK_BADGE_BASE, WALKABILITY_BLOCKED_MARKER, WALKABILITY_NPCS_BLOCKED_MARKER,
     WALKABILITY_UNREACHABLE_MARKER, WARP_INVALID_COLOR, WARP_INVALID_MARKER, WARP_PALETTE,
-    warp_fill_marker_color, warp_marker_parts,
+    warp_fill_marker_color, warp_marker_parts, warp_outline_marker_color,
 };
 use eostudio_render::types::{CHARACTER_CELL_GFX, ComposeCache, ComposeLayer};
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
@@ -88,6 +88,9 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
     if let Some(color) = warp_fill_marker_color(r.id) {
         return Some(Arc::new(warp_fill_art(color)));
     }
+    if let Some(color) = warp_outline_marker_color(r.id) {
+        return Some(Arc::new(warp_outline_art(color)));
+    }
     if let Some((color, pattern)) = warp_marker_parts(r.id) {
         return Some(Arc::new(warp_marker_art(color, pattern)));
     }
@@ -110,6 +113,99 @@ fn warp_fill_art(color_index: u8) -> Rgba8 {
             if dx + 2 * dy <= 64 {
                 image.set_pixel(x as u32, y as u32, [color[0], color[1], color[2], 255]);
             }
+        }
+    }
+    image
+}
+
+/// 64x32 tile diamond ring: one-pixel dark outer edge with a two-pixel colour
+/// outline inside it (transparent black elsewhere, drawn with a keyed blend).
+fn warp_outline_art(color_index: u8) -> Rgba8 {
+    let color = WARP_PALETTE[usize::from(color_index) % WARP_PALETTE.len()];
+    let dark = [24u8, 24, 34];
+    let inside = |x: i32, y: i32| -> bool {
+        if !(0..64).contains(&x) || !(0..32).contains(&y) {
+            return false;
+        }
+        let dx = ((2 * x + 1) - 64).abs();
+        let dy = ((2 * y + 1) - 32).abs();
+        dx + 2 * dy <= 64
+    };
+    let mut is_inside = [[false; 64]; 32];
+    for (y, row) in is_inside.iter_mut().enumerate() {
+        for (x, value) in row.iter_mut().enumerate() {
+            *value = inside(x as i32, y as i32);
+        }
+    }
+    let mut dark_mask = [[false; 64]; 32];
+    let mut color_mask = [[false; 64]; 32];
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            if !is_inside[y as usize][x as usize] {
+                continue;
+            }
+            if [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .any(|(dx, dy)| !inside(x + dx, y + dy))
+            {
+                dark_mask[y as usize][x as usize] = true;
+            }
+        }
+    }
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            if !is_inside[y as usize][x as usize] || dark_mask[y as usize][x as usize] {
+                continue;
+            }
+            let near_dark = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .any(|(dx, dy)| {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    (0..64).contains(&nx)
+                        && (0..32).contains(&ny)
+                        && dark_mask[ny as usize][nx as usize]
+                });
+            if near_dark {
+                color_mask[y as usize][x as usize] = true;
+            }
+        }
+    }
+    // Second colour ring just inside the first for a two-pixel outline.
+    let first = color_mask;
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            if !is_inside[y as usize][x as usize]
+                || dark_mask[y as usize][x as usize]
+                || first[y as usize][x as usize]
+            {
+                continue;
+            }
+            let near_color = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .any(|(dx, dy)| {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    (0..64).contains(&nx)
+                        && (0..32).contains(&ny)
+                        && first[ny as usize][nx as usize]
+                });
+            if near_color {
+                color_mask[y as usize][x as usize] = true;
+            }
+        }
+    }
+    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+    for y in 0..32u32 {
+        for x in 0..64u32 {
+            let pixel = if dark_mask[y as usize][x as usize] {
+                dark
+            } else if color_mask[y as usize][x as usize] {
+                color
+            } else {
+                continue;
+            };
+            image.set_pixel(x, y, [pixel[0], pixel[1], pixel[2], 255]);
         }
     }
     image

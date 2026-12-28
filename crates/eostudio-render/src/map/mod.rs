@@ -146,8 +146,25 @@ pub fn stack_badge_ref(count: usize) -> BitmapRef {
 /// Synthetic resource id base for a warp-colour landing-tile fill diamond
 /// (one per palette colour) inside [`EDITOR_MARKER_GFX`].
 pub const WARP_FILL_MARKER_BASE: u32 = 170;
-/// Alpha of the light landing-tile fill under a hovered local warp.
-pub const WARP_HOVER_FILL_ALPHA: u8 = 72;
+/// Alpha of the light landing-tile fill under a hovered local warp (about 35%).
+pub const WARP_HOVER_FILL_ALPHA: u8 = 90;
+/// Synthetic resource id base for a warp-colour landing-tile outline ring:
+/// a dark outer edge with a two-pixel colour border.
+pub const WARP_OUTLINE_MARKER_BASE: u32 = 182;
+
+/// Synthetic bitmap reference for the two-pixel landing-tile outline ring.
+pub fn warp_outline_marker_ref(color: u8) -> BitmapRef {
+    BitmapRef::new(
+        EDITOR_MARKER_GFX,
+        WARP_OUTLINE_MARKER_BASE + u32::from(color % WARP_COLOR_COUNT as u8),
+    )
+}
+
+/// Parses a landing-tile outline resource id into its palette colour.
+pub fn warp_outline_marker_color(id: u32) -> Option<u8> {
+    let offset = id.checked_sub(WARP_OUTLINE_MARKER_BASE)?;
+    (offset < WARP_COLOR_COUNT as u32).then_some(offset as u8)
+}
 
 /// Synthetic bitmap reference for a light fill of a warp landing tile.
 pub fn warp_fill_marker_ref(color: u8) -> BitmapRef {

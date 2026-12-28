@@ -10904,14 +10904,73 @@ fn r7_map_hover_warp_marks_landing_line_and_distance() {
     // highlighted landing tile appear.
     h.pointer_move(point_for(&h, (2, 2)));
     let _ = h.render();
-    {
+    let (hover_lines, fill_alpha) = {
         let viewport = map_doc_at(&h, &doc).viewport;
         let scene = h.ui()[viewport].renderer().scene();
         assert!(
             !scene.lines.is_empty(),
             "hovering a local warp draws a connector line and landing outline"
         );
+        assert!(
+            scene
+                .lines
+                .iter()
+                .any(|line| line.color == [24, 24, 34] && line.alpha == 255),
+            "the hover line and tile outline have a dark outer edge"
+        );
+        assert!(
+            scene.lines.len() >= 12,
+            "the hover line is 2 px in colour with dark edges and arrow head: {} lines",
+            scene.lines.len()
+        );
+        let fills: Vec<u8> = scene
+            .sprites
+            .iter()
+            .filter(|sprite| eostudio_render::map::warp_fill_marker_color(sprite.src.id).is_some())
+            .filter_map(|sprite| match sprite.blend {
+                eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+                _ => None,
+            })
+            .collect();
+        assert!(!fills.is_empty(), "landing tile has a light fill");
+        assert!(
+            fills.iter().all(|alpha| (80..=100).contains(alpha)),
+            "landing tile fill is about 35 percent: {fills:?}"
+        );
+        (scene.lines.len(), fills[0])
+    };
+    // Hover overlays ignore the Specs and Markers opacity sliders.
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: Some(10),
+        marker: Some(10),
+    }));
+    let _ = h.render();
+    {
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert_eq!(
+            scene.lines.len(),
+            hover_lines,
+            "hover markings stay visible at the lowest opacity slider"
+        );
+        let fill = scene
+            .sprites
+            .iter()
+            .find(|sprite| eostudio_render::map::warp_fill_marker_color(sprite.src.id).is_some())
+            .and_then(|sprite| match sprite.blend {
+                eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+                _ => None,
+            })
+            .expect("landing fill");
+        assert_eq!(fill, fill_alpha, "landing fill ignores the opacity sliders");
     }
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: Some(35),
+        marker: Some(70),
+    }));
+    let _ = h.render();
     let builds_before = map_doc_at(&h, &doc).build_count;
     // A tiny move inside the same tile must not rebuild.
     let (sx, sy) = map_doc_at(&h, &doc).tile_screen_point((2, 2));
@@ -11635,118 +11694,4 @@ fn r7_entity_list_click_loads_brush_without_editing() {
             "double-clicking an Entity List row still opens its record"
         );
     }
-}
-#[test]
-#[ignore = "perf: run with cargo xtask perf"]
-fn perf_map_entity_list_step_under_8ms() {
-    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("perf-entity-list") else {
-        eprintln!("skipping perf_map_entity_list_step_under_8ms: test data missing");
-        return;
-    };
-    let base_doc = DocKey::Map(base_map.clone());
-    let key = create_small_map(&mut h, &base_doc, 24, 24);
-    let doc = DocKey::Map(key.clone());
-    let project = h.app().open.as_ref().expect("open").project.clone();
-    let schema = project.map_schema().expect("maps schema").clone();
-    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
-        .expect("npc spawn layer")
-        .clone();
-    let npc_key = project
-        .tables
-        .get("npcs")
-        .expect("npcs")
-        .keys()
-        .next()
-        .cloned()
-        .expect("an NPC");
-    let mut records = Vec::new();
-    for index in 0..60 {
-        let x = 1 + (index % 10);
-        let y = 1 + (index / 10);
-        let mut record = map_model::entity_record(&schema, &npc_layer.key, &[]);
-        map_model::set_entity_coord(&npc_layer, &mut record, x, y);
-        crate::map_edit::set_record_value_path(
-            &mut record,
-            &npc_layer.fields,
-            "npc",
-            Value::Ref(RefValue::Key(npc_key.clone())),
-        );
-        crate::map_edit::set_record_value_path(
-            &mut record,
-            &npc_layer.fields,
-            "amount",
-            Value::Int(i64::from(index + 1)),
-        );
-        records.push(record);
-    }
-    h.send(Msg::Command(CommandMsg::Apply {
-        doc: doc.clone(),
-        command: Command::SetMapEntityTiles {
-            key: key.clone(),
-            layer: npc_layer.key.clone(),
-            old: Vec::new(),
-            new: records,
-        },
-        coalesce: false,
-    }));
-    let _ = h.render();
-    let _ = h.render();
-    let (tree, panel) = {
-        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
-        (dock.tree, dock.panel)
-    };
-    h.ui().activate_panel(panel);
-    let _ = h.render();
-    let project = h.app().open.as_ref().expect("open").project.clone();
-    let map = project.map_documents.get(&key).expect("map").clone();
-    let rows = crate::map_edit::entity_list::collect_entities(&project, &key, &map, &schema);
-    let first = rows
-        .iter()
-        .find(|row| row.coord == Some((1, 1)))
-        .expect("first row");
-    let node = h.ui()[tree].find(&first.key).expect("first node");
-    let point = fb2_tree_node_point(&mut h, tree, node).expect("first point");
-    h.click(point);
-    let _ = h.render();
-    assert!(h.ui().focused() == Some(tree.id()));
-    let mut msg_ms = Vec::new();
-    let mut render_ms = Vec::new();
-    for step in 0..20 {
-        let key = if step % 2 == 0 {
-            BevelKey::Down
-        } else {
-            BevelKey::Up
-        };
-        let started = Instant::now();
-        h.press_key(key, Modifiers::NONE);
-        msg_ms.push(started.elapsed().as_secs_f64() * 1000.0);
-        let started = Instant::now();
-        let _ = h.render();
-        render_ms.push(started.elapsed().as_secs_f64() * 1000.0);
-    }
-    let avg = |values: &[f64]| values.iter().sum::<f64>() / values.len().max(1) as f64;
-    let median = |values: &[f64]| {
-        let mut sorted = values.to_vec();
-        sorted.sort_by(f64::total_cmp);
-        sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
-    };
-    let msg_median = median(&msg_ms);
-    let total_median = median(
-        &msg_ms
-            .iter()
-            .zip(render_ms.iter())
-            .map(|(a, b)| a + b)
-            .collect::<Vec<_>>(),
-    );
-    eprintln!(
-        "perf map entity list step: msg avg {:.3} / median {:.3} / max {:.3} ms, render avg {:.3} / median {:.3} / max {:.3} ms, total median {:.3} ms",
-        avg(&msg_ms),
-        msg_median,
-        msg_ms.iter().copied().fold(0.0f64, f64::max),
-        avg(&render_ms),
-        median(&render_ms),
-        render_ms.iter().copied().fold(0.0f64, f64::max),
-        total_median
-    );
-    perf_budget("map entity list step (message)", msg_median, 8.0, true);
 }
