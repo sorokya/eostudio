@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use bevel::{
-    Align, Anchors, Bevel, Button, Canvas, CompletionContext, CompletionItem, CompletionKind,
+    Align, Bevel, Button, Canvas, CompletionContext, CompletionItem, CompletionKind,
     CompletionStyle, DockPanel, GroupBox, Handle, Image, Label, Memo, MouseButton, MouseKind,
     Panel, PickList, PickRow, Point, ScrollBars, ScrollBox, Ui,
 };
@@ -540,7 +540,6 @@ pub struct HelpDoc {
     pub info: Handle<Label>,
     pub title_label: Handle<Label>,
     pub preview_width: i32,
-    pub preview_height: i32,
     pub preview: Vec<PreviewLine>,
     /// Text of the link that opened this page, shown on `<title>` lines.
     pub title_text: Option<String>,
@@ -908,7 +907,6 @@ pub fn build_help_document(
         info,
         title_label,
         preview_width: HELP_PREVIEW_PANEL_WIDTH,
-        preview_height: 200,
         preview: Vec::new(),
         title_text,
         icon: load_help_icon(source),
@@ -1339,18 +1337,6 @@ impl App {
                         self.log_output(ui, message);
                     }
                     Err(error) => status::set_message(ui, self.status, error),
-                }
-            }
-            HelpDocMsg::PreviewResize { doc, width, height } => {
-                if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
-                    && let Some(help) = document.help.as_mut()
-                    && width > 0
-                    && (help.preview_width != width || help.preview_height != height)
-                {
-                    help.preview_width = width;
-                    help.preview_height = height;
-                    refresh_help_preview(ui, help);
-                    scroll_preview_to_caret(ui, help);
                 }
             }
             HelpDocMsg::PreviewClick { doc, x, y } => {

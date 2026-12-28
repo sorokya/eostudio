@@ -541,6 +541,7 @@ pub enum SchemaMsg {
 pub enum AddFieldOption {
     Label,
     Name,
+    Parent,
     Type,
     Ref,
     Group,
@@ -1865,12 +1866,6 @@ pub enum HelpDocMsg {
     TextChanged { doc: DocKey, text: String },
     /// A link line in the rendered help preview was clicked.
     PreviewClick { doc: DocKey, x: i32, y: i32 },
-    /// The preview pane was resized; rewrap the rendered page to fit it.
-    PreviewResize {
-        doc: DocKey,
-        width: i32,
-        height: i32,
-    },
     /// The source caret moved; keep the preview on the matching line.
     CaretMoved { doc: DocKey, caret: usize },
     /// Open the page picker for the Insert Link button.

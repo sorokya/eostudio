@@ -307,6 +307,67 @@ fn r4_text_editor_screenshots() {
             h.send(Msg::Menu(MenuMsg::Save));
         }
         shot(&mut h, "formulas");
+        // A formula with a mistake: squiggle and a Problems entry.
+        if let Some(row) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::Formulas)
+            .and_then(|document| document.formula.as_ref())
+            .and_then(|formula| {
+                formula
+                    .items
+                    .iter()
+                    .position(|(field, _)| field.to_string() == "hit_rate")
+            })
+        {
+            h.send(Msg::Formula(FormulaMsg::Select {
+                doc: DocKey::Formulas,
+                row,
+            }));
+            h.send(Msg::Formula(FormulaMsg::ExpressionChanged {
+                doc: DocKey::Formulas,
+                text: "accuracy + nope".to_owned(),
+            }));
+            let _ = h.render();
+            h.run_timers_after(Duration::from_millis(300));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !h
+                .app()
+                .problem_state
+                .all
+                .iter()
+                .any(|problem| problem.code == eostudio_core::validate::FORMULA_UNKNOWN_NAME)
+            {
+                if Instant::now() >= deadline {
+                    break;
+                }
+                let _ = h.wait_for_message(Duration::from_millis(100));
+            }
+            let category =
+                crate::display::problem_category(eostudio_core::validate::FORMULA_UNKNOWN_NAME);
+            if let Some(index) = h
+                .app()
+                .problem_state
+                .rule_categories
+                .iter()
+                .position(|name| name == &category)
+            {
+                h.send(Msg::Problems(crate::msg::ProblemsMsg::SetRuleFilter(Some(
+                    index + 1,
+                ))));
+            }
+            shot(&mut h, "formulas-mistake");
+            h.send(Msg::Problems(crate::msg::ProblemsMsg::ClearFilters));
+            // Put the formula back and save so closing the documents needs no prompt.
+            h.send(Msg::Formula(FormulaMsg::ResetDefault {
+                doc: DocKey::Formulas,
+            }));
+            let _ = h.render();
+            h.send(Msg::Menu(MenuMsg::Save));
+            let _ = h.render();
+            h.run_timers_after(Duration::from_millis(300));
+        }
         m47_v1_close_all_docs(&mut h);
 
         // Client Strings translator view.
@@ -325,12 +386,49 @@ fn r4_text_editor_screenshots() {
         shot(&mut h, "help");
         m47_v1_close_all_docs(&mut h);
 
-        // Schema fields table.
+        // Schema fields table and the Add Field dialog.
         let schema = DocKey::Schema("items".to_owned());
-        h.send(Msg::Document(DocumentMsg::Open(schema)));
+        h.send(Msg::Document(DocumentMsg::Open(schema.clone())));
         let _ = h.render();
         let _ = h.render();
         shot(&mut h, "schema");
+        h.send(Msg::Schema(crate::msg::SchemaMsg::AddField {
+            doc: schema.clone(),
+            name: None,
+        }));
+        let _ = h.render();
+        h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+            doc: schema.clone(),
+            key: crate::msg::AddFieldOption::Label,
+            value: "Mana Regen".to_owned(),
+        }));
+        h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+            doc: schema.clone(),
+            key: crate::msg::AddFieldOption::Ref,
+            value: "spells".to_owned(),
+        }));
+        h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+            doc: schema.clone(),
+            key: crate::msg::AddFieldOption::Store,
+            value: "vanilla".to_owned(),
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        assert!(
+            h.app()
+                .documents
+                .iter()
+                .find(|document| document.key == schema)
+                .and_then(|document| document.schema_doc.as_ref())
+                .is_some_and(|state| state.add_field_dialog.is_some()),
+            "Add Field dialog is open for the review picture"
+        );
+        shot(&mut h, "schema-add-field");
+        h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldResult {
+            doc: schema.clone(),
+            result: bevel::ModalResult::Cancel,
+        }));
+        let _ = h.render();
         m47_v1_close_all_docs(&mut h);
     }
 }

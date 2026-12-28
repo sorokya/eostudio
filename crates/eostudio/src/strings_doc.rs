@@ -151,6 +151,7 @@ pub struct StringsDoc {
     pub sort_button: Handle<Button<Msg>>,
     /// Detail pane below the grid for the selected cell's full text.
     pub detail_group: Handle<GroupBox>,
+    #[allow(dead_code)] // read by review tests
     pub detail_splitter: Handle<Splitter>,
     pub detail_label: Handle<Label>,
     pub detail_editor: Handle<Memo<Msg>>,
