@@ -1252,6 +1252,7 @@ fn rebuild_map_diff(
                 preview: None,
                 hidden_entity_layers: Vec::new(),
                 walkability: None,
+                warp_styles: None,
             };
             let mut hooks = EmptyMapHooks;
             map_scene(

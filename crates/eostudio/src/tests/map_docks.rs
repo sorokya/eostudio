@@ -74,8 +74,8 @@ fn r5_entity_list_rows_use_one_format_and_refill_time_shows_seconds() {
 
     let mut saw_warp = false;
     let mut saw_stack = false;
-    for map in project.map_documents.values() {
-        for row in entity_list::collect_entities(&project, map, schema) {
+    for (map_key, map) in &project.map_documents {
+        for row in entity_list::collect_entities(&project, map_key, map, schema) {
             if let Some((x, y)) = row.coord {
                 assert_eq!(
                     row.detail(),
@@ -135,7 +135,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     let map_key = find_town_map(&imported).expect("a town map");
     let schema = imported.map_schema().expect("maps schema").clone();
     let map = imported.map_documents.get(&map_key).expect("town map");
-    let expected_rows = entity_list::collect_entities(&imported, map, &schema);
+    let expected_rows = entity_list::collect_entities(&imported, &map_key, map, &schema);
     assert!(!expected_rows.is_empty(), "the town map has entities");
     let npc_row = expected_rows
         .iter()
@@ -262,6 +262,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     let row_key = {
         let rows = entity_list::collect_entities(
             &h.app().open.as_ref().expect("open project").project,
+            &map_key,
             &h.app()
                 .open
                 .as_ref()
@@ -303,7 +304,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     let stack_doc = m47_v1_open_map(&mut h, &stack_key);
     let _ = h.render();
     let rows =
-        entity_list::collect_entities(&imported, &imported.map_documents[&stack_key], &schema);
+        entity_list::collect_entities(&imported, &stack_key, &imported.map_documents[&stack_key], &schema);
     let stack_row = rows
         .iter()
         .find(|row| row.coord == Some(stack_tile) && row.members.len() == stack_count)
@@ -797,6 +798,7 @@ fn m7_c_chest_without_spec_live_validation_and_screenshot() {
     // The Entity List dock also picked up the new entity live.
     let rows_after = entity_list::collect_entities(
         &h.app().open.as_ref().expect("open project").project,
+        &map_key,
         &h.app()
             .open
             .as_ref()
@@ -1455,7 +1457,7 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
     let imported = import_test_project_with_client(&server, &client_dir, &project_dir);
     let map_key = find_town_map(&imported).expect("a town map");
     let schema = imported.map_schema().expect("maps schema").clone();
-    let rows = entity_list::collect_entities(&imported, &imported.map_documents[&map_key], &schema);
+    let rows = entity_list::collect_entities(&imported, &map_key, &imported.map_documents[&map_key], &schema);
     let first_row = rows
         .iter()
         .find(|row| row.coord.is_some())
@@ -2498,6 +2500,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     let _ = h.render();
     let warp_row = entity_list::collect_entities(
         &h.app().open.as_ref().unwrap().project,
+        &source_key,
         &h.app().open.as_ref().unwrap().project.map_documents[&source_key],
         &schema,
     )
@@ -2588,6 +2591,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     let _ = h.render();
     let rows = entity_list::collect_entities(
         &h.app().open.as_ref().unwrap().project,
+        &source_key,
         &h.app().open.as_ref().unwrap().project.map_documents[&source_key],
         &schema,
     );

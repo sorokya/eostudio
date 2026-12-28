@@ -782,7 +782,7 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
     }
     // Entity List warp rows use the source tile first and plain destination names.
     for (key, map) in &project.map_documents {
-        let rows = crate::map_edit::entity_list::collect_entities(&project, map, &schema);
+        let rows = crate::map_edit::entity_list::collect_entities(&project, key, map, &schema);
         if rows
             .iter()
             .any(|row| row.description.starts_with("Warp to "))

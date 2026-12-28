@@ -378,10 +378,12 @@ pub(crate) fn append_entity_records(
         Some("warp") => preview.markers.push(PreviewMarker {
             tile,
             kind: EditorOverlayKind::Warp,
+            style: Some(eostudio_render::map::WarpStyle::default()),
         }),
         Some("sign") => preview.markers.push(PreviewMarker {
             tile,
             kind: EditorOverlayKind::Sign,
+            style: None,
         }),
         _ => {}
     }

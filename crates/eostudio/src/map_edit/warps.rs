@@ -17,8 +17,10 @@ use eostudio_core::edit::Command;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
     MapDocument as CoreMapDocument, entity_cell_records, entity_coord, entity_coord_triples,
-    entity_layer_by_role, grid_cell, map_height, map_width, set_entity_coord,
+    entity_layer_by_role, entity_layer_records, grid_cell, map_height, map_width,
+    set_entity_coord,
 };
+use eostudio_render::map::{WarpDest, WarpStyle, assign_warp_styles};
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{EntityLayerDef, Field, FieldRef, FieldType, Schema};
@@ -27,6 +29,42 @@ use crate::app::App;
 use crate::documents::DocKey;
 use crate::map_edit::set_record_value_path;
 use crate::msg::{MapMsg, Msg};
+
+/// Computes the stable marker styles for every warp record of `map`, in
+/// warp-layer record order, from the project's map keys and destinations.
+pub fn map_warp_styles(
+    project: &Project,
+    schema: &Schema,
+    map_key: &Key,
+    map: &CoreMapDocument,
+) -> Vec<WarpStyle> {
+    let Some(layer) = entity_layer_by_role(schema, "warp") else {
+        return Vec::new();
+    };
+    let records = entity_layer_records(map, &layer.key);
+    let mut owned: Vec<(Option<Key>, (i32, i32), bool)> = Vec::with_capacity(records.len());
+    for record in records {
+        let mut entry = (None, (0, 0), false);
+        if let Some(triple) = entity_coord_triples(layer, record)
+            .into_iter()
+            .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
+            && let RefValue::Key(target) = triple.map
+        {
+            let valid = project.map_documents.contains_key(&target);
+            entry = (Some(target), (triple.x, triple.y), valid);
+        }
+        owned.push(entry);
+    }
+    let destinations: Vec<WarpDest<'_>> = owned
+        .iter()
+        .map(|(dest_map, dest_tile, valid)| WarpDest {
+            dest_map: dest_map.as_ref().map(Key::as_str),
+            dest_tile: *dest_tile,
+            valid_destination: *valid,
+        })
+        .collect();
+    assign_warp_styles(map_key.as_str(), &destinations)
+}
 
 /// A warp found on a tile.
 #[derive(Debug, Clone)]

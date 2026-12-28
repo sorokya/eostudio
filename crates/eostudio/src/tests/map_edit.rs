@@ -2117,7 +2117,7 @@ fn fb_mapdata_sign_text_form_list_and_screenshot() {
     );
 
     // Entity List shows both title and message from the decoded record.
-    let rows = crate::map_edit::entity_list::collect_entities(&project, &map, &schema);
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &map_key, &map, &schema);
     let sign_row = rows
         .iter()
         .find(|row| {
@@ -3185,6 +3185,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
     // ---- Entity List: real icons, selection preserved across a refresh ----
     let entity_rows = crate::map_edit::entity_list::collect_entities(
         &project,
+        &town_key,
         project.map_documents.get(&town_key).expect("town map"),
         &schema,
     );
@@ -5200,10 +5201,6 @@ fn r2_maps_hiding_warps_or_signs_clears_markers_in_other_open_maps() {
         h.send(Msg::Document(DocumentMsg::Activate(doc_a.clone())));
         let _ = h.render();
         let _ = h.render();
-        let marker = match role {
-            "warp" => eostudio_render::EditorOverlayKind::Warp.marker_ref(),
-            _ => eostudio_render::EditorOverlayKind::Sign.marker_ref(),
-        };
         let marker_count = |h: &mut Harness<App>, doc: &DocKey| {
             let viewport = map_doc_at(h, doc).viewport;
             h.ui()[viewport]
@@ -5211,7 +5208,14 @@ fn r2_maps_hiding_warps_or_signs_clears_markers_in_other_open_maps() {
                 .scene()
                 .sprites
                 .iter()
-                .filter(|sprite| sprite.src == marker)
+                .filter(|sprite| match role {
+                    "warp" => {
+                        sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                            && sprite.src.id >= eostudio_render::map::WARP_MARKER_BASE
+                            && sprite.src.id <= eostudio_render::map::WARP_INVALID_MARKER
+                    }
+                    _ => sprite.src == eostudio_render::EditorOverlayKind::Sign.marker_ref(),
+                })
                 .count()
         };
         assert!(
@@ -10678,5 +10682,148 @@ fn r5_down_wall_keeps_tile_preview_and_minimap_picture() {
     assert!(
         minimap_colored > 100,
         "the minimap still draws the map picture after switching to Down Wall: {minimap_colored} colored pixels"
+    );
+}
+#[test]
+fn r7_map_warp_colors_cache_and_entity_list_swatches() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warp-colors") else {
+        eprintln!("skipping r7 warp colors test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let make_warp = |x: i32,
+                     y: i32,
+                     dest: Option<&Key>,
+                     dx: i32,
+                     dy: i32| {
+        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+        if let Some(dest) = dest {
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.map",
+                Value::Ref(RefValue::Key(dest.clone())),
+            );
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.x",
+                Value::Int(i64::from(dx)),
+            );
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.y",
+                Value::Int(i64::from(dy)),
+            );
+        }
+        record
+    };
+    let records = vec![
+        make_warp(0, 0, Some(&base_map), 5, 5),
+        make_warp(1, 0, Some(&base_map), 6, 6),
+        make_warp(2, 0, Some(&key), 2, 2),
+        make_warp(3, 0, Some(&key), 3, 2),
+        make_warp(4, 0, Some(&key), 6, 6),
+        make_warp(5, 0, None, 0, 0),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let map = project.map_documents.get(&key).expect("map");
+    let styles = crate::map_edit::warps::map_warp_styles(&project, &schema, &key, map);
+    assert_eq!(styles.len(), 6);
+    assert_eq!(styles[0], styles[1], "same destination map shares a colour");
+    assert_ne!(styles[0], styles[2], "other destination maps differ");
+    assert_eq!(styles[2], styles[3], "adjacent local landings group together");
+    assert_ne!(styles[2], styles[4], "distant local landings differ");
+    assert!(!styles[5].valid, "missing destination is the grey question mark");
+
+    // Colours are cached per map revision: idle frames and small pointer
+    // moves inside one tile never recompute them.
+    let computes = map_doc_at(&h, &doc).warp_style_computes;
+    assert!(computes >= 1);
+    let _ = h.render();
+    let _ = h.render();
+    let rect = h.widget_rect(map_doc_at(&h, &doc).viewport).expect("viewport");
+    let tile = (2, 2);
+    let (sx, sy) = map_doc_at(&h, &doc).tile_screen_point(tile);
+    for delta in [0, 1, 2] {
+        h.pointer_move(Point::new(rect.x + sx + delta, rect.y + sy));
+        let _ = h.render();
+    }
+    assert_eq!(
+        map_doc_at(&h, &doc).warp_style_computes,
+        computes,
+        "idle frames and sub-tile pointer moves do not recompute warp colours"
+    );
+
+    // The Entity List shows each warp's colour as a small square before it.
+    let tree = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("Entity List dock")
+        .tree;
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &key, map, &schema);
+    let warp_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.layer_key == warp_layer.key)
+        .collect();
+    assert_eq!(warp_rows.len(), 6);
+    for (index, row) in warp_rows.iter().enumerate() {
+        assert_eq!(
+            row.warp_style,
+            Some(styles[index]),
+            "Entity List row {index} uses the map's warp style"
+        );
+        let swatch = crate::map_edit::entity_list::warp_swatch_image(styles[index]);
+        let pixel = swatch.pixel(8, 8);
+        let expected = styles[index].color_rgb();
+        assert_eq!(
+            [pixel.r, pixel.g, pixel.b],
+            expected,
+            "warp row {index} swatch uses the marker colour"
+        );
+    }
+    let first = warp_rows
+        .iter()
+        .find(|row| row.first_index == 0)
+        .expect("first warp row");
+    let node = h.ui()[tree].find(&first.key).expect("warp node");
+    let image = h.ui()[tree].node_image(node).expect("warp swatch image");
+    let picture = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("Entity List dock")
+        .images
+        .get(image)
+        .expect("image list entry")
+        .clone();
+    let pixel = picture.pixel(8, 8);
+    assert_eq!(
+        [pixel.r, pixel.g, pixel.b],
+        styles[0].color_rgb(),
+        "the tree draws the warp colour square"
     );
 }

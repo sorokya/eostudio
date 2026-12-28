@@ -14,12 +14,18 @@
 mod markers;
 pub mod projection;
 mod spec;
+mod warps;
 
 pub use markers::{
     FITTED_MARKER_BASE, GROUP_VISIBLE_LIMIT, fit_within, fitted_marker_image, group_marker_sprite,
     is_fitted_marker, marker_group_box, marker_sprite, scale_nearest, stack_offset, stack_offsets,
 };
 pub use spec::{ChairFacing, SpecGlyph, SpecStyle, spec_bitmap, spec_name, spec_style};
+pub use warps::{
+    WARP_COLOR_COUNT, WARP_INVALID_COLOR, WARP_INVALID_MARKER, WARP_MARKER_BASE, WARP_PALETTE,
+    WARP_PATTERN_COUNT, WarpDest, WarpStyle, assign_warp_styles, warp_color_rgb, warp_marker_parts,
+    warp_marker_ref,
+};
 
 #[cfg(test)]
 mod tests;
@@ -256,6 +262,8 @@ pub struct PreviewGrid {
 pub struct PreviewMarker {
     pub tile: (i32, i32),
     pub kind: EditorOverlayKind,
+    /// Warp marker style; `None` uses the kind's default marker.
+    pub style: Option<WarpStyle>,
 }
 
 /// One NPC or item spawn sprite of the cursor preview, including its stack
@@ -310,6 +318,8 @@ pub struct MapRenderOptions {
     pub hidden_entity_layers: Vec<String>,
     /// Walkability tint overlay, when the View toggle is on.
     pub walkability: Option<std::sync::Arc<WalkabilityOverlay>>,
+    /// Per-warp-record marker styles (cached per map revision by the app).
+    pub warp_styles: Option<std::sync::Arc<Vec<WarpStyle>>>,
 }
 
 impl Default for MapRenderOptions {
@@ -328,6 +338,7 @@ impl Default for MapRenderOptions {
             preview: None,
             hidden_entity_layers: Vec::new(),
             walkability: None,
+            warp_styles: None,
         }
     }
 }
@@ -389,6 +400,11 @@ impl MapRenderOptions {
 
     pub fn with_walkability(mut self, overlay: Option<std::sync::Arc<WalkabilityOverlay>>) -> Self {
         self.walkability = overlay;
+        self
+    }
+
+    pub fn with_warp_styles(mut self, styles: Option<std::sync::Arc<Vec<WarpStyle>>>) -> Self {
+        self.warp_styles = styles;
         self
     }
 }
@@ -1122,8 +1138,12 @@ fn push_preview_overlays(
             continue;
         }
         let size = marker_bitmap_size(marker.kind);
+        let src = marker
+            .style
+            .map(WarpStyle::marker_ref)
+            .unwrap_or_else(|| marker.kind.marker_ref());
         scene.sprites.push(Sprite {
-            src: marker.kind.marker_ref(),
+            src,
             src_rect: None,
             dst: (
                 origin.0 + (TILE_WIDTH - size.0) / 2,
@@ -1557,7 +1577,7 @@ fn push_editor_overlays(
     scene: &mut Scene,
     _map: &MapDocument,
     _schema: &Schema,
-    _options: &MapRenderOptions,
+    options: &MapRenderOptions,
     view: IRect,
     scroll_x: i32,
     scroll_y: i32,
@@ -1578,7 +1598,7 @@ fn push_editor_overlays(
             markers.push((x, y, EditorOverlayKind::Sign, record as u32));
         });
     markers.sort_by_key(|&(x, y, kind, order)| (y, x, kind.marker_id(), order));
-    for (x, y, kind, _) in markers {
+    for (x, y, kind, record) in markers {
         let origin = tile_origin(scroll_x, scroll_y, x, y);
         if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
             continue;
@@ -1588,7 +1608,16 @@ fn push_editor_overlays(
             origin.0 + (TILE_WIDTH - size.0) / 2,
             origin.1 + (TILE_HEIGHT - size.1) / 2,
         );
-        let mut sprite = Sprite::new(kind.marker_ref(), dst);
+        let src = match kind {
+            EditorOverlayKind::Warp => options
+                .warp_styles
+                .as_ref()
+                .and_then(|styles| styles.get(record as usize).copied())
+                .unwrap_or_default()
+                .marker_ref(),
+            EditorOverlayKind::Sign => kind.marker_ref(),
+        };
+        let mut sprite = Sprite::new(src, dst);
         sprite.blend = Blend::Keyed;
         scene.sprites.push(sprite);
     }

@@ -31,8 +31,8 @@ use eostudio_render::effects::ground_item_sprites;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
     EDITOR_MARKER_GFX, GROUP_VISIBLE_LIMIT, MapHooks, MapPreview, MapRenderOptions, MapSceneCache,
-    MapSpatialIndex, PreviewEntityKind, WalkabilityKind, WalkabilityOverlay, group_marker_sprite,
-    stack_badge_ref, tile_to_view, view_to_tile,
+    MapSpatialIndex, PreviewEntityKind, WalkabilityKind, WalkabilityOverlay, WarpStyle,
+    group_marker_sprite, stack_badge_ref, tile_to_view, view_to_tile,
 };
 use eostudio_render::{
     BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite,
@@ -277,6 +277,10 @@ pub struct MapDocument {
     pub walkability_legend: Option<Handle<Canvas<Msg>>>,
     /// Cached walkability overlay for `(walkability revision, map)`.
     walkability_cache: Option<(u64, Key, std::sync::Arc<WalkabilityOverlay>)>,
+    /// Cached per-warp marker styles for `(project revision, map key)`.
+    warp_style_cache: Option<(u64, Key, std::sync::Arc<Vec<WarpStyle>>)>,
+    /// Number of times the warp colour table was computed (tests).
+    pub warp_style_computes: u64,
     /// Cached Fill hover flood for the current map revision and layer.
     pub(crate) fill_preview_cache: Option<crate::map_edit::preview::FillPreviewCache>,
     /// Tile offsets of resize commands by undo sequence number, so undo/redo
@@ -589,6 +593,33 @@ impl MapDocument {
         self.hover_detail = None;
     }
 
+    /// Returns the cached warp marker styles for this map, recomputing them
+    /// only when the project revision or map key changed.
+    fn warp_styles_cached(
+        &mut self,
+        project: &Project,
+        schema: Option<&Schema>,
+        map: &CoreMapDocument,
+    ) -> std::sync::Arc<Vec<WarpStyle>> {
+        let revision = project.revision();
+        if let Some((cached_revision, cached_key, styles)) = &self.warp_style_cache
+            && *cached_revision == revision
+            && *cached_key == self.key
+        {
+            return styles.clone();
+        }
+        let styles = schema
+            .map(|schema| {
+                crate::map_edit::warps::map_warp_styles(project, schema, &self.key, map)
+            })
+            .unwrap_or_default();
+        let styles = std::sync::Arc::new(styles);
+        self.warp_style_cache = Some((revision, self.key.clone(), styles.clone()));
+        self.warp_style_computes = self.warp_style_computes.saturating_add(1);
+        self.last_build = None;
+        styles
+    }
+
     fn visibility_vectors(&self, schema: Option<&Schema>) -> (Vec<bool>, Vec<bool>) {
         let Some(map_schema) = schema.and_then(|schema| schema.map.as_ref()) else {
             return (Vec::new(), Vec::new());
@@ -710,6 +741,7 @@ impl MapDocument {
             preview: None,
             hidden_entity_layers: Vec::new(),
             walkability: None,
+            warp_styles: None,
         }
     }
 
@@ -736,6 +768,7 @@ impl MapDocument {
         self.animate = old.animate;
         self.show_walkability = old.show_walkability;
         self.walkability_cache = None;
+        self.warp_style_cache = None;
         self.fill_preview_cache = None;
         self.resize_shifts = old.resize_shifts.clone();
         self.gesture = old.gesture.clone();
@@ -1663,11 +1696,13 @@ fn rebuild_scene(
         doc.scene_visibility = Some(visibility);
         doc.scene_cache.invalidate();
     }
+    let warp_styles = Some(doc.warp_styles_cached(project, schema_for_preview, map));
     let key = doc.scene_key(schema_for_preview);
     if doc.last_build.as_ref() == Some(&key) {
         return false;
     }
     let mut options = doc.render_options(schema_for_preview);
+    options.warp_styles = warp_styles;
     let hidden_entity_layers: Vec<String> = project
         .map_schema()
         .and_then(|schema| schema.map.as_ref())
@@ -2908,6 +2943,8 @@ pub(crate) fn build_map_view_inner(
         show_walkability: view.show_walkability,
         walkability_legend,
         walkability_cache: None,
+        warp_style_cache: None,
+        warp_style_computes: 0,
         fill_preview_cache: None,
         resize_shifts: HashMap::new(),
         gesture: ScrollZoom::new().scroll_zooms(true),
