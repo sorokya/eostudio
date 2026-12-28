@@ -3189,8 +3189,16 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
         .unwrap_or("")
         .to_owned();
     assert!(
-        context.starts_with("Paste 3×3 at ("),
-        "paste preview status shows its size and tile: {context:?}"
+        context.starts_with("Paste 3×3"),
+        "paste preview status shows its size: {context:?}"
+    );
+    let main = h.app().status;
+    assert!(
+        h.ui()[main]
+            .text(0)
+            .unwrap_or("")
+            .starts_with("Paste 3×3 at ("),
+        "the main status bar carries the full paste hint with its tile"
     );
     assert_eq!(h.cursor(), bevel::Cursor::Crosshair);
     h.press_key(InputKey::Escape, Modifiers::NONE);
@@ -3210,10 +3218,13 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
             .is_none()
     );
     let expected_hint = format!("{} · Layers: All Layers", map_doc::SELECT_HINT);
-    assert_eq!(
-        h.ui()[status].text(map_doc::PANEL_SPECIALS),
-        Some(expected_hint.as_str())
+    assert!(
+        h.ui()[status]
+            .text(map_doc::PANEL_SPECIALS)
+            .unwrap_or("")
+            .starts_with("Drag to select")
     );
+    assert_eq!(h.ui()[main].text(0), Some(expected_hint.as_str()));
 
     // Right-drag panning shows a grabbing cursor while held and restores it after.
     let inside = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -3234,4 +3245,118 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
         bevel::Cursor::Grabbing,
         "the grabbing cursor clears when panning ends"
     );
+}
+
+#[test]
+fn r5_map_status_strip_uses_short_forms_and_main_status_keeps_full_text() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-map-status-short", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_map_status_strip_uses_short_forms_and_main_status_keeps_full_text: test data is missing"
+        );
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit: crate::map_edit::MapEditMsg::SetTool(Tool::Select),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (status, status_rect) = {
+        let map = m47_v1_map_doc(&h, &doc).expect("map doc");
+        (
+            map.status,
+            h.widget_rect(map.status).expect("map status strip visible"),
+        )
+    };
+    let metrics = h.ui().theme_metrics();
+    let specials_width = (status_rect.width - (96 + 136 + 102 + 64) - metrics.status_gap
+        + 2 * metrics.status_text_left)
+        .max(0);
+    let main = h.app().status;
+    let strip = h.ui()[status]
+        .text(map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    let main_text = h.ui()[main].text(0).unwrap_or("").to_owned();
+    let full_hint = format!("{} · Layers: All Layers", crate::map_doc::SELECT_HINT);
+    assert_ne!(
+        strip, full_hint,
+        "the 1024 map strip uses a short select hint instead of clipping the full one"
+    );
+    assert!(
+        h.ui().text_size(&strip, false).width <= specials_width,
+        "the short select hint fits the strip: {strip:?} ({specials_width} px)"
+    );
+    assert_eq!(
+        main_text, full_hint,
+        "the main status bar shows the full select hint"
+    );
+
+    let center = m47_v1_map_doc(&h, &doc).expect("map doc").center;
+    let (start, _) = m47_v1_map_tile_point(&h, &doc, (center.0 - 1, center.1 - 1))
+        .expect("selection start visible");
+    let (end, _) = m47_v1_map_tile_point(&h, &doc, (center.0 + 1, center.1 + 1))
+        .expect("selection end visible");
+    h.pointer_move(start);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(end);
+    h.mouse_button(MouseButton::Left, false);
+    let _ = h.render();
+    let _ = h.render();
+    let strip = h.ui()[status]
+        .text(map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    let main_text = h.ui()[main].text(0).unwrap_or("").to_owned();
+    let full_selection = "Selection 3×3 · Ctrl+C/X/V · Del · Layers: All Layers";
+    assert!(
+        strip.contains("Selection 3×3") && strip != full_selection,
+        "the narrow strip shortens the selection hint: {strip:?}"
+    );
+    assert!(
+        h.ui().text_size(&strip, false).width <= specials_width,
+        "the shortened selection hint fits the strip: {strip:?} ({specials_width} px)"
+    );
+    assert_eq!(
+        main_text, full_selection,
+        "the main status bar carries the full selection hint"
+    );
+
+    let viewport = m47_v1_map_doc(&h, &doc).expect("map doc").viewport;
+    h.focus_widget(viewport);
+    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    let _ = h.render();
+    let (target, _) =
+        m47_v1_map_tile_point(&h, &doc, (center.0 + 2, center.1)).expect("paste target visible");
+    h.pointer_move(target);
+    let _ = h.render();
+    let _ = h.render();
+    let strip = h.ui()[status]
+        .text(map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    let main_text = h.ui()[main].text(0).unwrap_or("").to_owned();
+    assert!(
+        strip.starts_with("Paste 3×3") && h.ui().text_size(&strip, false).width <= specials_width,
+        "the narrow strip shows a fitting short paste hint: {strip:?} ({specials_width} px)"
+    );
+    assert!(
+        main_text.starts_with("Paste 3×3 at (")
+            && main_text.contains("Esc cancels")
+            && main_text.contains("Layers:"),
+        "the main status bar carries the full paste hint: {main_text:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    let _ = h.render();
 }

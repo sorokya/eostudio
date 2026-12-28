@@ -482,6 +482,9 @@ pub struct App {
     map_sizes_active: bool,
     /// Whether the map workspace layout and bottom auto-hide are active.
     map_workspace_active: bool,
+    /// Full map context text currently mirrored into the main status bar
+    /// while the narrow map strip shows a short form.
+    map_context_status_shown: Option<String>,
     /// Bottom dock panels auto-hidden for the map workspace, in their tab
     /// order, restored when a non-map document becomes active again.
     map_auto_hidden_panels: Vec<String>,
@@ -714,6 +717,7 @@ impl Application for App {
             map_workspace_sizes: None,
             map_sizes_active: false,
             map_workspace_active: false,
+            map_context_status_shown: None,
             map_auto_hidden_panels: Vec::new(),
             map_bottom_active: None,
             deferred_paint_refresh: false,
@@ -796,6 +800,7 @@ impl Application for App {
             }
         }
         self.capture_active_map_edit(ui);
+        self.sync_map_context_status(ui);
         crate::recovery::on_app_update(self, ui);
     }
 }
@@ -831,6 +836,32 @@ impl App {
             self.apply_shared_map_edit(ui);
         }
         self.map_edit_active_map = active;
+    }
+
+    /// Mirrors the full map context into the main status bar while the narrow
+    /// map strip shows a short form; clears it again when the short form ends.
+    fn sync_map_context_status(&mut self, ui: &mut Ui<Msg>) {
+        let active = self.active_document_key(ui);
+        let compact_full = active
+            .as_ref()
+            .and_then(|key| {
+                self.documents
+                    .iter()
+                    .find(|document| &document.key == key)
+                    .and_then(|document| document.map.as_ref())
+            })
+            .filter(|map| map.status_context_compact && !map.status_full_context.is_empty())
+            .map(|map| map.status_full_context.clone());
+        if let Some(full) = compact_full {
+            if self.map_context_status_shown.as_deref() != Some(full.as_str()) {
+                crate::shell::status::set_message(ui, self.status, full.clone());
+                self.map_context_status_shown = Some(full);
+            }
+        } else if let Some(previous) = self.map_context_status_shown.take() {
+            if ui[self.status].text(crate::shell::status::MESSAGE) == Some(previous.as_str()) {
+                crate::shell::status::set_message(ui, self.status, "");
+            }
+        }
     }
 
     fn capture_active_map_edit(&mut self, ui: &Ui<Msg>) {

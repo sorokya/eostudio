@@ -786,10 +786,21 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
     send_tool(&mut h, &doc, Tool::Select);
     let status = map_doc_at(&h, &doc).status;
     let expected_hint = format!("{} · Layers: All Layers", crate::map_doc::SELECT_HINT);
+    let strip = h.ui()[status]
+        .text(crate::map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        strip.starts_with("Drag to select")
+            && h.ui().text_size(&strip, false).width
+                <= h.widget_rect(status).expect("map status strip").width,
+        "Select tool shows a fitting short hint in the map strip: {strip:?}"
+    );
+    let main = h.app().status;
     assert_eq!(
-        h.ui()[status].text(crate::map_doc::PANEL_SPECIALS),
+        h.ui()[main].text(0),
         Some(expected_hint.as_str()),
-        "Select tool shows its status bar hint and copy scope"
+        "the main status bar shows the full select hint with the copy scope"
     );
 
     // A plain click selects one tile.
