@@ -11664,6 +11664,67 @@ fn r7_entity_list_click_loads_brush_without_editing() {
     }
     let _ = near_edge;
 
+    // The small +/- box on a stack only opens and closes it; it does not load
+    // or change the brush stamp.
+    send_tool(&mut h, &doc, Tool::Brush);
+    let layer_before = map_doc_at(&h, &doc).edit.active_layer.clone();
+    let stamp_before = map_doc_at(&h, &doc)
+        .edit
+        .stamp(&npc_layer.key)
+        .map(|stamp| stamp.records.clone());
+    let node = h.ui()[tree].find(&stack.key).expect("stack row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("stack row point");
+    let tree_rect = h.widget_rect(tree).expect("tree rect");
+    let box_point = Point::new(tree_rect.x + 8, point.y);
+    h.click(box_point);
+    let _ = h.render();
+    assert!(
+        h.app()
+            .entity_list_dock
+            .as_ref()
+            .expect("dock")
+            .expanded
+            .contains(&stack.key),
+        "clicking the stack +/- box opens the stack"
+    );
+    {
+        let state = map_doc_at(&h, &doc);
+        assert!(state.edit.editing.is_none(), "+/- does not edit an entity");
+        assert_eq!(
+            state.edit.active_layer, layer_before,
+            "+/- keeps the active layer"
+        );
+        assert_eq!(
+            state
+                .edit
+                .stamp(&npc_layer.key)
+                .map(|stamp| stamp.records.clone()),
+            stamp_before,
+            "+/- keeps the brush stamp unchanged"
+        );
+    }
+    let node = h.ui()[tree].find(&stack.key).expect("stack row reopened");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("stack row point");
+    h.click(Point::new(tree_rect.x + 8, point.y));
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .entity_list_dock
+            .as_ref()
+            .expect("dock")
+            .expanded
+            .contains(&stack.key),
+        "clicking the stack minus box closes the stack"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc)
+            .edit
+            .stamp(&npc_layer.key)
+            .map(|stamp| stamp.records.clone()),
+        stamp_before,
+        "closing via -/+ still keeps the brush stamp unchanged"
+    );
+
     // A stack group row only opens and closes; it does not pick an entity.
     let node = h.ui()[tree].find(&stack.key).expect("stack row node");
     let point = fb2_tree_node_point(&mut h, tree, node).expect("stack row point");
@@ -11736,4 +11797,178 @@ fn r7_entity_list_click_loads_brush_without_editing() {
             "double-clicking an Entity List row still opens its record"
         );
     }
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_map_entity_list_step_under_8ms() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("perf-entity-list") else {
+        eprintln!("skipping perf_map_entity_list_step_under_8ms: test data missing");
+        return;
+    };
+    let _ = base_map;
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let largest = project
+        .map_documents
+        .iter()
+        .max_by_key(|(_, map)| {
+            let w = map_model::map_width(map, &schema) + 1;
+            let h = map_model::map_height(map, &schema) + 1;
+            (w.saturating_mul(h), w.max(h))
+        })
+        .map(|(key, _)| key.clone())
+        .expect("a map");
+    let doc = m47_v1_open_map(&mut h, &largest);
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let map = project.map_documents.get(&largest).expect("map").clone();
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .expect("npcs")
+        .keys()
+        .next()
+        .cloned()
+        .expect("an NPC");
+    let npc_name = crate::display::record_name(&project, "npcs", &npc_key);
+    let width = map_model::map_width(&map, &schema);
+    let height = map_model::map_height(&map, &schema);
+    let mut records = Vec::new();
+    for index in 0..60 {
+        let x = 2 + (index % 10);
+        let y = 2 + (index / 10);
+        if x > width || y > height {
+            break;
+        }
+        let mut record = map_model::entity_record(&schema, &npc_layer.key, &[]);
+        map_model::set_entity_coord(&npc_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "npc",
+            Value::Ref(RefValue::Key(npc_key.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "amount",
+            Value::Int(i64::from(index + 1)),
+        );
+        records.push(record);
+    }
+    assert!(
+        records.len() >= 20,
+        "the largest map has room for the test entities"
+    );
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: largest.clone(),
+            layer: npc_layer.key.clone(),
+            old: map
+                .entity_layers
+                .get(&npc_layer.key)
+                .cloned()
+                .unwrap_or_default(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::EntityFilter {
+        doc: doc.clone(),
+        text: npc_name,
+    }));
+    let _ = h.render();
+    let (tree, panel) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.tree, dock.panel)
+    };
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let map = project.map_documents.get(&largest).expect("map").clone();
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &largest, &map, &schema);
+    let npc_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.layer_key == npc_layer.key && row.coord.is_some())
+        .collect();
+    let first = npc_rows.first().expect("first NPC row");
+    let second = npc_rows.get(1).expect("second NPC row");
+    let node = h.ui()[tree].find(&first.key).expect("first node");
+    h.ui()[tree].select(Some(node));
+    h.focus_widget(tree);
+    let _ = h.render();
+    assert!(h.ui().focused() == Some(tree.id()));
+    let mut msg_ms = Vec::new();
+    let mut render_ms = Vec::new();
+    for step in 0..20 {
+        let key = if step % 2 == 0 {
+            BevelKey::Down
+        } else {
+            BevelKey::Up
+        };
+        let started = Instant::now();
+        h.press_key(key, Modifiers::NONE);
+        msg_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        let started = Instant::now();
+        let _ = h.render();
+        render_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        let expected = if step % 2 == 0 { second } else { first };
+        assert_eq!(
+            h.app()
+                .entity_list_dock
+                .as_ref()
+                .expect("dock")
+                .selected_key
+                .as_deref(),
+            Some(expected.key.as_str()),
+            "step {step} selects the next entity"
+        );
+        let state = map_doc_at(&h, &doc);
+        let stamp = state
+            .edit
+            .stamp(&npc_layer.key)
+            .expect("each step loads the brush stamp");
+        let expected_amount = map.entity_layers[&npc_layer.key][expected.first_index]
+            .get("amount")
+            .and_then(map_model::value_i32);
+        assert_eq!(
+            stamp.records[0]
+                .get("amount")
+                .and_then(map_model::value_i32),
+            expected_amount,
+            "step {step} loads the selected entity's values"
+        );
+    }
+    let avg = |values: &[f64]| values.iter().sum::<f64>() / values.len().max(1) as f64;
+    let median = |values: &[f64]| {
+        let mut sorted = values.to_vec();
+        sorted.sort_by(f64::total_cmp);
+        sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
+    };
+    let msg_median = median(&msg_ms);
+    let total_median = median(
+        &msg_ms
+            .iter()
+            .zip(render_ms.iter())
+            .map(|(a, b)| a + b)
+            .collect::<Vec<_>>(),
+    );
+    eprintln!(
+        "perf map entity list step on largest map {largest}: msg avg {:.3} / median {:.3} / max {:.3} ms, render avg {:.3} / median {:.3} / max {:.3} ms, total median {:.3} ms",
+        avg(&msg_ms),
+        msg_median,
+        msg_ms.iter().copied().fold(0.0f64, f64::max),
+        avg(&render_ms),
+        median(&render_ms),
+        render_ms.iter().copied().fold(0.0f64, f64::max),
+        total_median
+    );
+    perf_budget("map entity list step (message)", msg_median, 8.0, true);
 }

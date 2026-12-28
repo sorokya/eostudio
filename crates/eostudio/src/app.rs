@@ -10469,18 +10469,16 @@ impl App {
     fn map_entity_expand(
         &mut self,
         ui: &mut Ui<Msg>,
-        doc: &DocKey,
+        _doc: &DocKey,
         node: bevel::NodeId,
         expand: bool,
     ) {
-        let map_key = match doc {
-            DocKey::Map(key) => key.clone(),
-            _ => {
-                let Some(dock) = self.entity_list_dock.as_ref() else {
-                    return;
-                };
-                dock.map_key.clone()
-            }
+        let Some(map_key) = self
+            .entity_list_dock
+            .as_ref()
+            .map(|dock| dock.map_key.clone())
+        else {
+            return;
         };
         let Some(tree) = self.entity_list_dock.as_ref().map(|dock| dock.tree) else {
             return;
