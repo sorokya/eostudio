@@ -159,6 +159,8 @@ pub struct QuestDoc {
     /// Reference metadata aligned with the memo's chips, shared with hover and menus.
     pub chip_refs: Vec<highlight::ChipRef>,
     pub chip_meta: Arc<Mutex<Vec<highlight::ChipRef>>>,
+    /// The latest analysis, shared with the memo's link lookup and context menu.
+    pub analysis_meta: Arc<Mutex<Arc<Analysis>>>,
     /// Read-only state-flow graph tab state (M8 D).
     pub active_tab: usize,
     pub graph_canvas: Handle<Canvas<Msg>>,
@@ -344,6 +346,9 @@ fn refresh_presentation(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
         &occurrences,
     );
     doc.analysis = analysis;
+    *doc.analysis_meta
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Arc::new(doc.analysis.clone());
     doc.issues = issues;
     doc.chip_refs = chip_refs;
     *doc.issue_meta
@@ -836,9 +841,15 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let data = Arc::new(Mutex::new(snapshot.clone()));
     let chip_meta: Arc<Mutex<Vec<highlight::ChipRef>>> = Arc::new(Mutex::new(Vec::new()));
     let issue_meta: Arc<Mutex<Vec<issues::QuestIssue>>> = Arc::new(Mutex::new(Vec::new()));
+    let analysis_meta: Arc<Mutex<Arc<Analysis>>> = Arc::new(Mutex::new(Arc::new(Analysis {
+        parsed: parse("", dialect),
+        diagnostics: Vec::new(),
+    })));
+    let link_meta = analysis_meta.clone();
     let title = document_title(Some(&project), key);
     let id = key.panel_id();
     let doc_key = key.clone();
+    let link_doc = doc_key.clone();
     let quest_key_capture = quest_key.clone();
     let mono = bevel::Font::from_bytes(MONO_FONT).ok();
     let chip_tip_data = data.clone();
@@ -867,6 +878,26 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         .auto_completion(true)
         .auto_completion_triggers("(:, @")
         .on_key(key_hook(doc_key.clone()))
+        .link_at(move |byte| {
+            let analysis = link_meta
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            let occurrence = state_at(&analysis.parsed, byte)?;
+            if !(occurrence.span.start <= byte && byte < occurrence.span.end) {
+                return None;
+            }
+            analysis
+                .ast()
+                .state(analysis.dialect(), &occurrence.state)?;
+            Some((occurrence.span.start, occurrence.span.end))
+        })
+        .on_link_click(move |byte| {
+            Msg::Quest(QuestMsg::LinkClick {
+                doc: link_doc.clone(),
+                byte,
+            })
+        })
         .on_chip_click({
             let doc = doc_key.clone();
             move |event| {
@@ -1279,6 +1310,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         issue_meta,
         chip_refs: Vec::new(),
         chip_meta,
+        analysis_meta,
         active_tab: 0,
         graph_canvas,
         graph_hbar,
@@ -2053,6 +2085,7 @@ fn jump_to_span(ui: &mut Ui<Msg>, doc: &QuestDoc, start: usize, end: usize) {
     let start_char = char_index_for_byte(&doc.current, start);
     let end_char = char_index_for_byte(&doc.current, end);
     ui[doc.memo].select(start_char, end_char.max(start_char));
+    ui[doc.memo].reveal_index(start_char, 3);
     ui.focus(doc.memo);
 }
 
@@ -2064,6 +2097,25 @@ fn goto_state_at_caret(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         return;
     };
     let offset = ui[quest.memo].caret_byte();
+    goto_state_at_offset(app, ui, key, offset, false);
+}
+
+/// F12 at the caret and Ctrl+click in the text share this: record references open their
+/// record, a state definition opens its references, and a state reference jumps to its
+/// definition with the previous place on the Back/Forward history.
+fn goto_state_at_offset(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    key: &DocKey,
+    offset: usize,
+    from_click: bool,
+) {
+    let Some(index) = doc_index(app, key) else {
+        return;
+    };
+    let Some(quest) = app.documents[index].quest.as_ref() else {
+        return;
+    };
     let snapshot = quest.snapshot();
     if let Some(env) = snapshot.env()
         && let Some(occurrence) = refs::occurrence_at(&quest.analysis, &env, offset)
@@ -2073,31 +2125,61 @@ fn goto_state_at_caret(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         open_reference(app, ui, key, kind, &target);
         return;
     }
-    let quest = app.documents[index]
-        .quest
-        .as_ref()
-        .expect("quest document open");
-    let location = goto_state(&quest.analysis.parsed, offset).or_else(|| {
-        state_at(&quest.analysis.parsed, offset).and_then(|occurrence| {
-            quest
-                .analysis
-                .ast()
-                .state(quest.dialect, &occurrence.state)
-                .map(|state| eostudio_quest::Location {
-                    name: state.name.clone(),
-                    span: state.name_span,
-                })
-        })
-    });
+    let parsed = quest.analysis.parsed.clone();
+    let dialect = quest.dialect;
+    let state_occurrence = state_at(&parsed, offset);
+    if let Some(occurrence) = &state_occurrence
+        && occurrence.kind == StateOccurrenceKind::Definition
+    {
+        open_reference_list_at(app, ui, key, offset);
+        return;
+    }
+    let location = goto_state(&parsed, offset);
     let Some(location) = location else {
-        status::set_message(
-            ui,
-            app.status,
-            "Place the caret on a state name or reference",
-        );
+        if let Some(occurrence) = state_occurrence
+            && parsed.ast.state(dialect, &occurrence.state).is_none()
+            && !occurrence.state.is_empty()
+        {
+            status::set_message(
+                ui,
+                app.status,
+                format!("There is no state '{}'", occurrence.state),
+            );
+        } else {
+            status::set_message(
+                ui,
+                app.status,
+                "Place the caret on a state name or reference",
+            );
+        }
         return;
     };
-    let line = quest.analysis.parsed.line_col(location.span.start).line;
+    let line = parsed.line_col(location.span.start).line;
+    let target_char = char_index_for_byte(
+        app.documents[index]
+            .quest
+            .as_ref()
+            .map_or("", |quest| quest.current.as_str()),
+        location.span.start,
+    );
+    let Some(quest) = app.documents[index].quest.as_ref() else {
+        return;
+    };
+    let origin_span = state_occurrence
+        .as_ref()
+        .map_or(location.span, |occurrence| occurrence.span);
+    let origin_char = char_index_for_byte(&quest.current, origin_span.start);
+    let memo = quest.memo;
+    if from_click {
+        ui.focus(memo);
+        ui[memo].set_caret(origin_char);
+    }
+    let mut extra = crate::map_edit::history::HistoryEntry::for_doc(key.clone());
+    extra.caret = Some(target_char);
+    crate::map_edit::history::record_navigation(app, ui, key.clone(), Some(extra));
+    let Some(quest) = app.documents[index].quest.as_ref() else {
+        return;
+    };
     jump_to_span(ui, quest, location.span.start, location.span.end);
     status::set_message(
         ui,
@@ -2122,6 +2204,16 @@ fn open_reference_list(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         return;
     };
     let offset = ui[quest.memo].caret_byte();
+    open_reference_list_at(app, ui, key, offset);
+}
+
+fn open_reference_list_at(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, offset: usize) {
+    let Some(index) = doc_index(app, key) else {
+        return;
+    };
+    let Some(quest) = app.documents[index].quest.as_ref() else {
+        return;
+    };
     let Some(occurrence) = state_at(&quest.analysis.parsed, offset) else {
         status::set_message(ui, app.status, "Place the caret on a state name");
         return;
@@ -3814,6 +3906,9 @@ impl App {
                 handle_completion_accepted(self, ui, &doc, &text);
             }
             QuestMsg::GotoState { doc } => goto_state_at_caret(self, ui, &doc),
+            QuestMsg::LinkClick { doc, byte } => {
+                goto_state_at_offset(self, ui, &doc, byte, true);
+            }
             QuestMsg::FindReferences { doc } => open_reference_list(self, ui, &doc),
             QuestMsg::RenameState { doc } => open_rename_dialog(self, ui, &doc),
             QuestMsg::RenameText { doc, text } => {

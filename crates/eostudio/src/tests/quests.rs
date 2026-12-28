@@ -4955,6 +4955,228 @@ state Done\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
     }
 }
 
+fn text_point_at(
+    h: &mut Harness<App>,
+    memo: bevel::Handle<bevel::Memo<Msg>>,
+    text: &str,
+    token: &str,
+) -> Point {
+    let byte = text
+        .find(token)
+        .unwrap_or_else(|| panic!("token {token:?} in source"));
+    let start_char = text[..byte].chars().count();
+    let end_char = start_char + token.chars().count();
+    let widget = h.widget_rect(memo).expect("memo visible");
+    let start = h.ui()[memo].caret_rect_at(start_char).expect("start rect");
+    let end = h.ui()[memo].caret_rect_at(end_char).expect("end rect");
+    Point::new(
+        widget.x + (start.x + end.x) / 2,
+        widget.y + start.y + start.height / 2,
+    )
+}
+
+#[test]
+fn r7_ctrl_click_state_names_underlines_and_back_history() {
+    let mut source = String::from(
+        "main\n{\n\tquestname \"Jump\"\n\tversion 2\n}\n\n\
+state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetState(\"finish\")\n\trule InputNpc(2) goto missing_state\n\taction End()\n}\n\n",
+    );
+    for index in 0..30 {
+        source.push_str(&format!(
+            "state filler_{index}\n{{\n\tdesc \"Filler state {index}\"\n\taction ShowHint(\"Line {index}\")\n}}\n\n"
+        ));
+    }
+    source.push_str("state finish\n{\n\tdesc \"Done\"\n\taction End()\n}\n");
+    let Some((mut h, _temp, _hooks, _project, (key,))) =
+        load_fixture_sized("r7-ctrl-click-states", 1024, 768, |project| {
+            let key = Key::new("r7_jump").expect("valid quest key");
+            project.insert_quest(
+                key.clone(),
+                QuestSource {
+                    dialect: QuestDialect::EoPlus,
+                    text: source.clone(),
+                },
+            );
+            (key,)
+        })
+    else {
+        eprintln!(
+            "skipping r7_ctrl_click_state_names_underlines_and_back_history: test data is missing"
+        );
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+    let _ = h.render();
+    let _ = h.render();
+    h.focus_widget(memo);
+
+    // Ctrl+hover underlines the state name in the link colour and uses a hand cursor;
+    // releasing Ctrl (without moving the pointer) and leaving remove both.
+    let goto_point = text_point_at(&mut h, memo, &source, "finish");
+    h.pointer_move(goto_point);
+    assert_ne!(h.cursor(), bevel::Cursor::Hand, "plain hover is not a link");
+    h.hold(Modifiers::CTRL);
+    h.key_down(InputKey::Control, Modifiers::CTRL);
+    h.pointer_move(goto_point);
+    let _ = h.render();
+    assert_eq!(h.cursor(), bevel::Cursor::Hand, "Ctrl+hover uses a hand");
+    let name_byte = source.find("goto finish").unwrap() + "goto ".len();
+    let name_start = source[..name_byte].chars().count();
+    let name_end = name_start + "finish".len();
+    let widget = h.widget_rect(memo).expect("memo visible");
+    let start_rect = h.ui()[memo].caret_rect_at(name_start).expect("start rect");
+    let end_rect = h.ui()[memo].caret_rect_at(name_end).expect("end rect");
+    let link_color = bevel::Color::rgb(0x00_00_ff);
+    let underline_x = (widget.x + (start_rect.x + end_rect.x) / 2) as u32;
+    let underline_y = (widget.y + start_rect.y + start_rect.height - 2) as u32;
+    let hover = h.render();
+    let pixel = hover.pixel(underline_x, underline_y);
+    assert_eq!(
+        (pixel[0], pixel[1], pixel[2]),
+        (link_color.r, link_color.g, link_color.b),
+        "hovered state name is underlined in the link colour"
+    );
+    h.hold(Modifiers::NONE);
+    h.key_up(InputKey::Control, Modifiers::NONE);
+    let _ = h.render();
+    assert_ne!(
+        h.cursor(),
+        bevel::Cursor::Hand,
+        "releasing Ctrl drops the hand cursor without moving"
+    );
+    let released = h.render();
+    let pixel = released.pixel(underline_x, underline_y);
+    assert_ne!(
+        (pixel[0], pixel[1], pixel[2]),
+        (link_color.r, link_color.g, link_color.b),
+        "releasing Ctrl removes the underline"
+    );
+    h.hold(Modifiers::CTRL);
+    h.pointer_move(goto_point);
+    assert_eq!(
+        h.cursor(),
+        bevel::Cursor::Hand,
+        "Ctrl+hover is a link again"
+    );
+    h.pointer_leave();
+    assert_ne!(h.cursor(), bevel::Cursor::Hand, "leaving removes the hand");
+    let left = h.render();
+    let pixel = left.pixel(underline_x, underline_y);
+    assert_ne!(
+        (pixel[0], pixel[1], pixel[2]),
+        (link_color.r, link_color.g, link_color.b),
+        "leaving removes the underline"
+    );
+
+    // An unknown state has no underline or hand; clicking it reports the missing state.
+    let missing_point = text_point_at(&mut h, memo, &source, "missing_state");
+    h.pointer_move(missing_point);
+    let _ = h.render();
+    assert_ne!(
+        h.cursor(),
+        bevel::Cursor::Hand,
+        "unknown state is not a link"
+    );
+    let missing_byte = source.find("missing_state").unwrap();
+    let missing_char = source[..missing_byte].chars().count();
+    let missing_widget = h.widget_rect(memo).expect("memo visible");
+    let missing_start = h.ui()[memo]
+        .caret_rect_at(missing_char)
+        .expect("missing rect");
+    let missing_end = h.ui()[memo]
+        .caret_rect_at(missing_char + "missing_state".len())
+        .expect("missing end rect");
+    let missing_x = (missing_widget.x + (missing_start.x + missing_end.x) / 2) as u32;
+    let missing_y = (missing_widget.y + missing_start.y + missing_start.height - 2) as u32;
+    let missing_img = h.render();
+    let pixel = missing_img.pixel(missing_x, missing_y);
+    assert_ne!(
+        (pixel[0], pixel[1], pixel[2]),
+        (link_color.r, link_color.g, link_color.b),
+        "unknown state is not underlined"
+    );
+    h.hold(Modifiers::CTRL);
+    h.click(missing_point);
+    h.hold(Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        status_message_text(&mut h),
+        "There is no state 'missing_state'"
+    );
+
+    // Ctrl+click a goto target jumps to the definition with the name selected and the
+    // destination comfortably in view, and Alt+Left returns to the clicked reference.
+    let goto_point = text_point_at(&mut h, memo, &source, "finish");
+    h.hold(Modifiers::CTRL);
+    h.click(goto_point);
+    h.hold(Modifiers::NONE);
+    let _ = h.render();
+    let definition_byte = source.find("state finish").expect("finish definition") + "state ".len();
+    let definition_start = source[..definition_byte].chars().count();
+    let definition_end = definition_start + "finish".len();
+    let (sel_start, sel_end) = h.ui()[memo].selection();
+    assert_eq!(
+        (sel_start, sel_end),
+        (definition_start, definition_end),
+        "Ctrl+click selects the target state name"
+    );
+    let line = quest_doc_state(&h, &doc)
+        .analysis
+        .parsed
+        .line_col(definition_byte)
+        .line;
+    let first = h.ui()[memo].first_visible_line();
+    let visible = h.ui()[memo].visible_lines();
+    let target_line = line.saturating_sub(1) as usize;
+    assert!(
+        target_line >= first && target_line + 1 < first + visible as usize,
+        "target line {target_line} is comfortably in view (first {first}, visible {visible})"
+    );
+    h.focus_widget(memo);
+    h.press_key(InputKey::Left, Modifiers::ALT);
+    let _ = h.render();
+    let clicked_char = source[..name_byte].chars().count();
+    assert_eq!(
+        h.ui()[memo].caret(),
+        clicked_char,
+        "Alt+Left returns to the state reference"
+    );
+
+    // Ctrl+click a SetState("...") name jumps to the same definition.
+    let setstate_point = text_point_at(&mut h, memo, &source, "\"finish\"");
+    h.hold(Modifiers::CTRL);
+    h.click(setstate_point);
+    h.hold(Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[memo].selection(),
+        (definition_start, definition_end),
+        "Ctrl+click in SetState jumps to the definition"
+    );
+
+    // On a definition, Ctrl+click opens the references list.
+    let definition_point = text_point_at(&mut h, memo, &source, "state finish");
+    h.hold(Modifiers::CTRL);
+    h.click(definition_point);
+    h.hold(Modifiers::NONE);
+    let _ = h.render();
+    let list = quest_doc_state(&h, &doc)
+        .reference_list
+        .as_ref()
+        .expect("Ctrl+click on a definition opens references");
+    assert_eq!(list.state, "finish");
+    assert!(
+        list.occurrences.len() >= 3,
+        "definition, goto and SetState references"
+    );
+    h.send(Msg::Quest(QuestMsg::ReferenceResult {
+        doc: doc.clone(),
+        result: ModalResult::Cancel,
+    }));
+    let _ = h.render();
+}
+
 #[test]
 #[ignore = "perf: typing in the longest quest with the full project open"]
 fn perf_quest_keystroke_longest_quest() {

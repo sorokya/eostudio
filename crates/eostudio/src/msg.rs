@@ -1963,6 +1963,8 @@ pub enum QuestMsg {
     CompletionAccepted { doc: DocKey, text: String },
     /// F12: go to the state at the caret.
     GotoState { doc: DocKey },
+    /// Ctrl+click in the source text at a UTF-8 byte offset.
+    LinkClick { doc: DocKey, byte: usize },
     /// Shift+F12: show every reference to the state at the caret.
     FindReferences { doc: DocKey },
     /// F2: open the rename-state dialog.
