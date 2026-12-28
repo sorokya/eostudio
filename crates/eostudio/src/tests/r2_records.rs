@@ -868,6 +868,118 @@ fn r2_records_attach_to_npc_sets_type_and_link_and_asks_before_replacing() {
 }
 
 #[test]
+fn r2_review_attach_to_shop_creates_new_npc_and_keeps_shop_open() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-review-attach-create", 1024, 768) else {
+        eprintln!(
+            "skipping r2_review_attach_to_shop_creates_new_npc_and_keeps_shop_open: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let shop_key = project
+        .tables
+        .get("shops")
+        .and_then(|records| records.keys().next())
+        .expect("a shop")
+        .clone();
+    let shop_name = display::record_name(&project, "shops", &shop_key);
+    let shop_doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
+    settle(&mut h);
+    let button = w2_editor(&h, &shop_doc)
+        .references
+        .attach_button
+        .expect("Attach to NPC button on the shop");
+    h.click_widget(button);
+    settle(&mut h);
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open(), "Attach opens the NPC picker");
+    h.type_text("Review Bob");
+    settle(&mut h);
+    let entries = h
+        .app()
+        .ref_ui
+        .picker
+        .entries()
+        .expect("attach picker entries")
+        .to_vec();
+    let create = entries
+        .iter()
+        .find(|entry| entry.create_name.as_deref() == Some("Review Bob"))
+        .unwrap_or_else(|| panic!("new name offers Create: {entries:?}"));
+    assert_eq!(create.label, "Create \"Review Bob\"\u{2026}");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(&mut h);
+
+    let (npc_key, npc_record) = {
+        let open = h.app().open.as_ref().unwrap();
+        let found = open
+            .project
+            .tables
+            .get("npcs")
+            .expect("npcs")
+            .iter()
+            .find(|(_, record)| {
+                matches!(record.get("name"), Some(Value::Str(name)) if name == "Review Bob")
+            })
+            .expect("the typed name creates an NPC");
+        assert_eq!(
+            found.1.get("type"),
+            Some(&Value::Enum("Shop".to_owned())),
+            "the new NPC's type is Shop"
+        );
+        assert_eq!(
+            found.1.get("behavior_id"),
+            Some(&Value::Ref(RefValue::Key(shop_key.clone()))),
+            "the new NPC links to the shop"
+        );
+        (found.0.clone(), found.1.clone())
+    };
+    let status = h.app().status;
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("Review Bob") && message.contains(&shop_name) && message.contains("Shop"),
+        "the status bar names the NPC, type and shop: {message}"
+    );
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(shop_doc.panel_id().as_str()),
+        "the shop stays open after creating the NPC"
+    );
+
+    // Undo removes the created NPC in one step, redo restores it unchanged.
+    h.focus_widget(button);
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    settle(&mut h);
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .tables
+            .get("npcs")
+            .unwrap()
+            .contains_key(&npc_key),
+        "undo removes the NPC created with the attachment"
+    );
+    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            open.project.tables.get("npcs").unwrap().get(&npc_key),
+            Some(&npc_record),
+            "redo restores the created NPC"
+        );
+    }
+}
+
+#[test]
 fn r2_records_returning_to_a_tab_restores_field_cell_caret_and_scroll() {
     let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-return", 1024, 768) else {
         eprintln!(

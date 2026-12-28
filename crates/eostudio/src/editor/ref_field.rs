@@ -999,7 +999,7 @@ impl RecordPicker {
             base,
             filter: String::new(),
             lookup: None,
-            allow_create: false,
+            allow_create: true,
             attach: Some(AttachSession {
                 spec: spec.clone(),
                 target_key,
@@ -1504,6 +1504,14 @@ impl App {
                 let Some(entry) = session.entries.get(index) else {
                     return;
                 };
+                if let Some(name) = entry.create_name.clone() {
+                    if let Some(attach) = session.attach.clone() {
+                        self.create_and_attach(ui, &session, &attach, &name);
+                    } else {
+                        self.pick_create_record(ui, &session, &name);
+                    }
+                    return;
+                }
                 if let Some(attach) = session.attach.clone() {
                     if let Some(source_key) = entry.key.clone() {
                         self.attach_picked(
@@ -1514,10 +1522,6 @@ impl App {
                             source_key,
                         );
                     }
-                    return;
-                }
-                if let Some(name) = entry.create_name.clone() {
-                    self.pick_create_record(ui, &session, &name);
                     return;
                 }
                 let value = match &session.value_kind {
@@ -2115,6 +2119,79 @@ impl App {
         true
     }
 
+    fn create_and_attach(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        session: &PickerSession,
+        attach: &AttachSession,
+        name: &str,
+    ) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let spec = &attach.spec;
+        let mut create = match create_picker_record(&project, &spec.source_table, name) {
+            Ok((create, _source_key)) => create,
+            Err(message) => {
+                status::set_message(ui, self.status, message);
+                return;
+            }
+        };
+        let Command::CreateRecord { record, .. } = &mut create else {
+            status::set_message(ui, self.status, "Create is not available here");
+            return;
+        };
+        record.insert(
+            spec.discriminator_field.clone(),
+            Value::Enum(spec.discriminator_value.clone()),
+        );
+        record.insert(
+            spec.source_field.clone(),
+            Value::Ref(RefValue::Key(attach.target_key.clone())),
+        );
+        match self.execute_command(ui, &session.doc, create, false) {
+            Ok(()) => {
+                self.refresh_open_record_editors(ui);
+                let button = self
+                    .documents
+                    .iter()
+                    .find(|document| &document.key == &session.doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .and_then(|editor| editor.references.attach_button);
+                if let Some(button) = button {
+                    ui.focus(button);
+                }
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
+                let Some(source_key) = project.tables.get(&spec.source_table).and_then(|records| {
+                    records.iter().find_map(|(key, record)| {
+                        matches!(
+                            record.get("name"),
+                            Some(Value::Str(value)) if value == name
+                        )
+                        .then(|| key.clone())
+                    })
+                }) else {
+                    status::set_message(ui, self.status, format!("Attached to {name}"));
+                    return;
+                };
+                status::set_message(
+                    ui,
+                    self.status,
+                    attach_status_message(
+                        &project,
+                        &session.doc,
+                        &attach.target_key,
+                        &spec.source_table,
+                        &source_key,
+                    ),
+                );
+            }
+            Err(message) => status::set_message(ui, self.status, message),
+        }
+    }
+
     fn attach_picked(
         &mut self,
         ui: &mut Ui<Msg>,
@@ -2269,9 +2346,12 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    format!(
-                        "Attached to {}",
-                        crate::display::record_name(&project, &spec.source_table, source_key)
+                    attach_status_message(
+                        &project,
+                        doc,
+                        target_key,
+                        &spec.source_table,
+                        source_key,
                     ),
                 );
             }
@@ -2300,6 +2380,30 @@ impl App {
         }
         self.refresh_help_for_focused_doc(ui, doc);
     }
+}
+
+fn attach_status_message(
+    project: &Project,
+    doc: &DocKey,
+    target_key: &Key,
+    source_table: &str,
+    source_key: &Key,
+) -> String {
+    let target_table = match doc {
+        DocKey::Record { table, .. } => table.as_str(),
+        _ => {
+            return format!(
+                "Attached to {}",
+                crate::display::record_name(project, source_table, source_key)
+            );
+        }
+    };
+    let source_name = crate::display::record_name(project, source_table, source_key);
+    let target_name = crate::display::record_name(project, target_table, target_key);
+    format!(
+        "{source_name} is now the {} of {target_name}",
+        crate::display::table_singular_title(target_table)
+    )
 }
 
 /// Builds the create command and new key for a picker's "Create ..." row.
