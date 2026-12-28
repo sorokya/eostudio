@@ -619,14 +619,26 @@ fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
         );
     }
     for row in 0..h.ui()[grid].rows() {
-        let text = h.ui()[grid].cell(row, 0);
-        if !text.is_empty() {
+        let text = h.ui()[grid].cell(row, 0).to_owned();
+        if text.is_empty() {
+            continue;
+        }
+        let needed = h.ui().text_size(&text, false).width + 28;
+        if needed > widths[0] {
             assert!(
-                widths[0] >= h.ui().text_size(&text, false).width + 28,
-                "trade item {text:?} fits with its icon: {} < {}",
-                widths[0],
-                h.ui().text_size(&text, false).width + 28
+                widths[0] <= 230,
+                "a cut trade item detail does not stretch the column: {} px for {text:?}",
+                widths[0]
             );
+            let hint = h.ui()[grid]
+                .cell_hint(row, 0)
+                .unwrap_or_default()
+                .to_owned();
+            assert_eq!(
+                hint, text,
+                "a long trade item label shows its full text in a one-line tooltip"
+            );
+            assert!(!hint.contains('\n'), "trade item tooltip is one line");
         }
     }
 

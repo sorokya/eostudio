@@ -72,6 +72,94 @@ fn first_npc_key(project: &Project) -> Key {
 }
 
 #[test]
+fn r2_review_shop_item_column_caps_duplicate_detail_width() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-review-shop-item-width", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r2_review_shop_item_column_caps_duplicate_detail_width: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let item_keys: Vec<Key> = project
+        .tables
+        .get("items")
+        .expect("items")
+        .keys()
+        .cloned()
+        .collect();
+    let labels: std::collections::HashMap<Key, String> =
+        display::record_choice_labels(&project, "items", &item_keys)
+            .into_iter()
+            .collect();
+    let Some((item_key, label)) = labels
+        .iter()
+        .filter(|(_, label)| label.contains(" \u{2014} "))
+        .max_by_key(|(_, label)| label.chars().count())
+        .map(|(key, label)| (key.clone(), label.clone()))
+    else {
+        eprintln!(
+            "skipping r2_review_shop_item_column_caps_duplicate_detail_width: no duplicate item name"
+        );
+        return;
+    };
+    let mut row_index = None;
+    let shop_key = project
+        .tables
+        .get("shops")
+        .and_then(|shops| {
+            shops.iter().find_map(|(shop_key, shop)| {
+                let Value::List(trades) = shop.get("trades")? else {
+                    return None;
+                };
+                trades.iter().enumerate().find_map(|(index, trade)| {
+                    let Value::Struct(trade) = trade else {
+                        return None;
+                    };
+                    (trade.get("item_id") == Some(&Value::Ref(RefValue::Key(item_key.clone()))))
+                        .then(|| {
+                            row_index = Some(index);
+                            shop_key.clone()
+                        })
+                })
+            })
+        })
+        .expect("a shop row using the long duplicate item label");
+    let row = row_index.expect("trade row index");
+    let doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let trades_grid = w2_editor(&h, &doc)
+        .grids
+        .get(&FieldPath::new("trades"))
+        .expect("trades grid")
+        .grid;
+    let width = h.ui()[trades_grid].columns()[0].get_width();
+    assert!(
+        width <= 230,
+        "the item column does not grow past about 220 px for a long duplicate detail: {width} px for {label:?}"
+    );
+    assert_eq!(h.ui()[trades_grid].cell(row, 0), label);
+    let needed = h.ui().text_size(&label, false).width + 8 + 20 + 17;
+    assert!(
+        needed > width,
+        "the long label is cut: needs {needed} in {width}"
+    );
+    let hint = h.ui()[trades_grid]
+        .cell_hint(row, 0)
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(
+        hint, label,
+        "a cut item cell shows the whole text in its one-line tooltip"
+    );
+    assert!(!hint.contains('\n'), "the cell tooltip is one line");
+}
+
+#[test]
 fn r2_records_picker_create_assigns_and_undoes_in_one_step() {
     let Some((mut h, _temp, _hooks)) = open_r2_project("r2-records-create", 1024, 768) else {
         eprintln!(

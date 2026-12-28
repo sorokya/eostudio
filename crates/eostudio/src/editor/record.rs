@@ -5445,7 +5445,7 @@ fn grid_column_widths(
         let (min_width, cap) = if is_amount {
             (raw.max(1), raw.max(1))
         } else if column.reference {
-            (86.max(header_width), 230)
+            (86.max(header_width), 220)
         } else if is_free_text {
             (96.max(header_width), 230)
         } else if matches!(column.ty, FieldType::Enum { .. }) {
@@ -5456,8 +5456,16 @@ fn grid_column_widths(
             (48.max(header_width), 150)
         };
         mins[col] = min_width;
-        desired[col] = raw.clamp(min_width, cap.max(min_width));
-        natural[col] = raw.max(min_width);
+        let capped = raw.min(cap.max(min_width)).max(min_width);
+        desired[col] = capped;
+        natural[col] = if column.reference {
+            // Duplicate-name details must not stretch the automatic column
+            // width beyond the readable cap; the cut cell shows them in its
+            // one-line tooltip instead.
+            capped
+        } else {
+            raw.max(min_width)
+        };
         flexible[col] = !is_amount
             && (column.reference
                 || matches!(column.ty, FieldType::String { .. } | FieldType::Enum { .. }));
