@@ -2113,6 +2113,155 @@ fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
     );
 }
 
+#[test]
+fn r5_ctrl_z_while_save_is_held_stays_dirty_and_save_reloads_old_state() {
+    use crate::dialogs::messages::WorkMsg;
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r5-undo-during-save") else {
+        eprintln!(
+            "skipping r5_ctrl_z_while_save_is_held_stays_dirty_and_save_reloads_old_state: test data missing"
+        );
+        return;
+    };
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let target = RecordRef::new("npcs", key.clone());
+    let before = edit::value_at(&project, &target, &FieldPath::new("name")).unwrap();
+    let Value::Str(old_name) = before.clone() else {
+        panic!("NPC name is a string: {before:?}");
+    };
+    let saved_name = format!("{old_name} Saved");
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: saved_name.clone(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let name_edit = match w2_editor(&h, &doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("name binding: {other:?}"),
+    };
+    h.focus_widget(name_edit);
+    let _ = h.render();
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    // Undo while the save of the edited state is still held.
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("project open");
+        assert_eq!(
+            edit::value_at(&open.project, &target, &FieldPath::new("name")).unwrap(),
+            before,
+            "Ctrl+Z restored the old name while the save is held"
+        );
+    }
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let status = h.app().status;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let message = h.ui()[status]
+            .text(crate::shell::status::MESSAGE)
+            .map(str::to_owned);
+        if message.as_deref() == Some("Project saved") && !h.app().save_in_progress_for_test() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "background save timed out");
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let _ = h.render();
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .map(|document| document.panel)
+        .expect("npc panel");
+    assert!(
+        h.app().open.as_ref().unwrap().project.is_dirty(),
+        "the undone state is dirty against the file the save just wrote"
+    );
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .pending_save_paths()
+            .iter()
+            .any(|path| path == &format!("npcs/{}.toml", key.as_str())),
+        "the undone NPC file is scheduled for the next save"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .is_some_and(|document| document.dirty),
+        "the document stays dirty after undo during save"
+    );
+    assert!(
+        h.ui()[panel].is_dirty(),
+        "the tab keeps its dirty marker after undo during save"
+    );
+    let npc_path = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .join(format!("npcs/{}.toml", key.as_str()));
+    let disk_after_save = fs::read_to_string(&npc_path).expect("saved NPC file");
+    assert!(
+        disk_after_save.contains(&saved_name),
+        "the held save wrote the edited name before the undo finished"
+    );
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: false,
+        hold: None,
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let open = h.app().open.as_ref().expect("project open");
+    assert!(
+        !open.project.is_dirty(),
+        "second save clears the dirty state"
+    );
+    let disk_final = fs::read_to_string(&npc_path).expect("resaved NPC file");
+    assert!(
+        disk_final.contains(&old_name) && !disk_final.contains(&saved_name),
+        "the second save wrote the undone state back to disk"
+    );
+    let root = open.path.to_string_lossy().into_owned();
+    let loaded = Project::load(&NativeFs, &root).expect("reload project");
+    assert_eq!(
+        loaded
+            .tables
+            .get("npcs")
+            .and_then(|records| records.get(&key)),
+        open.project
+            .tables
+            .get("npcs")
+            .and_then(|records| records.get(&key)),
+        "reloading from disk matches the model after the follow-up save"
+    );
+}
+
 fn r5_write_small_project(dir: &Path, title: &str, item_key: &str) {
     use eostudio_core::project::{Project, blank_record};
     let mut project = Project::from_preset("0.3.x", title).expect("preset");
