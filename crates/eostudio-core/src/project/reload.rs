@@ -503,24 +503,17 @@ impl Project {
                         add(format!("{GFX_DIR}/{file}/{id}.png"));
                     }
                 }
-            } else if !after.contains('/') {
-                if let Some(gfx) = self.graphics.files.get(after) {
-                    add(format!("{GFX_DIR}/{after}/_meta.toml"));
-                    for id in gfx.bitmaps.keys() {
-                        add(format!("{GFX_DIR}/{after}/{id}.png"));
-                    }
+            } else if !after.contains('/')
+                && let Some(gfx) = self.graphics.files.get(after)
+            {
+                add(format!("{GFX_DIR}/{after}/_meta.toml"));
+                for id in gfx.bitmaps.keys() {
+                    add(format!("{GFX_DIR}/{after}/{id}.png"));
                 }
             }
             return out;
         }
-        if let Some(after) = rest.strip_prefix(&format!("{CLIENT_DIR}/")) {
-            for relative in self.client_files.keys() {
-                add(format!("{CLIENT_DIR}/{relative}"));
-            }
-            let _ = after;
-            return out;
-        }
-        if rest == CLIENT_DIR {
+        if rest == CLIENT_DIR || rest.starts_with(&format!("{CLIENT_DIR}/")) {
             for relative in self.client_files.keys() {
                 add(format!("{CLIENT_DIR}/{relative}"));
             }
@@ -569,11 +562,11 @@ impl Project {
             }
         }
         // Record tables: `records/<key>.toml`; a deeper folder contains none.
-        if !rest.contains('/') {
-            if let Some(records) = self.tables.get(rest) {
-                for key in records.keys() {
-                    add(format!("{rest}/{key}.toml"));
-                }
+        if !rest.contains('/')
+            && let Some(records) = self.tables.get(rest)
+        {
+            for key in records.keys() {
+                add(format!("{rest}/{key}.toml"));
             }
         }
         out

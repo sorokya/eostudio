@@ -1852,20 +1852,6 @@ pub(crate) fn reset_for_reload(
     quest.caret = 0;
 }
 
-/// Updates quest saved points except for quests whose files were kept dirty.
-pub fn mark_saved_except(app: &mut App, excluded: &std::collections::BTreeSet<String>) {
-    for document in &mut app.documents {
-        if let Some(quest) = document.quest.as_mut() {
-            let path = format!("quests/{}.{}", quest.key, quest.dialect.extension());
-            if excluded.contains(&path) {
-                continue;
-            }
-            quest.saved = quest.current.clone();
-            quest.saved_dialect = quest.dialect;
-        }
-    }
-}
-
 /// Resets every open quest document to the current project source and
 /// discards undo history (used after reloading the project from disk).
 pub(crate) fn reset_all_to_project(app: &mut App, ui: &mut Ui<Msg>) {
