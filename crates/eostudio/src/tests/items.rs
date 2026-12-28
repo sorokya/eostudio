@@ -1844,3 +1844,130 @@ fn r6_outfit_follows_rename_and_keeps_deleted_key_for_undo() {
         "undo makes the kept key resolve again"
     );
 }
+
+#[test]
+fn r5_split_item_preview_wraps_without_scrollbars() {
+    for (width, height) in [(1024, 768)] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project("r5-split-item-preview", width, height)
+        else {
+            eprintln!(
+                "skipping r5_split_item_preview_wraps_without_scrollbars: test data is missing"
+            );
+            return;
+        };
+        let items = project.tables.get("items").expect("items");
+        let target_key = m47_v1_sorted_keys(&project, "items")
+            .into_iter()
+            .find(|key| {
+                items.get(key).is_some_and(|record| {
+                    project
+                        .item_previews(record)
+                        .contains(&eostudio_core::schema::PreviewPane::Equipment)
+                })
+            })
+            .expect("an equipment item");
+        let filler_key = m47_v1_sorted_keys(&project, "items")
+            .into_iter()
+            .find(|key| key != &target_key)
+            .expect("another item");
+        let doc = m47_v1_open_record(&mut h, "items", &target_key);
+        let _filler = m47_v1_open_record(&mut h, "items", &filler_key);
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::SplitEditor));
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let _ = h.render();
+        let dock = h.app().dock;
+        assert!(h.ui()[dock].is_document_area_split());
+        let (editor, group, host, controls_panel) = {
+            let editor = w2_editor(&h, &doc);
+            (
+                editor.clone(),
+                editor.preview.as_ref().expect("preview").group(),
+                editor.preview_host.expect("preview host"),
+                {
+                    let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
+                        panic!("item preview");
+                    };
+                    item.controls_panel
+                },
+            )
+        };
+        let host_rect = h.widget_rect(host).expect("preview host visible");
+        let group_rect = h.widget_rect(group).expect("preview group visible");
+        let panel_rect = h.widget_rect(controls_panel).expect("pose panel visible");
+        let inner = host_rect.inset(2);
+        assert!(
+            group_rect.x >= inner.x
+                && group_rect.right() <= inner.right()
+                && group_rect.y >= inner.y
+                && group_rect.bottom() <= inner.bottom(),
+            "{width}: wrapped preview group fits its host without scrollbars: group={group_rect:?} inner={inner:?}"
+        );
+        assert!(
+            panel_rect.x >= inner.x
+                && panel_rect.right() <= inner.right()
+                && panel_rect.y >= inner.y
+                && panel_rect.bottom() <= inner.bottom(),
+            "{width}: wrapped pose controls fit their host without scrollbars: panel={panel_rect:?} inner={inner:?}"
+        );
+        let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
+            panic!("item preview");
+        };
+        let picture_bottom = [
+            item.icon_viewport,
+            item.ground_viewport,
+            item.character_viewport,
+        ]
+        .iter()
+        .filter_map(|viewport| h.widget_rect(*viewport))
+        .map(|rect| rect.bottom())
+        .max()
+        .expect("pictures visible");
+        let direction_rect = h
+            .widget_rect(item.direction_label)
+            .expect("direction label visible");
+        assert!(
+            direction_rect.y >= picture_bottom,
+            "{width}: Direction is below the pictures in a narrow split: {direction_rect:?} vs pictures bottom {picture_bottom}"
+        );
+        assert!(
+            panel_rect.y >= direction_rect.bottom(),
+            "{width}: Pose controls are below Direction: {panel_rect:?} vs {direction_rect:?}"
+        );
+        let mut violations = Vec::new();
+        editor
+            .preview
+            .as_ref()
+            .expect("preview")
+            .layout_violations(h.ui(), 4, &mut violations);
+        assert!(
+            violations.is_empty(),
+            "{width}: wrapped preview controls stay inside their boxes: {violations:#?}"
+        );
+        let mut readability = Vec::new();
+        editor
+            .preview
+            .as_ref()
+            .expect("preview")
+            .readability_violations(h.ui(), &mut readability);
+        assert!(
+            readability.is_empty(),
+            "{width}: wrapped preview labels fit their text: {readability:#?}"
+        );
+        for rect in [
+            h.widget_rect(item.pose_label),
+            h.widget_rect(item.outfit_button),
+        ] {
+            let rect = rect.expect("pose control visible");
+            assert!(
+                rect.x >= panel_rect.x
+                    && rect.right() <= panel_rect.right()
+                    && rect.y >= panel_rect.y
+                    && rect.bottom() <= panel_rect.bottom(),
+                "{width}: pose control {rect:?} stays inside {panel_rect:?}"
+            );
+        }
+    }
+}

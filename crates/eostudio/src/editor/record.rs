@@ -5072,7 +5072,18 @@ pub fn layout_editor_in(
     // Header strip: the preview and the identity group sit side by side when
     // the Record group can keep at least MIN_RECORD_WIDTH; otherwise the
     // identity group drops below the preview at full width.
-    let original_preview_h = editor.preview_height;
+    let preview_w_available = editor
+        .preview
+        .as_ref()
+        .map(RecordPreview::host_width)
+        .unwrap_or(PREVIEW_HOST_WIDTH)
+        .min(width);
+    let original_preview_h = if let Some(preview) = editor.preview.as_ref() {
+        preview.layout_at_width(ui, preview_w_available)
+    } else {
+        editor.preview_height
+    };
+    editor.preview_height = original_preview_h;
     let suppress_preview = original_preview_h > 0
         && width < PREVIEW_STACK_MIN_WIDTH
         && available_height.is_some_and(|height| height < original_preview_h + 200);
@@ -5087,12 +5098,7 @@ pub fn layout_editor_in(
         original_preview_h
     };
     let preview_w = if preview_h > 0 {
-        editor
-            .preview
-            .as_ref()
-            .map(RecordPreview::host_width)
-            .unwrap_or(PREVIEW_HOST_WIDTH)
-            .min(width)
+        preview_w_available
     } else {
         0
     };
