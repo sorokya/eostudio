@@ -571,7 +571,6 @@ impl ProjectTreeState {
         self.last_filter_us
     }
 
-    #[cfg(test)]
     pub(crate) fn filter_text(&self) -> &str {
         &self.filter
     }
@@ -3196,6 +3195,7 @@ impl App {
                             dialect: dialog.dialect,
                             text,
                         },
+                        reserved_id: None,
                     })
                 }
                 Err(error) => Err(error),

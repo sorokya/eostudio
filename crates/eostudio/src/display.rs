@@ -308,6 +308,85 @@ fn record_duplicate_facts(project: &Project, table: &str, key: &Key) -> Duplicat
     facts
 }
 
+/// Plain message when a polymorphic reference field has no destination record
+/// for the record's current type (no raw table, field or key names).
+pub fn no_reference_target_message(
+    project: &Project,
+    target: &eostudio_core::edit::RecordRef,
+    path: &eostudio_core::edit::FieldPath,
+) -> String {
+    let field = eostudio_core::edit::type_at(project, target, path)
+        .ok()
+        .and_then(|info| info.reference)
+        .map(field_label)
+        .unwrap_or_else(|| field_path_label(project.schema(&target.table), path.as_str()));
+    let record = record_name(project, &target.table, &target.key);
+    format!("No linked record for {field} of {record}.")
+}
+
+/// Short readable details for a record picker row, derived from schema roles:
+/// the type, level or price that helps tell same-named records apart. Never a
+/// raw key; rows without such fields have no detail.
+pub fn record_picker_detail(project: &Project, table: &str, key: &Key) -> Option<String> {
+    match table {
+        "maps" | "quests" => return None,
+        _ => {}
+    }
+    let schema = project.schema(table)?;
+    let record = project.tables.get(table)?.get(key)?;
+    let mut parts: Vec<String> = Vec::new();
+    for field in &schema.fields {
+        if field.reserved || !field.applies_to(record) {
+            continue;
+        }
+        let roles = field.roles_for(record);
+        let is_type = roles
+            .iter()
+            .any(|role| matches!(role, Role::ItemType | Role::NpcType));
+        let is_level = roles
+            .iter()
+            .any(|role| matches!(role, Role::LevelRequirement))
+            || field
+                .presentation_for(record)
+                .unit
+                .as_deref()
+                .is_some_and(|unit| unit.eq_ignore_ascii_case("level"));
+        let is_price = roles.iter().any(|role| matches!(role, Role::Price));
+        if !is_type && !is_level && !is_price {
+            continue;
+        }
+        let Some(value) = record.get(&field.name) else {
+            continue;
+        };
+        let text = if is_type {
+            field_display_value(schema, field, value).unwrap_or_default()
+        } else if let Value::Int(number) = value {
+            if *number == 0 {
+                continue;
+            }
+            if is_level {
+                format!("Level {number}")
+            } else {
+                let unit = field
+                    .presentation_for(record)
+                    .unit
+                    .unwrap_or_else(|| field.hints.unit.clone().unwrap_or_default());
+                if unit.is_empty() {
+                    number.to_string()
+                } else {
+                    format!("{number} {unit}")
+                }
+            }
+        } else {
+            field_display_value(schema, field, value).unwrap_or_default()
+        };
+        if !text.is_empty() && !parts.iter().any(|part| part == &text) {
+            parts.push(text);
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" \u{00b7} "))
+}
+
 fn is_empty_duplicate_value(value: &Value) -> bool {
     match value {
         Value::Int(0) => true,
