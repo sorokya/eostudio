@@ -1274,14 +1274,12 @@ impl App {
         let entry = self.problem_state.view[row].clone();
         if entry.problem.code == LINKABLE_NUMBERS {
             let menu = Menu::new()
-                .item(
-                    MenuItem::new("&Link Numbers to Records").on_click(Msg::Problems(
-                        ProblemsMsg::ContextAction {
-                            row,
-                            action: ProblemAction::LinkNumbers,
-                        },
-                    )),
-                )
+                .item(MenuItem::new("&Link Now").on_click(Msg::Problems(
+                    ProblemsMsg::ContextAction {
+                        row,
+                        action: ProblemAction::LinkNumbers,
+                    },
+                )))
                 .item(MenuItem::new("&Copy message").on_click(Msg::Problems(
                     ProblemsMsg::ContextAction {
                         row,

@@ -186,6 +186,13 @@ impl App {
         let Some(project_key) = self.current_project_key.clone() else {
             return;
         };
+        if self
+            .settings
+            .declined_link_hash(&project_key)
+            .is_some_and(|declined| declined == summary.digest)
+        {
+            return;
+        }
         self.link_prompt.pending = Some(PendingLinkPrompt {
             summary,
             project_token,
@@ -284,6 +291,14 @@ impl App {
         };
         self.cancel_link_prompt_timer(ui);
         self.link_prompt.user_started_working = false;
-        let _ = pending;
+        if self.open.is_some()
+            && self.open_generation == pending.project_token
+            && self.current_project_key.as_deref() == Some(pending.project_key.as_str())
+            && !pending.summary.digest.is_empty()
+        {
+            self.settings
+                .set_declined_link_hash(&pending.project_key, &pending.summary.digest);
+            self.save_settings(ui);
+        }
     }
 }

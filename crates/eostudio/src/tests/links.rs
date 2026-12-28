@@ -506,7 +506,7 @@ fn r3_problems_linkable_hint_double_click_links_and_disappears() {
             .iter()
             .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
             .expect("linkable numbers info row");
-        assert_eq!(view[row].category, "Link numbers");
+        assert_eq!(view[row].category, "Link records");
         assert_eq!(view[row].location, "Project");
         assert_eq!(
             view[row].message,
@@ -1128,6 +1128,100 @@ fn r7_link_question_waits_behind_recovery_question() {
         let _ = h.wait_for_message(Duration::from_millis(20));
     }
     assert!(r7_link_prompt_form(&mut h).is_some());
+    drop(hooks);
+    drop(temp);
+}
+
+fn r7_add_unlinked_item(project_dir: &Path, key_name: &str) {
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("load project from disk");
+    let items = project.schema("items").expect("items schema").clone();
+    let mut record = eostudio_core::project::blank_record(&items);
+    record.insert("name".into(), Value::Str(key_name.to_owned()));
+    record.insert("class_requirement".into(), Value::Int(2));
+    project.insert_record("items", Key::new(key_name).unwrap(), record);
+    project.save(&NativeFs, &root).expect("save project");
+}
+
+#[test]
+fn r7_link_question_no_is_remembered_and_new_numbers_ask_again() {
+    let temp = TempDir::new("r7-link-no");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_some(),
+        "first open asks the question"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "Esc is No and closes the question"
+    );
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Dangling(2)),
+        "No leaves the numbers unlinked"
+    );
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+    let settings = Settings::load();
+    let project_key = Settings::project_key(&project_dir);
+    let declined = settings
+        .declined_link_hash(&project_key)
+        .expect("the declined numbers are remembered in settings");
+    assert_eq!(declined.len(), 16, "a short hash, not the number list");
+    assert!(
+        !declined.contains("witch") && !declined.contains("sword"),
+        "only a hash is stored: {declined}"
+    );
+    drop(h);
+    drop(hooks);
+
+    // Reopening the same project with the same numbers does not ask again.
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "No is remembered for this project folder"
+    );
+    assert!(
+        h.app()
+            .problem_state
+            .view
+            .iter()
+            .any(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS),
+        "the Problems hint stays available"
+    );
+    drop(h);
+    drop(hooks);
+
+    // A new unlinked number on disk changes the question and asks again.
+    r7_add_unlinked_item(&project_dir, "shield");
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_some(),
+        "a new linkable number asks again"
+    );
+    let form = r7_link_prompt_form(&mut h).expect("question form");
+    let text = r7_dialog_text(&mut h, form);
+    assert!(
+        text.contains("4 references") && text.contains("Items: 2"),
+        "the new question counts the new number: {text}"
+    );
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(&mut h);
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(
+        open.project.tables["items"][&Key::new("shield").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Key(Key::new("priest").unwrap()))
+    );
     drop(hooks);
     drop(temp);
 }

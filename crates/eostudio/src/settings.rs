@@ -121,6 +121,10 @@ pub struct Settings {
     /// Equipment-preview outfit (chosen worn items and appearance) per project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_outfits: BTreeMap<String, OutfitSettings>,
+    /// Digest of the linkable places and numbers the user chose not to link,
+    /// per canonical project path. A changed digest asks again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_declined_links: BTreeMap<String, String>,
     /// Remembered Problems dock height in logical pixels (`None` uses the 120 px default).
     #[serde(default)]
     pub problems_dock_height: Option<i32>,
@@ -182,6 +186,7 @@ impl Default for Settings {
             project_workspace: BTreeMap::new(),
             quest_side_panels: BTreeMap::new(),
             project_outfits: BTreeMap::new(),
+            project_declined_links: BTreeMap::new(),
             problems_dock_height: None,
             strings_detail_height: None,
             map_view: MapViewState::default(),
@@ -360,6 +365,20 @@ impl Settings {
             .unwrap_or_else(|_| path.to_path_buf())
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// The digest of linkable numbers the user declined for `project`, if any.
+    pub fn declined_link_hash(&self, project: &str) -> Option<&str> {
+        self.project_declined_links.get(project).map(String::as_str)
+    }
+
+    /// Remembers the declined linkable-numbers digest for `project`.
+    pub fn set_declined_link_hash(&mut self, project: &str, digest: &str) {
+        if digest.is_empty() {
+            return;
+        }
+        self.project_declined_links
+            .insert(project.to_owned(), digest.to_owned());
     }
 
     /// The saved layout for `project`, falling back to the default layout.
