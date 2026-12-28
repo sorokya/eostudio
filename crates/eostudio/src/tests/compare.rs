@@ -898,6 +898,55 @@ fn r6_compare_same_name_records_told_apart_and_one_side_summary() {
 }
 
 #[test]
+fn r5_compare_only_in_column_fits_the_disambiguated_names_at_1024() {
+    let temp = compare_project();
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    maximize_main_form(&mut h);
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Open(compare_key(
+        "shops",
+        "front_left",
+        "front_right",
+    ))));
+    let _ = h.render();
+    let _ = h.render();
+    let compare = selected_compare(&h);
+    let list = compare.list;
+    let status_text = compare
+        .visible
+        .iter()
+        .map(|&index| &compare.rows[index])
+        .find_map(
+            |row| match (row.left_value.is_some(), row.right_value.is_some()) {
+                (false, true) => Some(format!("Only in {}", compare.right_name)),
+                (true, false) => Some(format!("Only in {}", compare.left_name)),
+                _ => None,
+            },
+        )
+        .expect("a one-sided comparison row");
+    assert!(
+        status_text.contains("Front Shop") && status_text.contains(" of 2"),
+        "the fixture disambiguates the equal shop names: {status_text:?}"
+    );
+    let needed = h.ui().text_size(&status_text, false).width + 12;
+    let first_width = h.ui()[list].columns()[0].get_width();
+    assert!(
+        first_width >= needed,
+        "the Difference column takes the width its status text needs at 1024: {first_width} px for {needed} px {status_text:?}"
+    );
+}
+
+#[test]
 fn r6_compare_screenshots_both_sizes() {
     for (width, height, label) in [(1024u32, 768u32, "1024x768"), (1920, 1080, "1920x1080")] {
         let temp = compare_project();
