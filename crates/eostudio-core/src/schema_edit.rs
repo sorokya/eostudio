@@ -1373,17 +1373,14 @@ impl SchemaCommand {
 
     /// The smallest schema-document refresh that shows the result of this
     /// command. Group metadata still needs the full refresh because it can
-    /// change the group option list and group grid.
+    /// change the group option list and group grid; defaults, bounds and
+    /// conditions need it because the Sample Record page encodes with them.
     pub fn refresh_kind(&self) -> SchemaRefresh {
         match &self.operation {
             SchemaOperation::SetDescription { .. } => SchemaRefresh::Description,
             SchemaOperation::SetHints { path, hints } if hints.group.is_none() => {
                 SchemaRefresh::Field(path.clone())
             }
-            SchemaOperation::SetDefault { path, .. }
-            | SchemaOperation::SetApplies { path, .. }
-            | SchemaOperation::SetFieldReserved { path, .. }
-            | SchemaOperation::ChangeBounds { path, .. } => SchemaRefresh::Field(path.clone()),
             _ => SchemaRefresh::Full,
         }
     }
@@ -5159,6 +5156,11 @@ mod tests {
 
         // A valid bounds change applies and reverts cleanly.
         let widened = SchemaCommand::change_bounds(&project, "items", "spec2", 0, 252).unwrap();
+        assert_eq!(
+            widened.refresh_kind(),
+            SchemaRefresh::Full,
+            "the Sample Record page encodes with the field's bounds"
+        );
         assert_round_trip(&mut project, &widened);
     }
 
