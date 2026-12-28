@@ -217,6 +217,15 @@ pub fn build_dock(
                         node,
                     })
                 }
+            })
+            .on_hover({
+                let doc = doc.clone();
+                move |node| {
+                    Msg::Map(MapMsg::EntityHover {
+                        doc: doc.clone(),
+                        node,
+                    })
+                }
             }),
     );
     // Added after the tree so the empty-state message paints over the blank tree area.
@@ -565,7 +574,7 @@ fn member_matches(_row: &EntityRow, member: &EntityMember, query: &str) -> bool 
 /// stacks on tiles where the layer allows several records.
 pub fn collect_entities(
     project: &Project,
-    _map_key: &Key,
+    map_key: &Key,
     map: &MapDocument,
     schema: &Schema,
 ) -> Vec<EntityRow> {
@@ -583,7 +592,63 @@ pub fn collect_entities(
                 None => without_coord.push((index, record)),
             }
         }
-        indexed.sort_by_key(|(index, (x, y), _)| (*y, *x, *index));
+        if layer.role.as_deref() == Some("warp") {
+            let groups = crate::map_edit::warps::map_warp_groups(project, schema, map_key, map);
+            let mut map_names: HashMap<Key, String> = HashMap::new();
+            indexed.sort_by_cached_key(|(index, (x, y), record)| {
+                let triple = entity_coord_triples(layer, record)
+                    .into_iter()
+                    .find(|triple| {
+                        triple.table.as_deref() == Some("maps") || triple.table.is_none()
+                    });
+                let (rank, dest_name, landing, group_min, group_id) = match triple {
+                    Some(triple) => {
+                        let (valid, dest_name) = match &triple.map {
+                            RefValue::Key(dest) => (
+                                true,
+                                map_names
+                                    .entry(dest.clone())
+                                    .or_insert_with(|| {
+                                        crate::display::map_name(project, dest).to_lowercase()
+                                    })
+                                    .clone(),
+                            ),
+                            _ => (false, String::new()),
+                        };
+                        let group_id = groups.group_of(*index);
+                        let group_min = group_id
+                            .and_then(|id| groups.group(id))
+                            .and_then(|group| group.landing_tiles.iter().map(|t| (t.1, t.0)).min())
+                            .unwrap_or((i32::MAX, i32::MAX));
+                        (
+                            if valid { 0u8 } else { 1u8 },
+                            dest_name,
+                            (triple.y, triple.x),
+                            group_min,
+                            group_id.unwrap_or(usize::MAX),
+                        )
+                    }
+                    None => (
+                        1,
+                        String::new(),
+                        (i32::MAX, i32::MAX),
+                        (i32::MAX, i32::MAX),
+                        usize::MAX,
+                    ),
+                };
+                (
+                    rank,
+                    dest_name,
+                    group_min,
+                    group_id,
+                    landing,
+                    (*y, *x),
+                    *index,
+                )
+            });
+        } else {
+            indexed.sort_by_key(|(index, (x, y), _)| (*y, *x, *index));
+        }
         if layer.stack {
             type StackGroup<'a> = ((i32, i32), Vec<(usize, &'a Record)>);
             let mut groups: Vec<StackGroup<'_>> = Vec::new();

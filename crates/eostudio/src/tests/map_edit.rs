@@ -11703,6 +11703,154 @@ fn r7_warps_new_destination_button_picker_from_this_map_and_brush_click() {
 }
 
 #[test]
+fn r7_warps_entity_list_sorts_by_destination_landing_and_hover_lights_group() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warps-entity-list") else {
+        eprintln!("skipping r7 warps entity list test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 10, 10);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let make_named = |h: &mut Harness<App>, name: &str| -> Key {
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let command =
+            edit::create_named_map_command(&project, name, 12, 12).expect("named map command");
+        let Command::CreateMap { key, .. } = &command else {
+            panic!("CreateMap");
+        };
+        let key = key.clone();
+        h.send(Msg::Command(CommandMsg::Apply {
+            doc: base_doc.clone(),
+            command,
+            coalesce: false,
+        }));
+        let _ = h.render();
+        key
+    };
+    let beta = make_named(&mut h, "Beta Store");
+    let alpha = make_named(&mut h, "Alpha Cave");
+    r2_mb_activate(&mut h, &doc);
+    let make_warp = |x: i32, y: i32, dest: &Key, dx: i32, dy: i32| {
+        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.map",
+            Value::Ref(RefValue::Key(dest.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.x",
+            Value::Int(i64::from(dx)),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.y",
+            Value::Int(i64::from(dy)),
+        );
+        record
+    };
+    let records = vec![
+        make_warp(3, 3, &beta, 5, 5),
+        make_warp(4, 4, &alpha, 2, 2),
+        make_warp(2, 2, &alpha, 1, 1),
+        // A neighbouring doorway pair to Alpha at the same landing tile.
+        make_warp(3, 2, &alpha, 1, 1),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let map = project.map_documents.get(&key).expect("map").clone();
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &key, &map, &schema);
+    let warp_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.layer_key == warp_layer.key)
+        .map(|row| {
+            let record = &entity_layer_records(&map, &warp_layer.key)[row.first_index];
+            (
+                entity_coord(&warp_layer.fields, record).expect("source"),
+                crate::map_edit::record_value_path(record, "to.map").cloned(),
+                (
+                    crate::map_edit::record_value_path(record, "to.x")
+                        .and_then(map_model::value_i32)
+                        .unwrap_or(0),
+                    crate::map_edit::record_value_path(record, "to.y")
+                        .and_then(map_model::value_i32)
+                        .unwrap_or(0),
+                ),
+            )
+        })
+        .collect();
+    assert_eq!(warp_rows.len(), 4);
+    let alpha_key = Value::Ref(RefValue::Key(alpha.clone()));
+    let beta_key = Value::Ref(RefValue::Key(beta.clone()));
+    // Alpha rows first, ordered by landing tile; then Beta.
+    assert_eq!(warp_rows[0].1.as_ref(), Some(&alpha_key));
+    assert_eq!(warp_rows[0].2, (1, 1));
+    assert_eq!(warp_rows[1].2, (1, 1), "same landing tiles stand together");
+    assert_eq!(warp_rows[2].1.as_ref(), Some(&alpha_key));
+    assert_eq!(warp_rows[2].2, (2, 2));
+    assert_eq!(warp_rows[3].1.as_ref(), Some(&beta_key));
+    assert_eq!(warp_rows[3].2, (5, 5));
+
+    // Pointing at a warp row lights up its group on the map.
+    let (_, rect) = center_tile(&mut h, &doc, (2, 2));
+    let _ = rect;
+    let (tree, panel) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.tree, dock.panel)
+    };
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    let row_index = rows
+        .iter()
+        .position(|row| row.layer_key == warp_layer.key && row.coord == Some((2, 2)))
+        .expect("row for doorway warp");
+    let node = h.ui()[tree].find(&rows[row_index].key).expect("row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("row point");
+    h.pointer_move(point);
+    let _ = h.render();
+    let fill_at = |h: &mut Harness<App>, tile: (i32, i32)| -> bool {
+        let viewport = map_doc_at(h, &doc).viewport;
+        let origin = eostudio_render::map::tile_to_view((0, 0), tile);
+        h.ui()[viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .any(|sprite| {
+                sprite.dst == origin
+                    && (eostudio_render::map::WARP_FILL_LOCAL_MARKER
+                        ..=eostudio_render::map::WARP_FILL_OTHER_MARKER)
+                        .contains(&sprite.src.id)
+            })
+    };
+    assert!(
+        fill_at(&mut h, (2, 2)) && fill_at(&mut h, (3, 2)),
+        "pointing at a row lights up the whole group on the map"
+    );
+    assert!(!fill_at(&mut h, (4, 4)), "other groups stay quiet");
+}
+
+#[test]
 fn r7_map_overlay_opacity_defaults_are_lower() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-opacity") else {
         eprintln!("skipping r7 opacity test: test data missing");

@@ -353,6 +353,8 @@ pub struct MapDocument {
     pub(crate) warp_landing_drag: Option<WarpLandingDrag>,
     /// Moved landing tiles previewed while dragging (or while the question is open).
     pub(crate) warp_landing_preview: Option<Vec<(i32, i32)>>,
+    /// Warp record hovered in the Entity List, whose group lights up on the map.
+    pub(crate) hovered_entity_warp: Option<usize>,
     /// Number of times the warp groups were computed (tests).
     pub warp_group_computes: u64,
     /// Overlay canvas for the destination picture (hidden until shown).
@@ -889,6 +891,7 @@ impl MapDocument {
         self.picked_warp_tile = old.picked_warp_tile;
         self.warp_landing_drag = None;
         self.warp_landing_preview = None;
+        self.hovered_entity_warp = None;
         self.warp_picture_rest_timer = None;
         self.warp_picture_request = None;
         self.warp_picture_shown = None;
@@ -2125,6 +2128,11 @@ fn warp_highlight_for_doc(
     if let Some(tile) = doc.picked_warp_tile {
         ids.extend(groups.groups_at_source(tile));
         ids.extend(groups.groups_at_landing(tile));
+    }
+    if let Some(index) = doc.hovered_entity_warp
+        && let Some(group_id) = groups.group_of(index)
+    {
+        ids.push(group_id);
     }
     if let Some(schema) = schema {
         ids.extend(brush_warp_groups(doc, schema, groups));
@@ -3726,6 +3734,7 @@ pub(crate) fn build_map_view_inner(
         picked_warp_tile: None,
         warp_landing_drag: None,
         warp_landing_preview: None,
+        hovered_entity_warp: None,
         warp_group_computes: 0,
         warp_picture_canvas,
         warp_picture_rest_timer: None,

@@ -1268,6 +1268,11 @@ pub enum MapMsg {
         doc: DocKey,
         node: NodeId,
     },
+    /// The pointer entered or left an Entity List row.
+    EntityHover {
+        doc: DocKey,
+        node: Option<NodeId>,
+    },
     /// An Entity List row was opened with Enter or a double-click.
     EntityOpen {
         doc: DocKey,
