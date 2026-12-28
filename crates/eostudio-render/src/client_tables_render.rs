@@ -14,7 +14,7 @@ use crate::actors::{
 use crate::effects::{EffectAnchor, EffectLayer, effect_sprites};
 use crate::*;
 
-use super::types::{CHARACTER_CELL_GFX, ComposeCache, ComposeLayer};
+use super::types::{ComposeCache, ComposeLayer};
 
 struct SynthSource {
     images: Mutex<HashMap<BitmapRef, Arc<Rgba8>>>,
@@ -54,7 +54,7 @@ impl SynthSource {
         }
         let (width, height) = self.dims(r);
         let mut pixels = Vec::with_capacity((width * height * 4) as usize);
-        let id = r.id as u32;
+        let id = r.id;
         for y in 0..height {
             for x in 0..width {
                 let red = ((x * 7 + id * 13) % 200 + 40) as u8;

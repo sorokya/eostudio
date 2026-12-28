@@ -97,26 +97,21 @@ pub fn health_bar_sprites(
     style: u8,
 ) -> Vec<Sprite> {
     let tables = source.client_tables();
-    let (place, fill_place, gender_shift) = match target {
-        HealthBarTarget::Npc => (PlaceId::NpcHealth, PlaceId::NpcHealthFill, false),
+    let (place, fill_place) = match target {
+        HealthBarTarget::Npc => (PlaceId::NpcHealth, PlaceId::NpcHealthFill),
         HealthBarTarget::Player => match pose {
-            HealthBarPose::Normal => (PlaceId::PlayerHealth, PlaceId::PlayerHealthFill, true),
-            HealthBarPose::Floor => (PlaceId::PlayerHealthFloor, PlaceId::PlayerHealthFill, true),
-            HealthBarPose::Chair => (PlaceId::PlayerHealthChair, PlaceId::PlayerHealthFill, true),
+            HealthBarPose::Normal => (PlaceId::PlayerHealth, PlaceId::PlayerHealthFill),
+            HealthBarPose::Floor => (PlaceId::PlayerHealthFloor, PlaceId::PlayerHealthFill),
+            HealthBarPose::Chair => (PlaceId::PlayerHealthChair, PlaceId::PlayerHealthFill),
         },
     };
-    // The player health bar's y is shifted by 2*gender in the client. The
-    // caller's origin carries the anchor; the gender shift is already encoded
-    // in the table-independent place used by the preview unless a gendered
-    // caller adds it. Keep zero extra shift here so tables are the only source.
-    let gender_shift = if gender_shift { 0 } else { 0 };
     let frame_place = tables.place(place);
     let fill_offset = tables.place(fill_place);
     let x = clamp_i32(i64::from(origin.0) + i64::from(frame_place.x));
-    let y = clamp_i32(i64::from(origin.1) + i64::from(frame_place.y) - i64::from(gender_shift));
+    let y = clamp_i32(i64::from(origin.1) + i64::from(frame_place.y));
     let scale = tables
         .constant(ClientConstant::HealthBarScalePercent)
-        .max(0) as i64;
+        .max(0);
     let percent = i64::from(percent.clamp(0, 100));
     let fill_width = clamp_i32(percent.saturating_mul(scale) / 100);
     let color: i64 = match style {

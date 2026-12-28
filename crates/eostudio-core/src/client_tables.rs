@@ -1174,9 +1174,7 @@ fn default_poses(v28: bool) -> Vec<CharacterPoseRow> {
                             } else {
                                 Point::new(30 + g, 10)
                             };
-                            let back_item = if front {
-                                Point::new(18, 6)
-                            } else if v28 {
+                            let back_item = if front || v28 {
                                 Point::new(18, 6)
                             } else {
                                 Point::new(21, 6)
@@ -2452,7 +2450,7 @@ impl ClientTables {
             FieldValue::Int(0) => Some(false),
             FieldValue::Int(_) => Some(true),
         };
-        let changed = match group {
+        match group {
             ClientGroup::Npc => {
                 let Ok(id) = key.parse::<u16>() else {
                     return false;
@@ -2804,8 +2802,7 @@ impl ClientTables {
                 }
                 before != Some(value)
             }
-        };
-        changed
+        }
     }
 
     fn shared_defaults(preset: &str) -> Arc<ClientTables> {
@@ -2851,14 +2848,13 @@ impl ClientTables {
             {
                 changed = true;
             }
-            if let Some(row) = self.effects.iter_mut().find(|row| row.id == id) {
-                if row.character_offsets != default.character_offsets
-                    || row.npc_offsets != default.npc_offsets
-                {
-                    row.character_offsets = default.character_offsets.clone();
-                    row.npc_offsets = default.npc_offsets.clone();
-                    changed = true;
-                }
+            if let Some(row) = self.effects.iter_mut().find(|row| row.id == id)
+                && (row.character_offsets != default.character_offsets
+                    || row.npc_offsets != default.npc_offsets)
+            {
+                row.character_offsets = default.character_offsets.clone();
+                row.npc_offsets = default.npc_offsets.clone();
+                changed = true;
             }
         }
         changed

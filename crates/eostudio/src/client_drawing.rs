@@ -381,13 +381,12 @@ pub fn refresh_panel(
     let content_w = (width - 16).max(80);
     let header_h = if panel.compact { 32 } else { 34 };
     let row_h = if panel.compact { 20 } else { 22 };
-    let bottom_margin = if panel.compact { 0 } else { 4 };
     let control_h = if panel.compact { 19 } else { 20 };
     let visible_rows = entries.len().min(panel.rows.len());
     let max_cols = (((content_w + 8) / 200).clamp(1, 4)) as usize;
     let columns = max_cols.min(visible_rows.max(1));
     let columns_i32 = columns as i32;
-    let row_w = (((content_w - 8 * (columns_i32 - 1)) / columns_i32).max(100)).min(330);
+    let row_w = ((content_w - 8 * (columns_i32 - 1)) / columns_i32).clamp(100, 330);
     let table_rows = visible_rows.div_ceil(columns);
     let frames = if target.group == ClientGroup::Effect {
         tables
@@ -754,6 +753,7 @@ pub struct ClientDrawingDoc {
     pub side: Handle<Panel>,
     pub preview: Handle<Viewport<Msg, SceneViewport>>,
     pub preview_hint: Handle<Label>,
+    pub export_button: Handle<Button<Msg>>,
     pub width: Cell<i32>,
     pub height: Cell<i32>,
     pub revision: Cell<u64>,
@@ -938,6 +938,13 @@ pub fn build_document(
         .word_wrap(true)
         .bounds(8, 222, 208, 44),
     );
+    let export_button = ui.add(
+        side,
+        Button::new("Export Client Drawing\u{2026}")
+            .hint("Export these drawing values for a client build")
+            .bounds(8, 272, 190, 23)
+            .on_click(Msg::ClientDrawing(ClientDrawingMsg::ExportOpen)),
+    );
     let doc = ClientDrawingDoc {
         pages,
         lists: [list0, list1, list2],
@@ -948,6 +955,7 @@ pub fn build_document(
         side,
         preview,
         preview_hint,
+        export_button,
         width: Cell::new(900),
         height: Cell::new(560),
         revision: Cell::new(u64::MAX),
@@ -978,6 +986,7 @@ pub fn layout_document(ui: &mut Ui<Msg>, doc: &ClientDrawingDoc, width: i32, hei
     let preview_w = (side_w - 24).max(120);
     ui[doc.preview].set_bounds(8, 12, preview_w, 200);
     ui[doc.preview_hint].set_bounds(8, 222, preview_w, 44);
+    ui[doc.export_button].set_bounds(8, 272, (preview_w - 8).max(100), 23);
 }
 
 /// Refreshes panel widgets, tab visibility and preview for the document.
@@ -988,7 +997,6 @@ pub fn refresh_document(
     source: &AppBitmapSource,
 ) {
     let width = doc.width.get().max(480);
-    let height = doc.height.get().max(360);
     let tab = doc.active_tab.get().min(2);
     if ui[doc.pages].active_page() != tab {
         ui[doc.pages].set_active_page(tab);
@@ -1024,9 +1032,6 @@ pub fn refresh_document(
         .get(doc.selected[tab].get())
         .map(|row| Target::new(row.group, row.key.clone()));
     drop(rows);
-    let preview_w = (232 - 24).max(120);
-    let _ = preview_w;
-    let _ = height;
     let scene = build_preview_scene(project, source, doc, target.as_ref());
     ui[doc.preview]
         .renderer_mut()
@@ -1210,6 +1215,9 @@ impl App {
         ui: &mut bevel::Ui<Msg>,
         msg: ClientDrawingMsg,
     ) {
+        if self.handle_client_drawing_export_message(ui, msg.clone()) {
+            return;
+        }
         match msg {
             ClientDrawingMsg::Noop => {}
             ClientDrawingMsg::Resize { doc, width, height } => {
@@ -1289,6 +1297,14 @@ impl App {
             ClientDrawingMsg::ResetAll { doc } => {
                 self.reset_client_drawing_all(ui, &doc);
             }
+            ClientDrawingMsg::ExportOpen
+            | ClientDrawingMsg::ExportFormat(_)
+            | ClientDrawingMsg::ExportOutput(_)
+            | ClientDrawingMsg::ExportBrowse
+            | ClientDrawingMsg::ExportCategory { .. }
+            | ClientDrawingMsg::ExportChangedOnly(_)
+            | ClientDrawingMsg::ExportStart
+            | ClientDrawingMsg::ExportResult(_) => {}
         }
     }
 

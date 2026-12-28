@@ -1,7 +1,5 @@
 //! NPC sprite scene builder (`gfx021`; `docs/rendering/actors.md` §1).
 
-use std::sync::Arc;
-
 use eostudio_core::client_tables::ClientTables;
 
 use crate::types::{BitmapRef, BitmapSource, Blend, Sprite};

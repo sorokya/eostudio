@@ -681,7 +681,7 @@ fn validate_client_drawing(
             }
         }
     }
-    if !gfx_exists && any_layer {
+    if !gfx_exists && any_layer && !project.graphics.files.is_empty() {
         missing_libraries.insert("gfx024".to_owned());
     }
 }

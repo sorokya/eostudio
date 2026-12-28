@@ -88,6 +88,7 @@ pub struct ReservedId {
 
 /// One undoable edit.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     /// Replace the value at `path`. `old` is stored for revert/coalescing.
     SetValue {

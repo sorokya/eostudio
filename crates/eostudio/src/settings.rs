@@ -70,6 +70,23 @@ fn default_true() -> bool {
     true
 }
 
+/// One project's remembered Export Client Drawing choices.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientDrawingExportSettings {
+    /// Selected export format index (`ClientDrawingFormat::ALL` order).
+    #[serde(default)]
+    pub format: usize,
+    /// Whether only values changed from the client default are exported.
+    #[serde(default)]
+    pub changed_only: bool,
+    /// Selected category keys; `None` means every category.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<String>>,
+    /// Last output folder chosen for this project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
+}
+
 /// The user's settings file contents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -140,6 +157,9 @@ pub struct Settings {
     /// Default folder offered by the Export dialog.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_export_folder: String,
+    /// Remembered Client Drawing export choices per canonical project path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_client_drawing_exports: BTreeMap<String, ClientDrawingExportSettings>,
     /// Remembered recent documents per canonical project path, most recent
     /// first (encoded with `documents::encode_document_key`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -177,6 +197,7 @@ impl Default for Settings {
             project_tabs: BTreeMap::new(),
             project_import_folders: BTreeMap::new(),
             project_export_folders: BTreeMap::new(),
+            project_client_drawing_exports: BTreeMap::new(),
             project_columns: BTreeMap::new(),
             project_grid_columns: BTreeMap::new(),
             project_workspace: BTreeMap::new(),
@@ -475,6 +496,28 @@ impl Settings {
         } else {
             self.project_export_folders
                 .insert(project.to_owned(), folder.to_owned());
+        }
+    }
+
+    /// Remembered Export Client Drawing choices for `project`.
+    pub fn client_drawing_export_for(&self, project: &str) -> ClientDrawingExportSettings {
+        self.project_client_drawing_exports
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Saves or clears the remembered Export Client Drawing choices for `project`.
+    pub fn set_client_drawing_export(
+        &mut self,
+        project: &str,
+        settings: ClientDrawingExportSettings,
+    ) {
+        if settings == ClientDrawingExportSettings::default() {
+            self.project_client_drawing_exports.remove(project);
+        } else {
+            self.project_client_drawing_exports
+                .insert(project.to_owned(), settings);
         }
     }
 

@@ -23,7 +23,6 @@ use eostudio_core::index::RefIndex;
 use eostudio_core::project::{
     NativeFs, Project, RecoveryRestoreItem, hash_bytes, is_temp_file_name,
 };
-use eostudio_core::validate;
 use serde::{Deserialize, Serialize};
 
 use crate::app::App;
@@ -836,10 +835,9 @@ fn restore_offer(app: &mut App, ui: &mut Ui<Msg>, offer: RestoreOffer) {
             format!("Could not restore {}: {}", error.path, error.message),
         );
     }
-    let problems = app
-        .open
-        .as_ref()
-        .map(|open| validate::validate(&open.project, &open.refs));
+    let problems = app.open.as_ref().map(|open| {
+        crate::app::validate_with_source(&open.project, &open.refs, app.bitmaps.as_ref())
+    });
     if let Some(problems) = problems {
         app.load_problems(ui, problems, 0, 0);
         app.refresh_linkable_numbers_background(ui);

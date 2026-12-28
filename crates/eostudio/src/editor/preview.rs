@@ -678,6 +678,7 @@ pub(crate) fn item_character_preview_frame(
 }
 
 /// Builds the spell effect preview frame and its fit camera.
+#[cfg(test)]
 pub(crate) fn spell_preview_frame_scene(
     graphic: i64,
     frame: u32,

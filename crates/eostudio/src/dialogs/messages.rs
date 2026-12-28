@@ -24,6 +24,7 @@ pub enum FolderTarget {
     ImportFolder,
     ImportProjectFolder,
     ExportOutput,
+    ClientDrawingExportOutput,
     TargetOutput,
     SettingsProjects,
     SettingsImport,

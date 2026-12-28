@@ -1239,7 +1239,7 @@ fn m46_r1_npc_preview_stands_on_iso_grid_and_screenshot() {
         Some(tile),
         150,
         150,
-        CentreTileAnchor::Feet,
+        CentreTileAnchor::NpcFeet(91),
         "NPC preview",
     );
     let expected_npc = eostudio_render::npc_sprites(

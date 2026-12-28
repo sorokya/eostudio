@@ -18,7 +18,7 @@ fn problems_for(tables: ClientTables) -> Vec<eostudio_core::validate::Problem> {
 fn values_outside_the_drawing_range_are_reported() {
     let mut tables = ClientTables::defaults_03x();
     tables.npc[10].x = 513;
-    tables.places.iter_mut().next().unwrap().y = -600;
+    tables.places.first_mut().unwrap().y = -600;
     let problems = problems_for(tables);
     let range: Vec<_> = problems
         .iter()

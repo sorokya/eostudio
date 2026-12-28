@@ -507,6 +507,8 @@ pub struct App {
     pub(crate) import_dialog: Option<dialogs::import::ImportDialog>,
     pub(crate) import_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) export_dialog: Option<dialogs::export::ExportDialog>,
+    pub(crate) client_drawing_export_dialog:
+        Option<crate::client_drawing_export::ClientDrawingExportDialog>,
     pub(crate) build_dialog: Option<dialogs::build::BuildDialog>,
     /// The visible Validation Errors build dialog, if any.
     pub(crate) build_blocked_form: Option<FormId>,
@@ -837,6 +839,7 @@ impl Application for App {
             import_dialog: None,
             import_file_dialog: None,
             export_dialog: None,
+            client_drawing_export_dialog: None,
             build_dialog: None,
             build_blocked_form: None,
             targets_dialog: None,
@@ -1624,6 +1627,7 @@ impl App {
             MenuMsg::UpdateSchemas => self.open_schema_update_dialog(ui),
             MenuMsg::ImportProject => self.open_import_dialog(ui),
             MenuMsg::ExportProject(format) => self.open_export_dialog(ui, format),
+            MenuMsg::ExportClientDrawing => self.open_client_drawing_export_dialog(ui),
             MenuMsg::BuildProject => self.open_build_dialog(ui),
             MenuMsg::BuildTarget(name) => self.start_build_target(ui, &name),
             MenuMsg::BuildAll => self.start_build_all(ui),

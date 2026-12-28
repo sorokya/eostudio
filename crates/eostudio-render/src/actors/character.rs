@@ -350,6 +350,7 @@ pub(super) fn character_sheet_layers(
     character_sheet_layers_with_tables(appearance, equipment, direction, action, frame, &tables)
 }
 
+#[cfg(test)]
 pub(super) fn character_sheet_layers_with_tables(
     appearance: &Appearance,
     equipment: &Equipment,
@@ -376,6 +377,7 @@ fn side_for(direction: Direction) -> SheetSide {
     }
 }
 
+#[cfg(test)]
 pub(super) fn resolve_destination(
     direction: Direction,
     action: CharacterAction,
@@ -1181,7 +1183,6 @@ impl<'a> Builder<'a> {
             PoseAction::Attack1
         });
         let kind_col = if attack2 { 0 } else { 2 };
-        let kind_x = if attack2 { 41 } else { 40 };
         if self.flags.kind_skin {
             self.push(
                 SheetSide::Front,
@@ -1251,43 +1252,23 @@ impl<'a> Builder<'a> {
         }
         // Body: gfx008 res103, attack crop frame 0 (Attack1) or 1 (Attack2).
         let body_frame = u8::from(attack2);
-        if attack2 {
-            let off = (pose.body.x, pose.body.y);
-            self.push(
-                SheetSide::Front,
-                8,
-                103,
-                Some(attack_crop(g, 0, self.skin, body_frame)),
-                off,
-                false,
-            );
-            self.push(
-                SheetSide::Back,
-                8,
-                103,
-                Some(attack_crop(g, 1, self.skin, body_frame)),
-                off,
-                false,
-            );
-        } else {
-            let off = (pose.body.x, pose.body.y);
-            self.push(
-                SheetSide::Front,
-                8,
-                103,
-                Some(attack_crop(g, 0, self.skin, body_frame)),
-                off,
-                false,
-            );
-            self.push(
-                SheetSide::Back,
-                8,
-                103,
-                Some(attack_crop(g, 1, self.skin, body_frame)),
-                off,
-                false,
-            );
-        }
+        let off = (pose.body.x, pose.body.y);
+        self.push(
+            SheetSide::Front,
+            8,
+            103,
+            Some(attack_crop(g, 0, self.skin, body_frame)),
+            off,
+            false,
+        );
+        self.push(
+            SheetSide::Back,
+            8,
+            103,
+            Some(attack_crop(g, 1, self.skin, body_frame)),
+            off,
+            false,
+        );
         if let Some(boots) = self.bases.boots {
             let (front_add, back_add) = if attack2 { (10, 11) } else { (0, 1) };
             self.push_gender_pair(
@@ -1338,41 +1319,22 @@ impl<'a> Builder<'a> {
         }
         if let Some(hat) = self.bases.hat {
             let gfx = self.hat_gfx();
-            if attack2 {
-                self.push(
-                    SheetSide::Front,
-                    gfx,
-                    hat,
-                    None,
-                    (pose.hat.x, pose.hat.y),
-                    true,
-                );
-                self.push(
-                    SheetSide::Back,
-                    gfx,
-                    hat.saturating_add(2),
-                    None,
-                    (pose.hat.x, pose.hat.y),
-                    true,
-                );
-            } else {
-                self.push(
-                    SheetSide::Front,
-                    gfx,
-                    hat,
-                    None,
-                    (pose.hat.x, pose.hat.y),
-                    true,
-                );
-                self.push(
-                    SheetSide::Back,
-                    gfx,
-                    hat.saturating_add(2),
-                    None,
-                    (pose.hat.x, pose.hat.y),
-                    true,
-                );
-            }
+            self.push(
+                SheetSide::Front,
+                gfx,
+                hat,
+                None,
+                (pose.hat.x, pose.hat.y),
+                true,
+            );
+            self.push(
+                SheetSide::Back,
+                gfx,
+                hat.saturating_add(2),
+                None,
+                (pose.hat.x, pose.hat.y),
+                true,
+            );
         }
         if let Some(hair) = self.bases.hair
             && self.flags.hair_over_hat
@@ -1400,7 +1362,6 @@ impl<'a> Builder<'a> {
             }
         }
         let kind_back_col = if attack2 { 1 } else { 3 };
-        let kind_back_x = if attack2 { 41 } else { 40 };
         if self.flags.kind_skin && !self.flags.back_shield {
             self.push(
                 SheetSide::Back,

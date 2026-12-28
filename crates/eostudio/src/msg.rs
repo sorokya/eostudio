@@ -91,6 +91,22 @@ pub enum ClientDrawingMsg {
     ResetField { doc: DocKey, row: usize },
     /// Every value of the current entry was reset to the client default.
     ResetAll { doc: DocKey },
+    /// Open the Export Client Drawing dialog.
+    ExportOpen,
+    /// The export dialog chose a format row.
+    ExportFormat(usize),
+    /// The export dialog's output folder changed.
+    ExportOutput(String),
+    /// Browse for the export dialog's output folder.
+    ExportBrowse,
+    /// One category check box changed in the export dialog.
+    ExportCategory { index: usize, checked: bool },
+    /// Only changed values was toggled in the export dialog.
+    ExportChangedOnly(bool),
+    /// Start writing the Client Drawing export.
+    ExportStart,
+    /// The export dialog closed.
+    ExportResult(bevel::ModalResult),
 }
 
 /// Events from the Start page (dashboard, recent documents, quick create, builds).
@@ -1649,6 +1665,7 @@ pub enum MenuMsg {
     UpdateSchemas,
     ImportProject,
     ExportProject(usize),
+    ExportClientDrawing,
     BuildProject,
     BuildTarget(String),
     BuildAll,

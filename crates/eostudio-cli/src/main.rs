@@ -16,6 +16,7 @@ use eostudio_egf::{EgfInfo, ResourceKey, read_egf};
 use eostudio_formats::ConflictPolicy;
 use eostudio_formats::build::{self, BuildOptions, BuildResult};
 use eostudio_formats::client::{self, ClientFile, ClientImportReport};
+use eostudio_formats::client_drawing::{self, ClientDrawingExportOptions, ClientDrawingFormat};
 use eostudio_formats::deep::{self, DeepFile};
 use eostudio_formats::edf::EdfEncoding;
 use eostudio_formats::emf::normalize_name_padding;
@@ -52,6 +53,9 @@ commands:
                                     export a project as an EOSERV/etheos data folder
   export deep <project_dir> <out_dir> [--loss-json FILE]
                                     export a project as a Deep (EoPub serv_*.epf) data folder
+  export client-drawing <project_dir> <out_dir> [--format json|ini|toml|c|rust|all]
+                                    [--changed-only] [--categories a,b,c]
+                                    export the editable client drawing values
   build <project_dir> [<target>|--all] [--allow-errors]
                                     build one named target or all targets in order
   migrate-db <db> <mapping.json>    rewrite packed SQLite player ids from a mapping
@@ -187,7 +191,16 @@ fn run() -> Result<()> {
         }
         Some("export") => {
             let format = args.next().context("export needs a format")?;
-            if format != "vanilla" && format != "client" && format != "eoserv" && format != "deep" {
+            let drawing = matches!(
+                format.as_str(),
+                "client-drawing" | "client_drawing" | "drawing"
+            );
+            if format != "vanilla"
+                && format != "client"
+                && format != "eoserv"
+                && format != "deep"
+                && !drawing
+            {
                 bail!("unknown export format `{format}`");
             }
             let project = args
@@ -196,6 +209,50 @@ fn run() -> Result<()> {
             let out = args
                 .next()
                 .with_context(|| format!("export {format} needs <out_dir>"))?;
+            if drawing {
+                let mut drawing_format = ClientDrawingFormat::Json;
+                let mut all_formats = false;
+                let mut options = ClientDrawingExportOptions::all();
+                while let Some(arg) = args.next() {
+                    match arg.as_str() {
+                        "--format" => {
+                            let value = args.next().context("--format needs a value")?;
+                            if value.eq_ignore_ascii_case("all") {
+                                all_formats = true;
+                            } else {
+                                drawing_format =
+                                    ClientDrawingFormat::parse(&value).with_context(|| {
+                                        format!("unknown client drawing format `{value}`")
+                                    })?;
+                            }
+                        }
+                        "--changed-only" => options.changed_only = true,
+                        "--categories" => {
+                            let value = args.next().context("--categories needs a value")?;
+                            options.categories.clear();
+                            for item in value.split(',') {
+                                let category =
+                                    client_drawing::parse_category(item).with_context(|| {
+                                        format!("unknown client drawing category `{item}`")
+                                    })?;
+                                options.categories.insert(category);
+                            }
+                        }
+                        other => bail!("unknown export option `{other}`"),
+                    }
+                }
+                let formats: Vec<ClientDrawingFormat> = if all_formats {
+                    ClientDrawingFormat::ALL.to_vec()
+                } else {
+                    vec![drawing_format]
+                };
+                return export_client_drawing(
+                    Path::new(&project),
+                    Path::new(&out),
+                    &formats,
+                    &options,
+                );
+            }
             let mut loss_json = None;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
@@ -958,6 +1015,35 @@ fn export_vanilla(project_dir: &Path, out_dir: &Path) -> Result<()> {
         load_time.as_secs_f64() * 1000.0,
         export_time.as_secs_f64() * 1000.0
     );
+    Ok(())
+}
+
+fn export_client_drawing(
+    project_dir: &Path,
+    out_dir: &Path,
+    formats: &[ClientDrawingFormat],
+    options: &ClientDrawingExportOptions,
+) -> Result<()> {
+    let root = project_dir.to_string_lossy().into_owned();
+    let project = Project::load(&NativeFs, &root)
+        .with_context(|| format!("loading project {}", project_dir.display()))?;
+    std::fs::create_dir_all(out_dir)
+        .with_context(|| format!("creating directory {}", out_dir.display()))?;
+    for format in formats {
+        let rendered =
+            client_drawing::render_client_drawing(&project.client_tables, *format, options)
+                .with_context(|| format!("rendering client drawing as {format:?}"))?;
+        let path = out_dir.join(&rendered.file_name);
+        std::fs::write(&path, &rendered.contents)
+            .with_context(|| format!("writing {}", path.display()))?;
+        println!(
+            "exported {} ({} entries, {} fields) to {}",
+            rendered.file_name,
+            rendered.entries,
+            rendered.fields,
+            path.display()
+        );
+    }
     Ok(())
 }
 

@@ -874,3 +874,202 @@ fn r7_client_drawing_screenshots_both_sizes() {
         save_app_screenshot(&mut h, &format!("r7-client-drawing-{size}.png"));
     }
 }
+
+#[test]
+fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
+    let Some((mut h, temp, _hooks, project)) =
+        open_review_project("r7-client-drawing-export", 1024, 768)
+    else {
+        eprintln!("skipping client_drawing_export_dialog: test data is missing");
+        return;
+    };
+    let doc = DocKey::ClientDrawing;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+
+    // Edit one value so the changed-only export has content.
+    let old_x = h.app().open.as_ref().unwrap().project.client_tables.npc[10].x;
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+        doc: doc.clone(),
+        row: 0,
+        value: FieldValue::Int(-33),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_ne!(old_x, -33);
+
+    let output_dir = temp.path.join("drawing-out");
+    let output_text = output_dir.to_string_lossy().into_owned();
+
+    // Open from the document's Export button.
+    let export_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.client_drawing.as_ref())
+        .map(|drawing| drawing.export_button)
+        .expect("export button");
+    h.click_widget(export_button);
+    let _ = h.render();
+    assert!(h.app().client_drawing_export_dialog.is_some());
+    let (dialog_form, export_button, format_combo, category0, changed_check) = {
+        let dialog = h
+            .app()
+            .client_drawing_export_dialog
+            .as_ref()
+            .expect("export dialog");
+        (
+            dialog.form,
+            dialog.export_button,
+            dialog.format_combo,
+            dialog.category_checks[0],
+            dialog.changed_check,
+        )
+    };
+    let form_rect = h.form_rect(dialog_form).expect("dialog form rect");
+    assert!(
+        form_rect.width <= 1024 && form_rect.height <= 768,
+        "dialog fits 1024x768: {form_rect:?}"
+    );
+    assert!(h.ui()[export_button].is_enabled());
+    assert_eq!(h.ui()[format_combo].selection(), Some(0));
+    assert!(h.ui()[category0].is_checked());
+    assert!(!h.ui()[changed_check].is_checked());
+    // Close it, then use the Project > Export > Client Drawing menu action.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportResult(
+        bevel::ModalResult::Cancel,
+    )));
+    let _ = h.render();
+    assert!(h.app().client_drawing_export_dialog.is_none());
+    h.send(Msg::Menu(MenuMsg::ExportClientDrawing));
+    let _ = h.render();
+    assert!(h.app().client_drawing_export_dialog.is_some());
+
+    // Toggle changed-only and write TOML from the dialog.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportFormat(2)));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportChangedOnly(
+        true,
+    )));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportOutput(
+        output_text.clone(),
+    )));
+    let _ = h.render();
+    let (export_button, status_label, format_combo, changed_check) = {
+        let dialog = h
+            .app()
+            .client_drawing_export_dialog
+            .as_ref()
+            .expect("export dialog");
+        (
+            dialog.export_button,
+            dialog.status_label,
+            dialog.format_combo,
+            dialog.changed_check,
+        )
+    };
+    assert_eq!(h.ui()[format_combo].selection(), Some(2));
+    assert!(h.ui()[changed_check].is_checked());
+    assert!(
+        h.ui()[status_label]
+            .caption()
+            .contains("client_drawing.toml")
+    );
+    h.click_widget(export_button);
+    let _ = h.render();
+    assert!(h.app().client_drawing_export_dialog.is_none());
+    let toml_path = output_dir.join("client_drawing.toml");
+    assert!(toml_path.exists(), "TOML export written");
+    let text = fs::read_to_string(&toml_path).expect("read TOML export");
+    let parsed = eostudio_formats::client_drawing::read_toml(&text).expect("parse exported TOML");
+    assert_eq!(
+        parsed,
+        h.app().open.as_ref().unwrap().project.client_tables,
+        "changed-only TOML merges back to the project's tables"
+    );
+    assert!(text.contains("x = -33"));
+    let output_handle = h.app().output;
+    let output_log = h.ui()[output_handle].text().to_owned();
+    assert!(
+        output_log.contains("Exported Client Drawing to")
+            && output_log.contains("client_drawing.toml"),
+        "output log: {output_log}"
+    );
+    let project_key = crate::settings::Settings::project_key(&h.app().open.as_ref().unwrap().path);
+    let saved = h.app().settings.client_drawing_export_for(&project_key);
+    assert_eq!(saved.format, 2);
+    assert!(saved.changed_only);
+    assert_eq!(saved.output, output_text);
+    assert_eq!(saved.categories.as_ref().map(Vec::len), Some(8));
+
+    // Reopen: the dialog remembers the same choices.
+    h.send(Msg::Menu(MenuMsg::ExportClientDrawing));
+    let _ = h.render();
+    let (reopened_format, reopened_changed, reopened_output) = {
+        let dialog = h
+            .app()
+            .client_drawing_export_dialog
+            .as_ref()
+            .expect("reopened dialog");
+        (
+            dialog.format_combo,
+            dialog.changed_check,
+            dialog.output.clone(),
+        )
+    };
+    assert_eq!(h.ui()[reopened_format].selection(), Some(2));
+    assert!(h.ui()[reopened_changed].is_checked());
+    assert_eq!(reopened_output, output_text);
+    // Unchecking every group disables Export; rechecking restores it.
+    for index in 0..8 {
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportCategory {
+            index,
+            checked: false,
+        }));
+    }
+    let _ = h.render();
+    let disabled_button = h
+        .app()
+        .client_drawing_export_dialog
+        .as_ref()
+        .unwrap()
+        .export_button;
+    assert!(!h.ui()[disabled_button].is_enabled());
+    for index in 0..8 {
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportCategory {
+            index,
+            checked: true,
+        }));
+    }
+    // Export the other four formats from the dialog and check the files.
+    for (index, file, marker) in [
+        (0usize, "client_drawing.json", "\"hair_x\": -33"),
+        (1, "client_drawing.ini", "x=-33"),
+        (3, "client_drawing.h", "EoNpcDrawing"),
+        (4, "client_drawing.rs", "NpcDrawing"),
+    ] {
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportChangedOnly(
+            false,
+        )));
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportFormat(index)));
+        let _ = h.render();
+        let button = h
+            .app()
+            .client_drawing_export_dialog
+            .as_ref()
+            .unwrap()
+            .export_button;
+        h.click_widget(button);
+        let _ = h.render();
+        let path = output_dir.join(file);
+        assert!(path.exists(), "{file} written");
+        let content = fs::read_to_string(&path).expect("read export");
+        assert!(content.contains(marker), "{file} contains {marker}");
+        if index != 4 {
+            h.send(Msg::Menu(MenuMsg::ExportClientDrawing));
+            let _ = h.render();
+        }
+    }
+    let _ = project;
+}

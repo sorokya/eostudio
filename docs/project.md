@@ -212,6 +212,49 @@ are read and decoded lazily through the `Fs` trait. Saving rewrites only
 added/changed/removed PNGs and the `_meta.toml`, and EGF export rebuilds clean
 minimal PE files via `write_egf`.
 
+## Client Drawing export
+
+`gfx/client_tables.toml` is the canonical editable copy of the client's
+hard-coded drawing values. For client builds, the same values can be exported
+from **Project > Export > Client Drawing…** (also the Export Client Drawing
+button in the Client Drawing document) or with:
+
+```sh
+eostudio-cli export client-drawing <project_dir> <out_dir> \
+  [--format json|ini|toml|c|rust|all] [--changed-only] \
+  [--categories npcs,effects,weapons,hats_shields,skins,poses,labels,gold]
+```
+
+The export file is named `client_drawing.<ext>` with one format per run:
+
+- **JSON** (`client_drawing.json`) – metadata plus one array per group; each
+  row has `key`, optional `id`, its tags and every field.
+- **INI** (`client_drawing.ini`) – metadata at the top, then one
+  `[<group>.<key>]` section per value.
+- **TOML** (`client_drawing.toml`) – metadata then one `[[<group>]]` table per
+  value, suitable for tools that read the project format.
+- **C Header** (`client_drawing.h`) – C89-compatible `static const` structs
+  and arrays (`EO_NPC_DRAWING`, `EO_EFFECT_DRAWING`, `EO_WEAPON_DRAWING`, …)
+  with a separate `EO_EFFECT_FRAME_DRAWING` array for per-frame effect offsets;
+  compiles as C89 and C++. Booleans are `int` fields documented with
+  `/* bool */`.
+- **Rust Module** (`client_drawing.rs`) – matching `pub struct` types and
+  `pub const` slices (`NPC_DRAWING`, `EFFECT_DRAWING`, `EFFECT_FRAME_DRAWING`,
+  …) for direct inclusion in a Rust client.
+
+All five formats are rendered from one walk over every value, so no format can
+omit a field. Output is deterministic: no timestamps or machine-specific text
+are written, and exporting the same project twice produces identical bytes.
+The selected groups are filtered before export. **Only values changed from the
+client default** exports just the values that differ from the project preset's
+defaults (JSON/INI/TOML omit unchanged fields, and the readers start from the
+preset defaults and merge the file back together; C/Rust list only changed
+rows). The JSON, INI and TOML readers live in
+`eostudio_formats::client_drawing` (`read_json`, `read_ini`, `read_toml`,
+`read_client_drawing`) and round-trip full and changed-only exports exactly.
+The app remembers the chosen format, groups, changed-only option and output
+folder per project in the user settings file (not in the project).
+
 ## Client text data
 
 - EDF string tables are driven by `schema/strings.toml` and stored as

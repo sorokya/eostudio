@@ -153,7 +153,7 @@ pub const fn effect_layer_enabled(effect_id: u8, layer: EffectLayer) -> bool {
         0 | 18 => (true, true, true),
         1 | 3 | 4 | 10 | 11 | 20 | 24 | 27 | 28 => (false, false, true),
         2 | 5 | 9 | 14 | 16 | 19 => (false, true, true),
-        6 | 7 | 8 => (true, false, false),
+        6..=8 => (true, false, false),
         12 | 13 | 21 | 22 | 23 | 25 | 26 | 31 | 32 | 33 => (true, true, false),
         15 | 29 | 30 => (true, false, true),
         17 => (false, false, true),
@@ -334,27 +334,28 @@ fn effect_sprites_with_tables(
     }
     let mut draw_frame = frame;
     let character_actor = matches!(anchor, EffectAnchor::Actor(_));
-    if row.flicker && character_actor {
-        if let Some(clock) = clock {
-            let passes = clock.animate_passes();
-            match layer {
-                EffectLayer::Behind => {
-                    // Client: random(2) + 3 while loops remain.
-                    draw_frame = 3 + (passes % 2) as u32;
-                }
-                EffectLayer::Blend => {
-                    // Client: flicker_roll = random(2); only draws when > 0.
-                    if (passes + u64::from(effect_id)) % 2 == 0 {
-                        return Vec::new();
-                    }
-                    draw_frame = if effect_id == 23 {
-                        3 + ((passes / 2) % 2) as u32
-                    } else {
-                        4
-                    };
-                }
-                EffectLayer::Front => return Vec::new(),
+    if row.flicker
+        && character_actor
+        && let Some(clock) = clock
+    {
+        let passes = clock.animate_passes();
+        match layer {
+            EffectLayer::Behind => {
+                // Client: random(2) + 3 while loops remain.
+                draw_frame = 3 + (passes % 2) as u32;
             }
+            EffectLayer::Blend => {
+                // Client: flicker_roll = random(2); only draws when > 0.
+                if (passes + u64::from(effect_id)) % 2 == 0 {
+                    return Vec::new();
+                }
+                draw_frame = if effect_id == 23 {
+                    3 + ((passes / 2) % 2) as u32
+                } else {
+                    4
+                };
+            }
+            EffectLayer::Front => return Vec::new(),
         }
     }
     let Some(frame_rect) =
