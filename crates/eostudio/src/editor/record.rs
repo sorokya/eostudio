@@ -5327,6 +5327,12 @@ pub fn layout_editor_in(
     };
     let (header_height, group_y, group_height) = if stacked {
         (preview_h + identity_height, preview_h, identity_height)
+    } else if preview_h > 0 && !suppress_preview {
+        // The Preview group is inset 2 px inside its scroll box, so ending the
+        // Record frame at the same height means using the preview content
+        // height (host height less the scroll border) when that is taller.
+        let frame_height = (preview_h - 2).max(identity_height);
+        (preview_h.max(frame_height), 0, frame_height)
     } else {
         let height = preview_h.max(identity_height);
         (height, 0, height)

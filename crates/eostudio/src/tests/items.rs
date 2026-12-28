@@ -597,7 +597,7 @@ fn w1_item_editor_layout_fits_and_fills_both_sizes_and_screenshots() {
             .widget_rect(editor.preview.as_ref().expect("item preview").group())
             .expect("item preview group visible");
         assert!(
-            preview_rect.height <= 136,
+            preview_rect.height <= 170,
             "item preview stays compact at {size}: {preview_rect:?}"
         );
         let class_ref = ref_field_binding(h.app(), &doc, &FieldPath::new("class_requirement"));
@@ -1843,6 +1843,118 @@ fn r6_outfit_follows_rename_and_keeps_deleted_key_for_undo() {
         .is_some(),
         "undo makes the kept key resolve again"
     );
+}
+
+#[test]
+fn r6_item_preview_frame_encloses_pose_controls_and_matches_record() {
+    for (width, height) in [(1024u32, 768u32), (1920, 1080)] {
+        for (font_label, font) in [("normal", None), ("large", Some(large_font()))] {
+            let splits: &[bool] = if width == 1024 {
+                &[false, true]
+            } else {
+                &[false]
+            };
+            for &split in splits {
+                let label = format!("r6-preview-frame-{width}-{font_label}-split{split}");
+                let Some((mut h, _temp, _hooks, project)) =
+                    open_review_project(&label, width as i32, height as i32)
+                else {
+                    eprintln!(
+                        "skipping r6_item_preview_frame_encloses_pose_controls: test data is missing"
+                    );
+                    return;
+                };
+                if let Some(font) = font.clone() {
+                    h.ui().set_font(font);
+                    let _ = h.render();
+                    let _ = h.render();
+                }
+                let items = project.tables.get("items").expect("items");
+                let target_key = m47_v1_sorted_keys(&project, "items")
+                    .into_iter()
+                    .find(|key| {
+                        items.get(key).is_some_and(|record| {
+                            project
+                                .item_previews(record)
+                                .contains(&eostudio_core::schema::PreviewPane::Equipment)
+                        })
+                    })
+                    .expect("an equipment item");
+                let filler_key = m47_v1_sorted_keys(&project, "items")
+                    .into_iter()
+                    .find(|key| key != &target_key)
+                    .expect("another item");
+                let doc = m47_v1_open_record(&mut h, "items", &target_key);
+                if split {
+                    let _filler = m47_v1_open_record(&mut h, "items", &filler_key);
+                    let _ = h.render();
+                    h.send(Msg::Menu(MenuMsg::SplitEditor));
+                }
+                w2_settle_thumbs(&mut h);
+                let _ = h.render();
+                let _ = h.render();
+                let editor = w2_editor(&h, &doc);
+                let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
+                    panic!("item preview");
+                };
+                let group_rect = h
+                    .widget_rect(item.group)
+                    .unwrap_or_else(|| panic!("{label}: preview group visible"));
+                let mut controls: Vec<(String, bevel::Rect)> = Vec::new();
+                let mut push = |name: &str, rect: Option<bevel::Rect>| {
+                    if let Some(rect) = rect {
+                        controls.push((name.to_owned(), rect));
+                    }
+                };
+                push("inventory label", h.widget_rect(item.inventory_label));
+                push("inventory viewport", h.widget_rect(item.icon_viewport));
+                push("ground label", h.widget_rect(item.ground_label));
+                push("ground viewport", h.widget_rect(item.ground_viewport));
+                push("equipment label", h.widget_rect(item.character_label));
+                push("equipment viewport", h.widget_rect(item.character_viewport));
+                push("direction label", h.widget_rect(item.direction_label));
+                for (index, button) in item.direction_buttons.iter().enumerate() {
+                    push(&format!("direction button {index}"), h.widget_rect(*button));
+                }
+                push("pose label", h.widget_rect(item.pose_label));
+                for (index, button) in item.pose_buttons.iter().enumerate() {
+                    push(&format!("pose button {index}"), h.widget_rect(*button));
+                }
+                push("outfit button", h.widget_rect(item.outfit_button));
+                assert!(!controls.is_empty(), "{label}: preview controls visible");
+                let mut last_bottom = group_rect.y;
+                for (name, rect) in &controls {
+                    assert!(
+                        rect.x >= group_rect.x
+                            && rect.right() <= group_rect.right()
+                            && rect.y >= group_rect.y
+                            && rect.bottom() <= group_rect.bottom(),
+                        "{label}: {name} {rect:?} lies inside the Preview frame {group_rect:?}"
+                    );
+                    last_bottom = last_bottom.max(rect.bottom());
+                }
+                let bottom_gap = group_rect.bottom() - last_bottom;
+                assert!(
+                    (6..=12).contains(&bottom_gap),
+                    "{label}: the Preview frame leaves about 8 px under its last row, got {bottom_gap} (group {group_rect:?}, last row {last_bottom})"
+                );
+
+                let record_rect = h
+                    .widget_rect(editor.record_group())
+                    .unwrap_or_else(|| panic!("{label}: Record group visible"));
+                if record_rect.x >= group_rect.right()
+                    && record_rect.y <= group_rect.bottom()
+                    && record_rect.bottom() >= group_rect.y
+                {
+                    assert_eq!(
+                        record_rect.bottom(),
+                        group_rect.bottom(),
+                        "{label}: the Record frame beside the Preview ends at the same height: Record {record_rect:?}, Preview {group_rect:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

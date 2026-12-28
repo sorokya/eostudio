@@ -727,7 +727,7 @@ const ITEM_POSE_ACTIONS: [CharacterAction; 5] = [
 ];
 const ITEM_APPEARANCE_HEIGHT: i32 = 25;
 const ITEM_POSE_ROW_Y: i32 = 2;
-const ITEM_POSE_BUTTON_STEP: i32 = 60;
+const ITEM_POSE_BUTTON_STEP: i32 = 59;
 const ITEM_POSE_BUTTON_WIDTH: i32 = 58;
 const ITEM_OUTFIT_BUTTON_BOUNDS: (i32, i32, i32, i32) = (342, ITEM_POSE_ROW_Y, 78, 21);
 
@@ -1026,14 +1026,14 @@ pub(crate) fn build_preview(
             // Pose controls and one plain Outfit... button: the preview
             // area keeps its old height; the button opens the Preview Outfit
             // dialog beside the preview.
-            let controls_y = y + ITEM_PREVIEW_GROUP_HEIGHT + 2;
+            let controls_y = ITEM_PREVIEW_GROUP_HEIGHT + 2;
             let controls_panel = ui.add(
-                scroll,
+                group,
                 Panel::new()
                     .bevel_outer(bevel::Bevel::None)
                     .anchors(Anchors::LEFT | Anchors::TOP)
                     .bounds(
-                        GROUP_X,
+                        0,
                         controls_y,
                         ITEM_PREVIEW_GROUP_WIDTH,
                         ITEM_APPEARANCE_HEIGHT,
@@ -1432,13 +1432,10 @@ fn layout_item_preview(ui: &mut Ui<Msg>, preview: &ItemPreview, host_width: i32)
     } else {
         ITEM_PREVIEW_LABEL_Y
     };
-    let group_height = content_bottom + 4;
-    ui[preview.group].set_bounds(GROUP_X, 0, group_width, group_height);
-
-    let controls_y = group_height + 2;
-    let mut panel_height = 0;
+    let mut controls_bottom = content_bottom;
     if show_character {
-        let panel_width = group_width;
+        let controls_y = content_bottom + ITEM_PREVIEW_ROW_GAP;
+        let panel_width = (group_width - 8).max(1);
         let mut cy = ITEM_POSE_ROW_Y;
         let mut prow = 0;
         ui[preview.pose_label].set_bounds(0, cy + 3, 34, 14);
@@ -1461,15 +1458,15 @@ fn layout_item_preview(ui: &mut Ui<Msg>, preview: &ItemPreview, host_width: i32)
         }
         ui[preview.outfit_button].set_bounds(cx, cy, outfit_w, outfit_h);
         prow = prow.max(outfit_h);
-        panel_height = cy + prow + 2;
-        ui[preview.controls_panel].set_bounds(GROUP_X, controls_y, panel_width, panel_height);
+        let panel_height = cy + prow + 2;
+        ui[preview.controls_panel].set_bounds(4, controls_y, panel_width, panel_height);
+        controls_bottom = controls_y + panel_height - 2;
     }
     let _ = x;
-    if show_character {
-        controls_y + panel_height + 4
-    } else {
-        group_height + 4
-    }
+    let group_height = controls_bottom + 8;
+    ui[preview.group].set_bounds(GROUP_X, 0, group_width, group_height);
+    // The scroll box keeps a 2 px border around the group on every side.
+    group_height + 4
 }
 
 /// The doll graphic for an item record: the paperdoll library pair from the
@@ -1915,6 +1912,14 @@ impl RecordPreview {
                 if let Some(panel) = ui.widget_rect(preview.controls_panel)
                     && ui[preview.controls_panel].is_visible()
                 {
+                    check_preview_control(
+                        ui,
+                        group,
+                        margin,
+                        "item pose controls",
+                        preview.controls_panel,
+                        violations,
+                    );
                     check_inside_rect(
                         ui,
                         panel,
