@@ -4072,7 +4072,7 @@ fn r3_quest_references_have_chip_picker_panel_group_completion_and_hover() {
     assert!(
         captions
             .iter()
-            .any(|caption| caption == "Open Helper Quest"),
+            .any(|caption| caption == "Open 'Helper Quest'"),
         "quest chip menu names the quest: {captions:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
@@ -5008,7 +5008,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     let _ = h.render();
     h.focus_widget(memo);
 
-    // Ctrl+hover underlines the state name in the link colour and uses a hand cursor;
+    // Ctrl+hover underlines the state name in the link color and uses a hand cursor;
     // releasing Ctrl (without moving the pointer) and leaving remove both.
     let goto_point = text_point_at(&mut h, memo, &source, "finish");
     h.pointer_move(goto_point);
@@ -5032,7 +5032,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     assert_eq!(
         (pixel[0], pixel[1], pixel[2]),
         (link_color.r, link_color.g, link_color.b),
-        "hovered state name is underlined in the link colour"
+        "hovered state name is underlined in the link color"
     );
     h.hold(Modifiers::NONE);
     h.key_up(InputKey::Control, Modifiers::NONE);
@@ -5266,12 +5266,11 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         let mut chars = caption.chars();
         let mut key_char = None;
         while let Some(ch) = chars.next() {
-            if ch == '&' {
-                if let Some(next) = chars.next() {
-                    if next != '&' {
-                        key_char = Some(next.to_ascii_lowercase());
-                    }
-                }
+            if ch == '&'
+                && let Some(next) = chars.next()
+                && next != '&'
+            {
+                key_char = Some(next.to_ascii_lowercase());
             }
         }
         let key_char =

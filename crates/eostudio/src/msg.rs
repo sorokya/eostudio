@@ -123,7 +123,10 @@ pub enum CompareMsg {
     /// Open the Compare With picker for a tree row (its node key).
     PickFromTree(String),
     /// Open the Compare With picker for the active record/map document.
+    #[allow(dead_code)]
     PickFromActive,
+    /// Open the Compare With picker for one record or map document (tab menu).
+    PickFromDocument(DocKey),
     /// The picker filter changed.
     PickerFilter(String),
     /// The picker's selection changed.
@@ -1633,10 +1636,14 @@ pub enum MenuMsg {
     CloseAllDocuments,
     /// Window > Close Others: close every other unpinned document.
     CloseOthers,
+    /// Tab menu Close Others: close every other unpinned document except `keep`.
+    CloseOthersExcept(DocKey),
     /// Window > Reopen Closed Tab.
     ReopenClosedTab,
     /// Window > Show in Project Tree: select the active document in the tree.
     ShowInProjectTree,
+    /// Tab menu Show in Project Tree: select `key` in the tree without activating it.
+    ShowInProjectTreeFor(DocKey),
     /// Edit > Insert Reference… for the active quest editor.
     InsertReference,
     /// Next / previous validation problem.
@@ -1662,6 +1669,11 @@ pub enum MenuMsg {
     PinTab,
     /// Unpin the active document tab.
     UnpinTab,
+    /// Tab menu Pin/Unpin Tab: pin or unpin `key` without activating it.
+    SetTabPinned {
+        key: DocKey,
+        pinned: bool,
+    },
 }
 
 /// Events from the dock host.
@@ -1674,6 +1686,8 @@ pub enum DockMsg {
     DocumentOrderChanged(Vec<String>),
     /// Double-clicking a document tab title promotes a preview tab to persistent.
     PromoteDocument(String),
+    /// Clicking the pin glyph on a pinned document tab unpins it.
+    TabPinClicked(String),
 }
 
 /// Project opening: the path prompt, its result, and the background load.

@@ -1538,8 +1538,13 @@ impl App {
             MenuMsg::NextDocument => self.cycle_document(ui, true),
             MenuMsg::PreviousDocument => self.cycle_document(ui, false),
             MenuMsg::CloseOthers => self.close_others_documents(ui),
+            MenuMsg::CloseOthersExcept(key) => self.close_others_except(ui, &key),
             MenuMsg::ReopenClosedTab => self.reopen_closed_tab(ui),
             MenuMsg::ShowInProjectTree => self.show_active_in_project_tree(ui),
+            MenuMsg::ShowInProjectTreeFor(key) => {
+                let _ = self.show_document_in_project_tree(ui, &key);
+                self.refresh_commands(ui);
+            }
             MenuMsg::NextProblem => self.problem_next(ui, true),
             MenuMsg::PreviousProblem => self.problem_next(ui, false),
             MenuMsg::CloseProject => self.request_close_project(ui),
@@ -1625,8 +1630,21 @@ impl App {
             MenuMsg::SplitEditor => self.split_editor(ui),
             MenuMsg::CloseSplit => self.unsplit_editor(ui),
             MenuMsg::MoveTabToOtherGroup => self.move_active_tab_to_other_group(ui),
-            MenuMsg::PinTab => self.set_active_tab_pinned(ui, true),
-            MenuMsg::UnpinTab => self.set_active_tab_pinned(ui, false),
+            MenuMsg::PinTab => {
+                if let Some(key) = self.active_document_key(ui) {
+                    self.set_tab_pinned(ui, &key, true);
+                } else {
+                    status::set_message(ui, self.status, "No active document to pin");
+                }
+            }
+            MenuMsg::UnpinTab => {
+                if let Some(key) = self.active_document_key(ui) {
+                    self.set_tab_pinned(ui, &key, false);
+                } else {
+                    status::set_message(ui, self.status, "No active document to unpin");
+                }
+            }
+            MenuMsg::SetTabPinned { key, pinned } => self.set_tab_pinned(ui, &key, pinned),
             MenuMsg::ShowStartPage => self.show_start_page(ui, true),
         }
     }
@@ -1686,6 +1704,16 @@ impl App {
                     .position(|document| document.key.panel_id() == id)
                 {
                     self.promote_preview_index(ui, index);
+                }
+            }
+            DockMsg::TabPinClicked(id) => {
+                if let Some(key) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.open && document.key.panel_id() == id)
+                    .map(|document| document.key.clone())
+                {
+                    self.set_tab_pinned(ui, &key, false);
                 }
             }
         }
@@ -3118,10 +3146,15 @@ impl App {
         status::set_message(ui, self.status, format!("Moved {title} to the other group"));
     }
 
-    /// Window > Pin Tab / Unpin Tab: pins or unpins the active document tab. Pinning a
-    /// preview tab promotes it to a persistent, pinned tab.
-    fn set_active_tab_pinned(&mut self, ui: &mut Ui<Msg>, pinned: bool) {
-        let Some(index) = self.active_document_index(ui) else {
+    /// Pins or unpins the document `key` (Window > Pin/Unpin Tab, the tab menu and the
+    /// pin glyph on a pinned tab). Pinning a preview tab promotes it to a persistent,
+    /// pinned tab, and the pinned state is saved with the project's open tabs.
+    fn set_tab_pinned(&mut self, ui: &mut Ui<Msg>, key: &DocKey, pinned: bool) {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.open && &document.key == key)
+        else {
             status::set_message(
                 ui,
                 self.status,
@@ -3133,27 +3166,27 @@ impl App {
             );
             return;
         };
+        let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), key);
         if self.documents[index].pinned == pinned {
             status::set_message(
                 ui,
                 self.status,
                 if pinned {
-                    "The active document is already pinned"
+                    format!("{title} is already pinned")
                 } else {
-                    "The active document is not pinned"
+                    format!("{title} is not pinned")
                 },
             );
             return;
         }
-        let key = self.documents[index].key.clone();
         let panel = self.documents[index].panel;
-        let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
         self.documents[index].pinned = pinned;
         if pinned && self.documents[index].preview {
             self.documents[index].preview = false;
             ui.set_panel_preview(panel, false);
         }
         ui.set_panel_tab_pinned(panel, pinned);
+        self.capture_workspace(ui);
         self.persist_layout(ui);
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
@@ -4821,12 +4854,16 @@ impl App {
     }
 
     fn close_others_documents(&mut self, ui: &mut Ui<Msg>) {
-        self.finish_live_map_strokes(ui);
-        let _ = self.commit_focused_edit(ui);
         let Some(active) = self.active_document_key(ui) else {
             return;
         };
-        let targets = self.bulk_close_targets(Some(&active));
+        self.close_others_except(ui, &active);
+    }
+
+    fn close_others_except(&mut self, ui: &mut Ui<Msg>, keep: &DocKey) {
+        self.finish_live_map_strokes(ui);
+        let _ = self.commit_focused_edit(ui);
+        let targets = self.bulk_close_targets(Some(keep));
         if targets.is_empty() {
             status::set_message(ui, self.status, "No other unpinned documents to close");
             return;
