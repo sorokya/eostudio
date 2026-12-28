@@ -11823,6 +11823,270 @@ fn r7_entity_list_click_loads_brush_without_editing() {
 }
 
 #[test]
+#[ignore = "writes the r7-map review screenshots to target/review"]
+fn r7_map_review_screenshots() {
+    for (width, height, label) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r7-map-review-{label}"), width, height)
+        else {
+            eprintln!("skipping r7 map review screenshots: test data missing");
+            return;
+        };
+        let schema = project.map_schema().expect("maps schema").clone();
+        let map_key = find_town_map(&project)
+            .or_else(|| find_map_with_ground(&project))
+            .expect("a map with ground");
+        let doc = m47_v1_open_map(&mut h, &map_key);
+        let _ = h.render();
+        let center = map_doc_at(&h, &doc).center;
+        let map = project.map_documents.get(&map_key).expect("map").clone();
+        let width_tiles = map_model::map_width(&map, &schema);
+        let height_tiles = map_model::map_height(&map, &schema);
+        let other_maps: Vec<Key> = project
+            .map_documents
+            .keys()
+            .filter(|key| *key != &map_key)
+            .take(4)
+            .cloned()
+            .collect();
+        assert!(
+            other_maps.len() >= 2,
+            "need destination maps for warp colours"
+        );
+        let warp_layer = entity_layer_by_role(&schema, "warp")
+            .expect("warp layer")
+            .clone();
+        let make_warp = |x: i32, y: i32, dest: Option<&Key>, dx: i32, dy: i32| {
+            let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+            map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+            if let Some(dest) = dest {
+                crate::map_edit::set_record_value_path(
+                    &mut record,
+                    &warp_layer.fields,
+                    "to.map",
+                    Value::Ref(RefValue::Key(dest.clone())),
+                );
+                crate::map_edit::set_record_value_path(
+                    &mut record,
+                    &warp_layer.fields,
+                    "to.x",
+                    Value::Int(i64::from(dx)),
+                );
+                crate::map_edit::set_record_value_path(
+                    &mut record,
+                    &warp_layer.fields,
+                    "to.y",
+                    Value::Int(i64::from(dy)),
+                );
+            }
+            record
+        };
+        let inside_landing = (center.0 + 3, center.1 + 3);
+        let far_landing = (width_tiles, height_tiles);
+        let mut warps: Vec<eostudio_core::record::Record> = map
+            .entity_layers
+            .get(&warp_layer.key)
+            .cloned()
+            .unwrap_or_default();
+        warps.extend([
+            make_warp(center.0 - 4, center.1 - 2, Some(&other_maps[0]), 4, 5),
+            make_warp(center.0 - 3, center.1 - 2, Some(&other_maps[0]), 6, 7),
+            make_warp(center.0 - 2, center.1 - 2, Some(&other_maps[1]), 8, 9),
+            make_warp(
+                center.0 - 1,
+                center.1 - 2,
+                other_maps.get(2).or(Some(&other_maps[1])),
+                2,
+                3,
+            ),
+            make_warp(
+                center.0,
+                center.1 - 2,
+                Some(&map_key),
+                inside_landing.0,
+                inside_landing.1,
+            ),
+            make_warp(
+                center.0 + 1,
+                center.1 - 2,
+                Some(&map_key),
+                inside_landing.0 + 1,
+                inside_landing.1,
+            ),
+            make_warp(center.0 + 2, center.1 - 2, None, 0, 0),
+            make_warp(
+                center.0 + 3,
+                center.1 - 2,
+                Some(&map_key),
+                far_landing.0,
+                far_landing.1,
+            ),
+            make_warp(center.0 + 4, center.1 - 2, Some(&other_maps[0]), 1, 1),
+        ]);
+        h.send(Msg::Command(CommandMsg::Apply {
+            doc: doc.clone(),
+            command: Command::SetMapEntityTiles {
+                key: map_key.clone(),
+                layer: warp_layer.key.clone(),
+                old: map
+                    .entity_layers
+                    .get(&warp_layer.key)
+                    .cloned()
+                    .unwrap_or_default(),
+                new: warps,
+            },
+            coalesce: false,
+        }));
+        // An NPC spawn to click in the Entity List.
+        if let Some(npc_key) = project
+            .tables
+            .get("npcs")
+            .and_then(|table| table.keys().next().cloned())
+        {
+            let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+                .expect("npc layer")
+                .clone();
+            let mut npc = map_model::entity_record(&schema, &npc_layer.key, &[]);
+            map_model::set_entity_coord(&npc_layer, &mut npc, center.0 + 2, center.1 + 2);
+            crate::map_edit::set_record_value_path(
+                &mut npc,
+                &npc_layer.fields,
+                "npc",
+                Value::Ref(RefValue::Key(npc_key)),
+            );
+            let old_npcs = map
+                .entity_layers
+                .get(&npc_layer.key)
+                .cloned()
+                .unwrap_or_default();
+            let mut all_npcs = old_npcs.clone();
+            all_npcs.push(npc);
+            h.send(Msg::Command(CommandMsg::Apply {
+                doc: doc.clone(),
+                command: Command::SetMapEntityTiles {
+                    key: map_key.clone(),
+                    layer: npc_layer.key.clone(),
+                    old: old_npcs,
+                    new: all_npcs,
+                },
+                coalesce: false,
+            }));
+        }
+        // Several spec tiles near the view centre for the opacity screenshots.
+        let spec_layer_key = schema
+            .map
+            .as_ref()
+            .and_then(|map_schema| {
+                map_schema.grid_layers.iter().find(|layer| {
+                    layer.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC)
+                })
+            })
+            .expect("spec layer")
+            .key
+            .clone();
+        let spec_values = [0i64, 1, 9, 16, 19, 28, 29, 30, 32, 33, 34, 35, 36];
+        let changes: Vec<(i32, i32, Option<Value>, Option<Value>)> = spec_values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                let x = center.0 - 4 + index as i32;
+                let y = center.1 + 2 + (index as i32 % 2);
+                let old = map_model::grid_cell(&map, &spec_layer_key, x, y);
+                (x, y, old, Some(Value::Int(*value)))
+            })
+            .collect();
+        h.send(Msg::Command(CommandMsg::Apply {
+            doc: doc.clone(),
+            command: Command::SetMapGridTiles {
+                key: map_key.clone(),
+                layer: spec_layer_key.clone(),
+                changes,
+            },
+            coalesce: false,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        let point_for = |h: &Harness<App>, tile: (i32, i32)| {
+            let map_doc = map_doc_at(h, &doc);
+            let rect = h.widget_rect(map_doc.viewport).expect("viewport");
+            let (sx, sy) = map_doc.tile_screen_point(tile);
+            Point::new(rect.x + sx, rect.y + sy)
+        };
+
+        // Warp colours with several destinations.
+        h.pointer_move(point_for(&h, center));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-map-warps-{label}.png"));
+
+        // Hover a local warp landing inside the view.
+        h.pointer_move(point_for(&h, (center.0, center.1 - 2)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-map-hover-inside-{label}.png"));
+
+        // Hover a local warp landing outside the view (distance + border arrow).
+        h.pointer_move(point_for(&h, (center.0 + 3, center.1 - 2)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-map-hover-outside-{label}.png"));
+
+        // Specs at default 35% and at 100%.
+        h.pointer_move(point_for(&h, center));
+        h.send(Msg::Map(MapMsg::SetOpacity {
+            doc: doc.clone(),
+            spec: Some(35),
+            marker: Some(70),
+        }));
+        send_edit(
+            &mut h,
+            &doc,
+            MapEditMsg::ToggleLayerVisibility {
+                layer: LayerId::Grid(spec_layer_key.clone()),
+                visible: true,
+            },
+        );
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-map-specs-default-{label}.png"));
+        h.send(Msg::Map(MapMsg::SetOpacity {
+            doc: doc.clone(),
+            spec: Some(100),
+            marker: Some(70),
+        }));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-map-specs-100-{label}.png"));
+
+        // Entity List after clicking a row (selected, focused, tile marked).
+        let (tree, panel) = {
+            let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+            (dock.tree, dock.panel)
+        };
+        h.ui().activate_panel(panel);
+        let _ = h.render();
+        let project_now = h.app().open.as_ref().expect("open").project.clone();
+        let map_now = project_now
+            .map_documents
+            .get(&map_key)
+            .expect("map")
+            .clone();
+        let rows = crate::map_edit::entity_list::collect_entities(
+            &project_now,
+            &map_key,
+            &map_now,
+            &schema,
+        );
+        if let Some(row) = rows
+            .iter()
+            .find(|row| row.coord == Some((center.0 + 2, center.1 + 2)))
+            .or_else(|| rows.iter().find(|row| row.coord.is_some()))
+            && let Some(node) = h.ui()[tree].find(&row.key)
+            && let Some(point) = fb2_tree_node_point(&mut h, tree, node)
+        {
+            h.click(point);
+            let _ = h.render();
+        }
+        save_app_screenshot(&mut h, &format!("r7-map-entity-list-click-{label}.png"));
+    }
+}
+
+#[test]
 #[ignore = "perf: run with cargo xtask perf"]
 fn perf_map_entity_list_step_under_8ms() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("perf-entity-list") else {
