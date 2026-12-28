@@ -1366,6 +1366,10 @@ fn emit_typed_field_value(
     }
 }
 
+pub(crate) fn emit_typed_value(out: &mut String, ty: &FieldType, value: &Value, schema: &Schema) {
+    emit_type_value(out, ty, value, schema, true);
+}
+
 fn emit_type_value(
     out: &mut String,
     ty: &FieldType,

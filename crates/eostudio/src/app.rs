@@ -272,16 +272,6 @@ pub(crate) enum PendingAfterSave {
     },
 }
 
-impl PendingAfterSave {
-    /// Whether the user already chose Don't Save for this close/exit.
-    fn discards_unsaved(&self) -> bool {
-        matches!(
-            self,
-            Self::Exit { discard: true } | Self::CloseProject { discard: true }
-        )
-    }
-}
-
 /// A project switch waiting for the Save / Don't Save / Cancel prompt.
 #[derive(Debug, Clone)]
 pub(crate) enum PendingSwitch {
@@ -322,6 +312,7 @@ fn push_waiting_action(actions: &mut Vec<PendingAfterSave>, action: PendingAfter
 struct ActiveSave {
     token: u64,
     root: String,
+    project_name: String,
     ops: Vec<eostudio_core::project::SaveOp>,
     snapshots: Vec<DocumentSaveSnapshot>,
     excluded: BTreeSet<String>,
@@ -1024,6 +1015,7 @@ impl Application for App {
             != status_before;
         self.sync_map_context_status(ui, status_changed);
         crate::recovery::on_app_update(self, ui);
+        self.run_pending_after_save_actions(ui);
     }
 }
 
@@ -1949,7 +1941,7 @@ impl App {
                     },
                 );
             }
-            _ => {}
+            _ => self.cancel_remaining_after_save_actions(),
         }
     }
 
@@ -1975,7 +1967,7 @@ impl App {
                 self.revert_document(ui, &key);
                 self.close_document_now(ui, &key);
             }
-            _ => {}
+            _ => self.cancel_remaining_after_save_actions(),
         }
     }
 
@@ -2087,6 +2079,7 @@ impl App {
     }
 
     fn request_close_project(&mut self, ui: &mut Ui<Msg>) {
+        self.cancel_remaining_after_save_actions();
         self.request_close_project_excluding(ui, &BTreeSet::new());
     }
 
@@ -2113,6 +2106,7 @@ impl App {
     }
 
     fn request_exit(&mut self, ui: &mut Ui<Msg>) {
+        self.cancel_remaining_after_save_actions();
         self.request_exit_excluding(ui, &BTreeSet::new());
     }
 
@@ -2154,7 +2148,6 @@ impl App {
                 } else {
                     self.save_project_excluding_after(ui, &excluded, after);
                 }
-                self.run_pending_after_save_actions(ui);
             }
             ModalResult::No => {
                 let after = match action {
@@ -2162,7 +2155,6 @@ impl App {
                     PendingAppClose::Exit => PendingAfterSave::Exit { discard: true },
                 };
                 self.run_after_save(ui, after);
-                self.run_pending_after_save_actions(ui);
             }
             _ => self.cancel_remaining_after_save_actions(),
         }
@@ -3204,6 +3196,7 @@ impl App {
     /// Opens or creates another project, asking Save / Don't Save / Cancel first when the
     /// current project has unsaved edits (matching Close Project and Exit).
     pub(crate) fn request_project_switch(&mut self, ui: &mut Ui<Msg>, target: PendingSwitch) {
+        self.cancel_remaining_after_save_actions();
         self.request_project_switch_excluding(ui, target, &BTreeSet::new());
     }
 
@@ -3248,12 +3241,8 @@ impl App {
                 } else {
                     self.save_project_excluding_after(ui, &excluded, after);
                 }
-                self.run_pending_after_save_actions(ui);
             }
-            ModalResult::No => {
-                self.complete_project_switch(ui, target);
-                self.run_pending_after_save_actions(ui);
-            }
+            ModalResult::No => self.complete_project_switch(ui, target),
             _ => self.cancel_remaining_after_save_actions(),
         }
     }
@@ -3293,12 +3282,8 @@ impl App {
                 } else {
                     self.save_project_excluding_after(ui, &excluded, after);
                 }
-                self.run_pending_after_save_actions(ui);
             }
-            ModalResult::No => {
-                self.launch_import_request(ui, *request);
-                self.run_pending_after_save_actions(ui);
-            }
+            ModalResult::No => self.launch_import_request(ui, *request),
             _ => self.cancel_remaining_after_save_actions(),
         }
     }
@@ -3571,7 +3556,6 @@ impl App {
             self.notify_lock_repaired(ui);
         }
         crate::recovery::project_opened(self, ui, Path::new(&path));
-        self.run_pending_after_save_actions(ui);
     }
 
     fn report_open_error(
@@ -3686,13 +3670,12 @@ impl App {
 
     fn start_after_save_actions(
         &mut self,
-        ui: &mut Ui<Msg>,
+        _ui: &mut Ui<Msg>,
         actions: Vec<PendingAfterSave>,
         excluded: &BTreeSet<String>,
     ) {
         self.pending_after_save_remaining = actions;
         self.pending_after_save_remaining_excluded = excluded.clone();
-        self.run_pending_after_save_actions(ui);
     }
 
     /// Runs waiting post-save actions one at a time, stopping when one opens a
@@ -3837,11 +3820,12 @@ impl App {
             return false;
         }
         let excluded: BTreeSet<String> = excluded_paths.iter().cloned().collect();
-        let (ops, revision, seen) = match self.open.as_ref() {
+        let (ops, revision, seen, project_name) = match self.open.as_ref() {
             Some(open) => (
                 open.project.prepare_save_excluding(&excluded),
                 open.project.revision(),
                 open.project.seen_content_tracker(),
+                open.project.manifest.name.clone(),
             ),
             None => return false,
         };
@@ -3851,6 +3835,7 @@ impl App {
         self.save_state.active = Some(ActiveSave {
             token,
             root: root.clone(),
+            project_name,
             ops: ops.clone(),
             snapshots,
             excluded: excluded.clone(),
@@ -3999,6 +3984,21 @@ impl App {
                         ),
                     );
                 }
+                if let Some((path, message)) = report.failures.first() {
+                    let name = crate::display::changed_path_title(None, path);
+                    let text = format!(
+                        "Could not save the previous project {}: {name} ({path}): {message}\n\nThat project's changes were not saved completely. Open {} again and try saving once its folder is writable and has free disk space.",
+                        active.project_name, active.project_name
+                    );
+                    ui.message_box(
+                        self.form,
+                        &text,
+                        "Save Project",
+                        MessageIcon::Error,
+                        MessageButtons::Ok,
+                        |_| Msg::Help(HelpMsg::MessageBoxClosed),
+                    );
+                }
             }
             let waiting_exit = active
                 .after
@@ -4015,11 +4015,6 @@ impl App {
             }
             return false;
         }
-        let discard_waiting = active
-            .after
-            .iter()
-            .chain(self.pending_after_save_remaining.iter())
-            .any(PendingAfterSave::discards_unsaved);
         let result =
             self.edit_project(|project, _| project.finish_save(&active.root, &active.ops, report));
         let success = match result {
@@ -4046,24 +4041,17 @@ impl App {
                 };
                 status::set_message(ui, self.status, "Save failed");
                 self.log_output(ui, format!("Save failed: {detail}"));
-                if discard_waiting {
-                    self.log_output(
-                        ui,
-                        "Continuing without saving the failed changes".to_owned(),
-                    );
-                } else {
-                    let text = format!(
-                        "{detail}\n\nYour changes are still open. Check that the project folder is writable and has free disk space, then try File > Save again."
-                    );
-                    ui.message_box(
-                        self.form,
-                        &text,
-                        "Save Project",
-                        MessageIcon::Error,
-                        MessageButtons::Ok,
-                        |_| Msg::Help(HelpMsg::MessageBoxClosed),
-                    );
-                }
+                let text = format!(
+                    "{detail}\n\nYour changes are still open. Check that the project folder is writable and has free disk space, then try File > Save again."
+                );
+                ui.message_box(
+                    self.form,
+                    &text,
+                    "Save Project",
+                    MessageIcon::Error,
+                    MessageButtons::Ok,
+                    |_| Msg::Help(HelpMsg::MessageBoxClosed),
+                );
                 false
             }
             None => false,
@@ -4072,16 +4060,7 @@ impl App {
             self.pending_after_save = None;
             self.pending_after_save_excluded.clear();
             self.save_state.queued_after.clear();
-            let mut all_actions = std::mem::take(&mut active.after);
-            all_actions.append(&mut self.pending_after_save_remaining);
-            self.pending_after_save_remaining_excluded.clear();
-            let discards: Vec<PendingAfterSave> = all_actions
-                .into_iter()
-                .filter(PendingAfterSave::discards_unsaved)
-                .collect();
-            for action in discards {
-                self.run_after_save(ui, action);
-            }
+            self.cancel_remaining_after_save_actions();
             return false;
         }
         let again = std::mem::take(&mut self.save_state.again);
@@ -4107,6 +4086,11 @@ impl App {
     #[cfg(test)]
     pub(crate) fn save_in_progress_for_test(&self) -> bool {
         self.save_state.active.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_after_save_actions_for_test(&self) -> bool {
+        !self.pending_after_save_remaining.is_empty()
     }
 
     #[cfg(test)]
