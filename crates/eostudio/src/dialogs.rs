@@ -1958,6 +1958,44 @@ pub fn copy_gfx_entry_resources(
     let ids = project.gfx_ids(file);
     let sheet_mode = gfx_lib::library_info(file).is_some_and(|info| info.is_sheet_based());
     if !sheet_mode {
+        if gfx_lib::library_info(file).map(|info| info.layout)
+            == Some(LibraryLayout::CharacterBodies)
+        {
+            // Character body skins are fixed rows across the action sheets; a
+            // "copy" becomes a new raw bitmap so it can be painted and exported.
+            // A selected raw bitmap (Resources view) is copied directly; a skin
+            // copies its row from the StandSheet (resource 101).
+            if ids.contains(&from_id) {
+                let Some(pixels) = source.pixels(BitmapRef::new(gfx, from_id)) else {
+                    return Err(format!(
+                        "The selected entry's bitmap #{from_id} could not be read."
+                    ));
+                };
+                return Ok(vec![(to_id, rgba8_to_egf(&pixels))]);
+            }
+            let stand = 101u32;
+            if !ids.contains(&stand) {
+                return Err("The selected skin's StandSheet bitmap could not be read.".to_owned());
+            }
+            let Some(pixels) = source.pixels(BitmapRef::new(gfx, stand)) else {
+                return Err("The selected skin's StandSheet bitmap could not be read.".to_owned());
+            };
+            let row_height = gfx_lib::BODY_SKIN_HEIGHT;
+            let row_height = row_height.min(pixels.height);
+            let top = from_id.saturating_mul(gfx_lib::BODY_SKIN_HEIGHT);
+            if row_height == 0 || top + row_height > pixels.height {
+                return Err("The selected skin row is outside the StandSheet.".to_owned());
+            }
+            let mut row = Vec::with_capacity((pixels.width * row_height * 4) as usize);
+            for y in top..top + row_height {
+                let start = ((y * pixels.width) * 4) as usize;
+                let end = start + (pixels.width * 4) as usize;
+                row.extend_from_slice(&pixels.pixels[start..end]);
+            }
+            let image = Rgba8Image::new(pixels.width, row_height, row)
+                .map_err(|error| format!("Could not copy the body skin: {error}"))?;
+            return Ok(vec![(to_id, image)]);
+        }
         let from_slots = gfx_lib::entry_resources(file, from_id);
         let to_slots = gfx_lib::entry_resources(file, to_id);
         let mut out = Vec::new();
@@ -1971,11 +2009,6 @@ pub fn copy_gfx_entry_resources(
                 ));
             };
             out.push((to_resource, rgba8_to_egf(&pixels)));
-        }
-        if gfx_lib::library_info(file).map(|info| info.layout)
-            == Some(LibraryLayout::CharacterBodies)
-        {
-            return Err("Character body skins cannot be copied as a new skin.".to_owned());
         }
         return Ok(out);
     }

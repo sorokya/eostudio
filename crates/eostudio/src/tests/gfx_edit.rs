@@ -3037,3 +3037,81 @@ fn r4_libraries_screenshots_at_both_sizes() {
         let _ = h.render();
     }
 }
+
+#[test]
+fn r4_libraries_character_body_blank_and_copy_open_paint() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-bodies") else {
+        eprintln!(
+            "skipping r4_libraries_character_body_blank_and_copy_open_paint: test data is missing"
+        );
+        return;
+    };
+    let body_doc = open_gfx_and_select(&mut h, "gfx008", 0);
+    let before = project.gfx_ids("gfx008").last().copied().unwrap_or(100);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: body_doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("gfx008 Add dialog");
+        };
+        assert!(dialog.blank_button.is_some(), "gfx008 offers Blank");
+        assert!(
+            dialog.copy_button.is_some(),
+            "gfx008 offers Copy of Selected"
+        );
+        assert_eq!(dialog.copy_from, Some(0));
+    }
+    h.send(Msg::Gfx(GfxMsg::AddCopySelected));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none(), "copy closes the dialog");
+    let next = dialogs::gfx_next_free_entry(&project, "gfx008");
+    assert!(next > before);
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key
+            == DocKey::GfxPaint {
+                file: "gfx008".to_owned(),
+                id: next,
+            }),
+        "Paint opens on the copied body bitmap"
+    );
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let copied = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .gfx_load_image(&NativeFs, &open_root, "gfx008", next)
+        .expect("copied body bitmap");
+    assert!(!copied.pixels.is_empty());
+    h.send(Msg::Document(DocumentMsg::Activate(body_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: body_doc,
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Yes)));
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key
+            == DocKey::GfxPaint {
+                file: "gfx008".to_owned(),
+                id: next,
+            }),
+        "Paint opens on the blank body bitmap"
+    );
+}
