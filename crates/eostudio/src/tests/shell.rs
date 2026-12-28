@@ -5554,11 +5554,12 @@ fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
             .any(|text| text.contains("Shift+R Filled Rectangle")),
         "Paint Editor help names the filled rectangle shortcut: {labels:?}"
     );
-    let dialog = h
+    let scroll = h
         .widgets::<bevel::ScrollBox>()
         .into_iter()
-        .find_map(|scroll| h.ui().form_of(scroll))
-        .expect("help dialog form");
+        .find(|scroll| h.ui().form_of(*scroll).is_some())
+        .expect("help dialog scroll box");
+    let dialog = h.ui().form_of(scroll).expect("help dialog form");
     let client = h.form_client_rect(dialog).expect("help client");
     for (name, rect) in h.ui().form_child_rects(dialog) {
         assert!(
@@ -5569,6 +5570,32 @@ fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
             "help dialog child {name:?} stays inside its client: {rect:?} in {client:?}"
         );
     }
+    let scroll_rect = h.widget_rect(scroll).expect("help scroll box rect");
+    let mut content_bottom = 0;
+    let mut content_right = 0;
+    for label in h.widgets::<Label>() {
+        let Some(rect) = h.widget_rect(label) else {
+            continue;
+        };
+        if h.ui().form_of(label) == Some(dialog)
+            && rect.x >= scroll_rect.x
+            && rect.x < scroll_rect.right()
+            && rect.y >= scroll_rect.y
+            && rect.y < scroll_rect.bottom()
+        {
+            content_bottom = content_bottom.max(rect.bottom());
+            content_right = content_right.max(rect.right());
+        }
+    }
+    assert!(
+        content_bottom > scroll_rect.y + scroll_rect.height - 4,
+        "help content is tall enough for the vertical scroll bar: bottom {content_bottom}, scroll {scroll_rect:?}"
+    );
+    let inner_right = scroll_rect.x + scroll_rect.width - 2 - 16;
+    assert!(
+        content_right <= inner_right,
+        "help content leaves room for the vertical scroll bar without a horizontal one: content right {content_right}, inner right {inner_right}, scroll {scroll_rect:?}"
+    );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
 }

@@ -123,6 +123,10 @@ fn wrapped_line_count(ui: &Ui<Msg>, text: &str, width: i32) -> i32 {
 pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     let width = HELP_WIDTH;
     let height = HELP_HEIGHT;
+    // Leave room for the vertical scroll bar: labels stay 16 px clear of
+    // the scroll box's right edge so no horizontal scroll bar appears.
+    let content_width = width - 48;
+    let right_width = width - 530 - 24;
     let line_h = ui.text_size("Ag", false).height.max(12) + 2;
     let shortcut_row = line_h + 4;
     let editors = [
@@ -172,7 +176,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     let editor_layout: Vec<(&str, &str, i32)> = editors
         .into_iter()
         .map(|(heading, body)| {
-            let lines = wrapped_line_count(ui, body, 382).max(1);
+            let lines = wrapped_line_count(ui, body, right_width).max(1);
             (heading, body, lines * line_h)
         })
         .collect();
@@ -191,7 +195,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             .show_accel_char(false)
             .bold(true)
             .font_size(14)
-            .bounds(16, 12, width - 32, 20),
+            .bounds(16, 12, content_width, 20),
     );
     form.add_to(
         content,
@@ -204,7 +208,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .show_accel_char(false)
         .word_wrap(true)
         .auto_size(false)
-        .bounds(16, 36, width - 32, 40),
+        .bounds(16, 36, content_width, 40),
     );
     form.add_to(
         content,
@@ -276,7 +280,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         Label::new("Keyboard and Mouse")
             .show_accel_char(false)
             .bold(true)
-            .bounds(530, 86, 390, line_h + 2),
+            .bounds(530, 86, right_width, line_h + 2),
     );
     let mut y = 110;
     for (heading, body, body_h) in editor_layout {
@@ -285,7 +289,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             Label::new(heading)
                 .show_accel_char(false)
                 .bold(true)
-                .bounds(530, y, 390, line_h + 2),
+                .bounds(530, y, right_width, line_h + 2),
         );
         form.add_to(
             content,
@@ -293,7 +297,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
                 .show_accel_char(false)
                 .word_wrap(true)
                 .auto_size(false)
-                .bounds(530, y + line_h + 1, 390, body_h),
+                .bounds(530, y + line_h + 1, right_width, body_h),
         );
         y += line_h + 1 + body_h + 8;
     }
@@ -307,7 +311,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .word_wrap(true)
         .auto_size(false)
         .text_color(ColorRole::GrayText)
-        .bounds(530, y + 6, 390, 32),
+        .bounds(530, y + 6, right_width, 32),
     );
     form.add(
         Button::new("&Close")
