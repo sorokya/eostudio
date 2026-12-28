@@ -13,8 +13,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use bevel::{
-    BorderStyle, Button, ColorRole, ComboBox, ComboStyle, Edit, FormId, Grid, Handle, ImageList,
-    Label, LinkLabel, ListBox, ListView, ModalResult, PageControl, Panel, ScrollBox, TabSheet, Ui,
+    BorderStyle, Button, Color, ColorRole, ComboBox, ComboStyle, Edit, FormId, Grid, Handle,
+    ImageList, Label, LinkLabel, ListBox, ListView, ModalResult, PageControl, Panel, ScrollBox,
+    TabSheet, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService};
@@ -171,19 +172,24 @@ pub(crate) struct AddFieldDialog {
     pub form: FormId,
     pub label_edit: Handle<Edit<Msg>>,
     pub name_edit: Handle<Edit<Msg>>,
+    pub parent_combo: Handle<ComboBox<Msg>>,
     pub type_combo: Handle<ComboBox<Msg>>,
     pub ref_combo: Handle<ComboBox<Msg>>,
     pub group_combo: Handle<ComboBox<Msg>>,
     pub store_combo: Handle<ComboBox<Msg>>,
+    pub store_warning: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
     pub error: Handle<Label>,
     pub label: String,
     pub name: String,
     pub auto_name: bool,
+    pub parent_value: String,
     pub type_value: String,
+    pub type_before_ref: Option<String>,
     pub ref_value: String,
     pub group_value: String,
     pub store_value: String,
+    pub parent_options: Vec<(String, String)>,
     pub type_options: Vec<(String, String)>,
     pub ref_options: Vec<(String, String)>,
     pub group_options: Vec<(String, String)>,
@@ -1143,13 +1149,41 @@ fn parse_scaled_encoding(text: &str) -> Result<Encoding, String> {
     })
 }
 
+/// Whole-number sizes offered by the Add Field dialog and Fields table, in
+/// increasing capacity and with the encoding each layout will use.
+pub(crate) const WHOLE_NUMBER_OPTIONS: &[(&str, &str)] = &[
+    ("int:char", "Whole number (0 to 252)"),
+    ("int:short", "Whole number (0 to 64,008)"),
+    ("int:three", "Whole number (0 to 16,194,276)"),
+    ("int:int", "Whole number (up to 4 billion)"),
+];
+
+pub(crate) fn whole_number_max_for(text: &str) -> Option<i64> {
+    let trimmed = text.trim();
+    for (value, label) in WHOLE_NUMBER_OPTIONS {
+        if trimmed.eq_ignore_ascii_case(value) || trimmed.eq_ignore_ascii_case(label) {
+            return Some(match *value {
+                "int:char" => eostudio_core::schema::EO_CHAR_MAX,
+                "int:short" => eostudio_core::schema::EO_SHORT_MAX,
+                "int:three" => eostudio_core::schema::EO_THREE_MAX,
+                _ => eostudio_core::schema::EO_INT_MAX,
+            });
+        }
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "whole number" | "int" => Some(eostudio_core::schema::EO_CHAR_MAX),
+        _ => None,
+    }
+}
+
 /// Plain type choices for the Add Field dialog and Fields table.
 pub(crate) fn field_type_options(schema: &Schema) -> Vec<(String, String)> {
-    let mut out = vec![
-        ("int".to_owned(), "Whole number".to_owned()),
-        ("string".to_owned(), "Text".to_owned()),
-        ("bool".to_owned(), "Yes / No".to_owned()),
-    ];
+    let mut out: Vec<(String, String)> = WHOLE_NUMBER_OPTIONS
+        .iter()
+        .map(|(value, label)| ((*value).to_owned(), (*label).to_owned()))
+        .collect();
+    out.push(("string".to_owned(), "Text".to_owned()));
+    out.push(("bool".to_owned(), "Yes / No".to_owned()));
     for name in schema.enums.keys() {
         out.push((
             format!("enum:{name}"),
@@ -1247,14 +1281,11 @@ pub(crate) fn field_store_options(project: &Project, schema: &Schema) -> Vec<(St
     if layouts.is_empty() {
         layouts.extend(schema.layouts.keys().cloned());
     }
-    let mut out: Vec<(String, String)> = layouts
-        .into_iter()
-        .map(|layout| {
-            let label = stored_layout_label(&layout);
-            (layout, label)
-        })
-        .collect();
-    out.push((String::new(), "Not exported".to_owned()));
+    let mut out: Vec<(String, String)> = vec![(String::new(), "Not exported".to_owned())];
+    out.extend(layouts.into_iter().map(|layout| {
+        let label = stored_layout_label(&layout);
+        (layout, label)
+    }));
     out
 }
 
@@ -1303,8 +1334,10 @@ fn find_type_option(schema: &Schema, text: &str) -> Option<(String, FieldType)> 
         value.eq_ignore_ascii_case(trimmed) || label.eq_ignore_ascii_case(trimmed)
     });
     let value = selected.map(|(value, _)| value.clone()).unwrap_or_else(|| {
-        if trimmed == "int" || trimmed.starts_with("int(") || trimmed.starts_with("int:") {
-            "int".to_owned()
+        if trimmed.eq_ignore_ascii_case("Whole number") || trimmed == "int" {
+            "int:char".to_owned()
+        } else if trimmed.starts_with("int(") || trimmed.starts_with("int:") {
+            trimmed.to_owned()
         } else if trimmed == "string"
             || trimmed.starts_with("string(")
             || trimmed.starts_with("string:")
@@ -1321,8 +1354,18 @@ fn find_type_option(schema: &Schema, text: &str) -> Option<(String, FieldType)> 
             trimmed.to_owned()
         }
     });
-    let ty = if value == "int" {
-        FieldType::Int { min: 0, max: 252 }
+    let ty = if value.starts_with("int") {
+        if let Some(max) = whole_number_max_for(&value) {
+            FieldType::Int { min: 0, max }
+        } else if let Some(nested) = value
+            .strip_prefix("int(")
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            let (min, max) = parse_bounds(nested)?;
+            FieldType::Int { min, max }
+        } else {
+            return None;
+        }
     } else if value == "string" {
         FieldType::String { max_length: 252 }
     } else if value == "bool" {
@@ -1343,12 +1386,22 @@ pub(crate) fn parse_type_change(
     text: &str,
 ) -> Result<FieldType, String> {
     let trimmed = text.trim();
-    if trimmed == "int" || trimmed.starts_with("int(") || trimmed.starts_with("int:") {
+    // Keeping a plain "Whole number" cell keeps the existing bounds.
+    if trimmed == "int" || trimmed.eq_ignore_ascii_case("Whole number") {
         let (min, max) = match &field.ty {
             FieldType::Int { min, max } => (*min, *max),
-            _ => (0, 252),
+            _ => (0, eostudio_core::schema::EO_CHAR_MAX),
         };
         return Ok(FieldType::Int { min, max });
+    }
+    if let Some(max) = whole_number_max_for(trimmed) {
+        return Ok(FieldType::Int { min: 0, max });
+    }
+    if trimmed.starts_with("int(") {
+        if let Some((value, ty)) = find_type_option(schema, trimmed) {
+            let _ = value;
+            return Ok(ty);
+        }
     }
     if trimmed == "string" || trimmed.starts_with("string(") || trimmed.starts_with("string:") {
         let max_length = match &field.ty {
@@ -1374,14 +1427,9 @@ pub(crate) fn parse_type_change(
     }
     if let Some((value, ty)) = find_type_option(schema, trimmed) {
         return match ty {
-            FieldType::Int { .. } => {
-                let (min, max) = match &field.ty {
-                    FieldType::Int { min, max } => (*min, *max),
-                    _ => (0, 252),
-                };
-                Ok(FieldType::Int { min, max })
-            }
+            FieldType::Int { .. } => Ok(ty),
             FieldType::String { .. } => {
+                let _ = value;
                 let max_length = match &field.ty {
                     FieldType::String { max_length } => *max_length,
                     _ => 252,
@@ -2565,8 +2613,14 @@ fn parse_bounds(text: &str) -> Option<(i64, i64)> {
 
 fn add_field_type_from_value(schema: &Schema, value: &str) -> Result<FieldType, String> {
     let value = value.trim();
-    if value.is_empty() || value == "int" {
-        return Ok(FieldType::Int { min: 0, max: 252 });
+    if value.is_empty() {
+        return Ok(FieldType::Int {
+            min: 0,
+            max: eostudio_core::schema::EO_CHAR_MAX,
+        });
+    }
+    if let Some(max) = whole_number_max_for(value) {
+        return Ok(FieldType::Int { min: 0, max });
     }
     if value == "string" {
         return Ok(FieldType::String { max_length: 252 });
@@ -2585,6 +2639,96 @@ fn add_field_type_from_value(schema: &Schema, value: &str) -> Result<FieldType, 
     Err(format!("Unknown field type `{value}`"))
 }
 
+const STORE_WARNING: &str = "Only a client and server that know this field can read the file.";
+
+fn add_field_parent_options(schema: &Schema) -> Vec<(String, String)> {
+    fn walk(
+        fields: &[Field],
+        prefix: &[String],
+        labels: &[String],
+        out: &mut Vec<(String, String)>,
+    ) {
+        for field in fields {
+            let mut path = prefix.to_vec();
+            path.push(field.name.clone());
+            let label = field
+                .hints
+                .label
+                .clone()
+                .filter(|label| !label.trim().is_empty())
+                .unwrap_or_else(|| record_editor::humanize_name(&field.name));
+            let mut path_labels = labels.to_vec();
+            path_labels.push(label);
+            match &field.ty {
+                FieldType::Struct(subfields) => {
+                    walk(subfields, &path, &path_labels, out);
+                }
+                FieldType::List { item, .. } => {
+                    out.push((path.join("."), path_labels.join(" / ")));
+                    if let FieldType::Struct(subfields) = item.as_ref() {
+                        walk(subfields, &path, &path_labels, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = vec![(String::new(), "The record itself".to_owned())];
+    walk(&schema.fields, &[], &[], &mut out);
+    out
+}
+
+fn selected_add_field_parent(schema: &Schema, selected: Option<&SchemaFieldPath>) -> String {
+    let Some(selected) = selected else {
+        return String::new();
+    };
+    let mut fields: &[Field] = &schema.fields;
+    let mut prefix: Vec<String> = Vec::new();
+    let mut list_parent = String::new();
+    for segment in selected.segments() {
+        let Some(field) = fields.iter().find(|field| field.name == *segment) else {
+            break;
+        };
+        prefix.push(segment.clone());
+        match &field.ty {
+            FieldType::Struct(subfields) => fields = subfields,
+            FieldType::List { item, .. } => {
+                list_parent = prefix.join(".");
+                if let FieldType::Struct(subfields) = item.as_ref() {
+                    fields = subfields;
+                } else {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    list_parent
+}
+
+fn add_field_parent_path(dialog: &AddFieldDialog) -> Vec<String> {
+    if dialog.parent_value.is_empty() {
+        Vec::new()
+    } else {
+        dialog
+            .parent_value
+            .split('.')
+            .filter(|segment| !segment.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+fn add_field_effective_type(dialog: &AddFieldDialog, schema: &Schema) -> Result<FieldType, String> {
+    if !dialog.ref_value.is_empty() {
+        return Ok(FieldType::Int {
+            min: 0,
+            max: eostudio_core::schema::EO_INT_MAX,
+        });
+    }
+    add_field_type_from_value(schema, &dialog.type_value)
+}
+
 fn add_field_dialog_error(dialog: &AddFieldDialog, schema: &Schema) -> Option<String> {
     let label = dialog.label.trim();
     if label.is_empty() {
@@ -2594,15 +2738,27 @@ fn add_field_dialog_error(dialog: &AddFieldDialog, schema: &Schema) -> Option<St
     if name.is_empty() {
         return Some("Enter a name for the field.".to_owned());
     }
-    if schema.field(name).is_some() {
+    if !dialog
+        .parent_options
+        .iter()
+        .any(|(value, _)| value == &dialog.parent_value)
+    {
+        return Some("Choose where to add the field.".to_owned());
+    }
+    let parent = add_field_parent_path(dialog);
+    let scope_fields = if parent.is_empty() {
+        Some(schema.fields.as_slice())
+    } else {
+        locate_field_list(&schema.fields, &parent).map(Vec::as_slice)
+    };
+    let Some(scope_fields) = scope_fields else {
+        return Some("Choose where to add the field.".to_owned());
+    };
+    if scope_fields.iter().any(|field| field.name == name) {
         return Some(format!("A field named \"{name}\" already exists."));
     }
-    if dialog.type_value.starts_with("enum:")
-        && schema
-            .enum_def(dialog.type_value.trim_start_matches("enum:"))
-            .is_none()
-    {
-        return Some("Choose a type from the list.".to_owned());
+    if let Err(message) = add_field_effective_type(dialog, schema) {
+        return Some(message);
     }
     None
 }
@@ -2611,6 +2767,47 @@ fn refresh_add_field_dialog(ui: &mut Ui<Msg>, dialog: &AddFieldDialog, schema: &
     let error = add_field_dialog_error(dialog, schema);
     ui[dialog.error].set_caption(error.clone().unwrap_or_default());
     ui[dialog.ok].set_enabled(error.is_none());
+    let ref_chosen = !dialog.ref_value.is_empty();
+    ui[dialog.type_combo].set_enabled(!ref_chosen);
+    if let Some(index) = dialog
+        .type_options
+        .iter()
+        .position(|(value, _)| value == &dialog.type_value)
+    {
+        ui[dialog.type_combo].select(Some(index));
+    }
+    if let Some(index) = dialog
+        .parent_options
+        .iter()
+        .position(|(value, _)| value == &dialog.parent_value)
+    {
+        ui[dialog.parent_combo].select(Some(index));
+    }
+    if let Some(index) = dialog
+        .ref_options
+        .iter()
+        .position(|(value, _)| value == &dialog.ref_value)
+    {
+        ui[dialog.ref_combo].select(Some(index));
+    }
+    if let Some(index) = dialog
+        .group_options
+        .iter()
+        .position(|(value, _)| value == &dialog.group_value)
+    {
+        ui[dialog.group_combo].select(Some(index));
+    }
+    if let Some(index) = dialog
+        .store_options
+        .iter()
+        .position(|(value, _)| value == &dialog.store_value)
+    {
+        ui[dialog.store_combo].select(Some(index));
+    }
+    if ui[dialog.store_warning].caption() != STORE_WARNING {
+        ui[dialog.store_warning].set_caption(STORE_WARNING);
+    }
+    ui[dialog.store_warning].set_visible(!dialog.store_value.is_empty());
 }
 
 fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
@@ -2625,23 +2822,27 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
     }) else {
         return;
     };
+    let selected_path = app
+        .documents
+        .iter()
+        .find(|document| &document.key == doc_key)
+        .and_then(|document| document.schema_doc.as_ref())
+        .and_then(|state| state.selected_field.clone());
     let type_options = field_type_options(&schema);
     let ref_options = field_table_options(&project);
     let group_options = field_group_options(&schema);
     let store_options = field_store_options(&project, &schema);
-    let default_type = "int".to_owned();
+    let parent_options = add_field_parent_options(&schema);
+    let default_parent = selected_add_field_parent(&schema, selected_path.as_ref());
+    let default_type = WHOLE_NUMBER_OPTIONS[0].0.to_owned();
     let default_ref = String::new();
     let default_group = group_options
         .first()
         .map(|(value, _)| value.clone())
         .unwrap_or_else(|| "General".to_owned());
-    let default_store = store_options
-        .iter()
-        .find(|(value, _)| !value.is_empty())
-        .map(|(value, _)| value.clone())
-        .unwrap_or_default();
-    let width = 500;
-    let height = 318;
+    let default_store = String::new();
+    let width = 560;
+    let height = 340;
     let doc_for_result = doc_key.clone();
     let mut form = ui
         .form()
@@ -2732,33 +2933,48 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
                 }),
         )
     };
+    let parent_combo = make_combo(
+        "Add to:",
+        84,
+        &parent_options,
+        &default_parent,
+        AddFieldOption::Parent,
+    );
     let type_combo = make_combo(
         "Type:",
-        84,
+        118,
         &type_options,
         &default_type,
         AddFieldOption::Type,
     );
     let ref_combo = make_combo(
         "Refers to:",
-        118,
+        152,
         &ref_options,
         &default_ref,
         AddFieldOption::Ref,
     );
     let group_combo = make_combo(
         "Group:",
-        152,
+        186,
         &group_options,
         &default_group,
         AddFieldOption::Group,
     );
     let store_combo = make_combo(
         "Store in file:",
-        186,
+        220,
         &store_options,
         &default_store,
         AddFieldOption::Store,
+    );
+    let store_warning = form.add(
+        Label::new(STORE_WARNING)
+            .show_accel_char(false)
+            .auto_size(false)
+            .text_color(Color::rgb(0x8a_4a_00))
+            .bounds(124, 243, width - 138, 16)
+            .visible(false),
     );
 
     let error = form.add(
@@ -2766,7 +2982,7 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
             .show_accel_char(false)
             .word_wrap(true)
             .text_color(ColorRole::ErrorText)
-            .bounds(14, 220, width - 28, 32),
+            .bounds(14, 264, width - 28, 32),
     );
     let ok = form.add(
         Button::new("&Add Field")
@@ -2785,19 +3001,24 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
         form: form.id(),
         label_edit,
         name_edit,
+        parent_combo,
         type_combo,
         ref_combo,
         group_combo,
         store_combo,
+        store_warning,
         ok,
         error,
         label: String::new(),
         name: "new_field".to_owned(),
         auto_name: true,
+        parent_value: default_parent,
         type_value: default_type,
+        type_before_ref: None,
         ref_value: default_ref,
         group_value: default_group,
         store_value: default_store,
+        parent_options,
         type_options,
         ref_options,
         group_options,
@@ -2819,15 +3040,14 @@ fn add_field_option(
     let Some(table) = schema_table(doc_key) else {
         return;
     };
-    let Some((schema, project)) = app.open.as_ref().and_then(|open| {
-        open.project
-            .schema(&table)
-            .cloned()
-            .map(|schema| (schema, open.project.clone()))
-    }) else {
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .cloned()
+    else {
         return;
     };
-    let _ = project;
     let Some(state) = schema_doc_mut(app, doc_key) else {
         return;
     };
@@ -2847,14 +3067,40 @@ fn add_field_option(
             dialog.name = value.to_owned();
             dialog.auto_name = dialog.name == field_name_from_label(&dialog.label);
         }
-        AddFieldOption::Type => dialog.type_value = value.to_owned(),
-        AddFieldOption::Ref => dialog.ref_value = value.to_owned(),
+        AddFieldOption::Parent => dialog.parent_value = value.to_owned(),
+        AddFieldOption::Type => {
+            if dialog.ref_value.is_empty() {
+                dialog.type_value = value.to_owned();
+            }
+        }
+        AddFieldOption::Ref => {
+            if dialog.ref_value != value {
+                let was_empty = dialog.ref_value.is_empty();
+                let now_empty = value.is_empty();
+                dialog.ref_value = value.to_owned();
+                if !now_empty {
+                    if was_empty {
+                        dialog.type_before_ref = Some(dialog.type_value.clone());
+                    }
+                    dialog.type_value = WHOLE_NUMBER_OPTIONS[3].0.to_owned();
+                } else if was_empty == false && now_empty {
+                    dialog.type_value = dialog
+                        .type_before_ref
+                        .take()
+                        .unwrap_or_else(|| WHOLE_NUMBER_OPTIONS[0].0.to_owned());
+                }
+            }
+        }
         AddFieldOption::Group => dialog.group_value = value.to_owned(),
         AddFieldOption::Store => dialog.store_value = value.to_owned(),
     }
-    let error = add_field_dialog_error(dialog, &schema);
-    ui[dialog.error].set_caption(error.clone().unwrap_or_default());
-    ui[dialog.ok].set_enabled(error.is_none());
+    if ui[dialog.label_edit].text() != dialog.label {
+        ui[dialog.label_edit].set_text(dialog.label.clone());
+    }
+    if ui[dialog.name_edit].text() != dialog.name {
+        ui[dialog.name_edit].set_text(dialog.name.clone());
+    }
+    refresh_add_field_dialog(ui, dialog, &schema);
 }
 
 fn finish_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, result: ModalResult) {
@@ -2880,7 +3126,7 @@ fn finish_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, re
         refresh_schema_doc(app, ui, doc_key);
         return;
     }
-    let ty = match add_field_type_from_value(schema, &dialog.type_value) {
+    let ty = match add_field_effective_type(&dialog, schema) {
         Ok(ty) => ty,
         Err(error) => {
             status::set_message(ui, app.status, error);
@@ -2916,13 +3162,21 @@ fn finish_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, re
         default: None,
         span: None,
     };
+    let parent = add_field_parent_path(&dialog);
+    let position = if parent.is_empty() {
+        schema.fields.len()
+    } else {
+        locate_field_list(&schema.fields, &parent)
+            .map(Vec::len)
+            .unwrap_or(0)
+    };
     let layout = (!dialog.store_value.is_empty()).then(|| dialog.store_value.clone());
     let command = with_project_command(app, &table, |project, table| {
         SchemaCommand::add_field_with_layout(
             project,
             table,
-            "",
-            schema.fields.len(),
+            parent.clone(),
+            position,
             field.clone(),
             None,
             layout.clone(),
@@ -2930,7 +3184,9 @@ fn finish_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, re
     });
     match command {
         Ok(command) => {
-            let new_path = name.clone();
+            let mut path = parent.clone();
+            path.push(name.clone());
+            let new_path = SchemaFieldPath(path);
             run_command(
                 app,
                 ui,
@@ -2939,7 +3195,7 @@ fn finish_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, re
                 command,
                 "add field",
                 move |state| {
-                    state.selected_field = Some(SchemaFieldPath::new(&new_path));
+                    state.selected_field = Some(new_path);
                     state.selected_layout_item = None;
                     state.selected_case = None;
                 },

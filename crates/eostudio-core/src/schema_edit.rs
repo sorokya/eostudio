@@ -1494,7 +1494,13 @@ impl SchemaCommand {
                             format: format.clone(),
                         }
                     })?;
-                    layout_def.items.push(LayoutItem {
+                    let target_items =
+                        layout_scope_for_parent_mut(&mut layout_def.items, parent.segments())
+                            .ok_or_else(|| SchemaEditError::UnknownField {
+                                table: self.table.clone(),
+                                path: parent.to_string(),
+                            })?;
+                    target_items.push(LayoutItem {
                         field: Some(field.name.clone()),
                         encoding,
                         span: None,
@@ -3397,6 +3403,22 @@ fn layout_children_mut(item: &mut LayoutItem) -> Option<&mut Vec<LayoutItem>> {
         Encoding::Struct { items } => Some(items),
         _ => None,
     }
+}
+
+/// Nested layout item list for a schema field path used as the parent of a
+/// newly added field (a list row or nested struct).
+fn layout_scope_for_parent_mut<'a>(
+    items: &'a mut Vec<LayoutItem>,
+    parent: &[String],
+) -> Option<&'a mut Vec<LayoutItem>> {
+    let Some((first, rest)) = parent.split_first() else {
+        return Some(items);
+    };
+    let item = items
+        .iter_mut()
+        .find(|item| item.field.as_deref() == Some(first.as_str()))?;
+    let children = layout_children_mut(item)?;
+    layout_scope_for_parent_mut(children, rest)
 }
 
 fn layout_item_mut<'a>(items: &'a mut [LayoutItem], path: &[usize]) -> Option<&'a mut LayoutItem> {
