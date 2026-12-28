@@ -1177,7 +1177,6 @@ impl App {
                     }
                 } else if id == welcome::EMPTY_WORKSPACE_ID {
                     if let Some(page) = self.start_page.clone() {
-                        self.refresh_start_if_active(ui);
                         start::focus_first(ui, &page);
                     }
                 } else {
@@ -2234,15 +2233,6 @@ impl App {
         }
     }
 
-    /// Refreshes the Start page now if it is the active document.
-    fn refresh_start_if_active(&mut self, ui: &mut Ui<Msg>) {
-        if self.start_page.is_some()
-            && ui[self.dock].active_document_id() == Some(welcome::EMPTY_WORKSPACE_ID)
-        {
-            self.refresh_start_now(ui);
-        }
-    }
-
     fn relayout_start(&mut self, ui: &mut Ui<Msg>, width: i32, height: i32) {
         let Some(page) = self.start_page.clone() else {
             return;
@@ -2383,7 +2373,6 @@ impl App {
                 self.open_problems_panel(ui);
                 let _ = index;
             }
-            StartMsg::ShowProblems => self.open_problems_panel(ui),
             StartMsg::OpenGitPanel => {
                 ui.show_panel(self.git_panel);
                 ui.activate_panel(self.git_panel);

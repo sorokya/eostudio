@@ -2600,3 +2600,21 @@ pub(super) fn assert_editor_audits(h: &mut Harness<App>, doc: &DocKey, label: &s
         "{label}: readability violations: {readability:#?}"
     );
 }
+
+/// Whether `id` belongs to one of the Start page's clickable links, so dialog
+/// tests that scan the whole window do not count the dashboard behind them.
+pub(super) fn is_start_page_link(app: &App, id: bevel::WidgetId) -> bool {
+    let Some(page) = app.start_page.as_ref() else {
+        return false;
+    };
+    [
+        page.error_link.id(),
+        page.warning_link.id(),
+        page.info_link.id(),
+        page.git_branch_link.id(),
+        page.git_changes_link.id(),
+        page.git_init_link.id(),
+    ]
+    .contains(&id)
+        || page.problem_links.iter().any(|link| link.id() == id)
+}

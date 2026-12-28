@@ -71,8 +71,6 @@ pub enum StartMsg {
     OpenProblem(usize),
     /// A severity count was clicked (0 error, 1 warning, 2 info).
     ShowProblemsSeverity(u8),
-    /// Open the Problems panel.
-    ShowProblems,
     /// Open the Git panel.
     OpenGitPanel,
     /// A quick-create button was clicked.

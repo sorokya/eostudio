@@ -22,6 +22,16 @@ const MARGIN: i32 = 10;
 const GAP: i32 = 6;
 const PAD: i32 = 6;
 const SHORTCUT_COUNT: usize = 8;
+const SHORTCUTS: [(&str, &str); SHORTCUT_COUNT] = [
+    ("Ctrl+F", "Find"),
+    ("Ctrl+P", "Commands"),
+    ("Ctrl+S", "Save"),
+    ("Ctrl+W", "Close tab"),
+    ("F6", "Switch panes"),
+    ("F7", "Build"),
+    ("F8", "Next problem"),
+    ("F1", "Help"),
+];
 
 fn short_hint(text: &str) -> String {
     const MAX: usize = 80;
@@ -277,16 +287,7 @@ pub fn show_welcome(
         .bounds(PAD, 0, 300, 32),
     );
 
-    let shortcuts = [
-        ("Ctrl+F", "Find"),
-        ("Ctrl+P", "Commands"),
-        ("Ctrl+S", "Save"),
-        ("Ctrl+W", "Close tab"),
-        ("F6", "Switch panes"),
-        ("F7", "Build"),
-        ("F8", "Next problem"),
-        ("F1", "Help"),
-    ];
+    let shortcuts = SHORTCUTS;
     let mut shortcut_keys = Vec::new();
     let mut shortcut_descs = Vec::new();
     for (key, desc) in shortcuts {
@@ -348,8 +349,8 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
     let row_h = (line_h + 4).max(19);
     let button_h = (line_h + 12).max(28);
 
-    let wide = width >= 1400;
-    let col_count = if wide { 2 } else { 1 };
+    let wide = width >= 1500;
+    let col_count = if wide { 3 } else { 1 };
     let col_w = ((width - MARGIN * 2 - GAP * (col_count - 1)).max(280) / col_count).max(200);
 
     let blurb_w = col_w - PAD * 2;
@@ -396,8 +397,7 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
     let panel_h = height - MARGIN * 2;
 
     let root_h = if wide {
-        let col_total = start_h + GAP + shortcuts_h;
-        let needed = col_total.max(recent_min_h).max(panel_h);
+        let needed = start_h.max(recent_min_h).max(shortcuts_h).max(panel_h);
         (needed + MARGIN * 2).max(height)
     } else {
         let stacked = start_h + GAP + recent_min_h + GAP + shortcuts_h;
@@ -413,29 +413,26 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
     content_caption(ui, layout.caption_recent);
     content_caption(ui, layout.caption_shortcuts);
 
-    let recent_rect;
-    let start_rect;
-    let shortcuts_rect;
-    if wide {
-        let col_x1 = MARGIN;
-        let col_x2 = MARGIN + col_w + GAP;
-        let col_total = start_h + GAP + shortcuts_h;
-        let extra = (panel_h - col_total).max(0);
-        let start_panel_h = start_h + extra;
-        start_rect = (col_x1, MARGIN, col_w, start_panel_h);
-        shortcuts_rect = (col_x1, MARGIN + start_panel_h + GAP, col_w, shortcuts_h);
-        recent_rect = (col_x2, MARGIN, col_w, panel_h.max(recent_min_h));
+    let (start_rect, recent_rect, shortcuts_rect) = if wide {
+        let panel_h = panel_h.max(start_h).max(recent_min_h).max(shortcuts_h);
+        (
+            (MARGIN, MARGIN, col_w, panel_h),
+            (MARGIN + col_w + GAP, MARGIN, col_w, panel_h),
+            (MARGIN + (col_w + GAP) * 2, MARGIN, col_w, panel_h),
+        )
     } else {
         let extra = (panel_h - (start_h + GAP + recent_min_h + GAP + shortcuts_h)).max(0);
-        start_rect = (MARGIN, MARGIN, col_w, start_h);
-        recent_rect = (MARGIN, MARGIN + start_h + GAP, col_w, recent_min_h + extra);
-        shortcuts_rect = (
-            MARGIN,
-            MARGIN + start_h + GAP + recent_min_h + extra + GAP,
-            col_w,
-            shortcuts_h,
-        );
-    }
+        (
+            (MARGIN, MARGIN, col_w, start_h),
+            (MARGIN, MARGIN + start_h + GAP, col_w, recent_min_h + extra),
+            (
+                MARGIN,
+                MARGIN + start_h + GAP + recent_min_h + extra + GAP,
+                col_w,
+                shortcuts_h,
+            ),
+        )
+    };
     ui[layout.panel_start].set_bounds(start_rect.0, start_rect.1, start_rect.2, start_rect.3);
     ui[layout.panel_recent].set_bounds(recent_rect.0, recent_rect.1, recent_rect.2, recent_rect.3);
     ui[layout.panel_shortcuts].set_bounds(
@@ -521,6 +518,8 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
         let x = PAD + col as i32 * (half + 12);
         let sy = PAD + caption_h + 4 + row as i32 * row_h;
         ui[layout.shortcut_keys[index]].set_bounds(x, sy, key_w, row_h);
+        let desc = crate::shell::start::fit_text(ui, SHORTCUTS[index].1, desc_w);
+        ui[layout.shortcut_descs[index]].set_caption(desc);
         ui[layout.shortcut_descs[index]].set_bounds(x + key_w + 3, sy, desc_w, row_h);
     }
 }

@@ -32,9 +32,20 @@ pub const START_PROBLEM_ROWS: usize = 3;
 pub const SHORTCUT_COUNT: usize = 8;
 
 const MARGIN: i32 = 10;
-const GAP: i32 = 6;
-const PAD: i32 = 6;
+const GAP: i32 = 4;
+const PAD: i32 = 4;
 const LINK_GAP: i32 = 1;
+
+const SHORTCUTS: [(&str, &str); SHORTCUT_COUNT] = [
+    ("Ctrl+F", "Find"),
+    ("Ctrl+P", "Commands"),
+    ("Ctrl+S", "Save"),
+    ("Ctrl+W", "Close tab"),
+    ("F6", "Switch panes"),
+    ("F7", "Build"),
+    ("F8", "Next problem"),
+    ("F1", "Help"),
+];
 
 /// One recent document row.
 #[derive(Debug, Clone)]
@@ -159,7 +170,6 @@ pub struct StartPage {
     pub warning_link: Handle<LinkLabel<Msg>>,
     pub info_link: Handle<LinkLabel<Msg>>,
     pub problem_links: Vec<Handle<LinkLabel<Msg>>>,
-    pub problems_more: Handle<LinkLabel<Msg>>,
     pub problems_empty: Handle<Label>,
     pub git_branch_link: Handle<LinkLabel<Msg>>,
     pub git_changes_link: Handle<LinkLabel<Msg>>,
@@ -593,14 +603,6 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
             ),
         );
     }
-    let problems_more = ui.add(
-        panel_problems,
-        LinkLabel::new("More in Problems\u{2026}")
-            .auto_size(false)
-            .hint("Open the Problems panel")
-            .bounds(0, 0, 150, 18)
-            .on_click(Msg::Start(StartMsg::ShowProblems)),
-    );
     let problems_empty = ui.add(
         panel_problems,
         Label::new("No problems found.")
@@ -671,25 +673,15 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
     );
     let build_button = ui.add(
         panel_build,
-        Button::new("&Build")
+        Button::new("Build")
             .bounds(0, 0, 84, 25)
             .hint("Build the selected target")
             .on_click(Msg::Start(StartMsg::BuildSelected)),
     );
 
-    let shortcuts = [
-        ("Ctrl+F", "Find"),
-        ("Ctrl+P", "Commands"),
-        ("Ctrl+S", "Save"),
-        ("Ctrl+W", "Close tab"),
-        ("F6", "Switch panes"),
-        ("F7", "Build"),
-        ("F8", "Next problem"),
-        ("F1", "Help"),
-    ];
     let mut shortcut_keys = Vec::new();
     let mut shortcut_descs = Vec::new();
-    for (key, desc) in shortcuts {
+    for (key, desc) in SHORTCUTS {
         shortcut_keys.push(
             ui.add(
                 panel_shortcuts,
@@ -732,7 +724,6 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
         warning_link,
         info_link,
         problem_links,
-        problems_more,
         problems_empty,
         git_branch_link,
         git_changes_link,
@@ -769,9 +760,9 @@ pub fn layout_and_apply(
     let line_h = ui.text_size("Ag", false).height.max(14);
     let bold_h = ui.text_size("Ag", true).height.max(line_h);
     let caption_h = bold_h + 1;
-    let link_h = (line_h + 5).max(17);
-    let row_h = (line_h + 4).max(17);
-    let button_h = (line_h + 8).max(24);
+    let link_h = (line_h + 4).max(17);
+    let row_h = (line_h + 3).max(17);
+    let button_h = (line_h + 6).max(24);
     let metrics = ui.theme_metrics();
     let border = metrics.field_border.max(0);
     let header_h = metrics.header_height.max(0);
@@ -812,30 +803,23 @@ pub fn layout_and_apply(
         model.quick_actions.len().div_ceil(geom.quick_cols)
     };
     let quick_h =
-        PAD * 2 + caption_h + 6 + quick_rows as i32 * button_h + (quick_rows as i32 - 1).max(0) * 6;
+        PAD * 2 + caption_h + 4 + quick_rows as i32 * button_h + (quick_rows as i32 - 1).max(0) * 4;
 
     let problems_rows = if model.problems.is_empty() {
         0
     } else {
         model.problems.len() as i32
     };
-    let problems_more_row =
-        if model.error_count + model.warning_count + model.info_count > START_PROBLEM_ROWS {
-            1
-        } else {
-            0
-        };
     let problems_h = PAD * 2
         + caption_h
-        + 6
-        + link_h
         + 4
+        + link_h
+        + 3
         + if model.problems.is_empty() {
-            2 * line_h + 6
+            2 * line_h + 4
         } else {
-            problems_rows * link_h + 2 * (problems_rows - 1).max(0)
-        }
-        + if problems_more_row > 0 { 4 + link_h } else { 0 };
+            problems_rows * link_h + LINK_GAP * (problems_rows - 1).max(0)
+        };
 
     let git_lines = match &model.git {
         Some(GitSummary::Repo { .. }) => 2,
@@ -852,10 +836,10 @@ pub fn layout_and_apply(
         + button_h;
 
     let shortcut_rows = (SHORTCUT_COUNT / 2) as i32;
-    let shortcuts_h = PAD * 2 + caption_h + 6 + shortcut_rows * row_h;
+    let shortcuts_h = PAD * 2 + caption_h + 4 + shortcut_rows * row_h;
 
     let recent_min_h =
-        PAD * 2 + caption_h + 6 + list_height_for(3, row_h, header_h, border).max(line_h * 3 + 12);
+        PAD * 2 + caption_h + 4 + list_height_for(3, row_h, header_h, border).max(line_h * 3 + 10);
 
     let min_height = |kind: PanelKind| -> i32 {
         match kind {
@@ -954,8 +938,14 @@ pub fn layout_and_apply(
     {
         let (_, _, _, h) = panel_rects[&PanelKind::Recent];
         let body_h = (h - content_y - PAD).max(line_h * 2);
-        let kind_w = if inner_w > 320 { 120 } else { 96 };
-        let name_w = (inner_w - kind_w - 4).max(80);
+        let scroll_w = if model.recent_docs.len() > 3 {
+            metrics.scrollbar_size.max(0)
+        } else {
+            0
+        };
+        let available = (inner_w - border * 2 - scroll_w - 2).max(80);
+        let kind_w = if available > 300 { 120 } else { 96 };
+        let name_w = (available - kind_w).max(70);
         geom.recent_name_width = name_w;
         ui[page.recent_list].set_row_height(row_h);
         ui[page.recent_list].set_column_width(0, name_w);
@@ -996,24 +986,44 @@ pub fn layout_and_apply(
     {
         let (_, _, _, h) = panel_rects[&PanelKind::Problems];
         let _ = h;
-        let third = ((inner_w - GAP * 2) / 3).max(70);
-        ui[page.error_link].set_bounds(inner_x, content_y, third, link_h);
-        ui[page.warning_link].set_bounds(inner_x + third + GAP, content_y, third, link_h);
-        ui[page.info_link].set_bounds(inner_x + (third + GAP) * 2, content_y, third, link_h);
-        let links_y = content_y + link_h + 4;
+        let count_captions = [
+            format!("Errors ({})", model.error_count),
+            format!("Warnings ({})", model.warning_count),
+            format!("Info ({})", model.info_count),
+        ];
+        let icon_extra = 16 + 4 + 4;
+        let count_links = [page.error_link, page.warning_link, page.info_link];
+        let mut count_widths: Vec<i32> = count_captions
+            .iter()
+            .map(|caption| ui.text_size(caption, false).width + icon_extra)
+            .collect();
+        let mut total: i32 = count_widths.iter().sum::<i32>() + GAP * 2;
+        if total > inner_w {
+            for (index, link) in count_links.iter().enumerate() {
+                ui[*link].set_image(None);
+                count_widths[index] = ui.text_size(&count_captions[index], false).width + 6;
+            }
+            total = count_widths.iter().sum::<i32>() + GAP * 2;
+        } else {
+            let count_icons = [Icon::Error, Icon::Warning, Icon::Info];
+            for (link, icon) in count_links.iter().zip(count_icons) {
+                ui[*link].set_image(Some(icons::image(icon)));
+            }
+        }
+        let _ = total;
+        let mut link_x = inner_x;
+        for (index, link) in count_links.iter().enumerate() {
+            let width = count_widths[index];
+            ui[*link].set_bounds(link_x, content_y, width, link_h);
+            link_x += width + GAP;
+        }
+        let links_y = content_y + link_h + 3;
         geom.problem_link_width = (inner_w - 26).max(40);
         for (index, link) in page.problem_links.iter().enumerate() {
             let y = links_y + index as i32 * (link_h + LINK_GAP);
             ui[*link].set_bounds(inner_x, y, inner_w, link_h);
         }
-        let after_links = links_y
-            + if model.problems.is_empty() {
-                2 * line_h + 6
-            } else {
-                model.problems.len() as i32 * link_h + 2 * (model.problems.len() as i32 - 1).max(0)
-            };
         ui[page.problems_empty].set_bounds(inner_x, links_y, inner_w, 2 * line_h + 2);
-        ui[page.problems_more].set_bounds(inner_x, after_links + 4, inner_w, link_h);
     }
     // Git.
     {
@@ -1035,6 +1045,12 @@ pub fn layout_and_apply(
         let btn_w = ui.text_size("Build", false).width + 44;
         let btn_y = h - PAD - button_h;
         let list_h = (btn_y - 4 - content_y).max(row_h + header_h + border * 2);
+        let scroll_w = if model.build_targets.len() > 5 {
+            metrics.scrollbar_size.max(0)
+        } else {
+            0
+        };
+        let usable_w = (inner_w - border * 2 - scroll_w - 2).max(120);
         let target_need = model
             .build_targets
             .iter()
@@ -1051,16 +1067,16 @@ pub fn layout_and_apply(
             .unwrap_or_else(|| ui.text_size("00:00:00", false).width)
             .max(ui.text_size("00:00:00", false).width)
             + 14;
-        let mut target_w = target_need.clamp(70, (inner_w - 4).max(70));
-        let mut time_w = time_need.clamp(64, (inner_w - 4).max(64));
-        if target_w + time_w + 70 + 4 > inner_w {
-            let available = (inner_w - 4 - 70).max(110);
+        let mut target_w = target_need.clamp(70, (usable_w - 4).max(70));
+        let mut time_w = time_need.clamp(64, (usable_w - 4).max(64));
+        if target_w + time_w + 70 + 4 > usable_w {
+            let available = (usable_w - 4 - 70).max(110);
             let total = target_w + time_w;
             target_w = (target_w * available / total).max(60);
             time_w = (available - target_w).max(56);
-            target_w = (inner_w - 4 - time_w).max(60);
+            target_w = (usable_w - 4 - time_w).max(60);
         }
-        let result_w = (inner_w - target_w - time_w - 4).max(60);
+        let result_w = (usable_w - target_w - time_w - 4).max(60);
         ui[page.build_list].set_row_height(row_h);
         ui[page.build_list].set_column_width(0, target_w);
         ui[page.build_list].set_column_width(1, time_w);
@@ -1081,7 +1097,9 @@ pub fn layout_and_apply(
             let x = inner_x + col as i32 * (half + gap);
             let y = content_y + row as i32 * row_h;
             ui[page.shortcut_keys[index]].set_bounds(x, y, key_w, row_h);
-            ui[page.shortcut_descs[index]].set_bounds(x + key_w + 4, y, desc_w, row_h);
+            let desc = fit_text(ui, SHORTCUTS[index].1, desc_w);
+            ui[page.shortcut_descs[index]].set_caption(desc);
+            ui[page.shortcut_descs[index]].set_bounds(x + key_w + 3, y, desc_w, row_h);
         }
     }
 
@@ -1135,9 +1153,6 @@ pub fn apply_model(ui: &mut Ui<Msg>, page: &StartPage, model: &StartModel, geom:
         }
     }
     let total_problems = model.error_count + model.warning_count + model.info_count;
-    let has_more = total_problems > model.problem_rows.len();
-    ui[page.problems_more].set_visible(has_more);
-    ui[page.problems_more].set_tab_stop(has_more);
     ui[page.problems_empty].set_visible(total_problems == 0);
 
     // Git.
