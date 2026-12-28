@@ -6009,6 +6009,18 @@ impl App {
             self.refresh_commands(ui);
             return;
         }
+        if let Some(doc @ DocKey::Gfx(_)) = self.active_document_key(ui) {
+            let gfx_action = match action {
+                EditAction::Copy => Some(crate::msg::GfxResourceAction::CopyPicture),
+                EditAction::Paste => Some(crate::msg::GfxResourceAction::PastePicture),
+                _ => None,
+            };
+            if let Some(gfx_action) = gfx_action {
+                self.handle_gfx_resource_action(ui, &doc, gfx_action);
+            }
+            self.refresh_commands(ui);
+            return;
+        }
         let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) else {
             return;
         };
@@ -10164,6 +10176,15 @@ impl App {
             if self.paint_clipboard.is_some() || ui.clipboard_has_image() {
                 can_paste = true;
             }
+        }
+        if let Some(gfx) = active_document.and_then(|document| document.gfx.as_ref())
+            && gfx
+                .selected
+                .and_then(|index| gfx.entries.get(index))
+                .is_some()
+        {
+            can_copy = true;
+            can_paste = true;
         }
         let document_count = self
             .documents

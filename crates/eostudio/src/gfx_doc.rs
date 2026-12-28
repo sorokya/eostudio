@@ -279,7 +279,7 @@ pub fn build_gfx_document(
         Panel::new()
             .bevel_outer(Bevel::Lowered)
             .align(Align::Top)
-            .bounds(0, 0, 0, 92),
+            .bounds(0, 0, 0, 68),
     );
     let search = ui.add(
         toolbar,
@@ -354,26 +354,6 @@ pub fn build_gfx_document(
             .on_click(Msg::Gfx(GfxMsg::OpenSheet {
                 doc: doc_key.clone(),
                 row: None,
-            })),
-    );
-    ui.add(
-        toolbar,
-        Button::new("Copy Picture")
-            .hint("Copy the selected graphic as a picture to the clipboard")
-            .bounds(6, 64, 100, 21)
-            .on_click(Msg::Gfx(GfxMsg::DocResourceAction {
-                doc: doc_key.clone(),
-                action: crate::msg::GfxResourceAction::CopyPicture,
-            })),
-    );
-    ui.add(
-        toolbar,
-        Button::new("Paste Picture")
-            .hint("Replace the selected graphic with the picture on the clipboard")
-            .bounds(112, 64, 104, 21)
-            .on_click(Msg::Gfx(GfxMsg::DocResourceAction {
-                doc: doc_key.clone(),
-                action: crate::msg::GfxResourceAction::PastePicture,
             })),
     );
 
@@ -457,6 +437,16 @@ pub fn build_gfx_document(
             .on_scroll({
                 let doc = doc_key.clone();
                 move |_| Msg::Gfx(GfxMsg::DocScroll { doc: doc.clone() })
+            })
+            .on_context_menu({
+                let doc = doc_key.clone();
+                move |row, point| {
+                    Msg::Gfx(GfxMsg::ContextMenu {
+                        doc: doc.clone(),
+                        row,
+                        point,
+                    })
+                }
             })
             .on_activate({
                 let doc = doc_key.clone();

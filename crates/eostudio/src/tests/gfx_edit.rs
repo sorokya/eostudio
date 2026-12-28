@@ -3127,3 +3127,157 @@ fn r4_libraries_character_body_blank_and_copy_open_paint() {
         "Paint opens on the blank body bitmap"
     );
 }
+
+#[test]
+fn r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-library-toolbar") else {
+        eprintln!(
+            "skipping r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help: test data is missing"
+        );
+        return;
+    };
+    let tile = project.gfx_ids("gfx003")[0];
+    let tile_doc = open_gfx_and_select(&mut h, "gfx003", tile);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+
+    // One toolbar row: no second-row picture buttons; all toolbar buttons share a y
+    // and sit above the grid.
+    let buttons: Vec<(String, bevel::Rect)> = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .filter_map(|button| {
+            let caption = h.ui()[button].caption().replace('&', "");
+            let rect = h.widget_rect(button)?;
+            Some((caption, rect))
+        })
+        .collect();
+    assert!(
+        !buttons
+            .iter()
+            .any(|(caption, _)| caption == "Copy Picture" || caption == "Paste Picture"),
+        "picture buttons are gone from the toolbar: {:?}",
+        buttons
+            .iter()
+            .map(|(caption, _)| caption)
+            .collect::<Vec<_>>()
+    );
+    let toolbar_buttons: Vec<bevel::Rect> = [
+        "Add Entry\u{2026}",
+        "Replace\u{2026}",
+        "Remove",
+        "Export\u{2026}",
+        "Paint\u{2026}",
+        "Open Sheet",
+    ]
+    .iter()
+    .map(|caption| {
+        buttons
+            .iter()
+            .find(|(text, _)| text == caption)
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("{caption:?} button missing"))
+    })
+    .collect();
+    let first_y = toolbar_buttons[0].y;
+    assert!(
+        toolbar_buttons.iter().all(|rect| rect.y == first_y),
+        "library toolbar is one row: {toolbar_buttons:?}"
+    );
+    let list = {
+        let index = doc_index(&h, &tile_doc);
+        h.app().documents[index].gfx.as_ref().unwrap().list
+    };
+    let list_rect = h.widget_rect(list).expect("graphics grid");
+    assert!(
+        toolbar_buttons
+            .iter()
+            .all(|rect| rect.bottom() < list_rect.y),
+        "one-row toolbar sits above the grid: buttons {toolbar_buttons:?} list {list_rect:?}"
+    );
+
+    // Ctrl+C copies the selected library picture, Ctrl+V pastes one undoably.
+    let original = project_snapshot(&h, "gfx003", tile);
+    h.focus_widget(list);
+    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    let _ = h.render();
+    let copied = h
+        .clipboard_image()
+        .expect("Ctrl+C copied the library picture");
+    assert_eq!(
+        (copied.width(), copied.height()),
+        original_format_size(&h, "gfx003", tile)
+    );
+    let replacement = bevel::Image::from_rgba(4, 3, vec![10, 20, 30, 255].repeat(12))
+        .expect("replacement picture");
+    h.set_clipboard_image(replacement);
+    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    let _ = h.render();
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let pasted = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .gfx_load_image(&NativeFs, &open_root, "gfx003", tile)
+        .expect("Ctrl+V pasted the library picture");
+    assert_eq!((pasted.width, pasted.height), (4, 3));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(project_snapshot(&h, "gfx003", tile), original);
+
+    // Right-click offers Copy Picture and Paste Picture with their shortcuts.
+    let point = Point::new(list_rect.x + 20, list_rect.y + 20);
+    h.right_click(point);
+    let _ = h.render();
+    let items = h.menu_items_with_shortcuts();
+    let captions: Vec<String> = items
+        .iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    for expected in ["Copy Picture", "Paste Picture"] {
+        let (_, shortcut) = items
+            .iter()
+            .find(|(caption, _)| caption.replace('&', "") == expected)
+            .unwrap_or_else(|| panic!("library context menu has {expected:?}: {captions:?}"));
+        assert!(
+            shortcut
+                .as_deref()
+                .is_some_and(|text| text.contains("+C") || text.contains("+V")),
+            "{expected} shows its shortcut: {shortcut:?}"
+        );
+    }
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Help names both keys in Keyboard and Mouse.
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    let help_button = h.app().help_button;
+    h.click_widget(help_button);
+    let _ = h.render();
+    let label_handles: Vec<Handle<Label>> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: Vec<String> = label_handles
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|text| text.contains("Ctrl+C") && text.contains("Ctrl+V")),
+        "Help > Keyboard and Mouse names Ctrl+C and Ctrl+V: {labels:?}"
+    );
+}

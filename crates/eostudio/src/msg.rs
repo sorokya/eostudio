@@ -856,6 +856,12 @@ pub enum GfxMsg {
     DocGridHover { doc: DocKey, row: Option<usize> },
     /// The graphics entry grid scrolled; visible thumbnails are prioritised.
     DocScroll { doc: DocKey },
+    /// The graphics entry grid asked for its context menu at a row.
+    ContextMenu {
+        doc: DocKey,
+        row: usize,
+        point: Point,
+    },
     /// The pointer entered or left the detail preview (spell icon hover).
     DocPreviewHover { doc: DocKey, hovered: bool },
     /// Character-body gender toggle (false female, true male).
@@ -972,6 +978,7 @@ impl GfxMsg {
             | Self::DocSelect { doc, .. }
             | Self::DocGridHover { doc, .. }
             | Self::DocScroll { doc, .. }
+            | Self::ContextMenu { doc, .. }
             | Self::DocPreviewHover { doc, .. }
             | Self::DocGender { doc, .. }
             | Self::DocResources { doc, .. }

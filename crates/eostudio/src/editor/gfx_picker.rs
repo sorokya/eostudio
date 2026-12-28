@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use bevel::{
     Anchors, BorderStyle, Button, DroppedFile, Edit, FileDialogResult, FolderDialogResult, FormId,
-    Handle, Image, ImageList, Label, LinkLabel, ListItem, ListView, ListViewStyle, ModalResult,
-    ScrollBox, Tooltip, Ui,
+    Handle, Image, ImageList, Label, LinkLabel, ListItem, ListView, ListViewStyle, Menu, MenuItem,
+    ModalResult, ScrollBox, Shortcut, Tooltip, Ui,
 };
 use eostudio::thumbs::{ThumbKey, ThumbService};
 use eostudio_core::edit::{self, FieldPath, GfxSnapshot};
@@ -825,6 +825,9 @@ impl App {
             GfxMsg::DocResourceAction { doc, action } => {
                 self.handle_gfx_resource_action(ui, &doc, action);
             }
+            GfxMsg::ContextMenu { doc, row, point } => {
+                self.gfx_library_context_menu(ui, &doc, row, point);
+            }
             GfxMsg::DocFilesDropped { doc, item, files } => {
                 self.gfx_drop_files(ui, &doc, item, files);
             }
@@ -1129,7 +1132,95 @@ impl App {
         Some((file.clone(), entry))
     }
 
-    fn handle_gfx_resource_action(
+    fn gfx_library_context_menu(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        row: usize,
+        point: bevel::Point,
+    ) {
+        let DocKey::Gfx(_) = doc else {
+            return;
+        };
+        self.handle_gfx_message(
+            ui,
+            GfxMsg::DocSelect {
+                doc: doc.clone(),
+                row,
+            },
+        );
+        let Some(list_rect) = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.gfx.as_ref())
+            .and_then(|gfx| ui.widget_rect(gfx.list))
+        else {
+            return;
+        };
+        let Some(origin) = ui.form_client_origin(self.form) else {
+            return;
+        };
+        let menu_point = bevel::Point::new(
+            list_rect.x - origin.x + point.x,
+            list_rect.y - origin.y + point.y,
+        );
+        let has_selection = self.selected_gfx_entry(doc).is_some();
+        let has_picture = ui.clipboard_has_image();
+        let action = |action| {
+            Msg::Gfx(GfxMsg::DocResourceAction {
+                doc: doc.clone(),
+                action,
+            })
+        };
+        let menu = Menu::new()
+            .item(
+                MenuItem::new("&Copy Picture")
+                    .shortcut(Shortcut::command('c'))
+                    .enabled(has_selection)
+                    .on_click(action(GfxResourceAction::CopyPicture)),
+            )
+            .item(
+                MenuItem::new("&Paste Picture")
+                    .shortcut(Shortcut::command('v'))
+                    .enabled(has_selection && has_picture)
+                    .on_click(action(GfxResourceAction::PastePicture)),
+            )
+            .separator()
+            .item(
+                MenuItem::new("&Open Sheet")
+                    .enabled(has_selection)
+                    .on_click(Msg::Gfx(GfxMsg::OpenSheet {
+                        doc: doc.clone(),
+                        row: Some(row),
+                    })),
+            )
+            .item(
+                MenuItem::new("&Paint\u{2026}")
+                    .enabled(has_selection)
+                    .on_click(action(GfxResourceAction::Paint)),
+            )
+            .item(
+                MenuItem::new("&Replace\u{2026}")
+                    .enabled(has_selection)
+                    .on_click(action(GfxResourceAction::Replace)),
+            )
+            .item(
+                MenuItem::new("Re&move")
+                    .enabled(has_selection)
+                    .on_click(action(GfxResourceAction::Remove)),
+            )
+            .item(
+                MenuItem::new("&Export\u{2026}")
+                    .enabled(has_selection)
+                    .on_click(action(GfxResourceAction::Export)),
+            )
+            .separator()
+            .item(MenuItem::new("&Add Entry\u{2026}").on_click(action(GfxResourceAction::Add)));
+        ui.popup_menu(self.form, menu, menu_point);
+    }
+
+    pub(crate) fn handle_gfx_resource_action(
         &mut self,
         ui: &mut Ui<Msg>,
         doc: &DocKey,
