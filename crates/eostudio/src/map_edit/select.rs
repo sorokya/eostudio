@@ -511,6 +511,13 @@ pub fn handle_mouse(
     };
     let width = eostudio_core::map_model::map_width(map, schema);
     let height = eostudio_core::map_model::map_height(map, schema);
+    let warp_layer_active = match &doc.edit.active_layer {
+        crate::map_edit::layers::LayerId::Entity(key) => {
+            schema.entity_layer(key).and_then(|def| def.role.as_deref()) == Some("warp")
+        }
+        _ => false,
+    };
+    let map_key = doc.key.clone();
     let point = (event.position.x, event.position.y);
     let tile = doc.tile_at_point(point);
     match event.kind {
@@ -566,6 +573,16 @@ pub fn handle_mouse(
             else {
                 return;
             };
+            let is_click = !drag.moved;
+            let warp_pick_update = if warp_layer_active && is_click {
+                let groups =
+                    crate::map_edit::warps::map_warp_groups(&open.project, schema, &map_key, map);
+                let has_group = !groups.groups_at_source(tile).is_empty()
+                    || !groups.groups_at_landing(tile).is_empty();
+                Some(if has_group { Some(tile) } else { None })
+            } else {
+                None
+            };
             match drag.mode {
                 DragMode::MoveContents {
                     start,
@@ -600,6 +617,9 @@ pub fn handle_mouse(
                         let selection = Selection::single(tile);
                         if let Some(doc) = app.documents[index].map.as_mut() {
                             doc.edit.selection = Some(selection);
+                            if let Some(update) = warp_pick_update {
+                                doc.picked_warp_tile = update;
+                            }
                         }
                         crate::map_edit::refresh_overlay_at(app, ui, index);
                         crate::map_edit::entity_edit::begin_edit_at_tile(app, ui, doc_key, tile);
@@ -614,6 +634,9 @@ pub fn handle_mouse(
                         let selection = Selection::single(tile);
                         if let Some(doc) = app.documents[index].map.as_mut() {
                             doc.edit.selection = Some(selection);
+                            if let Some(update) = warp_pick_update {
+                                doc.picked_warp_tile = update;
+                            }
                         }
                         crate::map_edit::refresh_overlay_at(app, ui, index);
                         crate::map_edit::entity_edit::begin_edit_at_tile(app, ui, doc_key, tile);

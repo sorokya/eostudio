@@ -1743,9 +1743,22 @@ pub fn handle_key(
         && !event.modifiers.ctrl
         && !event.modifiers.alt
         && !event.modifiers.logo
-        && select::cancel_drag(app, ui, doc_key)
     {
-        return true;
+        if select::cancel_drag(app, ui, doc_key) {
+            return true;
+        }
+        if let Some(index) = app
+            .documents
+            .iter()
+            .position(|document| &document.key == doc_key)
+            && app.documents[index]
+                .map
+                .as_mut()
+                .is_some_and(|doc| doc.picked_warp_tile.take().is_some())
+        {
+            crate::map_edit::refresh_overlay_at(app, ui, index);
+            return true;
+        }
     }
     clipboard::handle_key(app, ui, doc_key, event)
 }

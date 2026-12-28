@@ -346,6 +346,8 @@ pub struct MapDocument {
     walkability_cache: Option<(u64, Key, std::sync::Arc<WalkabilityOverlay>)>,
     /// Cached warp groups for `(project revision, map key)`.
     warp_group_cache: Option<(u64, Key, std::sync::Arc<WarpGroups>)>,
+    /// Warp/landing tile picked with the Select tool on the Warps layer.
+    pub(crate) picked_warp_tile: Option<(i32, i32)>,
     /// Number of times the warp groups were computed (tests).
     pub warp_group_computes: u64,
     /// Overlay canvas for the destination picture (hidden until shown).
@@ -878,6 +880,7 @@ impl MapDocument {
         self.marker_opacity = old.marker_opacity;
         self.walkability_cache = None;
         self.warp_group_cache = None;
+        self.picked_warp_tile = old.picked_warp_tile;
         self.warp_picture_rest_timer = None;
         self.warp_picture_request = None;
         self.warp_picture_shown = None;
@@ -1857,7 +1860,7 @@ fn rebuild_scene(
     options.hidden_entity_layers = hidden_entity_layers;
     options.warp_visible = !warp_hidden;
     if doc.editable {
-        options.warp_highlight = warp_highlight_for_doc(doc, &warp_groups);
+        options.warp_highlight = warp_highlight_for_doc(doc, schema_for_preview, &warp_groups);
     }
     if doc.show_walkability
         && let Some(schema) = schema_for_preview
@@ -2048,12 +2051,76 @@ fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     }
 }
 
-fn warp_highlight_for_doc(doc: &MapDocument, groups: &WarpGroups) -> Option<WarpHighlight> {
-    let tile = doc.hover_tile?;
-    let sources = groups.groups_at_source(tile);
-    let landings = groups.groups_at_landing(tile);
-    let mut ids = sources.clone();
-    ids.extend(landings);
+fn brush_warp_groups(doc: &MapDocument, schema: &Schema, groups: &WarpGroups) -> Vec<usize> {
+    if !matches!(doc.edit.tool, tools::Tool::Brush | tools::Tool::Fill) {
+        return Vec::new();
+    }
+    let layers::LayerId::Entity(layer_key) = &doc.edit.active_layer else {
+        return Vec::new();
+    };
+    let Some(def) = schema.entity_layer(layer_key) else {
+        return Vec::new();
+    };
+    if def.role.as_deref() != Some("warp") {
+        return Vec::new();
+    }
+    let Some(record) = doc
+        .edit
+        .stamp(layer_key)
+        .and_then(|stamp| stamp.selected_record())
+    else {
+        return Vec::new();
+    };
+    let Some(triple) = entity_coord_triples(def, record)
+        .into_iter()
+        .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
+    else {
+        return Vec::new();
+    };
+    let RefValue::Key(dest_key) = triple.map else {
+        return Vec::new();
+    };
+    let dest_tile = (triple.x, triple.y);
+    groups
+        .groups()
+        .iter()
+        .filter(|group| {
+            group.dest_map.as_deref() == Some(dest_key.as_str())
+                && group.landing_tiles.contains(&dest_tile)
+        })
+        .map(|group| group.id)
+        .collect()
+}
+
+fn warp_highlight_for_doc(
+    doc: &MapDocument,
+    schema: Option<&Schema>,
+    groups: &WarpGroups,
+) -> Option<WarpHighlight> {
+    let mut ids = Vec::new();
+    let mut pointed_tile = None;
+    let mut pointed_kind = None;
+    if let Some(tile) = doc.hover_tile {
+        let sources = groups.groups_at_source(tile);
+        let landings = groups.groups_at_landing(tile);
+        if !sources.is_empty() || !landings.is_empty() {
+            pointed_tile = Some(tile);
+            pointed_kind = Some(if !sources.is_empty() {
+                WarpPointKind::Warp
+            } else {
+                WarpPointKind::Landing
+            });
+            ids.extend(sources);
+            ids.extend(landings);
+        }
+    }
+    if let Some(tile) = doc.picked_warp_tile {
+        ids.extend(groups.groups_at_source(tile));
+        ids.extend(groups.groups_at_landing(tile));
+    }
+    if let Some(schema) = schema {
+        ids.extend(brush_warp_groups(doc, schema, groups));
+    }
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
@@ -2061,12 +2128,8 @@ fn warp_highlight_for_doc(doc: &MapDocument, groups: &WarpGroups) -> Option<Warp
     }
     Some(WarpHighlight {
         groups: ids,
-        pointed_tile: Some(tile),
-        pointed_kind: Some(if !sources.is_empty() {
-            WarpPointKind::Warp
-        } else {
-            WarpPointKind::Landing
-        }),
+        pointed_tile,
+        pointed_kind,
     })
 }
 
@@ -3651,6 +3714,7 @@ pub(crate) fn build_map_view_inner(
         walkability_legend,
         walkability_cache: None,
         warp_group_cache: None,
+        picked_warp_tile: None,
         warp_group_computes: 0,
         warp_picture_canvas,
         warp_picture_rest_timer: None,

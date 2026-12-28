@@ -11046,6 +11046,173 @@ fn r7_warps_destination_picture_rests_caches_and_stays_inside_view() {
 }
 
 #[test]
+fn r7_warps_select_picks_group_and_brush_destination_shows_and_updates_it() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warps-pick") else {
+        eprintln!("skipping r7 warps pick test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 12, 12);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let make_warp = |x: i32, y: i32, dx: i32, dy: i32| {
+        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.map",
+            Value::Ref(RefValue::Key(key.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.x",
+            Value::Int(i64::from(dx)),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.y",
+            Value::Int(i64::from(dy)),
+        );
+        record
+    };
+    let records = vec![
+        make_warp(0, 0, 8, 8),
+        make_warp(1, 0, 8, 8),
+        make_warp(2, 2, 6, 6),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    send_layer(&mut h, &doc, LayerId::Entity(warp_layer.key.clone()));
+    send_tool(&mut h, &doc, Tool::Select);
+    let fill_at = |h: &mut Harness<App>, tile: (i32, i32)| -> Option<u8> {
+        let viewport = map_doc_at(h, &doc).viewport;
+        let origin = eostudio_render::map::tile_to_view((0, 0), tile);
+        h.ui()[viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .find(|sprite| {
+                sprite.dst == origin
+                    && (eostudio_render::map::WARP_FILL_LOCAL_MARKER
+                        ..=eostudio_render::map::WARP_FILL_OTHER_MARKER)
+                        .contains(&sprite.src.id)
+            })
+            .and_then(|sprite| match sprite.blend {
+                eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+                _ => None,
+            })
+    };
+    let (_, rect) = center_tile(&mut h, &doc, (4, 4));
+    let point_for = |h: &Harness<App>, tile: (i32, i32)| {
+        let map = map_doc_at(h, &doc);
+        let (sx, sy) = map.tile_screen_point(tile);
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    // Select-clicking a warp keeps its group shown after the pointer moves away.
+    let warp_point = point_for(&h, (0, 0));
+    h.click(warp_point);
+    let _ = h.render();
+    h.pointer_move(point_for(&h, (4, 4)));
+    let _ = h.render();
+    assert!(
+        fill_at(&mut h, (0, 0)).is_some()
+            && fill_at(&mut h, (1, 0)).is_some()
+            && fill_at(&mut h, (2, 2)).is_none(),
+        "clicking a warp with Select keeps its group shown and other groups quiet"
+    );
+    // Esc releases the picked group.
+    let viewport = map_doc_at(&h, &doc).viewport;
+    h.focus_widget(viewport);
+    h.press_key(BevelKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        fill_at(&mut h, (0, 0)).is_none(),
+        "Esc releases the picked warp group"
+    );
+    // Clicking a local landing tile picks its group; clicking empty ground releases it.
+    center_tile(&mut h, &doc, (8, 8));
+    let landing_point = point_for(&h, (8, 8));
+    h.click(landing_point);
+    let _ = h.render();
+    h.pointer_move(point_for(&h, (4, 4)));
+    let _ = h.render();
+    assert!(
+        fill_at(&mut h, (0, 0)).is_some(),
+        "clicking a landing tile keeps its group shown"
+    );
+    let empty_point = point_for(&h, (4, 4));
+    h.click(empty_point);
+    let _ = h.render();
+    assert!(
+        fill_at(&mut h, (0, 0)).is_none(),
+        "clicking empty ground releases the picked group"
+    );
+
+    // With a warp destination in the brush and Brush active, its group stays
+    // shown at the weaker fill and painting/erasing updates it live.
+    send_layer(&mut h, &doc, LayerId::Entity(warp_layer.key.clone()));
+    send_tool(&mut h, &doc, Tool::Brush);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".into(),
+            x_path: "to.x".into(),
+            y_path: "to.y".into(),
+            map: RefValue::Key(key.clone()),
+            x: 6,
+            y: 6,
+        },
+    );
+    h.pointer_move(point_for(&h, (4, 4)));
+    let _ = h.render();
+    let weak = fill_at(&mut h, (2, 2)).expect("brush destination shows its group");
+    assert_eq!(weak, eostudio_render::map::WARP_HIGHLIGHT_FILL_ALPHA);
+    assert!(
+        fill_at(&mut h, (0, 0)).is_none(),
+        "other warp groups are not filled while the brush has a destination"
+    );
+    // Paint a neighbouring warp with the same destination: it joins the group.
+    let new_point = point_for(&h, (3, 2));
+    h.click(new_point);
+    let _ = h.render();
+    h.pointer_move(point_for(&h, (4, 4)));
+    let _ = h.render();
+    assert!(
+        fill_at(&mut h, (3, 2)).is_some(),
+        "painting a warp adds its tile to the shown group live"
+    );
+    // Eraser removes it from the group.
+    send_tool(&mut h, &doc, Tool::Eraser);
+    h.click(new_point);
+    let _ = h.render();
+    h.pointer_move(point_for(&h, (4, 4)));
+    let _ = h.render();
+    assert!(
+        fill_at(&mut h, (3, 2)).is_none(),
+        "erasing a warp takes its tile out of the shown group live"
+    );
+}
+
+#[test]
 fn r7_map_overlay_opacity_defaults_are_lower() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-opacity") else {
         eprintln!("skipping r7 opacity test: test data missing");
