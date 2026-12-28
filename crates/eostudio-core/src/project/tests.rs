@@ -1075,6 +1075,13 @@ fn r5_background_save_base() -> (MemoryFs, Project) {
             title: "Old Title".to_owned(),
         }),
     );
+    project.insert_quest(
+        key("test_quest_plain"),
+        QuestSource {
+            dialect: QuestDialect::Original,
+            text: "state Start\n{\n}\n".to_owned(),
+        },
+    );
     project.insert_client_file("help/readme.txt".to_owned(), b"Old text".to_vec());
     let image = Rgba8Image::new(2, 2, [255, 0, 0, 255].repeat(4)).unwrap();
     let png = encode_png(&image).unwrap();
@@ -1254,6 +1261,12 @@ fn changes_made_while_a_background_save_is_held_stay_dirty_for_every_kind() {
         );
     };
 
+    let base_map_name = {
+        let (_, base) = r5_background_save_base();
+        let schema = base.map_schema().unwrap();
+        crate::map_model::map_name(&base.map_documents[&key("test_map")], schema).to_owned()
+    };
+
     // Record: edited, deleted and undone back while the save runs.
     r5_run_save_scenario(
         "record edited again",
@@ -1289,7 +1302,7 @@ fn changes_made_while_a_background_save_is_held_stay_dirty_for_every_kind() {
     r5_run_save_scenario(
         "map undone to old",
         |p| edit_map(p, "Saved Map"),
-        |p| edit_map(p, "Old Map"),
+        |p| edit_map(p, &base_map_name),
     );
 
     // Quest source: edited, deleted and undone back.
@@ -1438,6 +1451,453 @@ fn changes_made_while_a_background_save_is_held_stay_dirty_for_every_kind() {
         |p| edit_meta(p, 32),
         |p| edit_meta(p, 24),
     );
+}
+
+#[derive(Clone, Copy)]
+enum R5UndoEnd {
+    Undo,
+    UndoRedo,
+}
+
+type R5UndoCase<'a> = (&'a str, Box<dyn Fn(&Project, &MemoryFs) -> Command + 'a>);
+
+fn r5_layer_snapshot(frame: &crate::gfx_layers::GfxFrameLayers) -> crate::edit::GfxLayersSnapshot {
+    use crate::edit::GfxLayerSnapshot;
+    crate::edit::GfxLayersSnapshot {
+        rect: frame.rect,
+        layers: frame
+            .layers
+            .iter()
+            .map(|layer| GfxLayerSnapshot {
+                name: layer.name.clone(),
+                visible: layer.visible,
+                png: eostudio_egf::png::encode_png(&layer.image).expect("layer png"),
+            })
+            .collect(),
+    }
+}
+
+fn r5_real_undo_scenario(
+    label: &str,
+    end: R5UndoEnd,
+    make_command: impl FnOnce(&Project, &MemoryFs) -> Command,
+) {
+    let (fs, mut project) = r5_background_save_base();
+    let mut refs = crate::index::RefIndex::build(&project);
+    let mut stack = crate::edit::UndoStack::new();
+    let mut command = make_command(&project, &fs);
+    command.capture_gfx_layers(&project).unwrap();
+    command
+        .validate(&project)
+        .unwrap_or_else(|error| panic!("{label}: command validates: {error}"));
+    command
+        .apply(&mut project, &mut refs)
+        .unwrap_or_else(|error| panic!("{label}: command applies: {error}"));
+    stack.push(command, false);
+    assert!(project.is_dirty(), "{label}: starting change is dirty");
+    let ops = project.prepare_save_excluding(&BTreeSet::new());
+    assert!(
+        !ops.is_empty(),
+        "{label}: starting change prepares save ops"
+    );
+    let report = crate::project::run_save_ops(&fs, "proj", &ops, false);
+    assert!(report.failures.is_empty(), "{label}: save ran");
+    match end {
+        R5UndoEnd::Undo => {
+            assert!(
+                stack.undo(&mut project, &mut refs).unwrap(),
+                "{label}: undo changes the project"
+            );
+        }
+        R5UndoEnd::UndoRedo => {
+            assert!(
+                stack.undo(&mut project, &mut refs).unwrap(),
+                "{label}: undo changes the project"
+            );
+            assert!(
+                stack.redo(&mut project, &mut refs).unwrap(),
+                "{label}: redo changes the project"
+            );
+        }
+    }
+    project.finish_save("proj", &ops, report).unwrap();
+    match end {
+        R5UndoEnd::Undo => {
+            assert!(
+                project.is_dirty(),
+                "{label}: undone change is dirty against the newer disk file"
+            );
+            assert!(
+                !project.pending_save_paths().is_empty(),
+                "{label}: undone change stays scheduled for save"
+            );
+            r5_assert_disk_matches_model(&mut project, &fs, label);
+            for file in project.graphics.files.keys() {
+                assert!(
+                    fs.exists(&format!("proj/gfx/{file}/_meta.toml")).unwrap(),
+                    "{label}: _meta.toml for {file} exists after the follow-up save"
+                );
+            }
+        }
+        R5UndoEnd::UndoRedo => {
+            assert!(
+                !project.is_dirty(),
+                "{label}: undo then redo matches the saved disk state"
+            );
+            let loaded = Project::load(&fs, "proj").unwrap();
+            assert_eq!(project.manifest, loaded.manifest, "{label}: manifest");
+            assert_eq!(project.schemas, loaded.schemas, "{label}: schemas");
+            assert_eq!(project.tables, loaded.tables, "{label}: tables");
+            assert_eq!(project.map_documents, loaded.map_documents, "{label}: maps");
+            assert_eq!(project.quests, loaded.quests, "{label}: quests");
+            assert_eq!(
+                project.quest_meta, loaded.quest_meta,
+                "{label}: quest metadata"
+            );
+            assert_eq!(
+                project.client_files, loaded.client_files,
+                "{label}: client files"
+            );
+            assert_eq!(
+                project.gfx_layers, loaded.gfx_layers,
+                "{label}: frame layers"
+            );
+            assert_eq!(project.lock, loaded.lock, "{label}: lock");
+            assert_eq!(project.formulas, loaded.formulas, "{label}: formulas");
+            assert_eq!(
+                project.graphics.files.len(),
+                loaded.graphics.files.len(),
+                "{label}: graphics files"
+            );
+            for (file, gfx) in &project.graphics.files {
+                let loaded_gfx = loaded
+                    .graphics
+                    .files
+                    .get(file)
+                    .unwrap_or_else(|| panic!("{label}: loaded has {file}"));
+                assert_eq!(gfx.bitmaps.len(), loaded_gfx.bitmaps.len());
+                for (id, bitmap) in &gfx.bitmaps {
+                    assert_eq!(
+                        bitmap.format, loaded_gfx.bitmaps[id].format,
+                        "{label}: format for {file}/{id}"
+                    );
+                    assert_eq!(
+                        project.gfx_png_bytes(&fs, "proj", file, *id).unwrap(),
+                        loaded.gfx_png_bytes(&fs, "proj", file, *id).unwrap(),
+                        "{label}: png bytes for {file}/{id}"
+                    );
+                }
+            }
+            let writes = fs.write_count();
+            project.save(&fs, "proj").unwrap();
+            assert_eq!(
+                fs.write_count(),
+                writes,
+                "{label}: undo+redo leaves nothing to save"
+            );
+        }
+    }
+}
+
+#[test]
+fn real_undo_while_save_is_held_is_not_lost_for_any_kind() {
+    use crate::edit::{
+        Command, FieldPath, GfxLayersSnapshot, GfxSnapshot, RecordRef, create_named_map_command,
+        create_named_quest_command, create_named_record_command, delete_map_command,
+        delete_quest_command, delete_record_command, set_quest_meta_command,
+        set_quest_source_command,
+    };
+    use crate::formulas::FormulaField;
+    use crate::gfx_layers::GfxLayerKey;
+    use crate::map_model::map_name;
+    use crate::project::QuestMeta;
+    use crate::schema_edit::SchemaCommand;
+    use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image};
+
+    let item_target = || RecordRef::new("items", key("test_item"));
+    let item_edit = |p: &Project, _fs: &MemoryFs| {
+        let _ = p;
+        Command::SetValue {
+            target: item_target(),
+            path: FieldPath::new("name"),
+            old: Value::Str("Old Item".into()),
+            new: Value::Str("Saved Item".into()),
+        }
+    };
+    let item_create = |p: &Project, _fs: &MemoryFs| {
+        create_named_record_command(p, "items", "Created Item").unwrap()
+    };
+    let item_delete =
+        |p: &Project, _fs: &MemoryFs| delete_record_command(p, "items", &key("test_item")).unwrap();
+
+    let map_edit = |p: &Project, _fs: &MemoryFs| {
+        let schema = p.map_schema().unwrap();
+        let old = map_name(&p.map_documents[&key("test_map")], schema).to_owned();
+        Command::SetMapHeader {
+            map: key("test_map"),
+            path: FieldPath::new("name"),
+            old: Value::Str(old),
+            new: Value::Str("Saved Map".into()),
+        }
+    };
+    let map_create =
+        |p: &Project, _fs: &MemoryFs| create_named_map_command(p, "Created Map", 5, 5).unwrap();
+    let map_delete = |p: &Project, _fs: &MemoryFs| delete_map_command(p, &key("test_map")).unwrap();
+
+    let quest_edit = |p: &Project, _fs: &MemoryFs| {
+        set_quest_source_command(
+            p,
+            &key("test_quest"),
+            QuestSource {
+                dialect: QuestDialect::Original,
+                text: "state Saved\n{\n}\n".to_owned(),
+            },
+        )
+        .unwrap()
+    };
+    let quest_create = |p: &Project, _fs: &MemoryFs| {
+        create_named_quest_command(p, QuestDialect::Original, "Created Quest").unwrap()
+    };
+    let quest_delete =
+        |p: &Project, _fs: &MemoryFs| delete_quest_command(p, &key("test_quest")).unwrap();
+
+    let quest_title_edit = |p: &Project, _fs: &MemoryFs| {
+        set_quest_meta_command(
+            p,
+            &key("test_quest"),
+            Some(QuestMeta {
+                title: "Saved Title".to_owned(),
+            }),
+        )
+        .unwrap()
+    };
+    let quest_title_create = |p: &Project, _fs: &MemoryFs| {
+        set_quest_meta_command(
+            p,
+            &key("test_quest_plain"),
+            Some(QuestMeta {
+                title: "Created Title".to_owned(),
+            }),
+        )
+        .unwrap()
+    };
+    let quest_title_delete =
+        |p: &Project, _fs: &MemoryFs| set_quest_meta_command(p, &key("test_quest"), None).unwrap();
+
+    let schema_edit = |p: &Project, _fs: &MemoryFs| {
+        Command::Schema(Box::new(
+            SchemaCommand::set_description(p, "items", Some("Saved description".to_owned()))
+                .unwrap(),
+        ))
+    };
+    let formula_edit = |p: &Project, _fs: &MemoryFs| {
+        let field = FormulaField::named("hit_rate");
+        let old = p.formulas.get(&field).unwrap().to_owned();
+        Command::SetFormula {
+            field,
+            old,
+            new: "accuracy + 1".to_owned(),
+        }
+    };
+
+    let client_edit = |_p: &Project, _fs: &MemoryFs| Command::SetClientFile {
+        path: "client/help/readme.txt".to_owned(),
+        before: Some(b"Old text".to_vec()),
+        after: Some(b"Saved text".to_vec()),
+    };
+    let client_create = |_p: &Project, _fs: &MemoryFs| Command::SetClientFile {
+        path: "client/help/created.txt".to_owned(),
+        before: None,
+        after: Some(b"Created text".to_vec()),
+    };
+    let client_delete = |_p: &Project, _fs: &MemoryFs| Command::SetClientFile {
+        path: "client/help/readme.txt".to_owned(),
+        before: Some(b"Old text".to_vec()),
+        after: None,
+    };
+
+    let new_png = || {
+        let image = Rgba8Image::new(2, 2, [0, 0, 255, 255].repeat(4)).unwrap();
+        eostudio_egf::png::encode_png(&image).unwrap()
+    };
+    let png_snapshot = |p: &Project, fs: &MemoryFs, file: &str, id: u32| GfxSnapshot {
+        png: p.gfx_png_bytes(fs, "proj", file, id).unwrap(),
+        format: p.gfx_format(file, id).unwrap().clone(),
+    };
+    let png_edit = |p: &Project, fs: &MemoryFs| {
+        let before = png_snapshot(p, fs, "gfx002", 1);
+        Command::SetGfxBitmap {
+            file: "gfx002".to_owned(),
+            id: 1,
+            before: Some(before.clone()),
+            after: Some(GfxSnapshot {
+                png: new_png(),
+                format: before.format,
+            }),
+            layers_before: Vec::new(),
+        }
+    };
+    let png_create = |_p: &Project, _fs: &MemoryFs| Command::SetGfxBitmap {
+        file: "gfx099".to_owned(),
+        id: 1,
+        before: None,
+        after: Some(GfxSnapshot {
+            png: new_png(),
+            format: BitmapFormat::default_new(),
+        }),
+        layers_before: Vec::new(),
+    };
+    let png_delete = |p: &Project, fs: &MemoryFs| {
+        let before = png_snapshot(p, fs, "gfx002", 1);
+        Command::SetGfxBitmap {
+            file: "gfx002".to_owned(),
+            id: 1,
+            before: Some(before),
+            after: None,
+            layers_before: Vec::new(),
+        }
+    };
+
+    let gfx_layer_key = GfxLayerKey::new("gfx001", 1, 1, 0);
+    let layers_edit = |p: &Project, fs: &MemoryFs| {
+        let before_bitmap = png_snapshot(p, fs, "gfx001", 1);
+        let before_layers = r5_layer_snapshot(p.gfx_frame_layers(&gfx_layer_key).unwrap());
+        let mut after_layers = before_layers.clone();
+        after_layers.layers[0].name = "Saved Layer".to_owned();
+        let bitmap_after = GfxSnapshot {
+            png: eostudio_egf::png::encode_png(
+                &eostudio_egf::png::decode_png(&before_bitmap.png).unwrap(),
+            )
+            .unwrap(),
+            format: before_bitmap.format.clone(),
+        };
+        Command::SetGfxFrame {
+            file: "gfx001".to_owned(),
+            entry_id: 1,
+            resource: 1,
+            slice: 0,
+            bitmap_before: Some(before_bitmap),
+            bitmap_after: Some(bitmap_after),
+            layers_before: Some(before_layers),
+            layers_after: Some(after_layers),
+        }
+    };
+    let layers_create = |p: &Project, fs: &MemoryFs| {
+        let before_bitmap = png_snapshot(p, fs, "gfx002", 1);
+        let image = eostudio_egf::png::decode_png(&before_bitmap.png).unwrap();
+        let after_layers = GfxLayersSnapshot {
+            rect: crate::gfx_sheet::SheetRect::new(0, 0, 2, 2),
+            layers: vec![
+                crate::edit::GfxLayerSnapshot {
+                    name: "Base".to_owned(),
+                    visible: true,
+                    png: eostudio_egf::png::encode_png(&image).unwrap(),
+                },
+                crate::edit::GfxLayerSnapshot {
+                    name: "Top".to_owned(),
+                    visible: true,
+                    png: eostudio_egf::png::encode_png(&image).unwrap(),
+                },
+            ],
+        };
+        Command::SetGfxFrame {
+            file: "gfx002".to_owned(),
+            entry_id: 1,
+            resource: 1,
+            slice: 0,
+            bitmap_before: Some(before_bitmap.clone()),
+            bitmap_after: Some(before_bitmap),
+            layers_before: None,
+            layers_after: Some(after_layers),
+        }
+    };
+    let layers_delete = |p: &Project, fs: &MemoryFs| {
+        let before_bitmap = png_snapshot(p, fs, "gfx001", 1);
+        let before_layers = r5_layer_snapshot(p.gfx_frame_layers(&gfx_layer_key).unwrap());
+        let bitmap_after = GfxSnapshot {
+            png: eostudio_egf::png::encode_png(
+                &eostudio_egf::png::decode_png(&before_bitmap.png).unwrap(),
+            )
+            .unwrap(),
+            format: before_bitmap.format.clone(),
+        };
+        Command::SetGfxFrame {
+            file: "gfx001".to_owned(),
+            entry_id: 1,
+            resource: 1,
+            slice: 0,
+            bitmap_before: Some(before_bitmap),
+            bitmap_after: Some(bitmap_after),
+            layers_before: Some(before_layers),
+            layers_after: None,
+        }
+    };
+
+    let meta_edit = |p: &Project, fs: &MemoryFs| {
+        let before = png_snapshot(p, fs, "gfx003", 1);
+        let mut format = before.format.clone();
+        format.bit_depth = if format.bit_depth == 32 { 24 } else { 32 };
+        Command::SetGfxBitmap {
+            file: "gfx003".to_owned(),
+            id: 1,
+            before: Some(before.clone()),
+            after: Some(GfxSnapshot {
+                png: before.png,
+                format,
+            }),
+            layers_before: Vec::new(),
+        }
+    };
+    let meta_delete = |p: &Project, fs: &MemoryFs| {
+        let before = png_snapshot(p, fs, "gfx003", 1);
+        Command::SetGfxBitmap {
+            file: "gfx003".to_owned(),
+            id: 1,
+            before: Some(before),
+            after: None,
+            layers_before: Vec::new(),
+        }
+    };
+
+    let cases: Vec<R5UndoCase<'_>> = vec![
+        ("record edit", Box::new(item_edit)),
+        ("record create", Box::new(item_create)),
+        ("record delete", Box::new(item_delete)),
+        ("map edit", Box::new(map_edit)),
+        ("map create", Box::new(map_create)),
+        ("map delete", Box::new(map_delete)),
+        ("quest source edit", Box::new(quest_edit)),
+        ("quest source create", Box::new(quest_create)),
+        ("quest source delete", Box::new(quest_delete)),
+        ("quest title edit", Box::new(quest_title_edit)),
+        ("quest title create", Box::new(quest_title_create)),
+        ("quest title delete", Box::new(quest_title_delete)),
+        ("schema edit", Box::new(schema_edit)),
+        ("formulas edit", Box::new(formula_edit)),
+        ("client edit", Box::new(client_edit)),
+        ("client create", Box::new(client_create)),
+        ("client delete", Box::new(client_delete)),
+        ("png edit", Box::new(png_edit)),
+        ("png create", Box::new(png_create)),
+        ("png delete", Box::new(png_delete)),
+        ("layers edit", Box::new(layers_edit)),
+        ("layers create", Box::new(layers_create)),
+        ("layers delete", Box::new(layers_delete)),
+        ("meta edit", Box::new(meta_edit)),
+        ("meta delete", Box::new(meta_delete)),
+    ];
+    for (label, make) in &cases {
+        r5_real_undo_scenario(&format!("{label} + undo"), R5UndoEnd::Undo, |p, fs| {
+            make(p, fs)
+        });
+    }
+    for (label, make) in &cases {
+        r5_real_undo_scenario(
+            &format!("{label} + undo+redo"),
+            R5UndoEnd::UndoRedo,
+            |p, fs| make(p, fs),
+        );
+    }
 }
 
 struct TrackingFs {

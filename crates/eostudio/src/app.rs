@@ -246,8 +246,12 @@ struct StringsGridContext {
 pub(crate) enum PendingAfterSave {
     CloseDocument(DocKey),
     CloseDocuments(Vec<DocKey>),
-    CloseProject,
-    Exit,
+    CloseProject {
+        discard: bool,
+    },
+    Exit {
+        discard: bool,
+    },
     Switch(PendingSwitch),
     Import(Box<crate::shell::build::ImportRequest>),
     /// Stage these saved paths and commit after a save that followed a
@@ -268,6 +272,16 @@ pub(crate) enum PendingAfterSave {
     },
 }
 
+impl PendingAfterSave {
+    /// Whether the user already chose Don't Save for this close/exit.
+    fn discards_unsaved(&self) -> bool {
+        matches!(
+            self,
+            Self::Exit { discard: true } | Self::CloseProject { discard: true }
+        )
+    }
+}
+
 /// A project switch waiting for the Save / Don't Save / Cancel prompt.
 #[derive(Debug, Clone)]
 pub(crate) enum PendingSwitch {
@@ -284,7 +298,7 @@ pub(crate) enum PendingSwitch {
 fn push_waiting_action(actions: &mut Vec<PendingAfterSave>, action: PendingAfterSave) {
     let closes = matches!(
         action,
-        PendingAfterSave::Exit | PendingAfterSave::CloseProject
+        PendingAfterSave::Exit { .. } | PendingAfterSave::CloseProject { .. }
     );
     if closes {
         actions.push(action);
@@ -294,7 +308,7 @@ fn push_waiting_action(actions: &mut Vec<PendingAfterSave>, action: PendingAfter
             .position(|waiting| {
                 matches!(
                     waiting,
-                    PendingAfterSave::Exit | PendingAfterSave::CloseProject
+                    PendingAfterSave::Exit { .. } | PendingAfterSave::CloseProject { .. }
                 )
             })
             .unwrap_or(actions.len());
@@ -523,6 +537,11 @@ pub struct App {
     pending_after_save: Option<PendingAfterSave>,
     /// Files a pending excluding save must leave untouched on disk.
     pending_after_save_excluded: Vec<String>,
+    /// Actions from a finished save still waiting for the current action's
+    /// prompt or project load to finish.
+    pending_after_save_remaining: Vec<PendingAfterSave>,
+    /// Excluded paths carried by `pending_after_save_remaining`.
+    pending_after_save_remaining_excluded: BTreeSet<String>,
     /// A field edit waiting for end-of-message targeted refresh.
     pending_targeted_refresh: Option<TargetedRefresh>,
     /// Debounced full refresh after targeted per-key edits.
@@ -828,6 +847,8 @@ impl Application for App {
             pending_switch: None,
             pending_after_save: None,
             pending_after_save_excluded: Vec::new(),
+            pending_after_save_remaining: Vec::new(),
+            pending_after_save_remaining_excluded: BTreeSet::new(),
             pending_targeted_refresh: None,
             typing_refresh_timer: None,
             save_state: SaveState::default(),
@@ -2044,11 +2065,11 @@ impl App {
     fn request_close_project_excluding(&mut self, ui: &mut Ui<Msg>, excluded: &BTreeSet<String>) {
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
-        if self.wait_for_active_save(PendingAfterSave::CloseProject) {
+        if self.wait_for_active_save(PendingAfterSave::CloseProject { discard: false }) {
             return;
         }
         if !self.has_unsaved_changes_excluding(excluded) {
-            self.close_project_now(ui);
+            self.close_project_now(ui, false);
             return;
         }
         let items = self.unsaved_items_excluding(excluded);
@@ -2070,11 +2091,11 @@ impl App {
     fn request_exit_excluding(&mut self, ui: &mut Ui<Msg>, excluded: &BTreeSet<String>) {
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
-        if self.wait_for_active_save(PendingAfterSave::Exit) {
+        if self.wait_for_active_save(PendingAfterSave::Exit { discard: false }) {
             return;
         }
         if !self.has_unsaved_changes_excluding(excluded) {
-            self.exit_now(ui);
+            self.exit_now(ui, false);
             return;
         }
         let items = self.unsaved_items_excluding(excluded);
@@ -2094,20 +2115,28 @@ impl App {
             return;
         };
         let excluded = std::mem::take(&mut self.pending_after_save_excluded);
-        let after = match action {
-            PendingAppClose::Project => PendingAfterSave::CloseProject,
-            PendingAppClose::Exit => PendingAfterSave::Exit,
-        };
         match result {
             ModalResult::Yes => {
+                let after = match action {
+                    PendingAppClose::Project => PendingAfterSave::CloseProject { discard: false },
+                    PendingAppClose::Exit => PendingAfterSave::Exit { discard: false },
+                };
                 if excluded.is_empty() {
                     self.save_project_for(ui, after);
                 } else {
                     self.save_project_excluding_after(ui, &excluded, after);
                 }
+                self.run_pending_after_save_actions(ui);
             }
-            ModalResult::No => self.run_after_save(ui, after),
-            _ => {}
+            ModalResult::No => {
+                let after = match action {
+                    PendingAppClose::Project => PendingAfterSave::CloseProject { discard: true },
+                    PendingAppClose::Exit => PendingAfterSave::Exit { discard: true },
+                };
+                self.run_after_save(ui, after);
+                self.run_pending_after_save_actions(ui);
+            }
+            _ => self.cancel_remaining_after_save_actions(),
         }
     }
 
@@ -3186,9 +3215,13 @@ impl App {
                 } else {
                     self.save_project_excluding_after(ui, &excluded, after);
                 }
+                self.run_pending_after_save_actions(ui);
             }
-            ModalResult::No => self.complete_project_switch(ui, target),
-            _ => {}
+            ModalResult::No => {
+                self.complete_project_switch(ui, target);
+                self.run_pending_after_save_actions(ui);
+            }
+            _ => self.cancel_remaining_after_save_actions(),
         }
     }
 
@@ -3227,9 +3260,13 @@ impl App {
                 } else {
                     self.save_project_excluding_after(ui, &excluded, after);
                 }
+                self.run_pending_after_save_actions(ui);
             }
-            ModalResult::No => self.launch_import_request(ui, *request),
-            _ => {}
+            ModalResult::No => {
+                self.launch_import_request(ui, *request);
+                self.run_pending_after_save_actions(ui);
+            }
+            _ => self.cancel_remaining_after_save_actions(),
         }
     }
 
@@ -3501,6 +3538,7 @@ impl App {
             self.notify_lock_repaired(ui);
         }
         crate::recovery::project_opened(self, ui, Path::new(&path));
+        self.run_pending_after_save_actions(ui);
     }
 
     fn report_open_error(
@@ -3592,14 +3630,61 @@ impl App {
     pub(crate) fn cancel_after_save(&mut self) {
         self.pending_after_save = None;
         self.pending_after_save_excluded.clear();
+        self.cancel_remaining_after_save_actions();
+    }
+
+    pub(crate) fn cancel_remaining_after_save_actions(&mut self) {
+        self.pending_after_save_remaining.clear();
+        self.pending_after_save_remaining_excluded.clear();
+    }
+
+    fn after_save_action_waiting(&self) -> bool {
+        self.pending_app_close.is_some()
+            || self.pending_switch.is_some()
+            || self.pending_import.is_some()
+            || self.pending_close.is_some()
+            || self.pending_bulk_close.is_some()
+            || self.pending_after_save.is_some()
+            || self.changed_on_disk_dialog.is_some()
+            || self.pending_load.is_some()
+            || self.save_state.active.is_some()
+            || self.git.confirm_dialog.is_some()
+    }
+
+    fn start_after_save_actions(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        actions: Vec<PendingAfterSave>,
+        excluded: &BTreeSet<String>,
+    ) {
+        self.pending_after_save_remaining = actions;
+        self.pending_after_save_remaining_excluded = excluded.clone();
+        self.run_pending_after_save_actions(ui);
+    }
+
+    /// Runs waiting post-save actions one at a time, stopping when one opens a
+    /// question or starts async work so questions never stack.
+    pub(crate) fn run_pending_after_save_actions(&mut self, ui: &mut Ui<Msg>) {
+        loop {
+            if self.after_save_action_waiting() {
+                return;
+            }
+            if self.pending_after_save_remaining.is_empty() {
+                self.pending_after_save_remaining_excluded.clear();
+                return;
+            }
+            let action = self.pending_after_save_remaining.remove(0);
+            let excluded = self.pending_after_save_remaining_excluded.clone();
+            self.continue_after_save(ui, action, &excluded);
+        }
     }
 
     fn run_after_save(&mut self, ui: &mut Ui<Msg>, action: PendingAfterSave) {
         match action {
             PendingAfterSave::CloseDocument(key) => self.close_document_now(ui, &key),
             PendingAfterSave::CloseDocuments(keys) => self.close_documents_now(ui, &keys),
-            PendingAfterSave::CloseProject => self.close_project_now(ui),
-            PendingAfterSave::Exit => self.exit_now(ui),
+            PendingAfterSave::CloseProject { discard } => self.close_project_now(ui, discard),
+            PendingAfterSave::Exit { discard } => self.exit_now(ui, discard),
             PendingAfterSave::Switch(target) => self.complete_project_switch(ui, target),
             PendingAfterSave::Import(request) => self.launch_import_request(ui, *request),
             PendingAfterSave::GitCommit { paths } => {
@@ -3624,8 +3709,12 @@ impl App {
         excluded: &BTreeSet<String>,
     ) {
         match action {
-            PendingAfterSave::Exit => self.request_exit_excluding(ui, excluded),
-            PendingAfterSave::CloseProject => self.request_close_project_excluding(ui, excluded),
+            PendingAfterSave::Exit { discard: false } => self.request_exit_excluding(ui, excluded),
+            PendingAfterSave::CloseProject { discard: false } => {
+                self.request_close_project_excluding(ui, excluded)
+            }
+            PendingAfterSave::Exit { discard: true } => self.exit_now(ui, true),
+            PendingAfterSave::CloseProject { discard: true } => self.close_project_now(ui, true),
             PendingAfterSave::Switch(target) => {
                 self.request_project_switch_excluding(ui, target, excluded)
             }
@@ -3670,6 +3759,7 @@ impl App {
         crate::shell::status::clear_build_links(ui, self.status);
         self.pending_after_save = None;
         self.pending_after_save_excluded.clear();
+        self.cancel_remaining_after_save_actions();
         if let Some(dialog) = self.changed_on_disk_dialog.take() {
             ui.close(dialog.form);
         }
@@ -3862,14 +3952,41 @@ impl App {
         if active.generation != self.open_generation
             || current_root.as_deref() != Some(active.root.as_str())
         {
-            self.log_output(ui, "Finished saving the previous project".to_owned());
-            status::set_message(ui, self.status, "Finished saving the previous project");
+            if report.failures.is_empty() {
+                self.log_output(ui, "Finished saving the previous project".to_owned());
+                status::set_message(ui, self.status, "Finished saving the previous project");
+            } else {
+                status::set_message(ui, self.status, "Save failed");
+                for (path, message) in &report.failures {
+                    let name = crate::display::changed_path_title(None, path);
+                    self.log_output(
+                        ui,
+                        format!(
+                            "Save failed for the previous project: Could not save {name} ({path}): {message}"
+                        ),
+                    );
+                }
+            }
+            let waiting_exit = active
+                .after
+                .iter()
+                .chain(self.pending_after_save_remaining.iter())
+                .any(|action| matches!(action, PendingAfterSave::Exit { .. }));
             self.save_state.again = false;
             self.save_state.queued_after.clear();
             self.pending_after_save = None;
             self.pending_after_save_excluded.clear();
+            self.cancel_remaining_after_save_actions();
+            if waiting_exit {
+                self.request_exit(ui);
+            }
             return false;
         }
+        let discard_waiting = active
+            .after
+            .iter()
+            .chain(self.pending_after_save_remaining.iter())
+            .any(PendingAfterSave::discards_unsaved);
         let result =
             self.edit_project(|project, _| project.finish_save(&active.root, &active.ops, report));
         let success = match result {
@@ -3896,17 +4013,24 @@ impl App {
                 };
                 status::set_message(ui, self.status, "Save failed");
                 self.log_output(ui, format!("Save failed: {detail}"));
-                let text = format!(
-                    "{detail}\n\nYour changes are still open. Check that the project folder is writable and has free disk space, then try File > Save again."
-                );
-                ui.message_box(
-                    self.form,
-                    &text,
-                    "Save Project",
-                    MessageIcon::Error,
-                    MessageButtons::Ok,
-                    |_| Msg::Help(HelpMsg::MessageBoxClosed),
-                );
+                if discard_waiting {
+                    self.log_output(
+                        ui,
+                        "Continuing without saving the failed changes".to_owned(),
+                    );
+                } else {
+                    let text = format!(
+                        "{detail}\n\nYour changes are still open. Check that the project folder is writable and has free disk space, then try File > Save again."
+                    );
+                    ui.message_box(
+                        self.form,
+                        &text,
+                        "Save Project",
+                        MessageIcon::Error,
+                        MessageButtons::Ok,
+                        |_| Msg::Help(HelpMsg::MessageBoxClosed),
+                    );
+                }
                 false
             }
             None => false,
@@ -3915,20 +4039,34 @@ impl App {
             self.pending_after_save = None;
             self.pending_after_save_excluded.clear();
             self.save_state.queued_after.clear();
+            let mut all_actions = std::mem::take(&mut active.after);
+            all_actions.append(&mut self.pending_after_save_remaining);
+            self.pending_after_save_remaining_excluded.clear();
+            let discards: Vec<PendingAfterSave> = all_actions
+                .into_iter()
+                .filter(PendingAfterSave::discards_unsaved)
+                .collect();
+            for action in discards {
+                self.run_after_save(ui, action);
+            }
+            return false;
         }
         let again = std::mem::take(&mut self.save_state.again);
         let queued_excluded = std::mem::take(&mut self.save_state.queued_excluded);
         let queued_after = std::mem::take(&mut self.save_state.queued_after);
+        let mut remaining = std::mem::take(&mut self.pending_after_save_remaining);
+        self.pending_after_save_remaining_excluded.clear();
         if again && success {
             let mut actions = std::mem::take(&mut active.after);
             for action in queued_after {
                 push_waiting_action(&mut actions, action);
             }
+            actions.append(&mut remaining);
             let _ = self.start_save_now(ui, &queued_excluded, actions);
         } else if success {
-            for action in active.after.drain(..) {
-                self.continue_after_save(ui, action, &active.excluded);
-            }
+            let mut actions = std::mem::take(&mut active.after);
+            actions.append(&mut remaining);
+            self.start_after_save_actions(ui, actions, &active.excluded);
         }
         success
     }
@@ -3975,9 +4113,12 @@ impl App {
         true
     }
 
-    fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
+    fn close_project_now(&mut self, ui: &mut Ui<Msg>, discard: bool) {
         if let Some(active) = self.save_state.active.as_mut() {
-            push_waiting_action(&mut active.after, PendingAfterSave::CloseProject);
+            push_waiting_action(
+                &mut active.after,
+                PendingAfterSave::CloseProject { discard },
+            );
             return;
         }
         self.cancel_typing_refresh(ui);
@@ -11348,9 +11489,9 @@ impl App {
         }
     }
 
-    fn exit_now(&mut self, ui: &mut Ui<Msg>) {
+    fn exit_now(&mut self, ui: &mut Ui<Msg>, discard: bool) {
         if let Some(active) = self.save_state.active.as_mut() {
-            push_waiting_action(&mut active.after, PendingAfterSave::Exit);
+            push_waiting_action(&mut active.after, PendingAfterSave::Exit { discard });
             return;
         }
         crate::recovery::end_session(self, ui);
@@ -11372,6 +11513,7 @@ impl App {
             let tabs = self.remembered_tabs.clone();
             self.settings.set_tabs(&key, tabs);
         }
+        self.cancel_remaining_after_save_actions();
         self.save_panel_columns(ui);
         let result = self.settings.save();
         if let Err(error) = result {
