@@ -39,6 +39,17 @@ impl App {
                 let result = result.clone();
                 self.handle_import_finished(ui, token, result);
             }
+            WorkMsg::SaveFinished { token, report } => {
+                let token = *token;
+                let report = report.clone();
+                self.finish_save_job(ui, token, report);
+            }
+            #[cfg(test)]
+            WorkMsg::SetAsyncSaveForTest { enabled, hold } => {
+                let enabled = *enabled;
+                let hold = hold.clone();
+                self.set_async_save_for_test(enabled, hold);
+            }
             WorkMsg::SchemaUpdatePreset(_)
             | WorkMsg::SchemaUpdateToggle(_, _)
             | WorkMsg::SchemaUpdateCheckAll

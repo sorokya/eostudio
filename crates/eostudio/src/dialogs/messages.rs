@@ -208,6 +208,18 @@ pub enum WorkMsg {
     SettingsReopenLastProject(bool),
     SettingsResult(ModalResult),
 
+    /// A background save finished its crash-safe writes.
+    SaveFinished {
+        token: u64,
+        report: eostudio_core::project::SaveRunReport,
+    },
+    /// Test hook: turn on asynchronous saves and optionally hold the worker.
+    #[cfg(test)]
+    SetAsyncSaveForTest {
+        enabled: bool,
+        hold: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    },
+
     // Shared background job progress.
     JobProgress {
         token: u64,

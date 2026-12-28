@@ -401,6 +401,31 @@ struct DirtyFile {
     content: DirtyContent,
 }
 
+/// One project-file operation prepared for a save. A save snapshots these on
+/// the UI thread and writes them on a background thread so an fsync on a busy
+/// disk does not block editing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveAction {
+    Write(Vec<u8>),
+    Delete,
+    SaveError(String),
+    Unavailable,
+}
+
+/// One prepared file write or delete.
+#[derive(Debug, Clone)]
+pub struct SaveOp {
+    pub path: String,
+    pub action: SaveAction,
+}
+
+/// What a background save wrote, deleted and failed to write.
+#[derive(Debug, Clone, Default)]
+pub struct SaveRunReport {
+    pub saved: BTreeMap<String, Option<String>>,
+    pub failures: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone, Default)]
 struct Dirty {
     schemas: BTreeSet<String>,
@@ -2494,6 +2519,152 @@ impl Project {
     /// Records the content hash of every target path together with a new save
     /// generation so the file watcher can ignore events caused by this save
     /// even if the model later changes (for example an undo).
+    /// Serialises the dirty project files for a background save, leaving out
+    /// paths in `excluded` so they stay dirty.
+    pub fn prepare_save_excluding(&self, excluded: &BTreeSet<String>) -> Vec<SaveOp> {
+        self.dirty_files()
+            .into_iter()
+            .filter(|file| !excluded.contains(&file.path))
+            .map(|file| {
+                let action = match file.content {
+                    DirtyContent::Write { bytes, .. } => SaveAction::Write(bytes),
+                    DirtyContent::Delete => SaveAction::Delete,
+                    DirtyContent::SaveError { message, .. } => SaveAction::SaveError(message),
+                    DirtyContent::Unavailable { .. } => SaveAction::Unavailable,
+                };
+                SaveOp {
+                    path: file.path,
+                    action,
+                }
+            })
+            .collect()
+    }
+
+    /// Applies the result of a completed background save: records clean content
+    /// hashes, clears only markers whose files still match what was written,
+    /// and reports the first failure.
+    pub fn finish_save(
+        &mut self,
+        root: &str,
+        ops: &[SaveOp],
+        report: SaveRunReport,
+    ) -> Result<(), ProjectError> {
+        let SaveRunReport { saved, failures } = report;
+        let dirty_gfx_pngs: Vec<(String, u32)> = self.dirty.gfx_pngs.iter().cloned().collect();
+        let written: BTreeMap<&str, &[u8]> = ops
+            .iter()
+            .filter_map(|op| match &op.action {
+                SaveAction::Write(bytes) => Some((op.path.as_str(), bytes.as_slice())),
+                _ => None,
+            })
+            .collect();
+        for (path, hash) in &saved {
+            match hash {
+                Some(hash) => {
+                    self.clean_content.insert(path.clone(), hash.clone());
+                    self.disk_baseline.insert(path.clone(), hash.clone());
+                }
+                None => {
+                    self.clean_content.remove(path);
+                    self.disk_baseline.remove(path);
+                }
+            }
+        }
+        self.recompute_dirty();
+        self.dirty
+            .gfx_meta
+            .retain(|file| !saved.contains_key(&format!("{GFX_DIR}/{file}/_meta.toml")));
+        self.dirty
+            .deleted_gfx_meta
+            .retain(|file| !saved.contains_key(&format!("{GFX_DIR}/{file}/_meta.toml")));
+        self.dirty
+            .gfx_pngs
+            .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
+        self.dirty
+            .deleted_gfx_pngs
+            .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
+        self.dirty
+            .gfx_layer_files
+            .retain(|path| !saved.contains_key(path));
+        self.dirty
+            .deleted_gfx_layer_files
+            .retain(|path| !saved.contains_key(path));
+        // A bitmap or metadata file edited again while the background save ran
+        // must stay dirty; clear its pending state only when it still matches
+        // what was written.
+        let mut edited_during_save: Vec<(String, u32)> = Vec::new();
+        for (file, id) in &dirty_gfx_pngs {
+            let relative = format!("{GFX_DIR}/{file}/{id}.png");
+            if !saved.contains_key(&relative) {
+                continue;
+            }
+            let Some(gfx) = self.graphics.files.get_mut(file) else {
+                continue;
+            };
+            let Some(bitmap) = gfx.bitmaps.get_mut(id) else {
+                continue;
+            };
+            let still_edited = match (
+                bitmap.pending_png.as_deref(),
+                written.get(relative.as_str()),
+            ) {
+                (Some(current), Some(saved_bytes)) => current != *saved_bytes,
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            if still_edited {
+                edited_during_save.push((file.clone(), *id));
+            } else {
+                bitmap.pending_png = None;
+            }
+        }
+        for item in edited_during_save {
+            self.dirty.gfx_pngs.insert(item);
+        }
+        let saved_meta: Vec<String> = saved
+            .keys()
+            .filter_map(|path| {
+                path.strip_prefix(&format!("{GFX_DIR}/"))
+                    .and_then(|rest| rest.strip_suffix("/_meta.toml"))
+                    .map(str::to_owned)
+            })
+            .collect();
+        for file in saved_meta {
+            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
+            let current = match self.graphics.files.get(&file) {
+                Some(gfx) => match graphics::gfx_meta_toml(gfx) {
+                    Ok(Some(text)) => SaveAction::Write(text.into_bytes()),
+                    Ok(None) => SaveAction::Delete,
+                    Err(_) => SaveAction::SaveError(String::new()),
+                },
+                None => SaveAction::Unavailable,
+            };
+            let written_action = ops
+                .iter()
+                .find(|op| op.path == relative)
+                .map(|op| op.action.clone());
+            if written_action.as_ref() != Some(&current) {
+                self.dirty.gfx_meta.insert(file.clone());
+                self.dirty.deleted_gfx_meta.remove(&file);
+            }
+        }
+        if self.seen_writer.0 && !root.is_empty() {
+            for (path, value) in &saved {
+                self.seen_content.set(path, value.clone());
+            }
+        }
+        self.save_generation = self.save_generation.wrapping_add(1);
+        if let Some((path, message)) = failures.into_iter().next() {
+            return Err(ProjectError::Save { path, message });
+        }
+        self.stale_gfx_layers.retain(|stale| {
+            self.dirty
+                .deleted_gfx_layer_files
+                .contains(&crate::gfx_layers::layer_toml_path(&stale.key))
+        });
+        Ok(())
+    }
+
     pub fn save(&mut self, fs: &dyn Fs, root: &str) -> Result<(), ProjectError> {
         self.save_impl(fs, root, false)
     }
@@ -3241,6 +3412,43 @@ fn delete_if_exists(fs: &dyn Fs, path: &str) -> Result<(), ProjectError> {
         fs.remove_file(path)?;
     }
     Ok(())
+}
+
+/// Runs prepared save operations on `fs`: writes go through the crash-safe
+/// sync path unless `bulk` is set. Reports every success and failure without
+/// stopping at the first failed file.
+pub fn run_save_ops(fs: &dyn Fs, root: &str, ops: &[SaveOp], bulk: bool) -> SaveRunReport {
+    let mut report = SaveRunReport::default();
+    let message_for = |error: &ProjectError| match error {
+        ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
+        ProjectError::Fs(FsError::NotFound { .. }) => "file not found".to_owned(),
+        other => other.to_string(),
+    };
+    for op in ops {
+        match &op.action {
+            SaveAction::Write(bytes) => {
+                match write_if_changed_mode(fs, &join(root, &op.path), bytes, bulk) {
+                    Ok(()) => {
+                        report
+                            .saved
+                            .insert(op.path.clone(), Some(hash_bytes(bytes)));
+                    }
+                    Err(error) => report.failures.push((op.path.clone(), message_for(&error))),
+                }
+            }
+            SaveAction::Delete => match delete_if_exists(fs, &join(root, &op.path)) {
+                Ok(()) => {
+                    report.saved.insert(op.path.clone(), None);
+                }
+                Err(error) => report.failures.push((op.path.clone(), message_for(&error))),
+            },
+            SaveAction::SaveError(message) => {
+                report.failures.push((op.path.clone(), message.clone()));
+            }
+            SaveAction::Unavailable => {}
+        }
+    }
+    report
 }
 
 fn write_saved(

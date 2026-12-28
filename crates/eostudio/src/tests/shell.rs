@@ -1801,6 +1801,104 @@ fn perf_save_after_one_edit_writes_one_file() {
 }
 
 #[test]
+fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
+    use crate::dialogs::messages::WorkMsg;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping r5_saving_shows_saving_and_exit_waits_for_background_flush: test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("r5-async-save");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let name_edit = match w2_editor(&h, &doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("name binding: {other:?}"),
+    };
+    h.ui()[name_edit].set_text("Background Saved");
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Background Saved".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let hold = std::sync::Arc::new(AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+    }));
+    let _ = h.render();
+    let status = h.app().status;
+    let message = |h: &mut Harness<App>| {
+        h.ui()[status]
+            .text(crate::shell::status::MESSAGE)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let path = project_dir.join(format!("npcs/{}.toml", key.as_str()));
+    let before = fs::read_to_string(&path).expect("saved NPC file");
+    assert!(!before.contains("Background Saved"));
+
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert_eq!(
+        message(&mut h),
+        "Saving...",
+        "status shows the background flush"
+    );
+    assert!(
+        !fs::read_to_string(&path)
+            .expect("old NPC file")
+            .contains("Background Saved"),
+        "the file is not written while the flush is held"
+    );
+    let main_form = h.app().form;
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    assert!(
+        h.form_state(main_form).is_some(),
+        "exit waits while the save is still flushing"
+    );
+
+    hold.store(false, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.form_state(main_form).is_some() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    assert_eq!(
+        h.form_state(main_form),
+        None,
+        "exit continues once the background save finishes"
+    );
+    assert!(
+        fs::read_to_string(&path)
+            .expect("written NPC file")
+            .contains("Background Saved"),
+        "the background save wrote the new contents before exiting"
+    );
+}
+
+#[test]
 #[ignore = "perf: run with cargo xtask perf"]
 fn perf_idle_requests_no_redraw_or_timers() {
     let Some(server) = eostudio_testdata::server() else {
