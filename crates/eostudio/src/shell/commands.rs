@@ -133,6 +133,7 @@ pub enum CommandId {
     SpecsLayer,
     Minimap,
     Walkability,
+    ClientView,
     CommandPalette,
     Validate,
     LinkNumbers,
@@ -212,6 +213,7 @@ impl CommandId {
         Self::SpecsLayer,
         Self::Minimap,
         Self::Walkability,
+        Self::ClientView,
         Self::CommandPalette,
         Self::Validate,
         Self::LinkNumbers,
@@ -688,6 +690,13 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             s.enabled = false;
             s
         }
+        CommandId::ClientView => spec(
+            "Client &View",
+            None,
+            None,
+            Some(true),
+            View(ViewMsg::ToggleClientView),
+        ),
         CommandId::CommandPalette => spec(
             "Command &Palette\u{2026}",
             Some(Shortcut::command('p')),
@@ -1127,7 +1136,8 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::Help
         | CommandId::HelpShortcuts
         | CommandId::About
-        | CommandId::CommandPalette => true,
+        | CommandId::CommandPalette
+        | CommandId::ClientView => true,
         CommandId::Save
         | CommandId::SaveAll
         | CommandId::CloseProject

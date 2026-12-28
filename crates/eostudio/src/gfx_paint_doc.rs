@@ -13,6 +13,7 @@
 //! to that frame.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use bevel::{
     Align, Bevel, BorderStyle, Button, Canvas, CheckBox, Color, Cursor, DockHost, DockPanel,
@@ -22,23 +23,20 @@ use bevel::{
 };
 use eostudio_core::edit::{Command, GfxLayerSnapshot, GfxLayersSnapshot, GfxSnapshot};
 use eostudio_core::gfx_layers::{self, DEFAULT_LAYER_NAME, GfxFrameLayers, GfxLayer, GfxLayerKey};
-use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
+use eostudio_core::gfx_lib::{self, LibraryLayout, SheetKind};
 use eostudio_core::gfx_paint::{self, PaintInk, PaintKey, PickedPixel, pixel_at};
 use eostudio_core::gfx_sheet::{self, SheetRect, SheetRole};
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
-use eostudio_render::{
-    BitmapRef, BitmapSource, Camera, CharacterAction, Direction, NpcAction, Scene, Sprite,
-};
+use eostudio_render::{BitmapRef, BitmapSource};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
+use crate::client_view::{self, ClientView, ClientViewEvent};
 use crate::display;
 use crate::documents::DocKey;
-use crate::gfx_doc::GfxDocKind;
-use crate::gfx_preview;
 use crate::msg::{Msg, PaintAction, PaintLayerAction, PaintMsg, PaintTool};
 use crate::shell::status;
 use eostudio::icons::{self, Icon};
@@ -47,6 +45,10 @@ pub const TOOL_STRIP_WIDTH: i32 = 60;
 pub const SIDE_WIDTH: i32 = 228;
 pub const OPTIONS_HEIGHT: i32 = 30;
 pub const FRAME_STRIP_HEIGHT: i32 = 132;
+/// Width of the draggable divider between the canvas and Client View.
+pub const CLIENT_DIVIDER_WIDTH: i32 = 3;
+/// Smallest width either side of the divider keeps at small windows.
+pub const CLIENT_PANE_MIN: i32 = 160;
 const LAYER_ROW: i32 = 18;
 const EYE_WIDTH: i32 = 22;
 const TOOL_BUTTON: i32 = 24;
@@ -230,12 +232,32 @@ pub struct PaintButtons {
     pub flip_h: Handle<Button<Msg>>,
     pub flip_v: Handle<Button<Msg>>,
     pub onion: Handle<CheckBox<Msg>>,
+    pub client_view: Handle<Button<Msg>>,
     pub layer_add: Handle<Button<Msg>>,
     pub layer_delete: Handle<Button<Msg>>,
     pub layer_duplicate: Handle<Button<Msg>>,
     pub layer_up: Handle<Button<Msg>>,
     pub layer_down: Handle<Button<Msg>>,
     pub layer_merge: Handle<Button<Msg>>,
+}
+
+/// Initial Client View state handed to a new Paint document from the user's
+/// settings.
+#[derive(Debug, Clone)]
+pub struct PaintClientInit {
+    pub visible: bool,
+    pub split_permille: u16,
+    pub view: ClientView,
+}
+
+impl Default for PaintClientInit {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            split_permille: 500,
+            view: ClientView::new(),
+        }
+    }
 }
 
 /// Rename Layer dialog state.
@@ -268,7 +290,13 @@ pub struct GfxPaintDocument {
     pub focus: Option<(u32, SheetRect)>,
     pub view_size: (i32, i32),
     pub canvas_size: (i32, i32),
-    preview_size: (i32, i32),
+    pub client_size: (i32, i32),
+    pub client_view_visible: bool,
+    pub client_split_permille: u16,
+    client_split_px: i32,
+    client_split_span: i32,
+    client_drag: Option<(i32, i32)>,
+    pub client_state: ClientView,
     layers_scroll_size: (i32, i32),
     pub palette_width: i32,
     pub buttons: PaintButtons,
@@ -288,8 +316,9 @@ pub struct GfxPaintDocument {
     pub current_swatch: Handle<Canvas<Msg>>,
     pub hex_edit: Handle<Edit<Msg>>,
     pub more_button: Handle<Button<Msg>>,
-    pub preview: Handle<Viewport<Msg, SceneViewport>>,
-    preview_label: Handle<Label>,
+    pub client_view: Handle<Viewport<Msg, SceneViewport>>,
+    pub client_panel: Handle<Panel>,
+    pub client_divider: Handle<Canvas<Msg>>,
     layers_label: Handle<Label>,
     colour_label: Handle<Label>,
     canvas_host: Handle<Panel>,
@@ -298,7 +327,6 @@ pub struct GfxPaintDocument {
     cutout_cache: Option<(u32, Option<Image>)>,
     onion_cache: Option<(usize, Image)>,
     base_resource: Option<(u32, Rgba8Image)>,
-    iso_ground: Option<eostudio_render::BitmapRef>,
     drag: Option<PaintDrag>,
     drag_before_layers: Option<Vec<PaintLayer>>,
     drag_selection: Option<SheetRect>,
@@ -1654,156 +1682,29 @@ fn draw_current_swatch(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     });
 }
 
-fn refresh_preview_with_project(
+fn refresh_client_view(
     ui: &mut Ui<Msg>,
     doc: &GfxPaintDocument,
-    project: &Project,
-    source: &AppBitmapSource,
+    _project: &Project,
+    _source: &AppBitmapSource,
 ) {
-    let kind = GfxDocKind::for_library(&doc.file);
-    let body_skin = kind == GfxDocKind::Bodies && doc.entry_id < gfx_lib::BODY_SKIN_COUNT;
-    let entry = GfxEntry {
-        id: doc.entry_id,
-        resources: if body_skin {
-            Vec::new()
-        } else {
-            entry_resources(project, &doc.file, doc.entry_id)
-        },
-    };
-    let scene = if let Some(sheet_kind) = gfx_lib::paperdoll_slot(&doc.file) {
-        let outfit = source.project_outfit();
-        gfx_preview::paperdoll_scene_with_outfit(
-            source,
-            doc.iso_ground,
-            project,
-            &outfit,
-            &doc.file,
-            sheet_kind,
-            doc.entry_id,
-            Direction::Down,
-            CharacterAction::Stand,
-            0,
-        )
-    } else {
-        gfx_preview::entry_preview_scene(
-            source,
-            &doc.file,
-            &entry,
-            Direction::Down,
-            NpcAction::Stand,
-            CharacterAction::Stand,
-            0,
-            0,
-            doc.iso_ground,
-            false,
-            false,
-        )
-        .unwrap_or_default()
-    };
-    let (view_w, view_h) = doc.preview_size;
-    let camera = paint_preview_camera(&scene, doc, kind, project, source, view_w, view_h);
-    ui[doc.preview].renderer_mut().set_scene(scene, camera);
-}
-
-/// Bounds of what a Paint preview must show: the frame's drawn sprites and
-/// the centre ground tile for an isometric stage.
-pub(crate) fn paint_preview_bounds(
-    scene: &Scene,
-    doc: &GfxPaintDocument,
-    kind: GfxDocKind,
-    project: &Project,
-    source: &AppBitmapSource,
-) -> Option<crate::editor::preview::SpriteBounds> {
-    let stage_scene = matches!(
-        kind,
-        GfxDocKind::Npc
-            | GfxDocKind::Paperdoll(_)
-            | GfxDocKind::Bodies
-            | GfxDocKind::Effect
-            | GfxDocKind::MapItem
-    ) || eostudio_core::gfx_usage::is_map_library(project, &doc.file);
-    let sprites: Vec<Sprite> = if stage_scene {
-        scene
-            .sprites
-            .iter()
-            .filter(|sprite| Some(sprite.src) != doc.iso_ground)
-            .cloned()
-            .collect()
-    } else {
-        scene.sprites.clone()
-    };
-    let mut bounds = crate::editor::preview::sprite_bounds(&sprites, source);
-    if stage_scene {
-        let anchor = crate::iso_stage::stage_anchor(220, 200);
-        let tile = crate::editor::preview::SpriteBounds {
-            min_x: f64::from(anchor.0),
-            min_y: f64::from(anchor.1),
-            max_x: f64::from(anchor.0 + 64),
-            max_y: f64::from(anchor.1 + 32),
-        };
-        bounds = Some(match bounds {
-            Some(bounds) => crate::editor::preview::SpriteBounds {
-                min_x: bounds.min_x.min(tile.min_x),
-                min_y: bounds.min_y.min(tile.min_y),
-                max_x: bounds.max_x.max(tile.max_x),
-                max_y: bounds.max_y.max(tile.max_y),
-            },
-            None => tile,
-        });
+    let scene = doc.client_state.scene();
+    let camera = doc.client_state.scene_camera();
+    ui[doc.client_view].renderer_mut().set_scene(scene, camera);
+    let animating = doc.client_state.playing;
+    if ui[doc.client_view].is_animating() != animating {
+        ui[doc.client_view].set_animating(animating);
     }
-    bounds
 }
 
-/// Chooses the largest whole-number zoom (100%, 200%, 300% ...) at which the
-/// frame and tile fit the preview viewport, centred on them.
-pub(crate) fn paint_preview_camera(
-    scene: &Scene,
-    doc: &GfxPaintDocument,
-    kind: GfxDocKind,
-    project: &Project,
-    source: &AppBitmapSource,
-    view_w: i32,
-    view_h: i32,
-) -> Camera {
-    let view_w = view_w.max(1);
-    let view_h = view_h.max(1);
-    let Some(bounds) = paint_preview_bounds(scene, doc, kind, project, source) else {
-        let scale = (f64::from(view_w) / 220.0)
-            .min(f64::from(view_h) / 200.0)
-            .clamp(0.25, 4.0);
-        let zoom_percent = ((scale * 100.0).round() as u16).clamp(25, 400);
-        let applied = f64::from(zoom_percent) / 100.0;
-        return Camera::at(
-            -(f64::from(view_w) - 220.0 * applied) / (2.0 * applied),
-            -(f64::from(view_h) - 200.0 * applied) / (2.0 * applied),
-            zoom_percent,
-        );
-    };
-    let factor = ((f64::from(view_w) / bounds.width().max(1.0))
-        .min(f64::from(view_h) / bounds.height().max(1.0))
-        + 1e-6)
-        .floor()
-        .clamp(1.0, 8.0);
-    let zoom_percent = (factor * 100.0) as u16;
-    let scale = f64::from(zoom_percent) / 100.0;
-    let centre_x = (bounds.min_x + bounds.max_x) / 2.0;
-    let centre_y = (bounds.min_y + bounds.max_y) / 2.0;
-    Camera::at(
-        centre_x - f64::from(view_w) / (2.0 * scale),
-        centre_y - f64::from(view_h) / (2.0 * scale),
-        zoom_percent,
-    )
-}
-
-/// Refreshes only the in-game preview panel of a Paint document, so outfit
-/// changes show there without disturbing the canvas or frame state.
+/// Refreshes the live Client View (outfit changes, frame switches and edits).
 pub(crate) fn refresh_paint_preview(
     ui: &mut Ui<Msg>,
     doc: &GfxPaintDocument,
     project: &Project,
     source: &AppBitmapSource,
 ) {
-    refresh_preview_with_project(ui, doc, project, source);
+    refresh_client_view(ui, doc, project, source);
 }
 
 fn update_paint_labels(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
@@ -1840,6 +1741,9 @@ fn update_paint_buttons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     if ui[doc.buttons.onion].is_checked() != doc.onion_skin {
         ui[doc.buttons.onion].set_checked(doc.onion_skin);
     }
+    if ui[doc.buttons.client_view].is_checked() != doc.client_view_visible {
+        ui[doc.buttons.client_view].set_checked(doc.client_view_visible);
+    }
     let len = doc.layers.len();
     ui[doc.buttons.layer_add].set_enabled(has_layer);
     ui[doc.buttons.layer_duplicate].set_enabled(has_layer);
@@ -1868,7 +1772,7 @@ fn refresh_paint_ui(
     draw_palette(ui, doc);
     draw_current_swatch(ui, doc);
     update_frame_grid_geometry(ui, doc);
-    refresh_preview_with_project(ui, doc, project, source);
+    refresh_client_view(ui, doc, project, source);
 }
 
 fn refresh_paint_colour_ui(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
@@ -2393,17 +2297,6 @@ pub fn reload_paint_document(
         })
         .unwrap_or_else(|| doc.current_frame.min(doc.frames.len().saturating_sub(1)));
     doc.current_frame = current;
-    let iso_needed = matches!(
-        GfxDocKind::for_library(&doc.file),
-        GfxDocKind::Npc
-            | GfxDocKind::Paperdoll(_)
-            | GfxDocKind::Bodies
-            | GfxDocKind::Effect
-            | GfxDocKind::MapItem
-    ) || eostudio_core::gfx_usage::is_map_library(project, &doc.file);
-    doc.iso_ground = iso_needed
-        .then(|| crate::iso_stage::ground_tile(project, source))
-        .flatten();
     doc.title = display::gfx_paint_title(Some(project), &doc.file, doc.entry_id);
     ensure_thumbs(doc, project, source);
     update_frame_strip_visibility(ui, doc);
@@ -2461,17 +2354,40 @@ pub fn layout_paint_document(
         .min((width - TOOL_STRIP_WIDTH - 80).max(160))
         .min(width);
     let tool_w = TOOL_STRIP_WIDTH.min(width);
-    let canvas_w = (width - tool_w - side_w).max(80);
-    doc.canvas_size = (canvas_w, height);
+    let content_w = (width - tool_w - side_w).max(80);
+    let divider_w = if doc.client_view_visible {
+        CLIENT_DIVIDER_WIDTH
+    } else {
+        0
+    };
+    let usable = if doc.client_view_visible {
+        (content_w - divider_w).max(20)
+    } else {
+        content_w
+    };
+    let min_pane = CLIENT_PANE_MIN.min(usable / 2);
+    let wanted =
+        ((i64::from(usable) * i64::from(doc.client_split_permille.min(1000))) / 1000) as i32;
+    let left_w = wanted.clamp(min_pane, (usable - min_pane).max(min_pane));
+    let right_w = (usable - left_w).max(0);
+    doc.canvas_size = (left_w, height);
+    doc.client_size = (right_w, height);
+    doc.client_split_px = left_w;
+    doc.client_split_span = usable;
     ui[doc.tool_strip].set_bounds(0, 0, tool_w, height);
     ui[doc.side_panel].set_bounds(width - side_w, 0, side_w, height);
-    ui[doc.canvas_host].set_bounds(tool_w, 0, canvas_w, height);
-    ui[doc.canvas].set_bounds(0, 0, canvas_w, height);
+    ui[doc.canvas_host].set_bounds(tool_w, 0, left_w, height);
+    ui[doc.canvas].set_bounds(0, 0, left_w, height);
+    let side_x = tool_w + left_w + divider_w;
+    ui[doc.client_panel].set_bounds(side_x, 0, right_w, height);
+    ui[doc.client_panel].set_visible(doc.client_view_visible);
+    ui[doc.client_divider].set_bounds(tool_w + left_w, 0, CLIENT_DIVIDER_WIDTH, height);
+    ui[doc.client_divider].set_visible(doc.client_view_visible);
+    ui[doc.client_view].set_bounds(0, 0, right_w, height);
+    draw_client_divider(ui, doc);
 
     let pad = 6;
     let inner_w = (side_w - pad * 2).max(100);
-    let mut preview_h = (height / 3).clamp(96, 150);
-    preview_h = preview_h.max(60);
     let palette_h = palette_height(doc);
     // Bottom-anchored colour section and layer buttons.
     let row_y = height - pad - 22;
@@ -2479,17 +2395,9 @@ pub fn layout_paint_document(
     let colours_y = palette_y - 12;
     let buttons_y = colours_y - 3 - 24;
     let layers_bottom = buttons_y - 2;
-    let preview_label_y = pad;
-    let preview_y = preview_label_y + 12;
-    let room_for_layers = layers_bottom - (preview_y + preview_h + 3 + 12);
-    if room_for_layers < 48 {
-        preview_h = (preview_h - (48 - room_for_layers)).max(60);
-    }
-    let layers_label_y = preview_y + preview_h + 3;
+    let layers_label_y = pad;
     let scroll_y = layers_label_y + 12;
     let layers_h = (layers_bottom - scroll_y).max(48);
-    ui[doc.preview].set_bounds(pad, preview_y, inner_w, preview_h);
-    doc.preview_size = (inner_w, preview_h);
     ui[doc.layers_scroll].set_bounds(pad, scroll_y, inner_w, layers_h);
     ui[doc.layers_buttons_panel].set_bounds(pad, buttons_y, inner_w, 24);
     doc.layers_scroll_size = (inner_w, layers_h);
@@ -2540,12 +2448,11 @@ pub fn layout_paint_document(
     draw_layers_canvas(ui, doc);
     draw_palette(ui, doc);
     draw_current_swatch(ui, doc);
-    ui[doc.preview_label].set_bounds(pad, preview_label_y, inner_w, 12);
     ui[doc.layers_label].set_bounds(pad, layers_label_y, inner_w, 12);
     ui[doc.colour_label].set_bounds(pad, colours_y, inner_w, 12);
     if doc.pending_fit {
         doc.pending_fit = false;
-        let fit = fit_zoom(doc, canvas_w, height).max(1);
+        let fit = fit_zoom(doc, left_w, height).max(1);
         if let Some(view) = doc.frames.get_mut(doc.current_frame).map(|f| &mut f.view) {
             view.zoom = fit;
             view.pan = Point::new(0, 0);
@@ -2558,6 +2465,25 @@ pub fn layout_paint_document(
     update_paint_buttons(ui, doc);
 }
 
+fn draw_client_divider(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+    let scheme = ui.scheme().clone();
+    let height = doc.client_size.1.max(1);
+    let canvas = doc.client_divider;
+    ui[canvas].draw(move |d| {
+        let full = Rect::new(0, 0, CLIENT_DIVIDER_WIDTH, height);
+        d.fill_rect(full, scheme.button_face);
+        d.fill_rect(Rect::new(0, 0, 1, height), scheme.button_shadow);
+        d.fill_rect(
+            Rect::new(CLIENT_DIVIDER_WIDTH - 1, 0, 1, height),
+            scheme.button_highlight,
+        );
+        let mid_y = (height / 2 - 12).max(4);
+        for offset in [0, 4, 8, 12] {
+            d.fill_rect(Rect::new(1, mid_y + offset, 1, 2), scheme.button_shadow);
+        }
+    });
+}
+
 /// Builds the paint canvas document for one graphics entry.
 #[allow(clippy::too_many_arguments)]
 pub fn build_gfx_paint_document(
@@ -2568,6 +2494,7 @@ pub fn build_gfx_paint_document(
     project: &Project,
     root: &str,
     source: &AppBitmapSource,
+    client_init: PaintClientInit,
 ) -> (Handle<DockPanel>, GfxPaintDocument) {
     let title = display::gfx_paint_title(Some(project), file, entry_id);
     let doc_key = DocKey::GfxPaint {
@@ -2698,6 +2625,16 @@ pub fn build_gfx_paint_document(
                     })
                 }
             }),
+    );
+    let client_view_button = ui.add(
+        options,
+        Button::new("Client View")
+            .toggle(true)
+            .checked(client_init.visible)
+            .accessible_name("Client View")
+            .hint("Show or hide the live client view")
+            .bounds(396, 4, 88, 22)
+            .on_toggle(|visible| Msg::Paint(PaintMsg::ClientView { visible })),
     );
 
     let strip_panel = ui.add(
@@ -2830,25 +2767,13 @@ pub fn build_gfx_paint_document(
             .bevel_outer(Bevel::Lowered)
             .bounds(760, 0, SIDE_WIDTH, 400),
     );
-    let preview = ui.add(
-        side_panel,
-        Viewport::new(SceneViewport::new(source.clone()))
-            .accessible_name("In Game Preview")
-            .bounds(8, 22, 212, 110),
-    );
-    let preview_label = ui.add(
-        side_panel,
-        Label::new("Preview")
-            .show_accel_char(false)
-            .bounds(8, 8, 212, 14),
-    );
     let layers_label = ui.add(
         side_panel,
         Label::new("Layers of This Frame")
             .show_accel_char(false)
-            .bounds(8, 132, 212, 14),
+            .bounds(8, 8, 212, 14),
     );
-    let layers_scroll = ui.add(side_panel, ScrollBox::new().bounds(8, 150, 212, 80));
+    let layers_scroll = ui.add(side_panel, ScrollBox::new().bounds(8, 20, 212, 260));
     let layer_mouse_key = doc_key.clone();
     let layer_key_key = doc_key.clone();
     let layers_canvas = ui.add(
@@ -3093,6 +3018,44 @@ pub fn build_gfx_paint_document(
             }),
     );
 
+    let client_divider = ui.add(
+        body,
+        Canvas::new()
+            .cursor_shape(Cursor::ResizeHorizontal)
+            .accessible_name("Canvas Divider")
+            .bounds(380, 0, CLIENT_DIVIDER_WIDTH, 400)
+            .on_mouse({
+                let doc = doc_key.clone();
+                move |event| match event.kind {
+                    MouseKind::Down(MouseButton::Left)
+                    | MouseKind::Move
+                    | MouseKind::Up(MouseButton::Left)
+                    | MouseKind::Leave => Some(Msg::Paint(PaintMsg::ClientDivider {
+                        doc: doc.clone(),
+                        event,
+                    })),
+                    _ => None,
+                }
+            }),
+    );
+    let client_panel = ui.add(
+        body,
+        Panel::new()
+            .bevel_outer(Bevel::Lowered)
+            .bounds(384, 0, 320, 400),
+    );
+    let client_callback_key = doc_key.clone();
+    let client_view = client_view::build_viewport(
+        ui,
+        client_panel,
+        source.clone(),
+        Arc::new(move |event| {
+            Msg::Paint(PaintMsg::ClientEvent {
+                doc: client_callback_key.clone(),
+                event,
+            })
+        }),
+    );
     let buttons = PaintButtons {
         tools: tool_buttons,
         zoom_in,
@@ -3101,6 +3064,7 @@ pub fn build_gfx_paint_document(
         flip_h,
         flip_v,
         onion,
+        client_view: client_view_button,
         layer_add: layer_buttons[0],
         layer_duplicate: layer_buttons[1],
         layer_delete: layer_buttons[2],
@@ -3127,8 +3091,14 @@ pub fn build_gfx_paint_document(
         focus: None,
         view_size: (0, 0),
         canvas_size: (320, 400),
-        preview_size: (212, 110),
-        layers_scroll_size: (212, 80),
+        client_size: (320, 400),
+        client_view_visible: client_init.visible,
+        client_split_permille: client_init.split_permille.clamp(0, 1000),
+        client_split_px: 0,
+        client_split_span: 0,
+        client_drag: None,
+        client_state: client_init.view,
+        layers_scroll_size: (212, 260),
         palette_width: 212,
         buttons,
         brush_label,
@@ -3147,14 +3117,15 @@ pub fn build_gfx_paint_document(
         current_swatch,
         hex_edit,
         more_button,
-        preview,
+        client_view,
+        client_panel,
+        client_divider,
         canvas_host,
         layers_buttons_panel,
         display_cache: None,
         cutout_cache: None,
         onion_cache: None,
         base_resource: None,
-        iso_ground: None,
         drag: None,
         drag_before_layers: None,
         drag_selection: None,
@@ -3176,7 +3147,6 @@ pub fn build_gfx_paint_document(
         frame_strip_user_height: None,
         frame_strip_initialized: false,
         pending_fit: true,
-        preview_label,
         layers_label,
         colour_label,
     };
@@ -3606,12 +3576,124 @@ impl App {
                 let project = open.project.clone();
                 if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
                     layout_paint_document(ui, paint, width, height);
-                    refresh_preview_with_project(ui, paint, &project, source);
+                    refresh_client_view(ui, paint, &project, source);
                     update_paint_labels(ui, paint);
                     update_paint_buttons(ui, paint);
                 }
             }
+            PaintMsg::ClientView { visible } => {
+                self.set_client_view_visible(ui, visible);
+            }
+            PaintMsg::ClientDivider { doc, event } => {
+                let mut changed = false;
+                let mut finished = false;
+                let mut permille = None;
+                if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
+                    match event.kind {
+                        MouseKind::Down(MouseButton::Left) => {
+                            paint.client_drag = Some((event.position.x, paint.client_split_px));
+                        }
+                        MouseKind::Move => {
+                            if let Some((start_x, start_px)) = paint.client_drag {
+                                let delta = event.position.x.saturating_sub(start_x);
+                                let span = paint.client_split_span.max(1);
+                                let min = CLIENT_PANE_MIN.min(span / 2);
+                                let new_px = (start_px + delta).clamp(min, (span - min).max(min));
+                                let next = ((i64::from(new_px) * 1000) / i64::from(span))
+                                    .clamp(0, 1000)
+                                    as u16;
+                                if next != paint.client_split_permille {
+                                    paint.client_split_permille = next;
+                                    permille = Some(next);
+                                    changed = true;
+                                }
+                            }
+                        }
+                        MouseKind::Up(MouseButton::Left) => {
+                            if paint.client_drag.take().is_some() {
+                                finished = true;
+                            }
+                        }
+                        MouseKind::Leave if paint.client_drag.is_none() => {}
+                        _ => {}
+                    }
+                    if changed {
+                        let (width, height) = paint.view_size;
+                        layout_paint_document(ui, paint, width, height);
+                    }
+                }
+                if let Some(permille) = permille {
+                    self.settings.paint_client_split = Some(permille);
+                }
+                if finished {
+                    self.save_settings(ui);
+                    let message = if let Some(paint) = paint_doc_ref(&self.documents, &doc) {
+                        format!(
+                            "Client View divider {}%",
+                            (paint.client_split_permille as i32 + 5) / 10
+                        )
+                    } else {
+                        "Client View divider moved".to_owned()
+                    };
+                    status::set_message(ui, self.status, message);
+                }
+            }
+            PaintMsg::ClientEvent { doc, event } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let project = open.project.clone();
+                let source = source.clone();
+                let Some(paint) = paint_doc_mut(&mut self.documents, &doc) else {
+                    return;
+                };
+                match event {
+                    ClientViewEvent::Resize { width, height } => {
+                        paint.client_state.view_size = (width.max(1), height.max(1));
+                    }
+                    _ => {}
+                }
+                refresh_client_view(ui, paint, &project, &source);
+            }
         }
+    }
+
+    /// Shows or hides the live Client View in every open Paint document and
+    /// remembers the choice in the user's settings.
+    pub(crate) fn set_client_view_visible(&mut self, ui: &mut Ui<Msg>, visible: bool) {
+        if self.settings.paint_client_view != visible {
+            self.settings.paint_client_view = visible;
+            self.save_settings(ui);
+        }
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        let source = self.bitmaps.clone();
+        for document in &mut self.documents {
+            let Some(paint) = document.paint.as_mut() else {
+                continue;
+            };
+            paint.client_view_visible = visible;
+            let (width, height) = paint.view_size;
+            if width > 0 && height > 0 {
+                layout_paint_document(ui, paint, width, height);
+            }
+            update_paint_buttons(ui, paint);
+            if let (Some(project), Some(source)) = (project.as_ref(), source.as_ref()) {
+                refresh_client_view(ui, paint, project, source);
+            }
+        }
+        self.refresh_commands(ui);
+        status::set_message(
+            ui,
+            self.status,
+            if visible {
+                "Client View shown"
+            } else {
+                "Client View hidden"
+            },
+        );
     }
 }
 #[derive(Debug, Clone)]
@@ -3887,7 +3969,7 @@ impl App {
                     invalidate_caches(paint);
                     update_paint_draft(&source, paint);
                     draw_checker_and_canvas(ui, paint);
-                    refresh_preview_with_project(ui, paint, &project, &source);
+                    refresh_client_view(ui, paint, &project, &source);
                 }
                 let changed = commit_current_layers(self, ui, key, before, "Cleared layer");
                 if !changed {
@@ -3919,7 +4001,7 @@ impl App {
                     update_paint_draft(&source, paint);
                     draw_checker_and_canvas(ui, paint);
                     draw_layers_canvas(ui, paint);
-                    refresh_preview_with_project(ui, paint, &project, &source);
+                    refresh_client_view(ui, paint, &project, &source);
                 }
                 commit_current_layers(
                     self,
@@ -4427,7 +4509,7 @@ impl App {
             update_paint_draft(&source, paint);
             draw_checker_and_canvas(ui, paint);
             draw_layers_canvas(ui, paint);
-            refresh_preview_with_project(ui, paint, &project, &source);
+            refresh_client_view(ui, paint, &project, &source);
             verb
         };
         commit_current_layers(self, ui, key, before, verb);
@@ -4494,7 +4576,7 @@ impl App {
             update_paint_draft(&source, paint);
             draw_checker_and_canvas(ui, paint);
             draw_layers_canvas(ui, paint);
-            refresh_preview_with_project(ui, paint, &project, &source);
+            refresh_client_view(ui, paint, &project, &source);
         }
         commit_current_layers(self, ui, key, before, "Reordered layers");
     }
@@ -4632,7 +4714,7 @@ impl App {
                 update_paint_draft(&source, paint);
                 draw_checker_and_canvas(ui, paint);
                 draw_layers_canvas(ui, paint);
-                refresh_preview_with_project(ui, paint, &project, &source);
+                refresh_client_view(ui, paint, &project, &source);
                 scroll_to_current_layer(ui, paint);
             }
         }
@@ -4680,7 +4762,7 @@ impl App {
             invalidate_caches(paint);
             update_paint_draft(&source, paint);
             draw_checker_and_canvas(ui, paint);
-            refresh_preview_with_project(ui, paint, &project, &source);
+            refresh_client_view(ui, paint, &project, &source);
         }
         commit_current_layers(self, ui, key, before, "Deleted selection");
     }
@@ -4751,7 +4833,7 @@ impl App {
             invalidate_caches(paint);
             update_paint_draft(&source, paint);
             draw_checker_and_canvas(ui, paint);
-            refresh_preview_with_project(ui, paint, &project, &source);
+            refresh_client_view(ui, paint, &project, &source);
         }
         let verb = "Cut selection";
         if !commit_current_layers(self, ui, key, before, verb) {
@@ -4817,7 +4899,7 @@ impl App {
                 invalidate_caches(paint);
                 update_paint_draft(&source, paint);
                 draw_checker_and_canvas(ui, paint);
-                refresh_preview_with_project(ui, paint, &project, &source);
+                refresh_client_view(ui, paint, &project, &source);
             }
             changed
         };
@@ -4969,7 +5051,7 @@ impl App {
                         paint.display_cache = None;
                         update_paint_draft(&source, paint);
                         draw_checker_and_canvas(ui, paint);
-                        refresh_preview_with_project(ui, paint, &project, &source);
+                        refresh_client_view(ui, paint, &project, &source);
                     } else if panning {
                         draw_checker_and_canvas(ui, paint);
                     }
@@ -5145,7 +5227,7 @@ impl App {
                                     invalidate_caches(paint);
                                     update_paint_draft(&source, paint);
                                     draw_checker_and_canvas(ui, paint);
-                                    refresh_preview_with_project(ui, paint, &project, &source);
+                                    refresh_client_view(ui, paint, &project, &source);
                                 } else {
                                     let before_layers = paint.layers.clone();
                                     if let Some(state) = paint.layers.get_mut(layer_index) {
@@ -5175,7 +5257,7 @@ impl App {
                                         paint.display_cache = None;
                                         update_paint_draft(&source, paint);
                                         draw_checker_and_canvas(ui, paint);
-                                        refresh_preview_with_project(ui, paint, &project, &source);
+                                        refresh_client_view(ui, paint, &project, &source);
                                         update_paint_status(ui, self.status, paint);
                                     }
                                 }
@@ -5205,7 +5287,7 @@ impl App {
                                     invalidate_caches(paint);
                                     update_paint_draft(&source, paint);
                                     draw_checker_and_canvas(ui, paint);
-                                    refresh_preview_with_project(ui, paint, &project, &source);
+                                    refresh_client_view(ui, paint, &project, &source);
                                 } else {
                                     status::set_message(ui, self.status, "Nothing to fill");
                                 }
@@ -5275,7 +5357,7 @@ impl App {
                                     invalidate_caches(paint);
                                     update_paint_draft(&source, paint);
                                     draw_checker_and_canvas(ui, paint);
-                                    refresh_preview_with_project(ui, paint, &project, &source);
+                                    refresh_client_view(ui, paint, &project, &source);
                                 } else {
                                     let before_layers = paint.layers.clone();
                                     let Some(state) = paint.layers.get(paint.selected) else {
@@ -5418,7 +5500,7 @@ impl App {
                             }
                             invalidate_caches(paint);
                             draw_checker_and_canvas(ui, paint);
-                            refresh_preview_with_project(ui, paint, &project, &source);
+                            refresh_client_view(ui, paint, &project, &source);
                         }
                         ScrollZoomAction::None => {}
                     }
@@ -5474,7 +5556,7 @@ fn after_zoom_change(
     update_paint_labels(ui, doc);
     update_paint_buttons(ui, doc);
     draw_checker_and_canvas(ui, doc);
-    refresh_preview_with_project(ui, doc, project, source);
+    refresh_client_view(ui, doc, project, source);
 }
 
 fn frame_neighbour(doc: &GfxPaintDocument, current: usize, key: bevel::Key) -> Option<usize> {

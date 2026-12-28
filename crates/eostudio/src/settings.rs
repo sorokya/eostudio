@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::client_view::ClientPlace;
 use crate::map_doc::{MapPosition, MapViewState};
 use crate::outfit::OutfitSettings;
 
@@ -70,6 +71,26 @@ fn default_true() -> bool {
     true
 }
 
+fn default_body_strength() -> u8 {
+    40
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
+/// Remembered Client View choices for one project (place, grid and zoom),
+/// stored with the user's settings rather than in the project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaintClientPrefs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<ClientPlace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<u16>,
+}
+
 /// The user's settings file contents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -118,9 +139,32 @@ pub struct Settings {
     /// Quest editor side panel visibility and width per project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub quest_side_panels: BTreeMap<String, QuestPanelPrefs>,
-    /// Equipment-preview outfit (chosen worn items and appearance) per project.
+    /// Remembered equipment-preview outfit (chosen worn items and appearance) per project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_outfits: BTreeMap<String, OutfitSettings>,
+    /// Whether Paint shows the live Client View beside the canvas (on by default).
+    #[serde(default = "default_true")]
+    pub paint_client_view: bool,
+    /// Remembered Client View divider position in thousandths of the split area
+    /// (`None` uses 50/50).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint_client_split: Option<u16>,
+    /// Remembered Client View place, grid and zoom per project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub paint_client_projects: BTreeMap<String, PaintClientPrefs>,
+    /// Whether Paint shows the see-through character body behind worn art.
+    #[serde(default = "default_true")]
+    pub paint_show_body: bool,
+    /// Body opacity strength in percent (10..=100, default 40).
+    #[serde(default = "default_body_strength")]
+    pub paint_body_strength: u8,
+    /// Chosen body skin row (0-based; default 0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub paint_body_skin: i64,
+    /// Explicit body gender when one picture serves both (None defaults by
+    /// graphic kind).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint_body_male: Option<bool>,
     /// Remembered Problems dock height in logical pixels (`None` uses the 120 px default).
     #[serde(default)]
     pub problems_dock_height: Option<i32>,
@@ -182,6 +226,13 @@ impl Default for Settings {
             project_workspace: BTreeMap::new(),
             quest_side_panels: BTreeMap::new(),
             project_outfits: BTreeMap::new(),
+            paint_client_view: true,
+            paint_client_split: None,
+            paint_client_projects: BTreeMap::new(),
+            paint_show_body: true,
+            paint_body_strength: default_body_strength(),
+            paint_body_skin: 0,
+            paint_body_male: None,
             problems_dock_height: None,
             strings_detail_height: None,
             map_view: MapViewState::default(),
@@ -432,6 +483,14 @@ impl Settings {
         } else {
             self.project_outfits.insert(project.to_owned(), outfit);
         }
+    }
+
+    /// Remembered Client View prefs for `project`.
+    pub fn paint_client_for(&self, project: &str) -> PaintClientPrefs {
+        self.paint_client_projects
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Remembered editor tabs for `project`.

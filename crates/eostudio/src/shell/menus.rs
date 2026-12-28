@@ -112,6 +112,8 @@ pub mod view {
     // Separator at 23.
     pub const BACK: usize = 24;
     pub const FORWARD: usize = 25;
+    // Separator at 26.
+    pub const CLIENT_VIEW: usize = 27;
 }
 
 /// Project submenu item indices.
@@ -255,7 +257,9 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(command(CommandId::CommandPalette))
                 .separator()
                 .item(command(CommandId::Back))
-                .item(command(CommandId::Forward)),
+                .item(command(CommandId::Forward))
+                .separator()
+                .item(command(CommandId::ClientView)),
         )
         .submenu(
             "&Project",
@@ -546,6 +550,18 @@ pub fn set_insert_reference_command(ui: &mut Ui<Msg>, form: FormId, enabled: boo
         && let Some(item) = items.items_mut().get_mut(edit::INSERT_REFERENCE)
     {
         item.set_enabled(enabled);
+    }
+}
+
+/// Updates the View > Client View check mark for Paint's live client view.
+pub fn set_client_view_check(ui: &mut Ui<Msg>, form: FormId, checked: bool) {
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::VIEW))
+        .and_then(MenuItem::submenu_mut)
+        && let Some(item) = items.items_mut().get_mut(view::CLIENT_VIEW)
+    {
+        item.set_checked(checked);
     }
 }
 

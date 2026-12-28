@@ -5,7 +5,6 @@ use eostudio_core::edit::GfxSnapshot;
 use eostudio_core::project::NativeFs;
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::{decode_png, encode_png};
-use eostudio_render::Camera;
 
 use crate::gfx_paint_doc::GfxPaintDocument;
 use crate::msg::{
@@ -107,13 +106,6 @@ fn pixel(image: &Rgba8Image, x: u32, y: u32) -> [u8; 4] {
         image.pixels[at + 2],
         image.pixels[at + 3],
     ]
-}
-
-fn raster_preview(h: &mut Harness<App>, key: &DocKey) -> Vec<u8> {
-    let preview = paint_doc(h, key).preview;
-    let source = h.app().bitmaps.clone().expect("bitmap source");
-    let scene = h.ui()[preview].renderer().scene().clone();
-    eostudio_render::rasterise(&scene, &source, 220, 200, Camera::identity()).pixels
 }
 
 fn open_paint(h: &mut Harness<App>, file: &str, id: u32) -> DocKey {
@@ -325,13 +317,10 @@ fn r3_paint_single_layer_round_trip_is_identical_and_writes_no_layer_file() {
     };
     let key = open_paint(&mut h, "gfx025", 1);
     let original_png = project_png(&h, "gfx025", 101);
-    let before_preview = raster_preview(&mut h, &key);
     paint_pixel_click(&mut h, &key, 4, 5);
     let painted = project_image(&h, "gfx025", 101);
     // Frame 0 of the 68x32 spell icon starts at (0,0).
     assert_eq!(pixel(&painted, 4, 5), [255, 0, 0, 255]);
-    let after_preview = raster_preview(&mut h, &key);
-    assert_ne!(before_preview, after_preview, "preview updates live");
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();
     assert!(!h.app().documents[doc_index(&h, &key)].dirty);
@@ -2067,7 +2056,7 @@ fn assert_layout(h: &Harness<App>, key: &DocKey, width: u32, height: u32, label:
     let mut rects: Vec<(&str, bevel::Rect)> = Vec::new();
     let handles = [
         ("canvas", h.widget_rect(paint.canvas)),
-        ("preview", h.widget_rect(paint.preview)),
+        ("client view", h.widget_rect(paint.client_view)),
         ("layers list", h.widget_rect(paint.layers_canvas)),
         ("palette", h.widget_rect(paint.palette_canvas)),
         ("current swatch", h.widget_rect(paint.current_swatch)),
@@ -2094,8 +2083,7 @@ fn assert_layout(h: &Harness<App>, key: &DocKey, width: u32, height: u32, label:
     // Main regions do not overlap.
     let by_name = |name: &str| rects.iter().find(|(n, _)| *n == name).unwrap().1;
     let canvas = by_name("canvas");
-    let preview = by_name("preview");
-    let palette = by_name("palette");
+    let client_view = by_name("client view");
     let frame_grid = by_name("frame grid");
     let tool_strip = by_name("tool strip");
     let frame_strip = h
@@ -2103,11 +2091,11 @@ fn assert_layout(h: &Harness<App>, key: &DocKey, width: u32, height: u32, label:
         .expect("frame strip visible");
     assert!(canvas.x >= tool_strip.x + tool_strip.width);
     assert!(
-        canvas.right() <= preview.x,
-        "canvas left of side column: {canvas:?} {preview:?}"
+        canvas.right() <= client_view.x,
+        "canvas left of the client view: {canvas:?} {client_view:?}"
     );
     assert!(canvas.bottom() <= frame_strip.y || frame_strip.y <= canvas.y);
-    assert!(preview.y + preview.height <= palette.y);
+    assert!(client_view.y + client_view.height <= height as i32);
     // The canvas keeps most of the document body height at 1024x768.
     if label == "1024" {
         assert!(
@@ -2888,25 +2876,6 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
         "pure black on a hat is a cut-out that hides the hair"
     );
 
-    // The preview composes the character into one hidden sheet cell and blits
-    // it with the black key, not as separate PixelKeyed layer sprites.
-    let preview = paint_doc(&h, &key).preview;
-    let scene = h.ui()[preview].renderer().scene().clone();
-    assert!(
-        scene
-            .sprites
-            .iter()
-            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
-        "hat preview draws the composed character cell"
-    );
-    assert!(
-        scene
-            .sprites
-            .iter()
-            .all(|sprite| !matches!(sprite.blend, eostudio_render::Blend::PixelKeyed)),
-        "the finished cell uses the black key, not PixelKeyed layers"
-    );
-
     // Black from the palette paints the cut-out; the eraser paints the (1,32)
     // see-through key colour.
     let frame_index = paint_doc(&h, &key).current_frame;
@@ -3592,26 +3561,32 @@ fn r3_paint_with_tree_250_and_closed_problems_gives_room_to_the_canvas() {
     let _ = h.render();
     let key = open_paint(&mut h, "gfx021", 7);
     let _ = h.render();
-    let (canvas_before, joint_width, strip_before, doc_width) = {
+    let (canvas_before, client_before, joint_width, strip_before, doc_width) = {
         let paint = paint_doc(&h, &key);
         let canvas = h.widget_rect(paint.canvas).expect("canvas");
+        let client = h.widget_rect(paint.client_panel).expect("client view");
         let tool = h.widget_rect(paint.tool_strip).expect("tools");
         let side = h.widget_rect(paint.side_panel).expect("side");
         let strip = h.widget_rect(paint.frame_strip).expect("strip");
         (
             canvas,
+            client,
             tool.width + side.width,
             strip.height,
-            canvas.width + tool.width + side.width,
+            canvas.width + client.width + tool.width + side.width,
         )
     };
     assert!(
-        canvas_before.width > joint_width,
-        "canvas is the largest horizontal part with a 250 px tree: {canvas_before:?} vs tool+side {joint_width}"
+        (canvas_before.width - client_before.width).abs() <= 2,
+        "canvas and Client View split the room half and half: {canvas_before:?} / {client_before:?}"
     );
     assert!(
-        canvas_before.width * 2 > doc_width,
-        "canvas takes more than half the paint width with a 250 px tree: {canvas_before:?} of {doc_width}"
+        canvas_before.width + client_before.width > joint_width,
+        "the canvas and Client View together are the largest horizontal part with a 250 px tree: {canvas_before:?} + {client_before:?} vs tool+side {joint_width}"
+    );
+    assert!(
+        (canvas_before.width + client_before.width) * 2 > doc_width,
+        "canvas and Client View together take more than half the paint width with a 250 px tree: {canvas_before:?} + {client_before:?} of {doc_width}"
     );
     for id in [
         crate::shell::dock::PROBLEMS_ID,
@@ -3667,156 +3642,6 @@ fn r3_paint_wide_frame_grid_scrolls_sideways_only_when_needed() {
         grid.0 > scroll.width - 4,
         "a long sheet scrolls sideways when its columns exceed the strip: {grid:?} in {scroll:?}"
     );
-}
-
-#[test]
-fn r6_paint_preview_shows_project_outfit_and_paints_live() {
-    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r6-paint-outfit") else {
-        eprintln!(
-            "skipping r6_paint_preview_shows_project_outfit_and_paints_live: test data is missing"
-        );
-        return;
-    };
-    let source = h.app().bitmaps.clone().expect("bitmap source");
-    let armor_key =
-        super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Armor)
-            .into_iter()
-            .next()
-            .expect("an armor item");
-    let hat_key =
-        super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Hat)
-            .into_iter()
-            .next()
-            .expect("a hat item");
-    let hat_value = {
-        let record = &project.tables["items"][&hat_key];
-        eostudio_render::doll_from_item(
-            record,
-            project.schema("items").expect("items schema"),
-            eostudio_render::EquipSlot::Hat,
-        )
-        .expect("hat doll graphic")
-        .value
-    };
-    let paint_key = open_paint(&mut h, "gfx015", hat_value as u32);
-    let paint_preview = paint_doc(&h, &paint_key).preview;
-    let scene = h.ui()[paint_preview].renderer().scene().clone();
-    assert!(
-        scene
-            .sprites
-            .iter()
-            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
-        "paint preview draws the composed character cell"
-    );
-    let before_outfit = raster_preview(&mut h, &paint_key);
-
-    // Choosing a different worn piece in the item preview updates an already
-    // open Paint preview to show the full outfit.
-    let item_doc = m47_v1_open_record(&mut h, "items", &hat_key);
-    let _ = h.render();
-    super::items::pick_outfit_with_picker(
-        &mut h,
-        &item_doc,
-        &project,
-        crate::outfit::OutfitSlot::Armor,
-        &armor_key,
-    );
-    let _ = h.render();
-    let after_outfit = raster_preview(&mut h, &paint_key);
-    assert_ne!(
-        after_outfit, before_outfit,
-        "Paint preview shows the selected armor piece"
-    );
-
-    // Painting the current paperdoll sheet updates the in-game preview as the
-    // stroke is in progress, with the rest of the outfit still worn.
-    let frame = paint_doc(&h, &paint_key).frames[0].rect;
-    let from = (1u32, frame.height / 2);
-    let to = (frame.width.saturating_sub(2), frame.height / 2);
-    let a = paint_doc(&h, &paint_key).canvas_point_for_pixel(from.0, from.1);
-    let b = paint_doc(&h, &paint_key).canvas_point_for_pixel(to.0, to.1);
-    send_mouse(
-        &mut h,
-        &paint_key,
-        MouseKind::Down(bevel::MouseButton::Left),
-        a,
-        bevel::MouseButton::Left,
-    );
-    send_mouse(
-        &mut h,
-        &paint_key,
-        MouseKind::Move,
-        b,
-        bevel::MouseButton::Left,
-    );
-    let _ = h.render();
-    let during_stroke = raster_preview(&mut h, &paint_key);
-    assert_ne!(
-        during_stroke, after_outfit,
-        "painted pixels update the Paint preview live"
-    );
-    send_mouse(
-        &mut h,
-        &paint_key,
-        MouseKind::Up(bevel::MouseButton::Left),
-        b,
-        bevel::MouseButton::Left,
-    );
-    let _ = h.render();
-}
-
-#[test]
-fn r5_paint_preview_uses_largest_whole_zoom_for_frame_and_tile() {
-    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
-        let Some((mut h, _temp, _hooks, project)) =
-            open_review_project(&format!("r5-paint-preview-zoom-{label}"), width, height)
-        else {
-            eprintln!("skipping r5_paint_preview_uses_largest_whole_zoom: test data is missing");
-            return;
-        };
-        let id = if project.gfx_ids("gfx021").contains(&7) {
-            7
-        } else {
-            project.gfx_ids("gfx021").into_iter().next().unwrap_or(1)
-        };
-        let key = open_paint(&mut h, "gfx021", id);
-        let _ = h.render();
-        let preview = paint_doc(&h, &key).preview;
-        let preview_rect = h.widget_rect(preview).expect("paint preview visible");
-        let source = h.app().bitmaps.clone().expect("bitmap source");
-        let project = h.app().open.as_ref().expect("open").project.clone();
-        let camera = h.ui()[preview].renderer().camera();
-        let scene = h.ui()[preview].renderer().scene().clone();
-        let bounds = {
-            let paint = paint_doc(&h, &key);
-            let kind = crate::gfx_doc::GfxDocKind::for_library(&paint.file);
-            crate::gfx_paint_doc::paint_preview_bounds(&scene, paint, kind, &project, &source)
-        }
-        .expect("preview frame and tile bounds");
-        let view = (preview_rect.width, preview_rect.height);
-        let zoom = camera.zoom_percent();
-        assert_eq!(
-            zoom % 100,
-            0,
-            "{label}: preview uses a whole zoom, not {zoom}%"
-        );
-        let factor = f64::from(zoom) / 100.0;
-        assert!(
-            factor >= 2.0,
-            "{label}: the Crow preview is zoomed in to fit the frame and tile instead of staying tiny: {zoom}% in {view:?}, bounds {bounds:?}"
-        );
-        assert!(
-            bounds.width() * factor <= f64::from(view.0) + 0.01
-                && bounds.height() * factor <= f64::from(view.1) + 0.01,
-            "{label}: frame and tile fit at {zoom}%: bounds {bounds:?}, view {view:?}"
-        );
-        let next = f64::from(zoom + 100) / 100.0;
-        assert!(
-            bounds.width() * next > f64::from(view.0) + 0.01
-                || bounds.height() * next > f64::from(view.1) + 0.01,
-            "{label}: {zoom}% is the largest whole zoom that fits, not {next}x: bounds {bounds:?}, view {view:?}"
-        );
-    }
 }
 
 #[test]
@@ -4026,4 +3851,97 @@ fn r7_saving_unchanged_graphics_with_backdrops_keeps_identical_bytes() {
             "opening Paint and saving leaves no dirty document"
         );
     }
+}
+
+#[test]
+fn r7_paint_client_view_sits_beside_canvas_on_by_default() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r7-client-view-layout") else {
+        eprintln!(
+            "skipping r7_paint_client_view_sits_beside_canvas_on_by_default: test data is missing"
+        );
+        return;
+    };
+    let key = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    assert!(
+        h.find::<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>("In Game Preview")
+            .is_none(),
+        "the small Preview box in the right column is gone"
+    );
+    assert!(
+        h.find::<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>("Client View")
+            .is_some(),
+        "a real Client View sits beside the canvas by default"
+    );
+    let button = h
+        .find::<Button<Msg>>("Client View")
+        .expect("Paint toolbar has a Client View button");
+    let (canvas_before, client_before, divider, layers_rect, side_rect) = {
+        let paint = paint_doc(&h, &key);
+        (
+            h.widget_rect(paint.canvas).expect("canvas"),
+            h.widget_rect(paint.client_panel).expect("client panel"),
+            h.widget_rect(paint.client_divider).expect("divider"),
+            h.widget_rect(paint.layers_scroll).expect("layers"),
+            h.widget_rect(paint.side_panel).expect("side panel"),
+        )
+    };
+    assert!(
+        (canvas_before.width - client_before.width).abs() <= 2,
+        "canvas and client view split half and half: {canvas_before:?} / {client_before:?}"
+    );
+    assert!(
+        layers_rect.y - side_rect.y <= 24 && layers_rect.height >= side_rect.height / 2,
+        "the layers list takes the removed Preview box's room: {layers_rect:?} in {side_rect:?}"
+    );
+    // Dragging the divider resizes both sides and saves the position.
+    let from = Point::new(divider.x + divider.width / 2, divider.y + 120);
+    let to = Point::new(from.x - 36, from.y);
+    h.drag(from, to);
+    let _ = h.render();
+    let canvas_after = h.widget_rect(paint_doc(&h, &key).canvas).expect("canvas");
+    let client_after = h
+        .widget_rect(paint_doc(&h, &key).client_panel)
+        .expect("client panel");
+    assert!(
+        canvas_after.width + 24 <= canvas_before.width
+            && client_after.width >= client_before.width + 24,
+        "dragging the divider left narrows the canvas and widens Client View: {canvas_before:?}/{client_before:?} -> {canvas_after:?}/{client_after:?}"
+    );
+    let saved_split = h
+        .app()
+        .settings
+        .paint_client_split
+        .expect("divider position saved in settings");
+    assert_eq!(
+        crate::settings::Settings::load().paint_client_split,
+        Some(saved_split)
+    );
+    // The button and View menu command toggle the view and remember it.
+    h.click_widget(button);
+    let _ = h.render();
+    assert!(
+        !h.app().settings.paint_client_view,
+        "button hides Client View"
+    );
+    let client_handle = paint_doc(&h, &key).client_panel;
+    assert!(
+        h.widget_rect(client_handle).is_none(),
+        "the client panel is hidden"
+    );
+    assert!(
+        !crate::settings::Settings::load().paint_client_view,
+        "off state is saved in settings"
+    );
+    h.send(Msg::View(ViewMsg::ToggleClientView));
+    let _ = h.render();
+    assert!(
+        h.app().settings.paint_client_view,
+        "View command shows it again"
+    );
+    let client_handle = paint_doc(&h, &key).client_panel;
+    assert!(
+        h.widget_rect(client_handle).is_some(),
+        "the client panel is visible again"
+    );
 }

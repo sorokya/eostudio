@@ -944,6 +944,20 @@ pub enum PaintMsg {
         width: i32,
         height: i32,
     },
+    /// Toggle the live Client View beside the canvas.
+    ClientView {
+        visible: bool,
+    },
+    /// Pointer events on the divider between the canvas and Client View.
+    ClientDivider {
+        doc: DocKey,
+        event: MouseEvent,
+    },
+    /// Events from the live Client View viewport.
+    ClientEvent {
+        doc: DocKey,
+        event: crate::client_view::ClientViewEvent,
+    },
 }
 
 /// How the Add Entry dialog will create the new graphics entry.
@@ -1748,6 +1762,8 @@ pub enum ViewMsg {
     ToggleMapWalkability,
     ToggleMapAnimate,
     ToggleMapOverlays,
+    /// Toggle the live Client View in Paint.
+    ToggleClientView,
     /// Main toolbar map tool radio buttons.
     MapTool(Tool),
     /// Main toolbar Brush shape dropdown preset.
