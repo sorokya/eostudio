@@ -2100,7 +2100,7 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
             StringsMode::Group { .. } => grid_col_for_canonical(doc, col).unwrap_or(1),
             _ => col.min(column_count - 1),
         };
-        let grid_col = grid_col.min(column_count.saturating_sub(1).max(0));
+        let grid_col = grid_col.min(column_count.saturating_sub(1));
         ui[doc.grid].select(Some((row, grid_col)));
     } else {
         ui[doc.grid].select(None);

@@ -1357,14 +1357,12 @@ fn find_type_option(schema: &Schema, text: &str) -> Option<(String, FieldType)> 
     let ty = if value.starts_with("int") {
         if let Some(max) = whole_number_max_for(&value) {
             FieldType::Int { min: 0, max }
-        } else if let Some(nested) = value
-            .strip_prefix("int(")
-            .and_then(|rest| rest.strip_suffix(')'))
-        {
+        } else {
+            let nested = value
+                .strip_prefix("int(")
+                .and_then(|rest| rest.strip_suffix(')'))?;
             let (min, max) = parse_bounds(nested)?;
             FieldType::Int { min, max }
-        } else {
-            return None;
         }
     } else if value == "string" {
         FieldType::String { max_length: 252 }
@@ -1397,11 +1395,11 @@ pub(crate) fn parse_type_change(
     if let Some(max) = whole_number_max_for(trimmed) {
         return Ok(FieldType::Int { min: 0, max });
     }
-    if trimmed.starts_with("int(") {
-        if let Some((value, ty)) = find_type_option(schema, trimmed) {
-            let _ = value;
-            return Ok(ty);
-        }
+    if trimmed.starts_with("int(")
+        && let Some((value, ty)) = find_type_option(schema, trimmed)
+    {
+        let _ = value;
+        return Ok(ty);
     }
     if trimmed == "string" || trimmed.starts_with("string(") || trimmed.starts_with("string:") {
         let max_length = match &field.ty {
@@ -3083,7 +3081,7 @@ fn add_field_option(
                         dialog.type_before_ref = Some(dialog.type_value.clone());
                     }
                     dialog.type_value = WHOLE_NUMBER_OPTIONS[3].0.to_owned();
-                } else if was_empty == false && now_empty {
+                } else if !was_empty && now_empty {
                     dialog.type_value = dialog
                         .type_before_ref
                         .take()

@@ -4844,8 +4844,8 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
             let mut edf = edf_project_from_toml(dutch, &bytes).expect("parse Dutch");
             // Row 0 message missing; row 1 title/message missing; row 5 title text, message missing.
             edf.lines[1].clear();
-            edf.lines[1 * 2].clear();
-            edf.lines[1 * 2 + 1].clear();
+            edf.lines[2].clear();
+            edf.lines[3].clear();
             edf.lines[5 * 2] = "Zeldzaam".to_owned();
             edf.lines[5 * 2 + 1] = String::new();
             let updated = edf_project_to_toml(&edf).expect("serialise Dutch");
@@ -4959,7 +4959,7 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
     );
     assert_eq!(h.ui()[grid].rows(), count_before);
     assert_eq!(
-        project_edf(&current_project(&h), "strings/dat007.toml").lines[1 * 2 + 1],
+        project_edf(&current_project(&h), "strings/dat007.toml").lines[3],
         "Een hele zin die in dezelfde rij landt.",
         "the whole sentence lands in the same row"
     );
