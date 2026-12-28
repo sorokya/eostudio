@@ -943,6 +943,7 @@ fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport) {
             table,
             fields: Vec::new(),
             refresh_tree: true,
+            refresh: eostudio_core::schema_edit::SchemaRefresh::Full,
         });
     }
     if let Some(bitmaps) = app.bitmaps.as_ref()

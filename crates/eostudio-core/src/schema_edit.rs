@@ -77,6 +77,16 @@ impl From<Vec<String>> for SchemaFieldPath {
     }
 }
 
+/// What a schema document needs to redraw after a command. Metadata edits only
+/// change the description box or one field's row and detail form, while
+/// structural edits rebuild the cached options and layout lookups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaRefresh {
+    Full,
+    Description,
+    Field(SchemaFieldPath),
+}
+
 impl fmt::Display for SchemaFieldPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0.join("."))
@@ -1359,6 +1369,20 @@ impl SchemaCommand {
                 | SchemaOperation::RenameGroup { .. }
                 | SchemaOperation::ChangeBounds { .. }
         )
+    }
+
+    /// The smallest schema-document refresh that shows the result of this
+    /// command. Group metadata still needs the full refresh because it can
+    /// change the group option list and group grid; defaults, bounds and
+    /// conditions need it because the Sample Record page encodes with them.
+    pub fn refresh_kind(&self) -> SchemaRefresh {
+        match &self.operation {
+            SchemaOperation::SetDescription { .. } => SchemaRefresh::Description,
+            SchemaOperation::SetHints { path, hints } if hints.group.is_none() => {
+                SchemaRefresh::Field(path.clone())
+            }
+            _ => SchemaRefresh::Full,
+        }
     }
 
     pub fn touched_fields(&self) -> Vec<SchemaFieldPath> {
@@ -5132,6 +5156,11 @@ mod tests {
 
         // A valid bounds change applies and reverts cleanly.
         let widened = SchemaCommand::change_bounds(&project, "items", "spec2", 0, 252).unwrap();
+        assert_eq!(
+            widened.refresh_kind(),
+            SchemaRefresh::Full,
+            "the Sample Record page encodes with the field's bounds"
+        );
         assert_round_trip(&mut project, &widened);
     }
 
