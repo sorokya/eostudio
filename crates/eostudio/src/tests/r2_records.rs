@@ -5,7 +5,7 @@ use super::harness::*;
 use crate::dialogs::bulk_edit::{BulkEditDialog, BulkWidget};
 use crate::display;
 use crate::msg::{BulkMsg, BulkNumberOp};
-use bevel::PickList;
+use bevel::{ListView, PickList};
 use eostudio_core::record::Value;
 
 fn open_r2_project(
@@ -69,6 +69,24 @@ fn first_npc_key(project: &Project) -> Key {
         .and_then(|records| records.keys().next())
         .expect("an NPC")
         .clone()
+}
+
+fn preview_rows(
+    h: &mut Harness<App>,
+    preview: Handle<ListView<Msg>>,
+) -> Vec<(String, String, String, String)> {
+    let len = h.ui()[preview].len();
+    (0..len)
+        .map(|row| {
+            let item = h.ui()[preview].item(row);
+            (
+                item.text(0).to_owned(),
+                item.text(1).to_owned(),
+                item.text(2).to_owned(),
+                item.text(3).to_owned(),
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -1565,15 +1583,23 @@ fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
             let dialog: &BulkEditDialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
             (dialog.preview, dialog.ok_button)
         };
-        let preview = h.ui()[preview_handle].text().to_owned();
-        assert!(
-            preview.contains("\u{2192} 4"),
-            "preview shows the clamped after value: {preview}"
+        let headings: Vec<String> = h.ui()[preview_handle]
+            .columns()
+            .iter()
+            .map(|column| column.caption().to_owned())
+            .collect();
+        assert_eq!(
+            headings,
+            ["Record", "Field", "Before", "After"],
+            "the preview is a real list with named columns"
         );
+        let rows = preview_rows(&mut h, preview_handle);
         assert!(
-            preview.contains('\n'),
-            "preview lists each changed record: {preview}"
+            rows.iter()
+                .any(|(_, field, _, after)| field == "Stat group" && after == "4"),
+            "preview lists each changed record with the clamped after value: {rows:?}"
         );
+        assert!(rows.len() >= 2, "preview lists every changed row: {rows:?}");
         assert!(h.ui()[ok].is_enabled());
     }
     h.send(Msg::Bulk(BulkMsg::Apply));
@@ -1599,7 +1625,7 @@ fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
     };
     let class_name = display::record_name(&project, "classes", &key1);
     open_bulk(&mut h, "classes");
-    h.send(Msg::Bulk(BulkMsg::Filter(class_name)));
+    h.send(Msg::Bulk(BulkMsg::Filter(class_name.clone())));
     settle(&mut h);
     let row = {
         let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
@@ -1630,10 +1656,14 @@ fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
     let expected_percent = old_str + old_str * 50 / 100;
     {
         let preview_handle = h.app().bulk_edit_dialog.as_ref().expect("dialog").preview;
-        let preview = h.ui()[preview_handle].text().to_owned();
+        let rows = preview_rows(&mut h, preview_handle);
         assert!(
-            preview.contains(&format!("{old_str} \u{2192} {expected_percent}")),
-            "percent preview shows before and after: {preview}"
+            rows.iter().any(|(_, field, before, after)| {
+                field == "STR"
+                    && before == &old_str.to_string()
+                    && after == &expected_percent.to_string()
+            }),
+            "percent preview shows before and after in separate columns: {rows:?}"
         );
     }
     h.send(Msg::Bulk(BulkMsg::IntOp {
@@ -1647,10 +1677,12 @@ fn r2_records_bulk_shift_range_type_level_filters_and_number_ops_preview() {
     settle(&mut h);
     {
         let preview_handle = h.app().bulk_edit_dialog.as_ref().expect("dialog").preview;
-        let preview = h.ui()[preview_handle].text().to_owned();
+        let rows = preview_rows(&mut h, preview_handle);
         assert!(
-            preview.contains(&format!("{old_str} \u{2192} 0")),
-            "subtract clamps at the lower limit: {preview}"
+            rows.iter().any(|(_, field, before, after)| {
+                field == "STR" && before == &old_str.to_string() && after == "0"
+            }),
+            "subtract clamps at the lower limit: {rows:?}"
         );
     }
     close_bulk(&mut h);
@@ -1699,13 +1731,13 @@ fn r2_review_bulk_typing_keyboard_operation_and_preview_format() {
         assert_eq!(y1 - y0, 26, "bulk field rows are 26 px high");
         let preview = dialog.preview;
         let rect = h.widget_rect(preview).expect("preview visible");
-        let line_height = h.ui()[preview].line_height();
+        let row_height = h.ui()[preview].fixed_row_height().unwrap_or(18);
         assert!(
-            rect.height >= line_height * 8,
-            "preview has room for at least 8 rows: {rect:?}, line {line_height}"
+            rect.height >= row_height * 8,
+            "preview has room for at least 8 rows: {rect:?}, row {row_height}"
         );
     }
-    h.send(Msg::Bulk(BulkMsg::Filter(class_name)));
+    h.send(Msg::Bulk(BulkMsg::Filter(class_name.clone())));
     settle(&mut h);
     let row = {
         let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
@@ -1753,7 +1785,7 @@ fn r2_review_bulk_typing_keyboard_operation_and_preview_format() {
         "Add starts with an empty field"
     );
     assert!(
-        !h.ui()[preview].text().contains('\u{2192}'),
+        preview_rows(&mut h, preview).is_empty(),
         "no stale preview before an amount is typed"
     );
 
@@ -1763,12 +1795,17 @@ fn r2_review_bulk_typing_keyboard_operation_and_preview_format() {
     settle(&mut h);
     assert_eq!(h.ui()[str_edit].text(), "5");
     {
-        let preview_text = h.ui()[preview].text().to_owned();
-        assert!(
-            preview_text.contains(&format!("{old_str} \u{2192} {}", old_str + 5)),
-            "preview uses the arrow and matches the typed amount: {preview_text}"
+        let rows = preview_rows(&mut h, preview);
+        assert_eq!(
+            rows,
+            vec![(
+                class_name.clone(),
+                "STR".to_owned(),
+                old_str.to_string(),
+                (old_str + 5).to_string(),
+            )],
+            "preview rows line up record, field, before and after"
         );
-        assert!(!preview_text.contains("->"), "preview has no ASCII arrow");
     }
     // Changing the operation after typing clears the field and preview again.
     h.focus_widget(op_combo);
@@ -1784,20 +1821,25 @@ fn r2_review_bulk_typing_keyboard_operation_and_preview_format() {
         "",
         "changing operation clears the field"
     );
-    let preview_text = h.ui()[preview].text().to_owned();
     assert!(
-        !preview_text.contains(&format!("\u{2192} {}", old_str + 5)),
-        "the old Add preview is gone: {preview_text}"
+        preview_rows(&mut h, preview).is_empty(),
+        "the old Add preview is gone"
     );
     h.focus_widget(str_edit);
     h.type_text("1");
     settle(&mut h);
     assert_eq!(h.ui()[str_edit].text(), "1");
     {
-        let preview_text = h.ui()[preview].text().to_owned();
-        assert!(
-            preview_text.contains(&format!("{old_str} \u{2192} {}", old_str - 1)),
-            "subtract preview: {preview_text}"
+        let rows = preview_rows(&mut h, preview);
+        assert_eq!(
+            rows,
+            vec![(
+                class_name.clone(),
+                "STR".to_owned(),
+                old_str.to_string(),
+                (old_str - 1).to_string(),
+            )],
+            "subtract preview matches the typed amount"
         );
     }
     let ok = h.app().bulk_edit_dialog.as_ref().expect("dialog").ok_button;
@@ -1857,6 +1899,14 @@ fn r2_review_bulk_typing_keyboard_operation_and_preview_format() {
     open_bulk(&mut h, "classes");
     h.send(Msg::Bulk(BulkMsg::SelectAll));
     settle(&mut h);
+    let limit_col = display::field_label(
+        &current_project
+            .schema("classes")
+            .expect("classes schema")
+            .field(&limit_field)
+            .expect("limit field")
+            .clone(),
+    );
     let limit_path = FieldPath::new(limit_field);
     h.send(Msg::Bulk(BulkMsg::IntOp {
         path: limit_path.clone(),
@@ -1868,23 +1918,22 @@ fn r2_review_bulk_typing_keyboard_operation_and_preview_format() {
     }));
     settle(&mut h);
     let preview_handle = h.app().bulk_edit_dialog.as_ref().expect("dialog").preview;
-    let preview_text = h.ui()[preview_handle].text().to_owned();
-    assert!(
-        preview_text.contains("\u{2192}") && !preview_text.contains("->"),
-        "preview uses the arrow: {preview_text}"
-    );
-    let arrow_columns: Vec<usize> = preview_text
-        .lines()
-        .filter(|line| line.contains('\u{2192}'))
-        .filter_map(|line| line.chars().position(|ch| ch == '\u{2192}'))
+    let rows = preview_rows(&mut h, preview_handle);
+    let change_rows: Vec<_> = rows
+        .iter()
+        .filter(|(_, field, _, _)| !field.is_empty())
         .collect();
     assert!(
-        arrow_columns.len() >= 2,
-        "preview lists changes: {preview_text}"
+        change_rows.len() >= 2,
+        "preview lists changes in the list columns: {rows:?}"
     );
     assert!(
-        arrow_columns.windows(2).all(|pair| pair[0] == pair[1]),
-        "preview columns line up: {preview_text}"
+        change_rows
+            .iter()
+            .all(|(_, field, before, after)| field == &limit_col
+                && !before.is_empty()
+                && !after.is_empty()),
+        "each preview row has field, before and after cells: {rows:?}"
     );
     let noun = if at_limit == 1 {
         "record stays"
@@ -1892,8 +1941,9 @@ fn r2_review_bulk_typing_keyboard_operation_and_preview_format() {
         "records stay"
     };
     assert!(
-        preview_text.contains(&format!("{at_limit} {noun} the same because of a limit.")),
-        "preview counts records left unchanged by the limit: {preview_text}"
+        rows.iter().any(|(caption, _, _, _)| caption
+            .contains(&format!("{at_limit} {noun} the same because of a limit."))),
+        "preview counts records left unchanged by the limit: {rows:?}"
     );
     close_bulk(&mut h);
 }

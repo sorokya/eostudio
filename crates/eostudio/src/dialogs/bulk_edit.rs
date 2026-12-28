@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevel::{
     BorderStyle, Button, CheckBox, CheckState, ColorRole, Column, ComboBox, ComboStyle, Edit,
-    FormId, GroupBox, Handle, Label, ListItem, ListView, Memo, ModalResult, PickList, PickRow,
-    ScrollBars, ScrollBox, Ui,
+    FormId, GroupBox, Handle, Label, ListItem, ListView, ModalResult, PickList, PickRow, ScrollBox,
+    Ui,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
@@ -124,7 +124,7 @@ pub struct BulkEditDialog {
     pub count_label: Handle<Label>,
     pub fields: Vec<BulkFieldRow>,
     pub message: Handle<Label>,
-    pub preview: Handle<Memo<Msg>>,
+    pub preview: Handle<ListView<Msg>>,
     pub clear_button: Handle<Button<Msg>>,
     pub ok_button: Handle<Button<Msg>>,
     pub ref_pick: Handle<PickList<Msg>>,
@@ -399,10 +399,17 @@ pub(crate) fn show_bulk_edit_dialog(
     );
     let preview = form.add_to(
         right_group,
-        Memo::new("")
-            .read_only(true)
-            .word_wrap(false)
-            .scroll_bars(ScrollBars::Vertical)
+        ListView::new()
+            .accessible_name("Before and after values")
+            .row_select(true)
+            .multi_select(false)
+            .hide_selection(false)
+            .show_header(true)
+            .row_height(18)
+            .column(Column::new("Record").width(160))
+            .column(Column::new("Field").width(120))
+            .column(Column::new("Before").width(120))
+            .column(Column::new("After").width(144))
             .bounds(12, 262, 568, 178),
     );
 
@@ -1445,26 +1452,8 @@ fn preview_value_text(
     }
 }
 
-fn pad_end(text: &str, width: usize) -> String {
-    let len = text.chars().count();
-    if len >= width {
-        text.to_owned()
-    } else {
-        format!("{text}{}", " ".repeat(width - len))
-    }
-}
-
-fn pad_start(text: &str, width: usize) -> String {
-    let len = text.chars().count();
-    if len >= width {
-        text.to_owned()
-    } else {
-        format!("{}{text}", " ".repeat(width - len))
-    }
-}
-
 fn refresh_preview(ui: &mut Ui<Msg>, dialog: &BulkEditDialog, project: &Project, plan: &BulkPlan) {
-    let mut rows: Vec<(String, String, String, String)> = Vec::new();
+    let mut items: Vec<ListItem> = Vec::new();
     for change in &plan.changes {
         let Some(row) = dialog.fields.get(change.field_index) else {
             continue;
@@ -1472,40 +1461,19 @@ fn refresh_preview(ui: &mut Ui<Msg>, dialog: &BulkEditDialog, project: &Project,
         let name = display::record_name(project, &dialog.table, &change.key);
         let old = preview_value_text(project, &dialog.schema, row, &change.old);
         let new = preview_value_text(project, &dialog.schema, row, &change.new);
-        rows.push((name, change.label.clone(), old, new));
+        items.push(
+            ListItem::new(name)
+                .subitem(change.label.clone())
+                .subitem(old)
+                .subitem(new),
+        );
     }
-    let name_width = rows
-        .iter()
-        .map(|(name, _, _, _)| name.chars().count())
-        .max()
-        .unwrap_or(0);
-    let label_width = rows
-        .iter()
-        .map(|(_, label, _, _)| label.chars().count())
-        .max()
-        .unwrap_or(0);
-    let old_width = rows
-        .iter()
-        .map(|(_, _, old, _)| old.chars().count())
-        .max()
-        .unwrap_or(0);
-    let mut lines: Vec<String> = rows
-        .iter()
-        .map(|(name, label, old, new)| {
-            format!(
-                "{}  {}  {} \u{2192} {new}",
-                pad_end(name, name_width),
-                pad_end(label, label_width),
-                pad_start(old, old_width)
-            )
-        })
-        .collect();
-    if lines.is_empty() {
-        lines.push("Edit a field to preview the before and after values.".to_owned());
-    } else if lines.len() > 200 {
-        let remaining = lines.len() - 200;
-        lines.truncate(200);
-        lines.push(format!("\u{2026} and {remaining} more changes"));
+    if items.len() > 200 {
+        let remaining = items.len() - 200;
+        items.truncate(200);
+        items.push(ListItem::new(format!(
+            "\u{2026} and {remaining} more changes"
+        )));
     }
     let unchanged = plan.limit_unchanged.len();
     if unchanged > 0 {
@@ -1514,9 +1482,11 @@ fn refresh_preview(ui: &mut Ui<Msg>, dialog: &BulkEditDialog, project: &Project,
         } else {
             "records stay"
         };
-        lines.push(format!("{unchanged} {verb} the same because of a limit."));
+        items.push(ListItem::new(format!(
+            "{unchanged} {verb} the same because of a limit."
+        )));
     }
-    ui[dialog.preview].set_text(lines.join("\n"));
+    ui[dialog.preview].set_items(items);
 }
 
 fn refresh_message(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, project: &Project) {
