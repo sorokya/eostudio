@@ -1225,3 +1225,210 @@ fn r7_link_question_no_is_remembered_and_new_numbers_ask_again() {
     drop(hooks);
     drop(temp);
 }
+
+#[test]
+fn r7_link_question_after_reload_from_disk_asks_once_for_new_numbers() {
+    let temp = TempDir::new("r7-link-reload");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    {
+        let root = project_dir.to_string_lossy().into_owned();
+        let mut project = Project::load(&NativeFs, &root).expect("load fixture");
+        let report = eostudio_core::link::link_project(&mut project);
+        assert!(!report.is_empty());
+        project.save(&NativeFs, &root).expect("save linked project");
+    }
+    let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    crate::watch::set_watching_off_for_test(true);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "nothing to link means no question"
+    );
+
+    // An external edit brings a plain number back on disk.
+    {
+        let root = project_dir.to_string_lossy().into_owned();
+        let mut project = Project::load(&NativeFs, &root).expect("load project");
+        let sword = Key::new("sword").unwrap();
+        if let Some(record) = project
+            .tables
+            .get_mut("items")
+            .and_then(|items| items.get_mut(&sword))
+        {
+            record.insert("class_requirement".into(), Value::Int(2));
+        }
+        project.mark_record_dirty("items", &sword);
+        project.save(&NativeFs, &root).expect("save changed item");
+    }
+    h.send(Msg::Watch(crate::msg::WatchMsg::Changed {
+        paths: vec!["items/sword.toml".to_owned()],
+    }));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        while h.wait_for_message(Duration::ZERO) {}
+        let _ = h.render();
+        if r7_link_prompt_form(&mut h).is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "reload from disk with new linkable numbers asks once"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+    let form = r7_link_prompt_form(&mut h).expect("question after reload");
+    let text = r7_dialog_text(&mut h, form);
+    assert!(
+        text.contains("1 reference in this project is stored as a plain number"),
+        "{text}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(r7_link_prompt_form(&mut h).is_none());
+    drop(hooks);
+    drop(temp);
+}
+
+#[test]
+fn r7_link_question_not_asked_after_import_into_open_project() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping r7_link_question_not_asked_after_import_into_open_project: server data missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("r7-link-import-open");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    real_import_test_project(&server, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(r7_link_prompt_form(&mut h).is_none());
+
+    use crate::dialogs::messages::WorkMsg;
+    h.send(Msg::Menu(MenuMsg::ImportProject));
+    let _ = h.render();
+    h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![
+        server.join("pub/dat001.eif"),
+    ])));
+    let _ = h.render();
+    let row = h
+        .app()
+        .import_dialog
+        .as_ref()
+        .expect("Import dialog open")
+        .rows
+        .iter()
+        .position(|row| row.info.label == "Items")
+        .expect("Items row");
+    let list = h.app().import_dialog.as_ref().unwrap().list;
+    h.ui()[list].select(Some(row));
+    h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
+    h.send(Msg::Work(WorkMsg::ImportExisting(true)));
+    let _ = h.render();
+    let ok = h.app().import_dialog.as_ref().unwrap().ok;
+    h.click_widget(ok);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !(h.app().import_dialog.is_none()
+        && h.app().build_state.active_token.is_none()
+        && h.app().open.as_ref().is_some_and(|open| {
+            open.project
+                .tables
+                .get("items")
+                .is_some_and(|items| items.len() == 490)
+        }))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "import into open project timed out"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    // Let any background linking check finish too.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if !h.wait_for_message(Duration::from_millis(50)) {
+            break;
+        }
+    }
+    settle(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "no question follows an import into the open project"
+    );
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(
+        eostudio_core::link::linkable_count(&open.project),
+        0,
+        "the import linked everything by itself"
+    );
+    drop(hooks);
+    drop(temp);
+}
+
+#[test]
+fn r7_link_question_not_asked_after_new_project_with_import() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping r7_link_question_not_asked_after_new_project_with_import: server data missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("r7-link-import-new");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let target = temp.path.join("imported");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    use crate::dialogs::messages::WorkMsg;
+    h.send(Msg::Menu(MenuMsg::ImportProject));
+    let _ = h.render();
+    let (target_edit, name_edit, ok) = {
+        let dialog = h.app().import_dialog.as_ref().expect("import dialog");
+        (dialog.target_edit, dialog.name_edit, dialog.ok)
+    };
+    let target_text = target.to_string_lossy().into_owned();
+    h.ui()[target_edit].set_text(&target_text);
+    h.send(Msg::Work(WorkMsg::ImportProjectFolder(target_text)));
+    h.ui()[name_edit].set_text("Imported World");
+    h.send(Msg::Work(WorkMsg::ImportProjectName(
+        "Imported World".to_owned(),
+    )));
+    h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![server])));
+    let _ = h.render();
+    h.click_widget(ok);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !(h
+        .app()
+        .open
+        .as_ref()
+        .is_some_and(|open| open.path == target)
+        && h.app().import_dialog.is_none()
+        && h.app().build_state.active_token.is_none())
+    {
+        assert!(Instant::now() < deadline, "new project import timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if !h.wait_for_message(Duration::from_millis(50)) {
+            break;
+        }
+    }
+    settle(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "no question follows a new project import"
+    );
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(
+        eostudio_core::link::linkable_count(&open.project),
+        0,
+        "the import linked everything by itself"
+    );
+}

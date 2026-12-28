@@ -979,6 +979,7 @@ fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport) {
     let query = app.find.query.clone();
     app.handle_find(ui, FindMsg::QueryChanged(query));
     app.schedule_validation(ui, None, false);
+    app.refresh_linkable_numbers_background(ui, true);
 }
 
 /// Clears undo and unsaved marks only for documents owning a path that was
