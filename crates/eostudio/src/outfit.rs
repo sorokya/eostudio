@@ -57,7 +57,7 @@ impl OutfitSlot {
     /// Human label used by the outfit buttons.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Armor => "Armour",
+            Self::Armor => "Armor",
             Self::Hat => "Hat",
             Self::Boots => "Boots",
             Self::Weapon => "Weapon",
