@@ -255,3 +255,82 @@ fn ux_polish_review_screenshots() {
         capture_size(width, height, size);
     }
 }
+
+// ---------------------------------------------------------------------------
+// r4-texts: review screenshots for the four text editors at both sizes.
+// ---------------------------------------------------------------------------
+
+#[test]
+#[ignore = "r4-texts review screenshots (writes r4-text-*.png to target/review; run with --ignored)"]
+fn r4_text_editor_screenshots() {
+    if eostudio_testdata::server().is_none() || eostudio_testdata::client().is_none() {
+        eprintln!("skipping r4_text_editor_screenshots: test data is missing");
+        return;
+    }
+    for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some((mut h, _temp, _hooks, _project)) =
+            open_review_project(&format!("r4-text-shots-{size}"), width, height)
+        else {
+            return;
+        };
+        let shot = |h: &mut Harness<App>, name: &str| {
+            let _ = h.render();
+            let _ = h.render();
+            save_app_screenshot(h, &format!("r4-text-{name}-{size}.png"));
+        };
+
+        // Formulas: long expression wraps, helper list and level comparison.
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+        let _ = h.render();
+        if let Some(row) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::Formulas)
+            .and_then(|document| document.formula.as_ref())
+            .and_then(|formula| {
+                formula
+                    .items
+                    .iter()
+                    .position(|(field, _)| field.to_string() == "exp_to_level")
+            })
+        {
+            h.send(Msg::Formula(FormulaMsg::Select {
+                doc: DocKey::Formulas,
+                row,
+            }));
+            h.send(Msg::Formula(FormulaMsg::ExpressionChanged {
+                doc: DocKey::Formulas,
+                text: "1".to_owned(),
+            }));
+            let _ = h.render();
+            h.send(Msg::Menu(MenuMsg::Save));
+        }
+        shot(&mut h, "formulas");
+        m47_v1_close_all_docs(&mut h);
+
+        // Client Strings translator view.
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(
+            "strings/dat005.toml".to_owned(),
+        ))));
+        let _ = h.render();
+        shot(&mut h, "strings");
+        m47_v1_close_all_docs(&mut h);
+
+        // Help page editor with its buttons and preview.
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(
+            "help/index.txt".to_owned(),
+        ))));
+        let _ = h.render();
+        shot(&mut h, "help");
+        m47_v1_close_all_docs(&mut h);
+
+        // Schema fields table.
+        let schema = DocKey::Schema("items".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(schema)));
+        let _ = h.render();
+        let _ = h.render();
+        shot(&mut h, "schema");
+        m47_v1_close_all_docs(&mut h);
+    }
+}
