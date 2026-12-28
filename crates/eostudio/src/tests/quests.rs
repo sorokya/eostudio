@@ -5829,6 +5829,105 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
 }
 
 #[test]
+fn r7_menu_commands_act_on_clicked_state_inside_selection() {
+    let source = "Main\n{\n\tquestname \"Selection\"\n\tversion 2\n}\n\n\
+state alpha {\n\tdesc \"Alpha\"\n\trule InputNpc(1) goto beta\n}\n\n\
+state beta {\n\tdesc \"Beta\"\n\taction End()\n}\n";
+    let Some((mut h, _temp, _hooks, _project, key)) =
+        load_fixture_sized("r7-menu-selection", 1024, 768, |project| {
+            let key = insert_quest(project, "r7_selection", source);
+            key
+        })
+    else {
+        eprintln!(
+            "skipping r7_menu_commands_act_on_clicked_state_inside_selection: test data is missing"
+        );
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+    let _ = h.render();
+    let _ = h.render();
+    h.focus_widget(memo);
+
+    let alpha_byte = source.find("state alpha").unwrap() + "state ".len();
+    let alpha_char = source[..alpha_byte].chars().count();
+    let alpha_end = alpha_char + "alpha".len();
+    let alpha_point = text_point_at(&mut h, memo, &source, "alpha");
+    let selection_start_byte = source[..source.find("state alpha").unwrap()]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let selection_end_byte = source.find("goto beta").unwrap() + "goto beta".len();
+    let selection_start = source[..selection_start_byte].chars().count();
+    let selection_end = source[..selection_end_byte].chars().count();
+    let select_three_lines = |h: &mut Harness<App>| {
+        let selection_start_byte = source[..source.find("state alpha").unwrap()]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        let selection_end_byte = source.find("goto beta").unwrap() + "goto beta".len();
+        let selection_start = source[..selection_start_byte].chars().count();
+        let selection_end = source[..selection_end_byte].chars().count();
+        h.focus_widget(memo);
+        h.ui()[memo].select(selection_start, selection_end);
+        assert_eq!(h.ui()[memo].selection(), (selection_start, selection_end));
+        assert_eq!(
+            h.ui()[memo].caret(),
+            selection_end,
+            "selection runs top down, caret at the bottom line"
+        );
+    };
+    let _ = (selection_start, selection_end);
+
+    // Go to State acts on the clicked state inside the selection, not the caret's state.
+    select_three_lines(&mut h);
+    h.right_click(alpha_point);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[memo].selection(),
+        (selection_start, selection_end),
+        "right-click inside the selection keeps it"
+    );
+    choose_open_menu_item(&mut h, "Go to State 'alpha'");
+    assert_eq!(
+        h.ui()[memo].selection(),
+        (alpha_char, alpha_end),
+        "Go to State uses the clicked state, not the caret"
+    );
+
+    // Find References opens the list for the clicked state.
+    select_three_lines(&mut h);
+    h.right_click(alpha_point);
+    let _ = h.render();
+    choose_open_menu_item(&mut h, "Find References");
+    let list = quest_doc_state(&h, &doc)
+        .reference_list
+        .as_ref()
+        .expect("reference list opened");
+    assert_eq!(
+        list.state, "alpha",
+        "Find References uses the clicked state, not the caret"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Rename State opens the dialog for the clicked state.
+    select_three_lines(&mut h);
+    h.right_click(alpha_point);
+    let _ = h.render();
+    choose_open_menu_item(&mut h, "Rename State\u{2026}");
+    let rename = quest_doc_state(&h, &doc)
+        .rename
+        .as_ref()
+        .expect("rename dialog opened");
+    assert_eq!(
+        rename.old_name, "alpha",
+        "Rename State uses the clicked state, not the caret"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+}
+
+#[test]
 #[ignore = "perf: typing in the longest quest with the full project open"]
 fn perf_quest_keystroke_longest_quest() {
     let Some((mut h, _temp, _hooks, _, longest)) =

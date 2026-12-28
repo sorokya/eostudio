@@ -786,13 +786,22 @@ fn key_hook(doc: DocKey) -> impl Fn(&KeyEvent) -> Option<Msg> + 'static {
         if !ctrl && !alt && !logo {
             match event.key {
                 BevelKey::F(12) if shift => {
-                    return Some(Msg::Quest(QuestMsg::FindReferences { doc: doc.clone() }));
+                    return Some(Msg::Quest(QuestMsg::FindReferences {
+                        doc: doc.clone(),
+                        offset: None,
+                    }));
                 }
                 BevelKey::F(12) => {
-                    return Some(Msg::Quest(QuestMsg::GotoState { doc: doc.clone() }));
+                    return Some(Msg::Quest(QuestMsg::GotoState {
+                        doc: doc.clone(),
+                        offset: None,
+                    }));
                 }
                 BevelKey::F(2) => {
-                    return Some(Msg::Quest(QuestMsg::RenameState { doc: doc.clone() }));
+                    return Some(Msg::Quest(QuestMsg::RenameState {
+                        doc: doc.clone(),
+                        offset: None,
+                    }));
                 }
                 _ => {}
             }
@@ -1450,6 +1459,7 @@ fn context_menu_items_for(
 ) -> Vec<bevel::MenuItem<Msg>> {
     use crate::shell::commands::CommandId;
     use bevel::MenuItem;
+    let byte = info.byte_index;
     // Reserve the standard command letters before naming the context commands so every
     // item in the popped-up menu has a unique access key.
     let mut used: BTreeSet<char> = ['u', 'r', 't', 'c', 'p', 'd', 'a', 'i']
@@ -1523,7 +1533,10 @@ fn context_menu_items_for(
                 &mut used,
             ))
             .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
-            .on_click(Msg::Quest(QuestMsg::GotoState { doc: doc.clone() })),
+            .on_click(Msg::Quest(QuestMsg::GotoState {
+                doc: doc.clone(),
+                offset: Some(byte),
+            })),
         );
         items.push(
             MenuItem::new(unique_access_caption("Find References", &mut used))
@@ -1531,12 +1544,18 @@ fn context_menu_items_for(
                     bevel::Key::F(12),
                     bevel::Modifiers::SHIFT,
                 ))
-                .on_click(Msg::Quest(QuestMsg::FindReferences { doc: doc.clone() })),
+                .on_click(Msg::Quest(QuestMsg::FindReferences {
+                    doc: doc.clone(),
+                    offset: Some(byte),
+                })),
         );
         items.push(
             MenuItem::new(unique_access_caption("Rename State\u{2026}", &mut used))
                 .shortcut(bevel::Shortcut::key(bevel::Key::F(2)))
-                .on_click(Msg::Quest(QuestMsg::RenameState { doc: doc.clone() })),
+                .on_click(Msg::Quest(QuestMsg::RenameState {
+                    doc: doc.clone(),
+                    offset: Some(byte),
+                })),
         );
     }
     let fixes: Vec<issues::QuestFix> = {
@@ -2198,7 +2217,7 @@ fn goto_state_at_caret(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         return;
     };
     let offset = ui[quest.memo].caret_byte();
-    goto_state_at_offset(app, ui, key, offset, false);
+    goto_state_at_offset(app, ui, key, offset, false, true);
 }
 
 /// F12 at the caret and Ctrl+click in the text share this: record references open their
@@ -2210,6 +2229,7 @@ fn goto_state_at_offset(
     key: &DocKey,
     offset: usize,
     from_click: bool,
+    definition_opens_references: bool,
 ) {
     let Some(index) = doc_index(app, key) else {
         return;
@@ -2231,6 +2251,7 @@ fn goto_state_at_offset(
     let state_occurrence = state_at(&parsed, offset);
     if let Some(occurrence) = &state_occurrence
         && occurrence.kind == StateOccurrenceKind::Definition
+        && definition_opens_references
     {
         open_reference_list_at(app, ui, key, offset);
         return;
@@ -2464,14 +2485,14 @@ fn update_rename_dialog(
     }
 }
 
-fn open_rename_dialog(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
+fn open_rename_dialog(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, offset: Option<usize>) {
     let Some(index) = doc_index(app, key) else {
         return;
     };
     let Some(quest) = app.documents[index].quest.as_ref() else {
         return;
     };
-    let offset = ui[quest.memo].caret_byte();
+    let offset = offset.unwrap_or_else(|| ui[quest.memo].caret_byte());
     let Some(occurrence) = state_at(&quest.analysis.parsed, offset) else {
         status::set_message(ui, app.status, "Place the caret on a state name");
         return;
@@ -4006,12 +4027,18 @@ impl App {
             QuestMsg::CompletionAccepted { doc, text } => {
                 handle_completion_accepted(self, ui, &doc, &text);
             }
-            QuestMsg::GotoState { doc } => goto_state_at_caret(self, ui, &doc),
+            QuestMsg::GotoState { doc, offset } => match offset {
+                Some(byte) => goto_state_at_offset(self, ui, &doc, byte, true, false),
+                None => goto_state_at_caret(self, ui, &doc),
+            },
             QuestMsg::LinkClick { doc, byte } => {
-                goto_state_at_offset(self, ui, &doc, byte, true);
+                goto_state_at_offset(self, ui, &doc, byte, true, true);
             }
-            QuestMsg::FindReferences { doc } => open_reference_list(self, ui, &doc),
-            QuestMsg::RenameState { doc } => open_rename_dialog(self, ui, &doc),
+            QuestMsg::FindReferences { doc, offset } => match offset {
+                Some(byte) => open_reference_list_at(self, ui, &doc, byte),
+                None => open_reference_list(self, ui, &doc),
+            },
+            QuestMsg::RenameState { doc, offset } => open_rename_dialog(self, ui, &doc, offset),
             QuestMsg::RenameText { doc, text } => {
                 let Some(index) = doc_index(self, &doc) else {
                     return;

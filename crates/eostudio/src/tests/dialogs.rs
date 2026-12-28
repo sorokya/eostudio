@@ -769,6 +769,7 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
 
     h.send(Msg::Quest(QuestMsg::FindReferences {
         doc: quest_doc.clone(),
+        offset: None,
     }));
     settle(&mut h);
     let form = h
@@ -785,6 +786,7 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
 
     h.send(Msg::Quest(QuestMsg::RenameState {
         doc: quest_doc.clone(),
+        offset: None,
     }));
     settle(&mut h);
     let form = dialog_form_by_button(&mut h, "Quest rename state", "Cancel");

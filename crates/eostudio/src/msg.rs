@@ -1972,14 +1972,16 @@ pub enum QuestMsg {
     TextChanged { doc: DocKey, text: String },
     /// A completion item was accepted; command items act without inserting.
     CompletionAccepted { doc: DocKey, text: String },
-    /// F12: go to the state at the caret.
-    GotoState { doc: DocKey },
+    /// F12 or the context menu: go to the state at `offset`, or at the caret when `None`.
+    GotoState { doc: DocKey, offset: Option<usize> },
     /// Ctrl+click in the source text at a UTF-8 byte offset.
     LinkClick { doc: DocKey, byte: usize },
-    /// Shift+F12: show every reference to the state at the caret.
-    FindReferences { doc: DocKey },
-    /// F2: open the rename-state dialog.
-    RenameState { doc: DocKey },
+    /// Shift+F12 or the context menu: show references to the state at `offset`, or the
+    /// caret when `None`.
+    FindReferences { doc: DocKey, offset: Option<usize> },
+    /// F2 or the context menu: open the rename dialog for the state at `offset`, or the
+    /// caret when `None`.
+    RenameState { doc: DocKey, offset: Option<usize> },
     /// The rename dialog's edit changed.
     RenameText { doc: DocKey, text: String },
     /// The rename dialog closed.
