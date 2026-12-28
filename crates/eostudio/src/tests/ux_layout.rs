@@ -791,7 +791,7 @@ fn ux_layout_open_project_empty_state_and_centered_start_page() {
         } else {
             assert!(
                 left > 30 && right >= 0,
-                "{width}: the centred welcome block leaves wide side margins: left {left}, right {right}"
+                "{width}: the centered welcome block leaves wide side margins: left {left}, right {right}"
             );
         }
         let top = title_rect.y - root_rect.y;

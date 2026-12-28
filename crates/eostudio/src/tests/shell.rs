@@ -6131,7 +6131,8 @@ fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
     let scroll = h
         .widgets::<bevel::ScrollBox>()
         .into_iter()
-        .find(|scroll| h.ui().form_of(*scroll).is_some())
+        // The Start page behind the dialog has a scroll box of its own.
+        .find(|scroll| h.ui().form_of(*scroll).is_some_and(|owner| owner != form))
         .expect("help dialog scroll box");
     let dialog = h.ui().form_of(scroll).expect("help dialog form");
     let client = h.form_client_rect(dialog).expect("help client");

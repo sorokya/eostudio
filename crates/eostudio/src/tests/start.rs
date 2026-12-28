@@ -25,7 +25,7 @@ fn write_settings(config: &Path, settings: &Settings) {
     fs::create_dir_all(config).expect("create config directory");
     fs::write(
         config.join("settings.toml"),
-        toml::to_string(settings).expect("serialise settings"),
+        toml::to_string(settings).expect("serialize settings"),
     )
     .expect("write settings");
 }
@@ -1263,7 +1263,7 @@ fn welcome_page_1920_is_centered_top_aligned_and_content_sized() {
     );
     assert!(
         start.x > 250,
-        "the 1920 welcome block is centred with side margins: {}",
+        "the 1920 welcome block is centered with side margins: {}",
         start.x
     );
 }
