@@ -930,8 +930,8 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             .as_chunks::<4>()
             .0
             .iter()
-            .any(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0),
-        "gfx002 thumbnail draws source black opaque"
+            .any(|pixel| pixel[..3] == [8, 8, 8]),
+        "gfx002 thumbnail stays opaque on the client near-black backdrop"
     );
     let full_spec = crate::gfx_preview::ImageSpec {
         bitmap: BitmapRef::new(2, iface_id),
@@ -945,6 +945,14 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             .0
             .iter()
             .all(|pixel| pixel[3] == 255)
+    );
+    assert!(
+        full.rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[..3] == [0, 0, 0]),
+        "gfx002 full image keeps source black opaque"
     );
     assert!(!h.ui()[iface_preview].is_visible(), "scene viewport hidden");
     let iface_image = h.ui()[iface_image_view]

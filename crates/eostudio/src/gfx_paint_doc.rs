@@ -532,14 +532,30 @@ fn paint_doc_mut<'a>(
         .and_then(|document| document.paint.as_mut())
 }
 
-fn keyed_image(image: &Rgba8Image, key: PaintKey, style: CutoutStyle) -> Option<Image> {
+fn paint_backdrop(file: &str, frame: Option<&PaintFrame>) -> gfx_lib::GraphicBackdrop {
+    let resource = frame.map_or(0, |frame| frame.resource);
+    gfx_lib::graphic_backdrop(file, resource, None)
+}
+
+fn keyed_image(
+    image: &Rgba8Image,
+    key: PaintKey,
+    style: CutoutStyle,
+    backdrop: gfx_lib::GraphicBackdrop,
+) -> Option<Image> {
     let width = image.width;
     let mut pixels = image.pixels.clone();
+    let background = gfx_lib::CLIENT_BACKGROUND;
     for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let transparent = key.is_transparent([pixel[0], pixel[1], pixel[2], pixel[3]]);
         let cutout = key.is_cutout([pixel[0], pixel[1], pixel[2], pixel[3]]);
         if transparent {
-            pixel.copy_from_slice(&[0, 0, 0, 0]);
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    pixel.copy_from_slice(&[background[0], background[1], background[2], 255])
+                }
+            }
         } else if cutout {
             match style {
                 CutoutStyle::Transparent => pixel.copy_from_slice(&[0, 0, 0, 0]),
@@ -612,7 +628,8 @@ fn composite_image(doc: &GfxPaintDocument) -> Option<Image> {
         return None;
     }
     let flat = flatten_layers(&doc.layers, width, height, doc.key);
-    keyed_image(&flat, doc.key, CutoutStyle::Transparent)
+    let backdrop = paint_backdrop(&doc.file, doc.frames.get(doc.current_frame));
+    keyed_image(&flat, doc.key, CutoutStyle::Transparent, backdrop)
 }
 
 fn invalidate_caches(doc: &mut GfxPaintDocument) {
@@ -788,7 +805,8 @@ fn ensure_thumb(
             None => return,
         },
     };
-    frame.thumb = keyed_image(&flat, key, CutoutStyle::DarkChecker);
+    let backdrop = paint_backdrop(file, Some(frame));
+    frame.thumb = keyed_image(&flat, key, CutoutStyle::DarkChecker, backdrop);
 }
 
 fn ensure_onion_cache(doc: &mut GfxPaintDocument, project: &Project, source: &AppBitmapSource) {
@@ -1176,6 +1194,7 @@ fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let current = doc.current_frame;
     let hovered = doc.frame_hovered;
     let unsaved = doc.unsaved_frames.clone();
+    let backdrop = paint_backdrop(&doc.file, doc.frames.get(current));
     let canvas = doc.frame_canvas;
     ui[canvas].draw(move |d| {
         let full = Rect::new(0, 0, width.max(1), height.max(1));
@@ -1258,7 +1277,16 @@ fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                 },
             );
             let image_area = cell.inset(FRAME_THUMB_INSET);
-            draw_grid_checker(d, image_area);
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => draw_grid_checker(d, image_area),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    let background = gfx_lib::CLIENT_BACKGROUND;
+                    d.fill_rect(
+                        image_area,
+                        Color::new(background[0], background[1], background[2], 255),
+                    );
+                }
+            }
             if let Some(index) = frame_index
                 && let Some(Some(image)) = thumbnails.get(*index)
             {
@@ -1332,6 +1360,7 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
     let selection = doc.drag_selection.or_else(|| doc.selection());
     let hover = doc.hover;
     let empty = doc.layers.is_empty();
+    let backdrop = paint_backdrop(&doc.file, doc.frames.get(doc.current_frame));
     let canvas = doc.canvas;
     ui[canvas].draw(move |d| {
         let full = Rect::new(0, 0, canvas_w.max(1), canvas_h.max(1));
@@ -1340,31 +1369,42 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
         if !empty && img_w > 0 && img_h > 0 {
             let frame_rect = Rect::new(origin_x, origin_y, frame_w.max(1), frame_h.max(1));
             d.push_clip(full);
-            // Checkerboard over the frame area, in screen pixels.
-            let cell = 8;
-            let left = origin_x.max(0);
-            let top = origin_y.max(0);
-            let right = (origin_x + frame_w).min(canvas_w);
-            let bottom = (origin_y + frame_h).min(canvas_h);
-            if right > left && bottom > top {
-                let start_col = (left - origin_x).div_euclid(cell);
-                let start_row = (top - origin_y).div_euclid(cell);
-                let end_col = ((right - origin_x).max(1) - 1).div_euclid(cell) + 1;
-                let end_row = ((bottom - origin_y).max(1) - 1).div_euclid(cell) + 1;
-                d.push_clip(Rect::new(left, top, right - left, bottom - top));
-                for row in start_row..end_row {
-                    for col in start_col..end_col {
-                        let x = origin_x + col * cell;
-                        let y = origin_y + row * cell;
-                        let color = if (row + col) % 2 == 0 {
-                            Color::rgb(0xe4e4e4)
-                        } else {
-                            Color::rgb(0xc8c8c8)
-                        };
-                        d.fill_rect(Rect::new(x, y, cell, cell), color);
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => {
+                    // Checkerboard over the frame area, in screen pixels.
+                    let cell = 8;
+                    let left = origin_x.max(0);
+                    let top = origin_y.max(0);
+                    let right = (origin_x + frame_w).min(canvas_w);
+                    let bottom = (origin_y + frame_h).min(canvas_h);
+                    if right > left && bottom > top {
+                        let start_col = (left - origin_x).div_euclid(cell);
+                        let start_row = (top - origin_y).div_euclid(cell);
+                        let end_col = ((right - origin_x).max(1) - 1).div_euclid(cell) + 1;
+                        let end_row = ((bottom - origin_y).max(1) - 1).div_euclid(cell) + 1;
+                        d.push_clip(Rect::new(left, top, right - left, bottom - top));
+                        for row in start_row..end_row {
+                            for col in start_col..end_col {
+                                let x = origin_x + col * cell;
+                                let y = origin_y + row * cell;
+                                let color = if (row + col) % 2 == 0 {
+                                    Color::rgb(0xe4e4e4)
+                                } else {
+                                    Color::rgb(0xc8c8c8)
+                                };
+                                d.fill_rect(Rect::new(x, y, cell, cell), color);
+                            }
+                        }
+                        d.pop_clip();
                     }
                 }
-                d.pop_clip();
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    let background = gfx_lib::CLIENT_BACKGROUND;
+                    d.fill_rect(
+                        frame_rect,
+                        Color::new(background[0], background[1], background[2], 255),
+                    );
+                }
             }
             if let Some(image) = onion.as_ref() {
                 d.image_stretched(frame_rect, image);

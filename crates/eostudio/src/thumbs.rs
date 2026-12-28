@@ -69,27 +69,50 @@ pub struct ThumbKey {
     pub gfx_file: String,
     pub resource_id: u32,
     pub size: ThumbSize,
+    /// What stands behind the bitmap (near-black for ground/unkeyed
+    /// interface art, see-through for sprites). Part of the key so the shared
+    /// `gfx003` file can cache Ground and Top thumbnails separately.
+    pub backdrop: gfx_lib::GraphicBackdrop,
 }
 
 const ENTRY_KEY_BIT: u32 = 0x8000_0000;
 
 impl ThumbKey {
     pub fn new(gfx_file: impl Into<String>, resource_id: u32, size: ThumbSize) -> Self {
+        let gfx_file = gfx_file.into();
+        let backdrop = gfx_lib::graphic_backdrop(&gfx_file, resource_id, None);
         Self {
-            gfx_file: gfx_file.into(),
+            gfx_file,
             resource_id,
             size,
+            backdrop,
         }
     }
 
     /// A graphics-library entry thumbnail key (distinct from a record-icon
     /// resource key even when the ids coincide).
     pub fn entry(gfx_file: impl Into<String>, entry_id: u32, size: ThumbSize) -> Self {
+        let gfx_file = gfx_file.into();
+        let backdrop = gfx_lib::graphic_backdrop(&gfx_file, entry_id, None);
         Self {
-            gfx_file: gfx_file.into(),
+            gfx_file,
             resource_id: ENTRY_KEY_BIT | (entry_id & !ENTRY_KEY_BIT),
             size,
+            backdrop,
         }
+    }
+
+    /// Replaces the backdrop, for a bitmap shown on a known map graphic layer.
+    pub fn with_backdrop(mut self, backdrop: gfx_lib::GraphicBackdrop) -> Self {
+        self.backdrop = backdrop;
+        self
+    }
+
+    /// Replaces the backdrop from a map graphic layer definition.
+    pub fn with_layer(mut self, layer: Option<&eostudio_core::schema::GraphicLayerDef>) -> Self {
+        let resource = self.resource_id & !ENTRY_KEY_BIT;
+        self.backdrop = gfx_lib::graphic_backdrop(&self.gfx_file, resource, layer);
+        self
     }
 
     /// Whether this key asks for a whole graphics-library entry thumbnail.
@@ -256,59 +279,38 @@ fn decode_png_to_thumbnail(
     bytes: &[u8],
     size: ThumbSize,
     source_rect: Option<gfx_ids::SourceRect>,
-    key_black: bool,
+    keyed: bool,
+    backdrop: gfx_lib::GraphicBackdrop,
 ) -> Result<(u32, u32, Vec<u8>), String> {
-    let decoded = decode_keyed_native(bytes, source_rect, key_black)?;
-    scale_keyed_thumbnail(&decoded, size, key_black)
+    let decoded = decode_keyed_native(bytes, source_rect, keyed, backdrop)?;
+    scale_keyed_thumbnail(&decoded, size, backdrop)
 }
 
 fn decode_keyed_native(
     bytes: &[u8],
     source_rect: Option<gfx_ids::SourceRect>,
-    key_black: bool,
+    keyed: bool,
+    backdrop: gfx_lib::GraphicBackdrop,
 ) -> Result<Rgba8Image, String> {
     let mut decoded = decode_png(bytes).map_err(|error| error.to_string())?;
     if let Some(rect) = source_rect {
         decoded = crop_source_rect(&decoded, rect)?;
     }
-    apply_color_key_mode(&mut decoded, key_black);
+    apply_color_key_mode(&mut decoded, keyed, backdrop);
     Ok(decoded)
 }
 
 fn scale_keyed_thumbnail(
     decoded: &Rgba8Image,
     size: ThumbSize,
-    key_black: bool,
+    backdrop: gfx_lib::GraphicBackdrop,
 ) -> Result<(u32, u32, Vec<u8>), String> {
+    let background = backdrop.rgba();
     match size {
         ThumbSize::Native => Ok((decoded.width, decoded.height, decoded.pixels.clone())),
-        ThumbSize::Small16 => Ok(scale_to_fit(
-            decoded,
-            16,
-            if key_black {
-                [0, 0, 0, 0]
-            } else {
-                [0, 0, 0, 255]
-            },
-        )),
-        ThumbSize::Large32 => Ok(scale_to_fit(
-            decoded,
-            32,
-            if key_black {
-                [0, 0, 0, 0]
-            } else {
-                [0, 0, 0, 255]
-            },
-        )),
-        ThumbSize::Large64 => Ok(scale_to_fit(
-            decoded,
-            64,
-            if key_black {
-                [0, 0, 0, 0]
-            } else {
-                [0, 0, 0, 255]
-            },
-        )),
+        ThumbSize::Small16 => Ok(scale_to_fit(decoded, 16, background)),
+        ThumbSize::Large32 => Ok(scale_to_fit(decoded, 32, background)),
+        ThumbSize::Large64 => Ok(scale_to_fit(decoded, 64, background)),
     }
 }
 
@@ -407,11 +409,16 @@ fn crop_source_rect(image: &Rgba8Image, rect: gfx_ids::SourceRect) -> Result<Rgb
     Rgba8Image::new(width, height, pixels).map_err(|error| error.to_string())
 }
 
-fn apply_color_key_mode(image: &mut Rgba8Image, key_black: bool) {
+fn apply_color_key_mode(image: &mut Rgba8Image, keyed: bool, backdrop: gfx_lib::GraphicBackdrop) {
+    let background = gfx_lib::CLIENT_BACKGROUND;
     for pixel in image.pixels.as_chunks_mut::<4>().0 {
-        if key_black {
-            if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
-                pixel.copy_from_slice(&[0, 0, 0, 0]);
+        let is_key = keyed && pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0;
+        if is_key {
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    pixel.copy_from_slice(&[background[0], background[1], background[2], 255]);
+                }
             }
         } else {
             pixel[3] = 255;
@@ -659,7 +666,11 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
         width: rect.width as u32,
         height: rect.height as u32,
     });
-    let key_black = gfx_lib::uses_black_color_key(&key.gfx_file);
+    let keyed = gfx_lib::resource_uses_black_key_for_gfx(
+        gfx_lib::library_number(&key.gfx_file).unwrap_or(0),
+        key.resource_id,
+    );
+    let backdrop = key.backdrop;
     let decode_frame = |resource_id: u32| -> Result<Rgba8Image, ThumbError> {
         let override_bytes = {
             let overrides = lock(&shared.overrides);
@@ -676,7 +687,7 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
             }
             None => shared.source.png_bytes(&key.gfx_file, resource_id)?,
         };
-        decode_keyed_native(&bytes, rect, key_black).map_err(|message| ThumbError::Decode {
+        decode_keyed_native(&bytes, rect, keyed, backdrop).map_err(|message| ThumbError::Decode {
             gfx_file: key.gfx_file.clone(),
             resource_id,
             message,
@@ -717,7 +728,7 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
         decode_frame(key.resource_id)?
     };
     let (width, height, pixels) =
-        scale_keyed_thumbnail(&decoded, key.size, key_black).map_err(|message| {
+        scale_keyed_thumbnail(&decoded, key.size, backdrop).map_err(|message| {
             ThumbError::Decode {
                 gfx_file: key.gfx_file.clone(),
                 resource_id: key.resource_id,
@@ -764,16 +775,24 @@ fn crop_rgba8(image: &Rgba8Image, x: u32, y: u32, width: u32, height: u32) -> Op
     })
 }
 
-fn key_entry_image(image: &mut Rgba8Image, key_black: bool, pixel_key: Option<[u8; 3]>) {
+fn key_entry_image(
+    image: &mut Rgba8Image,
+    keyed: bool,
+    pixel_key: Option<[u8; 3]>,
+    backdrop: gfx_lib::GraphicBackdrop,
+) {
     let pixel_key = pixel_key.filter(|key| *key != [0, 0, 0]);
+    let background = gfx_lib::CLIENT_BACKGROUND;
     for pixel in image.pixels.as_chunks_mut::<4>().0 {
-        if key_black {
-            let keyed = (pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
-                || pixel_key.is_some_and(|key| pixel[..3] == key);
-            if keyed {
-                pixel.copy_from_slice(&[0, 0, 0, 0]);
-            } else {
-                pixel[3] = 255;
+        let is_key = keyed
+            && ((pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+                || pixel_key.is_some_and(|key| pixel[..3] == key));
+        if is_key {
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    pixel.copy_from_slice(&[background[0], background[1], background[2], 255]);
+                }
             }
         } else {
             pixel[3] = 255;
@@ -832,7 +851,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
         id: entry_id,
         resources: resources.clone(),
     };
-    let key_black = gfx_lib::uses_black_color_key(file);
+    let backdrop = key.backdrop;
     let mut cache: HashMap<u32, Option<Rgba8Image>> = HashMap::new();
     let mut load_raw = |resource: u32| -> Option<Rgba8Image> {
         if let Some(cached) = cache.get(&resource) {
@@ -875,7 +894,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
                             else {
                                 continue;
                             };
-                            key_entry_image(&mut crop, true, None);
+                            key_entry_image(&mut crop, true, None, backdrop);
                             let opaque = crop
                                 .pixels
                                 .as_chunks::<4>()
@@ -918,7 +937,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
                 let Some(mut image) = load_raw(resource) else {
                     continue;
                 };
-                key_entry_image(&mut image, key_black, pixel_key);
+                key_entry_image(&mut image, true, pixel_key, backdrop);
                 if first.is_none() {
                     first = Some(image.clone());
                 }
@@ -939,7 +958,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
             i64::from(entry_id),
             |resource| {
                 let mut image = load_raw(resource)?;
-                key_entry_image(&mut image, key_black, None);
+                key_entry_image(&mut image, true, None, backdrop);
                 Some(image)
             },
             |image| {
@@ -957,12 +976,13 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
                 load_raw(101).and_then(|raw| {
                     let crop = crop_rgba8(&raw, 0, 58 * entry_id, 18, 58)?;
                     let mut image = crop;
-                    key_entry_image(&mut image, true, None);
+                    key_entry_image(&mut image, true, None, backdrop);
                     Some(image)
                 })
             } else {
                 load_raw(entry_id).map(|mut image| {
-                    key_entry_image(&mut image, key_black, None);
+                    let keyed = gfx_lib::resource_uses_black_key(file, entry_id);
+                    key_entry_image(&mut image, keyed, None, backdrop);
                     image
                 })
             }
@@ -977,7 +997,8 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
             {
                 image = cropped;
             }
-            key_entry_image(&mut image, key_black, None);
+            let keyed = gfx_lib::resource_uses_black_key(file, primary);
+            key_entry_image(&mut image, keyed, None, backdrop);
             Some(image)
         })(),
     };
@@ -987,11 +1008,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
         message: "the entry has no decodable picture".to_owned(),
     })?;
     let target = key.size.box_size().unwrap_or(64);
-    let background = if key_black {
-        [0, 0, 0, 0]
-    } else {
-        [0, 0, 0, 255]
-    };
+    let background = backdrop.rgba();
     let cropped = entry_alpha_bounds(&keyed)
         .and_then(|(x, y, w, h)| crop_rgba8(&keyed, x, y, w, h))
         .unwrap_or(keyed);
@@ -1274,11 +1291,11 @@ pub fn record_icon(project: &Project, table: &str, record: &Record) -> Option<Th
             continue;
         };
         if let Some((bitmap, _source_rect)) = record_icon_bitmap(gfx_file, *raw) {
-            return Some(ThumbKey {
-                gfx_file: format!("gfx{:03}", bitmap.gfx),
-                resource_id: bitmap.id,
-                size: ThumbSize::Small16,
-            });
+            return Some(ThumbKey::new(
+                format!("gfx{:03}", bitmap.gfx),
+                bitmap.id,
+                ThumbSize::Small16,
+            ));
         }
     }
     None
@@ -1370,16 +1387,28 @@ mod tests {
     fn decode_applies_black_colour_key_and_fits_aspect() {
         let png = tiny_png();
 
-        let (width, height, pixels) =
-            decode_png_to_thumbnail(&png, ThumbSize::Native, None, true).expect("native decode");
+        let (width, height, pixels) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Native,
+            None,
+            true,
+            gfx_lib::GraphicBackdrop::SeeThrough,
+        )
+        .expect("native decode");
         assert_eq!((width, height), (4, 2));
         // Pure black is transparent; near black (0, 0, 1) is opaque.
         assert_eq!(&pixels[4..8], &[0, 0, 0, 0]);
         assert_eq!(&pixels[8..12], &[0, 0, 1, 255]);
         assert_eq!(&pixels[20..24], &[0, 0, 0, 0]);
 
-        let (width, height, pixels) =
-            decode_png_to_thumbnail(&png, ThumbSize::Small16, None, true).expect("small decode");
+        let (width, height, pixels) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Small16,
+            None,
+            true,
+            gfx_lib::GraphicBackdrop::SeeThrough,
+        )
+        .expect("small decode");
         assert_eq!((width, height), (16, 16));
         let at = |x: usize, y: usize| {
             let start = (y * 16 + x) * 4;
@@ -1393,8 +1422,14 @@ mod tests {
         assert_eq!(at(12, 4), &[0, 255, 0, 255]);
         assert_eq!(at(0, 11), &[1, 2, 3, 255]);
 
-        let (width, height, _) =
-            decode_png_to_thumbnail(&png, ThumbSize::Large32, None, true).expect("large decode");
+        let (width, height, _) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Large32,
+            None,
+            true,
+            gfx_lib::GraphicBackdrop::SeeThrough,
+        )
+        .expect("large decode");
         assert_eq!((width, height), (32, 32));
     }
 
@@ -1423,6 +1458,7 @@ mod tests {
             ThumbSize::Large32,
             gfx_ids::source_rect("gfx025"),
             true,
+            gfx_lib::GraphicBackdrop::SeeThrough,
         )
         .expect("cropped decode");
         assert_eq!((width, height), (32, 32));
@@ -1448,6 +1484,7 @@ mod tests {
             ThumbSize::Native,
             gfx_ids::source_rect("gfx025"),
             true,
+            gfx_lib::GraphicBackdrop::SeeThrough,
         )
         .expect("cropped native decode");
         assert_eq!((width, height), (34, 32));
@@ -1459,8 +1496,14 @@ mod tests {
     fn interface_thumbnails_keep_black_opaque() {
         // gfx002 interface art draws black as paint: no pixel may be keyed out.
         let png = tiny_png();
-        let (width, height, pixels) = decode_png_to_thumbnail(&png, ThumbSize::Native, None, false)
-            .expect("interface native decode");
+        let (width, height, pixels) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Native,
+            None,
+            false,
+            gfx_lib::GraphicBackdrop::NearBlack,
+        )
+        .expect("interface native decode");
         assert_eq!((width, height), (4, 2));
         assert!(
             pixels
@@ -1470,9 +1513,14 @@ mod tests {
                 .all(|pixel| pixel[3] == 255)
         );
         assert_eq!(&pixels[4..8], &[0, 0, 0, 255]);
-        let (width, height, pixels) =
-            decode_png_to_thumbnail(&png, ThumbSize::Large32, None, false)
-                .expect("interface large decode");
+        let (width, height, pixels) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Large32,
+            None,
+            false,
+            gfx_lib::GraphicBackdrop::NearBlack,
+        )
+        .expect("interface large decode");
         assert_eq!((width, height), (32, 32));
         assert!(
             pixels

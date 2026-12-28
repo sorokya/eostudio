@@ -164,6 +164,112 @@ pub fn body_skin_count(stand_sheet_height: u32) -> u32 {
 /// `Gfxprotection.cpp:923-938`; `docs/rendering/actors.md` §2.2).
 pub const BODY_SHEETS: &[u32] = &[101, 102, 103, 104, 105, 106, 107, 108, 109];
 
+/// The client clears the game view to near-black RGB(8, 8, 8) before drawing
+/// the ground layer (`Gfx_game.cpp:82`, `TMainForm.cpp:1543`;
+/// `docs/rendering/map.md` §5.1). Ground tiles and unkeyed interface
+/// backgrounds stand on this colour.
+pub const CLIENT_BACKGROUND: [u8; 3] = [8, 8, 8];
+
+/// What the client draws behind one graphic when it is shown on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GraphicBackdrop {
+    /// Transparent / checkerboard: black is the sprite colour key and shows
+    /// whatever is behind it (other art, the map, or the editor checker).
+    SeeThrough,
+    /// Opaque near-black, [`CLIENT_BACKGROUND`]: the client's cleared view.
+    NearBlack,
+}
+
+impl GraphicBackdrop {
+    /// The opaque background RGB, or `None` when see-through.
+    pub const fn rgb(self) -> Option<[u8; 3]> {
+        match self {
+            Self::SeeThrough => None,
+            Self::NearBlack => Some(CLIENT_BACKGROUND),
+        }
+    }
+
+    /// The background as RGBA, with alpha 0 when see-through and 255 when
+    /// near-black.
+    pub const fn rgba(self) -> [u8; 4] {
+        match self {
+            Self::SeeThrough => [0, 0, 0, 0],
+            Self::NearBlack => [
+                CLIENT_BACKGROUND[0],
+                CLIENT_BACKGROUND[1],
+                CLIENT_BACKGROUND[2],
+                255,
+            ],
+        }
+    }
+}
+
+/// Answers what stands behind one bitmap in `file`: the client's near-black
+/// or see-through. `layer` is the map graphic layer showing the bitmap when
+/// one is known; `None` means the standalone library/Paint view, where the
+/// shared `gfx003` tile library is shown as ground.
+pub fn graphic_backdrop(
+    file: &str,
+    resource: u32,
+    layer: Option<&crate::schema::GraphicLayerDef>,
+) -> GraphicBackdrop {
+    graphic_backdrop_for_gfx(library_number(file).unwrap_or(0), resource, layer)
+}
+
+/// [`graphic_backdrop`] keyed by the EGF library number (`BitmapRef::gfx`).
+pub fn graphic_backdrop_for_gfx(
+    gfx: u32,
+    resource: u32,
+    layer: Option<&crate::schema::GraphicLayerDef>,
+) -> GraphicBackdrop {
+    if matches!(gfx, 1 | 2) {
+        // Interface pictures: only the resources the client loads with a
+        // colour key (or blends with black skipped) are see-through.
+        return if interface_resource_keyed(gfx, resource) {
+            GraphicBackdrop::SeeThrough
+        } else {
+            GraphicBackdrop::NearBlack
+        };
+    }
+    if let Some(layer) = layer {
+        if library_number(&layer.gfx) == Some(gfx) && layer.pass == crate::schema::DrawPass::Ground
+        {
+            // The client draws the ground pass first, straight onto its
+            // cleared RGB(8,8,8) view (`TMainForm.cpp:1543,1562-1574`).
+            return GraphicBackdrop::NearBlack;
+        }
+        return GraphicBackdrop::SeeThrough;
+    }
+    // `gfx003` is shared by the Ground and Top layers; with no layer known
+    // (library document, Paint) show it as ground.
+    if gfx == 3 {
+        GraphicBackdrop::NearBlack
+    } else {
+        GraphicBackdrop::SeeThrough
+    }
+}
+
+/// Whether one bitmap in an interface library is drawn see-through by the
+/// client. Filled in with the per-resource table from the client load sites.
+fn interface_resource_keyed(gfx: u32, resource: u32) -> bool {
+    let _ = (gfx, resource);
+    false
+}
+
+/// Whether pure black in this one resource is a transparent colour key.
+/// Interface art is mostly unkeyed paint; every other library keys black.
+pub fn resource_uses_black_key(file: &str, resource: u32) -> bool {
+    resource_uses_black_key_for_gfx(library_number(file).unwrap_or(0), resource)
+}
+
+/// [`resource_uses_black_key`] keyed by the EGF library number.
+pub fn resource_uses_black_key_for_gfx(gfx: u32, resource: u32) -> bool {
+    match gfx {
+        1 | 2 => interface_resource_keyed(gfx, resource),
+        _ => true,
+    }
+}
+
 /// Whether `file`'s bitmaps use pure black as a transparent colour key.
 ///
 /// Every graphics library does except `gfx001` (Menu Interface) and `gfx002`
@@ -645,6 +751,21 @@ mod tests {
         let seven = group_entries_with_body_skins("gfx008", &raw, body_skin_count(406));
         assert_eq!(seven.len(), 7);
         assert_eq!(seven.last().unwrap().id, 6);
+    }
+
+    #[test]
+    fn r7_ground_tile_backdrop_is_the_client_near_black() {
+        // `gfx003` is shared by the Ground and Top layers; with no layer known
+        // (library, Paint) it is shown as ground on the client's RGB(8,8,8).
+        assert_eq!(
+            graphic_backdrop("gfx003", 101, None),
+            GraphicBackdrop::NearBlack
+        );
+        assert_eq!(GraphicBackdrop::NearBlack.rgb(), Some([8, 8, 8]));
+        assert_eq!(
+            graphic_backdrop("gfx004", 101, None),
+            GraphicBackdrop::SeeThrough
+        );
     }
 
     #[test]

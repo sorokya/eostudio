@@ -3818,3 +3818,122 @@ fn r5_paint_preview_uses_largest_whole_zoom_for_frame_and_tile() {
         );
     }
 }
+
+#[test]
+fn r7_ground_tiles_draw_on_the_client_near_black() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-ground-backdrop") else {
+        eprintln!("skipping r7_ground_tiles_draw_on_the_client_near_black: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let open = h.app().open.as_ref().expect("open project");
+    let root = open.path.to_string_lossy().into_owned();
+    let (id, black_at) =
+        project
+            .gfx_ids("gfx003")
+            .into_iter()
+            .filter(|id| *id >= 101)
+            .find_map(|id| {
+                let image = project
+                    .gfx_load_image(&NativeFs, &root, "gfx003", id)
+                    .ok()?;
+                let black = image.pixels.as_chunks::<4>().0.iter().enumerate().find_map(
+                    |(index, pixel)| {
+                        let x = index as u32 % image.width;
+                        let y = index as u32 / image.width;
+                        (x > 0
+                            && y > 0
+                            && x + 1 < image.width
+                            && y + 1 < image.height
+                            && pixel[0] == 0
+                            && pixel[1] == 0
+                            && pixel[2] == 0)
+                            .then_some((x, y))
+                    },
+                );
+                let (x, y) = black?;
+                Some((id, (x, y)))
+            })
+            .expect("a gfx003 tile with a black pixel");
+
+    let entry = eostudio_core::gfx_lib::GfxEntry {
+        id,
+        resources: vec![id],
+    };
+    let thumbnail = crate::gfx_preview::entry_thumbnail(&project, &source, "gfx003", &entry)
+        .expect("ground tile thumbnail");
+    assert!(
+        thumbnail
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255),
+        "a ground tile thumbnail is opaque (near-black around the diamond)"
+    );
+    assert!(
+        thumbnail
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[..3] == [8, 8, 8]),
+        "the black ground pixel shows the client's RGB(8,8,8)"
+    );
+    let key = open_paint(&mut h, "gfx003", id);
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: key.clone(),
+        action: PaintAction::ZoomActual,
+    }));
+    let _ = h.render();
+    let thumb = {
+        let paint = paint_doc(&h, &key);
+        let frame = &paint.frames[paint.current_frame];
+        let thumb = frame.thumb.clone().expect("frame thumbnail");
+        let rgba = thumb.rgba();
+        let at = ((black_at.1 * thumb.width() + black_at.0) * 4) as usize;
+        [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]]
+    };
+    assert_eq!(
+        thumb,
+        [8, 8, 8, 255],
+        "Paint's frame grid shows ground black as near-black opaque"
+    );
+    let shot = h.render();
+    let canvas_rect = h.widget_rect(paint_doc(&h, &key).canvas).expect("canvas");
+    let local = paint_doc(&h, &key).canvas_point_for_pixel(black_at.0, black_at.1);
+    let at = (((canvas_rect.y + local.y) as u32 * shot.width + (canvas_rect.x + local.x) as u32)
+        * 4) as usize;
+    assert_eq!(
+        &shot.pixels[at..at + 3],
+        &[8, 8, 8],
+        "Paint's canvas shows ground black as the client near-black, not checkerboard"
+    );
+
+    // The library document preview uses the same near-black view.
+    let library_doc = DocKey::Gfx("gfx003".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(library_doc.clone())));
+    h.render();
+    let (preview, row) = {
+        let index = doc_index(&h, &library_doc);
+        let gfx = h.app().documents[index].gfx.as_ref().expect("gfx doc");
+        (
+            gfx.preview,
+            gfx.entries
+                .iter()
+                .position(|entry| entry.id == id)
+                .expect("ground tile row"),
+        )
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: library_doc,
+        row,
+    }));
+    h.render();
+    let scene = h.ui()[preview].renderer().scene();
+    assert_eq!(
+        scene.clear,
+        Some([8, 8, 8]),
+        "the ground tile preview clears to the client near-black"
+    );
+}
