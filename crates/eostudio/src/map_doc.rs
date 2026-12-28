@@ -1400,6 +1400,11 @@ struct PendingTileGroup {
     badge: Option<Sprite>,
 }
 
+/// No extra hooks for the normal map editor / picker scene path.
+struct NoExtraHooks;
+
+impl MapHooks for NoExtraHooks {}
+
 struct MapSceneHooks<'a> {
     project: &'a Project,
     map: &'a CoreMapDocument,
@@ -1410,6 +1415,7 @@ struct MapSceneHooks<'a> {
     source: &'a dyn BitmapSource,
     pending: HashMap<(i32, i32), PendingTileGroup>,
     preview: Option<MapPreview>,
+    extra: Option<&'a mut dyn MapHooks>,
 }
 
 impl<'a> MapSceneHooks<'a> {
@@ -1423,6 +1429,7 @@ impl<'a> MapSceneHooks<'a> {
         show_items: bool,
         source: &'a dyn BitmapSource,
         preview: Option<MapPreview>,
+        extra: Option<&'a mut dyn MapHooks>,
     ) -> Self {
         Self {
             project,
@@ -1434,12 +1441,16 @@ impl<'a> MapSceneHooks<'a> {
             source,
             pending: HashMap::new(),
             preview,
+            extra,
         }
     }
 }
 
 impl MapHooks for MapSceneHooks<'_> {
     fn ground_items(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
+        if let Some(extra) = self.extra.as_deref_mut() {
+            extra.ground_items(tile, anchor, scene);
+        }
         let placed = placed_marker_entries(
             self.project,
             self.map,
@@ -1505,12 +1516,52 @@ impl MapHooks for MapSceneHooks<'_> {
         self.pending.insert(tile, PendingTileGroup { npcs, badge });
     }
 
-    fn npcs(&mut self, tile: (i32, i32), _anchor: (i32, i32), scene: &mut Scene) {
+    fn players(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
+        if let Some(extra) = self.extra.as_deref_mut() {
+            extra.players(tile, anchor, scene);
+        }
+    }
+
+    fn npcs(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
         if let Some(group) = self.pending.remove(&tile) {
             scene.sprites.extend(group.npcs);
             if let Some(badge) = group.badge {
                 scene.sprites.push(badge);
             }
+        }
+        if let Some(extra) = self.extra.as_deref_mut() {
+            extra.npcs(tile, anchor, scene);
+        }
+    }
+
+    fn map_effects(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
+        if let Some(extra) = self.extra.as_deref_mut() {
+            extra.map_effects(tile, anchor, scene);
+        }
+    }
+
+    fn has_player_at(&self, tile: (i32, i32)) -> bool {
+        self.extra
+            .as_ref()
+            .is_some_and(|extra| extra.has_player_at(tile))
+    }
+
+    fn cell_override(
+        &mut self,
+        layer_index: usize,
+        layer: &eostudio_core::schema::GraphicLayerDef,
+        tile: (i32, i32),
+        origin: (i32, i32),
+        scene: &mut Scene,
+    ) -> bool {
+        self.extra
+            .as_deref_mut()
+            .is_some_and(|extra| extra.cell_override(layer_index, layer, tile, origin, scene))
+    }
+
+    fn post_map(&mut self, scene: &mut Scene) {
+        if let Some(extra) = self.extra.as_deref_mut() {
+            extra.post_map(scene);
         }
     }
 }
@@ -1557,6 +1608,45 @@ pub(crate) fn build_scene_for_camera_cached(
     source: &dyn BitmapSource,
     options: &MapRenderOptions,
     clock: &Clock,
+    animate: bool,
+    show_npcs: bool,
+    show_items: bool,
+    highlight: Option<(i32, i32)>,
+    view_size: (i32, i32),
+    camera: (f64, f64),
+    zoom_percent: u16,
+    cache: &mut MapSceneCache,
+) -> (Scene, Camera) {
+    let mut extra = NoExtraHooks;
+    build_scene_for_camera_cached_with_hooks(
+        map,
+        project,
+        source,
+        options,
+        clock,
+        animate,
+        show_npcs,
+        show_items,
+        highlight,
+        view_size,
+        camera,
+        zoom_percent,
+        cache,
+        &mut extra,
+    )
+}
+
+/// Like [`build_scene_for_camera_cached`], also running `extra` hooks inside
+/// the real map scene so a caller (Paint's Client View) can draw a subject on
+/// top of the map in client order. Existing map NPCs and ground items still
+/// draw as usual.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_scene_for_camera_cached_with_hooks(
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &dyn BitmapSource,
+    options: &MapRenderOptions,
+    clock: &Clock,
     _animate: bool,
     show_npcs: bool,
     show_items: bool,
@@ -1565,6 +1655,7 @@ pub(crate) fn build_scene_for_camera_cached(
     camera: (f64, f64),
     zoom_percent: u16,
     cache: &mut MapSceneCache,
+    extra: &mut dyn MapHooks,
 ) -> (Scene, Camera) {
     let zoom = zoom_percent.max(1);
     let zoom_i64 = i64::from(zoom);
@@ -1590,6 +1681,7 @@ pub(crate) fn build_scene_for_camera_cached(
         show_items,
         source,
         options.preview.clone(),
+        Some(extra),
     );
     let mut scene = eostudio_render::map::map_scene_with_index(
         map, schema, view, clock, source, options, &mut hooks, index,

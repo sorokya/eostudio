@@ -30,11 +30,13 @@ use eostudio_core::project::{NativeFs, Project};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
-use eostudio_render::{BitmapRef, BitmapSource};
+use eostudio_render::{
+    BitmapRef, BitmapSource, CharacterAction, Direction, Gender, IRect, NpcAction,
+};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
-use crate::client_view::{self, ClientView, ClientViewEvent};
+use crate::client_view::{self, ClientSubject, ClientView, ClientViewEvent};
 use crate::display;
 use crate::documents::DocKey;
 use crate::msg::{Msg, PaintAction, PaintLayerAction, PaintMsg, PaintTool};
@@ -1682,15 +1684,264 @@ fn draw_current_swatch(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     });
 }
 
+fn frame_irect(rect: SheetRect) -> IRect {
+    let conv = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+    IRect::new(
+        conv(rect.x),
+        conv(rect.y),
+        conv(rect.width),
+        conv(rect.height),
+    )
+}
+
+fn npc_pose(role: SheetRole) -> (Direction, NpcAction, u8) {
+    let SheetRole::Npc { offset, front, .. } = role else {
+        return (Direction::Down, NpcAction::Stand, 0);
+    };
+    let direction = if front {
+        Direction::Down
+    } else {
+        Direction::Left
+    };
+    match offset {
+        0 => (direction, NpcAction::Stand, 0),
+        1 => (direction, NpcAction::Stand, 1),
+        4..=7 => (direction, NpcAction::Walk, (offset - 4) as u8),
+        8..=11 => (direction, NpcAction::Walk, (offset - 8) as u8),
+        12 | 14 => (direction, NpcAction::Attack, 0),
+        13 | 15 => (direction, NpcAction::Attack, 1),
+        16 | 17 => (direction, NpcAction::AltAttack, 0),
+        _ => (direction, NpcAction::Stand, 0),
+    }
+}
+
+fn paperdoll_pose(kind: SheetKind, offset: u32) -> (Direction, CharacterAction, u8) {
+    use CharacterAction::{Attack, Cast, Ranged, SitChair, SitFloor, Stand, Walk};
+    use Direction::{Down, Left};
+    match kind {
+        SheetKind::Hair => (Down, Stand, 0),
+        SheetKind::Hat => match offset {
+            2 => (Left, Stand, 0),
+            _ => (Down, Stand, 0),
+        },
+        SheetKind::Boots => match offset {
+            0 => (Down, Stand, 0),
+            1 => (Left, Stand, 0),
+            2..=5 => (Down, Walk, (offset - 2) as u8),
+            6..=9 => (Left, Walk, (offset - 6) as u8),
+            10 => (Down, Attack, 1),
+            11 => (Left, Attack, 1),
+            12 => (Down, SitChair, 0),
+            13 => (Left, SitChair, 0),
+            14 => (Down, SitFloor, 0),
+            15 => (Left, SitFloor, 0),
+            _ => (Down, Stand, 0),
+        },
+        SheetKind::Armor => match offset {
+            0 => (Down, Stand, 0),
+            1 => (Left, Stand, 0),
+            2..=5 => (Down, Walk, (offset - 2) as u8),
+            6..=9 => (Left, Walk, (offset - 6) as u8),
+            10 => (Down, Cast, 0),
+            11 => (Left, Cast, 0),
+            12 => (Down, Attack, 0),
+            13 => (Down, Attack, 1),
+            14 => (Left, Attack, 0),
+            15 => (Left, Attack, 1),
+            16 => (Down, SitChair, 0),
+            17 => (Left, SitChair, 0),
+            18 => (Down, SitFloor, 0),
+            19 => (Left, SitFloor, 0),
+            20 => (Down, Ranged, 1),
+            21 => (Left, Ranged, 1),
+            _ => (Down, Stand, 0),
+        },
+        SheetKind::Weapon => match offset {
+            0 => (Down, Stand, 0),
+            1 => (Left, Stand, 0),
+            2..=5 => (Down, Walk, (offset - 2) as u8),
+            6..=9 => (Left, Walk, (offset - 6) as u8),
+            10 => (Down, Cast, 0),
+            11 => (Left, Cast, 0),
+            12 => (Down, Attack, 0),
+            13 => (Down, Attack, 1),
+            14 => (Left, Attack, 0),
+            15 => (Left, Attack, 1),
+            16 => (Down, Attack, 1),
+            17 => (Down, Ranged, 1),
+            18 => (Left, Ranged, 1),
+            _ => (Down, Stand, 0),
+        },
+        SheetKind::Shield => match offset {
+            0 => (Down, Stand, 0),
+            1 => (Left, Stand, 0),
+            2..=5 => (Down, Walk, (offset - 2) as u8),
+            6..=9 => (Left, Walk, (offset - 6) as u8),
+            10 => (Down, Cast, 0),
+            11 => (Left, Cast, 0),
+            12 => (Down, Attack, 0),
+            13 => (Down, Attack, 1),
+            14 => (Left, Attack, 0),
+            15 => (Left, Attack, 1),
+            _ => (Down, Stand, 0),
+        },
+        _ => (Down, Stand, 0),
+    }
+}
+
+fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Option<ClientSubject> {
+    let frame = doc.frames.get(doc.current_frame)?;
+    let file = doc.file.as_str();
+    let resource = frame.resource;
+    let src_rect = Some(frame_irect(frame.rect));
+    if gfx_lib::is_interface_library(file) {
+        return Some(ClientSubject::Picture {
+            file: file.to_owned(),
+            resource,
+            src_rect,
+        });
+    }
+    if eostudio_core::gfx_usage::is_map_library(project, file) {
+        let resolved =
+            client_view::resolved_layer(project, file, doc.client_state.layer.as_deref());
+        let plain = resolved
+            .is_none_or(|(_, layer)| i64::from(resource) <= i64::from(layer.resource_offset));
+        if plain {
+            return Some(ClientSubject::Picture {
+                file: file.to_owned(),
+                resource,
+                src_rect,
+            });
+        }
+        return Some(ClientSubject::MapGraphic {
+            file: file.to_owned(),
+            resource,
+            src_rect,
+        });
+    }
+    let layout = gfx_lib::library_info(file)?.layout;
+    match layout {
+        LibraryLayout::Sheets(SheetKind::Npc) => {
+            let (direction, action, step) = npc_pose(frame.role);
+            Some(ClientSubject::Npc {
+                graphic: i64::from(doc.entry_id),
+                direction,
+                action,
+                frame: step,
+            })
+        }
+        LibraryLayout::CharacterBodies => {
+            let role = frame.role;
+            let (skin, gender, direction, action, step) = match role {
+                SheetRole::Body {
+                    action,
+                    skin,
+                    gender,
+                    facing,
+                    frame: step,
+                } => {
+                    use eostudio_core::gfx_sheet::BodyAction;
+                    let direction = if facing == 0 {
+                        Direction::Down
+                    } else {
+                        Direction::Left
+                    };
+                    let gender = if gender == 0 {
+                        Gender::Female
+                    } else {
+                        Gender::Male
+                    };
+                    let (action, step) = match action {
+                        BodyAction::Stand => (CharacterAction::Stand, 0),
+                        BodyAction::Walk => (CharacterAction::Walk, step),
+                        BodyAction::Attack => (CharacterAction::Attack, step),
+                        BodyAction::Cast => (CharacterAction::Cast, 0),
+                        BodyAction::ChairSit => (CharacterAction::SitChair, 0),
+                        BodyAction::FloorSit => (CharacterAction::SitFloor, 0),
+                        BodyAction::Ranged => (CharacterAction::Ranged, 1),
+                        BodyAction::Face | BodyAction::Kind => (CharacterAction::Stand, 0),
+                    };
+                    (skin, gender, direction, action, step)
+                }
+                _ => (
+                    doc.entry_id,
+                    Gender::Female,
+                    Direction::Down,
+                    CharacterAction::Stand,
+                    0,
+                ),
+            };
+            Some(ClientSubject::Body {
+                skin: u32::from(skin),
+                gender,
+                direction,
+                action,
+                frame: step,
+            })
+        }
+        LibraryLayout::Sheets(SheetKind::MapItem) => Some(ClientSubject::GroundItem {
+            graphic: i64::from(doc.entry_id),
+        }),
+        LibraryLayout::Sheets(SheetKind::Effect) => {
+            let effect_frame = match frame.role {
+                SheetRole::Effect { frame, .. } => frame,
+                _ => 0,
+            };
+            Some(ClientSubject::Effect {
+                graphic: i64::from(doc.entry_id),
+                frame: effect_frame,
+            })
+        }
+        LibraryLayout::Sheets(kind) if gfx_lib::paperdoll_slot(file) == Some(kind) => {
+            let offset = match frame.role {
+                SheetRole::Paperdoll { offset, .. } => offset,
+                _ => 0,
+            };
+            let (direction, action, step) = paperdoll_pose(kind, offset);
+            let gender = if gfx_lib::paperdoll_is_male(file) {
+                Gender::Male
+            } else {
+                Gender::Female
+            };
+            Some(ClientSubject::Paperdoll {
+                kind,
+                value: doc.entry_id,
+                gender,
+                direction,
+                action,
+                frame: step,
+            })
+        }
+        _ => Some(ClientSubject::Picture {
+            file: file.to_owned(),
+            resource,
+            src_rect,
+        }),
+    }
+}
+
 fn refresh_client_view(
     ui: &mut Ui<Msg>,
     doc: &GfxPaintDocument,
-    _project: &Project,
-    _source: &AppBitmapSource,
+    project: &Project,
+    source: &AppBitmapSource,
 ) {
-    let scene = doc.client_state.scene();
-    let camera = doc.client_state.scene_camera();
-    ui[doc.client_view].renderer_mut().set_scene(scene, camera);
+    let outfit = source.project_outfit();
+    let client = if let Some(subject) = client_subject(doc, project) {
+        doc.client_state
+            .build_scene(project, source, &subject, &outfit)
+    } else {
+        let mut scene = eostudio_render::Scene::new();
+        scene.clear = Some(eostudio_core::gfx_lib::CLIENT_BACKGROUND);
+        crate::client_view::ClientScene {
+            scene,
+            camera: eostudio_render::Camera::identity(),
+            place: None,
+        }
+    };
+    ui[doc.client_view]
+        .renderer_mut()
+        .set_scene(client.scene, client.camera);
     let animating = doc.client_state.playing;
     if ui[doc.client_view].is_animating() != animating {
         ui[doc.client_view].set_animating(animating);

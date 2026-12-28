@@ -403,6 +403,19 @@ pub trait MapHooks {
     fn has_player_at(&self, _tile: (i32, i32)) -> bool {
         false
     }
+    /// Called for each visible map graphic layer cell before its normal
+    /// sprite is drawn. Returning `true` tells the renderer the hook drew
+    /// that cell itself (for a live client preview replacing the map cell).
+    fn cell_override(
+        &mut self,
+        _layer_index: usize,
+        _layer: &GraphicLayerDef,
+        _tile: (i32, i32),
+        _origin: (i32, i32),
+        _scene: &mut Scene,
+    ) -> bool {
+        false
+    }
     fn post_map(&mut self, _scene: &mut Scene) {}
 }
 
@@ -1276,7 +1289,9 @@ pub fn map_scene_with_index(
             for x in x0..=x1 {
                 let origin = tile_origin(scroll_x, scroll_y, x, y);
                 let preview_cell = preview_graphics.get(&(index, x, y)).copied();
-                if visible && preview_cell != Some(0) {
+                let overridden =
+                    visible && hooks.cell_override(index, layer, (x, y), origin, &mut scene);
+                if visible && !overridden && preview_cell != Some(0) {
                     let graphic = grid.layer(index, x, y);
                     if graphic >= 1
                         && let Some(reference) = graphic_ref(layer, graphic)
@@ -1297,7 +1312,7 @@ pub fn map_scene_with_index(
                         );
                     }
                 }
-                if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
+                if !overridden && let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
                     push_preview_cell(
                         &mut scene,
                         view,
@@ -1327,7 +1342,9 @@ pub fn map_scene_with_index(
             for x in x0..=x1 {
                 let origin = tile_origin(scroll_x, scroll_y, x, y);
                 let preview_cell = preview_graphics.get(&(index, x, y)).copied();
-                if visible && preview_cell != Some(0) {
+                let overridden =
+                    visible && hooks.cell_override(index, layer, (x, y), origin, &mut scene);
+                if visible && !overridden && preview_cell != Some(0) {
                     let graphic = grid.layer(index, x, y);
                     if graphic >= 1
                         && let Some(reference) = graphic_ref(layer, graphic)
@@ -1346,7 +1363,7 @@ pub fn map_scene_with_index(
                         );
                     }
                 }
-                if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
+                if !overridden && let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
                     push_preview_cell(
                         &mut scene,
                         view,
@@ -1392,7 +1409,9 @@ pub fn map_scene_with_index(
                     continue;
                 }
                 let preview_cell = preview_graphics.get(&(*index, x, tile_y)).copied();
-                if visible && preview_cell != Some(0) {
+                let overridden =
+                    visible && hooks.cell_override(*index, layer, (x, tile_y), origin, &mut scene);
+                if visible && !overridden && preview_cell != Some(0) {
                     let graphic = grid.layer(*index, x, tile_y);
                     if graphic >= 1
                         && !(layer.spec_hidden
@@ -1415,7 +1434,7 @@ pub fn map_scene_with_index(
                         );
                     }
                 }
-                if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
+                if !overridden && let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
                     push_preview_cell(
                         &mut scene,
                         view,
@@ -1455,7 +1474,9 @@ pub fn map_scene_with_index(
                 }
                 let origin = tile_origin(scroll_x, scroll_y, x, n);
                 let preview_cell = preview_graphics.get(&(index, x, tile_y)).copied();
-                if visible && preview_cell != Some(0) {
+                let overridden =
+                    visible && hooks.cell_override(index, layer, (x, tile_y), origin, &mut scene);
+                if visible && !overridden && preview_cell != Some(0) {
                     let graphic = grid.layer(index, x, tile_y);
                     if graphic >= 1
                         && !(layer.spec_hidden
@@ -1478,7 +1499,7 @@ pub fn map_scene_with_index(
                         );
                     }
                 }
-                if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
+                if !overridden && let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
                     push_preview_cell(
                         &mut scene,
                         view,

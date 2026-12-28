@@ -3945,3 +3945,462 @@ fn r7_paint_client_view_sits_beside_canvas_on_by_default() {
         "the client panel is visible again"
     );
 }
+
+#[test]
+fn r7_paint_client_view_renders_the_real_map_and_subject() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-scene") else {
+        eprintln!(
+            "skipping r7_paint_client_view_renders_the_real_map_and_subject: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let walk = paint_doc(&h, &key)
+        .frames
+        .iter()
+        .position(|frame| frame.caption.starts_with("Walk Down"))
+        .expect("a walk frame");
+    let cell = paint_doc(&h, &key)
+        .frame_cell_center(walk)
+        .expect("frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let scene = h.ui()[view].renderer().scene().clone();
+    let camera = h.ui()[view].renderer().camera();
+    assert!(
+        scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+        "the Client View draws the real map ground layer, got {} sprites",
+        scene.sprites.len()
+    );
+    assert!(
+        scene.sprites.iter().all(|sprite| sprite.src.gfx != 0),
+        "the Client View hides editor markers"
+    );
+    let frame_resource = paint_doc(&h, &key).frames[walk].resource;
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(21, frame_resource)),
+        "the Client View shows the NPC frame being painted on the sample tile"
+    );
+    assert_eq!(camera.zoom_percent(), 200, "Client View starts at 200%");
+    assert_eq!(scene.clear, Some(eostudio_core::gfx_lib::CLIENT_BACKGROUND));
+}
+
+#[test]
+fn r7_paint_client_view_defaults_to_a_real_map_tile_and_plain_grass_fallback() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-place") else {
+        eprintln!(
+            "skipping r7_paint_client_view_defaults_to_a_real_map_tile_and_plain_grass_fallback: test data is missing"
+        );
+        return;
+    };
+    let view = crate::client_view::ClientView::new();
+    let place = view
+        .resolved_place(&project)
+        .expect("a project with maps samples a real map tile");
+    let map = project
+        .map_documents
+        .get(&place.map)
+        .expect("the sample map exists");
+    let schema = project.map_schema().expect("map schema");
+    let (width, height) = eostudio_core::map_model::map_tile_size(map, &schema);
+    assert!(place.x >= 0 && place.x < width && place.y >= 0 && place.y < height);
+    // A remembered place survives opening and stays on its map.
+    let remembered = crate::client_view::ClientPlace {
+        map: place.map.clone(),
+        x: 0,
+        y: 0,
+    };
+    let mut view = crate::client_view::ClientView::new();
+    view.place = Some(remembered.clone());
+    assert_eq!(view.resolved_place(&project), Some(remembered));
+    // The Client View opens on the first map at 200%.
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 200);
+}
+
+#[test]
+fn r7_paint_client_view_paperdoll_uses_outfit_and_own_piece() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-paperdoll")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_view_paperdoll_uses_outfit_and_own_piece: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let armor_key =
+        super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Armor)
+            .into_iter()
+            .next()
+            .expect("an armor item");
+    let hat_key =
+        super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Hat)
+            .into_iter()
+            .next()
+            .expect("a hat item");
+    let hat_value = {
+        let record = &project.tables["items"][&hat_key];
+        eostudio_render::doll_from_item(
+            record,
+            project.schema("items").expect("items schema"),
+            eostudio_render::EquipSlot::Hat,
+        )
+        .expect("hat doll graphic")
+        .value
+    };
+    let paint_key = open_paint(&mut h, "gfx015", hat_value as u32);
+    let _ = h.render();
+    let view = paint_doc(&h, &paint_key).client_view;
+    let first_scene = h.ui()[view].renderer().scene().clone();
+    let first_cell = first_scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+        .expect("paperdoll client view draws a composed character cell")
+        .src;
+    assert!(
+        first_scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+        "the character stands on the real map"
+    );
+    let first_pixels = source
+        .pixels(first_cell)
+        .expect("composed cell pixels")
+        .clone();
+    assert!(
+        first_pixels
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[..3] != [0, 0, 0]),
+        "the painted hat piece is visible in the composed cell"
+    );
+    // Choosing another worn piece updates the live Paperdoll Client View.
+    let item_doc = m47_v1_open_record(&mut h, "items", &hat_key);
+    let _ = h.render();
+    super::items::pick_outfit_with_picker(
+        &mut h,
+        &item_doc,
+        &project,
+        crate::outfit::OutfitSlot::Armor,
+        &armor_key,
+    );
+    let _ = h.render();
+    let second_scene = h.ui()[view].renderer().scene().clone();
+    let second_cell = second_scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+        .expect("composed character cell after outfit change")
+        .src;
+    let second_pixels = source
+        .pixels(second_cell)
+        .expect("updated composed cell pixels")
+        .clone();
+    assert_ne!(
+        first_pixels.pixels, second_pixels.pixels,
+        "the Client View shows the chosen armor piece"
+    );
+    // The own piece overrides its slot: a different hat sheet composes differently.
+    let hats: Vec<u32> = gfx_lib::group_entries("gfx015", &project.gfx_ids("gfx015"))
+        .into_iter()
+        .map(|entry| entry.id)
+        .filter(|id| *id != hat_value as u32)
+        .take(1)
+        .collect();
+    if let Some(other_hat) = hats.first() {
+        let other_key = open_paint(&mut h, "gfx015", *other_hat);
+        let _ = h.render();
+        let other_view = paint_doc(&h, &other_key).client_view;
+        let other_scene = h.ui()[other_view].renderer().scene().clone();
+        let other_cell = other_scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+            .expect("other hat composed cell")
+            .src;
+        let other_pixels = source
+            .pixels(other_cell)
+            .expect("other cell pixels")
+            .clone();
+        assert_ne!(
+            second_pixels.pixels, other_pixels.pixels,
+            "the sheet being painted overrides its own slot"
+        );
+    }
+}
+
+#[test]
+fn r7_paint_client_view_body_and_ground_item_follow_the_painted_frame() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-body-item")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_view_body_and_ground_item_follow_the_painted_frame: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let body_key = open_paint(&mut h, "gfx008", 0);
+    let _ = h.render();
+    let view = paint_doc(&h, &body_key).client_view;
+    let body_scene = h.ui()[view].renderer().scene().clone();
+    let cell_of = |scene: &eostudio_render::Scene| {
+        scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+            .expect("body client view draws a composed character")
+            .src
+    };
+    let female_cell = cell_of(&body_scene);
+    let female = source
+        .pixels(female_cell)
+        .expect("female body cell")
+        .clone();
+    let male_left = paint_doc(&h, &body_key)
+        .frames
+        .iter()
+        .position(|frame| frame.caption.starts_with("Stand Male Left"))
+        .expect("a male left stand frame");
+    let cell = paint_doc(&h, &body_key)
+        .frame_cell_center(male_left)
+        .expect("frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: body_key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    let male_scene = h.ui()[view].renderer().scene().clone();
+    let male_cell = cell_of(&male_scene);
+    let male = source.pixels(male_cell).expect("male body cell").clone();
+    assert_ne!(
+        female.pixels, male.pixels,
+        "the body Client View follows the frame's gender and facing"
+    );
+
+    let item_entry = gfx_lib::group_entries("gfx023", &project.gfx_ids("gfx023"))
+        .into_iter()
+        .find(|entry| {
+            source
+                .size(eostudio_render::BitmapRef::new(23, 2 * entry.id + 99))
+                .is_some()
+        })
+        .expect("an item entry with a ground graphic");
+    let item_key = open_paint(&mut h, "gfx023", item_entry.id);
+    let _ = h.render();
+    let item_view = paint_doc(&h, &item_key).client_view;
+    let item_scene = h.ui()[item_view].renderer().scene().clone();
+    let expected = eostudio_render::BitmapRef::new(23, 2 * item_entry.id + 99);
+    assert!(
+        item_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == expected),
+        "the ground item is drawn on the sample tile"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_spell_effect_stacks_behind_character_then_front() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-effect") else {
+        eprintln!(
+            "skipping r7_paint_client_view_spell_effect_stacks_behind_character_then_front: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let effect = gfx_lib::group_entries("gfx024", &project.gfx_ids("gfx024"))
+        .into_iter()
+        .find(|entry| {
+            let Ok(id) = u8::try_from(entry.id.saturating_sub(1)) else {
+                return false;
+            };
+            let Some(layers) = eostudio_core::gfx_ids::spell_effect_layers(i64::from(entry.id))
+            else {
+                return false;
+            };
+            eostudio_render::effects::EffectLayer::ALL
+                .iter()
+                .all(|layer| {
+                    eostudio_render::effects::effect_layer_enabled(id, *layer)
+                        && layers[layer.resource_offset() as usize] > 0
+                        && source
+                            .size(eostudio_render::BitmapRef::new(
+                                24,
+                                layers[layer.resource_offset() as usize],
+                            ))
+                            .is_some()
+                })
+        })
+        .expect("an effect entry with all three layers");
+    let key = open_paint(&mut h, "gfx024", effect.id);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let scene = h.ui()[view].renderer().scene().clone();
+    let layers = eostudio_core::gfx_ids::spell_effect_layers(i64::from(effect.id)).expect("layers");
+    let behind = eostudio_render::BitmapRef::new(24, layers[0]);
+    let blend = eostudio_render::BitmapRef::new(24, layers[1]);
+    let front = eostudio_render::BitmapRef::new(24, layers[2]);
+    let behind_at = scene
+        .sprites
+        .iter()
+        .position(|sprite| sprite.src == behind)
+        .expect("behind layer");
+    let cell_at = scene
+        .sprites
+        .iter()
+        .position(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+        .expect("character under the effect");
+    let blend_sprite = scene
+        .sprites
+        .iter()
+        .position(|sprite| sprite.src == blend)
+        .expect("blend layer");
+    let front_at = scene
+        .sprites
+        .iter()
+        .position(|sprite| sprite.src == front)
+        .expect("front layer");
+    assert!(
+        behind_at < cell_at && cell_at < blend_sprite && cell_at < front_at,
+        "effect layer order is Behind, character, then Blend/Front"
+    );
+    assert_eq!(
+        scene.sprites[blend_sprite].blend,
+        eostudio_render::Blend::Half,
+        "the blend layer uses half blending"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_map_graphics_patterns_and_shared_layer_choices() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-map") else {
+        eprintln!(
+            "skipping r7_paint_client_view_map_graphics_patterns_and_shared_layer_choices: test data is missing"
+        );
+        return;
+    };
+    assert_eq!(
+        crate::client_view::layer_choices(&project, "gfx003"),
+        vec!["ground".to_owned(), "top".to_owned()]
+    );
+    assert_eq!(
+        crate::client_view::layer_choices(&project, "gfx005"),
+        vec!["overlay".to_owned(), "overlay2".to_owned()]
+    );
+    assert_eq!(
+        crate::client_view::layer_choices(&project, "gfx006"),
+        vec!["down_wall".to_owned(), "right_wall".to_owned()]
+    );
+    let schema = project.map_schema().expect("map schema");
+    let layers = &schema.map.as_ref().expect("map schema").graphic_layers;
+    let ground = layers.iter().find(|layer| layer.key == "ground").unwrap();
+    let top = layers.iter().find(|layer| layer.key == "top").unwrap();
+    let objects = layers.iter().find(|layer| layer.key == "objects").unwrap();
+    let down_wall = layers
+        .iter()
+        .find(|layer| layer.key == "down_wall")
+        .unwrap();
+    let right_wall = layers
+        .iter()
+        .find(|layer| layer.key == "right_wall")
+        .unwrap();
+    let ground_cells = crate::client_view::map_graphic_cells(ground, (6, 7));
+    assert_eq!(ground_cells.len(), 25, "ground shows a 5x5 patch");
+    assert!(ground_cells.contains(&(4, 5)) && ground_cells.contains(&(8, 9)));
+    assert_eq!(
+        crate::client_view::map_graphic_cells(top, (6, 7)),
+        vec![(6, 7)],
+        "other layers show one tile"
+    );
+    assert_eq!(
+        crate::client_view::map_graphic_cells(objects, (6, 7)),
+        vec![(6, 7)]
+    );
+    let down_cells = crate::client_view::map_graphic_cells(down_wall, (6, 7));
+    assert_eq!(down_cells.len(), 3, "walls show a run of three tiles");
+    assert_eq!(down_cells, vec![(6, 7), (7, 7), (8, 7)]);
+    let right_cells = crate::client_view::map_graphic_cells(right_wall, (6, 7));
+    assert_eq!(right_cells, vec![(6, 7), (6, 8), (6, 9)]);
+    let (_, default_layer) = crate::client_view::resolved_layer(&project, "gfx006", None).unwrap();
+    assert_eq!(default_layer.key, "down_wall");
+    let (_, chosen) =
+        crate::client_view::resolved_layer(&project, "gfx006", Some("right_wall")).unwrap();
+    assert_eq!(chosen.key, "right_wall");
+
+    // Opening a shared tile library shows the painted tile on the map.
+    let tile = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))
+        .into_iter()
+        .find(|entry| entry.id >= 101)
+        .expect("a map tile entry");
+    let key = open_paint(&mut h, "gfx003", tile.id);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let scene = h.ui()[view].renderer().scene().clone();
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(3, tile.id)),
+        "the painted tile is placed in its map layer"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_interface_picture_is_1x_on_black_without_map() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-picture") else {
+        eprintln!(
+            "skipping r7_paint_client_view_interface_picture_is_1x_on_black_without_map: test data is missing"
+        );
+        return;
+    };
+    let file = ["gfx001", "gfx002"]
+        .into_iter()
+        .find(|file| !project.gfx_ids(file).is_empty())
+        .expect("an interface library");
+    let id = project.gfx_ids(file)[0];
+    let key = open_paint(&mut h, file, id);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let scene = h.ui()[view].renderer().scene().clone();
+    let camera = h.ui()[view].renderer().camera();
+    assert_eq!(camera.zoom_percent(), 100, "interface pictures draw at 1x");
+    assert_eq!(camera.x, 0.0);
+    assert_eq!(camera.y, 0.0);
+    assert_eq!(scene.clear, Some(eostudio_core::gfx_lib::CLIENT_BACKGROUND));
+    assert_eq!(scene.sprites.len(), 1, "no map is drawn behind a picture");
+    let gfx = u16::try_from(gfx_lib::library_number(file).unwrap()).unwrap();
+    assert_eq!(
+        scene.sprites[0].src,
+        eostudio_render::BitmapRef::new(gfx, id)
+    );
+    assert_eq!(scene.sprites[0].dst, (0, 0));
+    assert!(scene.sprites.iter().all(|sprite| sprite.src.gfx != 3));
+}
