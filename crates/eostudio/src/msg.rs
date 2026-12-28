@@ -55,6 +55,30 @@ pub enum Msg {
     Recovery(RecoveryMsg),
     Status(StatusMsg),
     Compare(CompareMsg),
+    Start(StartMsg),
+}
+
+/// Events from the Start page (dashboard, recent documents, quick create, builds).
+#[derive(Debug, Clone)]
+pub enum StartMsg {
+    /// The Start page document was resized.
+    Resize { width: i32, height: i32 },
+    /// Periodic refresh tick while the Start page is visible.
+    Tick,
+    /// A recent document row was activated (Enter or double-click).
+    OpenRecentDocument(usize),
+    /// A problem row was clicked.
+    OpenProblem(usize),
+    /// A severity count was clicked (0 error, 1 warning, 2 info).
+    ShowProblemsSeverity(u8),
+    /// Open the Git panel.
+    OpenGitPanel,
+    /// A quick-create button was clicked.
+    QuickCreate(usize),
+    /// A build target row was activated.
+    BuildTargetRow(usize),
+    /// The Build button was clicked (builds the selected target).
+    BuildSelected,
 }
 
 /// Events from the main status bar's link panels.
@@ -758,11 +782,11 @@ impl PaintTool {
         match self {
             Self::Select => "Drag to select a rectangle",
             Self::Move => "Drag the selection to move its pixels",
-            Self::Pencil => "Paint pixels with the current colour",
-            Self::Brush => "Paint with the current colour and brush size",
+            Self::Pencil => "Paint pixels with the current color",
+            Self::Brush => "Paint with the current color and brush size",
             Self::Eraser => "Erase pixels to transparent",
-            Self::Fill => "Fill a contiguous area with the current colour",
-            Self::EyeDropper => "Pick a colour from the canvas",
+            Self::Fill => "Fill a contiguous area with the current color",
+            Self::EyeDropper => "Pick a color from the canvas",
             Self::Line => "Drag to draw a line",
             Self::Rectangle => "Drag to draw a rectangle outline",
             Self::RectangleFilled => "Drag to draw a filled rectangle",
@@ -1622,6 +1646,8 @@ pub enum MenuMsg {
     AddRecord(String),
     /// Open the multi-record bulk editor for `table`.
     BulkEdit(String),
+    /// Show (or open) the Start page.
+    ShowStartPage,
     /// Open one of the built-in documents (`Formulas`, schemas, graphics, ...).
     OpenDocument(DocKey),
     /// Activate an already open document tab.
@@ -1653,6 +1679,9 @@ pub enum DockMsg {
 /// Project opening: the path prompt, its result, and the background load.
 #[derive(Debug, Clone)]
 pub enum ProjectMsg {
+    /// The typing pause timer fired after targeted edits: run the full
+    /// derived-surface refresh once.
+    TypingRefreshPause,
     OpenDialogPath(String),
     OpenDialogBrowse,
     OpenDialogRecent(usize),

@@ -988,7 +988,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         );
         assert!(
             editor.range_label(&FieldPath::new("behavior_id")).is_none(),
-            "behaviour id has no range label"
+            "behavior id has no range label"
         );
     }
     save_app_screenshot(&mut h, "m48-b2-npc-quest-general.png");
@@ -1010,7 +1010,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
             .get(&FieldPath::new("behavior_id"))
             .expect("behavior binding");
         let FieldBinding::Choice { labels, .. } = binding else {
-            panic!("Passive behaviour id is a choice: {binding:?}");
+            panic!("Passive behavior id is a choice: {binding:?}");
         };
         assert_eq!(labels, &["Protected".to_owned(), "Unprotected".to_owned()]);
         assert!(editor.range_label(&FieldPath::new("boss")).is_none());
@@ -1035,7 +1035,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
             .get(&FieldPath::new("behavior_id"))
             .expect("behavior binding");
         let FieldBinding::Ref { field } = binding else {
-            panic!("Shop behaviour id is a ref: {binding:?}");
+            panic!("Shop behavior id is a ref: {binding:?}");
         };
         assert_eq!(field.current_table().as_deref(), Some("shops"));
     }

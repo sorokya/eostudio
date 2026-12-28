@@ -458,7 +458,7 @@ fn r3_paint_tool_and_layer_icons_use_clear_paint_language() {
     );
     assert!(
         !opaque(Icon::Move, 3, 3),
-        "Move centre is not a filled block"
+        "Move center is not a filled block"
     );
 
     // Fit: a page/frame with four corner marks pointing outwards.

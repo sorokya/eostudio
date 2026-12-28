@@ -124,6 +124,7 @@ pub enum CommandId {
     ViewOutput,
     ViewFind,
     ViewGit,
+    ViewStartPage,
     ResetLayout,
     ZoomIn,
     ZoomOut,
@@ -202,6 +203,7 @@ impl CommandId {
         Self::ViewOutput,
         Self::ViewFind,
         Self::ViewGit,
+        Self::ViewStartPage,
         Self::ResetLayout,
         Self::ZoomIn,
         Self::ZoomOut,
@@ -594,6 +596,13 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             None,
             Some(true),
             View(ViewMsg::TogglePanel(PanelKind::Git)),
+        ),
+        CommandId::ViewStartPage => spec(
+            "Start &Page",
+            None,
+            None,
+            None,
+            Menu(MenuMsg::ShowStartPage),
         ),
         CommandId::ResetLayout => spec(
             "Reset &Layout",
@@ -1111,6 +1120,7 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ViewOutput
         | CommandId::ViewFind
         | CommandId::ViewGit
+        | CommandId::ViewStartPage
         | CommandId::ResetLayout
         | CommandId::ImportProject
         | CommandId::Options

@@ -104,7 +104,7 @@ pub fn show_schema_update_dialog(
         Button::new("Apply &All")
             .hint("Apply every pending change in one undoable step.")
             .enabled(false)
-            .bounds(width - 14 - 78 - 8 - 90, height - 53, 90, 23)
+            .bounds(width - 14 - 78 - 8 - 90, height - 35, 90, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::SchemaUpdateApplyAll)),
     );
@@ -112,7 +112,7 @@ pub fn show_schema_update_dialog(
         Button::new("&Apply Selected")
             .default(true)
             .enabled(false)
-            .bounds(width - 14 - 78 - 8 - 90 - 8 - 118, height - 53, 118, 23)
+            .bounds(width - 14 - 78 - 8 - 90 - 8 - 118, height - 35, 118, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::SchemaUpdateApply)),
     );
@@ -120,14 +120,14 @@ pub fn show_schema_update_dialog(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 14 - 78, height - 53, 78, 23)
+            .bounds(width - 14 - 78, height - 35, 78, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     let check_all = form.add(
         Button::new("&Check All")
             .hint("Check every pending change.")
             .enabled(false)
-            .bounds(14, height - 53, 86, 23)
+            .bounds(14, height - 35, 86, 23)
             .anchors(Anchors::LEFT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::SchemaUpdateCheckAll)),
     );
@@ -135,7 +135,7 @@ pub fn show_schema_update_dialog(
         Button::new("&Uncheck All")
             .hint("Uncheck every pending change.")
             .enabled(false)
-            .bounds(14 + 86 + 8, height - 53, 98, 23)
+            .bounds(14 + 86 + 8, height - 35, 98, 23)
             .anchors(Anchors::LEFT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::SchemaUpdateUncheckAll)),
     );

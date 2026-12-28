@@ -127,6 +127,179 @@ fn has_snake_case(text: &str) -> bool {
     text.contains("(quest_") || text.contains("(map_") || text.contains("(item_")
 }
 
+/// Returns the first British spelling in `text`, if any (American spelling is
+/// used throughout the UI and preset text).
+fn british_spelling(text: &str) -> Option<String> {
+    for token in text.split(|c: char| !c.is_ascii_alphabetic()) {
+        if token.is_empty() {
+            continue;
+        }
+        let word = token.to_ascii_lowercase();
+        const PREFIXES: &[&str] = &[
+            "behaviour",
+            "colour",
+            "centre",
+            "centring",
+            "licence",
+            "defence",
+            "offence",
+            "grey",
+            "catalogue",
+            "cancelled",
+            "cancelling",
+            "travell",
+            "modell",
+            "labell",
+            "signall",
+            "levell",
+            "marvell",
+            "jewell",
+            "counsell",
+            "fuell",
+            "instalment",
+            "skilful",
+            "wilful",
+            "judgement",
+            "acknowledgement",
+            "ageing",
+            "favour",
+            "flavour",
+            "honour",
+            "labour",
+            "neighbour",
+            "rumour",
+            "humour",
+            "vapour",
+            "odour",
+            "armour",
+            "harbour",
+            "endeavour",
+            "saviour",
+            "splendour",
+            "tumour",
+            "valour",
+            "vigour",
+            "archaeolog",
+            "plough",
+            "draught",
+            "mould",
+            "smoulder",
+            "moult",
+            "moustache",
+            "sceptic",
+            "storey",
+            "kerb",
+            "pyjama",
+            "artefact",
+            "tyre",
+            "doughnut",
+            "manoeuvre",
+            "dialogue",
+            "metre",
+            "litre",
+            "theatre",
+            "fibre",
+            "calibre",
+            "lustre",
+            "sceptre",
+            "spectre",
+            "chequer",
+        ];
+        if PREFIXES.iter().any(|prefix| word.starts_with(prefix)) {
+            return Some(token.to_owned());
+        }
+        if matches!(
+            word.as_str(),
+            "mediaeval"
+                | "whilst"
+                | "amongst"
+                | "towards"
+                | "learnt"
+                | "spelt"
+                | "dreamt"
+                | "leapt"
+                | "focussed"
+                | "focussing"
+                | "practise"
+                | "gaol"
+                | "cosy"
+                | "sombre"
+                | "cheque"
+                | "cheques"
+                | "dialling"
+                | "dialled"
+                | "cypher"
+                | "fulfil"
+                | "fulfils"
+                | "fulfilment"
+                | "fulfilments"
+                | "enrol"
+                | "enrols"
+                | "enrolment"
+                | "enrolments"
+                | "programme"
+                | "programmes"
+        ) {
+            return Some(token.to_owned());
+        }
+        const ISE_ROOTS: &[&str] = &[
+            "normal",
+            "recogn",
+            "serial",
+            "initial",
+            "priorit",
+            "minim",
+            "maxim",
+            "optim",
+            "visual",
+            "custom",
+            "local",
+            "synchron",
+            "styl",
+            "summar",
+            "util",
+            "author",
+            "real",
+            "final",
+            "stabil",
+            "standard",
+            "memor",
+            "capital",
+            "central",
+            "special",
+            "commercial",
+            "critic",
+            "apolog",
+            "organ",
+            "emphas",
+        ];
+        for root in ISE_ROOTS {
+            if let Some(rest) = word.strip_prefix(root)
+                && matches!(
+                    rest,
+                    "ise"
+                        | "ised"
+                        | "ises"
+                        | "ising"
+                        | "iser"
+                        | "isers"
+                        | "isation"
+                        | "isations"
+                        | "isational"
+                )
+            {
+                return Some(token.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn has_lowercase_word(text: &str, needle: &str) -> bool {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .any(|word| word == needle)
+}
+
 fn scan_visible_text(h: &mut Harness<App>, context: &str, problems: &mut Vec<String>) {
     let mut check = |widget: &str, text: &str| {
         if text.trim().is_empty() {
@@ -143,6 +316,16 @@ fn scan_visible_text(h: &mut Harness<App>, context: &str, problems: &mut Vec<Str
         if text.contains('?') {
             problems.push(format!(
                 "{context}: {widget} has a question-mark glyph: {text:?}"
+            ));
+        }
+        if let Some(word) = british_spelling(text) {
+            problems.push(format!(
+                "{context}: {widget} uses British spelling {word:?}: {text:?}"
+            ));
+        }
+        if has_lowercase_word(text, "npc") {
+            problems.push(format!(
+                "{context}: {widget} lower-cases the NPC abbreviation: {text:?}"
             ));
         }
     };
@@ -609,9 +792,12 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
                 .filter(|row| row.description.starts_with("Warp to "))
             {
                 assert!(
-                    row.caption.starts_with('(') && row.caption.contains("Warp to "),
-                    "warp caption leads with tile: {:?}",
-                    row.caption
+                    row.caption.starts_with("Warp to ")
+                        && row.detail().starts_with('(')
+                        && row.detail().contains(", "),
+                    "warp caption names the destination and detail holds the tile: {:?} / {:?}",
+                    row.caption,
+                    row.detail()
                 );
                 assert!(
                     !row.caption.contains("map_") && !row.description.contains("map_"),
@@ -1060,6 +1246,378 @@ fn shell_and_dialog_captions_are_title_case_with_unicode_ellipsis() {
             &crate::shell::commands::spec_for(crate::shell::commands::CommandId::GoTo).caption
         ),
         "Go To\u{2026}"
+    );
+}
+
+#[test]
+fn r6_map_brush_title_and_visible_text_keep_npc_caps() {
+    let Some((mut h, _temp, _hooks)) = open_app("r6-npc-caps", 1024, 768) else {
+        eprintln!("skipping r6_map_brush_title_and_visible_text_keep_npc_caps: test data missing");
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| {
+            map.entity_layers
+                .iter()
+                .find(|layer| layer.role.as_deref() == Some("npc_spawn"))
+        })
+        .expect("NPC Spawn layer");
+    let map_key = project.map_documents.keys().next().cloned().expect("map");
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+    h.send(Msg::Map(MapMsg::Edit {
+        doc,
+        edit: crate::map_edit::MapEditMsg::SetActiveLayer(
+            crate::map_edit::layers::LayerId::Entity(layer.key.clone()),
+        ),
+    }));
+    settle(&mut h);
+    let title = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        palette
+            .help_title
+            .map(|label| h.ui()[label].caption().to_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        title, "Brush: new NPC spawn",
+        "the brush mode title keeps NPC uppercase"
+    );
+    let problems = visible_captions_problems(&mut h, "map NPC spawn brush");
+    assert!(
+        problems.is_empty(),
+        "visible interface text has no lower-case npc word:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn options_clear_recent_stays_inside_its_group_frame() {
+    let temp = TempDir::new("ux-options-clear-recent");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config directory");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    maximize_main_form(&mut h);
+    settle(&mut h);
+    h.send(Msg::Menu(crate::msg::MenuMsg::Options));
+    settle(&mut h);
+    assert!(h.app().settings_dialog.is_some(), "Options dialog opened");
+    let clear = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .find(|button| h.ui()[*button].caption().replace('&', "") == "Clear Recent")
+        .expect("Clear Recent button");
+    let group = h
+        .widgets::<bevel::GroupBox>()
+        .into_iter()
+        .find(|group| h.ui()[*group].caption() == "Recent Projects")
+        .expect("Recent Projects group");
+    let clear_rect = h.widget_rect(clear).expect("Clear Recent rect");
+    let group_rect = h.widget_rect(group).expect("Recent Projects rect");
+    assert!(
+        clear_rect.right() <= group_rect.right() - 8,
+        "Clear Recent stays clear of the group frame: button {clear_rect:?}, group {group_rect:?}"
+    );
+    assert!(
+        clear_rect.x >= group_rect.x + 8
+            && clear_rect.y >= group_rect.y + 8
+            && clear_rect.bottom() <= group_rect.bottom() - 8,
+        "Clear Recent has a margin on every side: button {clear_rect:?}, group {group_rect:?}"
+    );
+    let ok = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .find(|button| h.ui()[*button].caption().replace('&', "") == "OK")
+        .expect("Options OK button");
+    let layout_group = h
+        .widgets::<bevel::GroupBox>()
+        .into_iter()
+        .find(|group| h.ui()[*group].caption() == "Layout")
+        .expect("Layout group");
+    let ok_rect = h.widget_rect(ok).expect("OK rect");
+    let layout_rect = h.widget_rect(layout_group).expect("Layout group rect");
+    let gap = ok_rect.y - layout_rect.bottom();
+    assert!(
+        (8..=16).contains(&gap),
+        "Options OK/Cancel sit a normal distance under the Layout group: gap {gap}, button {ok_rect:?}, group {layout_rect:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    if h.app().settings_dialog.is_some() {
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::SettingsResult(bevel::ModalResult::Cancel),
+        ));
+        settle(&mut h);
+    }
+}
+
+fn rust_string_literals(source: &str) -> Vec<String> {
+    let bytes = source.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            let mut depth = 1usize;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Raw strings: r"..." / r#"..."#, br#"..."#, cr#"..."#.
+        let raw_prefix = match c {
+            b'r' => Some(1usize),
+            b'b' | b'c' if bytes.get(i + 1) == Some(&b'r') => Some(2usize),
+            _ => None,
+        };
+        if let Some(mut prefix) = raw_prefix {
+            let mut hashes = 0usize;
+            while bytes.get(i + prefix) == Some(&b'#') {
+                hashes += 1;
+                prefix += 1;
+            }
+            if bytes.get(i + prefix) == Some(&b'"') {
+                let start = i + prefix + 1;
+                let mut end = start;
+                let mut found = None;
+                while end < bytes.len() {
+                    if bytes[end] == b'"'
+                        && bytes
+                            .get(end + 1..end + 1 + hashes)
+                            .is_some_and(|rest| rest.iter().all(|b| *b == b'#'))
+                    {
+                        found = Some(end);
+                        break;
+                    }
+                    end += 1;
+                }
+                if let Some(end) = found {
+                    out.push(String::from_utf8_lossy(&bytes[start..end]).into_owned());
+                    i = end + 1 + hashes;
+                } else {
+                    i += prefix + 1;
+                }
+                continue;
+            }
+        }
+        if c == b'"' {
+            let start = i + 1;
+            let mut end = start;
+            let mut escaped = false;
+            while end < bytes.len() {
+                let b = bytes[end];
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    break;
+                }
+                end += 1;
+            }
+            if end >= bytes.len() {
+                break;
+            }
+            out.push(String::from_utf8_lossy(&bytes[start..end]).into_owned());
+            i = end + 1;
+            continue;
+        }
+        if c == b'\'' {
+            // Skip char literals; leave lifetimes alone.
+            if let Some(rel) = bytes
+                .get(i + 1..bytes.len().min(i + 9))
+                .and_then(|rest| rest.iter().position(|b| *b == b'\''))
+            {
+                i += rel + 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn toml_string_literals(source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in source.lines() {
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'#' {
+                break;
+            }
+            if bytes[i] != b'"' {
+                i += 1;
+                continue;
+            }
+            let start = i + 1;
+            let mut end = start;
+            let mut escaped = false;
+            while end < bytes.len() {
+                let b = bytes[end];
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    break;
+                }
+                end += 1;
+            }
+            if end >= bytes.len() {
+                break;
+            }
+            out.push(String::from_utf8_lossy(&bytes[start..end]).into_owned());
+            i = end + 1;
+        }
+    }
+    out
+}
+
+fn strip_format_placeholders(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '{' {
+            if chars.get(i + 1) == Some(&'{') {
+                i += 2;
+                continue;
+            }
+            if let Some(rel) = chars[i + 1..].iter().position(|c| *c == '}') {
+                let end = i + 1 + rel;
+                let inner: String = chars[i + 1..end].iter().collect();
+                let placeholder = inner.is_empty()
+                    || inner
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':');
+                if placeholder {
+                    i = end + 1;
+                    continue;
+                }
+            }
+            out.push('{');
+            i += 1;
+        } else if chars[i] == '}' && chars.get(i + 1) == Some(&'}') {
+            i += 2;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn collect_files(dir: &std::path::Path, extension: &str, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, extension, out);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some(extension) {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn r5_source_strings_and_presets_use_american_spelling() {
+    let crates_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates directory");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(crates_dir)
+        .expect("read crates directory")
+        .flatten()
+    {
+        let src = entry.path().join("src");
+        if src.is_dir() {
+            collect_files(&src, "rs", &mut files);
+        }
+    }
+    files.sort();
+    let mut problems = Vec::new();
+    let mut checked = 0usize;
+    for path in &files {
+        let path_text = path.to_string_lossy().replace('\\', "/");
+        if path_text.ends_with("tests/ux_words.rs") {
+            // This test's own British-spelling word list is not UI text.
+            continue;
+        }
+        let source = std::fs::read_to_string(path).expect("read source file");
+        let is_loss = path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .ends_with("eostudio-formats/src/loss.rs");
+        let is_formulas = path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .ends_with("eostudio-core/src/eoserv_formulas.rs");
+        for literal in rust_string_literals(&source) {
+            checked += 1;
+            if is_loss && literal == "normalised" {
+                continue;
+            }
+            let mut text = strip_format_placeholders(&literal)
+                .replace("drop-rate-normalised", " ")
+                .replace("value-normalised", " ")
+                .replace("field-normalised", " ");
+            if is_formulas {
+                text = text.replace("defence", " ");
+            }
+            if let Some(word) = british_spelling(&text) {
+                problems.push(format!("{}: {word:?} in {literal:?}", path.display()));
+            }
+        }
+    }
+    let mut presets = Vec::new();
+    collect_files(
+        &crates_dir.join("eostudio-core").join("presets"),
+        "toml",
+        &mut presets,
+    );
+    presets.sort();
+    for path in &presets {
+        let source = std::fs::read_to_string(path).expect("read preset file");
+        for literal in toml_string_literals(&source) {
+            checked += 1;
+            if let Some(word) = british_spelling(&literal) {
+                problems.push(format!("{}: {word:?} in {literal:?}", path.display()));
+            }
+        }
+    }
+    assert!(
+        checked > 1000,
+        "the spelling scan covered source strings and presets ({checked} strings)"
+    );
+    assert!(
+        problems.is_empty(),
+        "source strings and presets use American spelling:\n{}",
+        problems.join("\n")
     );
 }
 

@@ -1186,7 +1186,23 @@ impl CompareDoc {
         self.width = width.max(320);
         let rows = self.visible.len() + self.groups.len();
         let usable = crate::list_style::report_usable_width(ui, self.list, self.width, rows);
-        let diff_w = 132.min(usable / 4).max(72);
+        let status_needed = self
+            .rows
+            .iter()
+            .map(|row| {
+                let status = match (row.left_value.is_some(), row.right_value.is_some()) {
+                    (false, true) => format!("Only in {}", self.right_name),
+                    (true, false) => format!("Only in {}", self.left_name),
+                    _ if row.differs => "Changed".to_owned(),
+                    _ => String::new(),
+                };
+                ui.text_size(&status, false).width + 16
+            })
+            .max()
+            .unwrap_or(0);
+        let diff_w = (132.min(usable / 4).max(72))
+            .max(status_needed)
+            .min((usable / 2).max(72));
         let field_w = ((usable * 26) / 100).clamp(120, 300);
         let value_w = ((usable - diff_w - field_w) / 2).max(90);
         ui[self.list].set_column_width(0, diff_w);

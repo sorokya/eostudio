@@ -1115,7 +1115,7 @@ fn write_snapshot_items(
     for item in source_items {
         if cancel.load(Ordering::Relaxed) {
             let _ = fs::remove_dir_all(&tmp_dir);
-            return Err("cancelled".to_owned());
+            return Err("canceled".to_owned());
         }
         let Some(valid) = safe_relative_path(&item.path) else {
             warnings.push(format!(
@@ -1167,7 +1167,7 @@ fn write_snapshot_items(
     write_synced(&tmp_dir.join("state.toml"), text.as_bytes())?;
     if cancel.load(Ordering::Relaxed) {
         let _ = fs::remove_dir_all(&tmp_dir);
-        return Err("cancelled".to_owned());
+        return Err("canceled".to_owned());
     }
     let final_name = format!("snap-{saved_at:020}-{:020}", session_counter());
     let final_dir = session_dir.join(&final_name);
@@ -1177,7 +1177,7 @@ fn write_snapshot_items(
     })?;
     if cancel.load(Ordering::Relaxed) {
         let _ = fs::remove_dir_all(&final_dir);
-        return Err("cancelled".to_owned());
+        return Err("canceled".to_owned());
     }
     // The new snapshot is complete; now remove this session's older snapshots.
     if let Ok(entries) = fs::read_dir(session_dir) {

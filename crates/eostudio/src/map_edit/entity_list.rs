@@ -60,8 +60,6 @@ pub struct EntityRow {
     pub first_index: usize,
     /// Short caption shown in the tree row (name and count).
     pub caption: String,
-    /// Whether the caption already leads with the tile coordinate.
-    pub coord_in_caption: bool,
     /// Full one-line description shown in the tooltip and used by the filter.
     pub description: String,
     /// Non-empty when several records are stacked on the same tile.
@@ -75,11 +73,10 @@ pub struct EntityRow {
 }
 
 impl EntityRow {
-    /// Short coordinate text shown after the caption in the tree: `(x,y)`.
+    /// Short coordinate text shown after the caption in the tree: `(x, y)`.
     pub fn detail(&self) -> String {
         match self.coord {
-            Some(_) if self.coord_in_caption => String::new(),
-            Some((x, y)) => format!("({x},{y})"),
+            Some((x, y)) => format!("({x}, {y})"),
             None => "No tile".to_owned(),
         }
     }
@@ -87,7 +84,7 @@ impl EntityRow {
     /// Full details shown as a tooltip: description, layer and tile coordinate.
     pub fn tooltip(&self) -> String {
         let position = match self.coord {
-            Some((x, y)) => format!(" at ({x},{y})"),
+            Some((x, y)) => format!(" at ({x}, {y})"),
             None => String::new(),
         };
         let mut text = format!("{}{position}\n{}", self.description, self.layer_label);
@@ -400,7 +397,7 @@ pub fn refresh(
                 let detail = format!("#{}", member.index + 1);
                 let position = row
                     .coord
-                    .map(|(x, y)| format!(" at ({x},{y})"))
+                    .map(|(x, y)| format!(" at ({x}, {y})"))
                     .unwrap_or_default();
                 let hint = format!("{}{position}\n{}", member.description, row.layer_label);
                 let child = TreeNode::new(member.caption.clone())
@@ -551,7 +548,7 @@ pub fn parse_node_key(key: &str) -> Option<(&str, &str, usize)> {
 fn row_matches(row: &EntityRow, query: &str) -> bool {
     let coords = row
         .coord
-        .map(|(x, y)| format!("({x},{y})"))
+        .map(|(x, y)| format!("({x}, {y})"))
         .unwrap_or_default();
     row.caption.to_lowercase().contains(query)
         || row.description.to_lowercase().contains(query)
@@ -598,13 +595,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     members.push(EntityMember {
                         index: *index,
                         key: format!("member:{}:{}", layer.key, index),
-                        caption: describe_entity_caption_at(
-                            project,
-                            schema,
-                            layer,
-                            record,
-                            Some(coord),
-                        ),
+                        caption: describe_entity_caption(project, schema, layer, record),
                         description: describe_entity(project, schema, layer, record),
                         icon_table: icon_table_for(layer, record),
                         icon_key: entity_icon_key(project, layer, record),
@@ -615,13 +606,15 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                 let icon_table = members[0].icon_table.clone();
                 let icon_key = members[0].icon_key.clone();
                 let is_stack = entries.len() > 1;
+                let extra = entries.len().saturating_sub(1);
+                let more = stack_more_label(layer, extra);
                 let caption = if is_stack {
-                    format!("{first_caption} +{} more", entries.len() - 1)
+                    format!("{first_caption} +{more}")
                 } else {
                     first_caption
                 };
                 let description = if is_stack {
-                    format!("{first_description} +{} more", entries.len() - 1)
+                    format!("{first_description} +{more}")
                 } else {
                     first_description
                 };
@@ -638,7 +631,6 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     coord: Some(coord),
                     first_index: entries[0].0,
                     caption,
-                    coord_in_caption: layer.role.as_deref() == Some("warp"),
                     description,
                     members,
                     key,
@@ -648,8 +640,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
             }
         } else {
             for (index, coord, record) in indexed {
-                let caption =
-                    describe_entity_caption_at(project, schema, layer, record, Some(coord));
+                let caption = describe_entity_caption(project, schema, layer, record);
                 let description = describe_entity(project, schema, layer, record);
                 let icon_table = icon_table_for(layer, record);
                 out.push(EntityRow {
@@ -658,7 +649,6 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     coord: Some(coord),
                     first_index: index,
                     caption,
-                    coord_in_caption: layer.role.as_deref() == Some("warp"),
                     description,
                     members: Vec::new(),
                     key: format!("row:{}:{}", layer.key, index),
@@ -668,7 +658,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
             }
         }
         for (index, record) in without_coord {
-            let caption = describe_entity_caption_at(project, schema, layer, record, None);
+            let caption = describe_entity_caption(project, schema, layer, record);
             let description = describe_entity(project, schema, layer, record);
             let icon_table = icon_table_for(layer, record);
             out.push(EntityRow {
@@ -677,7 +667,6 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                 coord: None,
                 first_index: index,
                 caption,
-                coord_in_caption: false,
                 description,
                 members: Vec::new(),
                 key: format!("row:{}:{}", layer.key, index),
@@ -689,22 +678,32 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
     out
 }
 
+/// Stack suffix words: "+1 more NPC" reads clearly for every layer kind.
+fn stack_more_label(layer: &EntityLayerDef, extra: usize) -> String {
+    let noun = match layer.role.as_deref() {
+        Some("npc_spawn") => "NPC",
+        Some("item_spawn") => "item",
+        Some("warp") => "warp",
+        Some("sign") => "sign",
+        Some("door_key") => "door key",
+        _ => return format!("{extra} more"),
+    };
+    if extra == 1 {
+        format!("1 more {noun}")
+    } else {
+        format!("{extra} more {noun}s")
+    }
+}
+
 /// Short tree caption for an entity: name and count only, with details kept
 /// for the tooltip so a narrow Entity List stays scannable.
-fn describe_entity_caption_at(
+fn describe_entity_caption(
     project: &Project,
     schema: &Schema,
     layer: &EntityLayerDef,
     record: &Record,
-    coord: Option<(i32, i32)>,
 ) -> String {
-    let base = describe_entity_caption_body(project, schema, layer, record);
-    if layer.role.as_deref() == Some("warp")
-        && let Some((x, y)) = coord
-    {
-        return format!("({x},{y}) {base}");
-    }
-    base
+    describe_entity_caption_body(project, schema, layer, record)
 }
 
 fn describe_entity_caption_body(
@@ -847,7 +846,7 @@ pub fn describe_entity(
                     RefValue::Key(key) => crate::display::map_name(project, key),
                     _ => "(none)".to_owned(),
                 };
-                format!("Warp to {destination} ({},{})", triple.x, triple.y)
+                format!("Warp to {destination} ({}, {})", triple.x, triple.y)
             } else {
                 "Warp".to_owned()
             }
@@ -950,9 +949,7 @@ fn direction_detail(layer: &EntityLayerDef, record: &Record) -> Option<String> {
 
 /// Formats a field carrying a schema unit, except a field presented as a
 /// direction. The stored value is shown with its schema unit label as-is
-/// (`60 s` for respawn time, `10 periods` for chest refill time); no real-time
-/// conversion is invented here because other servers interpret the stored
-/// number differently.
+/// (`60 s` for respawn time, `10 periods × 78 s` for chest refill time).
 fn time_detail(layer: &EntityLayerDef, record: &Record) -> Option<String> {
     for field in &layer.fields {
         let presentation = field.presentation_for(record);
@@ -1080,7 +1077,10 @@ mod tests {
         let mut chest = Record::new();
         chest.insert("time".to_owned(), Value::Int(10));
         let chests = schema.entity_layer("chests").expect("chests layer");
-        assert_eq!(time_detail(chests, &chest).as_deref(), Some("10 periods"));
+        assert_eq!(
+            time_detail(chests, &chest).as_deref(),
+            Some("10 periods × 78 s")
+        );
 
         let mut spawn = Record::new();
         spawn.insert("time".to_owned(), Value::Int(60));

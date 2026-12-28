@@ -532,7 +532,7 @@ fn m7_b1_brush_shape_fill_bounds_and_stack_overwrite() {
     assert_eq!(
         map_doc_at(&h, &doc).edit.shape.offsets().len(),
         5,
-        "default centre plus four toggled cells"
+        "default center plus four toggled cells"
     );
     send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
     send_edit(
@@ -556,7 +556,7 @@ fn m7_b1_brush_shape_fill_bounds_and_stack_overwrite() {
     assert_eq!(
         map_model::graphic_cell(&map, "ground", center.0 - 1, center.1),
         None,
-        "unselected neighbour untouched"
+        "unselected neighbor untouched"
     );
 
     // Eraser uses the same shape.
@@ -1095,7 +1095,7 @@ fn m7_int_palette_dense_grid_and_animated_thumbnails() {
         let palette = h.app().palette_dock.as_ref().expect("palette");
         assert!(palette.canvas.is_some(), "dense tile grid canvas");
         assert!(palette.scroll.is_some(), "palette scroll box");
-        assert!(palette.list.is_none(), "no labelled list view");
+        assert!(palette.list.is_none(), "no labeled list view");
         (palette.canvas.unwrap(), palette.scroll.unwrap())
     };
     let total = h.app().palette_dock.as_ref().expect("palette").tile_count();
@@ -1795,7 +1795,7 @@ fn fb_mapdata_warp_and_chest_forms() {
         .iter()
         .find(|field| field.name == "time")
         .expect("chest time field");
-    assert_eq!(time_field.hints.unit.as_deref(), Some("periods"));
+    assert_eq!(time_field.hints.unit.as_deref(), Some("periods × 78 s"));
     let gold_key = Key::new("gold").expect("gold key");
     send_edit(
         &mut h,
@@ -2498,7 +2498,7 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
     reveal_palette_widget(&mut h, scroll, links["chests|item"], "chest Item");
     reveal_palette_label(&mut h, scroll, "Refill time:");
     reveal_palette_widget(&mut h, scroll, ints["time"], "chest Refill time");
-    reveal_palette_label(&mut h, scroll, "periods");
+    reveal_palette_label(&mut h, scroll, "periods × 78 s");
     reveal_palette_label(&mut h, scroll, "Amount:");
     reveal_palette_widget(&mut h, scroll, ints["amount"], "chest Amount");
 
@@ -2825,7 +2825,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             "Item:",
             "Amount:",
             "Refill time:",
-            "periods",
+            "periods × 78 s",
             "0\u{2013}64,008",
         ] {
             assert!(
@@ -2968,7 +2968,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
     let labels = page_label_texts(&mut h);
     for expected in [
         "NPC:",
-        "Behaviour:",
+        "Behavior:",
         "Respawn:",
         "Amount:",
         "0\u{2013}64,008",
@@ -3003,13 +3003,13 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             .stamp_combos
             .get("spawn_type")
             .copied()
-            .expect("behaviour combo")
+            .expect("behavior combo")
     };
     h.focus_widget(behaviour_combo);
     let _ = h.render();
     let (title, body) = fb2_palette_help(&mut h);
-    assert_eq!(title, "Behaviour", "help strip updates on focus");
-    assert!(body.contains("Static"), "behaviour help: {body}");
+    assert_eq!(title, "Behavior", "help strip updates on focus");
+    assert!(body.contains("Static"), "behavior help: {body}");
 
     // Clicking a stack entry selects it and the highlight stays visible even
     // after focus returns to a form field.
@@ -3865,7 +3865,7 @@ fn w2_c1_project_commands_preserve_map_view_tool_selection_undo_and_dirty() {
             .expect("map document stays open");
         let map_doc = document.map.as_ref().expect("map view");
         assert_eq!(map_doc.camera, snapshot.0, "camera preserved");
-        assert_eq!(map_doc.center, snapshot.1, "centre preserved");
+        assert_eq!(map_doc.center, snapshot.1, "center preserved");
         assert_eq!(map_doc.zoom, snapshot.2, "zoom preserved");
         assert_eq!(
             map_doc.edit.active_layer, snapshot.3,
@@ -3928,7 +3928,7 @@ fn w2_c1_project_commands_preserve_map_view_tool_selection_undo_and_dirty() {
             .expect("renamed map document open");
         let map_doc = document.map.as_ref().expect("map view");
         assert_eq!(map_doc.camera, snapshot.0, "camera preserved across rename");
-        assert_eq!(map_doc.center, snapshot.1, "centre preserved across rename");
+        assert_eq!(map_doc.center, snapshot.1, "center preserved across rename");
         assert_eq!(map_doc.zoom, snapshot.2, "zoom preserved across rename");
         assert_eq!(
             map_doc.edit.active_layer, snapshot.3,
@@ -6164,7 +6164,7 @@ fn r2_mb_editing_second_entity_on_a_tile_preserves_the_first() {
     );
     let edited = project_map(&h, &key);
     let records = map_model::entity_cell_records(&edited, &sign_def, 2, 2);
-    assert_eq!(records.len(), 2, "editing one sign keeps its neighbour");
+    assert_eq!(records.len(), 2, "editing one sign keeps its neighbor");
     let titles: Vec<String> = records
         .iter()
         .map(|record| map_model::sign_text(record).title)
@@ -6838,7 +6838,7 @@ fn r2_mb_multiple_warps_edit_chosen_record_and_find_the_valid_warp() {
     r2_mb_click_form_button(&mut h, form, "Only This Warp");
     let a_map = project_map(&h, &key_a);
     let records = map_model::entity_cell_records(&a_map, &warp_def, 2, 2);
-    assert_eq!(records.len(), 2, "the neighbouring warp is kept");
+    assert_eq!(records.len(), 2, "the neighboring warp is kept");
     assert_eq!(
         crate::map_edit::record_value_path(&records[0], "to.map"),
         Some(&Value::Ref(RefValue::Key(missing))),
@@ -8782,7 +8782,7 @@ fn r2_mappaint_walkability_legend_fills_full_width_after_resize() {
             assert_eq!(
                 [pixel[0], pixel[1], pixel[2]],
                 face,
-                "{label}: legend background at ({x},{y}) is toolbar grey across its full width {rect:?}"
+                "{label}: legend background at ({x},{y}) is toolbar gray across its full width {rect:?}"
             );
         }
         rect
@@ -9936,7 +9936,7 @@ fn r2_mappaint_painting_preview_map_promotes_tab() {
     let document = &h.app().documents[doc_index(&h, &doc)];
     assert!(
         !document.preview,
-        "painting a preview map promotes it even when finalising adds no new revision"
+        "painting a preview map promotes it even when finalizing adds no new revision"
     );
     assert!(document.dirty);
     assert_eq!(document.undo.len(), 1);
@@ -10503,4 +10503,180 @@ fn perf_map_minimap_first_draw_on_largest_map() {
         "a cold first draw must not block on decoding ground bitmaps"
     );
     perf_budget("minimap first draw largest map", ms, 16.0, true);
+}
+
+#[test]
+fn r5_map_palette_entity_forms_fit_the_narrow_panel() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-map-palette-fit", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_map_palette_entity_forms_fit_the_narrow_panel: test data is missing"
+        );
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let schema = project.map_schema().expect("maps schema").clone();
+    for (role, expected_help) in [
+        (
+            "sign",
+            "Title and message appear in the sign window when a player clicks the sign.",
+        ),
+        (
+            "npc_spawn",
+            "Spawns copies of the chosen NPC here. Behavior controls movement; static NPCs use Direction.",
+        ),
+    ] {
+        let layer = entity_layer_by_role(&schema, role)
+            .unwrap_or_else(|| panic!("{role} layer"))
+            .key
+            .clone();
+        send_layer(&mut h, &doc, LayerId::Entity(layer));
+        let _ = h.render();
+        let _ = h.render();
+        let (panel, scroll, help_title, help_body) = {
+            let palette = h.app().palette_dock.as_ref().expect("palette dock");
+            (
+                palette.panel,
+                palette.scroll.expect("palette scroll box"),
+                palette.help_title.expect("help title"),
+                palette.help_body.expect("help body"),
+            )
+        };
+        let panel_rect = h.widget_rect(panel).expect("palette panel visible");
+        let scroll_rect = h.widget_rect(scroll).expect("palette scroll visible");
+        let view = palette_scroll_view(&h, scroll);
+        let title_rect = h.widget_rect(help_title).expect("help title visible");
+        let body_rect = h.widget_rect(help_body).expect("help body visible");
+        assert_eq!(h.ui()[help_body].caption(), expected_help);
+        assert!(
+            body_rect.x >= panel_rect.x + 2 && body_rect.right() <= panel_rect.right() - 2,
+            "{role}: help text wraps inside the palette panel: body={body_rect:?} panel={panel_rect:?}"
+        );
+        assert!(
+            title_rect.x >= panel_rect.x + 2 && title_rect.right() <= panel_rect.right() - 2,
+            "{role}: help title stays inside the palette panel: title={title_rect:?} panel={panel_rect:?}"
+        );
+        let mut rects: Vec<(String, bevel::Rect)> = Vec::new();
+        macro_rules! collect_widgets {
+            ($ty:ty, $name:expr) => {
+                for handle in h.widgets::<$ty>() {
+                    if let Some(rect) = h.widget_rect(handle) {
+                        if rect.y >= scroll_rect.y
+                            && rect.y <= scroll_rect.bottom()
+                            && rect.x >= scroll_rect.x
+                            && rect.x < scroll_rect.right()
+                        {
+                            rects.push((format!("{} {:?}", $name, rect), rect));
+                        }
+                    }
+                }
+            };
+        }
+        collect_widgets!(bevel::Label, "label");
+        collect_widgets!(bevel::Button<Msg>, "button");
+        collect_widgets!(bevel::Edit<Msg>, "edit");
+        collect_widgets!(bevel::Memo<Msg>, "memo");
+        collect_widgets!(bevel::ComboBox<Msg>, "combo");
+        collect_widgets!(bevel::SpinEdit<Msg>, "spin");
+        collect_widgets!(bevel::LinkLabel<Msg>, "link");
+        collect_widgets!(bevel::CheckBox<Msg>, "check");
+        assert!(
+            !rects.is_empty(),
+            "{role}: palette form widgets are visible"
+        );
+        let mut widest = (String::new(), 0);
+        for (name, rect) in &rects {
+            assert!(
+                rect.x >= view.x && rect.right() <= view.right(),
+                "{role}: palette control fits the scroll box width with room for the scrollbar: {name}; scroll={scroll_rect:?} view={view:?}"
+            );
+            if rect.right() > widest.1 {
+                widest = (name.clone(), rect.right());
+            }
+        }
+        assert!(
+            widest.1 <= view.right(),
+            "{role}: widest palette control fits: {} right {} <= {}",
+            widest.0,
+            widest.1,
+            view.right()
+        );
+        assert!(
+            scroll_rect.width <= panel_rect.width,
+            "{role}: scroll box stays inside the palette panel"
+        );
+    }
+}
+
+#[test]
+fn r5_down_wall_keeps_tile_preview_and_minimap_picture() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-down-wall-picture", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_down_wall_keeps_tile_preview_and_minimap_picture: test data is missing"
+        );
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let _ = h.render();
+    send_layer(&mut h, &doc, LayerId::Graphic("down_wall".to_owned()));
+    let _ = h.render();
+    let _ = h.render();
+
+    // The 1064 Down Wall tile thumbnails must not fill the image atlas and
+    // drop the selected-tile preview drawn after the palette grid.
+    let (palette, info_rect, minimap_rect) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        let info = palette.selection_info.expect("selection info canvas");
+        let minimap = h.app().minimap_dock.as_ref().expect("minimap dock").canvas;
+        assert!(
+            palette.selected_preview_size().is_some(),
+            "Down Wall selected tile has a preview image"
+        );
+        (
+            palette.panel,
+            h.widget_rect(info).expect("selection info rect"),
+            h.widget_rect(minimap).expect("minimap canvas rect"),
+        )
+    };
+    assert!(h.widget_rect(palette).is_some());
+    let image = h.render();
+    let mut preview_colored = 0usize;
+    for y in (info_rect.y + 4)..(info_rect.y + 52) {
+        for x in (info_rect.x + 6)..(info_rect.x + 62) {
+            let pixel = image.pixel(x as u32, y as u32);
+            if pixel[0] != 212 || pixel[1] != 208 || pixel[2] != 200 {
+                preview_colored += 1;
+            }
+        }
+    }
+    assert!(
+        preview_colored > 40,
+        "the selected Down Wall tile draws its picture in the selection strip: {preview_colored} non-background pixels"
+    );
+    let mut minimap_colored = 0usize;
+    for y in minimap_rect.y.max(0)..minimap_rect.bottom().min(image.height as i32) {
+        for x in minimap_rect.x.max(0)..minimap_rect.right().min(image.width as i32) {
+            let pixel = image.pixel(x as u32, y as u32);
+            let rgb = [pixel[0], pixel[1], pixel[2]];
+            if rgb != [0x18, 0x1c, 0x20] && rgb != [0xff, 0xff, 0xff] && rgb != [0x20, 0xa0, 0xff] {
+                minimap_colored += 1;
+            }
+        }
+    }
+    assert!(
+        minimap_colored > 100,
+        "the minimap still draws the map picture after switching to Down Wall: {minimap_colored} colored pixels"
+    );
 }

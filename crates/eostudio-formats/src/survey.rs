@@ -273,7 +273,7 @@ fn describe_diff(path: &str, format: &str, original: &[u8], roundtrip: &[u8]) ->
                 .to_owned(),
         ),
         "Emf" => Some(
-            "EMF map name field: bytes after the 0xFF terminator normalised to 0xFF padding"
+            "EMF map name field: bytes after the 0xFF terminator normalized to 0xFF padding"
                 .to_owned(),
         ),
         _ if path.ends_with(".eif") => {

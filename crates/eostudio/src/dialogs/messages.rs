@@ -87,11 +87,23 @@ pub struct BuildJobOk {
 #[derive(Debug, Clone)]
 pub enum BuildJobFail {
     /// Validation errors blocked the build; the user may override and build anyway.
-    Validation(ValidationSummary),
+    Validation {
+        summary: ValidationSummary,
+        /// Targets that finished before the failing one, in target order.
+        results: Vec<(String, BuildResult)>,
+        /// The target whose validation failed, when it is one of several.
+        failed: Option<String>,
+    },
     /// The user cancelled the export/build.
     Cancelled,
     /// Any other build/export error.
-    Error(String),
+    Error {
+        message: String,
+        /// Targets that finished before the failing one, in target order.
+        results: Vec<(String, BuildResult)>,
+        /// The target that failed, when it is one of several.
+        failed: Option<String>,
+    },
 }
 
 /// Outcome of a successful import background job.
@@ -156,6 +168,8 @@ pub enum WorkMsg {
         token: u64,
         result: Result<ImportJobOk, String>,
     },
+    /// The Save changes? prompt before importing into the open project.
+    ImportPromptResult(bevel::ModalResult),
 
     // Schema update dialog.
     SchemaUpdatePreset(usize),
@@ -206,7 +220,21 @@ pub enum WorkMsg {
     SettingsResetLayout,
     SettingsClearRecent,
     SettingsReopenLastProject(bool),
+    SettingsShowStartPage(bool),
     SettingsResult(ModalResult),
+
+    /// A background save finished its crash-safe writes.
+    SaveFinished {
+        token: u64,
+        report: eostudio_core::project::SaveRunReport,
+    },
+    /// Test hook: turn on asynchronous saves and optionally hold the worker.
+    #[cfg(test)]
+    SetAsyncSaveForTest {
+        enabled: bool,
+        hold: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+        hold_after: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    },
 
     // Shared background job progress.
     JobProgress {

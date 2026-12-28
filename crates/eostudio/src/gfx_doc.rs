@@ -1623,13 +1623,9 @@ fn layout_details(ui: &mut Ui<Msg>, document: &mut GfxDocument, width: i32, heig
     }
     let content_w = (width - 20).max(200);
     ui[document.info].set_bounds(10, 222, content_w, 14);
-    let rows = document
-        .selected
-        .and_then(|index| document.usage.get(index))
-        .map_or(0, Vec::len);
-    let shown = rows.clamp(1, 5);
-    let desired_h = 18 + shown as i32 * USAGE_ROW_HEIGHT + 4;
-    let panel_h = desired_h.min((height - 246 - 8).max(54));
+    // Give the Used-by list all the height left below the preview so its rows
+    // and any scroll bar have room instead of squeezing into a one-row strip.
+    let panel_h = (height - 246 - 8).max(54);
     ui[document.used_by].set_bounds(10, 246, content_w, panel_h);
     ui[document.used_by_heading].set_bounds(0, 0, content_w, 14);
     ui[document.used_by_scroll].set_bounds(0, 18, content_w, (panel_h - 20).max(18));

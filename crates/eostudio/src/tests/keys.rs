@@ -1245,7 +1245,7 @@ fn map_brush_shape_dialog_has_named_cells_reset_close_and_updates_summary() {
         assert_eq!(
             map.edit.shape,
             crate::map_edit::tools::BrushShape::default(),
-            "Reset restores the default 1×1 centre shape"
+            "Reset restores the default 1×1 center shape"
         );
     }
     assert_eq!(h.ui()[summary].caption(), "Shape: 1×1");
@@ -1262,7 +1262,7 @@ fn map_brush_shape_dialog_has_named_cells_reset_close_and_updates_summary() {
     assert!(!h.ui()[cell].is_checked(), "Reset clears the extra cell");
     assert!(
         h.ui()[cells[12]].is_checked(),
-        "Reset checks the centre cell"
+        "Reset checks the center cell"
     );
 
     // Escape closes the modal; the immediate-toggle shape stays.

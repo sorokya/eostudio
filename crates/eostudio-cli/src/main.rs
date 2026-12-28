@@ -1788,7 +1788,7 @@ fn detect_sqlite_schema(db: &Path) -> Result<ServerSchema> {
         Ok(ServerSchema::Eoserv)
     } else {
         bail!(
-            "{} is not a recognised eo-verity, EOSERV/etheos or REOSERV SQLite database",
+            "{} is not a recognized eo-verity, EOSERV/etheos or REOSERV SQLite database",
             db.display()
         )
     }
@@ -2110,7 +2110,7 @@ fn validate_project(project_dir: &Path, json: bool) -> Result<()> {
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&problems).context("serialising validation problems")?
+            serde_json::to_string_pretty(&problems).context("serializing validation problems")?
         );
     } else {
         for (severity, heading) in [

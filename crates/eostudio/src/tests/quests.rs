@@ -369,7 +369,7 @@ fn r2_quest_completion_and_signature_work_after_save_and_editing_another_tab() {
         h.ui()[memo]
             .hint_doc()
             .is_some_and(|doc| doc.contains("original")),
-        "signature help carries the catalogue documentation"
+        "signature help carries the catalog documentation"
     );
 }
 
@@ -634,7 +634,7 @@ fn m8_c_quest_editor_coordinate_picker_inserts_map_x_y() {
     let tile = picker.map_view.center;
     assert!(
         picker.tile_allowed(map, map_schema, tile),
-        "view centre tile allowed"
+        "view center tile allowed"
     );
     let (point, _rect) = {
         let view = &picker.map_view;
@@ -712,7 +712,7 @@ fn m8_quest_editor_edits_update_refs_problems_and_key_rename() {
     h.run_timers_after(Duration::from_millis(300));
     let _ = h.render();
     assert!(
-        h.app().problem_state.all.iter().any(|problem| {
+        h.app().problem_state.all().iter().any(|problem| {
             problem.code == eostudio_core::validate::MISSING_REF
                 && problem.message.contains(missing.as_str())
                 && matches!(
@@ -1042,7 +1042,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
         assert_eq!(
             npc.get("behavior_id"),
             Some(&Value::Ref(RefValue::Key(renamed.clone()))),
-            "NPC behaviour link rewritten"
+            "NPC behavior link rewritten"
         );
         assert_eq!(
             open.project.quests[&other].text, other_source,
@@ -2022,7 +2022,7 @@ fn m12_quest_npc_record_ids_and_behaviour_ids_use_their_own_namespaces() {
             .expect("Ayla's Quest (rep) is in the test data")
     }) else {
         eprintln!(
-            "skipping m12_quest_npc_record_ids_and_behaviour_ids_use_their_own_namespaces: test data is missing"
+            "skipping m12_quest_npc_record_ids_and_behavior_ids_use_their_own_namespaces: test data is missing"
         );
         return;
     };
@@ -4249,13 +4249,13 @@ fn r3_new_quest_templates_and_dialog() {
                 if line.starts_with('}') && section.contains("AddNpcText") {
                     assert!(
                         !section.contains("action End()") && !section.contains("action RemoveItem"),
-                        "{} in {:?} puts dialogue in a state that ends at once:\n{section}",
+                        "{} in {:?} puts dialog in a state that ends at once:\n{section}",
                         point.label(),
                         dialect
                     );
                     assert!(
                         section.contains("TalkedToNpc") || section.contains("InputNpc"),
-                        "{} in {:?} dialogue state has no talk rule:\n{section}",
+                        "{} in {:?} dialog state has no talk rule:\n{section}",
                         point.label(),
                         dialect
                     );
@@ -4810,7 +4810,7 @@ fn r3_quest_screenshots_at_both_sizes() {
                     .expect("item id");
                 let source = format!(
                     "Main\n{{\n\tquestname \"Screenshot Quest\"\n\tversion 2\n}}\n\n\
-state Begin\n{{\n\tdesc \"Talk to the keeper\"\n\taction AddNpcText(@npc:{npc}, \"Hello there, traveller.\")\n\taction GiveItem(@item:{item}, 2)\n\taction GiveItem({known_id}, 1)\n\taction SetMap(@map:{map}, 5, 6)\n\trule InputNpc(1) goto Talk\n\trule KilledNpcs(@npc:{npc}, 2) goto Done\n}}\n\n\
+state Begin\n{{\n\tdesc \"Talk to the keeper\"\n\taction AddNpcText(@npc:{npc}, \"Hello there, traveler.\")\n\taction GiveItem(@item:{item}, 2)\n\taction GiveItem({known_id}, 1)\n\taction SetMap(@map:{map}, 5, 6)\n\trule InputNpc(1) goto Talk\n\trule KilledNpcs(@npc:{npc}, 2) goto Done\n}}\n\n\
 state Talk\n{{\n\tdesc \"More errands\"\n\taction GiveItem(@item:{other}, 1)\n\trule InputNpc(2) goto Done\n}}\n\n\
 state Done\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
                 );

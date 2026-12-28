@@ -24,9 +24,9 @@ min = 0
 max = 64008
 default = 0
 roles = ["behavior_id", "id"]
-label = "Behaviour id"
+label = "Behavior id"
 group = "General"
-help = "Inn number matched by an Inn NPC's behaviour value; inns are looked up by their 1-based position, so keep inn numbers starting at 1. The first inn is the default home."
+help = "Inn number matched by an Inn NPC's behavior value; inns are looked up by their 1-based position, so keep inn numbers starting at 1. The first inn is the default home."
 order = 1
 
 [[fields]]

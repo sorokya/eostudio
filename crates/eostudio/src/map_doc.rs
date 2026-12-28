@@ -300,6 +300,10 @@ pub struct MapDocument {
     last_tool_status: String,
     last_specials_status: String,
     last_zoom_status: String,
+    /// Full context text for the main status bar when the strip uses a short form.
+    pub(crate) status_full_context: String,
+    /// Whether the map status strip is showing a short form of the context.
+    pub(crate) status_context_compact: bool,
     last_cursor: Cursor,
     drag: Option<DragState>,
     last_build: Option<SceneKey>,
@@ -1891,11 +1895,26 @@ fn update_status(
 ) {
     let tile_text = match doc.hover_tile {
         Some((x, y)) => format!("Tile ({x}, {y})"),
-        None => format!("Centre ({}, {})", doc.center.0, doc.center.1),
+        None => format!("Center ({}, {})", doc.center.0, doc.center.1),
     };
     let layer_text = active_layer_status(project, map, doc);
     let tool_text = tool_status_text(doc);
-    let context = context_status(project, map, doc);
+    let (context_full, context_variants) = context_status_variants(project, map, doc);
+    let available = status_specials_text_width(ui, doc);
+    let context = context_variants
+        .iter()
+        .find(|text| ui.text_size(text, false).width <= available)
+        .cloned()
+        .unwrap_or_else(|| {
+            let fallback = context_variants
+                .last()
+                .map(String::as_str)
+                .unwrap_or(context_full.as_str());
+            ellipsize_status(fallback, ((available / 6).max(1)) as usize)
+        });
+    let compact = context != context_full;
+    doc.status_full_context = context_full;
+    doc.status_context_compact = compact;
     let zoom_text = format!("Zoom {}%", doc.zoom);
     if doc.last_tile_status != tile_text {
         ui[doc.status].set_text(PANEL_TILE, tile_text.clone());
@@ -1995,7 +2014,28 @@ fn active_layer_status(project: &Project, map: &CoreMapDocument, doc: &MapDocume
     value.unwrap_or_else(|| format!("Layer: {label}"))
 }
 
-fn context_status(project: &Project, map: &CoreMapDocument, doc: &MapDocument) -> String {
+/// Width available to the context panel's text inside the map status strip.
+fn status_specials_text_width(ui: &Ui<Msg>, doc: &MapDocument) -> i32 {
+    let Some(rect) = ui.widget_rect(doc.status) else {
+        return i32::MAX;
+    };
+    if rect.width <= 0 {
+        return i32::MAX;
+    }
+    let metrics = ui.theme_metrics();
+    // Tile 96 + Layer 136 + Tool 102 + Zoom 64, with one gap shared by the
+    // five panels when the spring context panel takes the remainder.
+    let fixed = 96 + 136 + 102 + 64;
+    let specials = (rect.width - fixed - metrics.status_gap).max(0);
+    (specials - 2 * metrics.status_text_left).max(0)
+}
+
+/// Context status variants from full text to short forms for a narrow strip.
+fn context_status_variants(
+    project: &Project,
+    map: &CoreMapDocument,
+    doc: &MapDocument,
+) -> (String, Vec<String>) {
     let select = doc.edit.tool == tools::Tool::Select;
     let scope_note = if select {
         format!(" · Layers: {}", doc.edit.clipboard_scope.label())
@@ -2009,30 +2049,68 @@ fn context_status(project: &Project, map: &CoreMapDocument, doc: &MapDocument) -
             " · skips empty"
         };
         return match preview.tile {
-            Some((x, y)) => format!(
-                "Paste {}×{} at ({x}, {y}){exact} · Esc cancels{scope_note}",
-                preview.width, preview.height
-            ),
-            None => format!(
-                "Paste {}×{}{exact} · click to place · Esc cancels{scope_note}",
-                preview.width, preview.height
-            ),
+            Some((x, y)) => {
+                let full = format!(
+                    "Paste {}×{} at ({x}, {y}){exact} · Esc cancels{scope_note}",
+                    preview.width, preview.height
+                );
+                let variants = vec![
+                    full.clone(),
+                    format!(
+                        "Paste {}×{} at ({x}, {y}) · Esc",
+                        preview.width, preview.height
+                    ),
+                    format!("Paste {}×{} · Esc", preview.width, preview.height),
+                    format!("Paste {}×{}", preview.width, preview.height),
+                ];
+                (full, variants)
+            }
+            None => {
+                let full = format!(
+                    "Paste {}×{}{exact} · click to place · Esc cancels{scope_note}",
+                    preview.width, preview.height
+                );
+                let variants = vec![
+                    full.clone(),
+                    format!("Paste {}×{} · click · Esc", preview.width, preview.height),
+                    format!("Paste {}×{} · click", preview.width, preview.height),
+                    format!("Paste {}×{}", preview.width, preview.height),
+                ];
+                (full, variants)
+            }
         };
     }
     if let Some(selection) = doc.edit.selection {
-        return format!(
+        let full = format!(
             "Selection {}×{} · Ctrl+C/X/V · Del{scope_note}",
             selection.width(),
             selection.height()
         );
+        let variants = vec![
+            full.clone(),
+            format!(
+                "Selection {}×{} · Del",
+                selection.width(),
+                selection.height()
+            ),
+            format!("Selection {}×{}", selection.width(), selection.height()),
+        ];
+        return (full, variants);
     }
     if select {
-        return format!("{SELECT_HINT}{scope_note}");
+        let full = format!("{SELECT_HINT}{scope_note}");
+        let variants = vec![
+            full.clone(),
+            "Drag to select · Esc".to_owned(),
+            "Drag · Esc clears".to_owned(),
+            "Drag · Esc".to_owned(),
+        ];
+        return (full, variants);
     }
     if let Some(schema) = project.map_schema()
         && let Some(reason) = crate::map_edit::paint_block_reason(schema, &doc.edit)
     {
-        return reason;
+        return (reason.clone(), vec![reason]);
     }
     let specials = match &doc.hover_detail {
         Some(detail) if detail.tile == doc.hover_tile => detail.specials.clone(),
@@ -2041,11 +2119,12 @@ fn context_status(project: &Project, map: &CoreMapDocument, doc: &MapDocument) -
             None => String::new(),
         },
     };
-    if specials == "—" {
+    let full = if specials == "—" {
         String::new()
     } else {
         specials
-    }
+    };
+    (full.clone(), vec![full])
 }
 
 /// Applies the pointer shape for the active tool, selection handle and pan.
@@ -2348,7 +2427,7 @@ pub struct BrushShapeDialog {
 
 fn brush_cell_direction(dx: i32, dy: i32) -> String {
     if dx == 0 && dy == 0 {
-        return "centre, the cursor tile".to_owned();
+        return "center, the cursor tile".to_owned();
     }
     let mut parts = Vec::new();
     if dy < 0 {
@@ -2382,7 +2461,7 @@ pub fn open_brush_shape_editor(
     let form_id = form.id();
     form = form.on_result(move |_| Msg::Map(MapMsg::BrushShapeResult { form: form_id }));
     form.add(
-        Label::new("Toggle the 5×5 brush shape; the centre is the cursor tile.")
+        Label::new("Toggle the 5×5 brush shape; the center is the cursor tile.")
             .show_accel_char(false)
             .word_wrap(true)
             .bounds(12, 8, SHAPE_EDITOR_W - 24, 28),
@@ -2429,8 +2508,8 @@ pub fn open_brush_shape_editor(
     let reset_doc = doc_key.clone();
     let reset = form.add(
         Button::new("Reset")
-            .hint("Reset the brush shape to the default 1×1 centre cell")
-            .bounds(12, SHAPE_EDITOR_H - 38, 75, 23)
+            .hint("Reset the brush shape to the default 1×1 center cell")
+            .bounds(12, SHAPE_EDITOR_H - 35, 75, 23)
             .on_click(Msg::Map(MapMsg::Edit {
                 doc: reset_doc,
                 edit: map_edit::MapEditMsg::ResetShape,
@@ -2441,7 +2520,7 @@ pub fn open_brush_shape_editor(
             .default(true)
             .cancel(true)
             .modal_result(bevel::ModalResult::Ok)
-            .bounds(SHAPE_EDITOR_W - 12 - 75, SHAPE_EDITOR_H - 38, 75, 23),
+            .bounds(SHAPE_EDITOR_W - 12 - 75, SHAPE_EDITOR_H - 35, 75, 23),
     );
     if let Some(center) = cells.get(12) {
         ui.focus(*center);
@@ -2846,6 +2925,8 @@ pub(crate) fn build_map_view_inner(
         last_tool_status: String::new(),
         last_specials_status: String::new(),
         last_zoom_status: String::new(),
+        status_full_context: String::new(),
+        status_context_compact: false,
         last_cursor: Cursor::Arrow,
         drag: None,
         last_build: None,

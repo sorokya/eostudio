@@ -83,6 +83,15 @@ pub struct ImportRequest {
     pub skipped_files: Vec<ImportSkippedItem>,
 }
 
+/// The result of the last build of one target in this session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetBuildStatus {
+    /// Clock time the build finished (plain 12-hour time).
+    pub time: String,
+    /// Plain result text such as `Built`, `Blocked` or `Failed`.
+    pub outcome: String,
+}
+
 /// App-side state of the background build/import/export workflows.
 #[derive(Debug, Default)]
 pub struct BuildState {
@@ -101,6 +110,10 @@ pub struct BuildState {
     pub last_report: Option<LossContent>,
     /// The folder of the last finished build, for the Folder link in the status bar.
     pub last_output_folder: Option<String>,
+    /// Last build result per manifest target name in this project session.
+    pub target_results: BTreeMap<String, TargetBuildStatus>,
+    /// Incremented whenever `target_results` changes, for change detection.
+    pub target_results_revision: u64,
 }
 
 impl BuildState {
@@ -117,6 +130,8 @@ impl BuildState {
         self.output_counts = None;
         self.last_report = None;
         self.last_output_folder = None;
+        self.target_results.clear();
+        self.target_results_revision = self.target_results_revision.wrapping_add(1);
         if self.active_generation.is_some() {
             if let Some(cancel) = self.active_cancel.as_ref() {
                 cancel.store(true, Ordering::Relaxed);
@@ -134,6 +149,76 @@ impl BuildState {
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Relaxed))
     }
+
+    fn record_target_results(&mut self, names: &[String], outcome: impl Fn(&str) -> String) {
+        let outcomes: Vec<String> = names.iter().map(|name| outcome(name)).collect();
+        self.record_target_outcomes(names, &outcomes);
+    }
+
+    fn record_target_outcomes(&mut self, names: &[String], outcomes: &[String]) {
+        let time = build_clock_time();
+        let mut changed = false;
+        for (name, outcome) in names.iter().zip(outcomes.iter()) {
+            let entry = TargetBuildStatus {
+                time: time.clone(),
+                outcome: outcome.clone(),
+            };
+            if self.target_results.get(name) != Some(&entry) {
+                changed = true;
+            }
+            self.target_results.insert(name.clone(), entry);
+        }
+        if changed {
+            self.target_results_revision = self.target_results_revision.wrapping_add(1);
+        }
+    }
+}
+
+fn build_clock_time() -> String {
+    let now = bevel::Time::now();
+    format!("{:02}:{:02}:{:02}", now.hour, now.minute, now.second)
+}
+
+fn built_outcome(changed_files: usize) -> String {
+    if changed_files == 0 {
+        "Built, no changes".to_owned()
+    } else {
+        format!("Built, {} changed", files_phrase(changed_files))
+    }
+}
+
+fn blocked_outcome(errors: usize) -> String {
+    if errors == 1 {
+        "Blocked by 1 error".to_owned()
+    } else {
+        format!("Blocked by {errors} errors")
+    }
+}
+
+/// Outcomes for targets in request order: completed ones use their real result,
+/// the failing target gets `failure`, and targets after it are "Not reached".
+fn build_outcomes(
+    names: &[String],
+    results: &[(String, BuildResult)],
+    failed: Option<&str>,
+    failure: &str,
+) -> Vec<String> {
+    let failed_index = failed
+        .and_then(|failed| names.iter().position(|name| name == failed))
+        .unwrap_or(results.len());
+    names
+        .iter()
+        .enumerate()
+        .map(|(index, _name)| {
+            if let Some((_, result)) = results.get(index) {
+                built_outcome(result.changed_files)
+            } else if index == failed_index {
+                failure.to_owned()
+            } else {
+                "Not reached".to_owned()
+            }
+        })
+        .collect()
 }
 
 /// Filesystem passed to the background build: refuses writes once cancelled
@@ -217,7 +302,7 @@ impl Fs for JobFs {
         if self.cancelled() {
             return Err(FsError::Other {
                 path: path.to_owned(),
-                message: "build cancelled".to_owned(),
+                message: "build canceled".to_owned(),
             });
         }
         self.backup_path(path)?;
@@ -228,7 +313,7 @@ impl Fs for JobFs {
         if self.cancelled() {
             return Err(FsError::Other {
                 path: path.to_owned(),
-                message: "build cancelled".to_owned(),
+                message: "build canceled".to_owned(),
             });
         }
         self.backup_path(path)?;
@@ -239,7 +324,7 @@ impl Fs for JobFs {
         if self.cancelled() {
             return Err(FsError::Other {
                 path: path.to_owned(),
-                message: "build cancelled".to_owned(),
+                message: "build canceled".to_owned(),
             });
         }
         let mut missing = Vec::new();
@@ -274,7 +359,7 @@ impl Fs for JobFs {
         if self.cancelled() {
             return Err(FsError::Other {
                 path: path.to_owned(),
-                message: "build cancelled".to_owned(),
+                message: "build canceled".to_owned(),
             });
         }
         self.backup_path(path)?;
@@ -437,7 +522,7 @@ fn run_import_job(
     }
     if request.skipped > 0 {
         notes.push(format!(
-            "skipped {} unrecognised or untracked file(s)",
+            "skipped {} unrecognized or untracked file(s)",
             request.skipped
         ));
     }
@@ -502,10 +587,22 @@ fn run_import_job(
     })
 }
 
-fn build_error_failure(error: BuildError) -> BuildJobFail {
+fn build_error_failure(
+    error: BuildError,
+    results: Vec<(String, BuildResult)>,
+    failed: Option<String>,
+) -> BuildJobFail {
     match error {
-        BuildError::Validation(summary) => BuildJobFail::Validation(summary),
-        other => BuildJobFail::Error(other.to_string()),
+        BuildError::Validation(summary) => BuildJobFail::Validation {
+            summary,
+            results,
+            failed,
+        },
+        other => BuildJobFail::Error {
+            message: other.to_string(),
+            results,
+            failed,
+        },
     }
 }
 
@@ -560,9 +657,11 @@ fn run_build_job(
             let mut out = Vec::new();
             for name in names {
                 let Some(target) = project.manifest.targets.get(name).cloned() else {
-                    return Err(BuildJobFail::Error(format!(
-                        "unknown build target `{name}`"
-                    )));
+                    return Err(BuildJobFail::Error {
+                        message: format!("unknown build target `{name}`"),
+                        results: Vec::new(),
+                        failed: Some(name.clone()),
+                    });
                 };
                 out.push((name.clone(), target));
             }
@@ -571,13 +670,15 @@ fn run_build_job(
         JobRequest::Export { label, target } => vec![(label.clone(), target.clone())],
     };
     if targets.is_empty() {
-        return Err(BuildJobFail::Error(
-            "project has no [targets.<name>] build targets".to_owned(),
-        ));
+        return Err(BuildJobFail::Error {
+            message: "project has no [targets.<name>] build targets".to_owned(),
+            results: Vec::new(),
+            failed: None,
+        });
     }
     let total = targets.len().max(1) as i32;
     let mut results: Vec<(String, BuildResult)> = Vec::new();
-    for (index, (_name, target)) in targets.iter().enumerate() {
+    for (index, (name, target)) in targets.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             job_fs.cleanup();
             return Err(BuildJobFail::Cancelled);
@@ -643,7 +744,7 @@ fn run_build_job(
                 if cancel.load(Ordering::Relaxed) {
                     return Err(BuildJobFail::Cancelled);
                 }
-                return Err(build_error_failure(error));
+                return Err(build_error_failure(error, results, Some(name.clone())));
             }
         }
     }
@@ -881,13 +982,13 @@ impl App {
     }
 
     fn finish_override_cancelled(&mut self, ui: &mut Ui<Msg>, is_export: bool) {
-        self.log_output(ui, "Build cancelled: validation errors".to_owned());
-        status::set_message(ui, self.status, "Build cancelled");
+        self.log_output(ui, "Build canceled: validation errors".to_owned());
+        status::set_message(ui, self.status, "Build canceled");
         if is_export && let Some(dialog) = self.export_dialog.as_mut() {
             dialog.running = false;
             dialog.job_token = None;
             ui[dialog.status_label]
-                .set_caption("Cancelled: validation errors block the export.".to_owned());
+                .set_caption("Canceled: validation errors block the export.".to_owned());
             ui[dialog.ok].set_enabled(true);
         }
     }
@@ -928,9 +1029,13 @@ impl App {
             if let Some(dialog) = self.export_dialog.take() {
                 ui.close(dialog.form);
             }
-            self.log_output(ui, "Export cancelled".to_owned());
+            if !is_export && !names.is_empty() {
+                self.build_state
+                    .record_target_results(&names, |_| "Canceled".to_owned());
+            }
+            self.log_output(ui, "Export canceled".to_owned());
             status::clear_build_links(ui, self.status);
-            status::set_message(ui, self.status, "Export cancelled");
+            status::set_message(ui, self.status, "Export canceled");
             crate::shell::badges::update_output(self, ui);
             self.schedule_validation(ui, None, false);
             self.refresh_commands(ui);
@@ -1009,6 +1114,19 @@ impl App {
                     .sum();
                 self.build_state.output_counts = Some((errors, warnings));
                 crate::shell::badges::update_output(self, ui);
+                if !is_export {
+                    let outcomes: Vec<String> = names
+                        .iter()
+                        .enumerate()
+                        .map(|(index, _name)| {
+                            job.results
+                                .get(index)
+                                .map(|(_, result)| built_outcome(result.changed_files))
+                                .unwrap_or_else(|| "Built".to_owned())
+                        })
+                        .collect();
+                    self.build_state.record_target_outcomes(&names, &outcomes);
+                }
                 let verb = if is_export { "Exported" } else { "Built" };
                 for (label, result) in &job.results {
                     let name = display_result_label(label, result);
@@ -1037,7 +1155,11 @@ impl App {
                 self.refresh_commands(ui);
                 self.refresh_window_menu(ui);
             }
-            Err(BuildJobFail::Validation(summary)) => {
+            Err(BuildJobFail::Validation {
+                summary,
+                results,
+                failed,
+            }) => {
                 if let Some((request, is_export)) = active {
                     self.build_state.pending_override = Some((request, is_export));
                 }
@@ -1062,6 +1184,15 @@ impl App {
                 };
                 self.build_state.output_counts = Some((summary.errors, summary.warnings));
                 crate::shell::badges::update_output(self, ui);
+                if !is_export {
+                    let outcomes = build_outcomes(
+                        &names,
+                        &results,
+                        failed.as_deref(),
+                        &blocked_outcome(summary.errors),
+                    );
+                    self.build_state.record_target_outcomes(&names, &outcomes);
+                }
                 self.log_output(ui, format!("Build blocked: {}", summary));
                 let mut content = LossContent::new(
                     eostudio_formats::loss::LossReport::new("build", "project", ""),
@@ -1077,10 +1208,18 @@ impl App {
                     ui, self.form, &text,
                 ));
             }
-            Err(BuildJobFail::Cancelled) => unreachable!("cancelled handled above"),
-            Err(BuildJobFail::Error(error)) => {
+            Err(BuildJobFail::Cancelled) => unreachable!("canceled handled above"),
+            Err(BuildJobFail::Error {
+                message: error,
+                results,
+                failed,
+            }) => {
                 self.build_state.output_counts = Some((1, 0));
                 crate::shell::badges::update_output(self, ui);
+                if !is_export {
+                    let outcomes = build_outcomes(&names, &results, failed.as_deref(), "Failed");
+                    self.build_state.record_target_outcomes(&names, &outcomes);
+                }
                 self.log_output(ui, format!("Build failed: {error}"));
                 let labels: Vec<String> = names
                     .iter()
@@ -1414,6 +1553,38 @@ mod tests {
     }
 
     #[test]
+    fn build_result_wording_describes_each_target() {
+        assert_eq!(built_outcome(0), "Built, no changes");
+        assert_eq!(built_outcome(1), "Built, 1 file changed");
+        assert_eq!(built_outcome(12), "Built, 12 files changed");
+        assert_eq!(blocked_outcome(1), "Blocked by 1 error");
+        assert_eq!(blocked_outcome(3), "Blocked by 3 errors");
+        let names = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
+        let results = vec![(
+            "A".to_owned(),
+            BuildResult {
+                format: TargetFormat::Client,
+                output_dir: "out".to_owned(),
+                files: Vec::new(),
+                changed_files: 12,
+                losses: eostudio_formats::loss::LossReport::new("c", "s", ""),
+                validation: ValidationSummary::default(),
+                migrations: Vec::new(),
+                id_mapping: eostudio_core::idlock::IdMapping::default(),
+                notes: Vec::new(),
+            },
+        )];
+        assert_eq!(
+            build_outcomes(&names, &results, Some("b"), "Failed"),
+            vec!["Built, 12 files changed", "Failed", "Not reached"]
+        );
+        assert_eq!(
+            build_outcomes(&names, &[], Some("a"), "Blocked by 3 errors"),
+            vec!["Blocked by 3 errors", "Not reached", "Not reached"]
+        );
+    }
+
+    #[test]
     fn job_fs_restores_overwritten_removed_and_new_files_on_cancel_or_error() {
         let dir = temp_dir("restore");
         let old = dir.join("old.txt");
@@ -1433,7 +1604,7 @@ mod tests {
 
         cancel.store(true, Ordering::Relaxed);
         assert!(
-            fs.write(old.to_str().unwrap(), b"cancelled").is_err(),
+            fs.write(old.to_str().unwrap(), b"canceled").is_err(),
             "write refused after cancel"
         );
         assert!(

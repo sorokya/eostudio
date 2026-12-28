@@ -75,17 +75,17 @@ pub fn show_targets_dialog(
     let width = 900;
     let list_width = width - 24 - 24;
     let metrics = ui.theme_metrics();
-    let row_h = ui.text_size("Ag", false).height.max(1) + 1;
+    let row_h = crate::list_style::TEXT_ROW_HEIGHT;
     let list_height = (metrics.field_border.max(0) * 2
         + metrics.header_height
         + targets.len() as i32 * row_h
-        + 2)
-    .clamp(44, 140);
+        + 4)
+    .clamp(44, 180);
     let targets_group_height = 60 + list_height;
     let settings_y = 44 + targets_group_height + 10;
     let settings_height = 196;
     let buttons_y = settings_y + settings_height + 12;
-    let height = buttons_y + 23 + 32;
+    let height = buttons_y + 23 + 12;
     let mut form = ui
         .form()
         .caption("Manage Targets")
@@ -228,7 +228,7 @@ pub fn show_targets_dialog(
     let ok = form.add(
         Button::new("&OK")
             .default(true)
-            .bounds(width - 14 - 75 - 8 - 78, height - 53, 75, 23)
+            .bounds(width - 14 - 75 - 8 - 78, height - 35, 75, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::TargetsCommit)),
     );
@@ -236,7 +236,7 @@ pub fn show_targets_dialog(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 14 - 78, height - 53, 78, 23)
+            .bounds(width - 14 - 78, height - 35, 78, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     let mut dialog = TargetsDialog {

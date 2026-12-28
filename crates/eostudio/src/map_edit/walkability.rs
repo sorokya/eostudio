@@ -29,8 +29,6 @@
 //! marked unreachable.
 
 use std::collections::{HashSet, VecDeque};
-#[cfg(test)]
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
@@ -43,11 +41,15 @@ use eostudio_core::schema::Schema;
 use eostudio_render::map::{WalkabilityKind, WalkabilityOverlay};
 
 #[cfg(test)]
-static COMPUTED: AtomicU64 = AtomicU64::new(0);
+std::thread_local! {
+    /// Per-test-thread counter so parallel map tests cannot perturb the
+    /// walkability cache assertions.
+    static COMPUTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 #[cfg(test)]
 pub(crate) fn computed_count() -> u64 {
-    COMPUTED.load(Ordering::Relaxed)
+    COMPUTED.with(std::cell::Cell::get)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,7 +122,7 @@ fn inbound_landing_tiles(project: &Project, schema: &Schema, map_key: &Key) -> V
 /// unreachable tiles in row-major order.
 pub fn compute(project: &Project, map_key: &Key, schema: &Schema) -> WalkabilityOverlay {
     #[cfg(test)]
-    COMPUTED.fetch_add(1, Ordering::Relaxed);
+    COMPUTED.with(|count| count.set(count.get() + 1));
     let Some(map) = project.map_documents.get(map_key) else {
         return WalkabilityOverlay::default();
     };

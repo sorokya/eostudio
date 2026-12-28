@@ -267,7 +267,7 @@ mod tests {
             None,
             None,
         );
-        let image = decode_png(&grey).expect("decode greyscale");
+        let image = decode_png(&grey).expect("decode grayscale");
         assert_eq!(&image.pixels, &[10, 10, 10, 255, 20, 20, 20, 255]);
 
         let palette = encode_with(
@@ -304,7 +304,7 @@ mod tests {
             None,
             None,
         );
-        let image = decode_png(&grey16).expect("decode 16-bit greyscale");
+        let image = decode_png(&grey16).expect("decode 16-bit grayscale");
         assert_eq!(&image.pixels, &[0x80, 0x80, 0x80, 255]);
     }
 }

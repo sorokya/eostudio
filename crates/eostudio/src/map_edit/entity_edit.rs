@@ -42,7 +42,7 @@ pub struct EditChoice {
 
 /// Lower-case singular entity name for mode labels ("Signs" -> "sign").
 pub fn singular_layer_name(def: &EntityLayerDef) -> String {
-    let label = def.label.trim().to_lowercase();
+    let label = eostudio_core::link::sentence_case_label(def.label.trim());
     if let Some(stripped) = label.strip_suffix('s') {
         stripped.to_owned()
     } else {

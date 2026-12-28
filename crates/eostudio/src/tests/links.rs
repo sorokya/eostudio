@@ -148,10 +148,10 @@ fn r3_link_numbers_command_links_everything_in_one_undo_step() {
         match editor
             .fields
             .get(&FieldPath::new("behavior_id"))
-            .expect("behaviour field")
+            .expect("behavior field")
         {
             FieldBinding::Ref { field } => field.clone(),
-            other => panic!("behaviour field is a reference: {other:?}"),
+            other => panic!("behavior field is a reference: {other:?}"),
         }
     };
     assert!(
@@ -448,7 +448,7 @@ fn r3_link_undo_from_open_quest_tab_preserves_later_npc_edit() {
     assert_eq!(
         open.project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
         Value::Ref(RefValue::Dangling(14)),
-        "the NPC behaviour link was undone from the open quest tab"
+        "the NPC behavior link was undone from the open quest tab"
     );
     assert!(
         quest_text(&h).contains("StartQuest( 7 )"),
@@ -626,10 +626,10 @@ fn r3_links_npc_free_quest_number_screenshots_both_sizes() {
             match editor
                 .fields
                 .get(&FieldPath::new("behavior_id"))
-                .expect("behaviour field")
+                .expect("behavior field")
             {
                 FieldBinding::Ref { field } => field.clone(),
-                other => panic!("behaviour field is a reference: {other:?}"),
+                other => panic!("behavior field is a reference: {other:?}"),
             }
         };
         assert!(h.ui()[field.none].is_visible());

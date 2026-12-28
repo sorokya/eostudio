@@ -660,7 +660,7 @@ mod tests {
         );
         assert!(
             ayla_text.contains("AddNpcText( @npc:"),
-            "AddNpcText imports the behaviour id as @npc: {ayla_text}"
+            "AddNpcText imports the behavior id as @npc: {ayla_text}"
         );
         for source in project.quests.values() {
             assert!(

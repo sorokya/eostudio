@@ -1340,7 +1340,7 @@ fn recovery_failed_save_keeps_restored_folder() {
 
 #[test]
 fn recovery_cancelled_save_keeps_restored_folder() {
-    let temp = TempDir::new("r2-recovery-cancelled-save");
+    let temp = TempDir::new("r2-recovery-canceled-save");
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("config");
@@ -1353,13 +1353,13 @@ fn recovery_cancelled_save_keeps_restored_folder() {
     let base = eostudio_core::project::hash_bytes(
         &fs::read(project_dir.join("items/good.toml")).expect("good disk"),
     );
-    let session = hash.join("dead-cancelled-save-1");
+    let session = hash.join("dead-canceled-save-1");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     write_synthetic_snapshot(
         &session,
-        "dead-cancelled-save-1",
+        "dead-canceled-save-1",
         &canonical,
         999_999,
         now.saturating_sub(60),
@@ -1395,7 +1395,7 @@ fn recovery_cancelled_save_keeps_restored_folder() {
     let _ = h.render();
     assert!(
         session.exists(),
-        "a cancelled save keeps the fully restored crash folder"
+        "a canceled save keeps the fully restored crash folder"
     );
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     wait_until(&mut h, "deferred snapshot finishes cleanly", |_| {

@@ -24,7 +24,7 @@ fn problems_label(errors: usize, warnings: usize) -> String {
 }
 
 pub(crate) fn update_problems(app: &mut App, ui: &mut Ui<Msg>) {
-    let (errors, warnings, _) = counts(&app.problem_state.all);
+    let (errors, warnings, _) = counts(app.problem_state.all());
     let total = errors + warnings;
     let badge = (total > 0).then(|| {
         let kind = if errors > 0 {

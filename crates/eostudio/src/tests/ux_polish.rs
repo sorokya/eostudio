@@ -335,7 +335,7 @@ fn r4_text_editor_screenshots() {
             while !h
                 .app()
                 .problem_state
-                .all
+                .all()
                 .iter()
                 .any(|problem| problem.code == eostudio_core::validate::FORMULA_UNKNOWN_NAME)
             {

@@ -1316,7 +1316,7 @@ fn validate_reference(
                     Severity::Warning,
                     BEHAVIOR_TARGET_MISSING,
                     origin.location(path),
-                    format!("NPC behaviour type requires a `{table}` reference, but it is empty"),
+                    format!("NPC behavior type requires a `{table}` reference, but it is empty"),
                 );
             }
         }
@@ -1330,7 +1330,7 @@ fn validate_reference(
                     Severity::Warning,
                     BEHAVIOR_TARGET_MISSING,
                     origin.location(path),
-                    format!("NPC behaviour type requires a `{table}` reference, but it is empty"),
+                    format!("NPC behavior type requires a `{table}` reference, but it is empty"),
                 );
             }
         }
@@ -1783,7 +1783,7 @@ fn requires_noun(layer: &crate::schema::EntityLayerDef, count: usize) -> String 
         Some("warp") => "warp",
         Some("sign") => "sign",
         Some("door_key") => "legacy door key",
-        _ => return layer.label.to_lowercase(),
+        _ => return crate::link::sentence_case_label(&layer.label),
     };
     if count == 1 {
         singular.to_owned()
@@ -3128,7 +3128,7 @@ mod tests {
                         Location::Record { table, .. } if table == "npcs"
                     )
             }),
-            "quest behaviour ids are free rule ids: {found:?}"
+            "quest behavior ids are free rule ids: {found:?}"
         );
     }
 
@@ -3171,11 +3171,11 @@ mod tests {
             .fields
             .iter_mut()
             .find(|field| field.name == "behavior_id")
-            .expect("behaviour field");
+            .expect("behavior field");
         field.roles.retain(|role| *role != Role::BehaviorId);
         project.schemas.insert("npcs".to_owned(), schema.clone());
         let mut npc = blank_record(&schema);
-        npc.insert("name".to_owned(), Value::Str("Not a behaviour".to_owned()));
+        npc.insert("name".to_owned(), Value::Str("Not a behavior".to_owned()));
         npc.insert("type".to_owned(), Value::Enum("Quest".to_owned()));
         npc.insert("behavior_id".to_owned(), Value::Ref(RefValue::Dangling(11)));
         project.insert_record("npcs", key("not_behavior"), npc);
@@ -3189,7 +3189,7 @@ mod tests {
                             if table == "npcs" && path.as_str() == "behavior_id"
                     )
             }),
-            "a quest reference without the behaviour_id role is still dangling: {found:?}"
+            "a quest reference without the behavior_id role is still dangling: {found:?}"
         );
     }
 
@@ -4407,11 +4407,11 @@ mod tests {
         let problem = problems
             .iter()
             .find(|problem| problem.code == "missing-npc-behavior")
-            .unwrap_or_else(|| panic!("expected behaviour problem: {problems:?}"));
+            .unwrap_or_else(|| panic!("expected behavior problem: {problems:?}"));
         assert_eq!(problem.severity, Severity::Error);
         assert_eq!(
             problem.message,
-            "Villager has no quest behaviour id, so it can't be used in AddNpcChat"
+            "Villager has no quest behavior id, so it can't be used in AddNpcChat"
         );
     }
 }

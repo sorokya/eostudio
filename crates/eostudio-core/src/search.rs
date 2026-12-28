@@ -577,7 +577,19 @@ fn search_record(
     out: &mut Vec<SearchMatch>,
     matcher: &Matcher,
 ) {
-    if let Some(key) = key {
+    let name_matches = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .and_then(|field| record.get(&field.name))
+        .and_then(|value| match value {
+            Value::Str(name) => Some(!matcher.ranges(name).is_empty()),
+            _ => None,
+        })
+        .unwrap_or(false);
+    if let Some(key) = key
+        && !name_matches
+    {
         push_text(
             out,
             matcher,

@@ -105,7 +105,7 @@ fn m5_a_delete_dialog_lists_references_links_and_undoes() {
     let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h
         .widgets::<bevel::LinkLabel<Msg>>()
         .into_iter()
-        .filter(|link| h.widget_rect(*link).is_some())
+        .filter(|link| h.widget_rect(*link).is_some() && !is_start_page_link(h.app(), link.id()))
         .collect();
     assert_eq!(links.len(), sites.len(), "dialog lists every reference");
     let captions: Vec<String> = links

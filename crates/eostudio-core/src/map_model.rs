@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 use crate::keys::Key;
 use crate::project::Project;
 use crate::record::refs::{ids_to_refs_fields, refs_to_ids_fields};
-use crate::record::toml::{emit_key, emit_ref, emit_string, parse_record, type_default};
+use crate::record::toml::{emit_key, emit_string, emit_typed_value, parse_record, type_default};
 use crate::record::{Record, RefError, RefValue, Value};
 use crate::schema::{
     EntityLayerDef, EnumDef, Field, FieldLookup, FieldRef, FieldType, GRID_LAYER_ROLE_SPEC,
@@ -514,7 +514,7 @@ impl MapDocument {
                 .unwrap_or_else(|| type_default(&field.ty, schema));
             out.push_str(&emit_key(&field.name));
             out.push_str(" = ");
-            emit_value(&mut out, &value);
+            emit_typed_value(&mut out, &field.ty, &value, schema);
             out.push('\n');
         }
         let Some(map) = &schema.map else {
@@ -549,7 +549,10 @@ impl MapDocument {
             for row in &mut rows {
                 row.tiles.sort_by_key(|tile| tile.x);
             }
-            write_grid_rows(&mut out, &rows);
+            let value_type = FieldType::Enum {
+                name: layer.enum_name.clone(),
+            };
+            write_grid_rows(&mut out, &rows, &value_type, schema);
         }
 
         for layer in &map.graphic_layers {
@@ -1733,7 +1736,7 @@ fn write_fields(out: &mut String, fields: &[Field], record: &Record, schema: &Sc
             .unwrap_or_else(|| type_default(&field.ty, schema));
         out.push_str(&emit_key(&field.name));
         out.push_str(" = ");
-        emit_value(out, &value);
+        emit_typed_value(out, &field.ty, &value, schema);
         out.push('\n');
     }
 }
@@ -1757,17 +1760,19 @@ fn write_sign_record(out: &mut String, layer: &EntityLayerDef, record: &Record, 
     // Emit x and y first (when present), then the sign text in the canonical
     // title/message split or the raw title_length/string_data fallback.
     if field_names.contains(&"x")
+        && let Some(field) = layer.fields.iter().find(|field| field.name == "x")
         && let Some(value) = record.get("x")
     {
         out.push_str("x = ");
-        emit_value(out, value);
+        emit_typed_value(out, &field.ty, value, schema);
         out.push('\n');
     }
     if field_names.contains(&"y")
+        && let Some(field) = layer.fields.iter().find(|field| field.name == "y")
         && let Some(value) = record.get("y")
     {
         out.push_str("y = ");
-        emit_value(out, value);
+        emit_typed_value(out, &field.ty, value, schema);
         out.push('\n');
     }
     if split {
@@ -1805,12 +1810,12 @@ fn write_sign_record(out: &mut String, layer: &EntityLayerDef, record: &Record, 
             .unwrap_or_else(|| type_default(&field.ty, schema));
         out.push_str(&emit_key(&field.name));
         out.push_str(" = ");
-        emit_value(out, &value);
+        emit_typed_value(out, &field.ty, &value, schema);
         out.push('\n');
     }
 }
 
-fn write_grid_rows(out: &mut String, rows: &[GridRow]) {
+fn write_grid_rows(out: &mut String, rows: &[GridRow], value_type: &FieldType, schema: &Schema) {
     if rows.is_empty() {
         out.push_str("rows = []\n");
         return;
@@ -1826,44 +1831,12 @@ fn write_grid_rows(out: &mut String, rows: &[GridRow]) {
             }
             out.push_str(&format!("[{}", tile.x));
             out.push_str(", ");
-            emit_value(out, &tile.value);
+            emit_typed_value(out, value_type, &tile.value, schema);
             out.push(']');
         }
         out.push_str("] },\n");
     }
     out.push_str("]\n");
-}
-
-fn emit_value(out: &mut String, value: &Value) {
-    match value {
-        Value::Int(number) => out.push_str(&number.to_string()),
-        Value::Str(text) => emit_string(out, text),
-        Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        Value::Enum(variant) => emit_string(out, variant),
-        Value::List(values) => {
-            out.push('[');
-            for (index, value) in values.iter().enumerate() {
-                if index > 0 {
-                    out.push_str(", ");
-                }
-                emit_value(out, value);
-            }
-            out.push(']');
-        }
-        Value::Struct(record) => {
-            out.push_str("{ ");
-            for (index, (key, value)) in record.iter().enumerate() {
-                if index > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(&emit_key(key));
-                out.push_str(" = ");
-                emit_value(out, value);
-            }
-            out.push_str(" }");
-        }
-        Value::Ref(reference) => emit_ref(out, reference),
-    }
 }
 
 fn start_section(out: &mut String, header: &str) {
@@ -2155,7 +2128,7 @@ mod tests {
         let text = map.to_toml(&schema);
         assert!(
             text.contains("zeros = [1]"),
-            "explicit 0 serialises: {text}"
+            "explicit 0 serializes: {text}"
         );
         let loaded = MapDocument::from_toml(&schema, &text).expect("map TOML reloads");
         assert_eq!(graphic_cell(&loaded, "ground", 0, 0), Some(7));

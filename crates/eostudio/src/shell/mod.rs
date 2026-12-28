@@ -13,6 +13,7 @@ pub mod menus;
 pub mod problems;
 pub mod project_tree;
 pub mod search;
+pub mod start;
 pub mod status;
 pub mod toolbar;
 pub mod welcome;

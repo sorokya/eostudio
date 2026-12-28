@@ -1615,36 +1615,36 @@ pub(super) fn assert_character_on_centre_tile(
             let feet_mid = (feet_min + feet_max) as f32 / 2.0;
             assert!(
                 (feet_mid - centre.0 as f32).abs() <= 4.0,
-                "{label}: character feet x {feet_min}..={feet_max} centred at {feet_mid},          centre tile diamond at {centre:?}"
+                "{label}: character feet x {feet_min}..={feet_max} centered at {feet_mid},          center tile diamond at {centre:?}"
             );
             for x in &lowest {
                 let dx = (*x as i32 - centre.0).abs();
                 let dy = (max_y as i32 - centre.1).abs();
                 assert!(
                     dx + 2 * dy <= 33,
-                    "{label}: lowest character pixel ({x}, {max_y}) is outside the centre diamond"
+                    "{label}: lowest character pixel ({x}, {max_y}) is outside the center diamond"
                 );
             }
             assert!(
                 abs_diff_i32(max_y as i32, centre.1) <= 16,
-                "{label}: lowest row {max_y} lies inside the centre diamond vertically"
+                "{label}: lowest row {max_y} lies inside the center diamond vertically"
             );
         }
         CentreTileAnchor::Centred => {
             assert!(
                 (mid_x - centre.0 as f32).abs() <= 4.0,
-                "{label}: ground item bbox x {min_x}..={max_x} centred at {mid_x},          centre tile diamond at {centre:?}"
+                "{label}: ground item bbox x {min_x}..={max_x} centered at {mid_x},          center tile diamond at {centre:?}"
             );
             assert!(
                 (mid_y - centre.1 as f32).abs() <= 4.0,
-                "{label}: ground item bbox y {min_y}..={max_y} centred at {mid_y},          centre tile diamond at {centre:?}"
+                "{label}: ground item bbox y {min_y}..={max_y} centered at {mid_y},          center tile diamond at {centre:?}"
             );
             assert!(
                 min_x as i32 <= centre.0
                     && max_x as i32 >= centre.0
                     && min_y as i32 <= centre.1
                     && max_y as i32 >= centre.1,
-                "{label}: ground item bbox x {min_x}..={max_x} y {min_y}..={max_y} does not cover centre tile {centre:?}"
+                "{label}: ground item bbox x {min_x}..={max_x} y {min_y}..={max_y} does not cover center tile {centre:?}"
             );
         }
     }
@@ -2447,7 +2447,7 @@ pub(super) fn maximize_main_form(h: &mut Harness<App>) {
     assert_eq!(
         h.form_state(form),
         Some("maximized"),
-        "the main window maximises on the headless desktop"
+        "the main window maximizes on the headless desktop"
     );
 }
 
@@ -2525,30 +2525,38 @@ pub(super) fn assert_editor_layout_fits(h: &mut Harness<App>, doc: &DocKey, labe
         "{label}: readability violations: {readability:#?}"
     );
     let root = h.widget_rect(editor.root).expect("editor root visible");
-    let help = h.widget_rect(editor.help_pane).expect("help strip visible");
+    let help = h.widget_rect(editor.help_pane);
     let scroll = h
         .widget_rect(editor.scroll)
         .expect("active tab scroll visible");
-    assert!(
-        help.bottom() >= root.bottom() - 4 && help.bottom() <= root.bottom() + 1,
-        "{label}: help strip is anchored to the bottom of the editor: help={help:?} root={root:?}"
-    );
-    assert!(
-        help.x >= root.x && help.right() <= root.right(),
-        "{label}: help strip stays inside the editor width: help={help:?} root={root:?}"
-    );
-    assert!(
-        scroll.y >= root.y && scroll.bottom() <= help.y + 1,
-        "{label}: tab body sits above the help strip: scroll={scroll:?} help={help:?}"
-    );
+    if let Some(help) = help {
+        assert!(
+            help.bottom() >= root.bottom() - 4 && help.bottom() <= root.bottom() + 1,
+            "{label}: help strip is anchored to the bottom of the editor: help={help:?} root={root:?}"
+        );
+        assert!(
+            help.x >= root.x && help.right() <= root.right(),
+            "{label}: help strip stays inside the editor width: help={help:?} root={root:?}"
+        );
+        assert!(
+            scroll.y >= root.y && scroll.bottom() <= help.y + 1,
+            "{label}: tab body sits above the help strip: scroll={scroll:?} help={help:?}"
+        );
+    } else {
+        assert!(
+            scroll.bottom() <= root.bottom() + 1 && scroll.bottom() >= root.bottom() - 4,
+            "{label}: an empty help strip takes no space; tab body reaches the editor bottom: scroll={scroll:?} root={root:?}"
+        );
+    }
     assert!(
         scroll.height >= 120,
         "{label}: tab body has usable height at this window size: {scroll:?}"
     );
     if let Some(pages) = editor.pages {
         let pages_rect = h.widget_rect(pages).expect("page control visible");
+        let body_bottom = help.map_or(root.bottom(), |help| help.y);
         assert!(
-            (pages_rect.bottom() - help.y).abs() <= 4,
+            (pages_rect.bottom() - body_bottom).abs() <= 4,
             "{label}: page body fills the space to the help strip: pages={pages_rect:?} help={help:?}"
         );
     }
@@ -2599,4 +2607,22 @@ pub(super) fn assert_editor_audits(h: &mut Harness<App>, doc: &DocKey, label: &s
         readability.is_empty(),
         "{label}: readability violations: {readability:#?}"
     );
+}
+
+/// Whether `id` belongs to one of the Start page's clickable links, so dialog
+/// tests that scan the whole window do not count the dashboard behind them.
+pub(super) fn is_start_page_link(app: &App, id: bevel::WidgetId) -> bool {
+    let Some(page) = app.start_page.as_ref() else {
+        return false;
+    };
+    [
+        page.error_link.id(),
+        page.warning_link.id(),
+        page.info_link.id(),
+        page.git_branch_link.id(),
+        page.git_changes_link.id(),
+        page.git_init_link.id(),
+    ]
+    .contains(&id)
+        || page.problem_links.iter().any(|link| link.id() == id)
 }

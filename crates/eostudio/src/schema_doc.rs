@@ -3113,13 +3113,13 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
         Button::new("&Add Field")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 14 - 92 - 8 - 78, height - 38, 92, 23),
+            .bounds(width - 14 - 92 - 8 - 78, height - 35, 92, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 14 - 78, height - 38, 78, 23),
+            .bounds(width - 14 - 78, height - 35, 78, 23),
     );
     form.ui().focus(label_edit);
     let dialog = AddFieldDialog {
@@ -5227,18 +5227,26 @@ fn layout_remove(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
 
 pub(crate) fn clear_schema_problems(app: &mut App, ui: &mut Ui<Msg>, table: &str) {
     let prefix = format!("schema/{table}.toml");
-    app.problem_state.all.retain(|problem| {
-        !(problem.code == "schema-error"
-            && matches!(&problem.location, Location::File { path } if path.starts_with(&prefix)))
+    app.problem_state.edit_all(|all| {
+        all.retain(|problem| {
+            !(problem.code == "schema-error"
+                && matches!(&problem.location, Location::File { path } if path.starts_with(&prefix)))
+        });
     });
     if let Some(open) = app.open.as_mut() {
-        open.problems = app.problem_state.all.clone();
+        open.problems = app.problem_state.all().to_vec();
     }
     app.refresh_problems_ui(ui);
 }
 
-fn set_schema_problems(app: &mut App, ui: &mut Ui<Msg>, table: &str, errors: &[SchemaError]) {
-    clear_schema_problems(app, ui, table);
+pub(crate) fn set_schema_problems(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    table: &str,
+    errors: &[SchemaError],
+) {
+    let prefix = format!("schema/{table}.toml");
+    let mut added = Vec::new();
     for error in errors {
         let location = match (error.line, error.column) {
             (Some(line), Some(column)) => format!("{}:{line}:{column}", error.file),
@@ -5250,15 +5258,22 @@ fn set_schema_problems(app: &mut App, ui: &mut Ui<Msg>, table: &str, errors: &[S
         } else {
             format!("{} (at {})", error.kind, error.path)
         };
-        app.problem_state.all.push(Problem {
+        added.push(Problem {
             severity: Severity::Error,
             code: "schema-error",
             location: Location::File { path: location },
             message,
         });
     }
+    app.problem_state.edit_all(|all| {
+        all.retain(|problem| {
+            !(problem.code == "schema-error"
+                && matches!(&problem.location, Location::File { path } if path.starts_with(&prefix)))
+        });
+        all.extend(added);
+    });
     if let Some(open) = app.open.as_mut() {
-        open.problems = app.problem_state.all.clone();
+        open.problems = app.problem_state.all().to_vec();
     }
     app.refresh_problems_ui(ui);
 }
@@ -5296,7 +5311,7 @@ fn show_info_dialog(
     let links_label_y = 58 + detail_height;
     let scroll_y = links_label_y + if links.is_empty() { 0 } else { 20 };
     let buttons_y = scroll_y + scroll_height + 12;
-    let height = buttons_y + 23 + 30;
+    let height = buttons_y + 23 + 12;
     let doc_clone = doc_key.clone();
     let mut form = ui
         .form()

@@ -1421,7 +1421,7 @@ fn role_plain_name(role: &str) -> String {
         "graphic" => "Graphic".to_owned(),
         "ref" => "Reference".to_owned(),
         "npc_type" => "NPC type".to_owned(),
-        "behavior_id" => "Behaviour ID".to_owned(),
+        "behavior_id" => "Behavior ID".to_owned(),
         "item_type" => "Item type".to_owned(),
         "equip_slot" => "Equipment slot".to_owned(),
         "doll_graphic" => "Worn graphic".to_owned(),
@@ -1934,7 +1934,7 @@ fn enum_attr_label(attr: &str) -> String {
         "gender_field" => "Gender field",
         "previews" => "Previews",
         "icon" => "Icon",
-        "color" => "Colour",
+        "color" => "Color",
         "glyph" => "Glyph",
         "label" => "Label",
         "cursor" => "Cursor",
@@ -2023,7 +2023,7 @@ fn role_label(role: &Role) -> String {
         Role::Graphic(_) => "graphic",
         Role::Ref => "reference",
         Role::NpcType => "NPC type",
-        Role::BehaviorId => "behaviour id",
+        Role::BehaviorId => "behavior id",
         Role::ItemType => "item type",
         Role::EquipSlot => "equipment slot",
         Role::DollGraphic => "worn graphic",
@@ -2097,7 +2097,7 @@ pub fn problem_category(code: &str) -> String {
         SIGN_OFF_MAP => "Sign off the map",
         CHEST_OFF_MAP => "Item spawn off the map",
         TILE_OFF_MAP => "Tile off the map",
-        BEHAVIOR_TARGET_MISSING => "Missing behaviour target",
+        BEHAVIOR_TARGET_MISSING => "Missing behavior target",
         UNREACHABLE_DROP => "Drop never drops",
         ORPHAN_ATTACHED => "Orphaned entry",
         LEVEL_ABOVE_CAP => "Level above the cap",
@@ -2253,6 +2253,16 @@ pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
                 return format!("{subject} needs {} but none is chosen", with_article(noun));
             }
         }
+        HELP_UNKNOWN_TAG => {
+            if let Some(clean) = clean_help_tag_argument(raw) {
+                return clean;
+            }
+        }
+        UNREACHABLE_DROP => {
+            if let Some(clean) = clean_unreachable_drop(project, raw) {
+                return clean;
+            }
+        }
         _ => {}
     }
     if let Some(clean) = clean_quest_number_message(raw) {
@@ -2285,8 +2295,47 @@ fn clean_quest_number_message(raw: &str) -> Option<String> {
     if let Some(ch) = out.chars().next() {
         out.replace_range(0..ch.len_utf8(), &ch.to_uppercase().to_string());
     }
+    let mut phrase = out.trim().to_owned();
+    if let Some(ch) = phrase.chars().next() {
+        phrase.replace_range(0..ch.len_utf8(), &ch.to_lowercase().to_string());
+    }
+    Some(format!("Choose a named reference instead of {phrase}."))
+}
+
+/// Reorders a help-tag argument warning so the expected word is visible in a
+/// narrow Problems column instead of being cut off at the end.
+fn clean_help_tag_argument(raw: &str) -> Option<String> {
+    let rest = raw.strip_prefix("unknown EHF tag argument `")?;
+    let (argument, rest) = rest.split_once("` in <")?;
+    let (tag, rest) = rest.split_once("> (expected `")?;
+    let (expected, _) = rest.split_once('`')?;
     Some(format!(
-        "{out}; choose a named reference from the completion list instead of a number."
+        "Help tag <{tag}> should use {expected}, not {argument}"
+    ))
+}
+
+/// Reorders an unreachable-drop warning so the drop's effective percentage is
+/// visible first; the drop number and item follow in parentheses.
+fn clean_unreachable_drop(project: Option<&Project>, raw: &str) -> Option<String> {
+    let rest = raw.strip_prefix("drop ")?;
+    let (number, rest) = rest.split_once(' ')?;
+    let (item, rest) = if let Some(after) = rest.strip_prefix("(item `") {
+        let (token, tail) = after.split_once("`) ")?;
+        (Some(resolve_message_token(project, token)), tail)
+    } else if let Some(after) = rest.strip_prefix("(item ") {
+        let (name, tail) = after.split_once(") ")?;
+        (Some(name.to_owned()), tail)
+    } else {
+        (None, rest)
+    };
+    let rest = rest.strip_prefix("drops at ")?;
+    let (chance, reason) = rest.split_once(": ")?;
+    let covered = reason
+        .strip_prefix("the rows above already use ")
+        .unwrap_or(reason);
+    let item = item.map(|item| format!(", {item}")).unwrap_or_default();
+    Some(format!(
+        "Drops at {chance} (drop {number}{item}): rows above use {covered}"
     ))
 }
 

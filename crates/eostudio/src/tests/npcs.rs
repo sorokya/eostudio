@@ -91,7 +91,7 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
     assert_eq!(
         h.ui()[drops_grid].cell_color(0, 1),
         Some(TextColor::Role(ColorRole::ErrorText)),
-        "invalid cell is marked with the error colour"
+        "invalid cell is marked with the error color"
     );
     let cell_hint = h.ui()[drops_grid].cell_hint(0, 1).unwrap_or("").to_owned();
     assert!(
@@ -1230,7 +1230,7 @@ fn m46_r1_npc_preview_stands_on_iso_grid_and_screenshot() {
             .sprites
             .iter()
             .any(|sprite| sprite.src == tile && sprite.dst == stage_anchor),
-        "ground tile is at the centre-tile anchor"
+        "ground tile is at the center-tile anchor"
     );
     assert_iso_fills_view(&scene, &source, 150, 150, "NPC preview");
     assert_character_on_centre_tile(
@@ -1257,7 +1257,7 @@ fn m46_r1_npc_preview_stands_on_iso_grid_and_screenshot() {
             .sprites
             .iter()
             .any(|sprite| sprite.src.gfx == 21 && sprite.dst == expected_npc[0].dst),
-        "NPC sprite is anchored on the centre tile as the map renderer places it"
+        "NPC sprite is anchored on the center tile as the map renderer places it"
     );
     let visible = scene.sprites.iter().any(|sprite| {
         source.pixels(sprite.src).is_some_and(|image| {
@@ -1314,7 +1314,7 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
         assert_eq!(
             &general[..2],
             &[(3, "type"), (4, "behavior_id")],
-            "{preset} type and behaviour id are together at the top of General"
+            "{preset} type and behavior id are together at the top of General"
         );
     }
 
@@ -1528,9 +1528,9 @@ fn m46_r1_npc_associations_and_talk_remain_reachable() {
             let binding = editor
                 .fields
                 .get(&FieldPath::new("behavior_id"))
-                .expect("behaviour id field");
+                .expect("behavior id field");
             let FieldBinding::Ref { field } = binding else {
-                panic!("behaviour id is a reference field: {binding:?}");
+                panic!("behavior id is a reference field: {binding:?}");
             };
             (field.clone(), editor.tab_captions())
         };
@@ -2056,6 +2056,63 @@ order = 999
 }
 
 #[test]
+fn r5_drops_and_talk_hide_the_empty_help_strip() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-empty-help-strip", 1024, 768)
+    else {
+        eprintln!("skipping r5_drops_and_talk_hide_the_empty_help_strip: test data missing");
+        return;
+    };
+    let npc_key = u1_find_npc_with_drops_and_talk(&project)
+        .or_else(|| npc_with_drops(&project))
+        .expect("an NPC with drops");
+    let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+    w2_settle_thumbs(&mut h);
+    for (tab, grid_path) in [("Drops", "drops[0].drops"), ("Talk", "talk[0].talk")] {
+        if !m47_v1_select_tab(&mut h, &doc, tab) {
+            continue;
+        }
+        let _ = h.render();
+        let _ = h.render();
+        let editor = w2_editor(&h, &doc);
+        let root = h.widget_rect(editor.root).expect("editor root");
+        let scroll = h.widget_rect(editor.scroll).expect("tab body");
+        assert!(
+            h.widget_rect(editor.help_pane).is_none(),
+            "{tab}: the empty help strip takes no space"
+        );
+        assert!(
+            (scroll.bottom() - root.bottom()).abs() <= 4,
+            "{tab}: the tab body extends to the bottom of the editor: scroll {scroll:?}, root {root:?}"
+        );
+        if let Some(grid) = editor.grids.get(&FieldPath::new(grid_path)).map(|g| g.grid) {
+            h.focus_widget(grid);
+            let _ = h.render();
+            let _ = h.render();
+            let editor = w2_editor(&h, &doc);
+            let help = h
+                .widget_rect(editor.help_pane)
+                .expect("help strip appears on focus");
+            assert!(help.height > 0, "{tab}: focused grid shows its help strip");
+            assert!(
+                help.bottom() <= root.bottom() + 1,
+                "{tab}: the help strip appears inside the editor: {help:?} in {root:?}"
+            );
+        }
+        // Leaving focus on the tab control returns to the empty help state.
+        if let Some(pages) = editor.pages {
+            h.focus_widget(pages);
+            let _ = h.render();
+            let _ = h.render();
+            assert!(
+                h.widget_rect(w2_editor(&h, &doc).help_pane).is_none(),
+                "{tab}: the help strip hides again when nothing has help"
+            );
+        }
+    }
+}
+
+#[test]
 fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
     for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
         let Some((mut h, _temp, _hooks, project)) =
@@ -2189,7 +2246,7 @@ fn r3_quest_behaviour_number_without_a_quest_file_reads_plainly() {
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
     let root = project_dir.to_string_lossy().into_owned();
-    let mut project = Project::from_preset("0.3.x", "Behaviour Test").expect("preset");
+    let mut project = Project::from_preset("0.3.x", "Behavior Test").expect("preset");
     let schema = project.schema("npcs").expect("npcs schema").clone();
     let mut record = eostudio_core::project::blank_record(&schema);
     record.insert("name".into(), Value::Str("Hermit".into()));
@@ -2224,16 +2281,16 @@ fn r3_quest_behaviour_number_without_a_quest_file_reads_plainly() {
             .expect("NPC editor");
         match editor.fields.get(&FieldPath::new("behavior_id")) {
             Some(FieldBinding::Ref { field }) => field.clone(),
-            other => panic!("behaviour id is a reference field: {other:?}"),
+            other => panic!("behavior id is a reference field: {other:?}"),
         }
     };
     assert!(
         !h.ui()[field.broken].is_visible(),
-        "a free quest behaviour number is not a broken link"
+        "a free quest behavior number is not a broken link"
     );
     assert!(
         h.ui()[field.none].is_visible(),
-        "the plain behaviour number is visible"
+        "the plain behavior number is visible"
     );
     assert_eq!(
         h.ui()[field.none].caption(),

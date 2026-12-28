@@ -1130,11 +1130,13 @@ impl ProjectTreeState {
         caption: &str,
     ) {
         let mut changed = false;
+        let mut old_lower: Option<String> = None;
         let mut still_matches = self.filter.is_empty();
         let query = self.filter.to_lowercase();
         for section in &mut self.model.sections {
             if let Some(row) = section.rows.iter_mut().find(|row| row.node_key == node_key) {
                 if row.caption != caption {
+                    old_lower = Some(row.lower_name.clone());
                     row.caption = caption.to_owned();
                     row.lower_name = caption.to_lowercase();
                     changed = true;
@@ -1146,6 +1148,7 @@ impl ProjectTreeState {
         for row in &mut self.model.extra_roots {
             if row.node_key == node_key {
                 if row.caption != caption {
+                    old_lower = Some(row.lower_name.clone());
                     row.caption = caption.to_owned();
                     row.lower_name = caption.to_lowercase();
                     changed = true;
@@ -1156,7 +1159,7 @@ impl ProjectTreeState {
         if !changed {
             return;
         }
-        self.recompute_duplicate_details(ui, tree_handle, project);
+        self.recompute_duplicate_details(ui, tree_handle, project, node_key, old_lower.as_deref());
         if still_matches {
             if let Some(node) = ui[*tree_handle].find(node_key) {
                 ui[*tree_handle].set_caption(node, caption);
@@ -1192,12 +1195,14 @@ impl ProjectTreeState {
             });
         let generic = self.generics.index(table);
         let mut caption_changed = false;
+        let mut old_lower: Option<String> = None;
         let mut thumb_changed = false;
         let mut still_matches = self.filter.is_empty();
         let query = self.filter.to_lowercase();
         for section in &mut self.model.sections {
             if let Some(row) = section.rows.iter_mut().find(|row| row.node_key == node_key) {
                 if row.caption != caption {
+                    old_lower = Some(row.lower_name.clone());
                     row.caption = caption.clone();
                     row.lower_name = caption.to_lowercase();
                     caption_changed = true;
@@ -1214,7 +1219,13 @@ impl ProjectTreeState {
             return;
         }
         if caption_changed {
-            self.recompute_duplicate_details(ui, tree_handle, project);
+            self.recompute_duplicate_details(
+                ui,
+                tree_handle,
+                project,
+                &node_key,
+                old_lower.as_deref(),
+            );
         }
         if !still_matches {
             self.refresh_tree(ui, tree_handle);
@@ -1276,26 +1287,51 @@ impl ProjectTreeState {
         self.update_row_caption(ui, tree_handle, project, &node_key, &caption);
     }
 
+    /// Refreshes one quest row's display name after its metadata title edit.
+    pub(crate) fn refresh_quest_row(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        tree_handle: &mut Handle<TreeView<Msg>>,
+        project: &Project,
+        key: &Key,
+    ) {
+        let node_key = format!("quest:{}", key.as_str());
+        let caption = crate::display::quest_name(project, key);
+        self.update_row_caption(ui, tree_handle, project, &node_key, &caption);
+    }
+
     /// Recomputes duplicate-name dimmed details after a live caption change and
-    /// updates the existing tree nodes in place.
+    /// updates only the tree rows whose detail changed. Only groups named by the
+    /// old or new caption can change, so typing a name skips every other group.
     fn recompute_duplicate_details(
         &mut self,
         ui: &mut Ui<Msg>,
         tree_handle: &mut Handle<TreeView<Msg>>,
         project: &Project,
+        node_key: &str,
+        old_lower: Option<&str>,
     ) {
-        assign_duplicate_details(project, &mut self.model);
-        fn collect(rows: &[Row], out: &mut Vec<(String, String)>) {
-            for row in rows {
-                out.push((row.node_key.clone(), row.detail.clone()));
-                collect(&row.children, out);
-            }
-        }
         let mut updates = Vec::new();
-        for section in &self.model.sections {
-            collect(&section.rows, &mut updates);
+        if let Some(section) = self
+            .model
+            .sections
+            .iter_mut()
+            .find(|section| section.rows.iter().any(|row| row.node_key == node_key))
+        {
+            updates = recompute_row_group_details(project, &mut section.rows, node_key, old_lower);
+        } else if self
+            .model
+            .extra_roots
+            .iter()
+            .any(|row| row.node_key == node_key)
+        {
+            updates = recompute_row_group_details(
+                project,
+                &mut self.model.extra_roots,
+                node_key,
+                old_lower,
+            );
         }
-        collect(&self.model.extra_roots, &mut updates);
         for (node_key, detail) in updates {
             if let Some(node) = ui[*tree_handle].find(&node_key) {
                 ui[*tree_handle].set_detail(node, detail);
@@ -1328,6 +1364,24 @@ fn humanize_stem(text: &str) -> String {
 
 /// Title-case singular label for a record table, used in "New Item" style
 /// commands and status messages.
+/// Order of the fixed table sections in the Project tree, used when a
+/// Start page tie-breaks equal record counts.
+pub(crate) fn table_order_rank(table: &str) -> usize {
+    const ORDER: [&str; 7] = [
+        "items",
+        "npcs",
+        "spells",
+        "classes",
+        "shops",
+        "inns",
+        "skill_masters",
+    ];
+    ORDER
+        .iter()
+        .position(|candidate| *candidate == table)
+        .unwrap_or(ORDER.len())
+}
+
 fn table_singular_title(table: &str) -> String {
     match table {
         "items" => "Item".to_owned(),
@@ -1392,38 +1446,101 @@ fn duplicate_item(node_key: &str) -> crate::display::DuplicateItem {
     crate::display::DuplicateItem::Other
 }
 
+/// Recomputes duplicate details for the changed row and the old name's group
+/// in `rows`, returning the rows whose detail text actually changed.
+fn recompute_row_group_details(
+    project: &Project,
+    rows: &mut [Row],
+    node_key: &str,
+    old_lower: Option<&str>,
+) -> Vec<(String, String)> {
+    let Some(changed) = rows.iter().position(|row| row.node_key == node_key) else {
+        return Vec::new();
+    };
+    let new_lower = rows[changed].lower_name.clone();
+    let mut names = vec![new_lower];
+    if let Some(old) = old_lower
+        && !names.iter().any(|name| name == old)
+    {
+        names.push(old.to_owned());
+    }
+    let affected: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| names.iter().any(|name| name == &row.lower_name))
+        .map(|(index, _)| index)
+        .collect();
+    let old_details: Vec<(usize, String)> = affected
+        .iter()
+        .map(|&index| (index, rows[index].detail.clone()))
+        .collect();
+    for &index in &affected {
+        rows[index].detail.clear();
+    }
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for &index in &affected {
+        groups
+            .entry(rows[index].lower_name.clone())
+            .or_default()
+            .push(index);
+    }
+    for indices in groups.into_values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let items: Vec<_> = indices
+            .iter()
+            .map(|&index| duplicate_item(&rows[index].node_key))
+            .collect();
+        for (index, detail) in indices
+            .into_iter()
+            .zip(crate::display::duplicate_details(project, &items))
+        {
+            rows[index].detail = detail;
+        }
+    }
+    old_details
+        .into_iter()
+        .filter_map(|(index, old)| {
+            let new = rows[index].detail.clone();
+            (new != old).then(|| (rows[index].node_key.clone(), new))
+        })
+        .collect()
+}
+
+fn assign_duplicate_details_rows(project: &Project, rows: &mut [Row]) {
+    for row in rows.iter_mut() {
+        row.detail.clear();
+    }
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        groups
+            .entry(row.lower_name.clone())
+            .or_default()
+            .push(index);
+    }
+    for indices in groups.into_values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let items: Vec<_> = indices
+            .iter()
+            .map(|&index| duplicate_item(&rows[index].node_key))
+            .collect();
+        for (index, detail) in indices
+            .into_iter()
+            .zip(crate::display::duplicate_details(project, &items))
+        {
+            rows[index].detail = detail;
+        }
+    }
+}
+
 fn assign_duplicate_details(project: &Project, model: &mut Model) {
-    fn assign_rows(project: &Project, rows: &mut [Row]) {
-        for row in rows.iter_mut() {
-            row.detail.clear();
-        }
-        let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
-        for (index, row) in rows.iter().enumerate() {
-            groups
-                .entry(row.lower_name.clone())
-                .or_default()
-                .push(index);
-        }
-        for indices in groups.into_values() {
-            if indices.len() < 2 {
-                continue;
-            }
-            let items: Vec<_> = indices
-                .iter()
-                .map(|&index| duplicate_item(&rows[index].node_key))
-                .collect();
-            for (index, detail) in indices
-                .into_iter()
-                .zip(crate::display::duplicate_details(project, &items))
-            {
-                rows[index].detail = detail;
-            }
-        }
-    }
     for section in &mut model.sections {
-        assign_rows(project, &mut section.rows);
+        assign_duplicate_details_rows(project, &mut section.rows);
     }
-    assign_rows(project, &mut model.extra_roots);
+    assign_duplicate_details_rows(project, &mut model.extra_roots);
 }
 
 /// Builds the app-side model for a project (used after a manifest rename).
@@ -3481,13 +3598,13 @@ impl App {
             Button::new("&OK")
                 .default(true)
                 .modal_result(ModalResult::Ok)
-                .bounds(248, 84, 75, 23),
+                .bounds(248, 97, 75, 23),
         );
         form.add(
             Button::new("Cancel")
                 .cancel(true)
                 .modal_result(ModalResult::Cancel)
-                .bounds(332, 84, 75, 23),
+                .bounds(332, 97, 75, 23),
         );
     }
 
@@ -3555,13 +3672,13 @@ fn show_open_many_dialog(ui: &mut Ui<Msg>, owner: FormId, count: usize) {
         Button::new("&Open All")
             .default(true)
             .modal_result(ModalResult::Yes)
-            .bounds(width - 14 - 88 - 8 - 75, height - 14 - 23 - 8, 75, 23),
+            .bounds(width - 14 - 88 - 8 - 75, height - 35, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 14 - 88, height - 14 - 23 - 8, 88, 23),
+            .bounds(width - 14 - 88, height - 35, 88, 23),
     );
 }
 

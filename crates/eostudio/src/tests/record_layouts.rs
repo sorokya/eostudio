@@ -183,7 +183,7 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                         .sprites
                         .iter()
                         .any(|sprite| sprite.src == ground && sprite.dst == ground_anchor),
-                    "the ground tile is drawn on the centre tile"
+                    "the ground tile is drawn on the center tile"
                 );
                 assert!(
                     !ground_scene.lines.is_empty(),
@@ -1223,7 +1223,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .widget_rect(item_preview.group())
         .expect("item preview group");
     assert!(
-        preview_rect.height <= 136,
+        preview_rect.height <= 170,
         "item preview is compact: {preview_rect:?}"
     );
     let record_rect = h

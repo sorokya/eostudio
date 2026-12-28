@@ -523,8 +523,9 @@ fn cancel_dialog(app: &mut App, ui: &mut Ui<Msg>) {
     ui.close(dialog.form);
     if dialog.is_save() {
         app.cancel_after_save();
-        status::set_message(ui, app.status, "Save cancelled");
+        status::set_message(ui, app.status, "Save canceled");
     } else {
+        app.cancel_remaining_after_save_actions();
         status::set_message(ui, app.status, "Kept your version");
     }
     app.refresh_commands(ui);

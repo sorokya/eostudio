@@ -73,6 +73,9 @@ const INPUT_MAX_WIDTH: i32 = 300;
 /// Text fields keep growing with the available column width (M4.7 finding 9);
 /// pickers and combos grow more modestly.
 const STRING_INPUT_MAX_WIDTH: i32 = 600;
+/// A string field in the packed header row grows up to this width when there
+/// is room (names go up to about 25 letters).
+const HEADER_STRING_INPUT_MAX_WIDTH: i32 = 220;
 const CHOICE_INPUT_MAX_WIDTH: i32 = 420;
 const MIN_INPUT_WIDTH: i32 = 120;
 const UNIT_WIDTH: i32 = 42;
@@ -3601,7 +3604,7 @@ fn build_list_cell(
         }
     }
 
-    let noun = field_label(field).to_lowercase();
+    let noun = eostudio_core::link::sentence_case_label(&field_label(field));
     let empty_text = if help.is_empty() {
         format!("No {noun} yet. Add a row, or paste rows from a spreadsheet.")
     } else {
@@ -4919,15 +4922,13 @@ fn graphic_button_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
     }
 }
 
-fn cell_row_height(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+fn cell_row_height(_ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i32 {
     if editor
         .gfx_fields
         .get(&cell.path)
         .is_some_and(|gfx| gfx.visible.get())
     {
         GRAPHIC_ROW_HEIGHT
-    } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
-        coord_picker::COORD_ROW_HEIGHT
     } else {
         ROW_HEIGHT
     }
@@ -4951,6 +4952,9 @@ fn cell_trailing_width(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -
     }
     if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
         width += 4 + coord_picker::COORD_BUTTON_WIDTH;
+        if cell.action_link.is_some_and(|link| ui[link].is_visible()) {
+            width += 4 + LINK_WIDTH;
+        }
     } else if cell.action_link.is_some_and(|link| ui[link].is_visible()) {
         width += 4 + LINK_WIDTH;
     }
@@ -5068,7 +5072,18 @@ pub fn layout_editor_in(
     // Header strip: the preview and the identity group sit side by side when
     // the Record group can keep at least MIN_RECORD_WIDTH; otherwise the
     // identity group drops below the preview at full width.
-    let original_preview_h = editor.preview_height;
+    let preview_w_available = editor
+        .preview
+        .as_ref()
+        .map(RecordPreview::host_width)
+        .unwrap_or(PREVIEW_HOST_WIDTH)
+        .min(width);
+    let original_preview_h = if let Some(preview) = editor.preview.as_ref() {
+        preview.layout_at_width(ui, preview_w_available)
+    } else {
+        editor.preview_height
+    };
+    editor.preview_height = original_preview_h;
     let suppress_preview = original_preview_h > 0
         && width < PREVIEW_STACK_MIN_WIDTH
         && available_height.is_some_and(|height| height < original_preview_h + 200);
@@ -5083,12 +5098,7 @@ pub fn layout_editor_in(
         original_preview_h
     };
     let preview_w = if preview_h > 0 {
-        editor
-            .preview
-            .as_ref()
-            .map(RecordPreview::host_width)
-            .unwrap_or(PREVIEW_HOST_WIDTH)
-            .min(width)
+        preview_w_available
     } else {
         0
     };
@@ -5149,7 +5159,7 @@ pub fn layout_editor_in(
             && preferred_ref_w >= 160
             && fields_width_side >= all_in_one_required
     };
-    let (fields_width, refs_x, refs_w) = if references_side {
+    let (fields_width, mut refs_x, mut refs_w) = if references_side {
         (
             fields_width_side.max(1),
             TAB_MARGIN + fields_width_side + REFERENCES_GAP,
@@ -5164,7 +5174,20 @@ pub fn layout_editor_in(
     let mut placements: Vec<(usize, i32, usize, i32, i32)> = Vec::new();
     let mut header_row_count = 1usize;
     if !header_cells.is_empty() && all_in_one_required <= header_available {
-        for (index, width) in cell_required_widths.iter().copied().enumerate() {
+        let mut widths = cell_required_widths.clone();
+        let mut leftover = header_available - all_in_one_required;
+        for (index, cell) in header_cells.iter().enumerate() {
+            if !is_wide_header(cell) || leftover <= 0 {
+                continue;
+            }
+            let natural = cell_natural_input_width(editor, cell);
+            let grow = (HEADER_STRING_INPUT_MAX_WIDTH - natural)
+                .max(0)
+                .min(leftover);
+            widths[index] += grow;
+            leftover -= grow;
+        }
+        for (index, width) in widths.into_iter().enumerate() {
             placements.push((index, index as i32, 0, 1, width));
         }
     } else if !header_cells.is_empty() {
@@ -5210,6 +5233,24 @@ pub fn layout_editor_in(
         }
         header_row_count = row.max(1);
     }
+    if references_side
+        && !placements.is_empty()
+        && placements.iter().all(|(_, _, row, _, _)| *row == 0)
+    {
+        // A short Record row (for example a class with only a Name field)
+        // does not need its whole column: give the free width to Referenced by
+        // so its rows read in full instead of being ellipsized.
+        let used: i32 = placements
+            .iter()
+            .map(|(_, _, _, _, width)| *width)
+            .sum::<i32>()
+            + HEADER_COLUMN_GAP * (placements.len() as i32 - 1);
+        let extra = (header_available - used).max(0);
+        if extra > 0 {
+            refs_w += extra;
+            refs_x = (refs_x - extra).max(TAB_MARGIN);
+        }
+    }
     let mut header_metrics: Vec<(i32, i32)> = vec![(ROW_HEIGHT, 21); header_row_count];
     for (index, _, cell_row, _, _) in &placements {
         let cell = &header_cells[*index];
@@ -5223,9 +5264,6 @@ pub fn layout_editor_in(
             let bottom = GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
             metrics.0 = height.max(GRAPHIC_ROW_HEIGHT).max(metrics.0);
             metrics.1 = bottom.max(metrics.1);
-        } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
-            metrics.0 = height.max(metrics.0);
-            metrics.1 = height.max(metrics.1);
         } else {
             metrics.0 = metrics.0.max(height);
         }
@@ -5289,6 +5327,12 @@ pub fn layout_editor_in(
     };
     let (header_height, group_y, group_height) = if stacked {
         (preview_h + identity_height, preview_h, identity_height)
+    } else if preview_h > 0 && !suppress_preview {
+        // The Preview group is inset 2 px inside its scroll box, so ending the
+        // Record frame at the same height means using the preview content
+        // height (host height less the scroll border) when that is taller.
+        let frame_height = (preview_h - 2).max(identity_height);
+        (preview_h.max(frame_height), 0, frame_height)
     } else {
         let height = preview_h.max(identity_height);
         (height, 0, height)
@@ -5314,11 +5358,7 @@ pub fn layout_editor_in(
     );
 
     layout_disabled_tab_overlays(ui, editor, header_height);
-    let help_height = if editor.help_expanded.get() {
-        HELP_STRIP_HEIGHT
-    } else {
-        HELP_COLLAPSED_HEIGHT
-    };
+    let help_height = help_strip_height(editor);
     editor.help_height.set(help_height);
     // Let each section fit as many compact label/control pairs per row as its
     // own width allows; the per-section loop falls back to fewer columns.
@@ -5386,10 +5426,26 @@ pub fn layout_editor_in(
     }
     // The field-help strip is a docked property-page description pane: it
     // stays anchored to the bottom edge of the editor while the tab body
-    // (grids stretching, forms top-aligned) fills everything above it.
+    // (grids stretching, forms top-aligned) fills everything above it. When
+    // there is nothing to describe, the strip takes no space at all.
     let help_y = (root_height - help_height).max(header_height);
-    ui[editor.help_pane].set_bounds(0, help_y, width, help_height);
+    ui[editor.help_pane].set_visible(help_height > 0);
+    ui[editor.help_pane].set_bounds(0, help_y, width, help_height.max(1));
     update_help(ui, editor);
+}
+
+/// Height the description pane should occupy for the current title/body:
+/// zero when there is nothing to show, expanded or collapsed otherwise.
+fn help_strip_height(editor: &RecordEditor) -> i32 {
+    let empty =
+        editor.help_title.borrow().trim().is_empty() && editor.help_body.borrow().trim().is_empty();
+    if empty {
+        0
+    } else if editor.help_expanded.get() {
+        HELP_STRIP_HEIGHT
+    } else {
+        HELP_COLLAPSED_HEIGHT
+    }
 }
 
 /// Natural and minimum widths of one grid column, from its header caption and
@@ -6138,6 +6194,9 @@ fn layout_list_sections_page(
             ui[section.collapsed_label].set_visible(false);
             continue;
         }
+        // A list section in the tab strip has no visible group caption, so lay
+        // its contents out as a frameless container before measuring its top.
+        ui[section.group].set_framed(false);
         let section_height = layout_section_with(
             ui,
             editor,
@@ -6149,7 +6208,6 @@ fn layout_list_sections_page(
             Some(80),
         );
         let section_height = section_height.min(group_h);
-        ui[section.group].set_framed(false);
         ui[section.group].set_bounds(group_x, group_y, group_w, section_height);
         ui[section.group].set_visible(!section.collapsed.get());
         place_collapsed_label(ui, section, group_x, group_y, group_w, section_height);
@@ -6423,9 +6481,6 @@ fn scalar_row_metrics(ui: &Ui<Msg>, editor: &RecordEditor, cells: &[ScalarCell])
                 GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
             height = height.max(cell_height.max(GRAPHIC_ROW_HEIGHT));
             bottom = bottom.max(gfx_bottom);
-        } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
-            height = height.max(cell_height);
-            bottom = bottom.max(cell_height);
         } else {
             height = height.max(cell_height);
         }
@@ -6754,15 +6809,22 @@ fn layout_scalar_at_impl(
     let coord_visible = cell.coord_pick.is_some_and(|pick| ui[pick].is_visible());
     if coord_visible {
         trailing_x += 4;
-        let stack_height = 21 + 2 + 15;
-        let stack_y = y + ((row_height - stack_height) / 2).max(0);
         if let Some(pick) = cell.coord_pick {
-            ui[pick].set_bounds(trailing_x, stack_y, coord_picker::COORD_BUTTON_WIDTH, 21);
-        }
-        if let Some(link) = cell.action_link {
-            ui[link].set_bounds(trailing_x, stack_y + 23, LINK_WIDTH, 15);
+            ui[pick].set_bounds(
+                trailing_x,
+                y + input_dy,
+                coord_picker::COORD_BUTTON_WIDTH,
+                21,
+            );
         }
         trailing_x += coord_picker::COORD_BUTTON_WIDTH;
+        if let Some(link) = cell.action_link
+            && ui[link].is_visible()
+        {
+            trailing_x += 4;
+            ui[link].set_bounds(trailing_x, y + trailing_dy, LINK_WIDTH, 15);
+            trailing_x += LINK_WIDTH;
+        }
     } else if let Some(link) = cell.action_link
         && ui[link].is_visible()
     {
@@ -7164,7 +7226,7 @@ pub(crate) fn ref_open_target(
 }
 
 /// Updates the description pane from the focused widget or the active tab.
-pub fn refresh_help(ui: &mut Ui<Msg>, editor: &RecordEditor, _project: &Project) {
+pub fn refresh_help(ui: &mut Ui<Msg>, editor: &mut RecordEditor, _project: &Project) {
     let focused = ui.focused();
     refresh_help_for_focus(ui, editor, focused);
 }
@@ -7172,7 +7234,7 @@ pub fn refresh_help(ui: &mut Ui<Msg>, editor: &RecordEditor, _project: &Project)
 /// Updates the description pane for the widget with focus, mapping its id to a field.
 pub fn refresh_help_for_focus(
     ui: &mut Ui<Msg>,
-    editor: &RecordEditor,
+    editor: &mut RecordEditor,
     focused_id: Option<WidgetId>,
 ) {
     let mut focused: Option<(String, String)> = None;
@@ -7245,8 +7307,17 @@ pub fn refresh_help_for_focus(
                 .any(|item| matches!(item, TabItem::List(_)))
         })
     });
+    let pages_focused =
+        focused_id.is_some_and(|id| editor.pages.is_some_and(|pages| pages.id() == id));
     let (title, body) = match focused {
         Some(help) => help,
+        // Clicking an editor button keeps the current description so the
+        // property pane does not resize under the pointer between press and
+        // release; focusing the tab control still returns to the empty state.
+        None if focused_id.is_some() && !pages_focused => (
+            editor.help_title.borrow().clone(),
+            editor.help_body.borrow().clone(),
+        ),
         None if list_tab => (String::new(), String::new()),
         None => (
             String::new(),
@@ -7257,7 +7328,11 @@ pub fn refresh_help_for_focus(
     };
     *editor.help_title.borrow_mut() = title;
     *editor.help_body.borrow_mut() = body;
-    update_help(ui, editor);
+    if help_strip_height(editor) != editor.help_height.get() {
+        layout_editor(ui, editor, editor.width.get());
+    } else {
+        update_help(ui, editor);
+    }
 }
 
 /// Selects a tab by index, showing it immediately and updating the help pane.
@@ -7744,17 +7819,33 @@ pub(crate) fn layout_references_list(
     let height = height.max(REFERENCES_MIN_PANEL_HEIGHT);
     widget.layout_bounds.set(Some((x, y, width, height)));
     ui[widget.panel].set_bounds(x, y, width, height);
-    let attach_width = if widget.attach_button.is_some() {
-        (width - 8).clamp(20, 116)
-    } else {
-        0
+    let attach_width = match widget.attach_button {
+        Some(button) => {
+            let caption = ui[button].caption().to_owned();
+            let needed = ui.text_size(&caption, false).width + 10;
+            needed.clamp(20, (width - 8).max(20)).min(116)
+        }
+        None => 0,
     };
     let heading_width = if attach_width > 0 {
-        (width - attach_width - 10).max(20)
+        (width - attach_width - 10).max(0)
     } else {
         width
     };
-    ui[widget.heading].set_bounds(0, 0, heading_width, REFERENCES_HEADING_HEIGHT);
+    let heading_full = format!("Referenced by ({})", widget.links.len());
+    let heading_shown = if ui.text_size(&heading_full, false).width <= heading_width {
+        heading_full
+    } else if heading_width >= 8 {
+        truncate_to_width(ui, &heading_full, heading_width)
+    } else {
+        String::new()
+    };
+    if ui[widget.heading].caption() != heading_shown {
+        ui[widget.heading].set_caption(heading_shown);
+    }
+    let heading_visible = !ui[widget.heading].caption().is_empty();
+    ui[widget.heading].set_visible(heading_visible);
+    ui[widget.heading].set_bounds(0, 0, heading_width.max(1), REFERENCES_HEADING_HEIGHT);
     if let Some(button) = widget.attach_button {
         ui[button].set_bounds(
             width - 4 - attach_width,
@@ -8782,6 +8873,146 @@ pub fn refresh_fields(
     refresh_help(ui, editor, project);
 }
 
+/// Refreshes only the widgets that depend on one scalar field change
+/// (the changed paths plus any polymorphic dependents). Presentation and layout
+/// are refreshed in full only when a schema condition on the field changed;
+/// list titles, grids and master-detail panes do not depend on scalar values.
+pub(crate) fn refresh_after_field_change(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+    changed: &[FieldPath],
+) {
+    let schema = project.schema(&editor.target.table);
+    let controls_presentation = |name: &str| {
+        let uses = |schema: &Schema| {
+            schema
+                .groups
+                .values()
+                .any(|group| group.applies.as_ref().is_some_and(|c| c.field == name))
+                || schema.fields.iter().any(|field| {
+                    field
+                        .hints
+                        .applies
+                        .as_ref()
+                        .is_some_and(|condition| condition.field == name)
+                        || field.hints.cases.iter().any(|case| case.when.field == name)
+                })
+        };
+        schema.is_some_and(&uses)
+            || project
+                .attached_schemas(&editor.target.table)
+                .iter()
+                .any(|schema| uses(schema))
+    };
+    if changed
+        .iter()
+        .any(|path| controls_presentation(path.as_str()))
+    {
+        refresh_fields(ui, editor, project, thumbs);
+        return;
+    }
+    // Value-dependent tooltips, range labels and out-of-range warnings are
+    // computed for the whole editor from the record, so refresh that lightweight
+    // presentation step even when no schema condition changed.
+    refresh_dynamic_presentation(ui, editor, project);
+    let record = project
+        .tables
+        .get(&editor.target.table)
+        .and_then(|records| records.get(&editor.target.key));
+    let doll_source_changed = editor.gfx_fields.values().any(|gfx| gfx.doll)
+        && changed.iter().any(|path| {
+            schema
+                .and_then(|schema| schema.field(path.as_str()))
+                .is_some_and(|field| field.role(&Role::ItemType))
+                || record.is_some_and(|record| {
+                    project.item_doll_field(record) == Some(path.as_str())
+                        || project.item_gender_field(record) == Some(path.as_str())
+                })
+        });
+    let gfx_changed = doll_source_changed
+        || changed
+            .iter()
+            .any(|path| editor.gfx_fields.contains_key(path));
+    for path in changed {
+        if let Some(binding) = editor.fields.get(path) {
+            let invalid = editor.field_errors.contains_key(path);
+            refresh_binding(ui, &editor.target, project, path, binding, thumbs, invalid);
+        }
+        if let Some(hint) = editor.hints.get(path) {
+            refresh_hint(ui, project, &editor.target, path, hint);
+        }
+    }
+    if gfx_changed {
+        refresh_gfx_fields(ui, editor, project, thumbs, None);
+    }
+    if let Some(preview) = &editor.preview {
+        preview::refresh_preview(
+            ui,
+            &editor.target.table,
+            &editor.target.key,
+            preview,
+            project,
+        );
+    }
+    if let Some(curve) = &editor.stat_curve {
+        stat_curve::refresh_curve(ui, curve, &editor.target.table, &editor.target.key, project);
+    }
+    refresh_help(ui, editor, project);
+}
+
+/// Refreshes one reference path in another open record editor: a scalar
+/// reference field, or the list grid containing the path.
+pub(crate) fn refresh_referenced_path(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+    path: &FieldPath,
+) {
+    if let Some(binding) = editor.fields.get(path) {
+        let invalid = editor.field_errors.contains_key(path);
+        refresh_binding(ui, &editor.target, project, path, binding, thumbs, invalid);
+        if let Some(hint) = editor.hints.get(path) {
+            refresh_hint(ui, project, &editor.target, path, hint);
+        }
+        return;
+    }
+    let text = path.as_str();
+    let grid_path = editor
+        .grids
+        .keys()
+        .filter(|grid| {
+            text == grid.as_str()
+                || text
+                    .strip_prefix(grid.as_str())
+                    .is_some_and(|rest| rest.starts_with('[') || rest.starts_with('.'))
+        })
+        .max_by_key(|grid| grid.as_str().len())
+        .cloned();
+    if let Some(grid_path) = grid_path {
+        let nested: Vec<FieldPath> = editor
+            .grids
+            .iter()
+            .filter(|(_, grid)| {
+                grid.parent
+                    .as_ref()
+                    .is_some_and(|parent| parent.outer_path == grid_path)
+            })
+            .map(|(nested_path, _)| nested_path.clone())
+            .collect();
+        if let Some(grid) = editor.grids.get(&grid_path) {
+            refresh_grid(ui, &editor.target, project, grid, thumbs);
+        }
+        for nested_path in nested {
+            if let Some(grid) = editor.grids.get(&nested_path) {
+                refresh_grid(ui, &editor.target, project, grid, thumbs);
+            }
+        }
+    }
+}
+
 /// Updates only one field widget (and any type-dependent presentation).
 pub fn refresh_field(
     ui: &mut Ui<Msg>,
@@ -9451,7 +9682,7 @@ pub(crate) fn restore_location(
 }
 
 /// Focuses the first field of the record form and scrolls it into view.
-pub fn focus_first_field(ui: &mut Ui<Msg>, editor: &RecordEditor) -> bool {
+pub fn focus_first_field(ui: &mut Ui<Msg>, editor: &mut RecordEditor) -> bool {
     for path in &editor.field_order {
         if let Some(binding) = editor.fields.get(path) {
             let scroll = if editor.field_tabs.contains_key(path) {
@@ -9601,6 +9832,9 @@ pub(crate) fn set_field_error(
     message: Option<String>,
 ) {
     let had = editor.field_errors.remove(path).is_some();
+    if message.is_none() && !had && !editor.field_error_texts.contains_key(path) {
+        return;
+    }
     if let Some(message) = message {
         if let Some(text) = editor
             .fields
@@ -11629,10 +11863,7 @@ mod tests {
             None,
         );
         assert_eq!(missing.text, "missing reference");
-        assert!(
-            missing.error,
-            "missing reference cells use the error colour"
-        );
+        assert!(missing.error, "missing reference cells use the error color");
         let dangling = grid_ref_cell(
             &project,
             Some("items"),
@@ -11644,7 +11875,7 @@ mod tests {
         assert_eq!(dangling.text, "missing (number 42)");
         assert!(
             dangling.error,
-            "dangling reference cells use the error colour"
+            "dangling reference cells use the error color"
         );
     }
 

@@ -511,7 +511,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     );
     assert!(
         band <= top + page / 2 + 1,
-        "selected cell is centred (band {band}, top {top}, page {page})"
+        "selected cell is centered (band {band}, top {top}, page {page})"
     );
     assert!(
         h.has_focus(h.app().gfx_picker.as_ref().expect("picker").filter_edit),
@@ -606,7 +606,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         armor_scene.sprites.iter().any(|sprite| {
             sprite.src == ground && sprite.dst == crate::iso_stage::stage_anchor(220, 200)
         }),
-        "real ground tile sits on the centre tile"
+        "real ground tile sits on the center tile"
     );
     assert_iso_fills_view(&armor_scene, &source, 220, 200, "Female Armor");
     assert_character_on_centre_tile(
@@ -739,7 +739,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         for sprite in &expected {
             assert!(
                 scene.sprites.contains(sprite),
-                "NPC anchored on centre tile"
+                "NPC anchored on center tile"
             );
         }
     }
@@ -821,7 +821,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     assert_eq!(
         h.ui()[icon_preview].renderer().camera().zoom_percent(),
         200,
-        "spell icon panel excerpt is shown at 2x nearest-neighbour"
+        "spell icon panel excerpt is shown at 2x nearest-neighbor"
     );
     let normal_scene = h.ui()[icon_preview].renderer().scene().clone();
     let panel = normal_scene
@@ -839,7 +839,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     );
     assert!(
         normal_scene.clear.is_some_and(|clear| clear != [0, 0, 0]),
-        "panel excerpt margins use the panel background colour, not black"
+        "panel excerpt margins use the panel background color, not black"
     );
     assert!(normal_scene.sprites.iter().any(|sprite| {
         sprite.src == BitmapRef::new(25, icon_resource)
@@ -1309,7 +1309,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
             armor_item = Some((key, name, value));
         }
     }
-    let (armor_key, armor_name, armor_value) = armor_item.expect("armour item");
+    let (armor_key, armor_name, armor_value) = armor_item.expect("armor item");
 
     // Non-actor equipment types store a doll graphic in the server player record
     // but never draw an actor layer (`K/Sys_players.cpp:542-549`).
@@ -1404,7 +1404,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
         gfx.visible
             .iter()
             .position(|entry| gfx.entries[*entry].id == armor_value as u32)
-            .expect("armour doll graphic sheet is present")
+            .expect("armor doll graphic sheet is present")
     };
     h.send(Msg::Gfx(GfxMsg::DocSelect {
         doc: armor_doc.clone(),
@@ -1456,7 +1456,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
         .iter()
         .zip(link_captions.iter())
         .find_map(|(link, caption)| (caption == &armor_name).then_some(*link))
-        .expect("armour item link handle");
+        .expect("armor item link handle");
     h.click_widget(armor_link);
     h.render();
     assert!(
@@ -1503,7 +1503,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
         .collect();
     assert!(
         picker_links.iter().any(|caption| caption == &armor_name),
-        "picker Used by lists the armour item link: {picker_links:?}"
+        "picker Used by lists the armor item link: {picker_links:?}"
     );
     assert!(
         picker_links
@@ -1737,7 +1737,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
                 .sprites
                 .iter()
                 .any(|sprite| sprite.dst == crate::iso_stage::stage_anchor(220, 200)),
-            "one copy sits on the centre tile"
+            "one copy sits on the center tile"
         );
         assert!(!scene.lines.is_empty(), "iso grid lines overlay the tiles");
     }
@@ -1790,7 +1790,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
     assert_eq!(
         map_document.center,
         (expected_x, expected_y),
-        "map opens centred on the tile from the usage link"
+        "map opens centered on the tile from the usage link"
     );
     assert_eq!(
         map_document.highlight,
@@ -2170,7 +2170,7 @@ fn w7_missing_graphic_problem_names_record_and_opens_it() {
     // Validation reports the broken reference in Problems with a plain message.
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        if h.app().problem_state.all.iter().any(|problem| {
+        if h.app().problem_state.all().iter().any(|problem| {
             problem.code == "missing-graphic"
                 && problem.location
                     == Location::Record {
@@ -2193,7 +2193,7 @@ fn w7_missing_graphic_problem_names_record_and_opens_it() {
     let problem = h
         .app()
         .problem_state
-        .all
+        .all()
         .iter()
         .find(|problem| {
             problem.code == "missing-graphic"
@@ -2327,7 +2327,7 @@ fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
         let _ = h.render();
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            if h.app().problem_state.all.iter().any(|problem| {
+            if h.app().problem_state.all().iter().any(|problem| {
                 problem.code == "missing-graphic"
                     && problem.location
                         == Location::Record {
@@ -2383,7 +2383,7 @@ fn r6_missing_graphics_library_is_one_warning_and_import_opens() {
     }
     let _ = h.render();
 
-    let problems = h.app().problem_state.all.clone();
+    let problems = h.app().problem_state.all().to_vec();
     assert!(
         !problems
             .iter()
@@ -2520,7 +2520,7 @@ fn r6_missing_library_warnings_stay_single_through_incremental_edits() {
     let _ = h.render();
     let library_counts = |h: &Harness<App>| -> BTreeMap<String, usize> {
         let mut counts = BTreeMap::new();
-        for problem in &h.app().problem_state.all {
+        for problem in h.app().problem_state.all() {
             if problem.code == eostudio_core::validate::MISSING_GRAPHICS_LIBRARY
                 && let Location::GfxLibrary { file } = &problem.location
             {
@@ -2599,5 +2599,132 @@ fn r6_missing_library_warnings_stay_single_through_incremental_edits() {
         library_counts(&h),
         initial,
         "a full check still shows one warning per absent library"
+    );
+}
+
+#[test]
+fn r5_used_by_shows_several_rows_at_1024() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r5-used-by-rows", 1024, 768)
+    else {
+        eprintln!("skipping r5_used_by_shows_several_rows_at_1024: test data is missing");
+        return;
+    };
+    let file = ["gfx003", "gfx004", "gfx006", "gfx007"]
+        .into_iter()
+        .find(|file| !project.gfx_ids(file).is_empty())
+        .expect("a map graphics library");
+    let doc = DocKey::Gfx(file.to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let row = {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("graphics document");
+        gfx.entries
+            .iter()
+            .enumerate()
+            .find_map(|(index, _entry)| {
+                let usages = gfx.usage.get(index).map_or(0, Vec::len);
+                (usages >= 4).then(|| {
+                    gfx.visible
+                        .iter()
+                        .position(|visible| *visible == index)
+                        .unwrap_or(index)
+                })
+            })
+            .expect("an entry used by several records or maps")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc.clone(),
+        row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let gfx = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gfx.as_ref())
+        .expect("graphics document");
+    let scroll = gfx.used_by_scroll;
+    let panel = gfx.used_by;
+    let links = gfx.usage_links.clone();
+    let preview = gfx.preview;
+    let scroll_rect = h.widget_rect(scroll).expect("Used by list visible");
+    let panel_rect = h.widget_rect(panel).expect("Used by panel visible");
+    let preview_rect = h.widget_rect(preview).expect("preview visible");
+    assert!(
+        links.len() >= 4,
+        "the selected entry is used by several records: {}",
+        links.len()
+    );
+    assert!(
+        scroll_rect.height >= 3 * 20,
+        "Used By shows several rows at 1024: scroll {scroll_rect:?} in panel {panel_rect:?}"
+    );
+    assert!(
+        panel_rect.y >= preview_rect.bottom(),
+        "Used By sits below the preview without overlap: preview {preview_rect:?}, panel {panel_rect:?}"
+    );
+    assert!(
+        scroll_rect.height >= panel_rect.height - 24,
+        "Used By uses the free height below the preview: scroll {scroll_rect:?}, panel {panel_rect:?}"
+    );
+
+    // A single usage gets the same free height and needs no tiny scroll bar.
+    let single_row = {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("graphics document");
+        gfx.entries
+            .iter()
+            .enumerate()
+            .find_map(|(index, _)| {
+                (gfx.usage.get(index).map_or(0, Vec::len) == 1).then(|| {
+                    gfx.visible
+                        .iter()
+                        .position(|visible| *visible == index)
+                        .unwrap_or(index)
+                })
+            })
+            .expect("an entry used by one record")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc.clone(),
+        row: single_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let gfx = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gfx.as_ref())
+        .expect("graphics document");
+    let scroll = gfx.used_by_scroll;
+    let panel = gfx.used_by;
+    let link = *gfx.usage_links.first().expect("one usage link");
+    let scroll_rect = h.widget_rect(scroll).expect("Used by list visible");
+    let panel_rect = h.widget_rect(panel).expect("Used by panel visible");
+    let link_rect = h.widget_rect(link).expect("usage link visible");
+    assert_eq!(gfx.usage_links.len(), 1);
+    assert!(
+        scroll_rect.height >= 100 && scroll_rect.height >= panel_rect.height - 24,
+        "one usage still gets the free height below: scroll {scroll_rect:?}, panel {panel_rect:?}"
+    );
+    assert!(
+        link_rect.bottom() <= scroll_rect.bottom() - 4,
+        "one usage fits the list without a tiny scroll bar: link {link_rect:?}, scroll {scroll_rect:?}"
     );
 }

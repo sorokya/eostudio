@@ -195,7 +195,7 @@ default = "Heal"
 label = "Type"
 group = "General"
 tab = "General"
-help = "Spell behaviour: Heal (0) restores HP, Attack (1) deals damage, Bard (2) opens the musician window and Discover (3) shows the target's elemental weakness."
+help = "Spell behavior: Heal (0) restores HP, Attack (1) deals damage, Bard (2) opens the musician window and Discover (3) shows the target's elemental weakness."
 order = 10
 tooltip = true
 

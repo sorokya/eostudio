@@ -239,7 +239,7 @@ pub enum ProjectError {
     IdLock(#[from] idlock::IdLockError),
     #[error("invalid formulas.toml: {0}")]
     Formulas(#[from] FormulasError),
-    #[error("invalid quest catalogue in {path}: {message}")]
+    #[error("invalid quest catalog in {path}: {message}")]
     QuestCatalog { path: String, message: String },
     #[error("invalid UTF-8 in {path}: {message}")]
     Utf8 { path: String, message: String },
@@ -401,6 +401,31 @@ struct DirtyFile {
     content: DirtyContent,
 }
 
+/// One project-file operation prepared for a save. A save snapshots these on
+/// the UI thread and writes them on a background thread so an fsync on a busy
+/// disk does not block editing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveAction {
+    Write(Vec<u8>),
+    Delete,
+    SaveError(String),
+    Unavailable,
+}
+
+/// One prepared file write or delete.
+#[derive(Debug, Clone)]
+pub struct SaveOp {
+    pub path: String,
+    pub action: SaveAction,
+}
+
+/// What a background save wrote, deleted and failed to write.
+#[derive(Debug, Clone, Default)]
+pub struct SaveRunReport {
+    pub saved: BTreeMap<String, Option<String>>,
+    pub failures: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone, Default)]
 struct Dirty {
     schemas: BTreeSet<String>,
@@ -537,6 +562,71 @@ impl Dirty {
         }
     }
 
+    /// Drops dirty markers for paths whose save action was just written and
+    /// is still what the model wants saved.
+    fn clear_paths(&mut self, clear: &BTreeSet<String>, quest_dialects: &BTreeMap<Key, String>) {
+        if clear.is_empty() {
+            return;
+        }
+        macro_rules! drop_paths {
+            ($field:ident, |$item:ident| $path:expr) => {{
+                self.$field.retain(|$item| {
+                    let path = $path;
+                    !clear.contains(&path)
+                });
+            }};
+        }
+        drop_paths!(schemas, |table| format!("{SCHEMA_DIR}/{table}.toml"));
+        drop_paths!(backups, |relative| format!("{BACKUP_DIR}/{relative}"));
+        drop_paths!(records, |item| format!("{}/{}.toml", item.0, item.1));
+        drop_paths!(deleted_records, |item| format!(
+            "{}/{}.toml",
+            item.0, item.1
+        ));
+        drop_paths!(maps, |key| format!("{MAPS_DIR}/{key}.toml"));
+        drop_paths!(deleted_maps, |key| format!("{MAPS_DIR}/{key}.toml"));
+        drop_paths!(quests, |key| {
+            let extension = quest_dialects.get(key).map(String::as_str).unwrap_or("oqf");
+            format!("{QUESTS_DIR}/{key}.{extension}")
+        });
+        drop_paths!(deleted_quests, |relative| relative.clone());
+        drop_paths!(quest_meta, |key| format!("{QUESTS_DIR}/{key}.toml"));
+        drop_paths!(deleted_quest_meta, |relative| relative.clone());
+        drop_paths!(passthrough, |relative| format!(
+            "{PASSTHROUGH_DIR}/{relative}"
+        ));
+        drop_paths!(deleted_passthrough, |relative| format!(
+            "{PASSTHROUGH_DIR}/{relative}"
+        ));
+        drop_paths!(client_files, |relative| format!("{CLIENT_DIR}/{relative}"));
+        drop_paths!(deleted_client_files, |relative| format!(
+            "{CLIENT_DIR}/{relative}"
+        ));
+        drop_paths!(gfx_meta, |file| format!("{GFX_DIR}/{file}/_meta.toml"));
+        drop_paths!(deleted_gfx_meta, |file| {
+            format!("{GFX_DIR}/{file}/_meta.toml")
+        });
+        drop_paths!(gfx_pngs, |item| format!(
+            "{GFX_DIR}/{}/{}.png",
+            item.0, item.1
+        ));
+        drop_paths!(deleted_gfx_pngs, |item| format!(
+            "{GFX_DIR}/{}/{}.png",
+            item.0, item.1
+        ));
+        drop_paths!(gfx_layer_files, |path| path.clone());
+        drop_paths!(deleted_gfx_layer_files, |path| path.clone());
+        for (flag, path) in [
+            (&mut self.lock, LOCK_FILE),
+            (&mut self.manifest, MANIFEST_FILE),
+            (&mut self.formulas, FORMULAS_FILE),
+        ] {
+            if clear.contains(path) {
+                *flag = false;
+            }
+        }
+    }
+
     fn merge(&mut self, other: Dirty) {
         self.schemas.extend(other.schemas);
         self.backups.extend(other.backups);
@@ -611,6 +701,22 @@ impl SeenContentTracker {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(relative)
             .cloned()
+    }
+
+    /// Puts a path back to its previous tracked value (including absence).
+    pub fn restore(&self, relative: &str, previous: Option<Option<String>>) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match previous {
+            Some(value) => {
+                entries.insert(relative.to_owned(), value);
+            }
+            None => {
+                entries.remove(relative);
+            }
+        }
     }
 }
 
@@ -2484,6 +2590,440 @@ impl Project {
         }
     }
 
+    /// Serialises the dirty project files for a background save, leaving out
+    /// paths in `excluded` so they stay dirty.
+    pub fn prepare_save_excluding(&self, excluded: &BTreeSet<String>) -> Vec<SaveOp> {
+        self.dirty_files()
+            .into_iter()
+            .filter(|file| !excluded.contains(&file.path))
+            .map(|file| {
+                let action = match file.content {
+                    DirtyContent::Write { bytes, .. } => SaveAction::Write(bytes),
+                    DirtyContent::Delete => SaveAction::Delete,
+                    DirtyContent::SaveError { message, .. } => SaveAction::SaveError(message),
+                    DirtyContent::Unavailable { .. } => SaveAction::Unavailable,
+                };
+                SaveOp {
+                    path: file.path,
+                    action,
+                }
+            })
+            .collect()
+    }
+
+    /// What saving `path` would write right now from the model alone,
+    /// independent of dirty markers. `None` means the path is not a model file
+    /// (or is a graphics bitmap with no pending bytes, which adopts the file on
+    /// disk).
+    fn current_save_action(&self, path: &str) -> Option<SaveAction> {
+        if crate::gfx_layers::parse_layer_path(path).is_some() {
+            return Some(match self.gfx_layer_file_bytes(path) {
+                Some(bytes) => SaveAction::Write(bytes),
+                None => SaveAction::Delete,
+            });
+        }
+        match path {
+            MANIFEST_FILE => {
+                return Some(SaveAction::Write(self.manifest.to_toml().into_bytes()));
+            }
+            LOCK_FILE => return Some(SaveAction::Write(self.lock.to_toml().into_bytes())),
+            FORMULAS_FILE => {
+                return Some(SaveAction::Write(self.formulas.to_toml().into_bytes()));
+            }
+            _ => {}
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{BACKUP_DIR}/")) {
+            return Some(match self.schema_backups.get(rest) {
+                Some(bytes) => SaveAction::Write(bytes.clone()),
+                None => SaveAction::Delete,
+            });
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{SCHEMA_DIR}/"))
+            && !rest.contains('/')
+            && let Some(table) = rest.strip_suffix(".toml")
+        {
+            return Some(match self.schema_files.get(table) {
+                Some(bytes) => SaveAction::Write(bytes.clone()),
+                None => SaveAction::Delete,
+            });
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{MAPS_DIR}/"))
+            && !rest.contains('/')
+            && let Some(stem) = rest.strip_suffix(".toml")
+            && let Ok(map_key) = Key::new(stem)
+        {
+            return Some(match self.schema("maps") {
+                Some(schema) => match self.map_documents.get(&map_key) {
+                    Some(document) => SaveAction::Write(document.to_toml(schema).into_bytes()),
+                    None => SaveAction::Delete,
+                },
+                None => SaveAction::Delete,
+            });
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{QUESTS_DIR}/"))
+            && !rest.contains('/')
+        {
+            if let Some(stem) = rest.strip_suffix(".toml")
+                && let Ok(quest_key) = Key::new(stem)
+            {
+                return Some(
+                    match self
+                        .quest_meta
+                        .get(&quest_key)
+                        .zip(self.quests.get(&quest_key))
+                    {
+                        Some((meta, source)) => {
+                            SaveAction::Write(meta.to_toml(&quest_key, source.dialect).into_bytes())
+                        }
+                        None => SaveAction::Delete,
+                    },
+                );
+            }
+            if let Some((stem, extension)) = rest.split_once('.')
+                && let (Ok(quest_key), Some(dialect)) =
+                    (Key::new(stem), QuestDialect::from_extension(extension))
+            {
+                return Some(match self.quests.get(&quest_key) {
+                    Some(source) if source.dialect == dialect => {
+                        match crate::text::encode_cp1252(&source.text) {
+                            Ok(bytes) => SaveAction::Write(bytes),
+                            Err(_) => SaveAction::Unavailable,
+                        }
+                    }
+                    _ => SaveAction::Delete,
+                });
+            }
+            return None;
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{CLIENT_DIR}/")) {
+            return Some(match self.client_files.get(rest) {
+                Some(bytes) => SaveAction::Write(bytes.clone()),
+                None => SaveAction::Delete,
+            });
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
+            return Some(match self.passthrough.get(rest) {
+                Some(bytes) => SaveAction::Write(bytes.clone()),
+                None => SaveAction::Delete,
+            });
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{GFX_DIR}/")) {
+            let (file, leaf) = rest.split_once('/')?;
+            if leaf == "_meta.toml" {
+                return Some(match self.graphics.files.get(file) {
+                    Some(gfx) => match graphics::gfx_meta_toml(gfx) {
+                        Ok(Some(text)) => SaveAction::Write(text.into_bytes()),
+                        Ok(None) => SaveAction::Delete,
+                        Err(error) => SaveAction::SaveError(error.to_string()),
+                    },
+                    None => SaveAction::Delete,
+                });
+            }
+            if let Some(stem) = leaf.strip_suffix(".png")
+                && let Ok(id) = stem.parse::<u32>()
+            {
+                return match self
+                    .graphics
+                    .files
+                    .get(file)
+                    .and_then(|gfx| gfx.bitmaps.get(&id))
+                {
+                    Some(bitmap) => bitmap
+                        .pending_png
+                        .as_ref()
+                        .map(|png| SaveAction::Write(png.clone())),
+                    None => Some(SaveAction::Delete),
+                };
+            }
+            return None;
+        }
+        if let Some((table, rest)) = path.split_once('/')
+            && !rest.contains('/')
+            && let Some(stem) = rest.strip_suffix(".toml")
+            && let Ok(record_key) = Key::new(stem)
+        {
+            let Some(schema) = self.schemas.get(table) else {
+                return Some(SaveAction::Delete);
+            };
+            let Some(record) = self
+                .tables
+                .get(table)
+                .and_then(|records| records.get(&record_key))
+            else {
+                return Some(SaveAction::Delete);
+            };
+            let bytes = if schema.attach_to.is_none() {
+                let attached_schemas = self.attached_schemas(table);
+                let attached_lists: Vec<(&Schema, &[Record])> = attached_schemas
+                    .iter()
+                    .map(|attached_schema| {
+                        let records = self
+                            .attached
+                            .get(&attached_schema.table)
+                            .and_then(|owners| owners.get(&record_key))
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        (*attached_schema, records)
+                    })
+                    .collect();
+                record_to_toml(schema, record, &attached_lists).into_bytes()
+            } else {
+                record_to_toml(schema, record, &[]).into_bytes()
+            };
+            return Some(SaveAction::Write(bytes));
+        }
+        None
+    }
+
+    /// Sets the dirty marker that matches the model's current state for one
+    /// executed save path whose saved action no longer matches the model.
+    fn mark_path_dirty_from_model(&mut self, path: &str) {
+        if path == MANIFEST_FILE {
+            self.dirty.manifest = true;
+            return;
+        }
+        if path == LOCK_FILE {
+            self.dirty.lock = true;
+            return;
+        }
+        if path == FORMULAS_FILE {
+            self.dirty.formulas = true;
+            return;
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{BACKUP_DIR}/")) {
+            if self.schema_backups.contains_key(rest) {
+                self.dirty.backups.insert(rest.to_owned());
+            }
+            return;
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{SCHEMA_DIR}/"))
+            && !rest.contains('/')
+            && let Some(table) = rest.strip_suffix(".toml")
+        {
+            if self.schema_files.contains_key(table) {
+                self.dirty.schemas.insert(table.to_owned());
+            }
+            return;
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{MAPS_DIR}/"))
+            && !rest.contains('/')
+            && let Some(stem) = rest.strip_suffix(".toml")
+            && let Ok(map_key) = Key::new(stem)
+        {
+            if self.map_documents.contains_key(&map_key) {
+                self.dirty.maps.insert(map_key);
+            } else {
+                self.dirty.deleted_maps.insert(map_key);
+            }
+            return;
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{QUESTS_DIR}/"))
+            && !rest.contains('/')
+        {
+            if let Some(stem) = rest.strip_suffix(".toml")
+                && let Ok(quest_key) = Key::new(stem)
+            {
+                if self.quest_meta.contains_key(&quest_key) && self.quests.contains_key(&quest_key)
+                {
+                    self.dirty.quest_meta.insert(quest_key);
+                } else {
+                    self.dirty.deleted_quest_meta.insert(path.to_owned());
+                }
+                return;
+            }
+            if let Some((stem, extension)) = rest.split_once('.')
+                && let (Ok(quest_key), Some(dialect)) =
+                    (Key::new(stem), QuestDialect::from_extension(extension))
+            {
+                let current_path = self.quests.get(&quest_key).and_then(|source| {
+                    (source.dialect == dialect)
+                        .then(|| format!("{QUESTS_DIR}/{quest_key}.{}", source.dialect.extension()))
+                });
+                if current_path.as_deref() == Some(path) {
+                    self.dirty.quests.insert(quest_key);
+                } else {
+                    self.dirty.deleted_quests.insert(path.to_owned());
+                    if self.quests.contains_key(&quest_key) {
+                        self.dirty.quests.insert(quest_key);
+                    }
+                }
+            }
+            return;
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{CLIENT_DIR}/")) {
+            if self.client_files.contains_key(rest) {
+                self.dirty.client_files.insert(rest.to_owned());
+            } else {
+                self.dirty.deleted_client_files.insert(rest.to_owned());
+            }
+            return;
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
+            if self.passthrough.contains_key(rest) {
+                self.dirty.passthrough.insert(rest.to_owned());
+            } else {
+                self.dirty.deleted_passthrough.insert(rest.to_owned());
+            }
+            return;
+        }
+        if crate::gfx_layers::parse_layer_path(path).is_some() {
+            if self.gfx_layer_file_bytes(path).is_some() {
+                self.dirty.gfx_layer_files.insert(path.to_owned());
+            } else {
+                self.dirty.deleted_gfx_layer_files.insert(path.to_owned());
+            }
+            return;
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{GFX_DIR}/"))
+            && let Some((file, leaf)) = rest.split_once('/')
+            && !leaf.contains('/')
+        {
+            if leaf == "_meta.toml" {
+                let write_meta = self
+                    .graphics
+                    .files
+                    .get(file)
+                    .is_some_and(|gfx| !matches!(graphics::gfx_meta_toml(gfx), Ok(None)));
+                if write_meta {
+                    self.dirty.gfx_meta.insert(file.to_owned());
+                } else {
+                    self.dirty.deleted_gfx_meta.insert(file.to_owned());
+                }
+                return;
+            }
+            if let Some(stem) = leaf.strip_suffix(".png")
+                && let Ok(id) = stem.parse::<u32>()
+            {
+                let exists = self
+                    .graphics
+                    .files
+                    .get(file)
+                    .is_some_and(|gfx| gfx.bitmaps.contains_key(&id));
+                if exists {
+                    self.dirty.gfx_pngs.insert((file.to_owned(), id));
+                } else {
+                    self.dirty.deleted_gfx_pngs.insert((file.to_owned(), id));
+                }
+            }
+            return;
+        }
+        if let Some((table, rest)) = path.split_once('/')
+            && !rest.contains('/')
+            && let Some(stem) = rest.strip_suffix(".toml")
+            && let Ok(record_key) = Key::new(stem)
+            && self.schemas.contains_key(table)
+        {
+            let item = (table.to_owned(), record_key);
+            if self
+                .tables
+                .get(table)
+                .is_some_and(|records| records.contains_key(&item.1))
+            {
+                self.dirty.records.insert(item);
+            } else {
+                self.dirty.deleted_records.insert(item);
+            }
+        }
+    }
+
+    /// Applies the result of a completed background save: records the disk's
+    /// content hashes, clears markers for paths the model still agrees with,
+    /// re-marks every executed path whose model state changed while the save
+    /// ran (including undo clearing a marker via `recompute_dirty`), and
+    /// reports the first failure.
+    pub fn finish_save(
+        &mut self,
+        root: &str,
+        ops: &[SaveOp],
+        report: SaveRunReport,
+    ) -> Result<(), ProjectError> {
+        let SaveRunReport { saved, failures } = report;
+        let executed_actions: BTreeMap<&str, &SaveAction> = ops
+            .iter()
+            .map(|op| (op.path.as_str(), &op.action))
+            .collect();
+        let mut clear_paths: BTreeSet<String> = BTreeSet::new();
+        let mut redirty_paths: BTreeSet<String> = BTreeSet::new();
+        for path in saved.keys() {
+            let Some(executed) = executed_actions.get(path.as_str()).copied() else {
+                continue;
+            };
+            if !matches!(executed, SaveAction::Write(_) | SaveAction::Delete) {
+                continue;
+            }
+            let current = self.current_save_action(path);
+            let matches = match current {
+                Some(action) => action == *executed,
+                None => matches!(executed, SaveAction::Write(_)),
+            };
+            if matches {
+                clear_paths.insert(path.clone());
+            } else {
+                redirty_paths.insert(path.clone());
+            }
+        }
+        for (path, hash) in &saved {
+            match hash {
+                Some(hash) => {
+                    self.clean_content.insert(path.clone(), hash.clone());
+                    self.disk_baseline.insert(path.clone(), hash.clone());
+                }
+                None => {
+                    self.clean_content.remove(path);
+                    self.disk_baseline.remove(path);
+                }
+            }
+        }
+        let quest_dialects: BTreeMap<Key, String> = self
+            .quests
+            .iter()
+            .map(|(key, source)| (key.clone(), source.dialect.extension().to_owned()))
+            .collect();
+        let touched: BTreeSet<String> = clear_paths.union(&redirty_paths).cloned().collect();
+        self.dirty.clear_paths(&touched, &quest_dialects);
+        for path in &redirty_paths {
+            self.mark_path_dirty_from_model(path);
+        }
+        for path in &clear_paths {
+            let Some(rest) = path
+                .strip_prefix(&format!("{GFX_DIR}/"))
+                .and_then(|rest| rest.strip_suffix(".png"))
+            else {
+                continue;
+            };
+            let Some((file, id)) = rest.rsplit_once('/') else {
+                continue;
+            };
+            let Ok(id) = id.parse::<u32>() else {
+                continue;
+            };
+            if let Some(bitmap) = self
+                .graphics
+                .files
+                .get_mut(file)
+                .and_then(|gfx| gfx.bitmaps.get_mut(&id))
+            {
+                bitmap.pending_png = None;
+            }
+        }
+        self.recompute_dirty();
+        if self.seen_writer.0 && !root.is_empty() {
+            for (path, value) in &saved {
+                self.seen_content.set(path, value.clone());
+            }
+        }
+        self.save_generation = self.save_generation.wrapping_add(1);
+        if let Some((path, message)) = failures.into_iter().next() {
+            return Err(ProjectError::Save { path, message });
+        }
+        self.stale_gfx_layers.retain(|stale| {
+            self.dirty
+                .deleted_gfx_layer_files
+                .contains(&crate::gfx_layers::layer_toml_path(&stale.key))
+        });
+        Ok(())
+    }
+
     /// Saves only dirty items to `root` through `fs`, comparing bytes before
     /// writing and deleting files of removed records/maps/quests/files.
     ///
@@ -2506,104 +3046,13 @@ impl Project {
     }
 
     fn save_impl(&mut self, fs: &dyn Fs, root: &str, bulk: bool) -> Result<(), ProjectError> {
-        let files = self.dirty_files();
-        let dirty_gfx_pngs: Vec<(String, u32)> = self.dirty.gfx_pngs.iter().cloned().collect();
         if !root.is_empty() {
             fs.create_dir_all(root)?;
         }
-        let mut saved: BTreeMap<String, Option<String>> = BTreeMap::new();
-        let mut failures: Vec<(String, String)> = Vec::new();
-        for file in files {
-            match file.content {
-                DirtyContent::Write { bytes, .. } => {
-                    if let Err(error) = write_saved(fs, root, &file.path, &bytes, &mut saved, bulk)
-                    {
-                        let message = match &error {
-                            ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
-                            ProjectError::Fs(FsError::NotFound { .. }) => {
-                                "file not found".to_owned()
-                            }
-                            other => other.to_string(),
-                        };
-                        failures.push((file.path, message));
-                    }
-                }
-                DirtyContent::Delete => {
-                    if let Err(error) = delete_saved(fs, root, &file.path, &mut saved) {
-                        let message = match &error {
-                            ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
-                            ProjectError::Fs(FsError::NotFound { .. }) => {
-                                "file not found".to_owned()
-                            }
-                            other => other.to_string(),
-                        };
-                        failures.push((file.path, message));
-                    }
-                }
-                DirtyContent::SaveError { message, .. } => {
-                    failures.push((file.path, message));
-                }
-                DirtyContent::Unavailable { .. } => {}
-            }
-        }
-
-        for (path, hash) in &saved {
-            match hash {
-                Some(hash) => {
-                    self.clean_content.insert(path.clone(), hash.clone());
-                    self.disk_baseline.insert(path.clone(), hash.clone());
-                }
-                None => {
-                    self.clean_content.remove(path);
-                    self.disk_baseline.remove(path);
-                }
-            }
-        }
-        // Clears the dirty markers of items whose write succeeded; failures
-        // stay dirty because their clean hash was not updated.
-        self.recompute_dirty();
-        self.dirty
-            .gfx_meta
-            .retain(|file| !saved.contains_key(&format!("{GFX_DIR}/{file}/_meta.toml")));
-        self.dirty
-            .deleted_gfx_meta
-            .retain(|file| !saved.contains_key(&format!("{GFX_DIR}/{file}/_meta.toml")));
-        self.dirty
-            .gfx_pngs
-            .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
-        self.dirty
-            .deleted_gfx_pngs
-            .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
-        self.dirty
-            .gfx_layer_files
-            .retain(|path| !saved.contains_key(path));
-        self.dirty
-            .deleted_gfx_layer_files
-            .retain(|path| !saved.contains_key(path));
-        for (file, id) in &dirty_gfx_pngs {
-            let relative = format!("{GFX_DIR}/{file}/{id}.png");
-            if saved.contains_key(&relative)
-                && let Some(gfx) = self.graphics.files.get_mut(file)
-                && let Some(bitmap) = gfx.bitmaps.get_mut(id)
-            {
-                bitmap.pending_png = None;
-            }
-        }
-        if self.seen_writer.0 && !root.is_empty() {
-            for (path, value) in &saved {
-                self.seen_content.set(path, value.clone());
-            }
-        }
-        self.save_generation = self.save_generation.wrapping_add(1);
-        if let Some((path, message)) = failures.into_iter().next() {
-            return Err(ProjectError::Save { path, message });
-        }
-        self.stale_gfx_layers.retain(|stale| {
-            self.dirty
-                .deleted_gfx_layer_files
-                .contains(&crate::gfx_layers::layer_toml_path(&stale.key))
-        });
-        Ok(())
+        let ops = self.prepare_save_excluding(&BTreeSet::new());
+        let seen = (self.seen_writer.0 && !root.is_empty()).then(|| self.seen_content_tracker());
+        let report = run_save_ops_tracking(fs, root, &ops, bulk, seen.as_ref());
+        self.finish_save(root, &ops, report)
     }
 
     /// Serialises the currently dirty project files for a crash-recovery
@@ -3243,28 +3692,74 @@ fn delete_if_exists(fs: &dyn Fs, path: &str) -> Result<(), ProjectError> {
     Ok(())
 }
 
-fn write_saved(
-    fs: &dyn Fs,
-    root: &str,
-    relative: &str,
-    bytes: &[u8],
-    saved: &mut BTreeMap<String, Option<String>>,
-    bulk: bool,
-) -> Result<(), ProjectError> {
-    write_if_changed_mode(fs, &join(root, relative), bytes, bulk)?;
-    saved.insert(relative.to_owned(), Some(hash_bytes(bytes)));
-    Ok(())
+/// Runs prepared save operations on `fs`: writes go through the crash-safe
+/// sync path unless `bulk` is set. Reports every success and failure without
+/// stopping at the first failed file.
+pub fn run_save_ops(fs: &dyn Fs, root: &str, ops: &[SaveOp], bulk: bool) -> SaveRunReport {
+    run_save_ops_tracking(fs, root, ops, bulk, None)
 }
 
-fn delete_saved(
+/// Like [`run_save_ops`], and records each path's expected disk content in
+/// `seen` before replacing or deleting it so the watcher ignores our own save.
+pub fn run_save_ops_tracking(
     fs: &dyn Fs,
     root: &str,
-    relative: &str,
-    saved: &mut BTreeMap<String, Option<String>>,
-) -> Result<(), ProjectError> {
-    delete_if_exists(fs, &join(root, relative))?;
-    saved.insert(relative.to_owned(), None);
-    Ok(())
+    ops: &[SaveOp],
+    bulk: bool,
+    seen: Option<&SeenContentTracker>,
+) -> SaveRunReport {
+    let mut report = SaveRunReport::default();
+    let message_for = |error: &ProjectError| match error {
+        ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
+        ProjectError::Fs(FsError::NotFound { .. }) => "file not found".to_owned(),
+        other => other.to_string(),
+    };
+    for op in ops {
+        match &op.action {
+            SaveAction::Write(bytes) => {
+                let hash = hash_bytes(bytes);
+                let previous = seen.map(|seen| {
+                    let previous = seen.value(&op.path);
+                    seen.set(&op.path, Some(hash.clone()));
+                    previous
+                });
+                match write_if_changed_mode(fs, &join(root, &op.path), bytes, bulk) {
+                    Ok(()) => {
+                        report.saved.insert(op.path.clone(), Some(hash));
+                    }
+                    Err(error) => {
+                        if let (Some(seen), Some(previous)) = (seen, previous) {
+                            seen.restore(&op.path, previous);
+                        }
+                        report.failures.push((op.path.clone(), message_for(&error)));
+                    }
+                }
+            }
+            SaveAction::Delete => {
+                let previous = seen.map(|seen| {
+                    let previous = seen.value(&op.path);
+                    seen.set(&op.path, None);
+                    previous
+                });
+                match delete_if_exists(fs, &join(root, &op.path)) {
+                    Ok(()) => {
+                        report.saved.insert(op.path.clone(), None);
+                    }
+                    Err(error) => {
+                        if let (Some(seen), Some(previous)) = (seen, previous) {
+                            seen.restore(&op.path, previous);
+                        }
+                        report.failures.push((op.path.clone(), message_for(&error)));
+                    }
+                }
+            }
+            SaveAction::SaveError(message) => {
+                report.failures.push((op.path.clone(), message.clone()));
+            }
+            SaveAction::Unavailable => {}
+        }
+    }
+    report
 }
 
 fn collect_passthrough(
