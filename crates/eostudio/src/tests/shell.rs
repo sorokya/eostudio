@@ -1866,6 +1866,269 @@ fn r5_start_exit_save(label: &str) -> Option<R5ExitSaveFixture> {
     Some((h, temp, hooks, doc, hold))
 }
 
+fn r5_start_save_then_edit_during(label: &str, full: bool) -> Option<R5ExitSaveFixture> {
+    use crate::dialogs::messages::WorkMsg;
+    let (mut h, temp, hooks, project) = if full {
+        g1_import_project_full(label)?
+    } else {
+        g1_import_project(label)?
+    };
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let edit = |h: &mut Harness<App>, value: &str| {
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: doc.clone(),
+            path: FieldPath::new("name"),
+            value: value.to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+    };
+    edit(&mut h, "Saved First");
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    edit(&mut h, "Edited During Save");
+    Some((h, temp, hooks, doc, hold))
+}
+
+#[test]
+fn r5_exit_dont_save_while_save_held_does_not_ask_again() {
+    let Some((mut h, _temp, _hooks, _doc, hold)) =
+        r5_start_save_then_edit_during("r5-exit-discard-held", false)
+    else {
+        eprintln!(
+            "skipping r5_exit_dont_save_while_save_held_does_not_ask_again: test data missing"
+        );
+        return;
+    };
+    let main_form = h.app().form;
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    assert!(
+        r5_wait_visible_button(&mut h, "Don't Save"),
+        "Exit asks about the edit made during the save"
+    );
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
+    h.click_widget(dont);
+    let _ = h.render();
+    assert!(
+        h.app().save_in_progress_for_test(),
+        "the original save is still held"
+    );
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app().save_in_progress_for_test() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let _ = h.render();
+    assert!(
+        !h.app().save_in_progress_for_test(),
+        "the held save finished"
+    );
+    assert_eq!(
+        h.form_state(main_form),
+        None,
+        "Don't Save exits without asking a second time when the save finishes"
+    );
+}
+
+#[test]
+fn r5_close_project_dont_save_while_save_held_does_not_ask_again() {
+    let Some((mut h, _temp, _hooks, _doc, hold)) =
+        r5_start_save_then_edit_during("r5-close-discard-held", false)
+    else {
+        eprintln!(
+            "skipping r5_close_project_dont_save_while_save_held_does_not_ask_again: test data missing"
+        );
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    assert!(
+        r5_wait_visible_button(&mut h, "Don't Save"),
+        "Close Project asks about the edit made during the save"
+    );
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
+    h.click_widget(dont);
+    let _ = h.render();
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app().save_in_progress_for_test() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let _ = h.render();
+    assert!(
+        !h.app().save_in_progress_for_test(),
+        "the held save finished"
+    );
+    assert!(
+        h.app().open.is_none(),
+        "Don't Save closes the project without asking a second time when the save finishes"
+    );
+}
+
+#[test]
+fn r5_exit_queued_without_discard_still_asks_for_later_edits() {
+    use crate::dialogs::messages::WorkMsg;
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r5-exit-later-edit") else {
+        eprintln!(
+            "skipping r5_exit_queued_without_discard_still_asks_for_later_edits: test data missing"
+        );
+        return;
+    };
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let edit = |h: &mut Harness<App>, value: &str| {
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: doc.clone(),
+            path: FieldPath::new("name"),
+            value: value.to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+    };
+    edit(&mut h, "Saved First");
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    // Exit without an unsaved-changes decision while the save still matches
+    // the model; then make a new edit before the save finishes.
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    assert!(
+        r5_visible_button(&mut h, "Save").is_none(),
+        "Exit waits for the active save without asking yet"
+    );
+    edit(&mut h, "Edited After Exit");
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        r5_wait_visible_button(&mut h, "Don't Save"),
+        "an edit made after Exit without a discard decision is still asked about"
+    );
+}
+
+#[cfg(unix)]
+fn r5_discard_continues_when_running_save_fails(label: &str, close_project: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    struct RestoreModes(Vec<(PathBuf, u32)>);
+    impl Drop for RestoreModes {
+        fn drop(&mut self) {
+            for (path, mode) in &self.0 {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(*mode));
+            }
+        }
+    }
+    let Some((mut h, _temp, _hooks, doc, hold)) = r5_start_save_then_edit_during(label, true)
+    else {
+        eprintln!("skipping {label}: test data missing");
+        return;
+    };
+    let main_form = h.app().form;
+    let root = project_root(&h);
+    let DocKey::Record { key, .. } = &doc else {
+        panic!("NPC document key");
+    };
+    let npc_path = root.join(format!("npcs/{}.toml", key.as_str()));
+    if close_project {
+        h.send(Msg::Menu(MenuMsg::CloseProject));
+    } else {
+        h.send(Msg::Menu(MenuMsg::Exit));
+    }
+    let _ = h.render();
+    assert!(
+        r5_wait_visible_button(&mut h, "Don't Save"),
+        "{label}: asks before discarding"
+    );
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
+    h.click_widget(dont);
+    let _ = h.render();
+    assert!(
+        h.app().save_in_progress_for_test(),
+        "{label}: the save is still held while the failure is set up"
+    );
+    let mut restore = Vec::new();
+    for path in [root.clone(), root.join("npcs"), npc_path.clone()] {
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        restore.push((path, mode));
+    }
+    let _restore = RestoreModes(restore);
+    fs::set_permissions(&npc_path, fs::Permissions::from_mode(0o444))
+        .expect("make NPC file read-only");
+    fs::set_permissions(root.join("npcs"), fs::Permissions::from_mode(0o555))
+        .expect("make NPC folder read-only");
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o555))
+        .expect("make project folder read-only");
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app().save_in_progress_for_test() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let _ = h.render();
+    assert!(
+        !h.app().save_in_progress_for_test(),
+        "{label}: the failing save finished"
+    );
+    let output = h.app().output_lines.join("\n");
+    assert!(
+        output.contains("Save failed") && output.contains("Could not save the project"),
+        "{label}: the failure is reported first: {output}"
+    );
+    assert!(
+        output.contains("without saving"),
+        "{label}: the output says it continued without saving: {output}"
+    );
+    if close_project {
+        assert!(
+            h.app().open.is_none(),
+            "{label}: Close Project continues after the failed save"
+        );
+    } else {
+        assert_eq!(
+            h.form_state(main_form),
+            None,
+            "{label}: Exit continues after the failed save"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn r5_discard_exit_continues_when_running_save_fails() {
+    r5_discard_continues_when_running_save_fails("r5-discard-fail-exit", false);
+}
+
+#[cfg(unix)]
+#[test]
+fn r5_discard_close_project_continues_when_running_save_fails() {
+    r5_discard_continues_when_running_save_fails("r5-discard-fail-close", true);
+}
+
 #[test]
 fn r5_save_then_exit_rechecks_edits_made_during_save() {
     let Some((mut h, _temp, _hooks, _doc, hold)) = r5_start_exit_save("r5-exit-during-save") else {
