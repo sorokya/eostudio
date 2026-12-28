@@ -4922,7 +4922,7 @@ fn graphic_button_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
     }
 }
 
-fn cell_row_height(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+fn cell_row_height(_ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i32 {
     if editor
         .gfx_fields
         .get(&cell.path)

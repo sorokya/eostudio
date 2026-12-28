@@ -5511,6 +5511,68 @@ fn a_question_mark_button_and_f1_open_the_keyboard_and_mouse_help() {
     );
 }
 
+#[test]
+fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
+    let temp = TempDir::new("r5-help-keys");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    let help_button = h.app().help_button;
+    h.click_widget(help_button);
+    let _ = h.render();
+    let mut labels = Vec::new();
+    for label in h.widgets::<Label>() {
+        if h.widget_rect(label).is_some() {
+            labels.push(h.ui()[label].caption().to_owned());
+        }
+    }
+    let quest = labels
+        .iter()
+        .find(|text| text.contains("Shift+F12") && text.contains("F2"))
+        .unwrap_or_else(|| panic!("quest editor help body: {labels:?}"));
+    for key in [
+        "Ctrl+Space",
+        "F12",
+        "Shift+F12",
+        "F2",
+        "Ctrl+Enter",
+        "Ctrl+.",
+        "Ctrl+Shift+I",
+    ] {
+        assert!(
+            quest.contains(key),
+            "Quest Editor and Graph help names {key}: {quest:?}"
+        );
+    }
+    assert!(
+        labels
+            .iter()
+            .any(|text| text.contains("Shift+R Filled Rectangle")),
+        "Paint Editor help names the filled rectangle shortcut: {labels:?}"
+    );
+    let dialog = h
+        .widgets::<bevel::ScrollBox>()
+        .into_iter()
+        .find_map(|scroll| h.ui().form_of(scroll))
+        .expect("help dialog form");
+    let client = h.form_client_rect(dialog).expect("help client");
+    for (name, rect) in h.ui().form_child_rects(dialog) {
+        assert!(
+            rect.x >= 0
+                && rect.y >= 0
+                && rect.right() <= client.width
+                && rect.bottom() <= client.height,
+            "help dialog child {name:?} stays inside its client: {rect:?} in {client:?}"
+        );
+    }
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+}
+
 fn run_git(dir: &Path, gitconfig: &Path, args: &[&str]) {
     let output = std::process::Command::new("git")
         .current_dir(dir)
