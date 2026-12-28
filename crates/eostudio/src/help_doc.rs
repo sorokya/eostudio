@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use bevel::{
     Align, Anchors, Bevel, Button, Canvas, CompletionContext, CompletionItem, CompletionKind,
     CompletionStyle, DockPanel, GroupBox, Handle, Image, Label, Memo, MouseButton, MouseKind,
-    Panel, PickList, PickRow, Point, ScrollBars, ScrollBox, Splitter, Ui,
+    Panel, PickList, PickRow, Point, ScrollBars, ScrollBox, Ui,
 };
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;
@@ -32,6 +32,9 @@ use crate::shell::status;
 const HELP_META_FILE: &str = "help/_meta.toml";
 const HELP_LINE_HEIGHT: i32 = 14;
 const HELP_PREVIEW_WIDTH: i32 = 460;
+/// Fixed preview panel width: the game window's preview plus the scroll bar
+/// and margins the source box leaves over.
+const HELP_PREVIEW_PANEL_WIDTH: i32 = HELP_PREVIEW_WIDTH + 24;
 const HELP_ICON_SIZE: u32 = 13;
 
 // ---------------------------------------------------------------------------
@@ -765,37 +768,41 @@ pub fn build_help_document(
     let source_group = ui.add(
         body,
         GroupBox::new("Help Page Source")
-            .align(Align::Left)
-            .bounds(0, 0, 360, 0),
+            .align(Align::Client)
+            .bounds(0, 0, 0, 0),
     );
     let doc_key = key.clone();
-    let link_button = ui.add(
+    let source_toolbar = ui.add(
         source_group,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Top)
+            .bounds(0, 0, 0, 40),
+    );
+    let link_button = ui.add(
+        source_toolbar,
         Button::new("Insert &Link")
             .hint("Insert a link to another help page")
-            .anchors(Anchors::LEFT | Anchors::TOP)
-            .bounds(8, 16, 88, 23)
+            .bounds(8, 10, 88, 23)
             .on_click(Msg::HelpDoc(HelpDocMsg::OpenLinkPicker {
                 doc: doc_key.clone(),
             })),
     );
     let title_button = ui.add(
-        source_group,
+        source_toolbar,
         Button::new("&Title")
             .hint("Make this line the page title")
-            .anchors(Anchors::LEFT | Anchors::TOP)
-            .bounds(100, 16, 62, 23)
+            .bounds(100, 10, 62, 23)
             .on_click(Msg::HelpDoc(HelpDocMsg::InsertTag {
                 doc: doc_key.clone(),
                 tag: "title".to_owned(),
             })),
     );
     let bold_button = ui.add(
-        source_group,
+        source_toolbar,
         Button::new("&Bold")
             .hint("Make this line a bold heading")
-            .anchors(Anchors::LEFT | Anchors::TOP)
-            .bounds(166, 16, 62, 23)
+            .bounds(166, 10, 62, 23)
             .on_click(Msg::HelpDoc(HelpDocMsg::InsertTag {
                 doc: doc_key.clone(),
                 tag: "bold".to_owned(),
@@ -826,8 +833,8 @@ pub fn build_help_document(
             .completion_source(help_completion_source(completion_pages))
             .auto_completion(true)
             .auto_completion_triggers("<")
-            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
-            .bounds(8, 44, 338, 260)
+            .align(Align::Client)
+            .bounds(0, 0, 0, 0)
             .on_caret({
                 let doc = doc_key.clone();
                 move |caret| {
@@ -847,27 +854,11 @@ pub fn build_help_document(
                 }
             }),
     );
-    ui.add(body, Splitter::new().align(Align::Left).min_size(160));
     let preview_group = ui.add(
         body,
         GroupBox::new("Preview (Game Help Window)")
-            .align(Align::Client)
-            .bounds(0, 0, 0, 0),
-    );
-    let probe_doc = key.clone();
-    ui.add(
-        preview_group,
-        Canvas::new()
-            .visible(false)
-            .align(Align::Client)
-            .bounds(0, 0, 1, 1)
-            .on_resize(move |size| {
-                Msg::HelpDoc(HelpDocMsg::PreviewResize {
-                    doc: probe_doc.clone(),
-                    width: size.width,
-                    height: size.height,
-                })
-            }),
+            .align(Align::Right)
+            .bounds(0, 0, HELP_PREVIEW_PANEL_WIDTH, 0),
     );
     let scroll = ui.add(
         preview_group,
@@ -916,7 +907,7 @@ pub fn build_help_document(
         scroll,
         info,
         title_label,
-        preview_width: HELP_PREVIEW_WIDTH,
+        preview_width: HELP_PREVIEW_PANEL_WIDTH,
         preview_height: 200,
         preview: Vec::new(),
         title_text,
@@ -939,7 +930,8 @@ pub fn refresh_help_preview(ui: &mut Ui<Msg>, doc: &mut HelpDoc) {
         .clone()
         .unwrap_or_else(|| crate::display::help_page_title(&doc.stem));
     let canvas_width = (doc.preview_width - 24).max(200);
-    let wrap_width = (canvas_width - 32).max(120);
+    // The game window wraps help text at 420 px (Ctrl_help.cpp:182).
+    let wrap_width = (canvas_width - 40).max(120);
     let lines = {
         let ui_ref = &*ui;
         render_help_preview_width(&source, Some(&title), wrap_width, |text| {

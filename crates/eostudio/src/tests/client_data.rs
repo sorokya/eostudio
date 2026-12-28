@@ -5120,3 +5120,52 @@ fn r4_translations_review_real_file_warning_count_is_reported() {
     }
     eprintln!("real translation warnings: {}", counts.join(", "));
 }
+
+#[test]
+fn r4_help_review_source_fills_height_and_width_left_by_preview() {
+    let mut widths = Vec::new();
+    for (width, height) in [(1024i32, 768i32), (1920, 1080)] {
+        let Some((mut h, _temp, _hooks, _project)) = load_fixture_at(
+            &format!("r4-help-layout-{width}"),
+            width as u32,
+            height as u32,
+        ) else {
+            eprintln!("skipping r4_help_review_layout: test data is missing");
+            return;
+        };
+        let main_form = h.app().form;
+        h.ui().set_form_size(main_form, width, height);
+        let _ = h.render();
+        let doc = DocKey::Text("help/index.txt".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let (memo, scroll, canvas) = {
+            let help = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.help.as_ref())
+                .expect("help document");
+            (help.memo, help.scroll, help.canvas)
+        };
+        let memo_rect = h.widget_rect(memo).expect("source memo visible");
+        let scroll_rect = h.widget_rect(scroll).expect("preview scroll visible");
+        let canvas_rect = h.widget_rect(canvas).expect("preview canvas visible");
+        assert!(
+            memo_rect.bottom().abs_diff(scroll_rect.bottom()) <= 2,
+            "{width}: source box fills the page height: {memo_rect:?} vs {scroll_rect:?}"
+        );
+        // The preview keeps the game window's fixed width while the source takes the rest.
+        assert!(
+            (440..=480).contains(&canvas_rect.width),
+            "{width}: preview stays near the game width: {canvas_rect:?}"
+        );
+        widths.push((width, memo_rect.width, canvas_rect.width));
+    }
+    assert!(
+        widths[1].1 > widths[0].1 + 500,
+        "source grows with the window while preview stays fixed: {widths:?}"
+    );
+}
