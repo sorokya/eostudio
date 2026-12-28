@@ -5245,7 +5245,7 @@ pub(crate) fn set_schema_problems(
     table: &str,
     errors: &[SchemaError],
 ) {
-    clear_schema_problems(app, ui, table);
+    let prefix = format!("schema/{table}.toml");
     let mut added = Vec::new();
     for error in errors {
         let location = match (error.line, error.column) {
@@ -5265,7 +5265,13 @@ pub(crate) fn set_schema_problems(
             message,
         });
     }
-    app.problem_state.edit_all(|all| all.extend(added));
+    app.problem_state.edit_all(|all| {
+        all.retain(|problem| {
+            !(problem.code == "schema-error"
+                && matches!(&problem.location, Location::File { path } if path.starts_with(&prefix)))
+        });
+        all.extend(added);
+    });
     if let Some(open) = app.open.as_mut() {
         open.problems = app.problem_state.all().to_vec();
     }

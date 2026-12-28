@@ -182,16 +182,21 @@ impl ProblemsState {
         &self.all
     }
 
-    /// Replaces the whole problem set and raises the revision counter.
+    /// Replaces the whole problem set and raises the revision counter when it changed.
     pub fn set_all(&mut self, problems: Vec<Problem>) {
-        self.all = problems;
-        self.revision = self.revision.wrapping_add(1);
+        if self.all != problems {
+            self.all = problems;
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
-    /// Mutates the problem set in place and raises the revision counter.
+    /// Mutates the problem set in place and raises the revision counter when it changed.
     pub fn edit_all(&mut self, edit: impl FnOnce(&mut Vec<Problem>)) {
+        let before = self.all.clone();
         edit(&mut self.all);
-        self.revision = self.revision.wrapping_add(1);
+        if self.all != before {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     fn severity_enabled(&self, severity: Severity) -> bool {
