@@ -326,6 +326,8 @@ pub struct App {
     pub(crate) schema_update_dialog: Option<dialogs::schema_update::SchemaUpdateDialog>,
     /// Open multi-record bulk editor for one record table.
     pub(crate) bulk_edit_dialog: Option<dialogs::bulk_edit::BulkEditDialog>,
+    /// The Compare With picker dialog, when open.
+    pub(crate) compare_pick: Option<dialogs::compare_pick::ComparePicker>,
     pub(crate) folder_pick: Option<dialogs::folder::FolderPick>,
     pub(crate) loss_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) build_state: crate::shell::build::BuildState,
@@ -612,6 +614,7 @@ impl Application for App {
             settings_dialog: None,
             schema_update_dialog: None,
             bulk_edit_dialog: None,
+            compare_pick: None,
             folder_pick: None,
             loss_file_dialog: None,
             build_state: crate::shell::build::BuildState::new(),
@@ -966,6 +969,7 @@ impl App {
             Msg::Git(message) => git_panel::handle_message(self, ui, message),
             Msg::Work(message) => self.handle_work_message(ui, message),
             Msg::Status(message) => self.handle_status_message(ui, message),
+            Msg::Compare(message) => self.handle_compare_message(ui, message),
             Msg::Recovery(message) => crate::recovery::handle_message(self, ui, message),
         }
         let map_panning = self
@@ -1112,6 +1116,9 @@ impl App {
                     }
                     self.quest_focused
                         .store(self.documents[index].quest.is_some(), Ordering::Relaxed);
+                    if matches!(key, DocKey::Compare { .. }) {
+                        crate::compare_doc::refresh_compare_document(self, ui, &key);
+                    }
                     // A click inside a document that already received focus should keep
                     // that control focused; tab clicks and Ctrl+Tab focus the document's
                     // first field.
@@ -3105,6 +3112,11 @@ impl App {
             self.mark_document_preview(ui, &key, preview);
             return;
         }
+        if matches!(key, DocKey::Compare { .. }) {
+            crate::compare_doc::open_compare_document(self, ui, &key);
+            self.mark_document_preview(ui, &key, preview);
+            return;
+        }
 
         if let DocKey::Schema(table) = &key {
             let table = table.clone();
@@ -3455,6 +3467,8 @@ impl App {
             crate::git_diff_doc::focus_document(ui, git);
         } else if let Some(loss) = document.loss.as_ref() {
             ui.focus(loss.list);
+        } else if let Some(compare) = document.compare.as_ref() {
+            ui.focus(compare.list);
         }
     }
 
@@ -6245,6 +6259,16 @@ impl App {
                 crate::map_edit::layers::refresh_rows(ui, state);
                 map_doc::refresh(ui, state, map, &open.project, source);
             }
+        }
+
+        let compare_keys: Vec<DocKey> = self
+            .documents
+            .iter()
+            .filter(|document| document.compare.is_some())
+            .map(|document| document.key.clone())
+            .collect();
+        for key in compare_keys {
+            crate::compare_doc::refresh_compare_document(self, ui, &key);
         }
     }
 
@@ -10467,6 +10491,27 @@ fn project_command_affects_doc(command: &Command, document: &DocKey) -> bool {
         (Command::RenameQuestKey { old, new }, DocKey::Quest(key)) => key == old || key == new,
         (Command::Schema(schema), DocKey::Schema(table)) => schema.table() == table,
         (Command::Schema(schema), DocKey::Record { table, .. }) => schema.table() == table,
+        (
+            Command::SetValue { target, .. }
+            | Command::InsertListItem { target, .. }
+            | Command::RemoveListItem { target, .. }
+            | Command::MoveListItem { target, .. },
+            DocKey::Compare { table, left, right },
+        ) => {
+            target.table == *table
+                && if target.table == "maps" {
+                    false
+                } else {
+                    &target.key == left || &target.key == right
+                }
+        }
+        (
+            Command::SetMapHeader { map, .. }
+            | Command::SetMapEntity { map, .. }
+            | Command::InsertMapEntity { map, .. }
+            | Command::RemoveMapEntity { map, .. },
+            DocKey::Compare { table, left, right },
+        ) if table == "maps" => map == left || map == right,
         (Command::Composite(commands), doc) | (Command::LinkNumbers { changes: commands }, doc) => {
             commands
                 .iter()

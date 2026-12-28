@@ -53,6 +53,7 @@ pub enum Msg {
     Work(crate::dialogs::messages::WorkMsg),
     Recovery(RecoveryMsg),
     Status(StatusMsg),
+    Compare(CompareMsg),
 }
 
 /// Events from the main status bar's link panels.
@@ -60,6 +61,52 @@ pub enum Msg {
 pub enum StatusMsg {
     /// A linked status bar panel was clicked (its panel index).
     PanelClick(usize),
+}
+
+/// Which side of a comparison an action copies from or to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareSide {
+    Left,
+    Right,
+}
+
+/// The copy actions available for a compare row or its group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareCopyAction {
+    CopyValue(CompareSide),
+    CopyGroup(CompareSide),
+}
+
+/// Events from a record/map Compare document and its picker.
+#[derive(Debug, Clone)]
+pub enum CompareMsg {
+    /// The "Only differences" check box changed.
+    OnlyDifferences(bool),
+    /// A compare row was selected; update the copy buttons.
+    Select(Option<usize>),
+    /// Copy the selected value or its whole group from the chosen source side.
+    Copy { from: CompareSide, group: bool },
+    /// Right-click on a compare row.
+    ContextMenu { row: usize, point: bevel::Point },
+    /// Run one item from a compare row's context menu.
+    ContextAction {
+        row: usize,
+        action: CompareCopyAction,
+    },
+    /// The compare document was resized; stretch the value columns.
+    Resize(i32),
+    /// Open the Compare With picker for a tree row (its node key).
+    PickFromTree(String),
+    /// Open the Compare With picker for the active record/map document.
+    PickFromActive,
+    /// The picker filter changed.
+    PickerFilter(String),
+    /// The picker's selection changed.
+    PickerSelect(Option<usize>),
+    /// The picker's OK button was pressed.
+    PickerAccept,
+    /// The picker dialog closed.
+    PickerClosed(bevel::ModalResult),
 }
 
 /// Events from crash-safe recovery snapshots and the restore dialog.
@@ -2225,4 +2272,5 @@ pub enum TreeAction {
     TranslateQuest,
     History,
     CopyKey,
+    Compare,
 }

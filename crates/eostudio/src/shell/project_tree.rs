@@ -2244,6 +2244,17 @@ impl App {
         }) {
             menu = menu.item(action_item("Git &History", TreeAction::History, true, None));
         }
+        if matches!(
+            target,
+            Some(NodeTarget::Record { .. }) | Some(NodeTarget::Map { .. })
+        ) {
+            menu = menu.item(action_item(
+                "Compare &With\u{2026}",
+                TreeAction::Compare,
+                true,
+                None,
+            ));
+        }
         if is_entry {
             menu = menu.separator();
             match &target {
@@ -2437,6 +2448,7 @@ impl App {
             DocKey::Formulas => Some("formulas".to_owned()),
             DocKey::Text(_) => None,
             DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => None,
+            DocKey::Compare { .. } => None,
         };
         let node_key = direct.or_else(|| self.find_model_key_for_doc(doc_key));
         let Some(node_key) = node_key else {
@@ -2509,6 +2521,10 @@ impl App {
                     }
                 }
             }
+            TreeAction::Compare => self.handle_compare_message(
+                ui,
+                crate::msg::CompareMsg::PickFromTree(node_key.to_owned()),
+            ),
             TreeAction::CopyKey => {
                 let copied: Vec<&str> = keys
                     .iter()

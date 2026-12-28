@@ -3,6 +3,7 @@ mod broken_files;
 mod build_ui;
 mod bulk_edit;
 mod client_data;
+mod compare;
 mod coord_picker;
 mod docks;
 mod find;

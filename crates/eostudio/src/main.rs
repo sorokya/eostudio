@@ -3,6 +3,7 @@
 mod app;
 mod art;
 mod bitmap_source;
+mod compare_doc;
 mod dialogs;
 mod display;
 mod documents;
