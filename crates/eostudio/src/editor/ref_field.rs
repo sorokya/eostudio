@@ -2130,13 +2130,14 @@ impl App {
             return;
         };
         let spec = &attach.spec;
-        let mut create = match create_picker_record(&project, &spec.source_table, name) {
-            Ok((create, _source_key)) => create,
-            Err(message) => {
-                status::set_message(ui, self.status, message);
-                return;
-            }
-        };
+        let (mut create, source_key) =
+            match create_picker_record(&project, &spec.source_table, name) {
+                Ok(created) => created,
+                Err(message) => {
+                    status::set_message(ui, self.status, message);
+                    return;
+                }
+            };
         let Command::CreateRecord { record, .. } = &mut create else {
             status::set_message(ui, self.status, "Create is not available here");
             return;
@@ -2161,32 +2162,19 @@ impl App {
                 if let Some(button) = button {
                     ui.focus(button);
                 }
-                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
-                    return;
-                };
-                let Some(source_key) = project.tables.get(&spec.source_table).and_then(|records| {
-                    records.iter().find_map(|(key, record)| {
-                        matches!(
-                            record.get("name"),
-                            Some(Value::Str(value)) if value == name
-                        )
-                        .then(|| key.clone())
-                    })
-                }) else {
-                    status::set_message(ui, self.status, format!("Attached to {name}"));
-                    return;
-                };
-                status::set_message(
-                    ui,
-                    self.status,
-                    attach_status_message(
-                        &project,
-                        &session.doc,
-                        &attach.target_key,
-                        &spec.source_table,
-                        &source_key,
-                    ),
-                );
+                if let Some(project) = self.open.as_ref().map(|open| open.project.clone()) {
+                    status::set_message(
+                        ui,
+                        self.status,
+                        attach_status_message(
+                            &project,
+                            &session.doc,
+                            &attach.target_key,
+                            &spec.source_table,
+                            &source_key,
+                        ),
+                    );
+                }
             }
             Err(message) => status::set_message(ui, self.status, message),
         }
