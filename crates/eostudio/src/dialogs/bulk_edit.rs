@@ -24,19 +24,22 @@ use eostudio_core::schema::{Field, FieldRef, FieldType, Role, Schema};
 
 use crate::app::App;
 use crate::display;
-use crate::msg::{BulkMsg, Msg};
+use crate::msg::{BulkMsg, BulkNumberOp, Msg};
 use crate::shell::status;
 
 const DIALOG_WIDTH: i32 = 920;
 const DIALOG_HEIGHT: i32 = 620;
-const ROW_HEIGHT: i32 = 44;
+const ROW_HEIGHT: i32 = 26;
 const LIST_COLUMN_WIDTH: i32 = 250;
 const MIXED_TEXT: &str = "(multiple values)";
 
 /// The pending user value for one bulk-edited field.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum BulkDraft {
-    Int(String),
+    Int {
+        text: String,
+        op: BulkNumberOp,
+    },
     Str(String),
     Bool(bool),
     IntCheckbox(bool),
@@ -113,14 +116,25 @@ pub struct BulkEditDialog {
     pub filter_text: String,
     #[allow(dead_code)] // exposed to app tests
     pub filter: Handle<Edit<Msg>>,
+    #[allow(dead_code)] // exposed to app tests
+    pub type_filter: Handle<ComboBox<Msg>>,
+    #[allow(dead_code)] // exposed to app tests
+    pub level_filter: Handle<Edit<Msg>>,
     pub list: Handle<ListView<Msg>>,
     pub count_label: Handle<Label>,
     pub fields: Vec<BulkFieldRow>,
     pub message: Handle<Label>,
+    pub preview: Handle<ListView<Msg>>,
     pub clear_button: Handle<Button<Msg>>,
     pub ok_button: Handle<Button<Msg>>,
     pub ref_pick: Handle<PickList<Msg>>,
     ref_session: Option<RefSession>,
+    type_field: Option<(String, Vec<String>, Vec<String>)>,
+    level_field: Option<String>,
+    pub(crate) type_filter_value: Option<usize>,
+    pub(crate) level_filter_text: String,
+    pub(crate) number_ops: BTreeMap<FieldPath, Handle<ComboBox<Msg>>>,
+    pub(crate) toggle_anchor: Option<usize>,
 }
 
 /// Field kinds the bulk editor can edit. Returns `None` for unsupported
@@ -208,6 +222,8 @@ pub(crate) fn show_bulk_edit_dialog(
     owner: FormId,
     table: &str,
     project: &Project,
+    initial_selection: &[Key],
+    initial_filter: &str,
 ) -> Option<BulkEditDialog> {
     let schema = project.schema(table)?.clone();
     let title = format!("Edit Multiple {}", display::table_title(table));
@@ -223,6 +239,45 @@ pub(crate) fn show_bulk_edit_dialog(
             .cmp(&right.1.to_lowercase())
             .then_with(|| left.0.as_str().cmp(right.0.as_str()))
     });
+    let type_field = schema
+        .fields
+        .iter()
+        .find(|field| {
+            !field.reserved
+                && field
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::ItemType | Role::NpcType))
+        })
+        .and_then(|field| {
+            let FieldType::Enum { name } = &field.ty else {
+                return None;
+            };
+            let variants = display::enum_variants(&schema, name);
+            if variants.is_empty() {
+                None
+            } else {
+                let labels = display::enum_display_labels(&schema, name, &variants);
+                Some((field.name.clone(), variants, labels))
+            }
+        });
+    let level_field = schema
+        .fields
+        .iter()
+        .find(|field| {
+            !field.reserved
+                && matches!(field.ty, FieldType::Int { .. })
+                && (field
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::LevelRequirement))
+                    || field
+                        .hints
+                        .unit
+                        .as_deref()
+                        .is_some_and(|unit| unit.eq_ignore_ascii_case("level")))
+        })
+        .map(|field| field.name.clone());
 
     let mut form = ui
         .form()
@@ -252,11 +307,53 @@ pub(crate) fn show_bulk_edit_dialog(
     );
     let filter = form.add_to(
         left_group,
-        Edit::new("")
+        Edit::new(initial_filter)
             .accessible_name("Filter records")
             .placeholder("Filter records\u{2026}")
+            .max_length(252)
             .bounds(12, 46, 268, 21)
             .on_change(|text| Msg::Bulk(BulkMsg::Filter(text))),
+    );
+    form.add_to(
+        left_group,
+        Label::new("Type:")
+            .show_accel_char(false)
+            .bounds(12, 75, 34, 14),
+    );
+    let mut type_items = vec!["All Types".to_owned()];
+    if let Some((_, _, labels)) = &type_field {
+        type_items.extend(labels.iter().cloned());
+    }
+    let type_filter = form.add_to(
+        left_group,
+        ComboBox::new()
+            .accessible_name("Filter by type")
+            .style(ComboStyle::DropDownList)
+            .items(type_items)
+            .hint("Show only records of this type.")
+            .bounds(48, 72, 232, 21)
+            .on_change(|row| {
+                Msg::Bulk(BulkMsg::TypeFilter(match row {
+                    Some(0) | None => None,
+                    Some(index) => Some(index - 1),
+                }))
+            }),
+    );
+    form.add_to(
+        left_group,
+        Label::new("Level:")
+            .show_accel_char(false)
+            .bounds(12, 101, 34, 14),
+    );
+    let level_filter = form.add_to(
+        left_group,
+        Edit::new("")
+            .accessible_name("Filter by level")
+            .placeholder("Any")
+            .max_length(16)
+            .hint("Show records at a level, for example 10 or 5-15.")
+            .bounds(48, 98, 120, 21)
+            .on_change(|text| Msg::Bulk(BulkMsg::LevelFilter(text))),
     );
     let list = form.add_to(
         left_group,
@@ -266,8 +363,15 @@ pub(crate) fn show_bulk_edit_dialog(
             .show_header(false)
             .column(Column::new("Record").width(LIST_COLUMN_WIDTH))
             .multi_select(false)
-            .bounds(12, 72, 268, 336)
-            .on_toggle(|row, checked| Msg::Bulk(BulkMsg::ToggleRow { row, checked })),
+            .bounds(12, 126, 268, 282)
+            .on_toggle(|row, checked| Msg::Bulk(BulkMsg::ToggleRow { row, checked }))
+            .on_toggle_modifiers(|row, checked, modifiers| {
+                if modifiers.shift {
+                    Msg::Bulk(BulkMsg::ToggleRowShift { row, checked })
+                } else {
+                    Msg::Bulk(BulkMsg::ToggleRow { row, checked })
+                }
+            }),
     );
     let select_all = form.add_to(
         left_group,
@@ -286,7 +390,28 @@ pub(crate) fn show_bulk_edit_dialog(
     );
 
     let right_group = form.add(GroupBox::new("Values to Apply").bounds(314, 44, 592, 460));
-    let scroll = form.add_to(right_group, ScrollBox::new().bounds(12, 28, 568, 418));
+    let scroll = form.add_to(right_group, ScrollBox::new().bounds(12, 28, 568, 212));
+    form.add_to(
+        right_group,
+        Label::new("Before / After:")
+            .show_accel_char(false)
+            .bounds(12, 246, 568, 14),
+    );
+    let preview = form.add_to(
+        right_group,
+        ListView::new()
+            .accessible_name("Before and after values")
+            .row_select(true)
+            .multi_select(false)
+            .hide_selection(false)
+            .show_header(true)
+            .row_height(18)
+            .column(Column::new("Record").width(160))
+            .column(Column::new("Field").width(120))
+            .column(Column::new("Before").width(120))
+            .column(Column::new("After").width(144))
+            .bounds(12, 262, 568, 178),
+    );
 
     let message = form.add(
         Label::new("Choose one or more records on the left.")
@@ -323,6 +448,13 @@ pub(crate) fn show_bulk_edit_dialog(
             .on_pick(|index| Msg::Bulk(BulkMsg::RefPicked(index)))
             .on_cancel(Msg::Bulk(BulkMsg::RefCancelled)),
     );
+    form.ui()[type_filter].select(Some(0));
+    if type_field.is_none() {
+        form.ui()[type_filter].set_enabled(false);
+    }
+    if level_field.is_none() {
+        form.ui()[level_filter].set_enabled(false);
+    }
     let form_id = form.id();
 
     let mut dialog = BulkEditDialog {
@@ -332,16 +464,25 @@ pub(crate) fn show_bulk_edit_dialog(
         records,
         shown: Vec::new(),
         selected: BTreeSet::new(),
-        filter_text: String::new(),
+        filter_text: initial_filter.to_owned(),
         filter,
+        type_filter,
+        level_filter,
         list,
         count_label,
         fields: Vec::new(),
         message,
+        preview,
         clear_button,
         ok_button,
         ref_pick,
         ref_session: None,
+        type_field,
+        level_field,
+        type_filter_value: None,
+        level_filter_text: String::new(),
+        number_ops: BTreeMap::new(),
+        toggle_anchor: None,
     };
 
     let mut y = 6i32;
@@ -357,7 +498,7 @@ pub(crate) fn show_bulk_edit_dialog(
             scroll,
             Label::new(caption)
                 .hint(help.clone())
-                .bounds(6, y + 3, 166, 14),
+                .bounds(6, y + 3, 130, 14),
         );
         let widget = match kind {
             BulkKind::Int => {
@@ -366,7 +507,7 @@ pub(crate) fn show_bulk_edit_dialog(
                     Edit::new("")
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
-                        .bounds(178, y, 270, 21)
+                        .bounds(142, y, 150, 21)
                         .on_change({
                             let path = path.clone();
                             move |text| {
@@ -377,6 +518,35 @@ pub(crate) fn show_bulk_edit_dialog(
                             }
                         }),
                 );
+                let op_labels: Vec<String> = [
+                    BulkNumberOp::Set,
+                    BulkNumberOp::Add,
+                    BulkNumberOp::Subtract,
+                    BulkNumberOp::Percent,
+                ]
+                .into_iter()
+                .map(|op| op.label().to_owned())
+                .collect();
+                let op = ui.add(
+                    scroll,
+                    ComboBox::new()
+                        .accessible_name(format!("{full_label} operation"))
+                        .style(ComboStyle::DropDownList)
+                        .items(op_labels)
+                        .hint("Set a value, or add, subtract or change by a percent within the field's limits.")
+                        .bounds(298, y, 86, 21)
+                        .on_change({
+                            let path = path.clone();
+                            move |row| {
+                                Msg::Bulk(BulkMsg::IntOp {
+                                    path: path.clone(),
+                                    op: BulkNumberOp::from_index(row.unwrap_or(0)),
+                                })
+                            }
+                        }),
+                );
+                ui[op].select(Some(0));
+                dialog.number_ops.insert(path.clone(), op);
                 BulkWidget::Int { edit }
             }
             BulkKind::Str => {
@@ -390,7 +560,7 @@ pub(crate) fn show_bulk_edit_dialog(
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
                         .max_length(max_length)
-                        .bounds(178, y, 270, 21)
+                        .bounds(142, y, 240, 21)
                         .on_change({
                             let path = path.clone();
                             move |text| {
@@ -409,7 +579,7 @@ pub(crate) fn show_bulk_edit_dialog(
                     CheckBox::new("")
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
-                        .bounds(178, y + 2, 270, 17)
+                        .bounds(142, y + 2, 240, 17)
                         .on_change({
                             let path = path.clone();
                             move |value| {
@@ -428,7 +598,7 @@ pub(crate) fn show_bulk_edit_dialog(
                     CheckBox::new("")
                         .accessible_name(full_label.clone())
                         .hint(help.clone())
-                        .bounds(178, y + 2, 270, 17)
+                        .bounds(142, y + 2, 240, 17)
                         .on_state({
                             let path = path.clone();
                             move |state| {
@@ -449,7 +619,7 @@ pub(crate) fn show_bulk_edit_dialog(
                         .style(ComboStyle::DropDownList)
                         .items(labels.clone())
                         .hint(help.clone())
-                        .bounds(178, y, 270, 21)
+                        .bounds(142, y, 240, 21)
                         .on_change({
                             let path = path.clone();
                             move |row| {
@@ -474,7 +644,7 @@ pub(crate) fn show_bulk_edit_dialog(
                         .style(ComboStyle::DropDownList)
                         .items(labels.clone())
                         .hint(help.clone())
-                        .bounds(178, y, 270, 21)
+                        .bounds(142, y, 240, 21)
                         .on_change({
                             let path = path.clone();
                             move |row| {
@@ -498,14 +668,14 @@ pub(crate) fn show_bulk_edit_dialog(
                     Label::new("(none)")
                         .show_accel_char(false)
                         .hint(help.clone())
-                        .bounds(178, y + 3, 184, 14),
+                        .bounds(142, y + 3, 160, 14),
                 );
                 let button = ui.add(
                     scroll,
                     Button::new("Choose\u{2026}")
                         .accessible_name(format!("Choose {full_label}"))
                         .hint(format!("Choose the {full_label} for all chosen records"))
-                        .bounds(370, y, 78, 21)
+                        .bounds(310, y, 78, 21)
                         .on_click(Msg::Bulk(BulkMsg::OpenRef { path: path.clone() })),
                 );
                 BulkWidget::Ref {
@@ -520,14 +690,15 @@ pub(crate) fn show_bulk_edit_dialog(
             Label::new("")
                 .show_accel_char(false)
                 .text_color(ColorRole::GrayText)
-                .bounds(456, y + 3, 100, 14),
+                .bounds(390, y + 3, 172, 14),
         );
         let error = ui.add(
             scroll,
             Label::new("")
                 .show_accel_char(false)
+                .word_wrap(true)
                 .text_color(ColorRole::ErrorText)
-                .bounds(178, y + 23, 376, 14)
+                .bounds(390, y, 172, 26)
                 .visible(false),
         );
         dialog.fields.push(BulkFieldRow {
@@ -567,13 +738,26 @@ pub(crate) fn show_bulk_edit_dialog(
         );
     }
 
-    ui[list].set_items(
-        dialog
-            .records
-            .iter()
-            .map(|(_, name)| ListItem::new(name).checked(false)),
-    );
+    // Initial selection from the Project tree selection or filter.
+    if !initial_selection.is_empty() {
+        for key in initial_selection {
+            if let Some(index) = dialog
+                .records
+                .iter()
+                .position(|(candidate, _)| candidate == key)
+            {
+                dialog.selected.insert(index);
+            }
+        }
+    }
     dialog.shown = (0..dialog.records.len()).collect();
+    rebuild_list(ui, &mut dialog, project);
+    if initial_selection.is_empty() && !initial_filter.trim().is_empty() {
+        for &index in &dialog.shown {
+            dialog.selected.insert(index);
+        }
+        rebuild_list(ui, &mut dialog, project);
+    }
     refresh_count(ui, &dialog);
     refresh_untouched_fields(ui, &mut dialog, project);
     refresh_message(ui, &mut dialog, project);
@@ -597,13 +781,85 @@ fn refresh_count(ui: &mut Ui<Msg>, dialog: &BulkEditDialog) {
     ui[dialog.count_label].set_caption(caption);
 }
 
-fn rebuild_list(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog) {
-    let query = dialog.filter_text.to_lowercase();
+enum LevelFilter {
+    Any,
+    Range(i64, i64),
+    Invalid,
+}
+
+fn parse_level_filter(text: &str) -> LevelFilter {
+    let text = text.trim();
+    if text.is_empty() {
+        return LevelFilter::Any;
+    }
+    if let Some((left, right)) = text.split_once('-') {
+        let min = if left.trim().is_empty() {
+            0
+        } else {
+            match left.trim().parse::<i64>() {
+                Ok(value) => value,
+                Err(_) => return LevelFilter::Invalid,
+            }
+        };
+        let max = if right.trim().is_empty() {
+            i64::MAX
+        } else {
+            match right.trim().parse::<i64>() {
+                Ok(value) => value,
+                Err(_) => return LevelFilter::Invalid,
+            }
+        };
+        return if min <= max {
+            LevelFilter::Range(min, max)
+        } else {
+            LevelFilter::Invalid
+        };
+    }
+    match text.parse::<i64>() {
+        Ok(value) => LevelFilter::Range(value, value),
+        Err(_) => LevelFilter::Invalid,
+    }
+}
+
+fn rebuild_list(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, project: &Project) {
+    let query = dialog.filter_text.trim().to_lowercase();
+    let level = parse_level_filter(&dialog.level_filter_text);
+    let records = project.tables.get(&dialog.table);
     dialog.shown = dialog
         .records
         .iter()
         .enumerate()
-        .filter(|(_, (_, name))| query.is_empty() || name.to_lowercase().contains(&query))
+        .filter(|(_, (key, name))| {
+            if !query.is_empty() && !name.to_lowercase().contains(&query) {
+                return false;
+            }
+            let Some(record) = records.and_then(|records| records.get(key)) else {
+                return false;
+            };
+            if let (Some(filter), Some((field, variants, _))) =
+                (dialog.type_filter_value, &dialog.type_field)
+                && let Some(variant) = variants.get(filter)
+                && !matches!(record.get(field), Some(Value::Enum(value)) if value == variant)
+            {
+                return false;
+            }
+            if let Some(field) = &dialog.level_field {
+                match level {
+                    LevelFilter::Any => {}
+                    LevelFilter::Invalid => return false,
+                    LevelFilter::Range(min, max) => {
+                        let value = match record.get(field) {
+                            Some(Value::Int(number)) => *number,
+                            _ => 0,
+                        };
+                        if value < min || value > max {
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        })
         .map(|(index, _)| index)
         .collect();
     let items: Vec<ListItem> = dialog
@@ -629,40 +885,20 @@ fn selected_keys(dialog: &BulkEditDialog) -> Vec<Key> {
         .collect()
 }
 
-/// The selected records to which `field` applies.
-fn applicable_keys(project: &Project, table: &str, field: &Field, keys: &[Key]) -> Vec<Key> {
-    let Some(records) = project.tables.get(table) else {
-        return Vec::new();
-    };
-    keys.iter()
-        .filter(|key| {
-            records
-                .get(*key)
-                .is_some_and(|record| field.applies_to(record))
-        })
-        .cloned()
-        .collect()
-}
-
 enum CommonValue {
     Uniform(Value),
     Mixed,
 }
 
 fn common_value(
-    project: &Project,
-    table: &str,
+    working: &BTreeMap<Key, Record>,
     field: &Field,
     keys: &[Key],
 ) -> Option<CommonValue> {
-    let records = project.tables.get(table)?;
     let mut first: Option<Value> = None;
     let mut mixed = false;
     for key in keys {
-        let value = records
-            .get(key)
-            .and_then(|record| record.get(&field.name))
-            .cloned()?;
+        let value = working.get(key)?.get(&field.name)?.clone();
         match &first {
             None => first = Some(value),
             Some(existing) if existing == &value => {}
@@ -707,24 +943,269 @@ fn set_state(ui: &mut Ui<Msg>, row: &BulkFieldRow, text: &str) {
     ui[row.state].set_caption(text.to_owned());
 }
 
+struct PlannedChange {
+    field_index: usize,
+    key: Key,
+    path: FieldPath,
+    label: String,
+    old: Value,
+    new: Value,
+}
+
+struct BulkPlan {
+    working: BTreeMap<Key, Record>,
+    changes: Vec<PlannedChange>,
+    errors: Vec<Option<String>>,
+    changed_keys: BTreeSet<Key>,
+    limit_unchanged: BTreeSet<Key>,
+}
+
+fn edit_error_message(error: edit::EditError) -> String {
+    match error {
+        edit::EditError::InvalidValue { reason, .. } => reason,
+        other => other.to_string(),
+    }
+}
+
+struct ResolvedDraft {
+    value: Value,
+    limited: bool,
+}
+
+fn resolve_draft_value(
+    project: &Project,
+    table: &str,
+    field: &Field,
+    row: &BulkFieldRow,
+    draft: &BulkDraft,
+    record: &Record,
+) -> Result<ResolvedDraft, String> {
+    match draft {
+        BulkDraft::Int { text, op } => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return Err("Enter a whole number.".to_owned());
+            }
+            let number = trimmed
+                .parse::<i64>()
+                .map_err(|_| format!("`{trimmed}` is not a whole number."))?;
+            if *op == BulkNumberOp::Set {
+                return Ok(ResolvedDraft {
+                    value: Value::Int(number),
+                    limited: false,
+                });
+            }
+            let current = match record.get(&field.name) {
+                Some(Value::Int(value)) => *value,
+                _ => 0,
+            };
+            let raw = match op {
+                BulkNumberOp::Set => number as i128,
+                BulkNumberOp::Add => (current as i128) + (number as i128),
+                BulkNumberOp::Subtract => (current as i128) - (number as i128),
+                BulkNumberOp::Percent => {
+                    (current as i128) + (current as i128 * number as i128) / 100
+                }
+            };
+            let (min, max) = match &field.ty {
+                FieldType::Int { min, max } => (*min, *max),
+                _ => (i64::MIN, i64::MAX),
+            };
+            let clamped = raw.clamp(min as i128, max as i128) as i64;
+            let _ = (project, table, row);
+            Ok(ResolvedDraft {
+                value: Value::Int(clamped),
+                limited: raw != i128::from(clamped),
+            })
+        }
+        BulkDraft::Str(text) => Ok(ResolvedDraft {
+            value: Value::Str(text.clone()),
+            limited: false,
+        }),
+        BulkDraft::Bool(flag) => Ok(ResolvedDraft {
+            value: Value::Bool(*flag),
+            limited: false,
+        }),
+        BulkDraft::IntCheckbox(flag) => Ok(ResolvedDraft {
+            value: Value::Int(i64::from(*flag)),
+            limited: false,
+        }),
+        BulkDraft::Choice(index) => match &row.widget {
+            BulkWidget::Choice { .. } => Ok(ResolvedDraft {
+                value: Value::Int(*index as i64),
+                limited: false,
+            }),
+            _ => Err("Choose one of the listed options.".to_owned()),
+        },
+        BulkDraft::Enum(index) => match &row.widget {
+            BulkWidget::Enum { variants, .. } => variants
+                .get(*index)
+                .cloned()
+                .map(Value::Enum)
+                .map(|value| ResolvedDraft {
+                    value,
+                    limited: false,
+                })
+                .ok_or_else(|| "Choose one of the listed options.".to_owned()),
+            _ => Err("Choose one of the listed options.".to_owned()),
+        },
+        BulkDraft::Ref(key) => Ok(ResolvedDraft {
+            value: Value::Ref(match key {
+                Some(key) => RefValue::Key(key.clone()),
+                None => RefValue::None,
+            }),
+            limited: false,
+        }),
+    }
+}
+
+fn plan_bulk(project: &Project, table: &str, keys: &[Key], fields: &[BulkFieldRow]) -> BulkPlan {
+    let mut working: BTreeMap<Key, Record> = BTreeMap::new();
+    if let Some(records) = project.tables.get(table) {
+        for key in keys {
+            if let Some(record) = records.get(key) {
+                working.insert(key.clone(), record.clone());
+            }
+        }
+    }
+    let mut errors: Vec<Option<String>> = vec![None; fields.len()];
+    let mut changes = Vec::new();
+    let mut changed_keys = BTreeSet::new();
+    let mut limit_unchanged = BTreeSet::new();
+    let schema = project.schema(table);
+    for (field_index, row) in fields.iter().enumerate() {
+        let Some(draft) = &row.draft else {
+            continue;
+        };
+        for key in keys {
+            let Some(record) = working.get_mut(key) else {
+                continue;
+            };
+            if !row.field.applies_to(record) {
+                continue;
+            }
+            let Some(current) = record.get(&row.field.name).cloned() else {
+                continue;
+            };
+            let resolved = match resolve_draft_value(project, table, &row.field, row, draft, record)
+            {
+                Ok(value) => value,
+                Err(message) => {
+                    errors[field_index] = Some(message);
+                    break;
+                }
+            };
+            let value = resolved.value;
+            let target = RecordRef::new(table.to_owned(), key.clone());
+            if let Err(error) = edit::validate_value(project, &target, &row.path, &value) {
+                errors[field_index] = Some(edit_error_message(error));
+                break;
+            }
+            if value == current {
+                if resolved.limited {
+                    limit_unchanged.insert(key.clone());
+                }
+                continue;
+            }
+            let dependents = edit::polymorphic_dependent_changes_for(
+                project, &target, record, &row.path, &value,
+            );
+            changes.push(PlannedChange {
+                field_index,
+                key: key.clone(),
+                path: row.path.clone(),
+                label: display::field_label(&row.field),
+                old: current.clone(),
+                new: value.clone(),
+            });
+            changed_keys.insert(key.clone());
+            record.insert(row.field.name.clone(), value);
+            for (dependent_path, dependent_new) in dependents {
+                let Some(dependent_old) = record.get(dependent_path.as_str()).cloned() else {
+                    continue;
+                };
+                if dependent_old == dependent_new {
+                    continue;
+                }
+                let label = display::field_path_label(schema, dependent_path.as_str());
+                changes.push(PlannedChange {
+                    field_index,
+                    key: key.clone(),
+                    path: dependent_path.clone(),
+                    label,
+                    old: dependent_old.clone(),
+                    new: dependent_new.clone(),
+                });
+                record.insert(dependent_path.as_str().to_owned(), dependent_new);
+            }
+        }
+    }
+    BulkPlan {
+        working,
+        changes,
+        errors,
+        changed_keys,
+        limit_unchanged,
+    }
+}
+
+fn row_is_active(plan: &BulkPlan, row: &BulkFieldRow, keys: &[Key]) -> bool {
+    keys.iter().any(|key| {
+        plan.working
+            .get(key)
+            .is_some_and(|record| row.field.applies_to(record))
+    })
+}
+
 fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, project: &Project) {
     let keys = selected_keys(dialog);
     let table = dialog.table.clone();
-    for row in &mut dialog.fields {
-        let applicable = applicable_keys(project, &table, &row.field, &keys);
-        let active = !applicable.is_empty();
+    let plan = plan_bulk(project, &table, &keys, &dialog.fields);
+    let number_ops: Vec<(FieldPath, Handle<ComboBox<Msg>>, BulkNumberOp)> = dialog
+        .number_ops
+        .iter()
+        .map(|(path, combo)| {
+            (
+                path.clone(),
+                *combo,
+                ui[*combo]
+                    .selection()
+                    .map(BulkNumberOp::from_index)
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    for (index, row) in dialog.fields.iter_mut().enumerate() {
+        let active = row_is_active(&plan, row, &keys);
         set_widget_enabled(ui, &row.widget, active);
-        if row.draft.is_some() {
+        let number_op = number_ops
+            .iter()
+            .find(|(path, _, _)| path == &row.path)
+            .map(|(_, _, op)| *op);
+        if let Some((_, combo, _)) = number_ops.iter().find(|(path, _, _)| path == &row.path) {
+            ui[*combo].set_enabled(active);
+        }
+        if let Some(draft) = &row.draft {
+            if let BulkDraft::Int { text, op } = draft {
+                if let BulkWidget::Int { edit } = &row.widget
+                    && ui[*edit].text() != text.as_str()
+                {
+                    ui[*edit].set_text(text.clone());
+                }
+                if let Some(combo) = dialog.number_ops.get(&row.path).copied()
+                    && ui[combo].selection() != Some(op.index())
+                {
+                    ui[combo].select(Some(op.index()));
+                }
+            }
             if !active && !keys.is_empty() {
                 set_state(ui, row, "Not used");
-            } else if row.error_message.is_empty() {
+            } else if plan.errors[index].is_none() {
                 set_state(ui, row, "Changed");
             }
             continue;
         }
         if keys.is_empty() || !active {
-            // Clear the visible value/placeholder for an inactive row and show
-            // why it cannot be edited.
             match &row.widget {
                 BulkWidget::Int { edit } | BulkWidget::Str { edit } => {
                     ui[*edit].set_text("");
@@ -767,25 +1248,46 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
             );
             continue;
         }
-        let common = common_value(project, &table, &row.field, &applicable);
+        let applicable: Vec<Key> = keys
+            .iter()
+            .filter(|key| {
+                plan.working
+                    .get(*key)
+                    .is_some_and(|record| row.field.applies_to(record))
+            })
+            .cloned()
+            .collect();
+        let common = common_value(&plan.working, &row.field, &applicable);
         match &row.widget {
-            BulkWidget::Int { edit } => match common {
-                Some(CommonValue::Uniform(Value::Int(number))) => {
-                    ui[*edit].set_text(number.to_string());
-                    ui[*edit].set_placeholder("");
-                    set_state(ui, row, "");
-                }
-                Some(CommonValue::Uniform(Value::Ref(reference))) => {
-                    ui[*edit].set_text(ref_display(project, &table, &Value::Ref(reference)));
-                    ui[*edit].set_placeholder("");
-                    set_state(ui, row, "");
-                }
-                _ => {
+            BulkWidget::Int { edit } => {
+                if number_op.is_some_and(|op| op != BulkNumberOp::Set) {
                     ui[*edit].set_text("");
-                    ui[*edit].set_placeholder(MIXED_TEXT);
-                    set_state(ui, row, MIXED_TEXT);
+                    ui[*edit].set_placeholder("");
+                    set_state(ui, row, "");
+                } else {
+                    match common {
+                        Some(CommonValue::Uniform(Value::Int(number))) => {
+                            ui[*edit].set_text(number.to_string());
+                            ui[*edit].set_placeholder("");
+                            set_state(ui, row, "");
+                        }
+                        Some(CommonValue::Uniform(Value::Ref(reference))) => {
+                            ui[*edit].set_text(ref_display(
+                                project,
+                                &table,
+                                &Value::Ref(reference),
+                            ));
+                            ui[*edit].set_placeholder("");
+                            set_state(ui, row, "");
+                        }
+                        _ => {
+                            ui[*edit].set_text("");
+                            ui[*edit].set_placeholder(MIXED_TEXT);
+                            set_state(ui, row, MIXED_TEXT);
+                        }
+                    }
                 }
-            },
+            }
             BulkWidget::Str { edit } => match common {
                 Some(CommonValue::Uniform(Value::Str(text))) => {
                     ui[*edit].set_text(text);
@@ -919,125 +1421,110 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
     }
 }
 
-fn draft_value(row: &BulkFieldRow, draft: &BulkDraft) -> Result<Value, String> {
-    match draft {
-        BulkDraft::Int(text) => {
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
-                return Err("Enter a whole number.".to_owned());
+fn preview_value_text(
+    project: &Project,
+    schema: &Schema,
+    row: &BulkFieldRow,
+    value: &Value,
+) -> String {
+    match value {
+        Value::Int(number) => number.to_string(),
+        Value::Str(text) => text.clone(),
+        Value::Bool(flag) => {
+            if *flag {
+                "Yes".to_owned()
+            } else {
+                "No".to_owned()
             }
-            trimmed
-                .parse::<i64>()
-                .map(Value::Int)
-                .map_err(|_| format!("`{trimmed}` is not a whole number."))
         }
-        BulkDraft::Str(text) => Ok(Value::Str(text.clone())),
-        BulkDraft::Bool(flag) => Ok(Value::Bool(*flag)),
-        BulkDraft::IntCheckbox(flag) => Ok(Value::Int(i64::from(*flag))),
-        BulkDraft::Choice(index) => match &row.widget {
-            BulkWidget::Choice { .. } => Ok(Value::Int(*index as i64)),
-            _ => Err("Choose one of the listed options.".to_owned()),
+        Value::Enum(variant) => match &row.field.ty {
+            FieldType::Enum { name } => display::enum_label(schema, name, variant),
+            _ => display::humanize_slug(variant),
         },
-        BulkDraft::Enum(index) => match &row.widget {
-            BulkWidget::Enum { variants, .. } => variants
-                .get(*index)
-                .cloned()
-                .map(Value::Enum)
-                .ok_or_else(|| "Choose one of the listed options.".to_owned()),
-            _ => Err("Choose one of the listed options.".to_owned()),
+        Value::Ref(RefValue::None) => "(none)".to_owned(),
+        Value::Ref(RefValue::Dangling(id)) => format!("Missing reference ({id})"),
+        Value::Ref(RefValue::Key(key)) => match &row.widget {
+            BulkWidget::Ref { table, .. } => display::record_name(project, table, key),
+            _ => display::record_name_opt(Some(project), "", key),
         },
-        BulkDraft::Ref(key) => Ok(Value::Ref(match key {
-            Some(key) => RefValue::Key(key.clone()),
-            None => RefValue::None,
-        })),
+        Value::List(items) => format!("{} items", items.len()),
+        Value::Struct(_) => "{...}".to_owned(),
     }
 }
 
-/// Parses and validates a row's draft against every applicable selected record.
-/// Returns the new value, or a plain error message.
-fn validate_row_draft(
-    project: &Project,
-    table: &str,
-    keys: &[Key],
-    row: &BulkFieldRow,
-) -> Result<Value, String> {
-    let Some(draft) = &row.draft else {
-        return Err("No value set.".to_owned());
-    };
-    let value = draft_value(row, draft)?;
-    let applicable = applicable_keys(project, table, &row.field, keys);
-    for key in applicable {
-        let target = RecordRef::new(table.to_owned(), key);
-        if let Err(error) = edit::validate_value(project, &target, &row.path, &value) {
-            let message = match error {
-                edit::EditError::InvalidValue { reason, .. } => reason,
-                other => other.to_string(),
-            };
-            return Err(message);
-        }
+fn refresh_preview(ui: &mut Ui<Msg>, dialog: &BulkEditDialog, project: &Project, plan: &BulkPlan) {
+    let mut items: Vec<ListItem> = Vec::new();
+    for change in &plan.changes {
+        let Some(row) = dialog.fields.get(change.field_index) else {
+            continue;
+        };
+        let name = display::record_name(project, &dialog.table, &change.key);
+        let old = preview_value_text(project, &dialog.schema, row, &change.old);
+        let new = preview_value_text(project, &dialog.schema, row, &change.new);
+        items.push(
+            ListItem::new(name)
+                .subitem(change.label.clone())
+                .subitem(old)
+                .subitem(new),
+        );
     }
-    Ok(value)
+    if items.len() > 200 {
+        let remaining = items.len() - 200;
+        items.truncate(200);
+        items.push(ListItem::new(format!(
+            "\u{2026} and {remaining} more changes"
+        )));
+    }
+    let unchanged = plan.limit_unchanged.len();
+    if unchanged > 0 {
+        let verb = if unchanged == 1 {
+            "record stays"
+        } else {
+            "records stay"
+        };
+        items.push(ListItem::new(format!(
+            "{unchanged} {verb} the same because of a limit."
+        )));
+    }
+    ui[dialog.preview].set_items(items);
 }
 
 fn refresh_message(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, project: &Project) {
     let keys = selected_keys(dialog);
     let table = dialog.table.clone();
+    let plan = plan_bulk(project, &table, &keys, &dialog.fields);
     let mut any_error = false;
-    let mut changed_pairs = 0usize;
-    let mut changed_keys: BTreeSet<Key> = BTreeSet::new();
     let mut changed_fields = 0usize;
-    let mut errors: Vec<Option<String>> = Vec::with_capacity(dialog.fields.len());
-    for row in &dialog.fields {
-        if let Some(draft) = &row.draft {
-            let value = match draft_value(row, draft) {
-                Ok(value) => value,
-                Err(message) => {
-                    errors.push(Some(message));
-                    any_error = true;
-                    continue;
-                }
-            };
-            let applicable = applicable_keys(project, &table, &row.field, &keys);
-            let mut row_changes = 0usize;
-            let mut validation_error = None;
-            for key in &applicable {
-                let target = RecordRef::new(table.clone(), key.clone());
-                if let Err(error) = edit::validate_value(project, &target, &row.path, &value) {
-                    let message = match error {
-                        edit::EditError::InvalidValue { reason, .. } => reason,
-                        other => other.to_string(),
-                    };
-                    validation_error = Some(message);
-                    break;
-                }
-                let old = project
-                    .tables
-                    .get(&table)
-                    .and_then(|records| records.get(key))
-                    .and_then(|record| record.get(&row.field.name).cloned());
-                if old.as_ref() != Some(&value) {
-                    row_changes += 1;
-                    changed_keys.insert(key.clone());
-                }
-            }
-            if let Some(message) = validation_error {
-                errors.push(Some(message));
-                any_error = true;
-                continue;
-            }
-            errors.push(None);
-            if row_changes > 0 {
-                changed_pairs += row_changes;
-                changed_fields += 1;
-            }
-        } else {
-            errors.push(None);
+    let mut field_changed = vec![false; dialog.fields.len()];
+    for (index, error) in plan.errors.iter().enumerate() {
+        dialog.fields[index].error_message = error.clone().unwrap_or_default();
+        set_row_error(ui, &dialog.fields[index], error.clone());
+        if error.is_some() {
+            any_error = true;
         }
     }
-    for (row, error) in dialog.fields.iter_mut().zip(errors) {
-        row.error_message = error.clone().unwrap_or_default();
-        set_row_error(ui, row, error);
+    for change in &plan.changes {
+        if let Some(flag) = field_changed.get_mut(change.field_index)
+            && !*flag
+        {
+            *flag = true;
+            changed_fields += 1;
+        }
     }
+    refresh_preview(ui, dialog, project, &plan);
+    for (index, row) in dialog.fields.iter().enumerate() {
+        if row.draft.is_some() {
+            if plan.errors[index].is_some() {
+                set_state(ui, row, "");
+            } else if !keys.is_empty() && !row_is_active(&plan, row, &keys) {
+                set_state(ui, row, "Not used");
+            } else if plan.errors[index].is_none() {
+                set_state(ui, row, "Changed");
+            }
+        }
+    }
+    let changed_pairs = plan.changes.len();
+    let changed_keys = plan.changed_keys.len();
     let text = if keys.is_empty() {
         "Choose one or more records on the left.".to_owned()
     } else if any_error {
@@ -1053,8 +1540,8 @@ fn refresh_message(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, project: &Proj
             "Apply {} field{} across {} record{} in one undo step.",
             changed_fields,
             if changed_fields == 1 { "" } else { "s" },
-            changed_keys.len(),
-            if changed_keys.len() == 1 { "" } else { "s" }
+            changed_keys,
+            if changed_keys == 1 { "" } else { "s" }
         )
     };
     ui[dialog.message].set_caption(text);
@@ -1091,90 +1578,24 @@ fn apply_changes(app: &mut App, ui: &mut Ui<Msg>) {
     };
     let table = dialog.table.clone();
     let keys = selected_keys(&dialog);
-    let mut commands = Vec::new();
-    let mut applied_fields = 0usize;
-    let mut changed_keys: BTreeSet<Key> = BTreeSet::new();
-    // Working record snapshots so several bulk rows on the same record see
-    // earlier changes (and their polymorphic dependents) in order, like the
-    // single-record editor.
-    let mut working: BTreeMap<Key, Record> = BTreeMap::new();
     let project = app.open.as_ref().map(|open| open.project.clone());
     let Some(project_arc) = project else {
         ui.close(dialog.form);
         return;
     };
     let project = project_arc.as_ref();
-    let mut error_row = None;
     if keys.is_empty() {
         ui[dialog.message].set_caption("Choose one or more records on the left.".to_owned());
         app.bulk_edit_dialog = Some(dialog);
         return;
     }
-    for (index, row) in dialog.fields.iter().enumerate() {
-        let Some(draft) = &row.draft else {
-            continue;
-        };
-        let value = match validate_row_draft(project, &table, &keys, row) {
-            Ok(value) => value,
-            Err(message) => {
-                set_row_error(ui, row, Some(message.clone()));
-                error_row = Some((index, message));
-                break;
-            }
-        };
-        let applicable = applicable_keys(project, &table, &row.field, &keys);
-        let mut row_changed = false;
-        for key in applicable {
-            let Some(base) = project
-                .tables
-                .get(&table)
-                .and_then(|records| records.get(&key))
-                .cloned()
-            else {
-                continue;
-            };
-            let record = working.entry(key.clone()).or_insert(base);
-            let Some(old) = record.get(&row.field.name).cloned() else {
-                continue;
-            };
-            if old == value {
-                continue;
-            }
-            let target = RecordRef::new(table.clone(), key.clone());
-            let dependents = edit::polymorphic_dependent_changes_for(
-                project, &target, record, &row.path, &value,
-            );
-            row_changed = true;
-            changed_keys.insert(key);
-            record.insert(row.field.name.clone(), value.clone());
-            commands.push(Command::SetValue {
-                target: target.clone(),
-                path: row.path.clone(),
-                old,
-                new: value.clone(),
-            });
-            for (dependent_path, dependent_new) in dependents {
-                let Some(dependent_old) = record.get(dependent_path.as_str()).cloned() else {
-                    continue;
-                };
-                if dependent_old == dependent_new {
-                    continue;
-                }
-                record.insert(dependent_path.as_str().to_owned(), dependent_new.clone());
-                commands.push(Command::SetValue {
-                    target: target.clone(),
-                    path: dependent_path,
-                    old: dependent_old,
-                    new: dependent_new,
-                });
-            }
-        }
-        if row_changed {
-            applied_fields += 1;
-        }
-        let _ = draft;
-    }
-    if let Some((index, message)) = error_row {
+    let plan = plan_bulk(project, &table, &keys, &dialog.fields);
+    if let Some((index, message)) = plan
+        .errors
+        .iter()
+        .enumerate()
+        .find_map(|(index, error)| error.clone().map(|message| (index, message)))
+    {
         if let Some(row) = dialog.fields.get(index) {
             set_row_error(ui, row, Some(message));
         }
@@ -1182,31 +1603,42 @@ fn apply_changes(app: &mut App, ui: &mut Ui<Msg>) {
         app.bulk_edit_dialog = Some(dialog);
         return;
     }
-    if commands.is_empty() {
+    if plan.changes.is_empty() {
         ui[dialog.message].set_caption("No changes to apply.".to_owned());
         app.bulk_edit_dialog = Some(dialog);
         return;
     }
+    let commands: Vec<Command> = plan
+        .changes
+        .iter()
+        .map(|change| Command::SetValue {
+            target: RecordRef::new(table.clone(), change.key.clone()),
+            path: change.path.clone(),
+            old: change.old.clone(),
+            new: change.new.clone(),
+        })
+        .collect();
     let command = Command::Composite(commands);
     if let Err(error) = command.validate(project) {
-        let message = match error {
-            edit::EditError::InvalidValue { reason, .. } => reason,
-            other => other.to_string(),
-        };
-        ui[dialog.message].set_caption(message);
+        ui[dialog.message].set_caption(edit_error_message(error));
         app.bulk_edit_dialog = Some(dialog);
         return;
     }
-    let changed_count = changed_keys.len();
+    let changed_count = plan.changed_keys.len();
+    let mut changed_key_list: Vec<Key> = plan.changed_keys.iter().cloned().collect();
+    let applied_fields = {
+        let mut flags = vec![false; dialog.fields.len()];
+        for change in &plan.changes {
+            if let Some(flag) = flags.get_mut(change.field_index) {
+                *flag = true;
+            }
+        }
+        flags.into_iter().filter(|flag| *flag).count()
+    };
     if ui[dialog.ref_pick].is_open() {
         ui.close_pick_list(dialog.ref_pick);
     }
     ui.close(dialog.form);
-    let changed_fields = applied_fields;
-    // Apply on the project undo stack as one composite step. SetValue
-    // commands do not need the heavier project-effect document rebuild;
-    // update() refreshes open editors after the revision changes, and the
-    // affected tree rows and validation are refreshed here.
     let applied = app.edit_project(|project, refs| command.apply(project, refs));
     match applied {
         Some(Ok(())) => {
@@ -1218,12 +1650,12 @@ fn apply_changes(app: &mut App, ui: &mut Ui<Msg>) {
                 format!("{noun}s")
             };
             let message = format!(
-                "Updated {changed_count} {plural} ({changed_fields} field{}) in one undo step",
-                if changed_fields == 1 { "" } else { "s" }
+                "Updated {changed_count} {plural} ({applied_fields} field{}) in one undo step",
+                if applied_fields == 1 { "" } else { "s" }
             );
             if let Some(open) = app.open.as_ref() {
                 let project = open.project.clone();
-                for key in &changed_keys {
+                for key in &changed_key_list {
                     app.tree
                         .refresh_record_row(ui, &mut app.project_tree, &project, &table, key);
                 }
@@ -1239,6 +1671,7 @@ fn apply_changes(app: &mut App, ui: &mut Ui<Msg>) {
         }
         None => {}
     }
+    changed_key_list.clear();
 }
 
 impl App {
@@ -1246,11 +1679,20 @@ impl App {
         if self.bulk_edit_dialog.is_some() {
             return;
         }
-        let Some(open) = self.open.as_ref() else {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             status::set_message(ui, self.status, "No project open");
             return;
         };
-        let Some(dialog) = show_bulk_edit_dialog(ui, self.form, table, &open.project) else {
+        let selection: Vec<Key> = self
+            .selected_tree_records(ui)
+            .into_iter()
+            .filter(|record| record.table == table)
+            .map(|record| record.key)
+            .collect();
+        let filter = self.tree.filter_text().to_owned();
+        let Some(dialog) =
+            show_bulk_edit_dialog(ui, self.form, table, project.as_ref(), &selection, &filter)
+        else {
             status::set_message(ui, self.status, "This table cannot be edited in bulk");
             return;
         };
@@ -1283,7 +1725,19 @@ impl App {
         match message {
             BulkMsg::Filter(text) => {
                 dialog.filter_text = text;
-                rebuild_list(ui, &mut dialog);
+                rebuild_list(ui, &mut dialog, project);
+            }
+            BulkMsg::TypeFilter(option) => {
+                dialog.type_filter_value = option;
+                rebuild_list(ui, &mut dialog, project);
+                refresh_untouched_fields(ui, &mut dialog, project);
+                refresh_message(ui, &mut dialog, project);
+            }
+            BulkMsg::LevelFilter(text) => {
+                dialog.level_filter_text = text;
+                rebuild_list(ui, &mut dialog, project);
+                refresh_untouched_fields(ui, &mut dialog, project);
+                refresh_message(ui, &mut dialog, project);
             }
             BulkMsg::ToggleRow { row, checked } => {
                 if let Some(&index) = dialog.shown.get(row) {
@@ -1292,8 +1746,48 @@ impl App {
                     } else {
                         dialog.selected.remove(&index);
                     }
+                    dialog.toggle_anchor = Some(index);
                     let list = dialog.list;
                     ui[list].set_row_checked(row, checked);
+                }
+                refresh_count(ui, &dialog);
+                refresh_untouched_fields(ui, &mut dialog, project);
+                refresh_message(ui, &mut dialog, project);
+            }
+            BulkMsg::ToggleRowShift { row, checked } => {
+                if let Some(&clicked) = dialog.shown.get(row) {
+                    let anchor = dialog
+                        .toggle_anchor
+                        .filter(|anchor| dialog.shown.contains(anchor));
+                    let list = dialog.list;
+                    if let Some(anchor) = anchor
+                        && let Some(anchor_row) =
+                            dialog.shown.iter().position(|index| *index == anchor)
+                    {
+                        let (low, high) = if anchor_row <= row {
+                            (anchor_row, row)
+                        } else {
+                            (row, anchor_row)
+                        };
+                        for position in low..=high {
+                            if let Some(&index) = dialog.shown.get(position) {
+                                if checked {
+                                    dialog.selected.insert(index);
+                                } else {
+                                    dialog.selected.remove(&index);
+                                }
+                                ui[list].set_row_checked(position, checked);
+                            }
+                        }
+                    } else {
+                        if checked {
+                            dialog.selected.insert(clicked);
+                        } else {
+                            dialog.selected.remove(&clicked);
+                        }
+                        dialog.toggle_anchor = Some(clicked);
+                        ui[list].set_row_checked(row, checked);
+                    }
                 }
                 refresh_count(ui, &dialog);
                 refresh_untouched_fields(ui, &mut dialog, project);
@@ -1321,10 +1815,33 @@ impl App {
                 refresh_untouched_fields(ui, &mut dialog, project);
                 refresh_message(ui, &mut dialog, project);
             }
+            BulkMsg::IntOp { path, op } => {
+                if let Some(index) = find_field_index(&dialog, &path) {
+                    if let Some(combo) = dialog.number_ops.get(&path).copied() {
+                        ui[combo].select(Some(op.index()));
+                    }
+                    // Choosing an arithmetic operation starts a fresh amount:
+                    // clear any typed text so the field, preview and applied
+                    // values cannot disagree.
+                    dialog.fields[index].draft = None;
+                    if let BulkWidget::Int { edit } = &dialog.fields[index].widget {
+                        ui[*edit].set_text("");
+                    }
+                    refresh_untouched_fields(ui, &mut dialog, project);
+                    refresh_message(ui, &mut dialog, project);
+                }
+            }
             BulkMsg::IntText { path, text } => {
                 if let Some(index) = find_field_index(&dialog, &path) {
+                    let op = dialog
+                        .number_ops
+                        .get(&path)
+                        .and_then(|combo| ui[*combo].selection())
+                        .map(BulkNumberOp::from_index)
+                        .unwrap_or(BulkNumberOp::Set);
                     let row = &mut dialog.fields[index];
-                    row.draft = Some(BulkDraft::Int(text));
+                    row.draft = Some(BulkDraft::Int { text, op });
+                    refresh_untouched_fields(ui, &mut dialog, project);
                     refresh_message(ui, &mut dialog, project);
                     if let Some(row) = dialog.fields.get(index) {
                         set_row_state_after_edit(ui, row);
@@ -1335,6 +1852,7 @@ impl App {
                 if let Some(index) = find_field_index(&dialog, &path) {
                     let row = &mut dialog.fields[index];
                     row.draft = Some(BulkDraft::Str(text));
+                    refresh_untouched_fields(ui, &mut dialog, project);
                     refresh_message(ui, &mut dialog, project);
                     if let Some(row) = dialog.fields.get(index) {
                         set_row_state_after_edit(ui, row);
@@ -1345,6 +1863,7 @@ impl App {
                 if let Some(index) = find_field_index(&dialog, &path) {
                     let row = &mut dialog.fields[index];
                     row.draft = Some(BulkDraft::Bool(value));
+                    refresh_untouched_fields(ui, &mut dialog, project);
                     refresh_message(ui, &mut dialog, project);
                     if let Some(row) = dialog.fields.get(index) {
                         set_row_state_after_edit(ui, row);
@@ -1355,6 +1874,7 @@ impl App {
                 if let Some(index) = find_field_index(&dialog, &path) {
                     let row = &mut dialog.fields[index];
                     row.draft = Some(BulkDraft::IntCheckbox(value));
+                    refresh_untouched_fields(ui, &mut dialog, project);
                     refresh_message(ui, &mut dialog, project);
                     if let Some(row) = dialog.fields.get(index) {
                         set_row_state_after_edit(ui, row);
@@ -1382,6 +1902,7 @@ impl App {
                             if let BulkWidget::Choice { combo, .. } = &dialog.fields[index].widget {
                                 ui[*combo].select(Some(selected_row));
                             }
+                            refresh_untouched_fields(ui, &mut dialog, project);
                             refresh_message(ui, &mut dialog, project);
                             if let Some(row) = dialog.fields.get(index) {
                                 set_row_state_after_edit(ui, row);
@@ -1411,6 +1932,7 @@ impl App {
                             if let BulkWidget::Enum { combo, .. } = &dialog.fields[index].widget {
                                 ui[*combo].select(Some(selected_row));
                             }
+                            refresh_untouched_fields(ui, &mut dialog, project);
                             refresh_message(ui, &mut dialog, project);
                             if let Some(row) = dialog.fields.get(index) {
                                 set_row_state_after_edit(ui, row);
@@ -1470,6 +1992,7 @@ impl App {
                     if let BulkWidget::Ref { value, .. } = &dialog.fields[field_index].widget {
                         ui[*value].set_caption(display_name);
                     }
+                    refresh_untouched_fields(ui, &mut dialog, project);
                     refresh_message(ui, &mut dialog, project);
                     if let Some(row) = dialog.fields.get(field_index) {
                         set_row_state_after_edit(ui, row);
@@ -1484,6 +2007,9 @@ impl App {
                     row.draft = None;
                     row.error_message.clear();
                     set_row_error(ui, row, None);
+                }
+                for combo in dialog.number_ops.values().copied() {
+                    ui[combo].select(Some(0));
                 }
                 refresh_untouched_fields(ui, &mut dialog, project);
                 refresh_message(ui, &mut dialog, project);

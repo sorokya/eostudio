@@ -163,6 +163,15 @@ fn binding_focus_id(binding: &FieldBinding) -> WidgetId {
     }
 }
 
+/// A pending Attach to NPC replacement confirmation.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingAttach {
+    pub doc: DocKey,
+    pub target_key: Key,
+    pub source_key: Key,
+    pub spec: crate::editor::associations::AttachSpec,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PendingAppClose {
     Project,
@@ -379,6 +388,10 @@ pub struct App {
     pub(crate) map_edit_choices: Vec<crate::map_edit::entity_edit::EditChoice>,
     /// The pending Create Return Warp prompt/conflict dialog.
     pub(crate) pending_return_warp: Option<crate::map_edit::warps::PendingReturnWarp>,
+    /// Pending Attach to NPC replacement confirmation, if any.
+    pub(crate) pending_attach: Option<PendingAttach>,
+    /// The open Replace Link message box form, closed on its result.
+    pub(crate) attach_prompt_form: Option<bevel::FormId>,
     /// Last map picked as a warp destination, used to start the coordinate picker.
     pub(crate) last_picked_map: Option<Key>,
     /// Shared document/record/quest/map Back/Forward history.
@@ -487,7 +500,11 @@ impl Application for App {
     type Message = Msg;
 
     fn init(ui: &mut Ui<Msg>) -> Self {
-        ui.set_font(Font::from_bytes(FONT).expect("the bundled font is valid"));
+        ui.set_font(
+            Font::from_bytes(FONT)
+                .expect("the bundled font is valid")
+                .with_fallback_symbols(),
+        );
         ui.set_theme(bevel::Theme::classic());
         ui.set_command_bar_style(CommandBarStyle::Flat);
         let images = art::images();
@@ -641,6 +658,8 @@ impl Application for App {
             paste_exact_replace: false,
             map_edit_choices: Vec::new(),
             pending_return_warp: None,
+            pending_attach: None,
+            attach_prompt_form: None,
             last_picked_map: None,
             nav_history: crate::map_edit::history::NavigationHistory::new(),
             navigating_history: false,
@@ -967,6 +986,7 @@ impl App {
             Msg::Work(message) => self.handle_work_message(ui, message),
             Msg::Recovery(message) => crate::recovery::handle_message(self, ui, message),
         }
+        self.capture_focused_document(ui);
         let map_panning = self
             .documents
             .iter()
@@ -3359,11 +3379,15 @@ impl App {
         if !self.navigating_history && self.active_document_key(ui).as_ref() != Some(key) {
             crate::map_edit::history::record_navigation(self, ui, key.clone(), None);
         }
+        if let Some(active) = self.active_document_key(ui) {
+            self.capture_document_focus(ui, &active);
+        }
         let panel = self.documents[index].panel;
         if let DocKey::Map(map_key) = key {
             self.last_map_key = Some(map_key.clone());
         }
         ui.activate_panel(panel);
+        ui.relayout(self.form);
         self.focus_document(ui, key);
         self.refresh_commands(ui);
     }
@@ -3387,10 +3411,37 @@ impl App {
         record_editor::refresh_help_for_focus(ui, editor, focused);
     }
 
-    /// Focuses the first field of an open record document, so Tab and document shortcuts
-    /// continue from inside the active document.
+    /// Saves a record document's focused field/cell, caret and scroll so a
+    /// later return can restore them.
+    pub(crate) fn capture_document_focus(&mut self, ui: &Ui<Msg>, key: &DocKey) {
+        if let Some(editor) = self
+            .documents
+            .iter_mut()
+            .find(|document| document.open && &document.key == key)
+            .and_then(|document| document.editor.as_mut())
+        {
+            record_editor::capture_focus_memory(ui, editor);
+        }
+    }
+
+    /// Saves the focus state of every open record document that currently
+    /// contains the focused control.
+    pub(crate) fn capture_focused_document(&mut self, ui: &Ui<Msg>) {
+        for document in &mut self.documents {
+            if document.open
+                && let Some(editor) = document.editor.as_mut()
+                && ui.contains_focus(document.panel)
+            {
+                record_editor::capture_focus_memory(ui, editor);
+            }
+        }
+    }
+
+    /// Focuses the open record document again, restoring its remembered field
+    /// or the first field on the first open.
     pub(crate) fn focus_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
         self.finish_live_map_strokes(ui);
+        self.capture_focused_document(ui);
         let Some(index) = self
             .documents
             .iter()
@@ -3419,8 +3470,11 @@ impl App {
             {
                 record_editor::layout_editor_in(ui, editor, rect.width, Some(rect.height));
             }
-            if let Some(editor) = self.documents[index].editor.as_ref() {
-                record_editor::focus_first_field(ui, editor);
+            let project = self.open.as_ref().map(|open| open.project.clone());
+            if let (Some(editor), Some(project)) =
+                (self.documents[index].editor.as_mut(), project.as_deref())
+            {
+                record_editor::restore_document_focus(ui, editor, project);
             }
             return;
         }
@@ -3802,6 +3856,10 @@ impl App {
                         .as_ref()
                         .and_then(|state| state.resize_shifts.get(seq).copied())
                 });
+                let changed_record_set = outcome
+                    .command
+                    .as_ref()
+                    .is_some_and(|(command, _)| command_changes_record_set(command));
                 if let Some((command, _)) = outcome.command {
                     let action = undo_action_label(
                         self.open.as_ref().map(|open| open.project.as_ref()),
@@ -3895,6 +3953,9 @@ impl App {
                         format!("{}: {action}", if undo { "Undid" } else { "Redid" }),
                     );
                     self.refresh_doc_name_and_tree(ui, &doc_key);
+                    if changed_record_set {
+                        self.refresh_project_tree_model(ui);
+                    }
                     self.refresh_commands(ui);
                     self.sync_caption(ui);
                     if let Some(changed) = changed {
@@ -4007,7 +4068,7 @@ impl App {
 
     /// Refreshes every open record editor, for example after a `formulas.toml`
     /// edit changes the derived-stat curve of an open class record.
-    fn refresh_open_record_editors(&mut self, ui: &mut Ui<Msg>) {
+    pub(crate) fn refresh_open_record_editors(&mut self, ui: &mut Ui<Msg>) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
@@ -5001,6 +5062,12 @@ impl App {
         else {
             return Err("Document is not open".to_owned());
         };
+        let command = {
+            let Some(open) = self.open.as_ref() else {
+                return Err("No project open".to_owned());
+            };
+            wrap_missing_attached_creation(&open.project, command)
+        };
         let changed = command.target().cloned().or_else(|| {
             command
                 .map_target()
@@ -5023,6 +5090,7 @@ impl App {
             DocKey::Gfx(_) | DocKey::GfxSheet { .. } | DocKey::GfxPaint { .. }
         );
         let gfx_effects = is_gfx.then(|| command_effects(&command, true));
+        let changed_record_set = command_changes_record_set(&command);
         let Some(applied) = self.edit_project(|project, refs| command.apply(project, refs)) else {
             return Err("No project open".to_owned());
         };
@@ -5040,6 +5108,9 @@ impl App {
         if let Some(effects) = gfx_effects {
             self.apply_gfx_effects(ui, &effects);
             return Ok(());
+        }
+        if changed_record_set {
+            self.refresh_project_tree_model(ui);
         }
         if matches!(doc_key, DocKey::Map(_)) {
             self.refresh_map_document(ui, &doc_key);
@@ -5061,6 +5132,17 @@ impl App {
         }
         self.refresh_doc_name_and_tree(ui, &doc_key);
         Ok(())
+    }
+
+    /// Rebuilds the Project tree model after a document command creates or
+    /// removes records outside the current record row.
+    pub(crate) fn refresh_project_tree_model(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let model =
+            crate::shell::project_tree::build_model_for_app(&open.project, self.bitmaps.as_ref());
+        self.tree.update_model(ui, &mut self.project_tree, model);
     }
 
     /// Refreshes the tree row caption/icon and document tab title after an
@@ -5106,6 +5188,30 @@ impl App {
         new: Value,
         coalesce: bool,
     ) -> Result<(), String> {
+        self.apply_grid_cell_checked_with_prefix(
+            ui,
+            key,
+            list_path,
+            row,
+            col,
+            new,
+            coalesce,
+            Vec::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_grid_cell_checked_with_prefix(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        list_path: &FieldPath,
+        row: usize,
+        col: usize,
+        new: Value,
+        coalesce: bool,
+        prefix: Vec<Command>,
+    ) -> Result<(), String> {
         let Some(index) = self
             .documents
             .iter()
@@ -5129,12 +5235,12 @@ impl App {
             return Err("The grid cell no longer exists".to_owned());
         };
         let cell_path = spec.cell_path(list_path, row);
-        let old = edit::value_at(&open.project, &target, &cell_path)
+        let old = edit::value_at_editor(&open.project, &target, &cell_path)
             .map_err(|error| format!("Edit failed: {error}"))?;
         if old == new {
             return Ok(());
         }
-        let mut commands = Vec::new();
+        let mut commands = prefix;
         let dependents =
             edit::polymorphic_dependent_changes(&open.project, &target, &cell_path, &new);
         commands.push(Command::SetValue {
@@ -5144,7 +5250,8 @@ impl App {
             new: new.clone(),
         });
         for (dependent_path, dependent_new) in dependents {
-            let Ok(dependent_old) = edit::value_at(&open.project, &target, &dependent_path) else {
+            let Ok(dependent_old) = edit::value_at_editor(&open.project, &target, &dependent_path)
+            else {
                 continue;
             };
             if dependent_old == dependent_new {
@@ -5162,8 +5269,8 @@ impl App {
             && let Some(amount_steps) = slot.amount_path()
         {
             let amount_path = record_editor::path_for_row_steps(list_path, row, &amount_steps);
-            let old_amount_value =
-                edit::value_at(&open.project, &target, &amount_path).unwrap_or(Value::Int(0));
+            let old_amount_value = edit::value_at_editor(&open.project, &target, &amount_path)
+                .unwrap_or(Value::Int(0));
             let old_amount = match &old_amount_value {
                 Value::Int(number) => *number,
                 _ => 0,
@@ -5196,7 +5303,19 @@ impl App {
         new: Value,
         coalesce: bool,
     ) -> bool {
-        let result = self.apply_new_value_checked(ui, key, path, new, coalesce);
+        self.apply_new_value_with_prefix(ui, key, path, new, coalesce, Vec::new())
+    }
+
+    pub(crate) fn apply_new_value_with_prefix(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        path: FieldPath,
+        new: Value,
+        coalesce: bool,
+        prefix: Vec<Command>,
+    ) -> bool {
+        let result = self.apply_new_value_checked_with_prefix(ui, key, path, new, coalesce, prefix);
         match result {
             Ok(()) => {
                 self.refresh_fields_for_doc(ui, key);
@@ -5221,6 +5340,18 @@ impl App {
         new: Value,
         coalesce: bool,
     ) -> Result<(), String> {
+        self.apply_new_value_checked_with_prefix(ui, key, path, new, coalesce, Vec::new())
+    }
+
+    fn apply_new_value_checked_with_prefix(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        path: FieldPath,
+        new: Value,
+        coalesce: bool,
+        prefix: Vec<Command>,
+    ) -> Result<(), String> {
         let Some(index) = self
             .documents
             .iter()
@@ -5235,12 +5366,12 @@ impl App {
             return Err("Not a record editor".to_owned());
         };
         let target = editor.target.clone();
-        let old = edit::value_at(&open.project, &target, &path)
+        let old = edit::value_at_editor(&open.project, &target, &path)
             .map_err(|error| format!("Edit failed: {error}"))?;
         if old == new {
             return Ok(());
         }
-        let mut commands = Vec::new();
+        let mut commands = prefix;
         let dependents = edit::polymorphic_dependent_changes(&open.project, &target, &path, &new);
         commands.push(Command::SetValue {
             target: target.clone(),
@@ -5249,7 +5380,8 @@ impl App {
             new,
         });
         for (dependent_path, dependent_new) in dependents {
-            let Ok(dependent_old) = edit::value_at(&open.project, &target, &dependent_path) else {
+            let Ok(dependent_old) = edit::value_at_editor(&open.project, &target, &dependent_path)
+            else {
                 continue;
             };
             if dependent_old == dependent_new {
@@ -6103,7 +6235,7 @@ impl App {
             let caption = old
                 .editor
                 .as_ref()
-                .map(|editor| editor.active_tab_caption())
+                .map(|editor| editor.active_tab_base_caption())
                 .filter(|caption| !caption.is_empty());
             ui.remove_panel(old.panel);
             let Some(mut new_document) = self.build_record_document(ui, &key) else {
@@ -6404,6 +6536,7 @@ impl App {
         ui: &mut Ui<Msg>,
         effects: &[ProjectEffect],
     ) -> Option<String> {
+        let remap_project = self.open.as_ref().map(|open| open.project.clone());
         let tree_had_focus = self.tree_or_filter_focused(ui);
         let mut active_key = self.active_document_key(ui);
         let mut notice: Option<String> = None;
@@ -6451,7 +6584,9 @@ impl App {
                 }
                 ProjectEffect::RecordRenamed { table, old, new } => {
                     for document in &mut self.documents {
-                        document.undo.remap_record(table, old, new);
+                        document
+                            .undo
+                            .remap_record(remap_project.as_deref(), table, old, new);
                         if let DocKey::Record {
                             table: doc_table,
                             key: doc_key,
@@ -6488,8 +6623,12 @@ impl App {
                         }
                     }
                     if total > 0 {
+                        let noun = crate::display::table_singular_title(table);
+                        let name =
+                            crate::display::record_name_opt(remap_project.as_deref(), table, key);
                         notice = Some(format!(
-                            "Dropped {total} undo step(s) targeting deleted {table}/{key}"
+                            "Removed {total} undo step{} for deleted {noun} {name}",
+                            if total == 1 { "" } else { "s" }
                         ));
                     }
                     if matches!(
@@ -6518,7 +6657,9 @@ impl App {
                 }
                 ProjectEffect::MapRenamed { old, new } => {
                     for document in &mut self.documents {
-                        document.undo.remap_record("maps", old, new);
+                        document
+                            .undo
+                            .remap_record(remap_project.as_deref(), "maps", old, new);
                         if let DocKey::Map(key) = &mut document.key
                             && key == old
                         {
@@ -6547,8 +6688,13 @@ impl App {
                         }
                     }
                     if total > 0 {
+                        let name = remap_project
+                            .as_deref()
+                            .map(|project| crate::display::map_name(project, key))
+                            .unwrap_or_else(|| eostudio_core::keys::plain_map_name(key));
                         notice = Some(format!(
-                            "Dropped {total} undo step(s) targeting deleted maps/{key}"
+                            "Removed {total} undo step{} for deleted map {name}",
+                            if total == 1 { "" } else { "s" }
                         ));
                     }
                     if matches!(&active_key, Some(DocKey::Map(active)) if active == key) {
@@ -6653,7 +6799,9 @@ impl App {
                     }
                     if dropped_total > 0 {
                         let message = format!(
-                            "Dropped {dropped_total} undo step(s) touching changed schema fields in {table}"
+                            "Removed {dropped_total} undo step{} for changed {} schema fields",
+                            if dropped_total == 1 { "" } else { "s" },
+                            crate::display::table_title(table)
                         );
                         notice = Some(message);
                     }
@@ -7311,7 +7459,7 @@ impl App {
                 record_editor::select_tab(ui, editor, &open.project, index);
                 if let Some(table) = table {
                     self.remembered_tabs
-                        .insert(table, editor.active_tab_caption());
+                        .insert(table, editor.active_tab_base_caption());
                     if let Some(key) = self.current_project_key.clone() {
                         let tabs = self.remembered_tabs.clone();
                         self.settings.set_tabs(&key, tabs);
@@ -7619,15 +7767,13 @@ impl App {
                     self.open_record_ref(ui, &table, &key);
                     return;
                 }
-                let result = {
-                    let Some(open) = self.open.as_ref() else {
-                        return;
-                    };
-                    let Some(target) = record_target_for(&doc) else {
-                        return;
-                    };
-                    edit::reference_info(&open.project, &target, &path)
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
                 };
+                let Some(target) = record_target_for(&doc) else {
+                    return;
+                };
+                let result = edit::reference_info(&project, &target, &path);
                 match result {
                     Ok(Some(info)) => match info.value {
                         Value::Ref(RefValue::Key(key)) => match info.table {
@@ -7635,7 +7781,9 @@ impl App {
                             None => status::set_message(
                                 ui,
                                 self.status,
-                                "Reference has no target table for this record type",
+                                crate::display::no_reference_target_message(
+                                    &project, &target, &path,
+                                ),
                             ),
                         },
                         Value::Ref(RefValue::None) => {
@@ -7656,6 +7804,9 @@ impl App {
                         status::set_message(ui, self.status, format!("Edit failed: {error}"));
                     }
                 }
+            }
+            EditorMsg::AttachSource { doc } => {
+                self.open_attach_picker(ui, doc);
             }
             EditorMsg::OpenSource { source, state } => match source {
                 Source::Record { table, key } => self.open_record_ref(ui, &table, &key),
@@ -10458,7 +10609,7 @@ fn parse_cell_value(spec: &GridColumnSpec, text: &str) -> Result<Value, String> 
             } else if matches!(lower.as_str(), "false" | "no" | "n" | "0" | "off") {
                 Ok(Value::Bool(false))
             } else {
-                Err(format!("`{}` is not a boolean", text.trim()))
+                Err("Enter Yes or No.".to_owned())
             }
         }
         FieldType::Enum { name: _ } => {
@@ -10546,7 +10697,9 @@ fn project_command_touches_doc(command: &Command, document: &DocKey) -> bool {
         Command::SetValue { target, .. }
         | Command::InsertListItem { target, .. }
         | Command::RemoveListItem { target, .. }
-        | Command::MoveListItem { target, .. } => matches!(
+        | Command::MoveListItem { target, .. }
+        | Command::InsertAttachedRecord { target, .. }
+        | Command::WithCreatedAttached { target, .. } => matches!(
             document,
             DocKey::Record { table, key } if table == &target.table && key == &target.key
         ),
@@ -10690,6 +10843,10 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
                 record_name(&target.table, &target.key)
             )
         }
+        Command::InsertAttachedRecord { target, .. } => {
+            format!("Edit {}", record_name(&target.table, &target.key))
+        }
+        Command::WithCreatedAttached { command, .. } => undo_action_label(project, command),
         Command::SetFormula { field, .. } => {
             format!("Change {} formula", crate::display::formula_label(field))
         }
@@ -10870,6 +11027,7 @@ fn undo_action_subject(project: Option<&Project>, command: &Command) -> String {
             field_name(&target.table, path),
             record_name(&target.table, &target.key)
         ),
+        Command::WithCreatedAttached { command, .. } => undo_action_subject(project, command),
         Command::Composite(commands) => commands
             .iter()
             .find_map(|command| match command {
@@ -10885,9 +11043,88 @@ fn undo_action_subject(project: Option<&Project>, command: &Command) -> String {
     }
 }
 
+/// Wraps an edit to a missing attached record at index 0 with the command
+/// that creates that record, so the first edit is one undo step.
+fn wrap_missing_attached_creation(project: &Project, command: Command) -> Command {
+    let Some((target, table)) = missing_attached_target(project, &command) else {
+        return command;
+    };
+    let Some(record) = edit::default_attached_record(project, &target.table, &target.key, &table)
+    else {
+        return command;
+    };
+    Command::WithCreatedAttached {
+        target,
+        table,
+        index: 0,
+        record,
+        command: Box::new(command),
+    }
+}
+
+fn missing_attached_target(
+    project: &Project,
+    command: &Command,
+) -> Option<(eostudio_core::edit::RecordRef, String)> {
+    let check_path = |target: &eostudio_core::edit::RecordRef,
+                      path: &FieldPath|
+     -> Option<(eostudio_core::edit::RecordRef, String)> {
+        let root = path.as_str().split(['.', '[']).next()?;
+        let schema = project.schema(root)?;
+        let attachment = schema.attach_to.as_ref()?;
+        if attachment.table != target.table {
+            return None;
+        }
+        if !path.as_str().starts_with(&format!("{root}[0]")) {
+            return None;
+        }
+        let missing = project
+            .attached
+            .get(root)
+            .and_then(|owners| owners.get(&target.key))
+            .is_none_or(|records| records.is_empty());
+        if !missing {
+            return None;
+        }
+        Some((target.clone(), root.to_owned()))
+    };
+    match command {
+        Command::SetValue { target, path, .. }
+        | Command::InsertListItem { target, path, .. }
+        | Command::RemoveListItem { target, path, .. }
+        | Command::MoveListItem { target, path, .. } => check_path(target, path),
+        Command::WithCreatedAttached { .. } | Command::InsertAttachedRecord { .. } => None,
+        Command::WithLabel { command, .. } => missing_attached_target(project, command),
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => commands
+            .iter()
+            .find_map(|command| missing_attached_target(project, command)),
+        _ => None,
+    }
+}
+
+fn command_changes_record_set(command: &Command) -> bool {
+    match command {
+        Command::CreateRecord { .. }
+        | Command::DeleteRecord { .. }
+        | Command::CreateMap { .. }
+        | Command::DuplicateMap { .. }
+        | Command::DeleteMap { .. }
+        | Command::CreateQuest { .. }
+        | Command::DuplicateQuest { .. }
+        | Command::DeleteQuest { .. } => true,
+        Command::WithLabel { command, .. } => command_changes_record_set(command),
+        Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
+            commands.iter().any(command_changes_record_set)
+        }
+        _ => false,
+    }
+}
+
 fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
     match command {
         Command::WithLabel { command, .. } => command_effects(command, applying),
+        Command::WithCreatedAttached { command, .. } => command_effects(command, applying),
+        Command::InsertAttachedRecord { .. } => Vec::new(),
         Command::CreateRecord { table, key, .. } => {
             if applying {
                 Vec::new()

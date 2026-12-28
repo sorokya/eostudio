@@ -2138,11 +2138,16 @@ fn w5_records_preview_labels_clear_caption_and_inn_header_is_compact() {
                 crate::editor::record::ReferenceListRow::Link(_) => 20,
             })
             .sum();
+        let attach_extra = if editor.references.attach_button.is_some() {
+            6
+        } else {
+            0
+        };
         let expected_refs_height =
             if editor.references.links.is_empty() && editor.references.group_headings.is_empty() {
-                35
+                35 + attach_extra
             } else {
-                (17 + 2 + rows_height + 2).clamp(35, 121)
+                (17 + attach_extra + 2 + rows_height + 2).clamp(35, 121 + attach_extra)
             };
         assert!(
             refs_rect.height <= expected_refs_height,

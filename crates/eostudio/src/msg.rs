@@ -845,6 +845,8 @@ pub enum GfxMsg {
     OpenPicker { doc: DocKey, path: FieldPath },
     /// The picker's filter box changed.
     PickerFilter(String),
+    /// The picker's "Unused only" filter check box changed.
+    PickerUnusedOnly(bool),
     /// A picker row was selected.
     PickerSelect(usize),
     /// The pointer moved over a picker row (or left the rows: `None`).
@@ -1015,6 +1017,7 @@ impl GfxMsg {
             | Self::SheetFilesDropped { doc, .. }
             | Self::SheetFitResult { doc, .. } => Some(doc),
             Self::PickerFilter(_)
+            | Self::PickerUnusedOnly(_)
             | Self::PickerSelect(_)
             | Self::PickerHover(_)
             | Self::PickerActivate(_)
@@ -1407,12 +1410,16 @@ pub enum RefMsg {
         anchor: Rect,
         filter: Option<String>,
     },
+    /// The picker filter text changed; the app refilters and adds a Create row.
+    PickerFilter(String),
     /// Follow the reference in the focused grid cell (F12).
     FollowFocused,
     /// The picker picked a row from the active table's entry list.
     Picked(usize),
     /// The picker was dismissed without a pick.
     Cancelled,
+    /// The Replace Link prompt closed with Yes or No.
+    AttachConfirmResult(ModalResult),
     /// Clear a reference to `(none)`.
     Clear { doc: DocKey, path: FieldPath },
     /// A background thumbnail finished decoding.
@@ -1613,6 +1620,45 @@ pub enum HelpMsg {
     OpenExternalFolder(String),
 }
 
+/// How a bulk-edit number entry combines with each record's current value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BulkNumberOp {
+    #[default]
+    Set,
+    Add,
+    Subtract,
+    Percent,
+}
+
+impl BulkNumberOp {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Set => "Set",
+            Self::Add => "Add (+)",
+            Self::Subtract => "Subtract (\u{2212})",
+            Self::Percent => "Percent (%)",
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::Add,
+            2 => Self::Subtract,
+            3 => Self::Percent,
+            _ => Self::Set,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Set => 0,
+            Self::Add => 1,
+            Self::Subtract => 2,
+            Self::Percent => 3,
+        }
+    }
+}
+
 /// Events from the multi-record bulk editor dialog.
 #[derive(Debug, Clone)]
 pub enum BulkMsg {
@@ -1620,6 +1666,14 @@ pub enum BulkMsg {
     Filter(String),
     /// A record row's include check box was toggled with Space or the pointer.
     ToggleRow { row: usize, checked: bool },
+    /// A record row's include check box was Shift+clicked (range selection).
+    ToggleRowShift { row: usize, checked: bool },
+    /// The type filter combo changed (`None` is all types).
+    TypeFilter(Option<usize>),
+    /// The level filter edit changed (blank, a level or a range).
+    LevelFilter(String),
+    /// The arithmetic mode of a numeric field changed.
+    IntOp { path: FieldPath, op: BulkNumberOp },
     /// Check every record currently shown by the filter.
     SelectAll,
     /// Uncheck every record.
@@ -1994,6 +2048,9 @@ pub enum EditorMsg {
         path: FieldPath,
         delta: i32,
     },
+    /// Open the picker to attach this record to a source record through a
+    /// schema polymorphic reference (for example Attach to NPC).
+    AttachSource { doc: DocKey },
     /// Open the record a reference field points at.
     OpenRef { doc: DocKey, path: FieldPath },
     /// Open the source record of a "Used by" row, optionally at a quest state.

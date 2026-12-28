@@ -560,7 +560,7 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         "the referenced item document becomes active"
     );
 
-    // Ctrl+Tab switches back to the NPC document and focuses its first field.
+    // Ctrl+Tab switches back to the NPC document and restores the field/cell it had.
     h.press_key(InputKey::Tab, Modifiers::CTRL);
     assert_eq!(
         h.ui()[dock].active_document_id(),
@@ -568,9 +568,10 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         "Ctrl+Tab returns to the NPC document"
     );
     assert!(
-        h.has_focus(name_edit),
-        "Ctrl+Tab focuses the document's first field synchronously"
+        h.has_focus(drops_grid),
+        "Ctrl+Tab restores the remembered grid focus synchronously"
     );
+    let _ = name_edit;
 
     // Ctrl+Z in the focused Edit reaches document undo (accelerators_first), and Ctrl+Y
     // reaches redo; check the grid after each.

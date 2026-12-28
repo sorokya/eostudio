@@ -3915,13 +3915,31 @@ fn r3_duplicate_names_show_what_differs_in_completion_picker_panel_and_hover() {
     for entry in entries.iter().filter(|entry| entry.key.is_some()) {
         *label_counts.entry(entry.label.as_str()).or_default() += 1;
     }
-    assert!(
-        entries
-            .iter()
-            .filter(|entry| entry.key.is_some() && label_counts[entry.label.as_str()] == 1)
-            .all(|entry| entry.detail.is_none()),
-        "the picker right column stays empty for unique names"
-    );
+    for entry in entries
+        .iter()
+        .filter(|entry| entry.key.is_some() && label_counts[entry.label.as_str()] == 1)
+    {
+        let key = entry.key.as_ref().expect("unique entry key");
+        let Some(detail) = entry.detail.as_deref() else {
+            continue;
+        };
+        assert!(
+            !detail.contains(key.as_str()) && !detail.eq_ignore_ascii_case(key.as_str()),
+            "unique picker detail is never the raw key: {detail:?} for {key}"
+        );
+        for part in detail.split(" \u{00b7} ") {
+            let level = part
+                .strip_prefix("Level ")
+                .is_some_and(|number| number.parse::<i64>().is_ok());
+            let price = part.starts_with(|ch: char| ch.is_ascii_digit())
+                && (part.ends_with("gold") || part.chars().all(|ch| ch.is_ascii_digit()));
+            let type_name = !part.is_empty() && !part.contains('_') && !part.contains('.');
+            assert!(
+                level || price || type_name,
+                "unique picker detail is type, level, price or empty: {detail:?}"
+            );
+        }
+    }
 
     // Side panel caption says what differs.
     let side_panel = quest_doc_state(&h, &doc).side.panel;

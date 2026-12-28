@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use bevel::{
-    Anchors, BorderStyle, Button, DroppedFile, Edit, FileDialogResult, FolderDialogResult, FormId,
-    Handle, Image, ImageList, Label, LinkLabel, ListItem, ListView, ListViewStyle, Menu, MenuItem,
-    ModalResult, ScrollBox, Shortcut, Tooltip, Ui,
+    Anchors, BorderStyle, Button, CheckBox, DroppedFile, Edit, FileDialogResult,
+    FolderDialogResult, FormId, Handle, Image, ImageList, Label, LinkLabel, ListItem, ListView,
+    ListViewStyle, Menu, MenuItem, ModalResult, ScrollBox, Shortcut, Tooltip, Ui,
 };
 use eostudio::thumbs::{ThumbKey, ThumbService};
 use eostudio_core::edit::{self, FieldPath, GfxSnapshot};
@@ -124,6 +124,8 @@ pub struct GfxPicker {
     pub list: Handle<ListView<Msg>>,
     #[allow(dead_code)]
     pub filter_edit: Handle<Edit<Msg>>,
+    #[allow(dead_code)] // exposed to app tests
+    pub unused_only_check: Handle<CheckBox<Msg>>,
     #[allow(dead_code)] // asserted by layout tests
     pub ok_button: Handle<Button<Msg>>,
     #[allow(dead_code)] // asserted by layout tests
@@ -142,7 +144,8 @@ pub struct GfxPicker {
     images: ImageList,
     image_indices: HashMap<usize, usize>,
     tooltip_model: Arc<Mutex<PickerTooltipModel>>,
-    filter: String,
+    pub(crate) filter: String,
+    pub(crate) unused_only: bool,
 }
 
 impl std::fmt::Debug for GfxPicker {
@@ -194,14 +197,18 @@ impl GfxPicker {
 
     fn rebuild_rows(&mut self, ui: &mut Ui<Msg>, project: &Project, thumbs: Option<&ThumbService>) {
         let query = self.filter.trim().to_lowercase();
+        let unused_only = self.unused_only;
         self.visible = (0..self.entries.len())
-            .filter(|index| self.entry_matches(*index, &query))
+            .filter(|index| {
+                (!unused_only || self.entries[*index].usage.is_empty())
+                    && self.entry_matches(*index, &query)
+            })
             .collect();
         if self
             .selected
-            .is_none_or(|index| !self.visible.contains(&index))
+            .is_some_and(|index| !self.visible.contains(&index))
         {
-            self.selected = self.visible.first().copied();
+            self.selected = None;
         }
         if self
             .hovered
@@ -576,9 +583,8 @@ fn build_picker_dialog(
         source: source.cloned(),
         images: HashMap::new(),
     }));
-    let initial_selected = current_value
-        .and_then(|value| entries.iter().position(|entry| entry.value == value))
-        .or_else(|| (!entries.is_empty()).then_some(0));
+    let initial_selected =
+        current_value.and_then(|value| entries.iter().position(|entry| entry.value == value));
     // Fit inside the owner window on smaller desktops; the grid is the
     // flexible area between the filter row and the fixed Used-by/buttons.
     let (chrome_width, chrome_height) = dialog_chrome(ui);
@@ -611,14 +617,22 @@ fn build_picker_dialog(
     };
     let mut form = form.on_result(|result| Msg::Gfx(GfxMsg::PickerResult(result)));
     let form_id = form.id();
-    let filter_width = (client_width - 12 - PICKER_MARGIN).clamp(120, 360);
+    let filter_width = (client_width - 12 - PICKER_MARGIN - 118).clamp(120, 360);
     let filter_edit = form.add(
         Edit::new("")
             .placeholder("Filter\u{2026}")
             .hint("Filter by id or by a record using it")
             .bounds(12, 8, filter_width, 21)
-            .anchors(Anchors::LEFT | Anchors::TOP | Anchors::RIGHT)
+            .anchors(Anchors::LEFT | Anchors::TOP)
             .on_change(|text| Msg::Gfx(GfxMsg::PickerFilter(text))),
+    );
+    let unused_only_check = form.add(
+        CheckBox::new("&Unused only")
+            .accessible_name("Unused only")
+            .hint("Show only graphics no record uses.")
+            .bounds(12 + filter_width + 8, 10, 108, 17)
+            .anchors(Anchors::LEFT | Anchors::TOP)
+            .on_change(|checked| Msg::Gfx(GfxMsg::PickerUnusedOnly(checked))),
     );
     let list = form.add(
         ListView::new()
@@ -647,9 +661,8 @@ fn build_picker_dialog(
             })
             .on_activate(|row| Msg::Gfx(GfxMsg::PickerActivate(row))),
     );
-    // Focus the grid so the preselected cell draws the active selection
-    // highlight; Enter on the grid keeps activating the selected cell (OK).
-    form.ui().focus(list);
+    // Typing goes to the filter first, as in a searchable picker.
+    form.ui().focus(filter_edit);
     let used_label = form.add(
         Label::new("Used by:")
             .show_accel_char(false)
@@ -724,6 +737,7 @@ fn build_picker_dialog(
         form: form_id,
         list,
         filter_edit,
+        unused_only_check,
         ok_button,
         cancel_button,
         used_label,
@@ -741,6 +755,7 @@ fn build_picker_dialog(
         image_indices,
         tooltip_model,
         filter: String::new(),
+        unused_only: false,
     };
     ui[picker_for_list.list].set_images(picker_for_list.images.clone());
     picker_for_list.rebuild_rows(ui, project, thumbs);
@@ -787,6 +802,12 @@ impl App {
             GfxMsg::PickerFilter(text) => {
                 if let Some(picker) = self.gfx_picker.as_mut() {
                     picker.filter = text;
+                }
+                self.rebuild_gfx_picker_rows(ui);
+            }
+            GfxMsg::PickerUnusedOnly(unused) => {
+                if let Some(picker) = self.gfx_picker.as_mut() {
+                    picker.unused_only = unused;
                 }
                 self.rebuild_gfx_picker_rows(ui);
             }

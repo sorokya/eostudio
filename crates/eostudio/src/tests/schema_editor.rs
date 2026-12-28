@@ -902,7 +902,7 @@ fn m5_f_schema_undo_on_project_stack_menu_and_record_undo_pruning() {
         .unwrap_or_default()
         .to_owned();
     assert!(
-        message.contains("Dropped 1 undo step"),
+        message.contains("Removed 1 undo step"),
         "status reports dropped entry: {message}"
     );
     assert!(

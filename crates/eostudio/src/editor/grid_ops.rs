@@ -50,7 +50,7 @@ fn grid_info(app: &App, doc: &DocKey, path: &FieldPath) -> Option<GridInfo> {
     let document = app.documents.iter().find(|document| &document.key == doc)?;
     let editor = document.editor.as_ref()?;
     let binding = editor.grids.get(path)?;
-    let rows = match edit::value_at(&open.project, &editor.target, path) {
+    let rows = match edit::value_at_editor(&open.project, &editor.target, path) {
         Ok(Value::List(rows)) => rows,
         _ => Vec::new(),
     };
@@ -207,7 +207,7 @@ pub(crate) fn handle_add_row(
     let Some(project) = project_clone(app) else {
         return;
     };
-    let value = match edit::default_list_item(&project, &info.target, &path) {
+    let value = match edit::default_list_item_editor(&project, &info.target, &path) {
         Ok(value) => value,
         Err(error) => {
             report(app, ui, format!("Edit failed: {error}"));
@@ -436,7 +436,7 @@ pub(crate) fn handle_insert_row(app: &mut App, ui: &mut Ui<Msg>, doc: DocKey, pa
     let Some(project) = project_clone(app) else {
         return;
     };
-    let Some(default) = (match edit::default_list_item(&project, &info.target, &path) {
+    let Some(default) = (match edit::default_list_item_editor(&project, &info.target, &path) {
         Ok(value) => Some(value),
         Err(error) => {
             report(app, ui, format!("Edit failed: {error}"));
@@ -494,7 +494,7 @@ fn pending_row_untouched(app: &App, pending: &PendingGridRow) -> Option<(usize, 
         .iter()
         .position(|document| document.key == pending.doc)?;
     let editor = app.documents[document].editor.as_ref()?;
-    let value = edit::value_at(
+    let value = edit::value_at_editor(
         &open.project,
         &editor.target,
         &pending.path.index(pending.row),
@@ -830,12 +830,12 @@ pub(crate) fn handle_grid_open(
         report(
             app,
             ui,
-            "Reference has no target table for this record type".to_owned(),
+            crate::display::no_reference_target_message(&project, &info.target, &cell_path),
         );
         return;
     };
-    let value =
-        edit::value_at(&project, &info.target, &cell_path).unwrap_or(Value::Ref(RefValue::None));
+    let value = edit::value_at_editor(&project, &info.target, &cell_path)
+        .unwrap_or(Value::Ref(RefValue::None));
     let key = match &value {
         Value::Ref(RefValue::Key(key)) => Some(key.clone()),
         Value::Ref(RefValue::Dangling(id)) => project
@@ -1449,7 +1449,7 @@ fn couple_slot_amount_on_item_change(
             _ => None,
         })
         .or_else(|| {
-            edit::value_at(project, target, &amount_path)
+            edit::value_at_editor(project, target, &amount_path)
                 .ok()
                 .and_then(|value| match value {
                     Value::Int(amount) => Some(amount),
@@ -1521,7 +1521,7 @@ fn prepare_grid_paste(
         let value = if let Some(value) = &default_row {
             value.clone()
         } else {
-            let value = edit::default_list_item(project, target, path)
+            let value = edit::default_list_item_editor(project, target, path)
                 .map_err(|error| format!("Edit failed: {error}"))?;
             default_row = Some(value.clone());
             value
@@ -1628,12 +1628,12 @@ fn prepare_grid_paste(
                                     _ => None,
                                 })
                                 .or_else(|| {
-                                    edit::value_at(project, target, &amount_path).ok().and_then(
-                                        |value| match value {
+                                    edit::value_at_editor(project, target, &amount_path)
+                                        .ok()
+                                        .and_then(|value| match value {
                                             Value::Int(amount) => Some(amount),
                                             _ => None,
-                                        },
-                                    )
+                                        })
                                 })
                                 .unwrap_or(0);
                             let (min, max) = slot_amount_bounds(slot_info);
@@ -1753,7 +1753,8 @@ fn prepare_grid_paste(
                         text: text.clone(),
                         slot: slot.clone(),
                         kind: PasteIssueKind::BadValue {
-                            reason: "no target table for this reference".to_owned(),
+                            reason: "This record type has no destination for this reference."
+                                .to_owned(),
                         },
                     });
                     continue;
@@ -1917,7 +1918,7 @@ fn prepare_grid_paste(
                             text: text.clone(),
                             slot: slot.clone(),
                             kind: PasteIssueKind::BadValue {
-                                reason: format!("`{}` is not a boolean", text.trim()),
+                                reason: "Enter Yes or No.".to_owned(),
                             },
                         });
                         None
@@ -2022,7 +2023,7 @@ fn build_paste_command(project: &Project, plan: &GridPastePlan) -> Result<Option
         });
     }
     for (field_path, new) in &plan.updates {
-        let old = edit::value_at(project, &plan.target, field_path)
+        let old = edit::value_at_editor(project, &plan.target, field_path)
             .map_err(|error| format!("Edit failed: {error}"))?;
         if &old != new {
             commands.push(Command::SetValue {
@@ -2090,7 +2091,7 @@ fn collect_copied_references(
                 continue;
             };
             let path = spec.cell_path(&ctx.path, row);
-            let Ok(value) = edit::value_at(project, &ctx.target, &path) else {
+            let Ok(value) = edit::value_at_editor(project, &ctx.target, &path) else {
                 line.push(None);
                 continue;
             };
@@ -2212,7 +2213,7 @@ fn current_grid_context(app: &App, doc: &DocKey, path: &FieldPath) -> Option<Rec
     let document = app.documents.iter().find(|document| &document.key == doc)?;
     let editor = document.editor.as_ref()?;
     let grid = editor.grids.get(path)?;
-    let rows = match edit::value_at(&open.project, &editor.target, path) {
+    let rows = match edit::value_at_editor(&open.project, &editor.target, path) {
         Ok(Value::List(rows)) => rows,
         _ => Vec::new(),
     };
