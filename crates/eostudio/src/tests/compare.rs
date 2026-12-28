@@ -888,7 +888,7 @@ fn r6_compare_same_name_records_told_apart_and_one_side_summary() {
     let list = selected_compare(&h).list;
     let headers: Vec<String> = h.ui()[list]
         .columns()
-        .into_iter()
+        .iter()
         .map(|column| column.caption().to_owned())
         .collect();
     assert!(
