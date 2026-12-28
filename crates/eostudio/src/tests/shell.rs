@@ -1804,7 +1804,11 @@ fn perf_save_after_one_edit_writes_one_file() {
 fn r5_visible_button(h: &mut Harness<App>, caption: &str) -> Option<Handle<Button<Msg>>> {
     h.widgets::<Button<Msg>>().into_iter().find(|button| {
         let text = h.ui()[*button].caption().replace('&', "");
-        text == caption && h.widget_rect(*button).is_some()
+        // A dialog opened by a background message has no layout until the next
+        // render: a click on its 0x0 rectangle would miss the button.
+        text == caption
+            && h.widget_rect(*button)
+                .is_some_and(|rect| rect.width > 0 && rect.height > 0)
     })
 }
 
