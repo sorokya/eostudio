@@ -483,6 +483,175 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
 }
 
 #[test]
+fn start_page_recent_documents_name_each_kind_and_show_graphics_thumbnails() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping start_page_recent_documents_name_each_kind: server data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping start_page_recent_documents_name_each_kind: client data is missing");
+        return;
+    };
+    let temp = TempDir::new("r5-start-recent-kinds");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let (gfx_file, entry_id) = project
+        .graphics
+        .files
+        .keys()
+        .find_map(|file| {
+            let ids = project.gfx_ids(file);
+            let entry = eostudio_core::gfx_lib::group_entries(file, &ids)
+                .into_iter()
+                .find(|entry| {
+                    !entry.resources.is_empty()
+                        && entry
+                            .primary_resource(file)
+                            .is_some_and(|resource| ids.contains(&resource))
+                })?;
+            Some((file.clone(), entry.id))
+        })
+        .expect("a graphics library with an entry");
+    let help_file = project
+        .client_files
+        .keys()
+        .find(|file| file.starts_with("help/") && file.ends_with(".txt"))
+        .cloned()
+        .expect("a help page in the imported client project");
+    let string_file = project
+        .client_files
+        .keys()
+        .find(|file| file.starts_with("strings/") && file.ends_with(".toml"))
+        .cloned();
+    let item_key = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .next()
+        .expect("an item");
+
+    let mut docs = vec![
+        (DocKey::Gfx(gfx_file.clone()), "Graphics"),
+        (
+            DocKey::GfxSheet {
+                file: gfx_file.clone(),
+                id: entry_id,
+            },
+            "Graphic Sheet",
+        ),
+        (
+            DocKey::GfxPaint {
+                file: gfx_file.clone(),
+                id: entry_id,
+            },
+            "Paint",
+        ),
+        (DocKey::Formulas, "Formulas"),
+        (DocKey::Schema("items".to_owned()), "Schema"),
+        (DocKey::Text(help_file), "Help Page"),
+        (
+            DocKey::Record {
+                table: "items".to_owned(),
+                key: item_key,
+            },
+            "Item",
+        ),
+    ];
+    if let Some(file) = string_file {
+        docs.push((DocKey::Text(file), "String Table"));
+    }
+    let project_key = Settings::project_key(&project_dir);
+    let mut settings = Settings {
+        reopen_last_project: false,
+        ..Default::default()
+    };
+    settings.add_recent(&project_dir.to_string_lossy());
+    let encoded: Vec<String> = docs
+        .iter()
+        .map(|(key, _)| crate::documents::encode_document_key(key))
+        .collect();
+    settings
+        .project_recent_documents
+        .insert(project_key, encoded);
+    write_settings(&config, &settings);
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_open(&mut h);
+    for (key, expected) in &docs {
+        let entry = h
+            .app()
+            .start_state
+            .model
+            .recent_docs
+            .iter()
+            .find(|entry| &entry.key == key)
+            .unwrap_or_else(|| panic!("recent document for {key:?}"));
+        assert_eq!(&entry.kind, expected, "kind for {key:?}");
+    }
+
+    // The graphics library has a ready thumbnail for the entry; a sheet or
+    // Paint document of that graphic uses it without asking for another decode.
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Gfx(
+        gfx_file.clone(),
+    ))));
+    settle(&mut h);
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::Gfx(gfx_file.clone()))
+            .and_then(|document| document.gfx.as_ref())
+            .is_some_and(|gfx| gfx.image_indices.contains_key(&entry_id)),
+        "the graphics library has a ready entry thumbnail"
+    );
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::GfxSheet {
+        file: gfx_file.clone(),
+        id: entry_id,
+    })));
+    settle(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::GfxPaint {
+        file: gfx_file.clone(),
+        id: entry_id,
+    })));
+    settle(&mut h);
+    w2_settle_thumbs(&mut h);
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    settle(&mut h);
+    let pending = h
+        .app()
+        .ref_ui
+        .service()
+        .map_or(0, |service| service.pending_len());
+    assert_eq!(pending, 0, "the Start page does not decode new thumbnails");
+    for key in [
+        DocKey::GfxSheet {
+            file: gfx_file.clone(),
+            id: entry_id,
+        },
+        DocKey::GfxPaint {
+            file: gfx_file.clone(),
+            id: entry_id,
+        },
+    ] {
+        let entry = h
+            .app()
+            .start_state
+            .model
+            .recent_docs
+            .iter()
+            .find(|entry| entry.key == key)
+            .unwrap_or_else(|| panic!("recent document for {key:?}"));
+        assert!(
+            entry.thumb_image.is_some(),
+            "{key:?} uses the ready graphics thumbnail"
+        );
+    }
+}
+
+#[test]
 fn start_page_multi_target_build_reports_each_target_truthfully() {
     let temp = TempDir::new("r5-start-multi-build");
     let config = temp.path.join("config");

@@ -14,7 +14,7 @@ use bevel::{
 };
 use eostudio::icons::{self, Icon};
 use eostudio::table_icons::table_icon_kind;
-use eostudio::thumbs::{ThumbKey, record_icon};
+use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
 use eostudio_core::project::Project;
 use eostudio_core::validate::{Problem, Severity};
 
@@ -211,17 +211,71 @@ fn document_kind(key: &DocKey) -> String {
         DocKey::Record { table, .. } => display::table_singular_title(table),
         DocKey::Map(_) => "Map".to_owned(),
         DocKey::Quest(_) => "Quest".to_owned(),
-        DocKey::Gfx(_) | DocKey::GfxSheet { .. } | DocKey::GfxPaint { .. } => {
-            display::table_singular_title("graphics")
-        }
-        DocKey::Text(file) if file.starts_with("help/") => display::table_singular_title("help"),
-        DocKey::Text(_) => display::table_singular_title("strings"),
+        DocKey::Gfx(_) => "Graphics".to_owned(),
+        DocKey::GfxSheet { .. } => "Graphic Sheet".to_owned(),
+        DocKey::GfxPaint { .. } => "Paint".to_owned(),
+        DocKey::Text(file) if file.starts_with("help/") => "Help Page".to_owned(),
+        DocKey::Text(_) => "String Table".to_owned(),
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Schema(_) => "Schema".to_owned(),
-        DocKey::GitDiff { .. } | DocKey::GitHistory { .. } => "Git".to_owned(),
-        DocKey::LossReport => "Report".to_owned(),
+        DocKey::GitDiff { .. } => "Diff".to_owned(),
+        DocKey::GitHistory { .. } => "History".to_owned(),
+        DocKey::LossReport => "Loss Report".to_owned(),
         DocKey::Compare { .. } => "Compare".to_owned(),
     }
+}
+
+/// Finds an already decoded thumbnail for a graphics entry, from the open
+/// graphics library document or thumbnails already cached by the Project tree
+/// or reference fields. Never asks the thumbnail service to decode one.
+fn ready_gfx_thumbnail(
+    app: &App,
+    project: &Project,
+    file: &str,
+    id: u32,
+) -> Option<(ThumbKey, Image)> {
+    let entry_key = ThumbKey::entry(file, id, ThumbSize::Large64);
+    if let Some(gfx) = app
+        .documents
+        .iter()
+        .filter_map(|document| document.gfx.as_ref())
+        .find(|gfx| gfx.file == file)
+        && let Some(index) = gfx.image_indices.get(&id)
+        && let Some(image) = gfx.images.get(*index)
+    {
+        return Some((entry_key, image.clone()));
+    }
+    if let Some(image) = app
+        .ref_ui
+        .service()
+        .and_then(|service| service.get(&entry_key))
+    {
+        return Some((entry_key, image));
+    }
+    let ids = project.gfx_ids(file);
+    let entry = eostudio_core::gfx_lib::group_entries(file, &ids)
+        .into_iter()
+        .find(|entry| entry.id == id)?;
+    let mut resources = Vec::new();
+    if let Some(resource) = eostudio_core::gfx_ids::icon_resource(file, i64::from(id)) {
+        resources.push(resource);
+    }
+    if let Some(resource) = entry.primary_resource(file) {
+        resources.push(resource);
+    }
+    resources.push(id);
+    resources.sort_unstable();
+    resources.dedup();
+    for resource in resources {
+        let key = ThumbKey::new(file, resource, ThumbSize::Small16);
+        if let Some(image) = app.tree.cached_thumbnail(&key) {
+            return Some((key, image));
+        }
+        if let Some(image) = app.ref_ui.service().and_then(|service| service.get(&key)) {
+            return Some((key, image));
+        }
+    }
+    None
 }
 
 fn document_icon(key: &DocKey) -> Icon {
@@ -339,33 +393,42 @@ pub fn build_model(app: &App) -> StartModel {
             if !document_key_available(project, &key) {
                 continue;
             }
-            let thumb = match &key {
+            let (thumb, thumb_image) = match &key {
                 DocKey::Record {
                     table,
                     key: record_key,
-                } => project
-                    .tables
-                    .get(table)
-                    .and_then(|records| records.get(record_key))
-                    .and_then(|record| record_icon(project, table, record))
-                    .filter(|thumb| {
-                        project
-                            .graphics
-                            .files
-                            .get(&thumb.gfx_file)
-                            .is_some_and(|gfx| gfx.bitmaps.contains_key(&thumb.resource_id))
-                    }),
-                _ => None,
-            };
-            let thumb_image = thumb.as_ref().and_then(|thumb| {
-                let service = app.ref_ui.service()?;
-                if let Some(image) = service.get(thumb) {
-                    Some(image)
-                } else {
-                    let _ = service.request(thumb.clone());
-                    None
+                } => {
+                    let thumb = project
+                        .tables
+                        .get(table)
+                        .and_then(|records| records.get(record_key))
+                        .and_then(|record| record_icon(project, table, record))
+                        .filter(|thumb| {
+                            project
+                                .graphics
+                                .files
+                                .get(&thumb.gfx_file)
+                                .is_some_and(|gfx| gfx.bitmaps.contains_key(&thumb.resource_id))
+                        });
+                    let image = thumb.as_ref().and_then(|thumb| {
+                        let service = app.ref_ui.service()?;
+                        if let Some(image) = service.get(thumb) {
+                            Some(image)
+                        } else {
+                            let _ = service.request(thumb.clone());
+                            None
+                        }
+                    });
+                    (thumb, image)
                 }
-            });
+                DocKey::GfxSheet { file, id } | DocKey::GfxPaint { file, id } => {
+                    match ready_gfx_thumbnail(app, project, file, *id) {
+                        Some((thumb, image)) => (Some(thumb), Some(image)),
+                        None => (Some(ThumbKey::entry(file, *id, ThumbSize::Large64)), None),
+                    }
+                }
+                _ => (None, None),
+            };
             recent_docs.push(RecentDocEntry {
                 name: document_title(Some(project), &key),
                 kind: document_kind(&key),
