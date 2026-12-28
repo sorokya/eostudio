@@ -126,6 +126,7 @@ pub fn show_settings_dialog(
     );
 
     let recent_group = form.add(GroupBox::new("Recent Projects").bounds(12, 178, width - 24, 174));
+    let recent_button_x = width - 24 - 12 - 96;
     let recent_list = form.add_to(
         recent_group,
         ListView::new()
@@ -133,14 +134,14 @@ pub fn show_settings_dialog(
             .accessible_name("Recent Projects")
             .row_select(true)
             .show_header(false)
-            .column(Column::new("Project").width(492))
+            .column(Column::new("Project").width(recent_button_x - 8 - 12))
             .items(recent_items(&settings.recent_projects))
-            .bounds(12, 24, 500, 116),
+            .bounds(12, 24, recent_button_x - 8 - 12, 116),
     );
     form.add_to(
         recent_group,
         Button::new("&Clear Recent")
-            .bounds(520, 24, 96, 23)
+            .bounds(recent_button_x, 24, 96, 23)
             .on_click(Msg::Work(WorkMsg::SettingsClearRecent)),
     );
     form.add_to(

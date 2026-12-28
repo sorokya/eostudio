@@ -1064,6 +1064,50 @@ fn shell_and_dialog_captions_are_title_case_with_unicode_ellipsis() {
 }
 
 #[test]
+fn options_clear_recent_stays_inside_its_group_frame() {
+    let temp = TempDir::new("ux-options-clear-recent");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config directory");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    maximize_main_form(&mut h);
+    settle(&mut h);
+    h.send(Msg::Menu(crate::msg::MenuMsg::Options));
+    settle(&mut h);
+    assert!(h.app().settings_dialog.is_some(), "Options dialog opened");
+    let clear = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .find(|button| h.ui()[*button].caption().replace('&', "") == "Clear Recent")
+        .expect("Clear Recent button");
+    let group = h
+        .widgets::<bevel::GroupBox>()
+        .into_iter()
+        .find(|group| h.ui()[*group].caption() == "Recent Projects")
+        .expect("Recent Projects group");
+    let clear_rect = h.widget_rect(clear).expect("Clear Recent rect");
+    let group_rect = h.widget_rect(group).expect("Recent Projects rect");
+    assert!(
+        clear_rect.right() <= group_rect.right() - 8,
+        "Clear Recent stays clear of the group frame: button {clear_rect:?}, group {group_rect:?}"
+    );
+    assert!(
+        clear_rect.x >= group_rect.x + 8
+            && clear_rect.y >= group_rect.y + 8
+            && clear_rect.bottom() <= group_rect.bottom() - 8,
+        "Clear Recent has a margin on every side: button {clear_rect:?}, group {group_rect:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    if h.app().settings_dialog.is_some() {
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::SettingsResult(bevel::ModalResult::Cancel),
+        ));
+        settle(&mut h);
+    }
+}
+
+#[test]
 #[ignore = "UX words screenshot tour (writes PNGs to target/review; run with --ignored)"]
 fn ux_words_screenshots() {
     let Some(_) = eostudio_testdata::server() else {
