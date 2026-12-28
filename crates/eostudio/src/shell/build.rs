@@ -544,13 +544,13 @@ fn run_import_job(
     let start = Instant::now();
     let problems = validate::validate(&project, &refs);
     let validate_ms = start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-    let linkable_numbers = eostudio_core::link::linkable_count(&project);
+    let linkable = eostudio_core::link::linkable_summary(&project);
     let open = OpenProject {
         path: target,
         project: std::sync::Arc::new(project),
         refs: std::sync::Arc::new(refs),
         problems,
-        linkable_numbers,
+        linkable,
         load_ms: 0,
         validate_ms,
     };

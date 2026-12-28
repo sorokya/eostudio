@@ -15,9 +15,33 @@ use crate::edit::{Command, FieldPath, RecordRef};
 use crate::keys::{Key, plain_map_name, plain_record_name};
 use crate::map_model::map_display_name;
 use crate::project::{Project, QuestSource};
-use crate::quest::{convert_numbers_to_refs_counted, language_dialect, quest_source_name};
+use crate::quest::{convert_numbers_to_refs_entries, language_dialect, quest_source_name};
 use crate::record::{Record, RefValue, Value};
 use crate::schema::{Field, FieldRef, FieldType, Role, Schema};
+
+/// One kind of record that holds linkable numbers, for the open-project question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkableKind {
+    pub table: String,
+    pub label: String,
+    pub count: usize,
+}
+
+/// A cheap background summary of what a linking pass would link right now: the
+/// total count, the count by source kind and a digest of the sorted places and
+/// numbers for remembering a declined offer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkableSummary {
+    pub total: usize,
+    pub kinds: Vec<LinkableKind>,
+    pub digest: String,
+}
+
+impl LinkableSummary {
+    pub fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+}
 
 /// A numeric reference that still points at no record after linking.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,8 +136,7 @@ impl LinkReport {
         self.quest_entries += other.quest_entries;
     }
 
-    /// Plain summary for the import report and the Link Numbers to Records
-    /// command, for example `Linked 84 NPCs, 12 inns, 8 items and 126 quest entries`.
+    /// Plain summary for the import report and the Link Records command, for example `Linked 84 NPCs, 12 inns, 8 items and 126 quest entries`.
     pub fn summary(&self) -> String {
         if self.is_empty() {
             return "Everything is already linked".to_owned();
@@ -320,6 +343,7 @@ struct Plan {
     linked: BTreeMap<String, usize>,
     linked_records: BTreeMap<String, BTreeSet<String>>,
     labels: BTreeMap<String, TableLabel>,
+    linkable_places: Vec<String>,
     quest_entries: usize,
     dangling: Vec<PendingDangling>,
     dangling_refs: Vec<DanglingRef>,
@@ -376,7 +400,7 @@ impl<'a> Planner<'a> {
         self.target_exists(table, &key).then_some(key)
     }
 
-    fn record_linked(&mut self, table: &str, record_id: &str) {
+    fn record_linked(&mut self, table: &str, record_id: &str, path: &str, id: u32) {
         *self.plan.linked.entry(table.to_owned()).or_insert(0) += 1;
         self.plan
             .linked_records
@@ -387,6 +411,9 @@ impl<'a> Planner<'a> {
             .labels
             .entry(table.to_owned())
             .or_insert_with(|| table_labels(self.project, table));
+        self.plan
+            .linkable_places
+            .push(format!("{table}:{record_id}:{path}={id}"));
     }
 
     fn record_dangling(
@@ -481,7 +508,7 @@ impl<'a> Planner<'a> {
             match value {
                 Value::Ref(RefValue::Dangling(id)) if *id > 0 => {
                     if let Some(key) = self.key_for_id(&target_table, *id) {
-                        self.record_linked(source_table, record_id);
+                        self.record_linked(source_table, record_id, path, *id);
                         Value::Ref(RefValue::Key(key))
                     } else {
                         // Quest NPC behaviour ids are free rule ids when no
@@ -503,7 +530,7 @@ impl<'a> Planner<'a> {
                     if let Ok(id) = u32::try_from(*number)
                         && let Some(key) = self.key_for_id(&target_table, id)
                     {
-                        self.record_linked(source_table, record_id);
+                        self.record_linked(source_table, record_id, path, id);
                         return Value::Ref(RefValue::Key(key));
                     }
                     if let Ok(id) = u32::try_from(*number)
@@ -578,7 +605,12 @@ impl<'a> Planner<'a> {
                                     match element {
                                         Value::Ref(RefValue::Dangling(id)) if *id > 0 => {
                                             if let Some(key) = self.key_for_id(table, *id) {
-                                                self.record_linked(source_table, record_id);
+                                                self.record_linked(
+                                                    source_table,
+                                                    record_id,
+                                                    &element_path,
+                                                    *id,
+                                                );
                                                 Value::Ref(RefValue::Key(key))
                                             } else {
                                                 self.record_dangling(
@@ -598,7 +630,12 @@ impl<'a> Planner<'a> {
                                             if let Ok(id) = u32::try_from(*number)
                                                 && let Some(key) = self.key_for_id(table, id)
                                             {
-                                                self.record_linked(source_table, record_id);
+                                                self.record_linked(
+                                                    source_table,
+                                                    record_id,
+                                                    &element_path,
+                                                    id,
+                                                );
                                                 Value::Ref(RefValue::Key(key))
                                             } else {
                                                 if let Ok(id) = u32::try_from(*number) {
@@ -807,10 +844,19 @@ impl<'a> Planner<'a> {
                 continue;
             };
             let dialect = language_dialect(old.dialect);
-            let (text, entries) =
-                convert_numbers_to_refs_counted(&old.text, dialect, &project.quest_catalog, &env);
+            let (text, numbers) =
+                convert_numbers_to_refs_entries(&old.text, dialect, &project.quest_catalog, &env);
+            let entries = numbers.len();
             if entries == 0 || text == old.text {
                 continue;
+            }
+            for number in &numbers {
+                self.plan.linkable_places.push(format!(
+                    "quests:{}:{}={}",
+                    key.as_str(),
+                    number.offset,
+                    number.id
+                ));
             }
             let new = QuestSource {
                 dialect: old.dialect,
@@ -990,6 +1036,64 @@ fn report_from(plan: &Plan) -> LinkReport {
 pub fn linkable_count(project: &Project) -> usize {
     let plan = plan_project(project);
     plan.linked.values().sum::<usize>() + plan.quest_entries
+}
+
+fn capitalize_label(label: &str) -> String {
+    let mut chars = label.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut out = first.to_uppercase().collect::<String>();
+            out.push_str(chars.as_str());
+            out
+        }
+        None => String::new(),
+    }
+}
+
+/// Summarises what a linking pass would link right now: total references, up
+/// to one count per source kind and a digest over the sorted places and numbers.
+pub fn linkable_summary(project: &Project) -> LinkableSummary {
+    let plan = plan_project(project);
+    let total = plan.linked.values().sum::<usize>() + plan.quest_entries;
+    let mut kinds: Vec<LinkableKind> = plan
+        .linked
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .map(|(table, count)| {
+            let label = table_labels(project, table).plural;
+            LinkableKind {
+                table: table.clone(),
+                label: capitalize_label(&label),
+                count: *count,
+            }
+        })
+        .collect();
+    if plan.quest_entries > 0 {
+        kinds.push(LinkableKind {
+            table: "quests".to_owned(),
+            label: "Quests".to_owned(),
+            count: plan.quest_entries,
+        });
+    }
+    kinds.sort_by(|left, right| {
+        right
+            .count
+            .cmp(&left.count)
+            .then_with(|| left.label.cmp(&right.label))
+            .then_with(|| left.table.cmp(&right.table))
+    });
+    let mut places = plan.linkable_places;
+    places.sort();
+    let digest = if places.is_empty() {
+        String::new()
+    } else {
+        crate::project::hash_bytes(places.join("\n").as_bytes())
+    };
+    LinkableSummary {
+        total,
+        kinds,
+        digest,
+    }
 }
 
 /// Links unresolved numbers in the whole project to record keys and returns

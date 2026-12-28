@@ -308,6 +308,10 @@ fn open_link_undo_fixture(
     let form = h.app().form;
     h.ui().set_form_size(form, size.0 as i32, size.1 as i32);
     let _ = h.render();
+    if r7_link_prompt_form(&mut h).is_some() {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+    }
     let npc_doc = DocKey::Record {
         table: "npcs".to_owned(),
         key: Key::new("witch").unwrap(),
@@ -952,4 +956,178 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
         );
         save_app_screenshot(&mut h, &format!("r6-import-report-details-{label}.png"));
     }
+}
+
+fn r7_link_prompt_form(h: &mut Harness<App>) -> Option<bevel::FormId> {
+    let main = h.app().form;
+    let buttons = h.widgets::<Button<Msg>>();
+    let ui = h.ui();
+    buttons.into_iter().find_map(|button| {
+        let form = ui.form_of(button)?;
+        (form != main
+            && ui.form_caption(form) == Some("Link Records")
+            && ui[button].caption().replace('&', "") == "Yes")
+            .then_some(form)
+    })
+}
+
+fn r7_dialog_text(h: &mut Harness<App>, form: bevel::FormId) -> String {
+    let labels = h.widgets::<Label>();
+    let ui = h.ui();
+    labels
+        .into_iter()
+        .filter(|label| ui.form_of(*label) == Some(form))
+        .map(|label| ui[label].caption().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn r7_wait_for_open(h: &mut Harness<App>) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let _ = h.render();
+}
+
+#[test]
+fn r7_link_question_yes_links_everything_in_one_undo_step() {
+    let temp = TempDir::new("r7-link-yes");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+
+    let form = r7_link_prompt_form(&mut h).expect("the Link Records question opens");
+    assert_eq!(h.ui().form_caption(form), Some("Link Records"));
+    let text = r7_dialog_text(&mut h, form);
+    assert!(
+        text.contains("3 references in this project are stored as plain numbers"),
+        "{text}"
+    );
+    assert!(
+        text.contains("but they match existing records. Link them now? You can undo this."),
+        "{text}"
+    );
+    assert!(
+        text.contains("NPCs: 1") && text.contains("Quests: 1") && text.contains("Items: 1"),
+        "the question names the kinds: {text}"
+    );
+    save_app_screenshot(&mut h, "r7-link-box-1024x768.png");
+
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "Enter is Yes and closes the question"
+    );
+
+    let open = h.app().open.as_ref().expect("open project");
+    assert_eq!(
+        open.project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+        Value::Ref(RefValue::Key(Key::new("witch").unwrap()))
+    );
+    assert_eq!(
+        open.project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Key(Key::new("priest").unwrap()))
+    );
+    assert!(quest_text(&h).contains("StartQuest( @quest:tutorial )"));
+    assert!(
+        open.project.is_dirty(),
+        "linking leaves the project unsaved"
+    );
+    assert_eq!(
+        h.app().project_undo.undo_command().map(Command::label),
+        Some("Link Records".to_owned())
+    );
+    let message = status_message_text(&mut h);
+    assert!(message.starts_with("Linked "), "status summary: {message}");
+    let output = h.app().output_lines.join("\n");
+    assert!(output.contains(&message), "Output summary: {output}");
+
+    // One undo brings every linked value back.
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    let open = h.app().open.as_ref().expect("open project");
+    assert_eq!(
+        open.project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+        Value::Ref(RefValue::Dangling(14))
+    );
+    assert_eq!(
+        open.project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Dangling(2))
+    );
+    assert!(quest_text(&h).contains("StartQuest( 7 )"));
+    assert!(
+        !open.project.is_dirty(),
+        "one undo returns to the saved state"
+    );
+}
+
+#[test]
+fn r7_link_question_waits_behind_recovery_question() {
+    let temp = TempDir::new("r7-link-recovery");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_some(),
+        "the link question opens first"
+    );
+
+    // Make an unsaved edit and simulate a crash so the next open asks to restore.
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: Key::new("sword").unwrap(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: item_doc,
+        path: FieldPath::new("name"),
+        value: "Recovered Sword".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
+    h.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
+    let _ = h.render();
+    drop(h);
+    drop(hooks);
+
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(h.app().recovery_has_offer(), "recovery asks first");
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "the link question is not on top of the recovery question"
+    );
+
+    // Enter restores; the link question then appears.
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        while h.wait_for_message(Duration::ZERO) {}
+        let _ = h.render();
+        if !h.app().recovery_has_offer() && r7_link_prompt_form(&mut h).is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the link question follows once the recovery question is answered"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+    assert!(r7_link_prompt_form(&mut h).is_some());
+    drop(hooks);
+    drop(temp);
 }

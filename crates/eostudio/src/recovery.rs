@@ -841,8 +841,9 @@ fn restore_offer(app: &mut App, ui: &mut Ui<Msg>, offer: RestoreOffer) {
         .as_ref()
         .map(|open| validate::validate(&open.project, &open.refs));
     if let Some(problems) = problems {
+        app.clear_link_prompt(ui);
         app.load_problems(ui, problems, 0, 0);
-        app.refresh_linkable_numbers_background(ui);
+        app.refresh_linkable_numbers_background(ui, true);
     }
     app.refresh_after_recovery_restore(ui);
     let noun = if restored == 1 { "item" } else { "items" };
