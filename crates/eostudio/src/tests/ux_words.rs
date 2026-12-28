@@ -609,9 +609,12 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
                 .filter(|row| row.description.starts_with("Warp to "))
             {
                 assert!(
-                    row.caption.starts_with('(') && row.caption.contains("Warp to "),
-                    "warp caption leads with tile: {:?}",
-                    row.caption
+                    row.caption.starts_with("Warp to ")
+                        && row.detail().starts_with('(')
+                        && row.detail().contains(", "),
+                    "warp caption names the destination and detail holds the tile: {:?} / {:?}",
+                    row.caption,
+                    row.detail()
                 );
                 assert!(
                     !row.caption.contains("map_") && !row.description.contains("map_"),

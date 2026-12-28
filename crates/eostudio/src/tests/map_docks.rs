@@ -53,6 +53,71 @@ fn write_music_toml(project_dir: &Path, id: i32, name: &str) {
 }
 
 #[test]
+fn r5_entity_list_rows_use_one_format_and_refill_time_shows_seconds() {
+    let Some((_h, _temp, _hooks, project)) = open_review_project("r5-entity-format", 1024, 768)
+    else {
+        eprintln!("skipping r5_entity_list_rows_use_one_format: test data is missing");
+        return;
+    };
+    let schema = project.map_schema().expect("maps schema");
+    let chests = schema.entity_layer("chests").expect("chests layer");
+    let time = chests
+        .fields
+        .iter()
+        .find(|field| field.name == "time")
+        .expect("chest time field");
+    let unit = time.hints.unit.as_deref().unwrap_or("");
+    assert!(
+        unit.contains("periods") && unit.contains("78 s"),
+        "Refill time spells out what a period is in seconds: {unit:?}"
+    );
+
+    let mut saw_warp = false;
+    let mut saw_stack = false;
+    for map in project.map_documents.values() {
+        for row in entity_list::collect_entities(&project, map, schema) {
+            if let Some((x, y)) = row.coord {
+                assert_eq!(
+                    row.detail(),
+                    format!("({x}, {y})"),
+                    "every Entity List row shows its tile in one format: {:?}",
+                    row.caption
+                );
+            } else {
+                assert_eq!(row.detail(), "No tile");
+            }
+            assert!(
+                !row.caption.starts_with('('),
+                "no row puts the coordinate in front of the caption: {:?}",
+                row.caption
+            );
+            let is_warp = row.layer_label == "Warps";
+            if is_warp {
+                saw_warp = true;
+                assert!(
+                    row.caption.starts_with("Warp"),
+                    "warp captions name the destination: {:?}",
+                    row.caption
+                );
+            }
+            if row.caption.contains(" more") {
+                saw_stack = true;
+                assert!(
+                    row.caption.contains(" more NPC")
+                        || row.caption.contains(" more item")
+                        || row.caption.contains(" more warp")
+                        || row.caption.contains(" more sign"),
+                    "stack caption names what is stacked: {:?}",
+                    row.caption
+                );
+            }
+        }
+    }
+    assert!(saw_warp, "fixture has warp rows");
+    let _ = saw_stack;
+}
+
+#[test]
 fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping M7 C entity list test: test data is missing");
@@ -87,11 +152,11 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
         "warp rows use plain text, never a missing arrow glyph"
     );
     assert!(
-        warp_row.caption.starts_with('(')
-            && warp_row.caption.contains("Warp to ")
+        warp_row.caption.starts_with("Warp to ")
             && warp_row.caption.chars().count() <= 44
-            && warp_row.detail().is_empty(),
-        "warp row caption leads with its source tile and names the destination: {:?} / {:?}",
+            && warp_row.detail().starts_with('(')
+            && warp_row.detail().contains(", "),
+        "warp row names the destination and shows its source tile in the common detail format: {:?} / {:?}",
         warp_row.caption,
         warp_row.detail()
     );

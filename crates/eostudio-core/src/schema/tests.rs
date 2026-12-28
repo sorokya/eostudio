@@ -1070,7 +1070,7 @@ fn preset_time_fields_have_units_and_mention_each_server() {
         }
 
         let maps = table("maps");
-        for (layer_key, expected_unit) in [("spawns", "s"), ("chests", "periods")] {
+        for (layer_key, expected_unit) in [("spawns", "s"), ("chests", "periods × 78 s")] {
             let layer = maps.entity_layer(layer_key).expect("map entity layer");
             let time = layer
                 .fields

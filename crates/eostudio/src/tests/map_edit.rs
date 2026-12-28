@@ -1795,7 +1795,7 @@ fn fb_mapdata_warp_and_chest_forms() {
         .iter()
         .find(|field| field.name == "time")
         .expect("chest time field");
-    assert_eq!(time_field.hints.unit.as_deref(), Some("periods"));
+    assert_eq!(time_field.hints.unit.as_deref(), Some("periods × 78 s"));
     let gold_key = Key::new("gold").expect("gold key");
     send_edit(
         &mut h,
@@ -2498,7 +2498,7 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
     reveal_palette_widget(&mut h, scroll, links["chests|item"], "chest Item");
     reveal_palette_label(&mut h, scroll, "Refill time:");
     reveal_palette_widget(&mut h, scroll, ints["time"], "chest Refill time");
-    reveal_palette_label(&mut h, scroll, "periods");
+    reveal_palette_label(&mut h, scroll, "periods × 78 s");
     reveal_palette_label(&mut h, scroll, "Amount:");
     reveal_palette_widget(&mut h, scroll, ints["amount"], "chest Amount");
 
@@ -2825,7 +2825,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             "Item:",
             "Amount:",
             "Refill time:",
-            "periods",
+            "periods × 78 s",
             "0\u{2013}64,008",
         ] {
             assert!(

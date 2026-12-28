@@ -821,7 +821,7 @@ min = 0
 max = 64008
 default = 0
 label = "Refill time"
-unit = "periods"
+unit = "periods × 78 s"
 help = "Time until a slot refills. The original server counts periods (about 78 seconds each), EOSERV and REOSERV count minutes, and the game client ignores it."
 
 [[map.entity_layers.fields]]
