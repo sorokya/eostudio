@@ -649,6 +649,7 @@ impl Application for App {
             last_recent_document: None,
             #[cfg(test)]
             start_refresh_count: 0,
+            #[cfg(test)]
             settings_save_count: 0,
             new_project_dialog: None,
             import_dialog: None,

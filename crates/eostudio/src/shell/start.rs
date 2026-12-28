@@ -1055,10 +1055,7 @@ pub fn layout_and_apply(
         } else {
             let capacity =
                 ((h - fixed + LINK_GAP) / stride).max(START_PROBLEM_ROWS as i32) as usize;
-            total_problem_rows
-                .min(capacity)
-                .max(START_PROBLEM_ROWS)
-                .min(START_PROBLEM_MAX_ROWS)
+            total_problem_rows.min(capacity).max(START_PROBLEM_ROWS)
         };
         let count_captions = [
             format!("Errors ({})", model.error_count),
@@ -1216,24 +1213,24 @@ pub fn apply_model(ui: &mut Ui<Msg>, page: &StartPage, model: &StartModel, geom:
     ui[page.warning_link].set_enabled(model.warning_count > 0);
     ui[page.info_link].set_enabled(model.info_count > 0);
     for (index, link) in page.problem_links.iter().enumerate() {
-        if index < geom.problem_visible_rows {
-            if let Some(problem) = model.problem_rows.get(index) {
-                let caption = fit_text(
-                    ui,
-                    &format!("{}: {}", problem.location, problem.message),
-                    geom.problem_link_width,
-                );
-                ui[*link].set_caption(caption);
-                let icon = match problem.severity {
-                    Severity::Error => Icon::Error,
-                    Severity::Warning => Icon::Warning,
-                    Severity::Info => Icon::Info,
-                };
-                ui[*link].set_image(Some(icons::image(icon)));
-                ui[*link].set_visible(true);
-                ui[*link].set_tab_stop(true);
-                continue;
-            }
+        if index < geom.problem_visible_rows
+            && let Some(problem) = model.problem_rows.get(index)
+        {
+            let caption = fit_text(
+                ui,
+                &format!("{}: {}", problem.location, problem.message),
+                geom.problem_link_width,
+            );
+            ui[*link].set_caption(caption);
+            let icon = match problem.severity {
+                Severity::Error => Icon::Error,
+                Severity::Warning => Icon::Warning,
+                Severity::Info => Icon::Info,
+            };
+            ui[*link].set_image(Some(icons::image(icon)));
+            ui[*link].set_visible(true);
+            ui[*link].set_tab_stop(true);
+            continue;
         }
         ui[*link].set_visible(false);
         ui[*link].set_tab_stop(false);

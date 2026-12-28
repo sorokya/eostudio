@@ -355,7 +355,7 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
     let wide = width >= 1500;
     let col_count = if wide { 3 } else { 1 };
     // Keep the whole page a readable width on very wide windows, centred.
-    let block_w = (width - MARGIN * 2).min(1200).max(280);
+    let block_w = (width - MARGIN * 2).clamp(280, 1200);
     let block_x = MARGIN + ((width - MARGIN * 2 - block_w).max(0) / 2);
     let col_w = if wide {
         ((block_w - GAP * (col_count - 1)) / col_count).max(200)
