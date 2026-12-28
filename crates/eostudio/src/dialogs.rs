@@ -3688,9 +3688,7 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
     }
     ui[dialog.copy_radio].set_enabled(dialog.copy_from.is_some());
 
-    let files_ready;
-    let files_caption;
-    if dialog.sheet_mode {
+    let (files_ready, files_caption) = if dialog.sheet_mode {
         if let Some(label) = dialog.template_label {
             let assigned = dialog.sheet_slot_assignments.iter().any(Option::is_some);
             let shown = if assigned {
@@ -3870,8 +3868,7 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
         if !valid {
             caption.push_str("\nChoose an available entry id.");
         }
-        files_ready = has_template && image_ok;
-        files_caption = caption;
+        (has_template && image_ok, caption)
     } else {
         if let Ok(id) = parsed
             && id > 0
@@ -3969,9 +3966,8 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
                 "Choose a file for the entry.".to_owned()
             }
         };
-        files_ready = all_prepared;
-        files_caption = caption;
-    }
+        (all_prepared, caption)
+    };
 
     let (panel_bottom, show_blank, show_copy, show_files) = match dialog.source {
         GfxAddSource::Blank => (GFX_ADD_BLANK_BOTTOM, true, false, false),

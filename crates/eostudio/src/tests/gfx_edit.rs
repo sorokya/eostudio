@@ -3239,8 +3239,8 @@ fn r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help() {
         (copied.width(), copied.height()),
         original_format_size(&h, "gfx003", tile)
     );
-    let replacement = bevel::Image::from_rgba(4, 3, vec![10, 20, 30, 255].repeat(12))
-        .expect("replacement picture");
+    let replacement =
+        bevel::Image::from_rgba(4, 3, [10, 20, 30, 255].repeat(12)).expect("replacement picture");
     h.set_clipboard_image(replacement);
     h.press_key(InputKey::Char('v'), Modifiers::CTRL);
     let _ = h.render();
