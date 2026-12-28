@@ -6219,7 +6219,7 @@ impl App {
             let caption = old
                 .editor
                 .as_ref()
-                .map(|editor| editor.active_tab_caption())
+                .map(|editor| editor.active_tab_base_caption())
                 .filter(|caption| !caption.is_empty());
             ui.remove_panel(old.panel);
             let Some(mut new_document) = self.build_record_document(ui, &key) else {
@@ -7387,7 +7387,7 @@ impl App {
                 record_editor::select_tab(ui, editor, &open.project, index);
                 if let Some(table) = table {
                     self.remembered_tabs
-                        .insert(table, editor.active_tab_caption());
+                        .insert(table, editor.active_tab_base_caption());
                     if let Some(key) = self.current_project_key.clone() {
                         let tabs = self.remembered_tabs.clone();
                         self.settings.set_tabs(&key, tabs);

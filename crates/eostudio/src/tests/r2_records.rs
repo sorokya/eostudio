@@ -555,7 +555,7 @@ fn r2_records_attached_tabs_always_show_and_first_edit_creates_record() {
     let editor = w2_editor(&h, &doc);
     let tabs = editor.tab_captions();
     assert!(
-        tabs.iter().any(|tab| tab == "Drops"),
+        tabs.iter().any(|tab| tab.starts_with("Drops (")),
         "Drops tab always shows: {tabs:?}"
     );
     assert!(
@@ -1115,6 +1115,156 @@ fn r2_records_returning_to_a_tab_restores_field_cell_caret_and_scroll() {
             Some((rows - 1, 1)),
             "returning restores the grid cell"
         );
+    }
+}
+
+fn has_horizontal_scrollbar(
+    h: &mut Harness<App>,
+    scroll: bevel::Handle<bevel::ScrollBox>,
+    container: bevel::Handle<bevel::Panel>,
+) -> bool {
+    let scroll_rect = h.widget_rect(scroll).expect("scroll box visible");
+    let content_rect = h.widget_rect(container).expect("scroll content visible");
+    let bar = h.ui().theme_metrics().scrollbar_size.max(0);
+    let inner_w = scroll_rect.width - 4;
+    let inner_h = scroll_rect.height - 4;
+    let (mut v, mut hbar) = (false, false);
+    for _ in 0..2 {
+        v = content_rect.height > inner_h - if hbar { bar } else { 0 };
+        hbar = content_rect.width > inner_w - if v { bar } else { 0 };
+    }
+    hbar
+}
+
+#[test]
+fn r2_review_drops_tab_count_frameless_empty_text_and_no_sideways_scroll() {
+    for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some((mut h, _temp, _hooks)) =
+            open_r2_project(&format!("r2-review-drops-{size}"), width, height)
+        else {
+            eprintln!(
+                "skipping r2_review_drops_tab_count_frameless_empty_text_and_no_sideways_scroll: test data is missing"
+            );
+            return;
+        };
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let drops_schema = project.schema("drops").expect("drops schema").clone();
+        let drops_field = drops_schema
+            .fields
+            .iter()
+            .find(|field| matches!(field.ty, FieldType::List { .. }))
+            .expect("drops list field");
+        let empty_npc = project
+            .tables
+            .get("npcs")
+            .expect("npcs")
+            .iter()
+            .find_map(|(key, record)| {
+                (drops_field.applies_to(record)
+                    && project
+                        .attached
+                        .get("drops")
+                        .and_then(|owners| owners.get(key))
+                        .and_then(|records| records.first())
+                        .and_then(|record| record.get("drops"))
+                        .is_none_or(|value| matches!(value, Value::List(rows) if rows.is_empty())))
+                .then(|| key.clone())
+            })
+            .unwrap_or_else(|| {
+                project
+                    .tables
+                    .get("npcs")
+                    .and_then(|records| records.keys().next().cloned())
+                    .expect("an NPC")
+            });
+        let doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: empty_npc,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        settle(&mut h);
+        let drops_index = w2_editor(&h, &doc)
+            .tab_captions()
+            .iter()
+            .position(|caption| caption.starts_with("Drops"))
+            .expect("Drops tab exists");
+        h.send(Msg::Editor(EditorMsg::TabSelected {
+            doc: doc.clone(),
+            index: drops_index,
+        }));
+        settle(&mut h);
+        {
+            let editor = w2_editor(&h, &doc);
+            assert_eq!(
+                editor.active_tab_caption(),
+                "Drops (0)",
+                "{size}: the Drops tab shows its row count"
+            );
+            let tab = &editor.tab_layouts[drops_index];
+            let section = &tab.sections[0];
+            assert_eq!(section.caption, "Drops", "{size}: no bare count caption");
+            assert!(
+                !h.ui()[section.group].is_framed(),
+                "{size}: Drops uses the frameless list group"
+            );
+            let cell = match &section.items[0] {
+                crate::editor::record::TabItem::List(cell) => cell,
+                _ => panic!("Drops contains a list"),
+            };
+            let empty = cell.empty_label.expect("empty drops label");
+            assert!(h.ui()[empty].is_visible());
+            assert_eq!(
+                h.ui()[empty].caption(),
+                "No drops yet. Add a row, or paste rows from a spreadsheet.",
+                "{size}: empty text names the schema noun"
+            );
+            let scroll = editor.scroll;
+            let container = tab.container;
+            assert!(
+                !has_horizontal_scrollbar(&mut h, scroll, container),
+                "{size}: Drops has no sideways scrollbar: scroll {:?}, content {:?}",
+                h.widget_rect(scroll),
+                h.widget_rect(container)
+            );
+        }
+        if size == "1024x768" {
+            let general_index = w2_editor(&h, &doc)
+                .tab_captions()
+                .iter()
+                .position(|caption| caption == "General")
+                .expect("General tab exists");
+            h.send(Msg::Editor(EditorMsg::TabSelected {
+                doc: doc.clone(),
+                index: general_index,
+            }));
+            settle(&mut h);
+            let editor = w2_editor(&h, &doc);
+            let scroll = editor.scroll;
+            let container = editor.tab_layouts[general_index].container;
+            assert!(
+                !has_horizontal_scrollbar(&mut h, scroll, container),
+                "{size}: General fits its page without a sideways scrollbar: scroll {:?}, content {:?}",
+                h.widget_rect(scroll),
+                h.widget_rect(container)
+            );
+
+            // Adding the first row updates the tab count.
+            h.send(Msg::Editor(EditorMsg::TabSelected {
+                doc: doc.clone(),
+                index: drops_index,
+            }));
+            settle(&mut h);
+            h.send(Msg::Editor(EditorMsg::InsertRow {
+                doc: doc.clone(),
+                path: FieldPath::new("drops[0].drops"),
+            }));
+            settle(&mut h);
+            assert_eq!(
+                w2_editor(&h, &doc).active_tab_caption(),
+                "Drops (1)",
+                "the Drops tab count follows the rows"
+            );
+        }
     }
 }
 

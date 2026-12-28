@@ -729,6 +729,8 @@ pub(crate) enum ReferenceListRow {
 #[derive(Debug, Clone)]
 pub(crate) struct TabLayout {
     pub(crate) caption: String,
+    /// The tab caption without its dynamic row count.
+    pub(crate) base_caption: String,
     pub(crate) description: String,
     /// `None` for the single no-tab page (classes, inns, skill masters).
     pub(crate) sheet: Option<Handle<TabSheet>>,
@@ -872,11 +874,19 @@ impl RecordEditor {
         )
     }
 
+    /// The caption of the active tab without its dynamic row count.
+    pub fn active_tab_base_caption(&self) -> String {
+        self.tab_layouts
+            .get(self.active_tab)
+            .map(|tab| tab.base_caption.clone())
+            .unwrap_or_default()
+    }
+
     /// The scroll box of a named tab, for tests and navigation.
     pub fn tab_scroll(&self, caption: &str) -> Option<Handle<ScrollBox>> {
         self.tab_layouts
             .iter()
-            .find(|tab| tab.caption == caption)
+            .find(|tab| tab.caption == caption || tab.base_caption == caption)
             .map(|tab| tab.scroll)
     }
 
@@ -2200,6 +2210,7 @@ pub(crate) fn create_page(
     let index = editor.tab_layouts.len();
     editor.tab_layouts.push(TabLayout {
         caption: caption.to_owned(),
+        base_caption: caption.to_owned(),
         description,
         sheet,
         scroll,
@@ -3590,11 +3601,8 @@ fn build_list_cell(
         }
     }
 
-    let empty_text = if help.is_empty() {
-        "No rows yet. Use Add or paste rows from a spreadsheet to add one.".to_owned()
-    } else {
-        format!("{help}\nUse Add or paste rows from a spreadsheet to add one.")
-    };
+    let noun = field_label(field).to_lowercase();
+    let empty_text = format!("No {noun} yet. Add a row, or paste rows from a spreadsheet.");
     let empty_label = Some(
         ui.add(
             group,
@@ -4597,12 +4605,12 @@ pub fn build_record_editor(
                         }
                     } else {
                         list_pages.push(PageSpec {
-                            caption,
+                            caption: caption.clone(),
                             description,
                             scalar_tab: false,
                             master_detail: None,
                             sections: vec![SectionSpec {
-                                caption: String::new(),
+                                caption,
                                 fields: vec![field.clone()],
                             }],
                         });
@@ -4772,11 +4780,17 @@ pub fn build_record_editor(
             let group_help = attached_schema
                 .group(&group_name)
                 .and_then(|group| group.help.as_deref());
+            let list_only = attached_schema
+                .fields
+                .iter()
+                .filter(|field| !hidden_field(field, true))
+                .all(|field| matches!(field.ty, FieldType::List { .. }));
+            let section_caption = if list_only { caption.as_str() } else { "" };
             let section_index = add_section(
                 ui,
                 &mut editor,
                 page_index,
-                "",
+                section_caption,
                 group_help,
                 &attached_schema.table,
                 &group_name,
@@ -5307,7 +5321,12 @@ pub fn layout_editor_in(
     let cols = 3;
     // The visible tab page's scroll box sets the height budget for list tabs.
     // When this runs before the first layout, fall back to the root panel size.
-    let tab_strip = if editor.pages.is_some() { 28 } else { 0 };
+    let metrics = ui.theme_metrics();
+    let tab_strip = if editor.pages.is_some() {
+        metrics.tab_top + metrics.tab_height + 2 * metrics.tab_page_inset
+    } else {
+        0
+    };
     let max_tab_height = available_height
         .filter(|height| *height > 80)
         .map(|height| (height - header_height - help_height - tab_strip - 4).max(60))
@@ -5324,8 +5343,13 @@ pub fn layout_editor_in(
     // its vertical scroll bar is really shown; tabs keep the full width when
     // their content fits.
     let scroll_border = 4;
-    let scroll_bar = ui.theme_metrics().scrollbar_size.max(0);
-    let full_content_width = (width - scroll_border).max(120);
+    let scroll_bar = metrics.scrollbar_size.max(0);
+    let page_inset = if editor.pages.is_some() {
+        2 * metrics.tab_page_inset.max(0)
+    } else {
+        0
+    };
+    let full_content_width = (width - page_inset - scroll_border).max(120);
     let tab_count = editor.tab_layouts.len();
     for index in 0..tab_count {
         layout_tab(ui, editor, index, full_content_width, cols, max_tab_height);
@@ -6223,6 +6247,11 @@ fn layout_tab(
     let single_list_fill = tab.sections.len() == 1
         && tab.sections[0].items.len() == 1
         && matches!(tab.sections[0].items[0], TabItem::List(_));
+    if single_list_fill {
+        for section in &tab.sections {
+            ui[section.group].set_framed(false);
+        }
+    }
     // References live in the Record header panel, so tab pages have no footer.
     let footer_height = 0;
 
@@ -7279,7 +7308,7 @@ pub fn select_tab_by_caption(
     let Some(index) = editor
         .tab_layouts
         .iter()
-        .position(|tab| tab.caption == caption)
+        .position(|tab| tab.caption == caption || tab.base_caption == caption)
     else {
         return false;
     };
@@ -8551,7 +8580,25 @@ pub(crate) fn refresh_master_detail_ui(ui: &mut Ui<Msg>, editor: &RecordEditor) 
 pub(crate) fn refresh_list_titles(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project) {
     let target = editor.target.clone();
     let mut updates: Vec<(usize, usize, String)> = Vec::new();
+    let mut tab_updates: Vec<(usize, String)> = Vec::new();
     for (tab_index, tab) in editor.tab_layouts.iter().enumerate() {
+        let single_list = tab.sections.len() == 1
+            && tab.sections[0].items.len() == 1
+            && matches!(tab.sections[0].items[0], TabItem::List(_));
+        if single_list && tab.sheet.is_some() {
+            let TabItem::List(cell) = &tab.sections[0].items[0] else {
+                unreachable!("checked list item");
+            };
+            let count = match edit::value_at_editor(project, &target, &cell.path) {
+                Ok(Value::List(rows)) => rows.len(),
+                _ => 0,
+            };
+            let caption = format!("{} ({count})", tab.base_caption);
+            if caption != tab.caption {
+                tab_updates.push((tab_index, caption));
+            }
+            continue;
+        }
         for (section_index, section) in tab.sections.iter().enumerate() {
             if section.items.len() != 1 {
                 continue;
@@ -8566,6 +8613,14 @@ pub(crate) fn refresh_list_titles(ui: &mut Ui<Msg>, editor: &mut RecordEditor, p
             let caption = format!("{} ({count})", section.base_caption);
             if caption != section.caption {
                 updates.push((tab_index, section_index, caption));
+            }
+        }
+    }
+    for (tab_index, caption) in tab_updates {
+        if let Some(tab) = editor.tab_layouts.get_mut(tab_index) {
+            tab.caption = caption.clone();
+            if let Some(sheet) = tab.sheet {
+                ui[sheet].set_caption(caption);
             }
         }
     }
