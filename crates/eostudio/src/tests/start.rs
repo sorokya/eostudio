@@ -416,11 +416,58 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
         h.ui()[dock].active_document_id(),
         Some(expected_id.as_str())
     );
+    let recent_in_memory = h.app().settings.recent_documents_for(&project_key);
+    assert!(
+        recent_in_memory.contains(&crate::documents::encode_document_key(&created_key)),
+        "opened documents are remembered in memory: {recent_in_memory:?}"
+    );
+
+    // Switching tabs records recent documents in memory but writes no settings.
+    let second_key = DocKey::Record {
+        table: top[0].clone(),
+        key: h
+            .app()
+            .open
+            .as_ref()
+            .expect("project")
+            .project
+            .tables
+            .get(&top[0])
+            .and_then(|records| records.keys().next().cloned())
+            .expect("record for second tab"),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(second_key.clone())));
+    settle(&mut h);
+    let saves_before_tabs = h.app().settings_save_count;
+    for _ in 0..3 {
+        h.send(Msg::Document(DocumentMsg::Activate(created_key.clone())));
+        settle(&mut h);
+        h.send(Msg::Document(DocumentMsg::Activate(second_key.clone())));
+        settle(&mut h);
+    }
+    assert_eq!(
+        h.app().settings_save_count,
+        saves_before_tabs,
+        "tab changes do not write settings"
+    );
+    let recent_in_memory = h.app().settings.recent_documents_for(&project_key);
+    assert!(
+        recent_in_memory.contains(&crate::documents::encode_document_key(&second_key)),
+        "the newly active document is remembered in memory: {recent_in_memory:?}"
+    );
+    h.send(Msg::Dock(crate::msg::DockMsg::LayoutChanged));
+    settle(&mut h);
+    assert_eq!(
+        h.app().settings_save_count,
+        saves_before_tabs + 1,
+        "a layout save writes settings once"
+    );
     let loaded = Settings::load();
     let recent_saved = loaded.recent_documents_for(&project_key);
     assert!(
-        recent_saved.contains(&crate::documents::encode_document_key(&created_key)),
-        "opened documents are remembered per project in local settings: {recent_saved:?}"
+        recent_saved.contains(&crate::documents::encode_document_key(&created_key))
+            && recent_saved.contains(&crate::documents::encode_document_key(&second_key)),
+        "opened documents are persisted with the workspace/layout: {recent_saved:?}"
     );
 
     // Build targets list has every target and Not built yet before building.

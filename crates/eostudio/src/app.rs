@@ -337,6 +337,9 @@ pub struct App {
     /// Test counter: number of data refreshes of the Start page.
     #[cfg(test)]
     pub(crate) start_refresh_count: usize,
+    /// Test counter: number of settings writes to disk.
+    #[cfg(test)]
+    pub(crate) settings_save_count: usize,
     /// M11 project workflow dialogs and background job state.
     pub(crate) new_project_dialog: Option<dialogs::new_project::NewProjectDialog>,
     pub(crate) import_dialog: Option<dialogs::import::ImportDialog>,
@@ -646,6 +649,7 @@ impl Application for App {
             last_recent_document: None,
             #[cfg(test)]
             start_refresh_count: 0,
+            settings_save_count: 0,
             new_project_dialog: None,
             import_dialog: None,
             import_file_dialog: None,
@@ -1184,7 +1188,6 @@ impl App {
                     self.focus_panel_by_id(ui, &id);
                 }
                 self.refresh_commands(ui);
-                self.persist_layout(ui);
             }
             DockMsg::StateChanged(id, state) => {
                 let _ = state;
@@ -2365,8 +2368,10 @@ impl App {
             .open
             .as_ref()
             .is_some_and(|open| document_key_available(&open.project, &active));
-        if available && self.settings.add_recent_document(&project_key, &encoded) {
-            self.save_settings(ui);
+        if available {
+            // Kept in memory; the full settings are written later with the
+            // workspace/layout or when the project closes or the app exits.
+            let _ = self.settings.add_recent_document(&project_key, &encoded);
         }
     }
 
@@ -10470,6 +10475,10 @@ impl App {
     }
 
     pub(crate) fn save_settings(&mut self, ui: &mut Ui<Msg>) {
+        #[cfg(test)]
+        {
+            self.settings_save_count += 1;
+        }
         let result = self.settings.save();
         if let Err(error) = result {
             self.log_output(ui, format!("Could not save settings: {error}"));
