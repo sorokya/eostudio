@@ -7301,8 +7301,17 @@ pub fn refresh_help_for_focus(
                 .any(|item| matches!(item, TabItem::List(_)))
         })
     });
+    let pages_focused =
+        focused_id.is_some_and(|id| editor.pages.is_some_and(|pages| pages.id() == id));
     let (title, body) = match focused {
         Some(help) => help,
+        // Clicking an editor button keeps the current description so the
+        // property pane does not resize under the pointer between press and
+        // release; focusing the tab control still returns to the empty state.
+        None if focused_id.is_some() && !pages_focused => (
+            editor.help_title.borrow().clone(),
+            editor.help_body.borrow().clone(),
+        ),
         None if list_tab => (String::new(), String::new()),
         None => (
             String::new(),

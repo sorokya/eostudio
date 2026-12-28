@@ -775,6 +775,9 @@ impl Application for App {
             self.handled_messages += 1;
         }
         self.sync_active_map_edit(ui);
+        let status_before = ui[self.status]
+            .text(crate::shell::status::MESSAGE)
+            .map(str::to_owned);
         let revision = self.open.as_ref().map(|open| open.project.revision());
         self.handle_message(message, ui);
         self.sync_active_map_edit(ui);
@@ -800,7 +803,11 @@ impl Application for App {
             }
         }
         self.capture_active_map_edit(ui);
-        self.sync_map_context_status(ui);
+        let status_changed = ui[self.status]
+            .text(crate::shell::status::MESSAGE)
+            .map(str::to_owned)
+            != status_before;
+        self.sync_map_context_status(ui, status_changed);
         crate::recovery::on_app_update(self, ui);
     }
 }
@@ -840,7 +847,9 @@ impl App {
 
     /// Mirrors the full map context into the main status bar while the narrow
     /// map strip shows a short form; clears it again when the short form ends.
-    fn sync_map_context_status(&mut self, ui: &mut Ui<Msg>) {
+    /// A message set during this update (for example a paste result) wins until
+    /// the context changes again.
+    fn sync_map_context_status(&mut self, ui: &mut Ui<Msg>, status_changed: bool) {
         let active = self.active_document_key(ui);
         let compact_full = active
             .as_ref()
@@ -853,7 +862,20 @@ impl App {
             .filter(|map| map.status_context_compact && !map.status_full_context.is_empty())
             .map(|map| map.status_full_context.clone());
         if let Some(full) = compact_full {
-            if self.map_context_status_shown.as_deref() != Some(full.as_str()) {
+            let current = ui[self.status]
+                .text(crate::shell::status::MESSAGE)
+                .unwrap_or("")
+                .to_owned();
+            let current_is_hint = self.status_hint.as_deref() == Some(current.as_str());
+            let should_show = match self.map_context_status_shown.as_deref() {
+                // Entering a compact map workspace replaces the previous message
+                // once; after that a message set in this update stays visible.
+                None => true,
+                Some(shown) => {
+                    current.is_empty() || current == shown || current_is_hint || !status_changed
+                }
+            };
+            if should_show && self.map_context_status_shown.as_deref() != Some(full.as_str()) {
                 crate::shell::status::set_message(ui, self.status, full.clone());
                 self.map_context_status_shown = Some(full);
             }

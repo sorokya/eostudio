@@ -1201,17 +1201,19 @@ fn w2_map_canvas_has_more_room_at_1024_and_1920() {
             rect.height,
             rect.width * rect.height
         );
+        // The Project tree keeps its width while a map is open, so the map
+        // workspace grows the canvas vertically instead of narrowing the tree.
         if width == 1024 {
             assert!(
-                rect.width >= 450 && rect.height >= 600,
-                "map canvas gets more room at 1024x768: {}x{} (was 426x488)",
+                rect.width >= 380 && rect.height >= 600 && rect.width * rect.height > 426 * 488,
+                "map canvas stays roomy at 1024x768: {}x{} (was 426x488)",
                 rect.width,
                 rect.height
             );
         } else {
             assert!(
-                rect.width >= 1340 && rect.height >= 910,
-                "map canvas gets more room at 1920x1080: {}x{} (was 1322x800)",
+                rect.width >= 1240 && rect.height >= 910 && rect.width * rect.height > 1322 * 800,
+                "map canvas stays roomy at 1920x1080: {}x{} (was 1322x800)",
                 rect.width,
                 rect.height
             );
