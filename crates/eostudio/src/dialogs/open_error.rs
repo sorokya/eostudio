@@ -14,19 +14,11 @@ pub(crate) fn show_open_error_dialog(
     details: &crate::msg::OpenErrorInfo,
 ) -> FormId {
     let width = 540;
-    let height = 260;
-    let metrics = ui.theme_metrics();
-    let border = metrics.fixed_border_width.max(0);
-    let caption_height = if metrics.fixed_caption_height > 0 {
-        metrics.fixed_caption_height
-    } else {
-        metrics.caption_height
-    };
-    let client_height = (height - (2 * border + caption_height + 1)).max(200);
+    let client_height = 260;
     let mut form = ui
         .form()
         .caption("Could Not Open Project")
-        .size(width, height)
+        .client_size(width, client_height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

@@ -55,7 +55,7 @@ pub fn show_settings_dialog(
     let mut form = ui
         .form()
         .caption("Options")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

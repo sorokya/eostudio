@@ -77,6 +77,16 @@ impl From<Vec<String>> for SchemaFieldPath {
     }
 }
 
+/// What a schema document needs to redraw after a command. Metadata edits only
+/// change the description box or one field's row and detail form, while
+/// structural edits rebuild the cached options and layout lookups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaRefresh {
+    Full,
+    Description,
+    Field(SchemaFieldPath),
+}
+
 impl fmt::Display for SchemaFieldPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0.join("."))
@@ -290,6 +300,13 @@ enum SchemaOperation {
         position: usize,
         field: Box<Field>,
         value: Value,
+        /// Optional file layout that receives the new field at the end.
+        layout: Option<String>,
+    },
+    /// Store a top-level field in at most one file layout, or in none.
+    SetFieldLayout {
+        path: SchemaFieldPath,
+        format: Option<String>,
     },
     RenameField {
         path: SchemaFieldPath,
@@ -454,6 +471,35 @@ pub struct SchemaCommand {
     before_records: Option<TableSnapshot>,
 }
 
+/// The default binary encoding for a field type in a new layout item.
+pub fn default_field_encoding(field: &Field) -> Option<Encoding> {
+    fn scalar_for(max: i64) -> Encoding {
+        let max = max.max(0);
+        if max <= crate::schema::EO_CHAR_MAX {
+            Encoding::Char
+        } else if max <= crate::schema::EO_SHORT_MAX {
+            Encoding::Short
+        } else if max <= crate::schema::EO_THREE_MAX {
+            Encoding::Three
+        } else {
+            Encoding::Int
+        }
+    }
+    match &field.ty {
+        FieldType::Int { max, .. } => Some(scalar_for(*max)),
+        FieldType::Bool => Some(Encoding::Byte),
+        FieldType::Enum { .. } => Some(Encoding::Char),
+        FieldType::String { max_length } => Some(Encoding::String {
+            length: crate::schema::StringLength::Prefix(if *max_length <= 252 {
+                LengthPrefix::Char
+            } else {
+                LengthPrefix::Short
+            }),
+        }),
+        FieldType::List { .. } | FieldType::Struct(_) => None,
+    }
+}
+
 impl SchemaCommand {
     fn capture(project: &Project, table: &str) -> Result<(Schema, Vec<u8>), SchemaEditError> {
         let schema = project
@@ -519,9 +565,66 @@ impl SchemaCommand {
                 position,
                 field: Box::new(field),
                 value,
+                layout: None,
             },
             before_records: None,
         })
+    }
+
+    /// Like [`add_field`](Self::add_field), and optionally appends the field to a
+    /// file layout so it is exported there.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_field_with_layout(
+        project: &Project,
+        table: &str,
+        parent: impl Into<SchemaFieldPath>,
+        position: usize,
+        mut field: Field,
+        default: Option<DefaultValue>,
+        layout: Option<String>,
+    ) -> Result<Self, SchemaEditError> {
+        let (before_schema, before_source) = Self::capture(project, table)?;
+        if field.name.trim().is_empty() {
+            return Err(SchemaEditError::InvalidFieldName(field.name));
+        }
+        if let Some(default) = default {
+            field.default = Some(default);
+        }
+        let value = match &field.default {
+            Some(default) => value_from_default(default),
+            None => type_default(&field.ty, &before_schema),
+        };
+        Ok(Self {
+            table: table.to_owned(),
+            before_schema,
+            before_source,
+            operation: SchemaOperation::AddField {
+                parent: parent.into(),
+                position,
+                field: Box::new(field),
+                value,
+                layout,
+            },
+            before_records: None,
+        })
+    }
+
+    /// Sets the single file layout that stores a top-level field, or removes
+    /// it from every layout.
+    pub fn set_field_layout(
+        project: &Project,
+        table: &str,
+        path: impl Into<SchemaFieldPath>,
+        format: Option<String>,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(
+            project,
+            table,
+            SchemaOperation::SetFieldLayout {
+                path: path.into(),
+                format,
+            },
+        )
     }
 
     /// Renames a field and rewrites record keys, conditions, `columns`, refs
@@ -1124,6 +1227,10 @@ impl SchemaCommand {
                 path.push(new.name.clone());
                 format!("Add field {}", path.join("."))
             }
+            SchemaOperation::SetFieldLayout { path, format } => match format {
+                Some(format) => format!("Store {} in {format}", field(path)),
+                None => format!("Stop exporting {}", field(path)),
+            },
             SchemaOperation::RenameField { path, new_name } => {
                 let mut old = path.segments().to_vec();
                 old.pop();
@@ -1248,6 +1355,36 @@ impl SchemaCommand {
     /// Record field paths whose values or bindings this command touches.
     /// Open record-editor undo entries referring to these paths must be dropped
     /// when the schema change is applied or undone.
+    /// Whether this command only edits metadata that does not appear in the
+    /// project tree or change any reference index entries.
+    pub fn is_metadata_only(&self) -> bool {
+        matches!(
+            self.operation,
+            SchemaOperation::SetDescription { .. }
+                | SchemaOperation::SetHints { .. }
+                | SchemaOperation::SetDefault { .. }
+                | SchemaOperation::SetApplies { .. }
+                | SchemaOperation::SetFieldReserved { .. }
+                | SchemaOperation::SetGroup { .. }
+                | SchemaOperation::RenameGroup { .. }
+                | SchemaOperation::ChangeBounds { .. }
+        )
+    }
+
+    /// The smallest schema-document refresh that shows the result of this
+    /// command. Group metadata still needs the full refresh because it can
+    /// change the group option list and group grid; defaults, bounds and
+    /// conditions need it because the Sample Record page encodes with them.
+    pub fn refresh_kind(&self) -> SchemaRefresh {
+        match &self.operation {
+            SchemaOperation::SetDescription { .. } => SchemaRefresh::Description,
+            SchemaOperation::SetHints { path, hints } if hints.group.is_none() => {
+                SchemaRefresh::Field(path.clone())
+            }
+            _ => SchemaRefresh::Full,
+        }
+    }
+
     pub fn touched_fields(&self) -> Vec<SchemaFieldPath> {
         let mut out = Vec::new();
         match &self.operation {
@@ -1258,6 +1395,7 @@ impl SchemaCommand {
                 path.push(new.name.clone());
                 out.push(SchemaFieldPath(path));
             }
+            SchemaOperation::SetFieldLayout { path, .. } => out.push(path.clone()),
             SchemaOperation::RenameField { path, new_name } => {
                 out.push(path.clone());
                 let mut renamed = path.segments().to_vec();
@@ -1297,6 +1435,34 @@ impl SchemaCommand {
 }
 
 impl SchemaCommand {
+    /// Merges a consecutive text hint or description edit into this command:
+    /// the earlier `before_schema` is kept so one undo restores the original
+    /// text. Returns false when the two commands are not a typing pair.
+    pub fn try_merge_text_edit(&mut self, previous: &SchemaCommand) -> bool {
+        if self.table != previous.table
+            || self.before_records.is_some()
+            || previous.before_records.is_some()
+        {
+            return false;
+        }
+        let mergeable = match (&previous.operation, &self.operation) {
+            (SchemaOperation::SetDescription { .. }, SchemaOperation::SetDescription { .. }) => {
+                true
+            }
+            (
+                SchemaOperation::SetHints { path: last, .. },
+                SchemaOperation::SetHints { path: next, .. },
+            ) => last == next,
+            _ => false,
+        };
+        if !mergeable {
+            return false;
+        }
+        self.before_schema = previous.before_schema.clone();
+        self.before_source = previous.before_source.clone();
+        true
+    }
+
     /// Applies this command to `project`, rebuilding `refs` afterwards.
     ///
     /// On error nothing is changed. Schema validation re-parses the canonical
@@ -1317,6 +1483,7 @@ impl SchemaCommand {
                 parent,
                 position,
                 field,
+                layout,
                 ..
             } => {
                 let target = parent_fields_mut(&mut candidate.fields, parent.segments())
@@ -1338,6 +1505,75 @@ impl SchemaCommand {
                     });
                 }
                 target.insert(*position, (**field).clone());
+                if let Some(format) = layout {
+                    let layout_def = candidate.layouts.get_mut(format).ok_or_else(|| {
+                        SchemaEditError::UnknownLayout {
+                            table: self.table.clone(),
+                            format: format.clone(),
+                        }
+                    })?;
+                    let encoding = default_field_encoding(field).ok_or_else(|| {
+                        SchemaEditError::UnknownLayout {
+                            table: self.table.clone(),
+                            format: format.clone(),
+                        }
+                    })?;
+                    let target_items =
+                        layout_scope_for_parent_mut(&mut layout_def.items, parent.segments())
+                            .ok_or_else(|| SchemaEditError::UnknownField {
+                                table: self.table.clone(),
+                                path: parent.to_string(),
+                            })?;
+                    target_items.push(LayoutItem {
+                        field: Some(field.name.clone()),
+                        encoding,
+                        span: None,
+                    });
+                }
+            }
+            SchemaOperation::SetFieldLayout { path, format } => {
+                if path.segments().len() != 1 {
+                    return Err(SchemaEditError::UnknownField {
+                        table: self.table.clone(),
+                        path: path.to_string(),
+                    });
+                }
+                let field_name = path.segments()[0].clone();
+                let field = candidate
+                    .fields
+                    .iter()
+                    .find(|field| field.name == field_name)
+                    .cloned()
+                    .ok_or_else(|| SchemaEditError::UnknownField {
+                        table: self.table.clone(),
+                        path: path.to_string(),
+                    })?;
+                for layout in candidate.layouts.values_mut() {
+                    remove_layout_field_refs(
+                        &mut layout.items,
+                        &self.before_schema.fields,
+                        path.segments(),
+                    );
+                }
+                if let Some(format) = format {
+                    let layout_def = candidate.layouts.get_mut(format).ok_or_else(|| {
+                        SchemaEditError::UnknownLayout {
+                            table: self.table.clone(),
+                            format: format.clone(),
+                        }
+                    })?;
+                    let encoding = default_field_encoding(&field).ok_or_else(|| {
+                        SchemaEditError::UnknownLayout {
+                            table: self.table.clone(),
+                            format: format.clone(),
+                        }
+                    })?;
+                    layout_def.items.push(LayoutItem {
+                        field: Some(field.name.clone()),
+                        encoding,
+                        span: None,
+                    });
+                }
             }
             SchemaOperation::RenameField { path, new_name } => {
                 rename_field_schema(&mut candidate, path.segments(), new_name, &self.table)?;
@@ -2039,9 +2275,14 @@ impl SchemaCommand {
             _ => {}
         }
 
+        if self.is_metadata_only() {
+            refs.replace_schema(&self.table, parsed.clone());
+        }
         project.set_schema(&self.table, parsed, source.clone().into_bytes());
         result.schema_source = source;
-        *refs = RefIndex::build(project);
+        if !self.is_metadata_only() {
+            *refs = RefIndex::build(project);
+        }
         Ok(result)
     }
 
@@ -2100,12 +2341,17 @@ impl SchemaCommand {
             }
             _ => {}
         }
+        if self.is_metadata_only() {
+            refs.replace_schema(&self.table, self.before_schema.clone());
+        }
         project.set_schema(
             &self.table,
             self.before_schema.clone(),
             self.before_source.clone(),
         );
-        *refs = RefIndex::build(project);
+        if !self.is_metadata_only() {
+            *refs = RefIndex::build(project);
+        }
         Ok(())
     }
 }
@@ -3181,6 +3427,22 @@ fn layout_children_mut(item: &mut LayoutItem) -> Option<&mut Vec<LayoutItem>> {
         Encoding::Struct { items } => Some(items),
         _ => None,
     }
+}
+
+/// Nested layout item list for a schema field path used as the parent of a
+/// newly added field (a list row or nested struct).
+fn layout_scope_for_parent_mut<'a>(
+    items: &'a mut Vec<LayoutItem>,
+    parent: &[String],
+) -> Option<&'a mut Vec<LayoutItem>> {
+    let Some((first, rest)) = parent.split_first() else {
+        return Some(items);
+    };
+    let item = items
+        .iter_mut()
+        .find(|item| item.field.as_deref() == Some(first.as_str()))?;
+    let children = layout_children_mut(item)?;
+    layout_scope_for_parent_mut(children, rest)
 }
 
 fn layout_item_mut<'a>(items: &'a mut [LayoutItem], path: &[usize]) -> Option<&'a mut LayoutItem> {
@@ -4894,6 +5156,11 @@ mod tests {
 
         // A valid bounds change applies and reverts cleanly.
         let widened = SchemaCommand::change_bounds(&project, "items", "spec2", 0, 252).unwrap();
+        assert_eq!(
+            widened.refresh_kind(),
+            SchemaRefresh::Full,
+            "the Sample Record page encodes with the field's bounds"
+        );
         assert_round_trip(&mut project, &widened);
     }
 

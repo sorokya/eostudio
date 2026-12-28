@@ -38,6 +38,12 @@ pub const HELP_ENCODING: &str = "help-encoding";
 pub const STRING_ENCODING: &str = "string-encoding";
 /// The stable code for a Word Filter entry split by an extra `:` delimiter.
 pub const WORD_FILTER_DELIMITER: &str = "word-filter-delimiter";
+/// The stable code for a formula expression that does not parse.
+pub const FORMULA_UNREADABLE: &str = "formula-unreadable";
+/// The stable code for a formula that names an unknown variable or function.
+pub const FORMULA_UNKNOWN_NAME: &str = "formula-unknown-name";
+/// The stable code for a known variable that this formula does not receive.
+pub const FORMULA_UNEXPECTED_VARIABLE: &str = "formula-unexpected-variable";
 /// The stable code for a missing referenced key.
 pub const MISSING_REF: &str = "missing-ref";
 /// The stable code for a reference whose target file could not be read.
@@ -123,6 +129,8 @@ pub const CODE_NAMES: &[&str] = &[
     HELP_ENCODING,
     STRING_ENCODING,
     WORD_FILTER_DELIMITER,
+    FORMULA_UNREADABLE,
+    FORMULA_UNKNOWN_NAME,
 ];
 
 /// The severity of a validation problem.
@@ -325,6 +333,7 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     validate_orphan_attached(project, &mut problems);
     validate_help_pages(project, &mut problems);
     validate_string_tables(project, &mut problems);
+    validate_formulas(project, &mut problems);
     validate_quests(project, &mut problems);
     push_missing_library_warnings(project, &missing_libraries, &mut problems);
 
@@ -538,6 +547,46 @@ fn validate_string_tables(project: &Project, problems: &mut Vec<Problem>) {
                     });
                 }
             }
+        }
+    }
+}
+
+/// Checks every project formula expression for syntax errors and unknown
+/// variables or functions (`formulas.toml`).
+fn validate_formulas(project: &Project, problems: &mut Vec<Problem>) {
+    for (field, _) in project.formulas.items() {
+        let Some(source) = project.formulas.get(&field) else {
+            continue;
+        };
+        for issue in crate::formulas::check_expression_for(&field, source) {
+            let (severity, code) = match issue.kind {
+                crate::formulas::FormulaDiagnosticKind::Syntax => {
+                    (Severity::Error, FORMULA_UNREADABLE)
+                }
+                crate::formulas::FormulaDiagnosticKind::UnknownVariable
+                | crate::formulas::FormulaDiagnosticKind::UnknownFunction => {
+                    (Severity::Error, FORMULA_UNKNOWN_NAME)
+                }
+                crate::formulas::FormulaDiagnosticKind::UnexpectedVariable => {
+                    (Severity::Warning, FORMULA_UNEXPECTED_VARIABLE)
+                }
+            };
+            let message = match issue.kind {
+                crate::formulas::FormulaDiagnosticKind::Syntax => {
+                    format!("cannot be read: {}", issue.message)
+                }
+                crate::formulas::FormulaDiagnosticKind::UnknownVariable
+                | crate::formulas::FormulaDiagnosticKind::UnknownFunction
+                | crate::formulas::FormulaDiagnosticKind::UnexpectedVariable => issue.message,
+            };
+            problems.push(Problem {
+                severity,
+                code,
+                location: Location::File {
+                    path: format!("formulas.toml:{field}"),
+                },
+                message,
+            });
         }
     }
 }

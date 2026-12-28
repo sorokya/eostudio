@@ -1874,3 +1874,158 @@ fn r2_edit_guarded_undo_that_changed_nothing_reports_it() {
         format!("Nothing to undo: HP of {name} was changed again later")
     );
 }
+
+// ---------------------------------------------------------------------------
+// r4-texts: typing work per key in the four text editors with the full project.
+// ---------------------------------------------------------------------------
+
+#[test]
+#[ignore = "perf: typing in the four text editors with the full project open"]
+fn perf_r4_typing_under_8ms_per_key_with_the_full_project() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r4-perf-typing", 1920, 1080)
+    else {
+        eprintln!("skipping perf_r4_typing_under_8ms_per_key_with_the_full_project: data missing");
+        return;
+    };
+    let measure = |label: &str, times: Vec<f64>| {
+        let max = times.iter().copied().fold(0.0, f64::max);
+        let median = {
+            let mut sorted = times.clone();
+            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
+        };
+        eprintln!("perf r4 typing {label}: {times:?} median {median:.3} ms max {max:.3} ms");
+        perf_budget(&format!("r4 typing {label}"), max, 8.0, true);
+    };
+
+    // Formulas: one typed character in the expression.
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+    settle(&mut h);
+    let mut times = Vec::new();
+    for _ in 0..5 {
+        let current = h
+            .app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .formulas
+            .get(&eostudio_core::formulas::FormulaField::Named(
+                "hit_rate".into(),
+            ))
+            .unwrap_or("")
+            .to_owned();
+        let started = Instant::now();
+        h.send(Msg::Formula(crate::msg::FormulaMsg::ExpressionChanged {
+            doc: DocKey::Formulas,
+            text: format!("{current}1"),
+        }));
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    measure("formulas", times);
+
+    // Client Strings: one typed character in the detail editor.
+    let strings_doc = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(strings_doc.clone())));
+    settle(&mut h);
+    h.send(Msg::Strings(crate::msg::StringsMsg::SelectLine {
+        doc: strings_doc.clone(),
+        row: 1,
+    }));
+    settle(&mut h);
+    let mut times = Vec::new();
+    for _ in 0..5 {
+        let current = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == strings_doc)
+            .and_then(|document| document.strings.as_ref())
+            .map(|strings| strings.detail_editor)
+            .map(|editor| h.ui()[editor].text().to_owned())
+            .unwrap_or_default();
+        let started = Instant::now();
+        h.send(Msg::Strings(crate::msg::StringsMsg::DetailChanged {
+            doc: strings_doc.clone(),
+            text: format!("{current}x"),
+        }));
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    measure("client strings", times);
+
+    // Help Pages: one typed character in the source editor.
+    let help_doc = DocKey::Text("help/index.txt".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(help_doc.clone())));
+    settle(&mut h);
+    let mut times = Vec::new();
+    for _ in 0..5 {
+        let current = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == help_doc)
+            .and_then(|document| document.help.as_ref())
+            .map(|help| help.memo)
+            .map(|memo| h.ui()[memo].text().to_owned())
+            .unwrap_or_default();
+        let started = Instant::now();
+        h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
+            doc: help_doc.clone(),
+            text: format!("{current}x"),
+        }));
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    measure("help pages", times);
+
+    // Schema Editor: one typed character in the description box.
+    let schema_doc = DocKey::Schema("items".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+    settle(&mut h);
+    let mut times = Vec::new();
+    for _ in 0..5 {
+        let current = h
+            .app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .and_then(|schema| schema.description.clone())
+            .unwrap_or_default();
+        let started = Instant::now();
+        h.send(Msg::Schema(SchemaMsg::Description {
+            doc: schema_doc.clone(),
+            text: format!("{current}x"),
+        }));
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    measure("schema fields", times);
+
+    // Schema Editor: one typed character in a field hint box.
+    h.send(Msg::Schema(SchemaMsg::SelectField {
+        doc: schema_doc.clone(),
+        row: 0,
+    }));
+    settle(&mut h);
+    let mut times = Vec::new();
+    for _ in 0..5 {
+        let current = h
+            .app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .and_then(|schema| schema.field("name"))
+            .and_then(|field| field.hints.help.clone())
+            .unwrap_or_default();
+        let started = Instant::now();
+        h.send(Msg::Schema(SchemaMsg::FieldDetail {
+            doc: schema_doc.clone(),
+            key: crate::msg::SchemaDetailKey::Help,
+            text: format!("{current}x"),
+        }));
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    measure("schema hints", times);
+}

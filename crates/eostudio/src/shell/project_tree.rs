@@ -3560,7 +3560,7 @@ impl App {
         let mut form = ui
             .form()
             .caption(format!("Rename {current}"))
-            .size(420, 132)
+            .client_size(420, 132)
             .border(BorderStyle::Dialog)
             .modal(self.form)
             .centered()
@@ -3635,7 +3635,7 @@ fn show_open_many_dialog(ui: &mut Ui<Msg>, owner: FormId, count: usize) {
     let mut form = ui
         .form()
         .caption("Open Documents")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

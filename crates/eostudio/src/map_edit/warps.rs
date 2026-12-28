@@ -534,7 +534,7 @@ fn show_return_prompt(
     let mut form = ui
         .form()
         .caption("Create Return Warp")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(app.form)
         .centered()

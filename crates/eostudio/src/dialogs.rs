@@ -69,7 +69,7 @@ pub fn show_open_project_dialog(
     let mut form = ui
         .form()
         .caption("Open Project")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::ResizableDialog)
         .modal(owner)
         .centered()
@@ -578,7 +578,7 @@ pub fn show_delete_dialog(
         } else {
             format!("Delete {}", name)
         })
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::ResizableDialog)
         .modal(owner)
         .centered()
@@ -844,7 +844,7 @@ pub fn show_rename_key_dialog(
         } else {
             "Rename File Key"
         })
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
@@ -958,7 +958,7 @@ pub fn show_new_help_dialog(ui: &mut Ui<Msg>, owner: FormId, project: &Project) 
     let mut form = ui
         .form()
         .caption("New Help Page")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
@@ -982,12 +982,14 @@ pub fn show_new_help_dialog(ui: &mut Ui<Msg>, owner: FormId, project: &Project) 
     form.add(
         Label::new("File-name characters only; the .ehf extension is added on export.")
             .show_accel_char(false)
-            .bounds(12, 86, width - 24, 14),
+            .auto_size(false)
+            .word_wrap(true)
+            .bounds(12, 84, width - 24, 26),
     );
     let validation = form.add(
         Label::new("Keep the suggested name or type a new one.")
             .show_accel_char(false)
-            .bounds(12, 108, width - 24, 28),
+            .bounds(12, 114, width - 24, 18),
     );
     let ok = form.add(
         Button::new("&OK")
@@ -1076,7 +1078,7 @@ pub fn show_new_quest_dialog(
     let mut form = ui
         .form()
         .caption("New Quest")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
@@ -1257,7 +1259,7 @@ pub fn update_new_quest_dialog(ui: &mut Ui<Msg>, dialog: &mut NewQuestDialog) {
     ui[dialog.cancel].set_bounds(width - 12 - 78, buttons_y, 78, 23);
     let height = buttons_y + 23 + 30;
     if dialog.height != height {
-        ui.set_form_size(dialog.form, width, height);
+        ui.set_form_client_size(dialog.form, width, height);
         dialog.height = height;
     }
     let npc_caption = if dialog.npc_name.trim().is_empty() {
@@ -1470,7 +1472,7 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
     let mut form = ui
         .form()
         .caption("New Map")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
@@ -1941,7 +1943,7 @@ pub fn show_gfx_export_folder_format_dialog(
     let mut form = ui
         .form()
         .caption(format!("Export {display} #{entry_id} to Folder"))
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
@@ -2007,7 +2009,7 @@ pub fn show_gfx_error_dialog(
     let mut form = ui
         .form()
         .caption(caption)
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
@@ -2091,7 +2093,7 @@ pub fn show_gfx_replace_dialog(
     let mut form = ui
         .form()
         .caption(format!("Replace {display} #{entry_id}"))
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
@@ -4160,7 +4162,7 @@ pub fn show_gfx_remove_dialog(
     let mut form = ui
         .form()
         .caption(format!("Remove {title}"))
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
@@ -4273,7 +4275,7 @@ pub fn show_gfx_sheet_fit_dialog(
     let mut form = ui
         .form()
         .caption(title)
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

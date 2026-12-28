@@ -139,6 +139,8 @@ pub struct Document {
     pub loss: Option<crate::loss_doc::LossDoc>,
     /// The record/map comparison document.
     pub compare: Option<crate::compare_doc::CompareDoc>,
+    /// Last text-box edit in this document, used to group undo by words and pauses.
+    pub last_text_edit: Option<crate::text_undo::TextEditState>,
 }
 
 impl Document {
@@ -175,6 +177,30 @@ impl Document {
             git: None,
             loss: None,
             compare: None,
+            last_text_edit: None,
+        }
+    }
+
+    /// Records a text change `old -> new` and returns whether it continues the
+    /// current word/pause undo run.
+    pub fn text_edit_continues(&mut self, old: &str, new: &str) -> bool {
+        self.last_text_edit
+            .get_or_insert_with(crate::text_undo::TextEditState::new)
+            .observe(old, new)
+    }
+
+    /// Like [`text_edit_continues`](Self::text_edit_continues), comparing with
+    /// the text after the previous edit when the widget already shows `new`.
+    pub fn text_edit_continues_next(&mut self, new: &str) -> bool {
+        self.last_text_edit
+            .get_or_insert_with(crate::text_undo::TextEditState::new)
+            .observe_next(new)
+    }
+
+    /// Forgets the previous text edit (for example after changing selection or focus).
+    pub fn reset_text_edit(&mut self) {
+        if let Some(state) = self.last_text_edit.as_mut() {
+            state.reset();
         }
     }
 }

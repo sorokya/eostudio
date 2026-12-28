@@ -124,6 +124,503 @@ impl fmt::Display for FormulaField {
     }
 }
 
+impl FormulaField {
+    /// Parses the stable field key written in `formulas.toml` and problem paths.
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Some(rest) = text.strip_prefix("class.") {
+            let (id, stat) = rest.split_once('.')?;
+            let id = id.parse::<u32>().ok()?;
+            let stat = match stat {
+                "damage" => StatField::Damage,
+                "accuracy" => StatField::Accuracy,
+                "evade" => StatField::Evade,
+                "armor" => StatField::Armor,
+                _ => return None,
+            };
+            return Some(Self::group(id, stat));
+        }
+        (!text.is_empty()).then(|| Self::Named(text.to_owned()))
+    }
+}
+
+/// One expression problem found by [`check_expression`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormulaDiagnostic {
+    /// Byte offset in the source expression.
+    pub pos: usize,
+    /// Byte length of the marked text.
+    pub len: usize,
+    pub kind: FormulaDiagnosticKind,
+    /// Plain description without backticks or internal wording.
+    pub message: String,
+}
+
+/// What kind of formula problem a diagnostic describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormulaDiagnosticKind {
+    Syntax,
+    UnknownVariable,
+    UnknownFunction,
+    UnexpectedVariable,
+}
+
+/// Checks that an expression parses and only names known variables and functions.
+pub fn check_expression(source: &str) -> Vec<FormulaDiagnostic> {
+    let parsed = match Expr::parse(source) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return vec![FormulaDiagnostic {
+                pos: error.pos,
+                len: source[error.pos.min(source.len())..]
+                    .chars()
+                    .next()
+                    .map_or(1, char::len_utf8)
+                    .max(1),
+                kind: FormulaDiagnosticKind::Syntax,
+                message: error.message,
+            }];
+        }
+    };
+    let mut out = Vec::new();
+    for reference in parsed.references() {
+        if reference.function {
+            if !crate::formula::is_known_function(&reference.name) {
+                out.push(FormulaDiagnostic {
+                    pos: reference.pos,
+                    len: reference.len,
+                    kind: FormulaDiagnosticKind::UnknownFunction,
+                    message: format!("unknown function {}", reference.name),
+                });
+            }
+        } else if !is_known_variable(&reference.name) {
+            out.push(FormulaDiagnostic {
+                pos: reference.pos,
+                len: reference.len,
+                kind: FormulaDiagnosticKind::UnknownVariable,
+                message: format!("unknown variable {}", reference.name),
+            });
+        }
+    }
+    out
+}
+
+/// The variables a formula receives in its server evaluation context, or
+/// `None` when the sources do not define a context for that formula.
+///
+/// These are the union of the original server's calculations (`docs/combat.md`
+/// §1-§5) and, for every formula EOSERV exports (`hp`, `tp`, `sp`, `weight` as
+/// `max_weight`, `hit_rate`, `damage` and the class stat groups), the variables
+/// supplied at its EOSERV evaluation calls (`../etheos/src/character.cpp:1593-1634`,
+/// `map.cpp:1570-1577, 1656-1663, 1994-2001, 2043-2050`, `npc.cpp:1018-1025`),
+/// mapped back to the EO Studio variable names. Formulas with no known
+/// evaluation call get `None` and no context warning.
+pub fn received_variables(field: &FormulaField) -> Option<&'static [&'static str]> {
+    // Original server inputs (`docs/combat.md` §1.3-§5), unchanged.
+    // Original: docs/combat.md §1.4 (V/Player.cpp:171-198).
+    const LEVEL_UP_HP: &[&str] = &["base_hp", "level"];
+    const LEVEL_UP_TP: &[&str] = &["base_tp"];
+    const LEVEL_UP_SP: &[&str] = &["base_sp", "level"];
+    const EXP_TO_LEVEL: &[&str] = &["level"];
+    const HP_REGEN: &[&str] = &["max_hp", "sitting"];
+    const TP_REGEN: &[&str] = &["max_tp", "sitting"];
+    const NPC_REGEN: &[&str] = &["npc_max_hp"];
+    const HP_DRAIN: &[&str] = &["max_hp"];
+    const TP_DRAIN: &[&str] = &["max_tp"];
+    const SPIKE_DAMAGE: &[&str] = &["max_hp"];
+    const EQUIP_SLOTS: &[&str] = &[
+        "accessory_min_damage",
+        "armor_min_damage",
+        "armlet1_min_damage",
+        "armlet2_min_damage",
+        "belt_min_damage",
+        "boots_min_damage",
+        "bracer1_min_damage",
+        "bracer2_min_damage",
+        "gloves_min_damage",
+        "hat_min_damage",
+        "necklace_min_damage",
+        "ring1_min_damage",
+        "ring2_min_damage",
+        "shield_min_damage",
+        "weapon_min_damage",
+    ];
+    const ARMOR_PEN: &[&str] = &["avg_damage", "target_armor", "factor"];
+    const BACK_BONUS: &[&str] = &["damage"];
+    const ELEMENT_SCORE: &[&str] = &["element_power", "atk_power", "target_value"];
+    const ELEMENT_MULT: &[&str] = &[
+        "element",
+        "atk_power",
+        "element_power",
+        "target_value",
+        "element_score",
+    ];
+    const ELEMENT_TARGET_INDEX: &[&str] = &["element"];
+    const NPC_ATTACK_HIT_RATE: &[&str] = &["player_sitting", "player_on_chair", "armor_pen"];
+    const SPELL_HEAL: &[&str] = &["target_max_hp", "target_hp", "spell_hp_heal"];
+    const CAST_TIMESTAMP: &[&str] = &["spell_cast_time", "request_client_tick"];
+    const NPC_EXP_SHARE: &[&str] = &["members", "experience"];
+
+    // `Character::FormulaVars` (`../etheos/src/character.cpp:1925-1940`) is
+    // installed for hp/tp/sp/weight (`character.cpp:1593-1598`) and the class
+    // formulas (`character.cpp:1627-1633`). EOSERV -> EO Studio names:
+    // exp=experience, maxhp=max_hp, maxtp=max_tp, maxsp=max_sp,
+    // weight=weight_current, maxweight=max_weight/weight_max, mindam=min_damage,
+    // maxdam=max_damage, str/int/wis/agi/con/cha=adj_*, evade=evasion,
+    // statpoints=stat_points, skillpoints=skill_points, sitting=sitting.
+    // Original: docs/combat.md §1.4 (V/Player.cpp:171-198); EOSERV:
+    // `../etheos/src/character.cpp:1593-1598, 1925-1940`.
+    const MAX_HP: &[&str] = &[
+        "base_hp",
+        "level",
+        "adj_con",
+        "equip_bonus_hp",
+        "experience",
+        "hp",
+        "max_hp",
+        "tp",
+        "max_tp",
+        "max_sp",
+        "weight_current",
+        "max_weight",
+        "weight_max",
+        "min_damage",
+        "max_damage",
+        "adj_str",
+        "adj_int",
+        "adj_wis",
+        "adj_agi",
+        "adj_cha",
+        "base_str",
+        "base_int",
+        "base_wis",
+        "base_agi",
+        "base_con",
+        "base_cha",
+        "accuracy",
+        "evasion",
+        "armor",
+        "stat_points",
+        "skill_points",
+        "sitting",
+        "player_sitting",
+    ];
+    // Original: docs/combat.md §1.4; EOSERV:
+    // `../etheos/src/character.cpp:1593-1598, 1925-1940`.
+    const MAX_TP: &[&str] = &[
+        "base_tp",
+        "level",
+        "adj_int",
+        "adj_wis",
+        "equip_bonus_tp",
+        "experience",
+        "hp",
+        "max_hp",
+        "tp",
+        "max_tp",
+        "max_sp",
+        "weight_current",
+        "max_weight",
+        "weight_max",
+        "min_damage",
+        "max_damage",
+        "adj_str",
+        "adj_agi",
+        "adj_con",
+        "adj_cha",
+        "base_str",
+        "base_int",
+        "base_wis",
+        "base_agi",
+        "base_con",
+        "base_cha",
+        "accuracy",
+        "evasion",
+        "armor",
+        "stat_points",
+        "skill_points",
+        "sitting",
+        "player_sitting",
+    ];
+    // Original: docs/combat.md §1.4; EOSERV:
+    // `../etheos/src/character.cpp:1593-1598, 1925-1940`.
+    const MAX_SP: &[&str] = &[
+        "base_sp",
+        "level",
+        "adj_con",
+        "experience",
+        "hp",
+        "max_hp",
+        "tp",
+        "max_tp",
+        "max_sp",
+        "weight_current",
+        "max_weight",
+        "weight_max",
+        "min_damage",
+        "max_damage",
+        "adj_str",
+        "adj_int",
+        "adj_wis",
+        "adj_agi",
+        "adj_cha",
+        "base_str",
+        "base_int",
+        "base_wis",
+        "base_agi",
+        "base_con",
+        "base_cha",
+        "accuracy",
+        "evasion",
+        "armor",
+        "stat_points",
+        "skill_points",
+        "sitting",
+        "player_sitting",
+    ];
+    // Original: docs/combat.md §1.4 (V/Player.cpp:189-191); EOSERV key `weight`
+    // evaluated at `../etheos/src/character.cpp:1593-1598` with the same
+    // `Character::FormulaVars` (`character.cpp:1925-1940`).
+    const MAX_WEIGHT: &[&str] = &[
+        "adj_str",
+        "level",
+        "experience",
+        "hp",
+        "max_hp",
+        "tp",
+        "max_tp",
+        "max_sp",
+        "weight_current",
+        "max_weight",
+        "weight_max",
+        "min_damage",
+        "max_damage",
+        "adj_int",
+        "adj_wis",
+        "adj_agi",
+        "adj_con",
+        "adj_cha",
+        "base_str",
+        "base_int",
+        "base_wis",
+        "base_agi",
+        "base_con",
+        "base_cha",
+        "accuracy",
+        "evasion",
+        "armor",
+        "stat_points",
+        "skill_points",
+        "sitting",
+        "player_sitting",
+    ];
+    // Original: docs/combat.md §1.3 (V/Packets.cpp:8430-8462); EOSERV class
+    // formulas (`../etheos/src/character.cpp:1627-1633`) use the same
+    // `Character::FormulaVars` (`character.cpp:1925-1940`); EOSERV `str` etc.
+    // are our `adj_*` variables (`docs/combat.md` §7).
+    const STAT_GROUP: &[&str] = &[
+        "adj_str",
+        "adj_int",
+        "adj_wis",
+        "adj_agi",
+        "adj_con",
+        "adj_cha",
+        "stat_group",
+        "parent_type",
+        "level",
+        "experience",
+        "hp",
+        "max_hp",
+        "tp",
+        "max_tp",
+        "max_sp",
+        "weight_current",
+        "max_weight",
+        "weight_max",
+        "min_damage",
+        "max_damage",
+        "base_str",
+        "base_int",
+        "base_wis",
+        "base_agi",
+        "base_con",
+        "base_cha",
+        "accuracy",
+        "evasion",
+        "armor",
+        "stat_points",
+        "skill_points",
+        "sitting",
+        "player_sitting",
+    ];
+    // EOSERV `hit_rate` and `damage` are evaluated after both combatants are
+    // added (`../etheos/src/map.cpp:1570-1577, 1656-1663, 1994-2001,
+    // 2043-2050`; `../etheos/src/npc.cpp:1018-1025`): attacker
+    // `Character::FormulaVars` (`character.cpp:1925-1940`) or
+    // `NPC::FormulaVars` (`npc.cpp:1114-1120`), defender with a `target_`
+    // prefix, plus locals `modifier`, `damage`, `critical`. Mapped to our
+    // names: attacker character variables as above, attacker NPC values as
+    // `npc_*` (`npc_max_hp`, `npc_min_damage`, ...), target values as
+    // `target_hp`, `target_max_hp`, `target_evade`, `target_armor` (or
+    // `npc_*` when the target is an NPC), target `sitting` as our `sitting`,
+    // and `damage` as our `damage` (not in `VARIABLES`: the rest of the EOSERV
+    // locals are not part of our vocabulary).
+    // Original: docs/combat.md §2.1 (V/Gamecontrol.cpp:59-90); EOSERV citations above.
+    const HIT_RATE: &[&str] = &[
+        "accuracy",
+        "target_evade",
+        "factor",
+        "level",
+        "experience",
+        "hp",
+        "max_hp",
+        "tp",
+        "max_tp",
+        "max_sp",
+        "weight_current",
+        "max_weight",
+        "weight_max",
+        "min_damage",
+        "max_damage",
+        "adj_str",
+        "adj_int",
+        "adj_wis",
+        "adj_agi",
+        "adj_con",
+        "adj_cha",
+        "base_str",
+        "base_int",
+        "base_wis",
+        "base_agi",
+        "base_con",
+        "base_cha",
+        "evasion",
+        "armor",
+        "stat_points",
+        "skill_points",
+        "sitting",
+        "player_sitting",
+        "npc_max_hp",
+        "npc_min_damage",
+        "npc_max_damage",
+        "npc_accuracy",
+        "npc_evade",
+        "npc_armor",
+        "target_hp",
+        "target_max_hp",
+        "target_armor",
+        "damage",
+    ];
+    // Original: docs/combat.md §2.2 (V/Packets.cpp:9306-9316); EOSERV citations
+    // as for `HIT_RATE` above.
+    const DAMAGE: &[&str] = &[
+        "hit",
+        "armor_pen",
+        "min_damage",
+        "max_damage",
+        "level",
+        "experience",
+        "hp",
+        "max_hp",
+        "tp",
+        "max_tp",
+        "max_sp",
+        "weight_current",
+        "max_weight",
+        "weight_max",
+        "adj_str",
+        "adj_int",
+        "adj_wis",
+        "adj_agi",
+        "adj_con",
+        "adj_cha",
+        "base_str",
+        "base_int",
+        "base_wis",
+        "base_agi",
+        "base_con",
+        "base_cha",
+        "accuracy",
+        "evasion",
+        "armor",
+        "stat_points",
+        "skill_points",
+        "sitting",
+        "player_sitting",
+        "npc_max_hp",
+        "npc_min_damage",
+        "npc_max_damage",
+        "npc_accuracy",
+        "npc_evade",
+        "npc_armor",
+        "target_hp",
+        "target_max_hp",
+        "target_evade",
+        "target_armor",
+        "damage",
+    ];
+
+    match field {
+        FormulaField::Named(name) => Some(match name.as_str() {
+            "hp" => MAX_HP,
+            "tp" => MAX_TP,
+            "sp" => MAX_SP,
+            "max_weight" => MAX_WEIGHT,
+            "weight_limit" => &["max_weight"],
+            "level_up_hp" => LEVEL_UP_HP,
+            "level_up_tp" => LEVEL_UP_TP,
+            "level_up_sp" => LEVEL_UP_SP,
+            "exp_to_level" => EXP_TO_LEVEL,
+            "hp_regen" => HP_REGEN,
+            "tp_regen" => TP_REGEN,
+            "npc_regen" => NPC_REGEN,
+            "hp_drain" => HP_DRAIN,
+            "tp_drain" => TP_DRAIN,
+            "spike_damage" => SPIKE_DAMAGE,
+            "equip_min_damage" => EQUIP_SLOTS,
+            "hit_rate" => HIT_RATE,
+            "armor_pen" => ARMOR_PEN,
+            "damage" => DAMAGE,
+            "back_bonus" => BACK_BONUS,
+            "element_score" => ELEMENT_SCORE,
+            "element_mult" => ELEMENT_MULT,
+            "element_target_index" => ELEMENT_TARGET_INDEX,
+            "npc_attack_hit_rate" => NPC_ATTACK_HIT_RATE,
+            "spell_heal" => SPELL_HEAL,
+            "cast_timestamp" => CAST_TIMESTAMP,
+            "npc_exp_share" => NPC_EXP_SHARE,
+            _ => return None,
+        }),
+        FormulaField::StatGroup { .. } => Some(STAT_GROUP),
+    }
+}
+
+/// Like [`check_expression`], and also reports known variables that the
+/// formula's evaluation context does not receive as `UnexpectedVariable`.
+pub fn check_expression_for(field: &FormulaField, source: &str) -> Vec<FormulaDiagnostic> {
+    let mut out = check_expression(source);
+    let Some(received) = received_variables(field) else {
+        return out;
+    };
+    let Ok(parsed) = Expr::parse(source) else {
+        return out;
+    };
+    for reference in parsed.references() {
+        if reference.function || !is_known_variable(&reference.name) {
+            continue;
+        }
+        if !received.contains(&reference.name.as_str()) {
+            out.push(FormulaDiagnostic {
+                pos: reference.pos,
+                len: reference.len,
+                kind: FormulaDiagnosticKind::UnexpectedVariable,
+                message: format!("this formula does not receive {}", reference.name),
+            });
+        }
+    }
+    out.sort_by_key(|issue| issue.pos);
+    out
+}
+
 /// Errors loading or saving `formulas.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum FormulasError {
@@ -648,6 +1145,129 @@ impl Formulas {
     }
 }
 
+/// Every named formula variable and what it means, for completion and the
+/// clickable variable list. Equipment `_min_damage` slots are accepted by the
+/// suffix rule in [`is_known_variable`].
+pub const VARIABLES: &[(&str, &str)] = &[
+    ("accuracy", "Player hit accuracy before target evasion."),
+    ("adj_agi", "Adjusted AGI (base, class and equipment)."),
+    ("adj_cha", "Adjusted CHA (base, class and equipment)."),
+    ("adj_con", "Adjusted CON (base, class and equipment)."),
+    ("adj_int", "Adjusted INT (base, class and equipment)."),
+    ("adj_str", "Adjusted STR (base, class and equipment)."),
+    ("adj_wis", "Adjusted WIS (base, class and equipment)."),
+    ("armor", "Player armor value."),
+    (
+        "armor_pen",
+        "Armor penetration: portion of target armor ignored.",
+    ),
+    ("atk_power", "Total element attack power."),
+    ("avg_damage", "Average attack damage."),
+    ("base_agi", "Base AGI before class and equipment."),
+    ("base_cha", "Base CHA before class and equipment."),
+    ("base_con", "Base CON before class and equipment."),
+    ("base_hp", "Stored base maximum HP."),
+    ("base_int", "Base INT before class and equipment."),
+    ("base_sp", "Stored base maximum SP."),
+    ("base_str", "Base STR before class and equipment."),
+    ("base_tp", "Stored base maximum TP."),
+    ("base_wis", "Base WIS before class and equipment."),
+    ("class_agi", "AGI added by the character class."),
+    ("class_cha", "CHA added by the character class."),
+    ("class_con", "CON added by the character class."),
+    ("class_int", "INT added by the character class."),
+    ("class_str", "STR added by the character class."),
+    ("class_wis", "WIS added by the character class."),
+    ("damage", "Rolled base damage."),
+    ("element", "Element kind of the attack."),
+    ("element_power", "Element power of the attack."),
+    ("element_score", "Element score before the multiplier."),
+    ("equip_agi", "AGI added by equipped items."),
+    ("equip_bonus_hp", "HP bonus from equipped items."),
+    ("equip_bonus_tp", "TP bonus from equipped items."),
+    ("equip_cha", "CHA added by equipped items."),
+    ("equip_con", "CON added by equipped items."),
+    ("equip_int", "INT added by equipped items."),
+    ("equip_str", "STR added by equipped items."),
+    ("equip_wis", "WIS added by equipped items."),
+    ("evasion", "Player evasion value."),
+    ("experience", "Total experience of the character."),
+    ("factor", "Hit or armor factor used by the formula."),
+    ("hit", "Whether the attack hit."),
+    ("hp", "Current hit points."),
+    ("level", "Character level."),
+    ("max_damage", "Maximum player attack damage."),
+    ("max_hp", "Maximum hit points."),
+    ("max_sp", "Maximum skill points."),
+    ("max_tp", "Maximum technique points."),
+    ("max_weight", "Maximum carried weight."),
+    ("members", "Number of party members."),
+    ("min_damage", "Minimum player attack damage."),
+    ("npc_armor", "NPC armor value."),
+    ("npc_evade", "NPC evasion value."),
+    ("npc_max_damage", "Maximum NPC attack damage."),
+    ("npc_max_hp", "Maximum NPC hit points."),
+    ("npc_min_damage", "Minimum NPC attack damage."),
+    ("npc_accuracy", "NPC hit accuracy."),
+    ("parent_type", "Parent class id of the character class."),
+    ("player_on_chair", "Whether the player sits on a chair."),
+    ("player_sitting", "Whether the player is sitting."),
+    (
+        "request_client_tick",
+        "Client tick count sent with the cast.",
+    ),
+    ("sitting", "Whether the target is sitting."),
+    ("skill_points", "Available skill points."),
+    ("spell_cast_time", "Cast time of the spell."),
+    ("spell_hp_heal", "Flat HP healed by the spell."),
+    ("stat_group", "Class stat group number."),
+    ("stat_points", "Available stat points."),
+    ("target_armor", "Target armor value."),
+    ("target_evade", "Target evasion value."),
+    ("target_hp", "Target current hit points."),
+    ("target_max_hp", "Target maximum hit points."),
+    ("target_value", "Target value from the element calculation."),
+    ("tp", "Current technique points."),
+    (
+        "accessory_min_damage",
+        "Minimum damage of the equipped accessory.",
+    ),
+    ("armor_min_damage", "Minimum damage of the equipped armor."),
+    ("armlet1_min_damage", "Minimum damage of the first armlet."),
+    ("armlet2_min_damage", "Minimum damage of the second armlet."),
+    ("belt_min_damage", "Minimum damage of the equipped belt."),
+    ("boots_min_damage", "Minimum damage of the equipped boots."),
+    ("bracer1_min_damage", "Minimum damage of the first bracer."),
+    ("bracer2_min_damage", "Minimum damage of the second bracer."),
+    (
+        "gloves_min_damage",
+        "Minimum damage of the equipped gloves.",
+    ),
+    ("hat_min_damage", "Minimum damage of the equipped hat."),
+    (
+        "necklace_min_damage",
+        "Minimum damage of the equipped necklace.",
+    ),
+    ("ring1_min_damage", "Minimum damage of the first ring."),
+    ("ring2_min_damage", "Minimum damage of the second ring."),
+    (
+        "shield_min_damage",
+        "Minimum damage of the equipped shield.",
+    ),
+    (
+        "weapon_min_damage",
+        "Minimum damage of the equipped weapon.",
+    ),
+    ("weight_current", "Weight currently carried."),
+    ("weight_max", "Maximum carried weight."),
+];
+
+/// Whether a variable name is part of the formula vocabulary.
+pub fn is_known_variable(name: &str) -> bool {
+    VARIABLES.iter().any(|(known, _)| *known == name)
+        || (name.ends_with("_min_damage") && name.len() > "_min_damage".len())
+}
+
 /// Sensible sample values for the live preview in the Formulas document.
 ///
 /// These mirror the worked example and common preset values; users can edit
@@ -741,6 +1361,41 @@ mod tests {
             .expect("formula evaluates")
             .as_number()
             .unwrap()
+    }
+
+    #[test]
+    fn context_lists_include_both_server_variables() {
+        let hp = FormulaField::Named("hp".into());
+        let diagnostics = |field: &FormulaField, expr: &str| {
+            check_expression_for(field, expr)
+                .into_iter()
+                .filter(|issue| issue.kind == FormulaDiagnosticKind::UnexpectedVariable)
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            diagnostics(&hp, "base_hp + adj_str").is_empty(),
+            "hp receives all character variables from EOSERV"
+        );
+        assert!(
+            diagnostics(&hp, "npc_armor")
+                .iter()
+                .any(|issue| issue.message.contains("npc_armor")),
+            "hp does not receive NPC armor"
+        );
+        let formulas = Formulas::defaults();
+        for (field, _) in formulas.items() {
+            let expr = formulas.get(&field).expect("default expr");
+            let warnings: Vec<String> = check_expression_for(&field, expr)
+                .into_iter()
+                .filter(|issue| issue.kind == FormulaDiagnosticKind::UnexpectedVariable)
+                .map(|issue| issue.message)
+                .collect();
+            assert!(
+                warnings.is_empty(),
+                "{} default formula warns: {warnings:?}",
+                field
+            );
+        }
     }
 
     #[test]

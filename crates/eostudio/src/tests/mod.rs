@@ -5,6 +5,7 @@ mod bulk_edit;
 mod client_data;
 mod compare;
 mod coord_picker;
+mod dialogs;
 mod docks;
 mod find;
 mod fixture;

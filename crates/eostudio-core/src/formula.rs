@@ -21,6 +21,125 @@ use thiserror::Error;
 /// The maximum number of arguments a built-in function accepts.
 const MAX_FUNCTION_ARGS: usize = 8;
 
+/// One built-in formula function: its name, call shape and plain description.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FunctionInfo {
+    pub name: &'static str,
+    pub usage: &'static str,
+    pub description: &'static str,
+}
+
+/// Every built-in function the evaluator accepts, in alphabetical order.
+pub const FUNCTIONS: &[FunctionInfo] = &[
+    FunctionInfo {
+        name: "abs",
+        usage: "abs(x)",
+        description: "Absolute value of a number.",
+    },
+    FunctionInfo {
+        name: "ceil",
+        usage: "ceil(x)",
+        description: "Smallest whole number not below x.",
+    },
+    FunctionInfo {
+        name: "clamp",
+        usage: "clamp(x, low, high)",
+        description: "Keeps x between low and high.",
+    },
+    FunctionInfo {
+        name: "cos",
+        usage: "cos(x)",
+        description: "Cosine of x in radians.",
+    },
+    FunctionInfo {
+        name: "exp",
+        usage: "exp(x)",
+        description: "e raised to the power x.",
+    },
+    FunctionInfo {
+        name: "floor",
+        usage: "floor(x)",
+        description: "Largest whole number not above x.",
+    },
+    FunctionInfo {
+        name: "ln",
+        usage: "ln(x)",
+        description: "Natural logarithm of x.",
+    },
+    FunctionInfo {
+        name: "log",
+        usage: "log(x)",
+        description: "Base-10 logarithm of x.",
+    },
+    FunctionInfo {
+        name: "max",
+        usage: "max(a, b, ...)",
+        description: "Largest of two or more numbers.",
+    },
+    FunctionInfo {
+        name: "min",
+        usage: "min(a, b, ...)",
+        description: "Smallest of two or more numbers.",
+    },
+    FunctionInfo {
+        name: "pow",
+        usage: "pow(x, y)",
+        description: "x raised to the power y.",
+    },
+    FunctionInfo {
+        name: "rand",
+        usage: "rand(low, high)",
+        description: "Whole number from low to high, inclusive.",
+    },
+    FunctionInfo {
+        name: "random",
+        usage: "random(n)",
+        description: "Whole number from 0 to n - 1.",
+    },
+    FunctionInfo {
+        name: "round",
+        usage: "round(x)",
+        description: "Nearest whole number, halves rounded up.",
+    },
+    FunctionInfo {
+        name: "sin",
+        usage: "sin(x)",
+        description: "Sine of x in radians.",
+    },
+    FunctionInfo {
+        name: "sqrt",
+        usage: "sqrt(x)",
+        description: "Square root of x.",
+    },
+    FunctionInfo {
+        name: "tan",
+        usage: "tan(x)",
+        description: "Tangent of x in radians.",
+    },
+    FunctionInfo {
+        name: "trunc",
+        usage: "trunc(x)",
+        description: "Drops the fractional part of x.",
+    },
+];
+
+/// Whether the evaluator knows a built-in function name.
+pub fn is_known_function(name: &str) -> bool {
+    FUNCTIONS.iter().any(|function| function.name == name)
+}
+
+/// One name problem found in a parsed expression (for squiggles and validation).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormulaReferenceIssue {
+    /// Byte offset of the name in the source.
+    pub pos: usize,
+    /// Byte length of the name.
+    pub len: usize,
+    /// True for a function call, false for a variable.
+    pub function: bool,
+    pub name: String,
+}
+
 /// A value produced by a formula: a number or a boolean.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value {
@@ -227,6 +346,53 @@ impl Expr {
             Self::Call { args, .. } => {
                 for arg in args {
                     arg.collect_variables(out);
+                }
+            }
+        }
+    }
+
+    /// Every variable and function reference in the expression, in source order,
+    /// with the byte offset and length of its name.
+    pub fn references(&self) -> Vec<FormulaReferenceIssue> {
+        let mut out = Vec::new();
+        self.collect_references(&mut out);
+        out.sort_by_key(|issue| issue.pos);
+        out
+    }
+
+    fn collect_references(&self, out: &mut Vec<FormulaReferenceIssue>) {
+        match self {
+            Self::Number(_) | Self::Bool(_) => {}
+            Self::Var { name, pos } => out.push(FormulaReferenceIssue {
+                pos: *pos,
+                len: name.len(),
+                function: false,
+                name: name.clone(),
+            }),
+            Self::Unary { expr, .. } => expr.collect_references(out),
+            Self::Binary { left, right, .. } => {
+                left.collect_references(out);
+                right.collect_references(out);
+            }
+            Self::Ternary {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                condition.collect_references(out);
+                then_branch.collect_references(out);
+                else_branch.collect_references(out);
+            }
+            Self::Call { name, args, pos } => {
+                out.push(FormulaReferenceIssue {
+                    pos: *pos,
+                    len: name.len(),
+                    function: true,
+                    name: name.clone(),
+                });
+                for arg in args {
+                    arg.collect_references(out);
                 }
             }
         }

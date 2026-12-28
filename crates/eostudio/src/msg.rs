@@ -407,6 +407,17 @@ pub enum SchemaMsg {
         doc: DocKey,
         name: Option<String>,
     },
+    /// An option changed in the Add Field dialog.
+    AddFieldOption {
+        doc: DocKey,
+        key: AddFieldOption,
+        value: String,
+    },
+    /// The Add Field dialog closed.
+    AddFieldResult {
+        doc: DocKey,
+        result: ModalResult,
+    },
     RemoveField {
         doc: DocKey,
     },
@@ -581,6 +592,18 @@ pub enum SchemaMsg {
     },
 }
 
+/// Which field in the Add Field dialog changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddFieldOption {
+    Label,
+    Name,
+    Parent,
+    Type,
+    Ref,
+    Group,
+    Store,
+}
+
 /// Events from the Formulas document (formula editor and sample variables).
 #[derive(Debug, Clone)]
 pub enum FormulaMsg {
@@ -608,6 +631,22 @@ pub enum FormulaMsg {
         doc: DocKey,
         row: usize,
         text: String,
+    },
+    /// A variable or function name was clicked in the formula helper list.
+    InsertSymbol {
+        doc: DocKey,
+        name: String,
+        function: bool,
+    },
+    /// A helper-list row was clicked; insert the row for the selected formula.
+    InsertCatalog {
+        doc: DocKey,
+        row: usize,
+    },
+    /// A helper-list row was selected; show its full meaning in the status bar.
+    CatalogSelected {
+        doc: DocKey,
+        row: usize,
     },
 }
 
@@ -1815,6 +1854,12 @@ pub enum StringsMsg {
         doc: DocKey,
         text: String,
     },
+    /// One part (0 title, 1 message) of the selected target row changed.
+    DetailPartChanged {
+        doc: DocKey,
+        part: usize,
+        text: String,
+    },
     /// Clear the selected row's text across every language, keeping the row.
     Clear {
         doc: DocKey,
@@ -1847,6 +1892,36 @@ pub enum StringsMsg {
         doc: DocKey,
         width: i32,
         height: i32,
+    },
+    /// Choose the source language in the translator view.
+    SourceLanguage {
+        doc: DocKey,
+        row: usize,
+    },
+    /// Choose the translation language in the translator view.
+    TargetLanguage {
+        doc: DocKey,
+        row: usize,
+    },
+    /// Show only rows still missing a translation in the chosen language.
+    UntranslatedFilter {
+        doc: DocKey,
+        checked: bool,
+    },
+    /// Show every language column instead of only the source and translation.
+    AllLanguages {
+        doc: DocKey,
+        checked: bool,
+    },
+    /// The detail pane's client size changed (document resize or splitter drag).
+    DetailResize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    /// Ctrl+Enter in the translation editor: save and go to the next missing one.
+    TranslateNext {
+        doc: DocKey,
     },
 }
 
@@ -1999,11 +2074,21 @@ pub enum HelpDocMsg {
     TextChanged { doc: DocKey, text: String },
     /// A link line in the rendered help preview was clicked.
     PreviewClick { doc: DocKey, x: i32, y: i32 },
-    /// The preview pane was resized; rewrap the rendered page to fit it.
-    PreviewResize {
+    /// The source caret moved; keep the preview on the matching line.
+    CaretMoved { doc: DocKey, caret: usize },
+    /// Open the page picker for the Insert Link button.
+    OpenLinkPicker { doc: DocKey },
+    /// A page was chosen from the link picker.
+    LinkPicked { doc: DocKey, row: usize },
+    /// The link picker was dismissed.
+    LinkPickCancel,
+    /// Insert a line tag (`title` or `bold`) at the start of the current line.
+    InsertTag { doc: DocKey, tag: String },
+    /// Answer to the broken-link offer to create the missing page.
+    CreateLinkPageResult {
         doc: DocKey,
-        width: i32,
-        height: i32,
+        target: String,
+        result: ModalResult,
     },
 }
 
