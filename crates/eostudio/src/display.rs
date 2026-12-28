@@ -2084,7 +2084,7 @@ fn role_label(role: &Role) -> String {
 /// available in the row tooltip and docs.
 pub fn problem_category(code: &str) -> String {
     let category = match code {
-        LINKABLE_NUMBERS => "Link numbers",
+        LINKABLE_NUMBERS => "Link records",
         DANGLING_REF | MISSING_REF => "Missing reference",
         UNREADABLE_REF | BROKEN_FILE => "File can't be read",
         STALE_LAYERS => "Saved layers don't fit",

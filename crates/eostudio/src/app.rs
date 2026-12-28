@@ -65,7 +65,7 @@ pub struct OpenProject {
     pub project: Arc<Project>,
     pub refs: Arc<RefIndex>,
     pub problems: Vec<Problem>,
-    pub linkable_numbers: usize,
+    pub linkable: eostudio_core::link::LinkableSummary,
     pub load_ms: u64,
     pub validate_ms: u64,
 }
@@ -564,7 +564,7 @@ pub struct App {
     /// A field edit waiting for end-of-message targeted refresh.
     pending_targeted_refresh: Option<TargetedRefresh>,
     /// Debounced full refresh after targeted per-key edits.
-    typing_refresh_timer: Option<bevel::TimerId>,
+    pub(crate) typing_refresh_timer: Option<bevel::TimerId>,
     /// Background save state.
     save_state: SaveState,
     /// Reusable chooser for a tile with several stacked spawns/items.
@@ -646,6 +646,8 @@ pub struct App {
     pub(crate) watch: crate::watch::WatchState,
     /// Crash-recovery snapshots and the restore dialog.
     pub(crate) recovery: crate::recovery::RecoveryState,
+    /// The pending or visible Link Records question after opening or reloading.
+    pub(crate) link_prompt: crate::dialogs::link_records::LinkPromptState,
     /// Map editor Palette / Properties dock (created when the first map opens).
     pub(crate) palette_dock: Option<crate::map_edit::palette::PaletteUi>,
     /// Map editor Entity List dock (created when the first map opens).
@@ -918,6 +920,7 @@ impl Application for App {
             gfx_usage_cache: MapUsageCache::new(),
             watch: crate::watch::WatchState::default(),
             recovery: crate::recovery::RecoveryState::default(),
+            link_prompt: crate::dialogs::link_records::LinkPromptState::default(),
             palette_dock: None,
             entity_list_dock: None,
             properties_dock: None,
@@ -994,12 +997,19 @@ impl Application for App {
             .text(crate::shell::status::MESSAGE)
             .map(str::to_owned);
         let revision = self.open.as_ref().map(|open| open.project.revision());
+        let background = message_is_background(&message);
+        if !background {
+            self.note_link_prompt_activity(ui);
+        }
         self.handle_message(message, ui);
         let targeted = self.pending_targeted_refresh.take();
 
         self.sync_active_map_edit(ui);
         self.sync_preview_promotions(ui);
         let revision_changed = revision != self.open.as_ref().map(|open| open.project.revision());
+        if revision_changed {
+            self.sync_link_prompt_after_edit(ui);
+        }
         let live_stroke = self.has_live_map_stroke();
         if revision_changed || self.deferred_paint_refresh || targeted.is_some() {
             if live_stroke {
@@ -1046,7 +1056,32 @@ impl Application for App {
         self.sync_map_context_status(ui, status_changed);
         crate::recovery::on_app_update(self, ui);
         self.run_pending_after_save_actions(ui);
+        self.pump_link_prompt(ui);
     }
+}
+
+/// Background results and timers that must not count as the user working.
+fn message_is_background(message: &Msg) -> bool {
+    matches!(
+        message,
+        Msg::Project(crate::msg::ProjectMsg::TypingRefreshPause)
+            | Msg::Project(crate::msg::ProjectMsg::LinkPromptTimer)
+            | Msg::Project(crate::msg::ProjectMsg::Loaded { .. })
+            | Msg::Problems(crate::msg::ProblemsMsg::Validate)
+            | Msg::Problems(crate::msg::ProblemsMsg::FullReady { .. })
+            | Msg::Problems(crate::msg::ProblemsMsg::LinkableReady { .. })
+            | Msg::Recovery(_)
+            | Msg::Watch(_)
+            | Msg::Work(crate::dialogs::messages::WorkMsg::JobProgress { .. })
+            | Msg::Work(crate::dialogs::messages::WorkMsg::ImportFinished { .. })
+            | Msg::Work(crate::dialogs::messages::WorkMsg::SaveFinished { .. })
+            | Msg::Work(crate::dialogs::messages::WorkMsg::BuildFinished { .. })
+            | Msg::Git(crate::msg::GitMsg::StatusReady { .. })
+            | Msg::Git(crate::msg::GitMsg::NetworkDone { .. })
+            | Msg::Start(crate::msg::StartMsg::Tick)
+            | Msg::Find(crate::msg::FindMsg::ThumbReady(_))
+            | Msg::Ref(crate::msg::RefMsg::ThumbReady(_))
+    )
 }
 
 /// Refreshes only the open record editors showing a reference to the
@@ -1628,7 +1663,6 @@ impl App {
                 }
             }
             MenuMsg::Validate => self.validate_project(ui),
-            MenuMsg::LinkNumbers => self.link_numbers_to_records(ui),
             MenuMsg::UpdateSchemas => self.open_schema_update_dialog(ui),
             MenuMsg::ImportProject => self.open_import_dialog(ui),
             MenuMsg::ExportProject(format) => self.open_export_dialog(ui, format),
@@ -2312,6 +2346,8 @@ impl App {
     fn handle_project(&mut self, ui: &mut Ui<Msg>, message: ProjectMsg) {
         match message {
             ProjectMsg::TypingRefreshPause => self.typing_refresh_pause(ui),
+            ProjectMsg::LinkPromptTimer => self.link_prompt_timer(ui),
+            ProjectMsg::LinkPromptResult(result) => self.link_prompt_result(ui, result),
             ProjectMsg::OpenDialogPath(path) => self.open_dialog_path = path,
             ProjectMsg::OpenDialogBrowse => self.show_browse_dialog(ui),
             ProjectMsg::OpenDialogRecent(index) => {
@@ -3350,6 +3386,7 @@ impl App {
 
     pub(crate) fn open_project(&mut self, ui: &mut Ui<Msg>, path: PathBuf) {
         self.open_generation = self.open_generation.wrapping_add(1);
+        self.clear_link_prompt(ui);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
         let path = if path.is_absolute() {
@@ -3386,7 +3423,7 @@ impl App {
                         .elapsed()
                         .as_millis()
                         .min(u128::from(u64::MAX)) as u64;
-                    let linkable_numbers = eostudio_core::link::linkable_count(&project);
+                    let linkable = eostudio_core::link::linkable_summary(&project);
                     let elapsed = start.elapsed().as_millis();
                     let load_ms = elapsed.min(u128::from(u64::MAX)) as u64;
                     Ok(Box::new(OpenProject {
@@ -3394,7 +3431,7 @@ impl App {
                         project: Arc::new(project),
                         refs: Arc::new(refs),
                         problems,
-                        linkable_numbers,
+                        linkable,
                         load_ms,
                         validate_ms,
                     }))
@@ -3427,6 +3464,7 @@ impl App {
 
     pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
         self.open_generation = self.open_generation.wrapping_add(1);
+        self.clear_link_prompt(ui);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
         crate::shell::badges::update_output(self, ui);
@@ -3452,7 +3490,7 @@ impl App {
         self.pending_bulk_close = None;
         let name = open.project.manifest.name.clone();
         let problems = open.problems.clone();
-        let linkable_numbers = open.linkable_numbers;
+        let linkable = open.linkable.clone();
         let load_ms = open.load_ms;
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
@@ -3575,7 +3613,7 @@ impl App {
         self.search_project_loaded(ui);
         self.find_project_loaded(ui);
         status::set_project(ui, self.status, name);
-        self.load_problems(ui, problems, validate_ms, linkable_numbers);
+        self.load_problems(ui, problems, validate_ms, linkable.total);
         self.restore_workspace_documents(ui, &workspace);
         self.refresh_window_menu(ui);
         self.suppress_recent_record = false;
@@ -3613,6 +3651,7 @@ impl App {
             self.notify_lock_repaired(ui);
         }
         crate::recovery::project_opened(self, ui, Path::new(&path));
+        self.offer_link_prompt(ui, linkable, self.open_generation);
     }
 
     fn report_open_error(
@@ -3621,6 +3660,7 @@ impl App {
         path: &Path,
         error: &crate::msg::OpenErrorInfo,
     ) {
+        self.clear_link_prompt(ui);
         if self.settings.auto_open_in_progress {
             self.settings.auto_open_in_progress = false;
             self.save_settings(ui);
@@ -3827,6 +3867,7 @@ impl App {
     /// recovery snapshot that belonged to the previous project state.
     pub(crate) fn after_project_reloaded(&mut self, ui: &mut Ui<Msg>) {
         self.cancel_typing_refresh(ui);
+        self.clear_link_prompt(ui);
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
@@ -4197,6 +4238,7 @@ impl App {
         }
         self.cancel_typing_refresh(ui);
         self.open_generation = self.open_generation.wrapping_add(1);
+        self.clear_link_prompt(ui);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
         crate::shell::badges::update_output(self, ui);
@@ -4307,6 +4349,7 @@ impl App {
     /// Links every unresolved reference number in the whole project to its
     /// record key as one undoable step, refreshing open documents.
     pub(crate) fn link_numbers_to_records(&mut self, ui: &mut Ui<Msg>) {
+        self.clear_link_prompt(ui);
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
         let Some(open) = self.open.as_ref() else {
@@ -12669,7 +12712,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         }
         Command::Schema(command) => command.label(),
         Command::WithLabel { label, .. } => label.clone(),
-        Command::LinkNumbers { .. } => "Link Numbers to Records".to_owned(),
+        Command::LinkNumbers { .. } => "Link Records".to_owned(),
         Command::Composite(commands) => {
             if let Some(Command::SetValue { target, path, .. }) = commands.first()
                 && commands

@@ -138,6 +138,10 @@ pub struct Settings {
     /// Equipment-preview outfit (chosen worn items and appearance) per project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_outfits: BTreeMap<String, OutfitSettings>,
+    /// Sorted short hashes of the distinct linkable items the user chose not
+    /// to link, per canonical project path. A new item asks again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_declined_link_items: BTreeMap<String, Vec<String>>,
     /// Remembered Problems dock height in logical pixels (`None` uses the 120 px default).
     #[serde(default)]
     pub problems_dock_height: Option<i32>,
@@ -203,6 +207,7 @@ impl Default for Settings {
             project_workspace: BTreeMap::new(),
             quest_side_panels: BTreeMap::new(),
             project_outfits: BTreeMap::new(),
+            project_declined_link_items: BTreeMap::new(),
             problems_dock_height: None,
             strings_detail_height: None,
             map_view: MapViewState::default(),
@@ -381,6 +386,27 @@ impl Settings {
             .unwrap_or_else(|_| path.to_path_buf())
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// The sorted short item hashes the user declined for `project`.
+    pub fn declined_link_items(&self, project: &str) -> &[String] {
+        self.project_declined_link_items
+            .get(project)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Replaces the declined linkable-item hashes for `project`.
+    pub fn set_declined_link_items(&mut self, project: &str, items: &[String]) {
+        if items.is_empty() {
+            self.project_declined_link_items.remove(project);
+            return;
+        }
+        let mut sorted = items.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        self.project_declined_link_items
+            .insert(project.to_owned(), sorted);
     }
 
     /// The saved layout for `project`, falling back to the default layout.

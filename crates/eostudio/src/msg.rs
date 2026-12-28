@@ -1671,8 +1671,6 @@ pub enum MenuMsg {
     FindPrevious,
     GoTo,
     Validate,
-    /// Link every unresolved reference number in the project to its record.
-    LinkNumbers,
     UpdateSchemas,
     ImportProject,
     ExportProject(usize),
@@ -1756,6 +1754,10 @@ pub enum ProjectMsg {
     /// The typing pause timer fired after targeted edits: run the full
     /// derived-surface refresh once.
     TypingRefreshPause,
+    /// The quiet-pause timer fired: show the pending Link Records question if ready.
+    LinkPromptTimer,
+    /// The Link Records question closed with Yes or No.
+    LinkPromptResult(ModalResult),
     OpenDialogPath(String),
     OpenDialogBrowse,
     OpenDialogRecent(usize),
@@ -2521,8 +2523,13 @@ pub enum ProblemsMsg {
         validate_ms: u64,
         announce: bool,
     },
-    /// A background count of unresolved numbers that can be linked finished.
-    LinkableReady { token: u64, count: usize },
+    /// A background summary of unresolved numbers that can be linked finished.
+    LinkableReady {
+        token: u64,
+        project_token: u64,
+        summary: eostudio_core::link::LinkableSummary,
+        offer: bool,
+    },
     /// Show or hide one severity in the list.
     SetSeverity(Severity, bool),
     /// Filter by one rule/category row (`None` or 0 is all rules).
