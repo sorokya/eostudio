@@ -9655,6 +9655,14 @@ impl App {
                 self.refresh_commands(ui);
                 return;
             }
+            MapMsg::WarpPictureRest { doc, token } => {
+                crate::map_doc::handle_warp_picture_rest(self, ui, &doc, token);
+                return;
+            }
+            MapMsg::WarpPictureReady { doc, key, image } => {
+                crate::map_doc::handle_warp_picture_ready(self, ui, &doc, key, image);
+                return;
+            }
             MapMsg::SetOpacity { doc, spec, marker } => {
                 let Some(index) = self
                     .documents
@@ -9891,6 +9899,8 @@ impl App {
             | MapMsg::LeadActivate { .. }
             | MapMsg::CreateReturnWarp { .. }
             | MapMsg::ReturnWarpResult { .. }
+            | MapMsg::WarpPictureRest { .. }
+            | MapMsg::WarpPictureReady { .. }
             | MapMsg::EntityExpand { .. }
             | MapMsg::EntityCollapse { .. }
             | MapMsg::HeaderEdit { .. }
@@ -9935,6 +9945,8 @@ impl App {
             | MapMsg::LeadActivate { .. }
             | MapMsg::CreateReturnWarp { .. }
             | MapMsg::ReturnWarpResult { .. }
+            | MapMsg::WarpPictureRest { .. }
+            | MapMsg::WarpPictureReady { .. }
             | MapMsg::EntityExpand { .. }
             | MapMsg::EntityCollapse { .. }
             | MapMsg::HeaderEdit { .. }

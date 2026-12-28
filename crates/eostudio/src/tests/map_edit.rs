@@ -10931,6 +10931,121 @@ fn r7_warps_pointing_shows_group_status_fills_and_restores_rest() {
 }
 
 #[test]
+fn r7_warps_destination_picture_rests_caches_and_stays_inside_view() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warps-picture") else {
+        eprintln!("skipping r7 warps picture test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 12, 12);
+    let doc = DocKey::Map(key.clone());
+    let dest_key = create_small_map(&mut h, &base_doc, 12, 12);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+    map_model::set_entity_coord(&warp_layer, &mut record, 3, 3);
+    crate::map_edit::set_record_value_path(
+        &mut record,
+        &warp_layer.fields,
+        "to.map",
+        Value::Ref(RefValue::Key(dest_key.clone())),
+    );
+    crate::map_edit::set_record_value_path(&mut record, &warp_layer.fields, "to.x", Value::Int(5));
+    crate::map_edit::set_record_value_path(&mut record, &warp_layer.fields, "to.y", Value::Int(5));
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: vec![record],
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    let (_, rect) = center_tile(&mut h, &doc, (3, 3));
+    let point = {
+        let map = map_doc_at(&h, &doc);
+        let (sx, sy) = map.tile_screen_point((3, 3));
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    h.pointer_move(point);
+    let _ = h.render();
+    assert!(
+        map_doc_at(&h, &doc).warp_picture_caption().is_none(),
+        "the picture waits for a rest before appearing"
+    );
+    // Panning or dragging keeps it away.
+    h.mouse_button(MouseButton::Right, true);
+    h.pointer_move(Point::new(point.x + 10, point.y));
+    h.run_timers_after(Duration::from_millis(300));
+    let _ = h.render();
+    assert!(
+        map_doc_at(&h, &doc).warp_picture_caption().is_none(),
+        "no destination picture while dragging"
+    );
+    h.mouse_button(MouseButton::Right, false);
+    h.pointer_move(point);
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(300));
+    let _ = h.render();
+    let caption = map_doc_at(&h, &doc)
+        .warp_picture_caption()
+        .expect("picture appears after the rest");
+    let dest_name =
+        crate::display::map_name(&h.app().open.as_ref().expect("open").project, &dest_key);
+    assert_eq!(
+        caption,
+        format!("{dest_name} (5, 5)"),
+        "caption names the destination map and landing tile"
+    );
+    // The frame stays inside the view and never covers the pointed tile.
+    let (vw, vh) = map_doc_at(&h, &doc).viewport_size;
+    let frame = map_doc_at(&h, &doc)
+        .warp_picture_rect()
+        .expect("picture frame rect");
+    assert!(
+        frame.x >= 0 && frame.y >= 0 && frame.right() <= vw && frame.bottom() <= vh,
+        "picture stays inside the view: {frame:?} in {vw}x{vh}"
+    );
+    let (tx, ty) = map_doc_at(&h, &doc).tile_screen_point((3, 3));
+    assert!(
+        !(tx >= frame.x && tx < frame.right() && ty >= frame.y && ty < frame.bottom()),
+        "picture never covers the pointed tile: tile {tx},{ty} frame {frame:?}"
+    );
+    // The picture is rendered in the background; wait for it, then a second
+    // visit reuses the cached image immediately.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !map_doc_at(&h, &doc).warp_picture_image_ready() {
+        assert!(
+            Instant::now() < deadline,
+            "destination picture render timed out"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let _ = h.render();
+    }
+    h.pointer_move(Point::new(rect.x + 10, rect.y + 10));
+    let _ = h.render();
+    assert!(
+        map_doc_at(&h, &doc).warp_picture_caption().is_none(),
+        "leaving the warp hides the picture"
+    );
+    h.pointer_move(point);
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(300));
+    let _ = h.render();
+    assert!(
+        map_doc_at(&h, &doc).warp_picture_image_ready(),
+        "the cached destination picture shows immediately after the rest"
+    );
+}
+
+#[test]
 fn r7_map_overlay_opacity_defaults_are_lower() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-opacity") else {
         eprintln!("skipping r7 opacity test: test data missing");

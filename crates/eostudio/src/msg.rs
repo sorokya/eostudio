@@ -1278,6 +1278,17 @@ pub enum MapMsg {
         doc: DocKey,
         row: usize,
     },
+    /// The rest timer after pointing at a warp destination fired.
+    WarpPictureRest {
+        doc: DocKey,
+        token: u64,
+    },
+    /// A background destination picture finished rendering.
+    WarpPictureReady {
+        doc: DocKey,
+        key: crate::map_doc::WarpPictureKey,
+        image: Option<bevel::Image>,
+    },
     /// The context menu asked for a return warp for the warp at `tile`.
     CreateReturnWarp {
         doc: DocKey,
