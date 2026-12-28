@@ -11213,6 +11213,352 @@ fn r7_warps_select_picks_group_and_brush_destination_shows_and_updates_it() {
 }
 
 #[test]
+fn r7_warps_drag_local_landing_moves_group_and_asks_for_other_maps() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warps-landing-drag") else {
+        eprintln!("skipping r7 warps landing drag test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 12, 12);
+    let doc = DocKey::Map(key.clone());
+    let other_key = create_small_map(&mut h, &base_doc, 12, 12);
+    let other_doc = DocKey::Map(other_key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let make_warp = |x: i32, y: i32, dest: &Key, dx: i32, dy: i32| {
+        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.map",
+            Value::Ref(RefValue::Key(dest.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.x",
+            Value::Int(i64::from(dx)),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.y",
+            Value::Int(i64::from(dy)),
+        );
+        record
+    };
+    // A doorway on the main map: two source tiles, two neighbouring landings.
+    let local_records = vec![make_warp(0, 0, &key, 5, 5), make_warp(1, 0, &key, 6, 5)];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: local_records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    // A warp on another map landing on the first landing tile, plus one elsewhere.
+    let other_records = vec![make_warp(2, 2, &key, 5, 5), make_warp(3, 3, &key, 9, 9)];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: other_doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: other_key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: other_records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    r2_mb_activate(&mut h, &doc);
+    send_layer(&mut h, &doc, LayerId::Entity(warp_layer.key.clone()));
+    send_tool(&mut h, &doc, Tool::Select);
+    let (_, rect) = center_tile(&mut h, &doc, (5, 5));
+    let point_for = |h: &Harness<App>, tile: (i32, i32)| {
+        let map = map_doc_at(h, &doc);
+        let (sx, sy) = map.tile_screen_point(tile);
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    let dest_of = |h: &Harness<App>, map_key: &Key, source: (i32, i32)| -> (i32, i32) {
+        let project = &h.app().open.as_ref().expect("open").project;
+        let schema = project.map_schema().expect("schema");
+        let layer = entity_layer_by_role(schema, "warp").expect("warp layer");
+        let map = project.map_documents.get(map_key).expect("map");
+        let record = entity_layer_records(map, &layer.key)
+            .iter()
+            .find(|record| entity_coord(&layer.fields, record) == Some(source))
+            .expect("warp at source");
+        let x = crate::map_edit::record_value_path(record, "to.x")
+            .and_then(map_model::value_i32)
+            .unwrap_or(0);
+        let y = crate::map_edit::record_value_path(record, "to.y")
+            .and_then(map_model::value_i32)
+            .unwrap_or(0);
+        (x, y)
+    };
+    let before_main = project_map(&h, &key);
+    let before_other = project_map(&h, &other_key);
+    let viewport = map_doc_at(&h, &doc).viewport;
+    h.focus_widget(viewport);
+    let from = point_for(&h, (5, 5));
+    let to = point_for(&h, (7, 6));
+    // Press and drag: preview appears while the map data is unchanged.
+    h.pointer_move(from);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(to);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).warp_landing_preview,
+        Some(vec![(7, 6), (8, 6)]),
+        "dragging previews all doorway landings moved by the same distance"
+    );
+    assert_eq!(
+        dest_of(&h, &key, (0, 0)),
+        (5, 5),
+        "the map is not changed before the drag ends"
+    );
+    // Esc cancels the drag.
+    h.press_key(BevelKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    h.mouse_button(MouseButton::Left, false);
+    let _ = h.render();
+    assert!(map_doc_at(&h, &doc).warp_landing_drag.is_none());
+    assert_eq!(dest_of(&h, &key, (0, 0)), (5, 5), "Esc cancels the move");
+
+    // Drag again and release: the local move waits for the answer about the
+    // warp on the other map.
+    h.pointer_move(from);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(to);
+    let _ = h.render();
+    h.mouse_button(MouseButton::Left, false);
+    let _ = h.render();
+    let form = h
+        .app()
+        .pending_landing_move
+        .as_ref()
+        .map(|pending| pending.form)
+        .expect("asks about the other map's warp");
+    assert!(
+        h.widgets::<bevel::Label>()
+            .into_iter()
+            .any(|label| h.ui()[label]
+                .caption()
+                .contains("1 warp on other maps also lands here. Move it too?")),
+        "the question is plain words"
+    );
+    assert_eq!(
+        dest_of(&h, &key, (0, 0)),
+        (5, 5),
+        "nothing changes before Yes"
+    );
+    r2_mb_click_form_button(&mut h, form, "Yes");
+    let _ = h.render();
+    assert_eq!(dest_of(&h, &key, (0, 0)), (7, 6));
+    assert_eq!(dest_of(&h, &key, (1, 0)), (8, 6));
+    assert_eq!(
+        dest_of(&h, &other_key, (2, 2)),
+        (7, 6),
+        "Yes moves the warp on the other map too"
+    );
+    assert_eq!(
+        dest_of(&h, &other_key, (3, 3)),
+        (9, 9),
+        "a warp landing elsewhere on the other map stays"
+    );
+    r2_mb_focus_view(&mut h, &doc);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        project_map(&h, &key),
+        before_main,
+        "one undo moves the local warps back"
+    );
+    assert_eq!(
+        project_map(&h, &other_key),
+        before_other,
+        "the same undo moves the other map's warp back"
+    );
+
+    // No moves only the local group.
+    h.pointer_move(from);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(to);
+    let _ = h.render();
+    h.mouse_button(MouseButton::Left, false);
+    let _ = h.render();
+    let form = h
+        .app()
+        .pending_landing_move
+        .as_ref()
+        .map(|pending| pending.form)
+        .expect("asks again");
+    r2_mb_click_form_button(&mut h, form, "No");
+    let _ = h.render();
+    assert_eq!(dest_of(&h, &key, (0, 0)), (7, 6));
+    assert_eq!(dest_of(&h, &key, (1, 0)), (8, 6));
+    assert_eq!(
+        dest_of(&h, &other_key, (2, 2)),
+        (5, 5),
+        "No leaves the other map's warp alone"
+    );
+}
+
+#[test]
+fn r7_warps_picker_offers_this_warp_or_the_doorway_and_keeps_arrangement() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warps-doorway-picker") else {
+        eprintln!("skipping r7 warps doorway picker test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 12, 12);
+    let doc = DocKey::Map(key.clone());
+    let dest_key = create_small_map(&mut h, &base_doc, 16, 16);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let make_warp = |x: i32, y: i32, dx: i32, dy: i32| {
+        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.map",
+            Value::Ref(RefValue::Key(dest_key.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.x",
+            Value::Int(i64::from(dx)),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.y",
+            Value::Int(i64::from(dy)),
+        );
+        record
+    };
+    let records = vec![
+        make_warp(1, 1, 6, 6),
+        make_warp(2, 1, 6, 6),
+        make_warp(3, 1, 7, 6),
+        make_warp(4, 1, 7, 6),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    r2_mb_activate(&mut h, &doc);
+    send_layer(&mut h, &doc, LayerId::Entity(warp_layer.key.clone()));
+    send_tool(&mut h, &doc, Tool::Select);
+    let (_, _) = center_tile(&mut h, &doc, (1, 1));
+    let warp_point = {
+        let map = map_doc_at(&h, &doc);
+        let rect = h.widget_rect(map.viewport).expect("viewport");
+        let (sx, sy) = map.tile_screen_point((1, 1));
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    h.click(warp_point);
+    let _ = h.render();
+    assert!(map_doc_at(&h, &doc).edit.editing.is_some());
+    let pick_button = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        palette.stamp_coord_pick.expect("pick button")
+    };
+    h.click_widget(pick_button);
+    let _ = h.render();
+    {
+        let (scope, group_count, all_radio, this_radio) = {
+            let picker = h.app().coord_picker.as_ref().expect("picker");
+            (
+                picker.warp_scope,
+                picker.warp_group_count,
+                picker.warp_scope_all.expect("all radio"),
+                picker.warp_scope_this.expect("this radio"),
+            )
+        };
+        assert_eq!(group_count, 4);
+        assert_eq!(
+            scope,
+            crate::map_edit::warps::WarpDestinationScope::Doorway,
+            "the default is all warps of the doorway"
+        );
+        let all = h.ui()[all_radio].caption().to_owned();
+        let this = h.ui()[this_radio].caption().to_owned();
+        assert!(
+            all.replace('&', "").contains("All 4 warps of this doorway"),
+            "{all}"
+        );
+        assert!(this.replace('&', "").contains("This warp"), "{this}");
+    }
+    h.send(Msg::CoordPicker(crate::msg::CoordPickerMsg::CenterOn {
+        tile: Some((9, 9)),
+    }));
+    let _ = h.render();
+    let click_point = {
+        let picker = h.app().coord_picker.as_ref().expect("picker");
+        let rect = h
+            .widget_rect(picker.map_view.viewport)
+            .expect("picker viewport");
+        let (sx, sy) = picker.map_view.tile_screen_point((9, 9));
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    h.click(click_point);
+    let _ = h.render();
+    let form = h
+        .app()
+        .pending_return_warp
+        .as_ref()
+        .map(|pending| pending.form)
+        .expect("return warp prompt");
+    r2_mb_click_form_button(&mut h, form, "Create Return Warp");
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("schema");
+    let layer = entity_layer_by_role(schema, "warp").expect("warp layer");
+    let map = project.map_documents.get(&key).expect("map");
+    let dest = |source: (i32, i32)| {
+        let record = entity_layer_records(map, &layer.key)
+            .iter()
+            .find(|record| entity_coord(&layer.fields, record) == Some(source))
+            .expect("warp");
+        let x = crate::map_edit::record_value_path(record, "to.x")
+            .and_then(map_model::value_i32)
+            .unwrap_or(0);
+        let y = crate::map_edit::record_value_path(record, "to.y")
+            .and_then(map_model::value_i32)
+            .unwrap_or(0);
+        (x, y)
+    };
+    assert_eq!(dest((1, 1)), (9, 9));
+    assert_eq!(dest((2, 1)), (9, 9));
+    assert_eq!(
+        dest((3, 1)),
+        (10, 9),
+        "neighbouring landings keep their offset"
+    );
+    assert_eq!(dest((4, 1)), (10, 9));
+}
+
+#[test]
 fn r7_map_overlay_opacity_defaults_are_lower() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-opacity") else {
         eprintln!("skipping r7 opacity test: test data missing");

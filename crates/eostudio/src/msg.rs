@@ -1298,6 +1298,10 @@ pub enum MapMsg {
     ReturnWarpResult {
         result: ModalResult,
     },
+    /// The "move warps on other maps too?" prompt closed.
+    LandingMoveResult {
+        result: ModalResult,
+    },
     /// A stacked Entity List row was expanded.
     EntityExpand {
         doc: DocKey,
@@ -1411,6 +1415,10 @@ pub enum CoordPickerMsg {
     #[allow(dead_code)] // available for scripted tests and callers
     CenterOn {
         tile: Option<(i32, i32)>,
+    },
+    /// The warp destination picker's apply-to choice changed.
+    WarpScope {
+        scope: crate::map_edit::warps::WarpDestinationScope,
     },
     /// The map selector link or drop button was clicked.
     OpenMapList,

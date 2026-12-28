@@ -479,6 +479,145 @@ pub fn cancel_drag(app: &mut App, ui: &mut Ui<Msg>, doc_key: &crate::documents::
     restored
 }
 
+fn handle_landing_drag_event(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &crate::documents::DocKey,
+    event: MouseEvent,
+    tile: (i32, i32),
+    width: i32,
+    height: i32,
+) -> bool {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return false;
+    };
+    let Some(drag) = app.documents[index]
+        .map
+        .as_ref()
+        .and_then(|doc| doc.warp_landing_drag.clone())
+    else {
+        return false;
+    };
+    match event.kind {
+        MouseKind::Move if event.buttons.left => {
+            let min_x = drag
+                .landing_tiles
+                .iter()
+                .map(|tile| tile.0)
+                .min()
+                .unwrap_or(0);
+            let max_x = drag
+                .landing_tiles
+                .iter()
+                .map(|tile| tile.0)
+                .max()
+                .unwrap_or(0);
+            let min_y = drag
+                .landing_tiles
+                .iter()
+                .map(|tile| tile.1)
+                .min()
+                .unwrap_or(0);
+            let max_y = drag
+                .landing_tiles
+                .iter()
+                .map(|tile| tile.1)
+                .max()
+                .unwrap_or(0);
+            let dx = (tile.0 - drag.start_tile.0).clamp(-min_x, (width - max_x).max(-min_x));
+            let dy = (tile.1 - drag.start_tile.1).clamp(-min_y, (height - max_y).max(-min_y));
+            let moved: Vec<(i32, i32)> = drag
+                .landing_tiles
+                .iter()
+                .map(|tile| (tile.0 + dx, tile.1 + dy))
+                .collect();
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                if let Some(active) = doc.warp_landing_drag.as_mut() {
+                    active.delta = (dx, dy);
+                    active.moved = active.moved || (dx, dy) != (0, 0);
+                }
+                doc.warp_landing_preview = Some(moved);
+            }
+            crate::map_edit::refresh_overlay_at(app, ui, index);
+            true
+        }
+        MouseKind::Up(MouseButton::Left) => {
+            let Some(drag) = app.documents[index]
+                .map
+                .as_mut()
+                .and_then(|doc| doc.warp_landing_drag.take())
+            else {
+                return false;
+            };
+            if drag.delta == (0, 0) {
+                if let Some(doc) = app.documents[index].map.as_mut() {
+                    doc.warp_landing_preview = None;
+                    if !drag.moved {
+                        doc.picked_warp_tile = Some(drag.start_tile);
+                        doc.edit.selection =
+                            Some(crate::map_edit::select::Selection::single(drag.start_tile));
+                    }
+                }
+                crate::map_edit::refresh_overlay_at(app, ui, index);
+                return true;
+            }
+            let crate::documents::DocKey::Map(map_key) = doc_key else {
+                return false;
+            };
+            let Some(plan) = (|| {
+                let open = app.open.as_ref()?;
+                let schema = open.project.map_schema()?;
+                Some(crate::map_edit::warps::plan_landing_move(
+                    &open.project,
+                    schema,
+                    map_key,
+                    &drag.landing_tiles,
+                    drag.delta,
+                ))
+            })() else {
+                return false;
+            };
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.warp_landing_preview = Some(plan.new_landing_tiles.clone());
+            }
+            crate::map_edit::warps::begin_landing_move(app, ui, doc_key, map_key, plan);
+            crate::map_edit::refresh_overlay_at(app, ui, index);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Cancels a local landing-tile drag without changing the map.
+pub fn cancel_landing_drag(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &crate::documents::DocKey,
+) -> bool {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return false;
+    };
+    let cancelled = app.documents[index]
+        .map
+        .as_mut()
+        .is_some_and(|doc| doc.warp_landing_drag.take().is_some());
+    if cancelled {
+        if let Some(doc) = app.documents[index].map.as_mut() {
+            doc.warp_landing_preview = None;
+        }
+        crate::map_edit::refresh_overlay_at(app, ui, index);
+    }
+    cancelled
+}
+
 /// Handles left-button selection gestures while the Select tool is active.
 /// Returns whether the event belonged to the Select tool.
 pub fn handle_mouse(
@@ -520,8 +659,44 @@ pub fn handle_mouse(
     let map_key = doc.key.clone();
     let point = (event.position.x, event.position.y);
     let tile = doc.tile_at_point(point);
+    if doc.warp_landing_drag.is_some()
+        && matches!(
+            event.kind,
+            MouseKind::Move | MouseKind::Up(MouseButton::Left) | MouseKind::Leave
+        )
+    {
+        let _ = handle_landing_drag_event(app, ui, doc_key, event, tile, width, height);
+        return;
+    }
     match event.kind {
         MouseKind::Down(MouseButton::Left) => {
+            if warp_layer_active {
+                let groups =
+                    crate::map_edit::warps::map_warp_groups(&open.project, schema, &map_key, map);
+                let landing_groups = groups.groups_at_landing(tile);
+                let mut landing_tiles: Vec<(i32, i32)> = landing_groups
+                    .iter()
+                    .filter_map(|&group_id| groups.group(group_id))
+                    .filter(|group| group.local)
+                    .flat_map(|group| group.landing_tiles.iter().copied())
+                    .collect();
+                landing_tiles.sort_unstable();
+                landing_tiles.dedup();
+                if !landing_tiles.is_empty() {
+                    if let Some(doc) = app.documents[index].map.as_mut() {
+                        doc.warp_landing_drag = Some(crate::map_edit::warps::WarpLandingDrag {
+                            start_tile: tile,
+                            landing_tiles: landing_tiles.clone(),
+                            delta: (0, 0),
+                            moved: false,
+                        });
+                        doc.warp_landing_preview = Some(landing_tiles);
+                        doc.edit.selection_drag = None;
+                    }
+                    crate::map_edit::refresh_overlay_at(app, ui, index);
+                    return;
+                }
+            }
             let copy = event.modifiers.ctrl;
             let drag = drag_mode_for_point(doc.edit.selection, tile, point, doc, copy);
             let keep_existing = matches!(

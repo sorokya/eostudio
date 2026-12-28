@@ -365,6 +365,8 @@ pub struct MapRenderOptions {
     pub warp_visible: bool,
     /// Highlighted warp groups (pointing, picked group or brush destination).
     pub warp_highlight: Option<WarpHighlight>,
+    /// Moved local landing tiles shown as a preview during a landing drag.
+    pub warp_landing_preview: Vec<(i32, i32)>,
     /// Tile-spec overlay opacity percentage (10..=100).
     pub spec_opacity: u8,
     /// Warp, sign and spawn marker opacity percentage (10..=100).
@@ -390,6 +392,7 @@ impl Default for MapRenderOptions {
             warp_groups: None,
             warp_visible: true,
             warp_highlight: None,
+            warp_landing_preview: Vec::new(),
             spec_opacity: SPEC_OPACITY_DEFAULT,
             marker_opacity: MARKER_OPACITY_DEFAULT,
         }
@@ -1879,6 +1882,29 @@ fn push_editor_overlays(
             };
         push_landing(&weak_landings, false);
         push_landing(&bright_landings, true);
+    }
+
+    if options.warp_visible && !options.warp_landing_preview.is_empty() {
+        for &tile in &options.warp_landing_preview {
+            let origin = tile_origin(scroll_x, scroll_y, tile.0, tile.1);
+            if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
+                continue;
+            }
+            scene.sprites.push(Sprite {
+                src: BitmapRef::new(EDITOR_MARKER_GFX, WARP_FILL_LOCAL_MARKER),
+                src_rect: None,
+                dst: origin,
+                flip_x: false,
+                blend: Blend::Alpha(WARP_HIGHLIGHT_POINTED_ALPHA),
+            });
+            scene.sprites.push(Sprite {
+                src: BitmapRef::new(EDITOR_MARKER_GFX, WARP_HIGHLIGHT_OUTLINE_MARKER),
+                src_rect: None,
+                dst: origin,
+                flip_x: false,
+                blend: Blend::Keyed,
+            });
+        }
     }
 
     enum MarkerKind {

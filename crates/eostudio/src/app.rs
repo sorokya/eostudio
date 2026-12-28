@@ -561,6 +561,8 @@ pub struct App {
     pub(crate) map_edit_choices: Vec<crate::map_edit::entity_edit::EditChoice>,
     /// The pending Create Return Warp prompt/conflict dialog.
     pub(crate) pending_return_warp: Option<crate::map_edit::warps::PendingReturnWarp>,
+    /// The pending "move warps on other maps too?" question.
+    pub(crate) pending_landing_move: Option<crate::map_edit::warps::PendingLandingMove>,
     /// Pending Attach to NPC replacement confirmation, if any.
     pub(crate) pending_attach: Option<PendingAttach>,
     /// The open Replace Link message box form, closed on its result.
@@ -854,6 +856,7 @@ impl Application for App {
             paste_exact_replace: false,
             map_edit_choices: Vec::new(),
             pending_return_warp: None,
+            pending_landing_move: None,
             pending_attach: None,
             attach_prompt_form: None,
             last_picked_map: None,
@@ -9807,6 +9810,10 @@ impl App {
                 crate::map_edit::warps::handle_prompt_result(self, ui, result);
                 return;
             }
+            MapMsg::LandingMoveResult { result } => {
+                crate::map_edit::warps::handle_landing_move_result(self, ui, result);
+                return;
+            }
             MapMsg::EntityExpand { doc, node } => {
                 self.map_entity_expand(ui, &doc, node, true);
                 return;
@@ -9899,6 +9906,7 @@ impl App {
             | MapMsg::LeadActivate { .. }
             | MapMsg::CreateReturnWarp { .. }
             | MapMsg::ReturnWarpResult { .. }
+            | MapMsg::LandingMoveResult { .. }
             | MapMsg::WarpPictureRest { .. }
             | MapMsg::WarpPictureReady { .. }
             | MapMsg::EntityExpand { .. }
@@ -9945,6 +9953,7 @@ impl App {
             | MapMsg::LeadActivate { .. }
             | MapMsg::CreateReturnWarp { .. }
             | MapMsg::ReturnWarpResult { .. }
+            | MapMsg::LandingMoveResult { .. }
             | MapMsg::WarpPictureRest { .. }
             | MapMsg::WarpPictureReady { .. }
             | MapMsg::EntityExpand { .. }

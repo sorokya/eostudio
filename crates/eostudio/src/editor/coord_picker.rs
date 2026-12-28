@@ -9,7 +9,7 @@
 
 use bevel::{
     Align, Anchors, Bevel, BorderStyle, Button, FormId, GroupBox, Handle, Label, LinkLabel,
-    MenuItem, ModalResult, Panel, PickList, Ui,
+    MenuItem, ModalResult, Panel, PickList, RadioButton, Ui,
 };
 use eostudio::thumbs::{ThumbService, table_icon};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
@@ -25,6 +25,7 @@ use crate::documents::DocKey;
 use crate::editor::record::RecordEditor;
 use crate::editor::ref_field::{self, PickerEntry};
 use crate::map_doc::{self, MapDocument, MapMessageTarget, MapViewState};
+use crate::map_edit::warps::WarpDestinationScope;
 use crate::map_edit::{MapEditMsg, record_value_path};
 use crate::msg::{CoordPickerMsg, EditorMsg, Msg};
 use crate::shell::status;
@@ -404,6 +405,8 @@ pub(crate) enum CoordPickPurpose {
         start_map: Option<Key>,
         start_x: i32,
         start_y: i32,
+        /// Number of warps in the doorway when opened from an existing warp.
+        warp_group_count: usize,
     },
 }
 
@@ -423,6 +426,11 @@ pub struct CoordPicker {
     pub map_entries: Vec<PickerEntry>,
     press: Option<(i32, i32)>,
     pub selected_tile: Option<(i32, i32)>,
+    /// Whether the picked destination applies to this warp or its doorway.
+    pub(crate) warp_scope: WarpDestinationScope,
+    pub(crate) warp_group_count: usize,
+    pub(crate) warp_scope_this: Option<Handle<RadioButton<Msg>>>,
+    pub(crate) warp_scope_all: Option<Handle<RadioButton<Msg>>>,
 }
 
 impl std::fmt::Debug for CoordPicker {
@@ -725,7 +733,14 @@ fn open_purpose(
     let dialog_height = owner_rect.map_or(660, |rect| (rect.height - 16).clamp(360, 660));
     let client_width = dialog_width - chrome_w;
     let client_height = dialog_height - chrome_h;
-    let top_height = 34;
+    let warp_group_count = match &purpose {
+        CoordPickPurpose::MapStamp {
+            warp_group_count, ..
+        } => *warp_group_count,
+        _ => 0,
+    };
+    let has_warp_scope = warp_group_count > 1;
+    let top_height = if has_warp_scope { 58 } else { 34 };
     let button_y = 6;
     let cancel_x = client_width - 12 - 80;
     let ok_x = cancel_x - 8 - 80;
@@ -789,6 +804,36 @@ fn open_purpose(
             .bounds(408, 10, 260, 14),
     );
     let _ = hint;
+    let (warp_scope_this, warp_scope_all) = if has_warp_scope {
+        form.add_to(
+            top,
+            Label::new("Apply to:")
+                .show_accel_char(false)
+                .bounds(10, 36, 56, 14),
+        );
+        let this_radio = form.add_to(
+            top,
+            RadioButton::new("This &warp")
+                .accessible_name("This warp")
+                .bounds(68, 33, 100, 17)
+                .on_select(Msg::CoordPicker(CoordPickerMsg::WarpScope {
+                    scope: WarpDestinationScope::ThisWarp,
+                })),
+        );
+        let all_radio = form.add_to(
+            top,
+            RadioButton::new(format!("&All {warp_group_count} warps of this doorway"))
+                .accessible_name(format!("All {warp_group_count} warps of this doorway"))
+                .checked(true)
+                .bounds(176, 33, 240, 17)
+                .on_select(Msg::CoordPicker(CoordPickerMsg::WarpScope {
+                    scope: WarpDestinationScope::Doorway,
+                })),
+        );
+        (Some(this_radio), Some(all_radio))
+    } else {
+        (None, None)
+    };
     let ok_button = form.add(
         Button::new("&OK")
             .default(true)
@@ -857,6 +902,10 @@ fn open_purpose(
         map_entries,
         press: None,
         selected_tile: highlight,
+        warp_scope: WarpDestinationScope::Doorway,
+        warp_group_count,
+        warp_scope_this,
+        warp_scope_all,
     })
 }
 
@@ -1126,6 +1175,7 @@ impl App {
                         y_path,
                         &picker.map_key,
                         tile,
+                        picker.warp_scope,
                     ) {
                         status::set_message(
                             ui,
@@ -1183,6 +1233,18 @@ impl App {
         message: CoordPickerMsg,
     ) {
         match message {
+            CoordPickerMsg::WarpScope { scope } => {
+                if let Some(picker) = self.coord_picker.as_mut() {
+                    picker.warp_scope = scope;
+                    if let Some(radio) = picker.warp_scope_this {
+                        ui[radio].set_checked(scope == WarpDestinationScope::ThisWarp);
+                    }
+                    if let Some(radio) = picker.warp_scope_all {
+                        ui[radio].set_checked(scope == WarpDestinationScope::Doorway);
+                    }
+                }
+                return;
+            }
             CoordPickerMsg::Result(result) => {
                 if result == ModalResult::Ok {
                     let tile = self
@@ -1371,7 +1433,8 @@ impl App {
                     CoordPickerMsg::Result(_)
                     | CoordPickerMsg::OpenMapList
                     | CoordPickerMsg::MapPicked(_)
-                    | CoordPickerMsg::MapListCancelled => {}
+                    | CoordPickerMsg::MapListCancelled
+                    | CoordPickerMsg::WarpScope { .. } => {}
                 }
                 if let Some(tile) = picked {
                     self.finish_coord_picker(ui, Some(tile));
@@ -1433,6 +1496,32 @@ impl App {
                 _ => None,
             })
             .unwrap_or(0);
+        let warp_group_count = match doc {
+            DocKey::Map(map_key) => self
+                .documents
+                .iter()
+                .find(|document| &document.key == doc)
+                .and_then(|document| document.map.as_ref())
+                .and_then(|map_doc| {
+                    let editing = map_doc.edit.editing.as_ref()?;
+                    if editing.layer != *layer {
+                        return None;
+                    }
+                    let schema = open.project.map_schema()?;
+                    let map = open.project.map_documents.get(map_key)?;
+                    Some(crate::map_edit::warps::warp_group_size_for_record(
+                        &open.project,
+                        schema,
+                        map_key,
+                        map,
+                        layer,
+                        editing.tile,
+                        editing.stamp.selected,
+                    ))
+                })
+                .unwrap_or(0),
+            _ => 0,
+        };
         let purpose = CoordPickPurpose::MapStamp {
             layer: layer.to_owned(),
             map_path: map_path.to_owned(),
@@ -1441,6 +1530,7 @@ impl App {
             start_map,
             start_x,
             start_y,
+            warp_group_count,
         };
         let preferred = self.last_picked_map.clone().or_else(|| match doc {
             DocKey::Map(key) => Some(key.clone()),

@@ -1744,6 +1744,9 @@ pub fn handle_key(
         && !event.modifiers.alt
         && !event.modifiers.logo
     {
+        if select::cancel_landing_drag(app, ui, doc_key) {
+            return true;
+        }
         if select::cancel_drag(app, ui, doc_key) {
             return true;
         }

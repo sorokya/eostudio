@@ -44,6 +44,7 @@ use eostudio_render::{
 
 use crate::bitmap_source::{AppBitmapSource, HIGHLIGHT_MARKER};
 use crate::documents::DocKey;
+use crate::map_edit::warps::WarpLandingDrag;
 use crate::map_edit::{self, layers, tools};
 use crate::msg::{CoordPickerMsg, MapMsg, Msg};
 use eostudio::thumbs::ThumbService;
@@ -348,6 +349,10 @@ pub struct MapDocument {
     warp_group_cache: Option<(u64, Key, std::sync::Arc<WarpGroups>)>,
     /// Warp/landing tile picked with the Select tool on the Warps layer.
     pub(crate) picked_warp_tile: Option<(i32, i32)>,
+    /// Live local landing-tile drag on the Warps layer.
+    pub(crate) warp_landing_drag: Option<WarpLandingDrag>,
+    /// Moved landing tiles previewed while dragging (or while the question is open).
+    pub(crate) warp_landing_preview: Option<Vec<(i32, i32)>>,
     /// Number of times the warp groups were computed (tests).
     pub warp_group_computes: u64,
     /// Overlay canvas for the destination picture (hidden until shown).
@@ -849,6 +854,7 @@ impl MapDocument {
             warp_groups: None,
             warp_visible: true,
             warp_highlight: None,
+            warp_landing_preview: self.warp_landing_preview.clone().unwrap_or_default(),
             spec_opacity: effective_spec_opacity(self.spec_opacity, specs_active),
             marker_opacity: self.marker_opacity,
         }
@@ -881,6 +887,8 @@ impl MapDocument {
         self.walkability_cache = None;
         self.warp_group_cache = None;
         self.picked_warp_tile = old.picked_warp_tile;
+        self.warp_landing_drag = None;
+        self.warp_landing_preview = None;
         self.warp_picture_rest_timer = None;
         self.warp_picture_request = None;
         self.warp_picture_shown = None;
@@ -2508,6 +2516,7 @@ fn render_warp_picture(
         warp_groups: None,
         warp_visible: false,
         warp_highlight: None,
+        warp_landing_preview: Vec::new(),
         spec_opacity: SPEC_OPACITY_DEFAULT,
         marker_opacity: MARKER_OPACITY_DEFAULT,
     };
@@ -3715,6 +3724,8 @@ pub(crate) fn build_map_view_inner(
         walkability_cache: None,
         warp_group_cache: None,
         picked_warp_tile: None,
+        warp_landing_drag: None,
+        warp_landing_preview: None,
         warp_group_computes: 0,
         warp_picture_canvas,
         warp_picture_rest_timer: None,
