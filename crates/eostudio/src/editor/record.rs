@@ -8782,6 +8782,135 @@ pub fn refresh_fields(
     refresh_help(ui, editor, project);
 }
 
+/// Refreshes only the widgets that depend on one scalar field change
+/// (the changed paths plus any polymorphic dependents). Presentation and layout
+/// are refreshed in full only when a schema condition on the field changed;
+/// list titles, grids and master-detail panes do not depend on scalar values.
+pub(crate) fn refresh_after_field_change(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+    changed: &[FieldPath],
+) {
+    let schema = project.schema(&editor.target.table);
+    let controls_presentation = |name: &str| {
+        let uses = |schema: &Schema| {
+            schema
+                .groups
+                .values()
+                .any(|group| group.applies.as_ref().is_some_and(|c| c.field == name))
+                || schema.fields.iter().any(|field| {
+                    field
+                        .hints
+                        .applies
+                        .as_ref()
+                        .is_some_and(|condition| condition.field == name)
+                        || field.hints.cases.iter().any(|case| case.when.field == name)
+                })
+        };
+        schema.is_some_and(&uses)
+            || project
+                .attached_schemas(&editor.target.table)
+                .iter()
+                .any(|schema| uses(schema))
+    };
+    if changed
+        .iter()
+        .any(|path| controls_presentation(path.as_str()))
+    {
+        refresh_fields(ui, editor, project, thumbs);
+        return;
+    }
+    let item_type_changed = schema.is_some_and(|schema| {
+        changed.iter().any(|path| {
+            schema
+                .field(path.as_str())
+                .is_some_and(|field| field.role(&Role::ItemType))
+        })
+    }) && editor.gfx_fields.values().any(|gfx| gfx.doll);
+    let gfx_changed = item_type_changed
+        || changed
+            .iter()
+            .any(|path| editor.gfx_fields.contains_key(path));
+    for path in changed {
+        if let Some(binding) = editor.fields.get(path) {
+            let invalid = editor.field_errors.contains_key(path);
+            refresh_binding(ui, &editor.target, project, path, binding, thumbs, invalid);
+        }
+        if let Some(hint) = editor.hints.get(path) {
+            refresh_hint(ui, project, &editor.target, path, hint);
+        }
+    }
+    if gfx_changed {
+        refresh_gfx_fields(ui, editor, project, thumbs, None);
+    }
+    if let Some(preview) = &editor.preview {
+        preview::refresh_preview(
+            ui,
+            &editor.target.table,
+            &editor.target.key,
+            preview,
+            project,
+        );
+    }
+    if let Some(curve) = &editor.stat_curve {
+        stat_curve::refresh_curve(ui, curve, &editor.target.table, &editor.target.key, project);
+    }
+    refresh_help(ui, editor, project);
+}
+
+/// Refreshes one reference path in another open record editor: a scalar
+/// reference field, or the list grid containing the path.
+pub(crate) fn refresh_referenced_path(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+    path: &FieldPath,
+) {
+    if let Some(binding) = editor.fields.get(path) {
+        let invalid = editor.field_errors.contains_key(path);
+        refresh_binding(ui, &editor.target, project, path, binding, thumbs, invalid);
+        if let Some(hint) = editor.hints.get(path) {
+            refresh_hint(ui, project, &editor.target, path, hint);
+        }
+        return;
+    }
+    let text = path.as_str();
+    let grid_path = editor
+        .grids
+        .keys()
+        .filter(|grid| {
+            text == grid.as_str()
+                || text
+                    .strip_prefix(grid.as_str())
+                    .is_some_and(|rest| rest.starts_with('[') || rest.starts_with('.'))
+        })
+        .max_by_key(|grid| grid.as_str().len())
+        .cloned();
+    if let Some(grid_path) = grid_path {
+        let nested: Vec<FieldPath> = editor
+            .grids
+            .iter()
+            .filter(|(_, grid)| {
+                grid.parent
+                    .as_ref()
+                    .is_some_and(|parent| parent.outer_path == grid_path)
+            })
+            .map(|(nested_path, _)| nested_path.clone())
+            .collect();
+        if let Some(grid) = editor.grids.get(&grid_path) {
+            refresh_grid(ui, &editor.target, project, grid, thumbs);
+        }
+        for nested_path in nested {
+            if let Some(grid) = editor.grids.get(&nested_path) {
+                refresh_grid(ui, &editor.target, project, grid, thumbs);
+            }
+        }
+    }
+}
+
 /// Updates only one field widget (and any type-dependent presentation).
 pub fn refresh_field(
     ui: &mut Ui<Msg>,
@@ -9601,6 +9730,9 @@ pub(crate) fn set_field_error(
     message: Option<String>,
 ) {
     let had = editor.field_errors.remove(path).is_some();
+    if message.is_none() && !had && !editor.field_error_texts.contains_key(path) {
+        return;
+    }
     if let Some(message) = message {
         if let Some(text) = editor
             .fields

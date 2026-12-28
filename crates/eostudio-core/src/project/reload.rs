@@ -483,6 +483,8 @@ impl Project {
     }
 
     /// Model file paths below `prefix` (a project-relative path ending in `/`).
+    /// Only the model bucket that can live under the folder is searched, so
+    /// checking a graphics file path does not walk every record in the project.
     fn known_paths_under(&self, prefix: &str) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         let mut add = |path: String| {
@@ -490,40 +492,89 @@ impl Project {
                 out.insert(path);
             }
         };
-        for relative in self.client_files.keys() {
-            add(format!("{CLIENT_DIR}/{relative}"));
+        let rest = prefix.strip_suffix('/').unwrap_or(prefix);
+        if let Some(after) = rest.strip_prefix(&format!("{GFX_DIR}/")) {
+            // Graphics paths are only `gfx/<file>/_meta.toml` and
+            // `gfx/<file>/<id>.png`: a folder below that level has no model files.
+            if after.is_empty() {
+                for (file, gfx) in &self.graphics.files {
+                    add(format!("{GFX_DIR}/{file}/_meta.toml"));
+                    for id in gfx.bitmaps.keys() {
+                        add(format!("{GFX_DIR}/{file}/{id}.png"));
+                    }
+                }
+            } else if !after.contains('/') {
+                if let Some(gfx) = self.graphics.files.get(after) {
+                    add(format!("{GFX_DIR}/{after}/_meta.toml"));
+                    for id in gfx.bitmaps.keys() {
+                        add(format!("{GFX_DIR}/{after}/{id}.png"));
+                    }
+                }
+            }
+            return out;
         }
-        for relative in self.passthrough.keys() {
-            add(relative.clone());
+        if let Some(after) = rest.strip_prefix(&format!("{CLIENT_DIR}/")) {
+            for relative in self.client_files.keys() {
+                add(format!("{CLIENT_DIR}/{relative}"));
+            }
+            let _ = after;
+            return out;
         }
-        for (table, records) in &self.tables {
-            for key in records.keys() {
-                add(format!("{table}/{key}.toml"));
+        if rest == CLIENT_DIR {
+            for relative in self.client_files.keys() {
+                add(format!("{CLIENT_DIR}/{relative}"));
+            }
+            return out;
+        }
+        if rest == PASSTHROUGH_DIR || rest.starts_with(&format!("{PASSTHROUGH_DIR}/")) {
+            for relative in self.passthrough.keys() {
+                add(relative.clone());
+            }
+            return out;
+        }
+        if rest == MAPS_DIR || rest.starts_with(&format!("{MAPS_DIR}/")) {
+            if rest == MAPS_DIR {
+                for key in self.map_documents.keys() {
+                    add(format!("{MAPS_DIR}/{key}.toml"));
+                }
+            }
+            return out;
+        }
+        if rest == QUESTS_DIR || rest.starts_with(&format!("{QUESTS_DIR}/")) {
+            if rest == QUESTS_DIR {
+                for (key, source) in &self.quests {
+                    add(format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()));
+                }
+                for key in self.quest_meta.keys() {
+                    add(format!("{QUESTS_DIR}/{key}.toml"));
+                }
+            }
+            return out;
+        }
+        if rest == SCHEMA_DIR || rest.starts_with(&format!("{SCHEMA_DIR}/")) {
+            if rest == SCHEMA_DIR {
+                for table in self.schemas.keys().chain(self.schema_files.keys()) {
+                    add(format!("{SCHEMA_DIR}/{table}.toml"));
+                }
+            }
+            return out;
+        }
+        // Top-level model items live directly under the project root.
+        if !rest.contains('/') {
+            for path in [MANIFEST_FILE, LOCK_FILE, FORMULAS_FILE] {
+                add(path.to_owned());
+            }
+            for path in self.broken_files.keys() {
+                add(path.clone());
             }
         }
-        for key in self.map_documents.keys() {
-            add(format!("{MAPS_DIR}/{key}.toml"));
-        }
-        for (key, source) in &self.quests {
-            add(format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()));
-        }
-        for key in self.quest_meta.keys() {
-            add(format!("{QUESTS_DIR}/{key}.toml"));
-        }
-        for table in self.schemas.keys().chain(self.schema_files.keys()) {
-            add(format!("{SCHEMA_DIR}/{table}.toml"));
-        }
-        for (file, gfx) in &self.graphics.files {
-            add(format!("{GFX_DIR}/{file}/_meta.toml"));
-            for id in gfx.bitmaps.keys() {
-                add(format!("{GFX_DIR}/{file}/{id}.png"));
+        // Record tables: `records/<key>.toml`; a deeper folder contains none.
+        if !rest.contains('/') {
+            if let Some(records) = self.tables.get(rest) {
+                for key in records.keys() {
+                    add(format!("{rest}/{key}.toml"));
+                }
             }
-        }
-        for path in [MANIFEST_FILE, LOCK_FILE, FORMULAS_FILE] {
-            add(path.to_owned());
-        }
-        for path in self.broken_files.keys() {
-            add(path.clone());
         }
         out
     }

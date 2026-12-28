@@ -2485,6 +2485,208 @@ fn perf_typing_name_field_with_twenty_records_open() {
 }
 
 #[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn r5_perf_typing_name_fields_full_project() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r5-perf-typing", 1024, 768) else {
+        eprintln!("skipping r5_perf_typing_name_fields_full_project: test data is missing");
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let item_keys: Vec<Key> = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .take(20)
+        .collect();
+    for key in &item_keys {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Record {
+            table: "items".to_owned(),
+            key: key.clone(),
+        })));
+    }
+    settle(&mut h);
+    let npc_key = m47_v1_sorted_keys(&project, "npcs")
+        .first()
+        .cloned()
+        .expect("an NPC");
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    settle(&mut h);
+    let quest_key = project.quests.keys().next().cloned().expect("a quest");
+    let quest_doc = DocKey::Quest(quest_key);
+    h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
+    settle(&mut h);
+
+    let measure =
+        |h: &mut Harness<App>, edit: bevel::Handle<bevel::Edit<Msg>>, text: &str| -> f64 {
+            h.focus_widget(edit);
+            h.ui()[edit].select_all();
+            let _ = h.render();
+            let started = Instant::now();
+            h.type_text(text);
+            started.elapsed().as_secs_f64() * 1000.0 / text.chars().count().max(1) as f64
+        };
+
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_keys[0].clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
+    settle(&mut h);
+    let item_name = match w2_editor(&h, &item_doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("item name binding: {other:?}"),
+    };
+    let item_ms = measure(&mut h, item_name, "Review Item");
+    eprintln!("perf typing item name field (full project, 22 tabs): {item_ms:.3} ms per char");
+
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc.clone())));
+    settle(&mut h);
+    let npc_name = match w2_editor(&h, &npc_doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("npc name binding: {other:?}"),
+    };
+    let npc_ms = measure(&mut h, npc_name, "Review Npc");
+    eprintln!("perf typing NPC name field (full project, 22 tabs): {npc_ms:.3} ms per char");
+
+    h.send(Msg::Document(DocumentMsg::Activate(quest_doc.clone())));
+    settle(&mut h);
+    let quest_title = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == quest_doc)
+        .and_then(|document| document.quest.as_ref())
+        .map(|quest| quest.title_edit)
+        .expect("quest title edit");
+    let quest_ms = measure(&mut h, quest_title, "Review Quest");
+    eprintln!("perf typing quest title field (full project, 22 tabs): {quest_ms:.3} ms per char");
+
+    perf_budget("typing item name (full project)", item_ms, 8.0, true);
+    perf_budget("typing NPC name (full project)", npc_ms, 8.0, true);
+    perf_budget("typing quest title (full project)", quest_ms, 8.0, true);
+}
+
+#[test]
+fn r5_typing_record_name_keeps_title_tree_and_usages_correct() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r5-name-refresh", 1024, 768) else {
+        eprintln!(
+            "skipping r5_typing_record_name_keeps_title_tree_and_usages_correct: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let item_npc = npc_with_drops(&project).expect("an NPC with drops");
+    let npc_target = RecordRef::new("npcs", item_npc.clone());
+    let item_key = match edit::value_at_editor(
+        &project,
+        &npc_target,
+        &FieldPath::new("drops[0].drops[0].item_id"),
+    ) {
+        Ok(Value::Ref(RefValue::Key(key))) => key,
+        other => panic!("the NPC's first drop item: {other:?}"),
+    };
+    let tree = h.app().project_tree;
+    if let Some(root) = h.ui()[tree].find("table:npcs") {
+        h.send(Msg::Tree(TreeMsg::Expand(root)));
+        let _ = h.render();
+    }
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let npc_doc = m47_v1_open_record(&mut h, "npcs", &item_npc);
+    let old_npc_name = display::record_name(&project, "npcs", &item_npc);
+    let new_npc_name = "Review Harbor Keeper";
+    assert_ne!(old_npc_name, new_npc_name);
+
+    let name_edit = match w2_editor(&h, &npc_doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("npc name binding: {other:?}"),
+    };
+    h.focus_widget(name_edit);
+    h.ui()[name_edit].select_all();
+    h.type_text(new_npc_name);
+    settle(&mut h);
+
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    assert_eq!(
+        display::record_name(&project, "npcs", &item_npc),
+        new_npc_name,
+        "typed name is stored"
+    );
+    let tree = h.app().project_tree;
+    let node = h.ui()[tree]
+        .find(&format!("record:npcs:{}", item_npc.as_str()))
+        .expect("npc tree node");
+    assert_eq!(
+        h.ui()[tree].caption(node),
+        Some(new_npc_name),
+        "tree row follows the typed name"
+    );
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == npc_doc)
+        .map(|document| document.panel)
+        .expect("npc panel");
+    assert_eq!(
+        h.ui()[panel].title(),
+        new_npc_name,
+        "document tab title follows the typed name"
+    );
+    let captions = w2_editor(&h, &item_doc).references.captions.clone();
+    assert!(
+        captions
+            .iter()
+            .any(|caption| caption.contains(new_npc_name)),
+        "the item's Referenced by list shows the new NPC name: {captions:?}"
+    );
+    assert!(
+        !captions
+            .iter()
+            .any(|caption| caption.contains(&old_npc_name)),
+        "the old NPC name is gone from usages: {captions:?}"
+    );
+}
+
+#[test]
+fn r5_typing_quest_title_updates_tree_row() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r5-quest-title-refresh", 1024, 768) else {
+        eprintln!("skipping r5_typing_quest_title_updates_tree_row: test data is missing");
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let quest_key = project.quests.keys().next().cloned().expect("a quest");
+    let tree = h.app().project_tree;
+    let root = h.ui()[tree].find("table:quests").expect("Quests root");
+    h.send(Msg::Tree(TreeMsg::Expand(root)));
+    let _ = h.render();
+    let doc = DocKey::Quest(quest_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let title_edit = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.quest.as_ref())
+        .map(|quest| quest.title_edit)
+        .expect("quest title edit");
+    h.focus_widget(title_edit);
+    h.ui()[title_edit].select_all();
+    h.type_text("Review Title");
+    settle(&mut h);
+    let node = h.ui()[tree]
+        .find(&format!("quest:{}", quest_key.as_str()))
+        .expect("quest tree node");
+    assert_eq!(
+        h.ui()[tree].caption(node),
+        Some("Review Title"),
+        "quest tree row follows the typed metadata title"
+    );
+}
+
+#[test]
 #[ignore] // review screenshots at the two required resolutions
 fn r2_records_review_screenshots() {
     for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {

@@ -270,6 +270,24 @@ pub(crate) enum PendingSwitch {
     },
 }
 
+/// A single-field edit that should refresh only the surfaces that depend on
+/// the changed field instead of every open editor.
+#[derive(Debug, Clone)]
+enum TargetedRefresh {
+    RecordField {
+        doc: DocKey,
+        target: RecordRef,
+        paths: Vec<FieldPath>,
+    },
+    QuestMeta {
+        key: Key,
+    },
+    QuestSource {
+        doc: DocKey,
+        key: Key,
+    },
+}
+
 /// The application shell state.
 pub struct App {
     pub(crate) form: FormId,
@@ -370,6 +388,8 @@ pub struct App {
     pending_after_save: Option<PendingAfterSave>,
     /// Files a pending excluding save must leave untouched on disk.
     pending_after_save_excluded: Vec<String>,
+    /// A field edit waiting for end-of-message targeted refresh.
+    pending_targeted_refresh: Option<TargetedRefresh>,
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
@@ -653,6 +673,7 @@ impl Application for App {
             pending_switch: None,
             pending_after_save: None,
             pending_after_save_excluded: Vec::new(),
+            pending_targeted_refresh: None,
             map_pick,
             map_pick_targets: Vec::new(),
             map_pick_from: None,
@@ -770,11 +791,13 @@ impl Application for App {
         self.sync_active_map_edit(ui);
         let revision = self.open.as_ref().map(|open| open.project.revision());
         self.handle_message(message, ui);
+        let targeted = self.pending_targeted_refresh.take();
+
         self.sync_active_map_edit(ui);
         self.sync_preview_promotions(ui);
         let revision_changed = revision != self.open.as_ref().map(|open| open.project.revision());
         let live_stroke = self.has_live_map_stroke();
-        if revision_changed || self.deferred_paint_refresh {
+        if revision_changed || self.deferred_paint_refresh || targeted.is_some() {
             if live_stroke {
                 self.deferred_paint_refresh = true;
             } else {
@@ -783,8 +806,10 @@ impl Application for App {
                 if revision_changed || deferred {
                     self.promote_active_preview(ui);
                 }
-                if revision_changed || deferred {
-                    self.refresh_after_project_revision(ui);
+                match targeted {
+                    Some(refresh) if !deferred => self.refresh_after_targeted_edit(ui, refresh),
+                    _ if revision_changed || deferred => self.refresh_after_project_revision(ui),
+                    _ => {}
                 }
                 if deferred {
                     self.refresh_live_references(ui);
@@ -794,6 +819,47 @@ impl Application for App {
         }
         self.capture_active_map_edit(ui);
         crate::recovery::on_app_update(self, ui);
+    }
+}
+
+/// Refreshes only the open record editors showing a reference to the
+/// changed record (a name change updates the label in those fields/cells).
+#[allow(clippy::too_many_arguments)]
+fn refresh_target_referencing_editors(
+    documents: &mut [Document],
+    ui: &mut Ui<Msg>,
+    project: &Project,
+    refs: &RefIndex,
+    service: Option<&eostudio::thumbs::ThumbService>,
+    table: &str,
+    key: &Key,
+    skip: Option<&DocKey>,
+) {
+    let sites = refs.refs_to(table, key).to_vec();
+    for site in sites {
+        let source_doc = match &site.source {
+            Source::Record { table: st, key: sk } => DocKey::Record {
+                table: st.clone(),
+                key: sk.clone(),
+            },
+            Source::Attached {
+                owner_table,
+                owner_key,
+                ..
+            } => DocKey::Record {
+                table: owner_table.clone(),
+                key: owner_key.clone(),
+            },
+            Source::Map { .. } | Source::Quest { .. } => continue,
+        };
+        if skip.is_some_and(|skip| *skip == source_doc) {
+            continue;
+        }
+        if let Some(document) = documents.iter_mut().find(|d| d.key == source_doc)
+            && let Some(editor) = document.editor.as_mut()
+        {
+            record_editor::refresh_referenced_path(ui, editor, project, service, &site.path);
+        }
     }
 }
 
@@ -905,6 +971,126 @@ impl App {
         self.sync_problem_status(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
+    }
+
+    /// Refreshes only the surfaces that depend on one edited field: the
+    /// active editor's affected widgets and any open editor showing a reference
+    /// to the changed record. Tree row, tab title and the references list are
+    /// updated by their own paths; unrelated editors are left alone.
+    fn refresh_after_targeted_edit(&mut self, ui: &mut Ui<Msg>, refresh: TargetedRefresh) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = Arc::clone(&open.project);
+        let refs = Arc::clone(&open.refs);
+        let service = self.ref_ui.service();
+        match refresh {
+            TargetedRefresh::RecordField { doc, target, paths } => {
+                if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+                    && let Some(editor) = document.editor.as_mut()
+                {
+                    record_editor::refresh_after_field_change(
+                        ui, editor, &project, service, &paths,
+                    );
+                }
+                refresh_target_referencing_editors(
+                    &mut self.documents,
+                    ui,
+                    &project,
+                    &refs,
+                    service,
+                    &target.table,
+                    &target.key,
+                    Some(&doc),
+                );
+                // Open maps show names of referenced records in their entity
+                // lists; refresh those docks after the model changed.
+                if self.documents.iter().any(|document| {
+                    document
+                        .map
+                        .as_ref()
+                        .is_some_and(|map| map.edit.active_stroke.is_none())
+                }) {
+                    self.refresh_map_docks(ui);
+                }
+            }
+            TargetedRefresh::QuestMeta { key } => {
+                self.tree
+                    .refresh_quest_row(ui, &mut self.project_tree, &project, &key);
+                refresh_target_referencing_editors(
+                    &mut self.documents,
+                    ui,
+                    &project,
+                    &refs,
+                    service,
+                    "quests",
+                    &key,
+                    None,
+                );
+            }
+            TargetedRefresh::QuestSource { doc, key } => {
+                self.tree
+                    .refresh_quest_row(ui, &mut self.project_tree, &project, &key);
+                refresh_target_referencing_editors(
+                    &mut self.documents,
+                    ui,
+                    &project,
+                    &refs,
+                    service,
+                    "quests",
+                    &key,
+                    Some(&doc),
+                );
+            }
+        }
+    }
+
+    /// Applies a quest metadata title change without rebuilding every open
+    /// document and the whole Project tree, which would make typing in the
+    /// title box slow and steal focus on the first key.
+    pub(crate) fn apply_quest_meta_command(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &Key,
+        command: Command,
+        coalesce: bool,
+    ) -> Result<(), String> {
+        {
+            let Some(open) = self.open.as_ref() else {
+                return Err("No project open".to_owned());
+            };
+            command
+                .validate(&open.project)
+                .map_err(|error| format!("Invalid value: {error}"))?;
+        }
+        let Some(applied) = self.edit_project(|project, refs| command.apply(project, refs)) else {
+            return Err("No project open".to_owned());
+        };
+        applied.map_err(|error| format!("Edit failed: {error}"))?;
+        self.project_undo.push(command, coalesce);
+        self.schedule_validation(
+            ui,
+            Some(RecordRef::new("quests".to_owned(), key.clone())),
+            false,
+        );
+        self.refresh_commands(ui);
+        self.sync_caption(ui);
+        Ok(())
+    }
+
+    /// Marks a quest metadata title edit for targeted refresh (tree row and
+    /// tab title) instead of refreshing every open editor.
+    pub(crate) fn note_quest_meta_edit(&mut self, key: Key) {
+        self.pending_targeted_refresh = Some(TargetedRefresh::QuestMeta { key });
+    }
+
+    /// Marks a quest source edit for targeted refresh (tree row and any open
+    /// record editor referencing the quest) instead of refreshing every editor.
+    pub(crate) fn note_quest_source_edit(&mut self, key: Key) {
+        self.pending_targeted_refresh = Some(TargetedRefresh::QuestSource {
+            doc: DocKey::Quest(key.clone()),
+            key,
+        });
     }
 
     /// Routes one project mutation through `edit_project_fields`, keeping the
@@ -5343,7 +5529,7 @@ impl App {
     ) -> bool {
         let result = self.apply_new_value_checked_with_prefix(ui, key, path, new, coalesce, prefix);
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 self.refresh_fields_for_doc(ui, key);
                 true
             }
@@ -5365,7 +5551,7 @@ impl App {
         path: FieldPath,
         new: Value,
         coalesce: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<FieldPath>, String> {
         self.apply_new_value_checked_with_prefix(ui, key, path, new, coalesce, Vec::new())
     }
 
@@ -5377,7 +5563,7 @@ impl App {
         new: Value,
         coalesce: bool,
         prefix: Vec<Command>,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<FieldPath>, String> {
         let Some(index) = self
             .documents
             .iter()
@@ -5395,9 +5581,10 @@ impl App {
         let old = edit::value_at_editor(&open.project, &target, &path)
             .map_err(|error| format!("Edit failed: {error}"))?;
         if old == new {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut commands = prefix;
+        let mut changed_paths = vec![path.clone()];
         let dependents = edit::polymorphic_dependent_changes(&open.project, &target, &path, &new);
         commands.push(Command::SetValue {
             target: target.clone(),
@@ -5415,17 +5602,19 @@ impl App {
             }
             commands.push(Command::SetValue {
                 target: target.clone(),
-                path: dependent_path,
+                path: dependent_path.clone(),
                 old: dependent_old,
                 new: dependent_new,
             });
+            changed_paths.push(dependent_path);
         }
         let command = if commands.len() == 1 {
             commands.pop().unwrap_or(Command::Composite(Vec::new()))
         } else {
             Command::Composite(commands)
         };
-        self.execute_command(ui, key, command, coalesce)
+        self.execute_command(ui, key, command, coalesce)?;
+        Ok(changed_paths)
     }
 
     /// Sets or clears a field's inline validation message, keeping any typed
@@ -5492,9 +5681,24 @@ impl App {
         coalesce: bool,
     ) -> bool {
         match self.apply_new_value_checked(ui, doc, path.clone(), new, coalesce) {
-            Ok(()) => {
+            Ok(mut changed_paths) => {
                 self.set_record_field_error(ui, doc, &path, None);
-                self.refresh_fields_for_doc(ui, doc);
+                if changed_paths.is_empty() {
+                    changed_paths.push(path);
+                }
+                let target = self
+                    .documents
+                    .iter()
+                    .find(|document| &document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .map(|editor| editor.target.clone());
+                if let Some(target) = target {
+                    self.pending_targeted_refresh = Some(TargetedRefresh::RecordField {
+                        doc: doc.clone(),
+                        target,
+                        paths: changed_paths,
+                    });
+                }
                 true
             }
             Err(message) => {
@@ -7292,7 +7496,7 @@ impl App {
                                 Value::Int(rate),
                                 false,
                             ) {
-                                Ok(()) => {
+                                Ok(_) => {
                                     self.clear_grid_cell_error(&doc, &path, row, col);
                                     self.refresh_fields_for_doc(ui, &doc);
                                     self.refresh_grid_for_doc(ui, &doc, &path);
