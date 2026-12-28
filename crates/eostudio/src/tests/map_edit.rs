@@ -10504,3 +10504,111 @@ fn perf_map_minimap_first_draw_on_largest_map() {
     );
     perf_budget("minimap first draw largest map", ms, 16.0, true);
 }
+
+#[test]
+fn r5_map_palette_entity_forms_fit_the_narrow_panel() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-map-palette-fit", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_map_palette_entity_forms_fit_the_narrow_panel: test data is missing"
+        );
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let schema = project.map_schema().expect("maps schema").clone();
+    for (role, expected_help) in [
+        (
+            "sign",
+            "Title and message appear in the sign window when a player clicks the sign.",
+        ),
+        (
+            "npc_spawn",
+            "Spawns copies of the chosen NPC here. Behaviour controls movement; static NPCs use Direction.",
+        ),
+    ] {
+        let layer = entity_layer_by_role(&schema, role)
+            .unwrap_or_else(|| panic!("{role} layer"))
+            .key
+            .clone();
+        send_layer(&mut h, &doc, LayerId::Entity(layer));
+        let _ = h.render();
+        let _ = h.render();
+        let (panel, scroll, help_title, help_body) = {
+            let palette = h.app().palette_dock.as_ref().expect("palette dock");
+            (
+                palette.panel,
+                palette.scroll.expect("palette scroll box"),
+                palette.help_title.expect("help title"),
+                palette.help_body.expect("help body"),
+            )
+        };
+        let panel_rect = h.widget_rect(panel).expect("palette panel visible");
+        let scroll_rect = h.widget_rect(scroll).expect("palette scroll visible");
+        let view = palette_scroll_view(&h, scroll);
+        let title_rect = h.widget_rect(help_title).expect("help title visible");
+        let body_rect = h.widget_rect(help_body).expect("help body visible");
+        assert_eq!(h.ui()[help_body].caption(), expected_help);
+        assert!(
+            body_rect.x >= panel_rect.x + 2 && body_rect.right() <= panel_rect.right() - 2,
+            "{role}: help text wraps inside the palette panel: body={body_rect:?} panel={panel_rect:?}"
+        );
+        assert!(
+            title_rect.x >= panel_rect.x + 2 && title_rect.right() <= panel_rect.right() - 2,
+            "{role}: help title stays inside the palette panel: title={title_rect:?} panel={panel_rect:?}"
+        );
+        let mut rects: Vec<(String, bevel::Rect)> = Vec::new();
+        macro_rules! collect_widgets {
+            ($ty:ty, $name:expr) => {
+                for handle in h.widgets::<$ty>() {
+                    if let Some(rect) = h.widget_rect(handle) {
+                        if rect.y >= scroll_rect.y
+                            && rect.y <= scroll_rect.bottom()
+                            && rect.x >= scroll_rect.x
+                            && rect.x < scroll_rect.right()
+                        {
+                            rects.push((format!("{} {:?}", $name, rect), rect));
+                        }
+                    }
+                }
+            };
+        }
+        collect_widgets!(bevel::Label, "label");
+        collect_widgets!(bevel::Button<Msg>, "button");
+        collect_widgets!(bevel::Edit<Msg>, "edit");
+        collect_widgets!(bevel::Memo<Msg>, "memo");
+        collect_widgets!(bevel::ComboBox<Msg>, "combo");
+        collect_widgets!(bevel::SpinEdit<Msg>, "spin");
+        collect_widgets!(bevel::LinkLabel<Msg>, "link");
+        collect_widgets!(bevel::CheckBox<Msg>, "check");
+        assert!(
+            !rects.is_empty(),
+            "{role}: palette form widgets are visible"
+        );
+        let mut widest = (String::new(), 0);
+        for (name, rect) in &rects {
+            assert!(
+                rect.x >= view.x && rect.right() <= view.right(),
+                "{role}: palette control fits the scroll box width with room for the scrollbar: {name}; scroll={scroll_rect:?} view={view:?}"
+            );
+            if rect.right() > widest.1 {
+                widest = (name.clone(), rect.right());
+            }
+        }
+        assert!(
+            widest.1 <= view.right(),
+            "{role}: widest palette control fits: {} right {} <= {}",
+            widest.0,
+            widest.1,
+            view.right()
+        );
+        assert!(
+            scroll_rect.width <= panel_rect.width,
+            "{role}: scroll box stays inside the palette panel"
+        );
+    }
+}
