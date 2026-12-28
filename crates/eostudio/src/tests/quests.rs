@@ -5835,8 +5835,7 @@ state alpha {\n\tdesc \"Alpha\"\n\trule InputNpc(1) goto beta\n}\n\n\
 state beta {\n\tdesc \"Beta\"\n\taction End()\n}\n";
     let Some((mut h, _temp, _hooks, _project, key)) =
         load_fixture_sized("r7-menu-selection", 1024, 768, |project| {
-            let key = insert_quest(project, "r7_selection", source);
-            key
+            insert_quest(project, "r7_selection", source)
         })
     else {
         eprintln!(
@@ -5853,7 +5852,7 @@ state beta {\n\tdesc \"Beta\"\n\taction End()\n}\n";
     let alpha_byte = source.find("state alpha").unwrap() + "state ".len();
     let alpha_char = source[..alpha_byte].chars().count();
     let alpha_end = alpha_char + "alpha".len();
-    let alpha_point = text_point_at(&mut h, memo, &source, "alpha");
+    let alpha_point = text_point_at(&mut h, memo, source, "alpha");
     let selection_start_byte = source[..source.find("state alpha").unwrap()]
         .rfind('\n')
         .map_or(0, |index| index + 1);
@@ -6087,6 +6086,89 @@ fn r7_create_state_quick_fix_both_formats_line_endings_and_caret() {
             assert!(!text.contains('\r'), "{label}: no CR in saved LF quest");
         }
     }
+}
+
+#[test]
+fn r7_back_returns_to_start_line_after_menu_and_f12_jumps() {
+    let source = "Main\n{\n\tquestname \"History\"\n\tversion 2\n}\n\n\
+state alpha\n{\n\trule InputNpc(1) goto beta\n\tdesc \"Alpha\"\n}\n\n\
+state beta\n{\n\tdesc \"Beta\"\n\taction End()\n}\n";
+    let Some((mut h, _temp, _hooks, _project, key)) =
+        load_fixture_sized("r7-back-history", 1024, 768, |project| {
+            insert_quest(project, "r7_history", source)
+        })
+    else {
+        eprintln!(
+            "skipping r7_back_returns_to_start_line_after_menu_and_f12_jumps: test data is missing"
+        );
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+    let _ = h.render();
+    let _ = h.render();
+    h.focus_widget(memo);
+    let doc_line = |h: &mut Harness<App>, char_index: usize| -> u32 {
+        let byte = h.ui()[memo].byte_at_char(char_index);
+        let quest = quest_doc_state(h, &doc);
+        quest.analysis.parsed.line_col(byte).line
+    };
+
+    // F12 from a goto target: Alt+Left returns to the line where F12 was pressed.
+    let target_byte = source.find("goto beta").unwrap() + "goto ".len();
+    let target_char = source[..target_byte].chars().count();
+    h.ui()[memo].set_caret(target_char);
+    let f12_line = doc_line(&mut h, target_char);
+    h.press_key(InputKey::F(12), Modifiers::NONE);
+    let _ = h.render();
+    let beta_definition = source.find("state beta").unwrap() + "state ".len();
+    let beta_char = source[..beta_definition].chars().count();
+    assert_eq!(
+        h.ui()[memo].selection(),
+        (beta_char, beta_char + "beta".len()),
+        "F12 jumps to the beta definition"
+    );
+    h.press_key(InputKey::Left, Modifiers::ALT);
+    let _ = h.render();
+    let after_f12_caret = h.ui()[memo].caret();
+    assert_eq!(
+        doc_line(&mut h, after_f12_caret),
+        f12_line,
+        "Alt+Left after F12 returns to the line where the jump started"
+    );
+    assert_eq!(
+        h.ui()[memo].caret(),
+        target_char,
+        "Alt+Left after F12 restores the caret there"
+    );
+
+    // Context menu jump while a top-down selection keeps the caret on a lower line:
+    // Alt+Left returns to the clicked reference's line, the place the jump started.
+    let line_start_byte = source.find("\trule InputNpc(1) goto beta").unwrap();
+    let line_end_byte = source.find("\n}\n\nstate beta").unwrap();
+    let sel_start = source[..line_start_byte].chars().count();
+    let sel_end = source[..line_end_byte].chars().count();
+    h.focus_widget(memo);
+    h.ui()[memo].select(sel_start, sel_end);
+    let beta_point = text_point_at(&mut h, memo, source, "beta");
+    h.right_click(beta_point);
+    let _ = h.render();
+    assert_eq!(h.ui()[memo].selection(), (sel_start, sel_end));
+    choose_open_menu_item(&mut h, "Go to State 'beta'");
+    assert_eq!(
+        h.ui()[memo].selection(),
+        (beta_char, beta_char + "beta".len()),
+        "the menu jump goes to the clicked state"
+    );
+    h.press_key(InputKey::Left, Modifiers::ALT);
+    let _ = h.render();
+    let back_caret = h.ui()[memo].caret();
+    let back_line = doc_line(&mut h, back_caret);
+    assert_eq!(
+        back_line,
+        source[..target_byte].lines().count() as u32,
+        "Alt+Left after a context-menu jump returns to the clicked reference line"
+    );
 }
 
 #[test]
