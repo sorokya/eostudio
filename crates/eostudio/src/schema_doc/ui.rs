@@ -144,7 +144,7 @@ pub(super) fn build(
     let add_field_btn = ui.add(
         scrolls[TAB_FIELDS],
         fields_btn(
-            "Add Field",
+            "Add Field...",
             SchemaMsg::AddField {
                 doc: doc_key.clone(),
                 name: None,
