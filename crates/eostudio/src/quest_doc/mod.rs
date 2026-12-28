@@ -1876,6 +1876,11 @@ fn apply_programmatic_change(
             push_undo(quest);
             replace_source(ui, quest, &new_text, caret_byte);
             quest.last_edit = None;
+            if caret_byte.is_some() {
+                let memo = quest.memo;
+                let caret = ui[memo].caret();
+                ui[memo].reveal_index(caret, 3);
+            }
             true
         }
     };
@@ -3706,12 +3711,33 @@ fn run_quick_fix(
         return;
     };
     let source = quest.current.clone();
-    let caret = edits.first().map(|edit| edit.span.start);
     let updated = eostudio_quest::TextEdit::apply_all(&source, &edits);
-    let caret = caret.map(|start| {
-        let delta = updated.len().saturating_sub(source.len());
-        (start + delta).min(updated.len())
-    });
+    let caret = edits
+        .iter()
+        .find_map(|edit| {
+            if !edit.span.is_empty() {
+                return None;
+            }
+            let position = edit.new_text.find("state ")?;
+            if !edit.new_text[..position]
+                .chars()
+                .all(|ch| ch.is_whitespace())
+            {
+                return None;
+            }
+            Some(
+                edit.span
+                    .start
+                    .saturating_add(position)
+                    .saturating_add("state ".len()),
+            )
+        })
+        .or_else(|| {
+            edits.first().map(|edit| {
+                let delta = updated.len().saturating_sub(source.len());
+                edit.span.start.saturating_add(delta).min(updated.len())
+            })
+        });
     apply_programmatic_change(app, ui, key, updated, caret);
 }
 

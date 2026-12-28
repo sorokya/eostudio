@@ -185,14 +185,19 @@ pub fn build(
 /// The edit that appends an empty state definition named `name` to the quest source.
 fn create_state_edits(analysis: &Analysis, name: &str) -> Vec<TextEdit> {
     let source = analysis.source();
-    let prefix = if source.is_empty() || source.ends_with("\n\n") {
-        ""
-    } else if source.ends_with('\n') {
-        "\n"
+    let eol = if source.contains("\r\n") {
+        "\r\n"
     } else {
-        "\n\n"
+        "\n"
     };
-    let block = format!("{prefix}state {name}\n{{\n\taction End()\n}}\n");
+    let prefix = if source.is_empty() || source.ends_with(&format!("{eol}{eol}")) {
+        ""
+    } else if source.ends_with(eol) || source.ends_with('\n') || source.ends_with('\r') {
+        eol
+    } else {
+        if eol == "\r\n" { "\r\n\r\n" } else { "\n\n" }
+    };
+    let block = format!("{prefix}state {name}{eol}{{{eol}\taction End(){eol}}}{eol}");
     let end = source.len();
     vec![TextEdit::new(Span::new(end, end), block)]
 }

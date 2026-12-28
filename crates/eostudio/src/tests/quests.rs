@@ -5928,6 +5928,168 @@ state beta {\n\tdesc \"Beta\"\n\taction End()\n}\n";
 }
 
 #[test]
+fn r7_create_state_quick_fix_both_formats_line_endings_and_caret() {
+    let Some((mut h, temp, _hooks, _project, _cases)) = load_fixture_sized(
+        "r7-create-state",
+        1024,
+        768,
+        |project| {
+            let mut cases: Vec<(String, Key, QuestDialect, String, String)> = Vec::new();
+            for (dialect, tag) in [
+                (QuestDialect::Original, "orig"),
+                (QuestDialect::EoPlus, "plus"),
+            ] {
+                for (crlf, ending_tag) in [(false, "lf"), (true, "crlf")] {
+                    for trailing in [false, true] {
+                        let tail = if trailing { "\n" } else { "" };
+                        let lf = match dialect {
+                            QuestDialect::Original => format!(
+                                "Main\n{{\n\tquestname \"Create {tag}\"\n\tversion 2\n}}\n\nstate Begin\n{{\n\tdesc \"Start\"\n\trule InputNpc(1) goto Missing\n\taction End()\n}}{tail}"
+                            ),
+                            QuestDialect::EoPlus => format!(
+                                "main\n{{\n\tquestname \"Create {tag}\"\n\tversion 2\n}}\n\nstate begin\n{{\n\tdesc \"Start\"\n\trule InputNpc(1) goto Missing\n\taction End()\n}}{tail}"
+                            ),
+                        };
+                        let raw = if crlf {
+                            lf.replace('\n', "\r\n")
+                        } else {
+                            lf.clone()
+                        };
+                        let key_name = format!(
+                            "r7_create_{tag}_{ending_tag}_{}",
+                            if trailing { "tail" } else { "eof" }
+                        );
+                        let key = Key::new(key_name).expect("valid quest key");
+                        project.insert_quest(
+                            key.clone(),
+                            QuestSource {
+                                dialect,
+                                text: raw.clone(),
+                            },
+                        );
+                        let label = format!(
+                            "{tag}/{ending_tag}/{}",
+                            if trailing { "tail" } else { "eof" }
+                        );
+                        cases.push((label, key, dialect, raw, lf));
+                    }
+                }
+            }
+            cases
+        },
+    ) else {
+        eprintln!(
+            "skipping r7_create_state_quick_fix_both_formats_line_endings_and_caret: test data is missing"
+        );
+        return;
+    };
+    let cases = _cases;
+    let catalog = eostudio_quest::Catalog::default_catalog();
+    for (label, key, dialect, raw, normalized) in cases {
+        let doc = open_quest(&mut h, &key);
+        let memo = quest_memo(&h, &doc);
+        let _ = h.render();
+        let _ = h.render();
+        assert_eq!(
+            quest_doc_state(&h, &doc).line_ending == crate::quest_doc::LineEnding::CrLf,
+            raw.contains("\r\n"),
+            "{label}: line ending detected"
+        );
+        let fix = quest_doc_state(&h, &doc)
+            .issues
+            .iter()
+            .flat_map(|issue| issue.fixes.iter().cloned())
+            .find(|fix| fix.title == "Create State 'Missing'")
+            .unwrap_or_else(|| panic!("{label}: Create State quick fix exists"));
+        assert!(!fix.edits.is_empty(), "{label}: fix has edits");
+        h.send(Msg::Quest(QuestMsg::RunQuickFix {
+            doc: doc.clone(),
+            edits: fix.edits.clone(),
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        let quest = quest_doc_state(&h, &doc);
+        let updated = quest.current.clone();
+        assert!(
+            updated.contains("state Missing"),
+            "{label}: adds the state: {updated:?}"
+        );
+        let analyzed_dialect = match dialect {
+            QuestDialect::Original => Dialect::Original,
+            QuestDialect::EoPlus => Dialect::EoPlus,
+        };
+        let analyzed = eostudio_quest::analyze(&updated, analyzed_dialect, &catalog, None);
+        assert!(
+            analyzed.diagnostics.is_empty(),
+            "{label}: added state parses without diagnostics: {:?}\n{updated}",
+            analyzed.diagnostics
+        );
+        let state = analyzed
+            .ast()
+            .state(analyzed_dialect, "Missing")
+            .unwrap_or_else(|| panic!("{label}: goto can find the new state"));
+        let name_start = state.name_span.start;
+        let state_span = state.span;
+        let _ = name_start;
+        let caret_char = h.ui()[memo].caret();
+        let caret_byte = h.ui()[memo].byte_at_char(caret_char);
+        assert!(
+            state_span.start <= caret_byte && caret_byte <= state_span.end,
+            "{label}: caret {caret_byte} stands in the new state {state_span:?}\n{updated}"
+        );
+        let line = analyzed.parsed.line_col(caret_byte).line;
+        let first = h.ui()[memo].first_visible_line();
+        let visible = h.ui()[memo].visible_lines();
+        let target_line = line.saturating_sub(1) as usize;
+        assert!(
+            target_line >= first && target_line < first + visible as usize,
+            "{label}: new state line {target_line} is in view (first {first}, visible {visible})"
+        );
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+        assert_eq!(
+            quest_current(&h, &doc),
+            normalized,
+            "{label}: one undo removes the created state"
+        );
+        h.send(Msg::Menu(MenuMsg::Redo));
+        let _ = h.render();
+        assert_eq!(
+            quest_current(&h, &doc),
+            updated,
+            "{label}: redo restores it"
+        );
+        h.send(Msg::Menu(MenuMsg::Save));
+        let _ = h.render();
+        let extension = match dialect {
+            QuestDialect::Original => "oqf",
+            QuestDialect::EoPlus => "eqf",
+        };
+        let path = temp
+            .path
+            .join(format!("project/quests/{}.{extension}", key.as_str()));
+        let bytes =
+            fs::read(&path).unwrap_or_else(|error| panic!("{label}: save {path:?}: {error}"));
+        let text = String::from_utf8(bytes.clone()).expect("utf8 quest");
+        if raw.contains("\r\n") {
+            assert!(
+                text.contains("state Missing\r\n"),
+                "{label}: saved new state uses CRLF: {text:?}"
+            );
+            assert!(
+                !text
+                    .char_indices()
+                    .any(|(index, ch)| ch == '\n' && (index == 0 || bytes[index - 1] != b'\r')),
+                "{label}: no bare LF in saved CRLF quest"
+            );
+        } else {
+            assert!(text.contains("state Missing\n"), "{label}: saved LF quest");
+            assert!(!text.contains('\r'), "{label}: no CR in saved LF quest");
+        }
+    }
+}
+
+#[test]
 #[ignore = "perf: typing in the longest quest with the full project open"]
 fn perf_quest_keystroke_longest_quest() {
     let Some((mut h, _temp, _hooks, _, longest)) =
