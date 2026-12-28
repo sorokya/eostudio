@@ -5600,3 +5600,380 @@ fn r7_paint_body_controls_only_show_for_worn_graphics() {
     assert!(h.widget_rect(body.skin).is_none(), "Body Skin hidden");
     assert!(h.widget_rect(body.gender).is_none(), "Body Gender hidden");
 }
+
+#[test]
+fn r7_paint_body_cell_sits_at_art_offset_and_scale() {
+    use eostudio_render::{
+        Appearance, BitmapSource, CharacterAction, Direction, Equipment, Gender,
+    };
+
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-body-grid") else {
+        eprintln!("skipping r7_paint_body_cell_sits_at_art_offset_and_scale: test data is missing");
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx013", &project.gfx_ids("gfx013"))
+        .into_iter()
+        .find(|entry| !entry.resources.is_empty())
+        .expect("a male armor entry");
+    let key = open_paint(&mut h, "gfx013", entry.id);
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: key.clone(),
+        action: PaintAction::ZoomActual,
+    }));
+    h.send(Msg::Paint(PaintMsg::BodyStrength {
+        doc: key.clone(),
+        value: 100,
+    }));
+    let _ = h.render();
+    let shot = h.render();
+    let frame = frame_snap(&h, &key, 0);
+    let (canvas_rect, local, zoom) = {
+        let paint = paint_doc(&h, &key);
+        (
+            h.widget_rect(paint.canvas).expect("canvas rect"),
+            paint.canvas_point_for_pixel(0, 0),
+            paint.zoom as i32,
+        )
+    };
+    let origin_x = canvas_rect.x + local.x - zoom / 2;
+    let origin_y = canvas_rect.y + local.y - zoom / 2;
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let tables = source.client_tables();
+    let plan = eostudio_render::character_layer_plan(
+        &tables,
+        Appearance::new(Gender::Male),
+        Equipment {
+            armor: Some(eostudio_render::DollGraphic::with_slot(
+                i64::from(entry.id),
+                eostudio_render::EquipSlot::Armor,
+            )),
+            ..Equipment::none()
+        },
+        Direction::Down,
+        CharacterAction::Stand,
+        0,
+    );
+    let piece = plan
+        .iter()
+        .find(|layer| layer.gfx == 13 && layer.resource == frame.resource)
+        .expect("armor stand down layer");
+    let body = eostudio_render::character_sprites(
+        Appearance::new(Gender::Male),
+        Equipment::none(),
+        Direction::Down,
+        CharacterAction::Stand,
+        0,
+        (0, 0),
+        &source,
+    );
+    let cell = source
+        .pixels(body[0].src)
+        .expect("body cell pixels")
+        .clone();
+    let (fw, fh) = (frame.rect.width as i32, frame.rect.height as i32);
+    let art = source
+        .pixels(eostudio_render::BitmapRef::new(13, frame.resource))
+        .expect("art pixels");
+    let cell_pixel = |cx: i32, cy: i32| -> [u8; 4] {
+        if cx < 0 || cy < 0 || cx >= cell.width as i32 || cy >= cell.height as i32 {
+            return [0, 0, 0, 0];
+        }
+        let at = ((cy as u32 * cell.width + cx as u32) * 4) as usize;
+        [
+            cell.pixels[at],
+            cell.pixels[at + 1],
+            cell.pixels[at + 2],
+            cell.pixels[at + 3],
+        ]
+    };
+    let art_pixel = |ax: i32, ay: i32| -> [u8; 4] {
+        if ax < 0 || ay < 0 || ax >= fw || ay >= fh {
+            return [0, 0, 0, 0];
+        }
+        let at = ((ay as u32 * art.width + ax as u32) * 4) as usize;
+        [
+            art.pixels[at],
+            art.pixels[at + 1],
+            art.pixels[at + 2],
+            art.pixels[at + 3],
+        ]
+    };
+    // Choose a pixel where the art is see-through, the body puts skin there at
+    // the client's layer offset, and the old squeezed mapping would not.
+    let zoom = zoom.max(1);
+    let mut found = None;
+    // Find expected body pixels inside the art frame where the art is keyed black.
+    for ay in 0..fh {
+        for ax in 0..fw {
+            let ap = art_pixel(ax, ay);
+            if !(ap[0] == 0 && ap[1] == 0 && ap[2] == 0) {
+                continue;
+            }
+            let bp = cell_pixel(ax + piece.offset.0, ay + piece.offset.1);
+            if bp[0..3] == [0, 0, 0] || bp[3] == 0 {
+                continue;
+            }
+            let old_cx = (ax * 68 / fw).min(67);
+            let old_cy = (ay * 84 / fh).min(83);
+            let old = cell_pixel(old_cx, old_cy);
+            if old[0..3] == bp[0..3] {
+                continue;
+            }
+            let sx = origin_x + ax * zoom;
+            let sy = origin_y + ay * zoom;
+            if sx < 0 || sy < 0 || sx >= shot.width as i32 || sy >= shot.height as i32 {
+                continue;
+            }
+            let sat = ((sy as u32 * shot.width + sx as u32) * 4) as usize;
+            let got = [shot.pixels[sat], shot.pixels[sat + 1], shot.pixels[sat + 2]];
+            found = Some((ax, ay, got, bp));
+        }
+    }
+    let (ax, ay, got, expected) = found.expect("a body pixel where the art is see-through");
+    assert_eq!(
+        got,
+        expected[0..3],
+        "body at art pixel ({ax}, {ay}) must be the renderer body cell at layer offset ({}, {})",
+        piece.offset.0,
+        piece.offset.1
+    );
+}
+
+#[test]
+fn r7_paint_body_reference_matches_renderer_for_every_worn_frame() {
+    use eostudio_core::gfx_lib::SheetKind;
+    use eostudio_core::gfx_paint::PaintKey;
+    use eostudio_core::gfx_sheet::SheetRect;
+    use eostudio_render::{
+        Appearance, BitmapRef, BitmapSource, DollGraphic, EquipSlot, Equipment, Gender,
+    };
+
+    use crate::gfx_paint_doc::{BodyFrameSpec, compose_body_reference};
+
+    let Some((h, _temp, _hooks, project)) = g1_import_project("r7-paint-body-proof") else {
+        eprintln!(
+            "skipping r7_paint_body_reference_matches_renderer_for_every_worn_frame: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let mut compared = 0usize;
+    let mut undrawn = Vec::new();
+    let mut cases: Vec<(SheetKind, &str, Gender)> = Vec::new();
+    for file in ["gfx009", "gfx010"] {
+        cases.push((SheetKind::Hair, file, gender_for_file(file)));
+    }
+    for file in ["gfx011", "gfx012"] {
+        cases.push((SheetKind::Boots, file, gender_for_file(file)));
+    }
+    for file in ["gfx013", "gfx014"] {
+        cases.push((SheetKind::Armor, file, gender_for_file(file)));
+    }
+    for file in ["gfx015", "gfx016"] {
+        cases.push((SheetKind::Hat, file, gender_for_file(file)));
+    }
+    for file in ["gfx017", "gfx018"] {
+        cases.push((SheetKind::Weapon, file, gender_for_file(file)));
+    }
+    for file in ["gfx019", "gfx020"] {
+        cases.push((SheetKind::Shield, file, gender_for_file(file)));
+    }
+    for (kind, file, gender) in cases {
+        let stored: Vec<u32> = project.gfx_ids(file);
+        if stored.is_empty() {
+            continue;
+        }
+        let mut entries: Vec<u32> = gfx_lib::group_entries(file, &stored)
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        entries.sort_unstable();
+        // Representative entries: the first has all the ordinary frames; for
+        // weapons and shields also cover ranged frames and a back-worn shield.
+        let mut chosen = vec![entries[0]];
+        if kind == SheetKind::Weapon {
+            for id in [42u32, 43] {
+                if stored.contains(&(100 * id + 1)) && !chosen.contains(&id) {
+                    chosen.push(id);
+                }
+            }
+        }
+        if kind == SheetKind::Shield && stored.contains(&(50 * 10 + 51)) {
+            chosen.push(10);
+        }
+        for entry_id in chosen {
+            let gfx = u16::try_from(gfx_lib::library_number(file).unwrap_or(0)).expect("gfx");
+            let base = gfx_lib::entry_resources(file, entry_id)
+                .into_iter()
+                .next()
+                .expect("entry base");
+            for resource in gfx_lib::entry_resources(file, entry_id) {
+                if !stored.contains(&resource) {
+                    continue;
+                }
+                let Some((w, h)) = source.size(BitmapRef::new(gfx, resource)) else {
+                    continue;
+                };
+                let Some(image) = source.pixels(BitmapRef::new(gfx, resource)) else {
+                    continue;
+                };
+                let offset = resource.saturating_sub(base);
+                let spec = BodyFrameSpec {
+                    file,
+                    entry_id,
+                    resource,
+                    rect: SheetRect::new(0, 0, w, h),
+                    kind,
+                    offset,
+                    gender,
+                    skin: 0,
+                    strength: 100,
+                };
+                let reference = compose_body_reference(&source, &spec)
+                    .unwrap_or_else(|| panic!("{file} #{resource} has a reference body"));
+                let mut appearance = Appearance::new(gender);
+                let mut equipment = Equipment::none();
+                if kind == SheetKind::Hair {
+                    appearance.hair_style = i64::from(entry_id);
+                    appearance.hair_color = i64::from((offset / 4).min(9));
+                } else {
+                    let slot = match kind {
+                        SheetKind::Boots => EquipSlot::Boots,
+                        SheetKind::Armor => EquipSlot::Armor,
+                        SheetKind::Hat => EquipSlot::Hat,
+                        SheetKind::Weapon => EquipSlot::Weapon,
+                        SheetKind::Shield => EquipSlot::Shield,
+                        _ => unreachable!(),
+                    };
+                    let doll = DollGraphic::with_slot(i64::from(entry_id), slot);
+                    match slot {
+                        EquipSlot::Armor => equipment.armor = Some(doll),
+                        EquipSlot::Boots => equipment.boots = Some(doll),
+                        EquipSlot::Hat => equipment.hat = Some(doll),
+                        EquipSlot::Weapon => equipment.weapon = Some(doll),
+                        EquipSlot::Shield => equipment.shield = Some(doll),
+                    }
+                }
+                if !reference.piece_drawn {
+                    undrawn.push(format!("{file} #{resource} (offset {offset})"));
+                    assert!(
+                        reference.frame_in_cell != (0, 0) || kind == SheetKind::Weapon,
+                        "{file} #{resource}: undrawn frame must use the nearest drawn picture's offset"
+                    );
+                    continue;
+                }
+                let (direction, action, frame) = reference.pose;
+                let tables = source.client_tables();
+                let plan = eostudio_render::character_layer_plan(
+                    &tables, appearance, equipment, direction, action, frame,
+                );
+                let piece_index = plan
+                    .iter()
+                    .position(|layer| layer.gfx == gfx && layer.resource == resource)
+                    .expect("renderer plans the drawn piece");
+                let renderer_layers: Vec<eostudio_render::ComposeLayer> = plan
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, layer)| layer.is_body() || *index == piece_index)
+                    .map(|(_, layer)| layer.compose())
+                    .collect();
+                let renderer_cell = source
+                    .compose_cell(68, 84, &renderer_layers)
+                    .expect("renderer composes body and piece");
+                let renderer = source.pixels(renderer_cell).expect("renderer cell");
+                let cell_w = 68i32;
+                let cell_h = 84i32;
+                let mut overlay = vec![[0u8, 0u8, 0u8, 0u8]; (cell_w * cell_h) as usize];
+                let draw_body = |overlay: &mut Vec<[u8; 4]>| {
+                    let rgba = reference.image.rgba();
+                    for cy in 0..cell_h {
+                        for cx in 0..cell_w {
+                            let at = ((cy as u32 * cell_w as u32 + cx as u32) * 4) as usize;
+                            if rgba[at + 3] == 0 {
+                                continue;
+                            }
+                            overlay[(cy * cell_w + cx) as usize] =
+                                [rgba[at], rgba[at + 1], rgba[at + 2], 255];
+                        }
+                    }
+                };
+                let key_image = Rgba8Image {
+                    width: image.width,
+                    height: image.height,
+                    pixels: image.pixels.clone(),
+                };
+                let key = PaintKey::for_resource(file, resource, Some(&key_image));
+                let draw_art = |overlay: &mut Vec<[u8; 4]>| {
+                    for ay in 0..h as i32 {
+                        for ax in 0..w as i32 {
+                            let (sx, sy) = (ax as u32, ay as u32);
+                            let at = ((sy * image.width + sx) * 4) as usize;
+                            let pixel = [
+                                image.pixels[at],
+                                image.pixels[at + 1],
+                                image.pixels[at + 2],
+                                255,
+                            ];
+                            let cx = reference.frame_in_cell.0 + ax;
+                            let cy = reference.frame_in_cell.1 + ay;
+                            if cx < 0 || cy < 0 || cx >= cell_w || cy >= cell_h {
+                                continue;
+                            }
+                            let index = (cy * cell_w + cx) as usize;
+                            if key.is_transparent(pixel) {
+                                continue;
+                            }
+                            if key.is_cutout(pixel) {
+                                overlay[index] = [0, 0, 0, 0];
+                            } else {
+                                overlay[index] = [pixel[0], pixel[1], pixel[2], 255];
+                            }
+                        }
+                    }
+                };
+                if reference.behind_art {
+                    draw_body(&mut overlay);
+                    draw_art(&mut overlay);
+                } else {
+                    draw_art(&mut overlay);
+                    draw_body(&mut overlay);
+                }
+                for cy in 0..cell_h {
+                    for cx in 0..cell_w {
+                        let at = ((cy as u32 * renderer.width + cx as u32) * 4) as usize;
+                        let expected = [
+                            renderer.pixels[at],
+                            renderer.pixels[at + 1],
+                            renderer.pixels[at + 2],
+                        ];
+                        let got = overlay[(cy * cell_w + cx) as usize];
+                        if expected == [0, 0, 0] {
+                            assert_eq!(
+                                got[3], 0,
+                                "{file} #{resource} offset {offset} pose {direction:?}/{action:?}/{frame}: cell ({cx},{cy}) should be see-through"
+                            );
+                        } else {
+                            assert_eq!(
+                                [got[0], got[1], got[2]],
+                                expected,
+                                "{file} #{resource} offset {offset} pose {direction:?}/{action:?}/{frame}: cell ({cx},{cy}) differs from renderer"
+                            );
+                            assert_eq!(got[3], 255);
+                        }
+                    }
+                }
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared > 200, "compared {compared} worn frames");
+    eprintln!("compared {compared} frames; undrawn: {undrawn:?}");
+}
+
+fn gender_for_file(file: &str) -> eostudio_render::Gender {
+    if gfx_lib::paperdoll_is_male(file) {
+        eostudio_render::Gender::Male
+    } else {
+        eostudio_render::Gender::Female
+    }
+}
