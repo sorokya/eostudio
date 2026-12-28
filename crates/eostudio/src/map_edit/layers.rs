@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use bevel::{Align, Bevel, Canvas, Handle, Label, Panel, TickMarks, TrackBar, Ui};
+use bevel::{Align, Bevel, Canvas, Handle, Label, Panel, TrackBar, Ui};
 
 use eostudio_core::map_model::{
     MapDocument as CoreMapDocument, entity_layer_by_role, entity_layer_records,

@@ -1258,10 +1258,15 @@ pub enum MapMsg {
         doc: DocKey,
         text: String,
     },
-    /// An Entity List row was selected (single click or keyboard).
+    /// An Entity List row was selected (keyboard or selection change).
     EntityActivate {
         doc: DocKey,
         node: Option<NodeId>,
+    },
+    /// An Entity List row was single-clicked (loads the row or toggles a group).
+    EntityClick {
+        doc: DocKey,
+        node: NodeId,
     },
     /// An Entity List row was opened with Enter or a double-click.
     EntityOpen {

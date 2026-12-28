@@ -191,9 +191,9 @@ pub fn build_dock(
             .on_click({
                 let doc = doc.clone();
                 move |node| {
-                    Msg::Map(MapMsg::EntityActivate {
+                    Msg::Map(MapMsg::EntityClick {
                         doc: doc.clone(),
-                        node: Some(node),
+                        node,
                     })
                 }
             })

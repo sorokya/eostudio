@@ -5,9 +5,10 @@
 use bevel::{Key as BevelKey, Menu, MenuItem, Modifiers, Point, Shortcut, Ui};
 
 use eostudio_core::map_model::{
-    MapDocument as CoreMapDocument, entity_cell_records, enum_value_i32, graphic_cell, grid_cell,
-    layer_fill_tile,
+    MapDocument as CoreMapDocument, entity_cell_records, entity_coord, entity_layer_records,
+    enum_value_i32, graphic_cell, grid_cell, layer_fill_tile,
 };
+use eostudio_core::record::Record;
 use eostudio_core::schema::GraphicLayerDef;
 
 use crate::app::App;
@@ -35,10 +36,19 @@ fn graphic_content_at(
     (fill >= 1).then_some(fill)
 }
 
-/// Copies the content of one layer at `tile` into the editing palette/spec/
-/// stamp and makes that layer active (D34). Returns whether content was
+/// The one loader shared by the Entity List, the Eye Dropper and the tile
+/// context menu's `Copy <layer>` entries. Loads the layer's content at `tile`
+/// into the palette/spec/brush stamp, makes `layer` active and leaves a
+/// painting tool active. For an entity stack `record_index` selects the
+/// clicked member by its map-layer record index. Returns whether content was
 /// loaded.
-pub fn copy_layer(app: &mut App, doc_key: &DocKey, tile: (i32, i32), layer: &LayerId) -> bool {
+pub fn load_layer_at(
+    app: &mut App,
+    doc_key: &DocKey,
+    tile: (i32, i32),
+    layer: &LayerId,
+    record_index: Option<usize>,
+) -> bool {
     let DocKey::Map(map_key) = doc_key else {
         return false;
     };
@@ -61,7 +71,7 @@ pub fn copy_layer(app: &mut App, doc_key: &DocKey, tile: (i32, i32), layer: &Lay
     let Some(doc) = app.documents[index].map.as_mut() else {
         return false;
     };
-    match layer {
+    let loaded = match layer {
         LayerId::Graphic(key) => {
             let Some(def) = schema.graphic_layer(key) else {
                 return false;
@@ -70,7 +80,6 @@ pub fn copy_layer(app: &mut App, doc_key: &DocKey, tile: (i32, i32), layer: &Lay
                 return false;
             };
             doc.edit.select_graphic(schema, key, value);
-            doc.edit.active_layer = LayerId::Graphic(key.clone());
             true
         }
         LayerId::Grid(key) => {
@@ -82,31 +91,49 @@ pub fn copy_layer(app: &mut App, doc_key: &DocKey, tile: (i32, i32), layer: &Lay
             };
             let number = enum_value_i32(schema, &def.enum_name, &value);
             doc.edit.grid_selection.insert(key.clone(), number);
-            doc.edit.active_layer = LayerId::Grid(key.clone());
             true
         }
         LayerId::Entity(key) => {
             let Some(def) = schema.entity_layer(key) else {
                 return false;
             };
-            let mut records = entity_cell_records(map, def, tile.0, tile.1);
+            let mut records: Vec<(usize, Record)> = entity_layer_records(map, &def.key)
+                .iter()
+                .enumerate()
+                .filter(|(_, record)| entity_coord(&def.fields, record) == Some(tile))
+                .map(|(global, record)| (global, record.clone()))
+                .collect();
             if !def.stack && records.len() > 1 {
                 records.truncate(1);
             }
             if records.is_empty() {
                 return false;
             }
-            doc.edit.stamps.insert(
-                key.clone(),
-                StampState {
-                    records,
-                    selected: 0,
-                },
-            );
-            doc.edit.active_layer = LayerId::Entity(key.clone());
+            let selected = record_index
+                .and_then(|global| records.iter().position(|(index, _)| *index == global))
+                .unwrap_or(0);
+            let records: Vec<Record> = records.into_iter().map(|(_, record)| record).collect();
+            doc.edit
+                .stamps
+                .insert(key.clone(), StampState { records, selected });
             true
         }
+    };
+    if loaded {
+        doc.edit.editing = None;
+        doc.edit.active_layer = layer.clone();
+        if !matches!(doc.edit.tool, Tool::Brush | Tool::Eraser | Tool::Fill) {
+            doc.edit.tool = Tool::Brush;
+        }
     }
+    loaded
+}
+
+/// Copies the content of one layer at `tile` into the editing palette/spec/
+/// stamp and makes that layer active (D34). Returns whether content was
+/// loaded.
+pub fn copy_layer(app: &mut App, doc_key: &DocKey, tile: (i32, i32), layer: &LayerId) -> bool {
+    load_layer_at(app, doc_key, tile, layer, None)
 }
 
 struct ContextTarget {

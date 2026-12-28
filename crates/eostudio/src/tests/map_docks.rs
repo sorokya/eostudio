@@ -2500,8 +2500,8 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
         text: String::new(),
     }));
     let _ = h.render();
-    // Clicking an Entity List row edits in place and switches to Select even
-    // when another tool was active.
+    // Clicking an Entity List row loads the brush stamp without editing in
+    // place; a painting tool stays active.
     h.send(Msg::Map(MapMsg::Edit {
         doc: source_doc.clone(),
         edit: crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
@@ -2522,19 +2522,32 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     let warp_point = tree_node_point(&mut h, tree, warp_node).expect("warp row point");
     h.click(warp_point);
     let _ = h.render();
-    let editing = m47_v1_map_doc(&h, &source_doc)
-        .expect("source map open")
-        .edit
-        .editing
-        .as_ref()
-        .expect("row click edits the entity in place")
-        .clone();
-    assert_eq!(editing.tile, (1, 1));
-    assert_eq!(
-        m47_v1_map_doc(&h, &source_doc).unwrap().edit.tool,
-        crate::map_edit::tools::Tool::Select,
-        "choosing an Entity List row switches to Select instead of painting with Brush"
-    );
+    {
+        let state = m47_v1_map_doc(&h, &source_doc).expect("source map open");
+        assert!(
+            state.edit.editing.is_none(),
+            "row click loads the brush instead of editing in place"
+        );
+        assert_eq!(
+            state.edit.tool,
+            crate::map_edit::tools::Tool::Brush,
+            "a painting tool stays Brush"
+        );
+        assert_eq!(
+            state.edit.active_layer,
+            crate::map_edit::layers::LayerId::Entity(warp_row.layer_key.clone())
+        );
+        let stamp = state
+            .edit
+            .stamp(&warp_row.layer_key)
+            .expect("warp brush stamp");
+        assert_eq!(stamp.records.len(), 1);
+        assert_eq!(
+            stamp.records[0],
+            project.map_documents[&source_key].entity_layers[&warp_row.layer_key]
+                [warp_row.first_index]
+        );
+    }
     let editing_title = {
         let palette = h.app().palette_dock.as_ref().expect("palette");
         palette
@@ -2542,7 +2555,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
             .map(|label| h.ui()[label].caption().to_owned())
             .unwrap_or_default()
     };
-    assert_eq!(editing_title, "Editing warp at 1, 1");
+    assert_eq!(editing_title, "Brush: new warp");
 
     // Enter/double-click opens an NPC, an item or the destination map.
     let open_node = |h: &mut Harness<App>, key: &str| {

@@ -3244,9 +3244,9 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             "clicking an Entity List row records its selection"
         );
         assert_eq!(
-            h.ui()[host].is_panel_active(crate::map_edit::palette::PALETTE_PANEL_ID),
+            h.ui()[host].is_panel_active(crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID),
             Some(true),
-            "selecting an Entity List row opens its form in the Palette dock"
+            "selecting an Entity List row keeps the list visible and focused"
         );
     }
     if let Some(stack_row) = entity_rows.iter().find(|row| !row.members.is_empty()) {
@@ -3282,9 +3282,9 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
     }
     let _ = h.render();
     assert_eq!(
-        h.ui()[host].is_panel_active(crate::map_edit::palette::PALETTE_PANEL_ID),
+        h.ui()[host].is_panel_active(crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID),
         Some(true),
-        "selecting an Entity List row shows its editing form in the palette tab"
+        "selecting an Entity List row keeps the Entity List active"
     );
     fb2_click_dock_tab(&mut h, crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID);
     let _ = h.render();
@@ -11302,4 +11302,451 @@ fn r7_map_opacity_sliders_boost_settings_and_double_click() {
         70,
         "double-click resets Markers to 70%"
     );
+}
+#[test]
+fn r7_entity_list_click_loads_brush_without_editing() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-entity-click") else {
+        eprintln!("skipping r7 entity list click test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 12, 12);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let npc_keys: Vec<Key> = project
+        .tables
+        .get("npcs")
+        .expect("npcs")
+        .keys()
+        .take(2)
+        .cloned()
+        .collect();
+    assert!(npc_keys.len() >= 2, "test data has at least two NPCs");
+    let make_spawn = |x: i32, y: i32, npc: &Key, amount: i64| {
+        let mut record = map_model::entity_record(&schema, &npc_layer.key, &[]);
+        map_model::set_entity_coord(&npc_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "npc",
+            Value::Ref(RefValue::Key(npc.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "amount",
+            Value::Int(amount),
+        );
+        record
+    };
+    let records = vec![
+        make_spawn(2, 2, &npc_keys[0], 1),
+        make_spawn(6, 4, &npc_keys[1], 2),
+        make_spawn(8, 8, &npc_keys[0], 3),
+        make_spawn(8, 8, &npc_keys[1], 4),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: npc_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (tree, panel) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.tree, dock.panel)
+    };
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let map = project.map_documents.get(&key).expect("map").clone();
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &key, &map, &schema);
+    let first = rows
+        .iter()
+        .find(|row| row.coord == Some((2, 2)))
+        .expect("first NPC row");
+    let second = rows
+        .iter()
+        .find(|row| row.coord == Some((6, 4)))
+        .expect("second NPC row");
+    let stack = rows
+        .iter()
+        .find(|row| row.coord == Some((8, 8)))
+        .expect("stack row");
+    assert_eq!(stack.members.len(), 2, "the two records on (8, 8) group");
+
+    // Tool can paint entities (Eraser): single click loads the brush panel,
+    // activates the layer, scrolls/reveals the tile, and changes no map data.
+    send_tool(&mut h, &doc, Tool::Eraser);
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
+    let map_before = project_map(&h, &key);
+    let node = h.ui()[tree].find(&first.key).expect("first row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("first row point");
+    h.click(point);
+    let _ = h.render();
+    {
+        let state = map_doc_at(&h, &doc);
+        assert!(
+            state.edit.editing.is_none(),
+            "clicking an Entity List row loads the brush, not in-place editing"
+        );
+        assert_eq!(
+            state.edit.active_layer,
+            LayerId::Entity(npc_layer.key.clone()),
+            "the entity's layer becomes active"
+        );
+        assert_eq!(
+            state.edit.tool,
+            Tool::Eraser,
+            "a painting tool stays active"
+        );
+        let stamp = state
+            .edit
+            .stamp(&npc_layer.key)
+            .expect("brush stamp loaded");
+        assert_eq!(
+            stamp.records[0].get("npc"),
+            Some(&Value::Ref(RefValue::Key(npc_keys[0].clone())))
+        );
+        assert_eq!(stamp.records[0].get("amount"), Some(&Value::Int(1)));
+        assert_eq!(state.highlight, Some((2, 2)), "the tile is marked");
+        assert!(
+            h.ui().focused() == Some(tree.id()),
+            "focus stays in the Entity List after the click"
+        );
+    }
+    assert_eq!(project_map(&h, &key), map_before, "the map is not changed");
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_before,
+        "nothing goes on the undo stack"
+    );
+
+    // A tool that cannot paint entities switches to Brush.
+    send_tool(&mut h, &doc, Tool::Select);
+    let node = h.ui()[tree].find(&second.key).expect("second row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("second row point");
+    h.click(point);
+    let _ = h.render();
+    {
+        let state = map_doc_at(&h, &doc);
+        assert_eq!(
+            state.edit.tool,
+            Tool::Brush,
+            "Select cannot paint entities, so the tool switches to Brush"
+        );
+        assert!(state.edit.editing.is_none());
+        let stamp = state
+            .edit
+            .stamp(&npc_layer.key)
+            .expect("brush stamp loaded");
+        assert_eq!(
+            stamp.records[0].get("npc"),
+            Some(&Value::Ref(RefValue::Key(npc_keys[1].clone())))
+        );
+        assert_eq!(stamp.records[0].get("amount"), Some(&Value::Int(2)));
+    }
+
+    // Keyboard up/down moves to the next entity with the same effect while
+    // focus stays in the list.
+    assert!(
+        h.ui().focused() == Some(tree.id()),
+        "focus stays in the list after switching to Brush"
+    );
+    let map_before = project_map(&h, &key);
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
+    h.press_key(BevelKey::Up, Modifiers::NONE);
+    let _ = h.render();
+    {
+        let state = map_doc_at(&h, &doc);
+        let stamp = state
+            .edit
+            .stamp(&npc_layer.key)
+            .expect("brush stamp after keyboard move");
+        assert_eq!(
+            stamp.records[0].get("npc"),
+            Some(&Value::Ref(RefValue::Key(npc_keys[0].clone()))),
+            "Up moves to the previous entity and loads its values"
+        );
+        assert!(state.edit.editing.is_none());
+        assert_eq!(state.edit.tool, Tool::Brush);
+        assert_eq!(state.highlight, Some((2, 2)));
+        assert!(h.ui().focused() == Some(tree.id()));
+    }
+    assert_eq!(project_map(&h, &key), map_before);
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_before
+    );
+
+    // Painting after the pick places a copy and leaves the clicked entity as
+    // it was.
+    let (paint_point, _) = center_tile(&mut h, &doc, (4, 4));
+    let _ = h.render();
+    h.click(paint_point);
+    let _ = h.render();
+    let map_after = project_map(&h, &key);
+    let layer_def = schema.entity_layer(&npc_layer.key).expect("layer");
+    let copied = map_model::entity_cell_records(&map_after, layer_def, 4, 4);
+    assert_eq!(copied.len(), 1, "painting places a copy");
+    assert_eq!(
+        copied[0].get("npc"),
+        Some(&Value::Ref(RefValue::Key(npc_keys[0].clone())))
+    );
+    assert_eq!(copied[0].get("amount"), Some(&Value::Int(1)));
+    let original = map_model::entity_cell_records(&map_after, layer_def, 2, 2);
+    assert_eq!(original.len(), 1, "the clicked entity stays in place");
+    assert_eq!(
+        original[0].get("amount"),
+        Some(&Value::Int(1)),
+        "the clicked entity is not modified"
+    );
+
+    // Scrolling only happens when the tile is not comfortably inside the view
+    // (at least 3 tiles from every border).
+    send_tool(&mut h, &doc, Tool::Brush);
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some((2, 2)),
+    }));
+    let _ = h.render();
+    let comfortable_camera = map_doc_at(&h, &doc).camera;
+    let node = h.ui()[tree].find(&first.key).expect("first row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("first row point");
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).camera,
+        comfortable_camera,
+        "a comfortably visible entity keeps the camera"
+    );
+    let mut near_edge = None;
+    for offset in 3..=15 {
+        h.send(Msg::Map(MapMsg::CenterOn {
+            doc: doc.clone(),
+            tile: Some((2 + offset, 2)),
+        }));
+        let _ = h.render();
+        let state = map_doc_at(&h, &doc);
+        if map_doc::tile_in_view(state, (2, 2)) && !map_doc::tile_comfortably_in_view(state, (2, 2))
+        {
+            near_edge = Some((2 + offset, 2));
+            break;
+        }
+    }
+    let near_edge = near_edge.expect("a view where (2, 2) is near the border");
+    let camera_before = map_doc_at(&h, &doc).camera;
+    let node = h.ui()[tree].find(&first.key).expect("first row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("first row point");
+    h.click(point);
+    let _ = h.render();
+    {
+        let state = map_doc_at(&h, &doc);
+        assert_ne!(
+            state.camera, camera_before,
+            "an entity within 3 tiles of the border scrolls the view"
+        );
+        let expected_center = map_doc::camera_for_center(state.viewport_size, (2, 2), state.zoom);
+        assert_eq!(
+            state.camera, expected_center,
+            "the view centres on the clicked tile"
+        );
+    }
+    let _ = near_edge;
+
+    // A stack group row only opens and closes; it does not pick an entity.
+    let node = h.ui()[tree].find(&stack.key).expect("stack row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("stack row point");
+    h.click(point);
+    let _ = h.render();
+    let expanded = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("dock")
+        .expanded
+        .clone();
+    assert!(
+        expanded.contains(&stack.key),
+        "clicking the group row opens it"
+    );
+    assert!(
+        map_doc_at(&h, &doc).edit.editing.is_none(),
+        "a group click does not load or edit an entity"
+    );
+    // A member row loads that member's values into the brush stack.
+    let member_key = stack
+        .members
+        .iter()
+        .find(|member| member.index == 3)
+        .expect("second stack member")
+        .key
+        .clone();
+    let member_node = h.ui()[tree].find(&member_key).expect("stack member node");
+    if let Some(point) = fb2_tree_node_point(&mut h, tree, member_node) {
+        h.click(point);
+        let _ = h.render();
+        let state = map_doc_at(&h, &doc);
+        let stamp = state.edit.stamp(&npc_layer.key).expect("stack brush stamp");
+        assert_eq!(
+            stamp.selected, 1,
+            "clicking a stack member selects its entry in the brush form"
+        );
+        assert_eq!(stamp.records.len(), 2);
+    }
+    let node = h.ui()[tree].find(&stack.key).expect("stack row reopened");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("stack row point");
+    h.click(point);
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .entity_list_dock
+            .as_ref()
+            .expect("dock")
+            .expanded
+            .contains(&stack.key),
+        "clicking the group row again closes it"
+    );
+
+    // Double-click still opens the record editor.
+    let node = h.ui()[tree].find(&first.key).expect("first row node");
+    if let Some(point) = fb2_tree_node_point(&mut h, tree, node) {
+        h.double_click(point);
+        let _ = h.render();
+        let _ = h.render();
+        let expected = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: npc_keys[0].clone(),
+        };
+        assert!(
+            h.app()
+                .documents
+                .iter()
+                .any(|document| document.key == expected && document.open),
+            "double-clicking an Entity List row still opens its record"
+        );
+    }
+}
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_map_entity_list_step_under_8ms() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("perf-entity-list") else {
+        eprintln!("skipping perf_map_entity_list_step_under_8ms: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 24, 24);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .expect("npcs")
+        .keys()
+        .next()
+        .cloned()
+        .expect("an NPC");
+    let mut records = Vec::new();
+    for index in 0..60 {
+        let x = 1 + (index % 10);
+        let y = 1 + (index / 10);
+        let mut record = map_model::entity_record(&schema, &npc_layer.key, &[]);
+        map_model::set_entity_coord(&npc_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "npc",
+            Value::Ref(RefValue::Key(npc_key.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "amount",
+            Value::Int(i64::from(index + 1)),
+        );
+        records.push(record);
+    }
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: npc_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (tree, panel) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.tree, dock.panel)
+    };
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let map = project.map_documents.get(&key).expect("map").clone();
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &key, &map, &schema);
+    let first = rows
+        .iter()
+        .find(|row| row.coord == Some((1, 1)))
+        .expect("first row");
+    let node = h.ui()[tree].find(&first.key).expect("first node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("first point");
+    h.click(point);
+    let _ = h.render();
+    assert!(h.ui().focused() == Some(tree.id()));
+    let mut msg_ms = Vec::new();
+    let mut render_ms = Vec::new();
+    for step in 0..20 {
+        let key = if step % 2 == 0 {
+            BevelKey::Down
+        } else {
+            BevelKey::Up
+        };
+        let started = Instant::now();
+        h.press_key(key, Modifiers::NONE);
+        msg_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        let started = Instant::now();
+        let _ = h.render();
+        render_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    let avg = |values: &[f64]| values.iter().sum::<f64>() / values.len().max(1) as f64;
+    let median = |values: &[f64]| {
+        let mut sorted = values.to_vec();
+        sorted.sort_by(f64::total_cmp);
+        sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
+    };
+    let msg_median = median(&msg_ms);
+    let total_median = median(
+        &msg_ms
+            .iter()
+            .zip(render_ms.iter())
+            .map(|(a, b)| a + b)
+            .collect::<Vec<_>>(),
+    );
+    eprintln!(
+        "perf map entity list step: msg avg {:.3} / median {:.3} / max {:.3} ms, render avg {:.3} / median {:.3} / max {:.3} ms, total median {:.3} ms",
+        avg(&msg_ms),
+        msg_median,
+        msg_ms.iter().copied().fold(0.0f64, f64::max),
+        avg(&render_ms),
+        median(&render_ms),
+        render_ms.iter().copied().fold(0.0f64, f64::max),
+        total_median
+    );
+    perf_budget("map entity list step (message)", msg_median, 8.0, true);
 }

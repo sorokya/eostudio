@@ -4000,8 +4000,26 @@ pub fn tile_in_view(doc: &MapDocument, tile: (i32, i32)) -> bool {
     sx + half_w > 0 && sx - half_w < width && sy + half_h > 0 && sy - half_h < height
 }
 
-/// Selects `tile` and pans the view to centre it only when it is off-screen,
-/// keeping the current zoom. Selecting an already-visible tile leaves the
+/// Number of tiles kept between a revealed tile and the view border before a
+/// click leaves the camera alone.
+pub const COMFORTABLE_TILE_MARGIN: i32 = 3;
+
+/// Whether `tile` sits comfortably inside the view: every tile within
+/// [`COMFORTABLE_TILE_MARGIN`] tiles of it is visible.
+pub fn tile_comfortably_in_view(doc: &MapDocument, tile: (i32, i32)) -> bool {
+    for dy in -COMFORTABLE_TILE_MARGIN..=COMFORTABLE_TILE_MARGIN {
+        for dx in -COMFORTABLE_TILE_MARGIN..=COMFORTABLE_TILE_MARGIN {
+            if !tile_in_view(doc, (tile.0 + dx, tile.1 + dy)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Selects `tile` and pans the view to centre it only when it is not
+/// comfortably inside the view (at least three tiles from every border),
+/// keeping the current zoom. Selecting a comfortably visible tile leaves the
 /// camera untouched and highlights the tile in place.
 pub fn reveal_tile(
     ui: &mut Ui<Msg>,
@@ -4011,7 +4029,7 @@ pub fn reveal_tile(
     source: &AppBitmapSource,
     tile: (i32, i32),
 ) {
-    if tile_in_view(doc, tile) {
+    if tile_comfortably_in_view(doc, tile) {
         doc.selected_tile = Some(tile);
         set_highlight(ui, doc, Some(tile));
         rebuild_scene(ui, doc, map, project, source);

@@ -9564,7 +9564,7 @@ impl App {
             .find(|entry| matches!(entry.target, map_doc::TileTarget::Map { .. }))
             .map(|entry| entry.target);
         if let Some(target) = target {
-            self.open_tile_target(ui, &target, Some(map_key));
+            self.open_tile_target(ui, &target, Some(&map_key));
         }
     }
 
@@ -9758,6 +9758,10 @@ impl App {
                 self.map_entity_activate(ui, &doc, node);
                 return;
             }
+            MapMsg::EntityClick { doc, node } => {
+                self.map_entity_click(ui, &doc, node);
+                return;
+            }
             MapMsg::EntityOpen { doc, node } => {
                 self.map_entity_open(ui, &doc, node);
                 return;
@@ -9861,6 +9865,7 @@ impl App {
             | MapMsg::PickCancel
             | MapMsg::EntityFilter { .. }
             | MapMsg::EntityActivate { .. }
+            | MapMsg::EntityClick { .. }
             | MapMsg::EntityOpen { .. }
             | MapMsg::LeadActivate { .. }
             | MapMsg::CreateReturnWarp { .. }
@@ -9904,6 +9909,7 @@ impl App {
             | MapMsg::PickCancel
             | MapMsg::EntityFilter { .. }
             | MapMsg::EntityActivate { .. }
+            | MapMsg::EntityClick { .. }
             | MapMsg::EntityOpen { .. }
             | MapMsg::LeadActivate { .. }
             | MapMsg::CreateReturnWarp { .. }
@@ -10320,47 +10326,85 @@ impl App {
         entity_list::refresh(ui, dock, &open.project, map, schema, thumbs);
     }
 
-    fn map_entity_activate(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, node: Option<bevel::NodeId>) {
-        let DocKey::Map(map_key) = doc else {
+    fn map_entity_activate(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        _doc: &DocKey,
+        node: Option<bevel::NodeId>,
+    ) {
+        let Some(dock) = self.entity_list_dock.as_mut() else {
             return;
         };
-        let Some(node) = node else {
-            if let Some(dock) = self.entity_list_dock.as_mut()
-                && dock.map_key == *map_key
-            {
-                dock.selected_key = None;
-            }
+        let map_key = dock.map_key.clone();
+        let tree = dock.tree;
+        dock.selected_key = node.and_then(|node| ui[tree].key(node).map(str::to_owned));
+        ui.activate_panel(dock.panel);
+        if node.is_none() {
+            return;
+        }
+        let Some(node_key) = dock.selected_key.clone() else {
             return;
         };
+        // Arrow-key selection of a stack group row only selects it; clicking
+        // the group row toggles it in map_entity_click.
+        if node_key.starts_with("stack:") {
+            return;
+        }
+        self.pick_entity_node(ui, &DocKey::Map(map_key), &node_key);
+    }
+
+    fn map_entity_click(&mut self, ui: &mut Ui<Msg>, _doc: &DocKey, node: bevel::NodeId) {
         let Some(tree) = self.entity_list_dock.as_ref().map(|dock| dock.tree) else {
             return;
         };
-        let node_key = ui[tree].key(node).map(str::to_owned);
-        let tile = self.entity_list_dock.as_ref().and_then(|dock| {
-            node_key
-                .as_deref()
-                .and_then(|key| entity_list::target_for_key(dock, key))
-        });
-        if let Some(dock) = self.entity_list_dock.as_mut()
-            && dock.map_key == *map_key
-        {
-            dock.selected_key = node_key.clone();
-            // Selecting a row keeps the Entity List tab visible in the shared
-            // right-hand tab group, even if a preceding layer change showed the
-            // palette tab.
+        let Some(node_key) = ui[tree].key(node).map(str::to_owned) else {
+            return;
+        };
+        let map_key = self
+            .entity_list_dock
+            .as_ref()
+            .map(|dock| dock.map_key.clone());
+        let Some(map_key) = map_key else {
+            return;
+        };
+        let stack_group = node_key.starts_with("stack:");
+        let expanded = self
+            .entity_list_dock
+            .as_ref()
+            .is_some_and(|dock| dock.expanded.contains(&node_key));
+        if let Some(dock) = self.entity_list_dock.as_mut() {
+            dock.selected_key = Some(node_key.clone());
             ui.activate_panel(dock.panel);
         }
-        let Some(tile) = tile else {
+        let doc = DocKey::Map(map_key);
+        if stack_group {
+            self.map_entity_expand(ui, &doc, node, !expanded);
+            return;
+        }
+        self.pick_entity_node(ui, &doc, &node_key);
+    }
+
+    /// Loads one Entity List row/member into the brush panel, scrolls and
+    /// marks its tile, and keeps the list focused. Shared loader with the eye
+    /// dropper and the context menu's Copy <layer>.
+    fn pick_entity_node(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, node_key: &str) {
+        let DocKey::Map(map_key) = doc else {
             return;
         };
-        let Some(open) = self.open.as_ref() else {
-            return;
-        };
-        let Some(source) = self.bitmaps.as_ref() else {
-            return;
-        };
-        let Some(map) = open.project.map_documents.get(map_key) else {
-            return;
+        let (tile, layer_key, record_index) = {
+            let Some(dock) = self.entity_list_dock.as_ref() else {
+                return;
+            };
+            if dock.map_key != *map_key {
+                return;
+            }
+            let Some(tile) = entity_list::target_for_key(dock, node_key) else {
+                return;
+            };
+            let Some((_, layer, index)) = entity_list::parse_node_key(node_key) else {
+                return;
+            };
+            (tile, layer.to_owned(), index)
         };
         let Some(index) = self
             .documents
@@ -10369,35 +10413,41 @@ impl App {
         else {
             return;
         };
-        let Some(state) = self.documents[index].map.as_mut() else {
-            return;
-        };
-        map_doc::reveal_tile(ui, state, map, &open.project, source, tile);
-        if let Some((_, layer, record_index)) =
-            node_key.as_deref().and_then(entity_list::parse_node_key)
         {
-            let layer = layer.to_owned();
-            crate::map_edit::entity_edit::begin_edit(
-                self,
-                ui,
-                doc,
-                tile,
-                &layer,
-                Some(record_index),
-            );
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(source) = self.bitmaps.as_ref() else {
+                return;
+            };
+            let Some(map) = open.project.map_documents.get(map_key) else {
+                return;
+            };
+            let Some(state) = self.documents[index].map.as_mut() else {
+                return;
+            };
+            map_doc::reveal_tile(ui, state, map, &open.project, source, tile);
+        }
+        let loaded = crate::map_edit::context_menu::load_layer_at(
+            self,
+            doc,
+            tile,
+            &crate::map_edit::layers::LayerId::Entity(layer_key),
+            Some(record_index),
+        );
+        if loaded {
+            self.refresh_map_after_change(ui, index, true);
         }
     }
 
     fn map_entity_open(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, node: bevel::NodeId) {
-        let DocKey::Map(map_key) = doc else {
-            return;
+        let map_key = match doc {
+            DocKey::Map(key) => key.clone(),
+            _ => return,
         };
         let Some(dock) = self.entity_list_dock.as_ref() else {
             return;
         };
-        if dock.map_key != *map_key {
-            return;
-        }
         let Some(target) = ui[dock.tree]
             .key(node)
             .and_then(|key| dock.open_targets.get(key).cloned())
@@ -10408,7 +10458,7 @@ impl App {
         match target {
             entity_list::EntityOpenTarget::Map { key, tile } => {
                 let target = map_doc::TileTarget::Map { key, tile };
-                self.open_tile_target(ui, &target, Some(map_key));
+                self.open_tile_target(ui, &target, Some(&map_key));
             }
             entity_list::EntityOpenTarget::Record { table, key } => {
                 self.open_record_ref_persistent(ui, &table, &key);
@@ -10423,8 +10473,14 @@ impl App {
         node: bevel::NodeId,
         expand: bool,
     ) {
-        let DocKey::Map(map_key) = doc else {
-            return;
+        let map_key = match doc {
+            DocKey::Map(key) => key.clone(),
+            _ => {
+                let Some(dock) = self.entity_list_dock.as_ref() else {
+                    return;
+                };
+                dock.map_key.clone()
+            }
         };
         let Some(tree) = self.entity_list_dock.as_ref().map(|dock| dock.tree) else {
             return;
@@ -10433,9 +10489,6 @@ impl App {
             return;
         };
         if let Some(dock) = self.entity_list_dock.as_mut() {
-            if dock.map_key != *map_key {
-                return;
-            }
             if expand {
                 dock.expanded.insert(node_key);
             } else {
@@ -10448,7 +10501,7 @@ impl App {
         let Some(schema) = open.project.map_schema() else {
             return;
         };
-        let Some(map) = open.project.map_documents.get(map_key) else {
+        let Some(map) = open.project.map_documents.get(&map_key) else {
             return;
         };
         let thumbs = self.ref_ui.service();
