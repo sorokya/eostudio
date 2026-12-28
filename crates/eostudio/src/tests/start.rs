@@ -669,6 +669,12 @@ fn welcome_page_lists_recent_projects_with_folder_and_date() {
         .into_iter()
         .any(|label| h.ui()[label].is_visible() && h.ui()[label].caption() == date);
     assert!(date_shown, "date shown next to the recent project");
+    assert!(
+        !h.widgets::<Label>()
+            .into_iter()
+            .any(|label| h.ui()[label].is_visible() && h.ui()[label].caption() == "Start"),
+        "the welcome page has one title, not a Start caption over EO Studio"
+    );
     let mut buttons = Vec::new();
     for button in h.widgets::<Button<Msg>>() {
         if h.ui()[button].is_visible() {

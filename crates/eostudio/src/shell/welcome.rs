@@ -71,7 +71,6 @@ pub struct WelcomeLayout {
     panel_start: Handle<Panel>,
     panel_recent: Handle<Panel>,
     panel_shortcuts: Handle<Panel>,
-    caption_start: Handle<Label>,
     caption_recent: Handle<Label>,
     caption_shortcuts: Handle<Label>,
     title: Handle<Label>,
@@ -134,7 +133,12 @@ pub fn show_welcome(
         );
         (p, label)
     };
-    let (panel_start, caption_start) = make_panel(ui, "Start");
+    let panel_start = ui.add(
+        root,
+        Panel::new()
+            .bevel_outer(Bevel::Lowered)
+            .bounds(0, 0, 100, 100),
+    );
     let (panel_recent, caption_recent) = make_panel(ui, "Recent Projects");
     let (panel_shortcuts, caption_shortcuts) = make_panel(ui, "Shortcuts");
 
@@ -319,7 +323,6 @@ pub fn show_welcome(
         panel_start,
         panel_recent,
         panel_shortcuts,
-        caption_start,
         caption_recent,
         caption_shortcuts,
         title,
@@ -375,7 +378,7 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
     };
     let title_h = 34.max(ui.text_size("EO Studio", true).height + 10);
     let start_content_h = title_h + 2 + line_h + 2 + blurb_h + 6 + actions_h;
-    let start_h = PAD * 2 + caption_h + 4 + start_content_h;
+    let start_h = PAD * 2 + start_content_h;
     let shortcut_rows = (SHORTCUT_COUNT / 2) as i32;
     let shortcuts_h = PAD * 2 + caption_h + 4 + shortcut_rows * row_h;
     let footnote_text = ui[layout.footnote].caption().to_owned();
@@ -409,7 +412,6 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
     let content_caption = |ui: &mut Ui<Msg>, handle: Handle<Label>| {
         ui[handle].set_bounds(PAD, PAD - 1, col_w - PAD * 2, caption_h);
     };
-    content_caption(ui, layout.caption_start);
     content_caption(ui, layout.caption_recent);
     content_caption(ui, layout.caption_shortcuts);
 
@@ -444,10 +446,7 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
 
     // Start panel content (vertically centred when the panel is tall).
     let inner_w = col_w - PAD * 2;
-    let start_content_y = PAD
-        + caption_h
-        + 4
-        + ((start_rect.3 - (PAD * 2 + caption_h + 4 + start_content_h)).max(0) / 2);
+    let start_content_y = PAD + ((start_rect.3 - (PAD * 2 + start_content_h)).max(0) / 2);
     let mut y = start_content_y;
     ui[layout.title].set_bounds(PAD, y, inner_w, title_h);
     y += title_h + 2;
