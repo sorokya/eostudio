@@ -503,9 +503,8 @@ fn build_record_diff(
 ) -> GitDoc {
     let table_label = table_title(&diff.table);
     let detail = format!(
-        "{} \u{00b7} {} \u{00b7} {} \u{00b7} {} field{} changed \u{00b7} {}",
+        "{} \u{00b7} {} \u{00b7} {} field{} changed \u{00b7} {}",
         table_label,
-        diff.key,
         edit_status_label(diff.status),
         diff.fields.len(),
         if diff.fields.len() == 1 { "" } else { "s" },

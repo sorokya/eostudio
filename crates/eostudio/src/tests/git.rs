@@ -535,6 +535,23 @@ fn git_history_and_semantic_diff_documents() {
         );
     }
     let _ = h.render();
+    let diff_detail = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter_map(|label| {
+            let rect = h.widget_rect(label)?;
+            (rect.width > 0 && rect.height > 0).then(|| h.ui()[label].caption().to_owned())
+        })
+        .find(|text| text.contains("field") && text.contains("changed"))
+        .expect("record diff subtitle label");
+    assert!(
+        !diff_detail.contains("wooden_sword"),
+        "the record diff subtitle leaves out the raw key: {diff_detail:?}"
+    );
+    assert!(
+        diff_detail.starts_with("Items") && diff_detail.contains("Modified"),
+        "the record diff subtitle names the table and status: {diff_detail:?}"
+    );
     save_app_screenshot(&mut h, "m10-b-record-diff.png");
 
     // Map diff document with before/after toggle and highlighted changes.
