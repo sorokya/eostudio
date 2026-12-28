@@ -2654,6 +2654,138 @@ fn robustness_read_only_project_reports_save_failure_and_keeps_edits() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn r5_async_failed_save_with_waiting_exit_keeps_project_open_and_unwritten_dirty() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct RestoreModes(Vec<(PathBuf, u32)>);
+    impl Drop for RestoreModes {
+        fn drop(&mut self) {
+            for (path, mode) in &self.0 {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(*mode));
+            }
+        }
+    }
+    let temp = TempDir::new("r5-async-readonly");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config");
+    fs::create_dir_all(&project_dir).expect("project");
+    {
+        let mut project = Project::from_preset("0.3.x", "Read Only Async").expect("preset");
+        let schema = project.schema("items").expect("items schema").clone();
+        let mut item = blank_record(&schema);
+        item.insert("name".into(), Value::Str("Sword".into()));
+        let item_key = robust_key("sword");
+        project.insert_record("items", item_key.clone(), item);
+        project
+            .lock
+            .insert_if_missing("items", item_key, 1)
+            .expect("lock");
+        project.insert_quest(
+            robust_key("q1"),
+            eostudio_core::project::QuestSource {
+                dialect: eostudio_core::project::QuestDialect::Original,
+                text: "state Start\n{\n}\n".to_owned(),
+            },
+        );
+        project.mark_lock_dirty();
+        let root = project_dir.to_string_lossy().into_owned();
+        project.save(&NativeFs, &root).expect("initial save");
+    }
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("GPU adapter");
+    wait_for_project_open(&mut h, &project_dir, Duration::from_secs(30));
+    let doc = robust_open_item(&mut h, "sword");
+    let quest = DocKey::Quest(robust_key("q1"));
+    h.send(Msg::Document(DocumentMsg::Open(quest.clone())));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Edited In Read Only".to_owned(),
+        coalesce: false,
+    }));
+    h.send(Msg::Quest(QuestMsg::TextChanged {
+        doc: quest,
+        text: "state Start\n{\n\taction End()\n}\n".to_owned(),
+    }));
+    let _ = h.render();
+    let before = fs::read_to_string(project_dir.join("items/sword.toml")).expect("item file");
+    let mut restore = Vec::new();
+    for path in [project_dir.clone(), project_dir.join("items")] {
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        restore.push((path.clone(), mode));
+    }
+    let _restore = RestoreModes(restore);
+    fs::set_permissions(project_dir.join("items"), fs::Permissions::from_mode(0o555))
+        .expect("items read only");
+    fs::set_permissions(&project_dir, fs::Permissions::from_mode(0o555))
+        .expect("project read only");
+    let hold = Arc::new(AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    robust_click_dialog_button(&mut h, "Save");
+    hold.store(false, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app().save_in_progress_for_test() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let _ = h.render();
+    let status = h.app().status;
+    assert_eq!(
+        h.ui()[status].text(0),
+        Some("Save failed"),
+        "the failure is reported"
+    );
+    assert!(
+        h.app().open.is_some(),
+        "a failed save with Exit waiting keeps the project open"
+    );
+    assert!(
+        h.form_state(h.app().form).is_some(),
+        "the app stays open after a failed save"
+    );
+    let labels: Vec<String> = h
+        .widgets::<Label>()
+        .iter()
+        .map(|label| h.ui()[*label].caption().to_owned())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("Could not save the project")
+                && label.contains("Edited In Read Only")),
+        "the message names the file: {labels:?}"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .is_some_and(|document| document.dirty),
+        "the failed item stays dirty"
+    );
+    assert!(
+        h.app().open.as_ref().unwrap().project.is_dirty(),
+        "the project stays dirty"
+    );
+    assert_eq!(
+        fs::read_to_string(project_dir.join("items/sword.toml")).expect("item file"),
+        before,
+        "the failed file is unchanged on disk"
+    );
+}
+
 #[test]
 fn robustness_map_entity_defaults_use_reference_aware_values() {
     let project = Project::from_preset("0.3.x", "Entity Defaults").expect("create preset");
