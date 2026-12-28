@@ -2220,6 +2220,57 @@ fn r5_project_replaced_during_save_is_not_touched_by_finish_save() {
 }
 
 #[test]
+fn r5_two_waiting_close_actions_are_kept_in_order() {
+    use crate::dialogs::messages::WorkMsg;
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r5-two-waiting-actions") else {
+        eprintln!("skipping r5_two_waiting_close_actions_are_kept_in_order: test data missing");
+        return;
+    };
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Saved Before Close".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    let main_form = h.app().form;
+    // Close Project then Exit while the save is still running: both wait, in order.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    let save = r5_visible_button(&mut h, "Save").expect("close prompt Save");
+    h.click_widget(save);
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app().save_in_progress_for_test() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let _ = h.render();
+    assert_eq!(
+        h.form_state(main_form),
+        None,
+        "Exit queued behind Close Project still runs after the save"
+    );
+}
+
+#[test]
 fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
     use crate::dialogs::messages::WorkMsg;
     use std::sync::atomic::{AtomicBool, Ordering};

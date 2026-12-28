@@ -276,6 +276,28 @@ pub(crate) enum PendingSwitch {
     },
 }
 
+/// Appends a waiting action, keeping Exit and Close Project last.
+fn push_waiting_action(actions: &mut Vec<PendingAfterSave>, action: PendingAfterSave) {
+    let closes = matches!(
+        action,
+        PendingAfterSave::Exit | PendingAfterSave::CloseProject
+    );
+    if closes {
+        actions.push(action);
+    } else {
+        let at = actions
+            .iter()
+            .position(|waiting| {
+                matches!(
+                    waiting,
+                    PendingAfterSave::Exit | PendingAfterSave::CloseProject
+                )
+            })
+            .unwrap_or(actions.len());
+        actions.insert(at, action);
+    }
+}
+
 /// State of one background save: the prepared file operations, the document
 /// save points captured when it started, and an action to continue afterwards.
 #[derive(Debug)]
@@ -287,7 +309,7 @@ struct ActiveSave {
     excluded: BTreeSet<String>,
     generation: u64,
     revision_at_start: u64,
-    after: Option<PendingAfterSave>,
+    after: Vec<PendingAfterSave>,
 }
 
 /// Per-document save state captured when a save starts, so edits made while
@@ -308,7 +330,7 @@ struct SaveState {
     active: Option<ActiveSave>,
     again: bool,
     queued_excluded: Vec<String>,
-    queued_action: Option<PendingAfterSave>,
+    queued_after: Vec<PendingAfterSave>,
     #[cfg(test)]
     async_in_tests: bool,
     #[cfg(test)]
@@ -3150,21 +3172,19 @@ impl App {
             self.save_state.again = true;
             self.save_state.queued_excluded = excluded_paths.to_vec();
             if let Some(action) = action {
-                match &self.save_state.queued_action {
-                    Some(PendingAfterSave::CloseProject | PendingAfterSave::Exit) => {}
-                    _ => self.save_state.queued_action = Some(action),
-                }
+                push_waiting_action(&mut self.save_state.queued_after, action);
             }
             return true;
         }
-        self.start_save_now(ui, excluded_paths, action)
+        let after = action.into_iter().collect::<Vec<_>>();
+        self.start_save_now(ui, excluded_paths, after)
     }
 
     fn start_save_now(
         &mut self,
         ui: &mut Ui<Msg>,
         excluded_paths: &[String],
-        action: Option<PendingAfterSave>,
+        after: Vec<PendingAfterSave>,
     ) -> bool {
         let Some(root) = self
             .open
@@ -3197,7 +3217,7 @@ impl App {
             excluded: excluded.clone(),
             generation: self.open_generation,
             revision_at_start: revision,
-            after: action,
+            after,
         });
         status::set_message(ui, self.status, "Saving...");
         #[cfg(test)]
@@ -3329,7 +3349,7 @@ impl App {
             self.log_output(ui, "Finished saving the previous project".to_owned());
             status::set_message(ui, self.status, "Finished saving the previous project");
             self.save_state.again = false;
-            self.save_state.queued_action = None;
+            self.save_state.queued_after.clear();
             self.pending_after_save = None;
             self.pending_after_save_excluded.clear();
             return false;
@@ -3378,16 +3398,21 @@ impl App {
         if !success {
             self.pending_after_save = None;
             self.pending_after_save_excluded.clear();
-            self.save_state.queued_action = None;
+            self.save_state.queued_after.clear();
         }
         let again = std::mem::take(&mut self.save_state.again);
         let queued_excluded = std::mem::take(&mut self.save_state.queued_excluded);
-        let queued_action = self.save_state.queued_action.take();
+        let queued_after = std::mem::take(&mut self.save_state.queued_after);
         if again && success {
-            let action = queued_action.or(active.after.take());
-            let _ = self.start_save_now(ui, &queued_excluded, action);
-        } else if success && let Some(action) = active.after.take() {
-            self.continue_after_save(ui, action, &active.excluded);
+            let mut actions = std::mem::take(&mut active.after);
+            for action in queued_after {
+                push_waiting_action(&mut actions, action);
+            }
+            let _ = self.start_save_now(ui, &queued_excluded, actions);
+        } else if success {
+            for action in active.after.drain(..) {
+                self.continue_after_save(ui, action, &active.excluded);
+            }
         }
         success
     }
@@ -3415,11 +3440,7 @@ impl App {
         let Some(active) = self.save_state.active.as_mut() else {
             return false;
         };
-        if active.after.is_none() {
-            active.after = Some(action);
-        } else {
-            self.save_state.queued_action = Some(action);
-        }
+        push_waiting_action(&mut active.after, action);
         true
     }
 
@@ -3434,17 +3455,13 @@ impl App {
         if Some(active.revision_at_start) != current_revision || invalid {
             return false;
         }
-        if active.after.is_none() {
-            active.after = Some(action);
-        }
+        push_waiting_action(&mut active.after, action);
         true
     }
 
     fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
         if let Some(active) = self.save_state.active.as_mut() {
-            if active.after.is_none() {
-                active.after = Some(PendingAfterSave::CloseProject);
-            }
+            push_waiting_action(&mut active.after, PendingAfterSave::CloseProject);
             return;
         }
         self.open_generation = self.open_generation.wrapping_add(1);
@@ -10758,9 +10775,7 @@ impl App {
 
     fn exit_now(&mut self, ui: &mut Ui<Msg>) {
         if let Some(active) = self.save_state.active.as_mut() {
-            if active.after.is_none() {
-                active.after = Some(PendingAfterSave::Exit);
-            }
+            push_waiting_action(&mut active.after, PendingAfterSave::Exit);
             return;
         }
         crate::recovery::end_session(self, ui);
