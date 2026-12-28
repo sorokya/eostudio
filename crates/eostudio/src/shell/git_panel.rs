@@ -2254,7 +2254,7 @@ fn show_git_confirm(
     let heading_y = 14;
     let detail_y = 40;
     let buttons_y = detail_y + detail_height + 14;
-    let height = buttons_y + 23 + 26;
+    let height = buttons_y + 23 + 12;
     let default_index = if purpose == GitConfirmPurpose::ConfirmAction {
         buttons.len().saturating_sub(1)
     } else {
@@ -2691,13 +2691,13 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
                     .default(true)
                     .modal_result(ModalResult::Ok)
                     .enabled(!others.is_empty())
-                    .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+                    .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
             );
             form.add(
                 Button::new("Cancel")
                     .cancel(true)
                     .modal_result(ModalResult::Cancel)
-                    .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+                    .bounds(width - 12 - 78, height - 35, 78, 23),
             );
             form.ui().focus(combo);
             app.git.dialog = Some(BranchDialog {
@@ -2757,13 +2757,13 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
                     .default(true)
                     .modal_result(ModalResult::Ok)
                     .enabled(false)
-                    .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+                    .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
             );
             form.add(
                 Button::new("Cancel")
                     .cancel(true)
                     .modal_result(ModalResult::Cancel)
-                    .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+                    .bounds(width - 12 - 78, height - 35, 78, 23),
             );
             form.ui().focus(edit);
             app.git.dialog = Some(BranchDialog {

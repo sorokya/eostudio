@@ -76,7 +76,7 @@ fn show_dialog(
         (count as i32 * 24 + 8).clamp(80, 300)
     };
     let buttons_y = 108 + scroll_height + 10;
-    let height = buttons_y + 23 + 30;
+    let height = buttons_y + 23 + 12;
     let title = format!(
         "Translate {} to {}",
         name,

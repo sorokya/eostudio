@@ -85,7 +85,7 @@ pub fn show_targets_dialog(
     let settings_y = 44 + targets_group_height + 10;
     let settings_height = 196;
     let buttons_y = settings_y + settings_height + 12;
-    let height = buttons_y + 23 + 32;
+    let height = buttons_y + 23 + 12;
     let mut form = ui
         .form()
         .caption("Manage Targets")
@@ -228,7 +228,7 @@ pub fn show_targets_dialog(
     let ok = form.add(
         Button::new("&OK")
             .default(true)
-            .bounds(width - 14 - 75 - 8 - 78, height - 53, 75, 23)
+            .bounds(width - 14 - 75 - 8 - 78, height - 35, 75, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::TargetsCommit)),
     );
@@ -236,7 +236,7 @@ pub fn show_targets_dialog(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 14 - 78, height - 53, 78, 23)
+            .bounds(width - 14 - 78, height - 35, 78, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     let mut dialog = TargetsDialog {

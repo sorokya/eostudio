@@ -1105,6 +1105,23 @@ fn options_clear_recent_stays_inside_its_group_frame() {
             && clear_rect.bottom() <= group_rect.bottom() - 8,
         "Clear Recent has a margin on every side: button {clear_rect:?}, group {group_rect:?}"
     );
+    let ok = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .find(|button| h.ui()[*button].caption().replace('&', "") == "OK")
+        .expect("Options OK button");
+    let layout_group = h
+        .widgets::<bevel::GroupBox>()
+        .into_iter()
+        .find(|group| h.ui()[*group].caption() == "Layout")
+        .expect("Layout group");
+    let ok_rect = h.widget_rect(ok).expect("OK rect");
+    let layout_rect = h.widget_rect(layout_group).expect("Layout group rect");
+    let gap = ok_rect.y - layout_rect.bottom();
+    assert!(
+        (8..=16).contains(&gap),
+        "Options OK/Cancel sit a normal distance under the Layout group: gap {gap}, button {ok_rect:?}, group {layout_rect:?}"
+    );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     settle(&mut h);
     if h.app().settings_dialog.is_some() {

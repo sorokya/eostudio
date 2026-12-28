@@ -28,7 +28,7 @@ use crate::msg::{BulkMsg, BulkNumberOp, Msg};
 use crate::shell::status;
 
 const DIALOG_WIDTH: i32 = 920;
-const DIALOG_HEIGHT: i32 = 620;
+const DIALOG_HEIGHT: i32 = 585;
 const ROW_HEIGHT: i32 = 26;
 const LIST_COLUMN_WIDTH: i32 = 250;
 const MIXED_TEXT: &str = "(multiple values)";

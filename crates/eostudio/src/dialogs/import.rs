@@ -149,7 +149,7 @@ pub fn show_import_dialog(
     let status_y = y;
     y += 44;
     let buttons_y = y + 8;
-    let height = buttons_y + 23 + 32;
+    let height = buttons_y + 23 + 12;
 
     let mut form = ui
         .form()

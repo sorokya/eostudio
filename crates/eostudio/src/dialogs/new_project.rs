@@ -112,13 +112,13 @@ pub fn show_new_project_dialog(
         Button::new("&Create")
             .default(true)
             .modal_result(bevel::ModalResult::Ok)
-            .bounds(width - 14 - 75 - 8 - 78, height - 53, 75, 23),
+            .bounds(width - 14 - 75 - 8 - 78, height - 35, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 14 - 78, height - 53, 78, 23),
+            .bounds(width - 14 - 78, height - 35, 78, 23),
     );
     let name = if initial_folder.trim().is_empty() {
         String::new()

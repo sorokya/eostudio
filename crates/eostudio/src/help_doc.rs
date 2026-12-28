@@ -1107,13 +1107,13 @@ fn show_create_help_page_dialog(
         Button::new("Create This Page")
             .default(true)
             .modal_result(bevel::ModalResult::Ok)
-            .bounds(width - 14 - 132 - 8 - 78, height - 30 - 23, 132, 23),
+            .bounds(width - 14 - 132 - 8 - 78, height - 35, 132, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 14 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 14 - 78, height - 35, 78, 23),
     );
 }
 

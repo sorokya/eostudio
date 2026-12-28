@@ -3113,13 +3113,13 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
         Button::new("&Add Field")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 14 - 92 - 8 - 78, height - 38, 92, 23),
+            .bounds(width - 14 - 92 - 8 - 78, height - 35, 92, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 14 - 78, height - 38, 78, 23),
+            .bounds(width - 14 - 78, height - 35, 78, 23),
     );
     form.ui().focus(label_edit);
     let dialog = AddFieldDialog {
@@ -5296,7 +5296,7 @@ fn show_info_dialog(
     let links_label_y = 58 + detail_height;
     let scroll_y = links_label_y + if links.is_empty() { 0 } else { 20 };
     let buttons_y = scroll_y + scroll_height + 12;
-    let height = buttons_y + 23 + 30;
+    let height = buttons_y + 23 + 12;
     let doc_clone = doc_key.clone();
     let mut form = ui
         .form()

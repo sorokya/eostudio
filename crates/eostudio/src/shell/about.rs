@@ -83,7 +83,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             .default(true)
             .cancel(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75, height - 30 - 23, 75, 23),
+            .bounds(width - 12 - 75, height - 35, 75, 23),
     );
 }
 
@@ -314,6 +314,6 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             .default(true)
             .cancel(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
 }

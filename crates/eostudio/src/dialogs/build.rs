@@ -76,7 +76,7 @@ pub fn show_build_dialog(
     let summary_y = 48 + list_height + 8;
     let summary_height = 48;
     let buttons_y = summary_y + summary_height + 10;
-    let height = buttons_y + 23 + 32;
+    let height = buttons_y + 23 + 12;
     let mut form = ui
         .form()
         .caption("Build Project")
@@ -188,7 +188,7 @@ pub fn show_build_blocked_dialog(ui: &mut Ui<Msg>, owner: FormId, text: &str) ->
     let line_count = text.lines().count().max(1) as i32;
     let body_height = (line_count * 16 + 10).clamp(56, 220);
     let buttons_y = 16 + body_height + 14;
-    let height = buttons_y + 23 + 32;
+    let height = buttons_y + 23 + 12;
     let mut form = ui
         .form()
         .caption("Validation Errors")

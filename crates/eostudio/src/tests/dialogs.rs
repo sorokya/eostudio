@@ -141,9 +141,25 @@ fn check_dialog(h: &mut Harness<App>, label: &str, form: FormId) {
             ));
         }
     }
+    let full_bleed_content = children.iter().any(|(_, rect)| {
+        rect.bottom() >= client.height - 1
+            && rect.width >= client.width - 2
+            && rect.height >= client.height / 2
+    });
+    if !full_bleed_content
+        && let Some((lowest_name, lowest)) = children.iter().max_by_key(|(_, rect)| rect.bottom())
+    {
+        let gap = client.height - lowest.bottom();
+        if !(8..=16).contains(&gap) {
+            bad.push(format!(
+                "lowest control {lowest_name:?} {lowest:?} has {gap} px below it, expected 8..=16 (client {}x{})",
+                client.width, client.height
+            ));
+        }
+    }
     if !bad.is_empty() {
         let message = format!(
-            "{label}: dialog children outside the client area:\n  {}",
+            "{label}: dialog children outside the client area or badly margined:\n  {}",
             bad.join("\n  ")
         );
         eprintln!("{message}");

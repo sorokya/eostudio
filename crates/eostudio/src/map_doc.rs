@@ -2430,7 +2430,7 @@ pub fn open_brush_shape_editor(
     let reset = form.add(
         Button::new("Reset")
             .hint("Reset the brush shape to the default 1×1 centre cell")
-            .bounds(12, SHAPE_EDITOR_H - 38, 75, 23)
+            .bounds(12, SHAPE_EDITOR_H - 35, 75, 23)
             .on_click(Msg::Map(MapMsg::Edit {
                 doc: reset_doc,
                 edit: map_edit::MapEditMsg::ResetShape,
@@ -2441,7 +2441,7 @@ pub fn open_brush_shape_editor(
             .default(true)
             .cancel(true)
             .modal_result(bevel::ModalResult::Ok)
-            .bounds(SHAPE_EDITOR_W - 12 - 75, SHAPE_EDITOR_H - 38, 75, 23),
+            .bounds(SHAPE_EDITOR_W - 12 - 75, SHAPE_EDITOR_H - 35, 75, 23),
     );
     if let Some(center) = cells.get(12) {
         ui.focus(*center);

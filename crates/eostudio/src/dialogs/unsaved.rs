@@ -48,7 +48,7 @@ pub fn show_unsaved_dialog(
     let heading_y = 14;
     let list_y = 40;
     let buttons_y = list_y + list_height + 12;
-    let height = buttons_y + 23 + 32;
+    let height = buttons_y + 23 + 12;
 
     let mut form = ui
         .form()

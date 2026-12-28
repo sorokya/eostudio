@@ -3209,13 +3209,13 @@ impl App {
             Button::new("OK")
                 .default(true)
                 .modal_result(ModalResult::Ok)
-                .bounds(width - 12 - 78 - 8 - 78, height - 36, 78, 23),
+                .bounds(width - 12 - 78 - 8 - 78, height - 35, 78, 23),
         );
         form.add(
             Button::new("Cancel")
                 .cancel(true)
                 .modal_result(ModalResult::Cancel)
-                .bounds(width - 12 - 78, height - 36, 78, 23),
+                .bounds(width - 12 - 78, height - 35, 78, 23),
         );
         let form_id = form.id();
         form.ui().focus(edit);

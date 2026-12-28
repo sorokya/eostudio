@@ -109,14 +109,14 @@ pub fn show_export_dialog(
     let ok = form.add(
         Button::new("&Export")
             .default(true)
-            .bounds(width - 14 - 82 - 8 - 78, height - 53, 82, 23)
+            .bounds(width - 14 - 82 - 8 - 78, height - 35, 82, 23)
             .on_click(Msg::Work(WorkMsg::ExportStart)),
     );
     let cancel = form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 14 - 78, height - 53, 78, 23),
+            .bounds(width - 14 - 78, height - 35, 78, 23),
     );
     form.ui()[output_edit].select(0, 0);
     form.ui().focus(output_edit);

@@ -51,7 +51,7 @@ pub fn show_settings_dialog(
     settings: &Settings,
 ) -> SettingsDialog {
     let width = 640;
-    let height = 560;
+    let height = 553;
     let mut form = ui
         .form()
         .caption("Options")
@@ -188,13 +188,13 @@ pub fn show_settings_dialog(
         Button::new("&OK")
             .default(true)
             .modal_result(bevel::ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 53, 75, 23),
+            .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 53, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
     form.ui()[projects_edit].select(0, 0);
     form.ui()[import_edit].select(0, 0);
