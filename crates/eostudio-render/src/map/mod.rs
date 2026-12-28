@@ -22,9 +22,12 @@ pub use markers::{
 };
 pub use spec::{ChairFacing, SpecGlyph, SpecStyle, spec_bitmap, spec_name, spec_style};
 pub use warps::{
-    WARP_COLOR_COUNT, WARP_INVALID_COLOR, WARP_INVALID_MARKER, WARP_MARKER_BASE, WARP_PALETTE,
-    WARP_PATTERN_COUNT, WarpDest, WarpEntry, WarpGroup, WarpGroups, WarpStyle, assign_warp_styles,
-    warp_color_rgb, warp_marker_parts, warp_marker_ref,
+    WARP_FILL_LOCAL_MARKER, WARP_FILL_OTHER_MARKER, WARP_HIGHLIGHT_FADED_ALPHA,
+    WARP_HIGHLIGHT_FILL_ALPHA, WARP_HIGHLIGHT_LOCAL_COLOR, WARP_HIGHLIGHT_OTHER_COLOR,
+    WARP_HIGHLIGHT_OUTLINE_MARKER, WARP_HIGHLIGHT_POINTED_ALPHA, WARP_INVALID_COLOR,
+    WARP_INVALID_MARKER, WARP_LANDING_OUTLINE_MARKER, WARP_LOCAL_COLOR, WARP_LOCAL_MARKER,
+    WARP_OTHER_COLOR, WARP_OTHER_MARKER, WarpEntry, WarpGroup, WarpGroups, WarpMarkerKind,
+    warp_marker_ref,
 };
 
 #[cfg(test)]
@@ -139,45 +142,8 @@ pub fn blank_preview_ref() -> BitmapRef {
 /// Synthetic bitmap reference for a stack count badge (shown above
 /// [`STACK_BADGE_THRESHOLD`] entries).
 pub fn stack_badge_ref(count: usize) -> BitmapRef {
-    let count = count.clamp(STACK_BADGE_THRESHOLD + 1, 999) as u32;
+    let count = count.clamp(1, 999) as u32;
     BitmapRef::new(EDITOR_MARKER_GFX, STACK_BADGE_BASE + count)
-}
-
-/// Synthetic resource id base for a warp-colour landing-tile fill diamond
-/// (one per palette colour) inside [`EDITOR_MARKER_GFX`].
-pub const WARP_FILL_MARKER_BASE: u32 = 170;
-/// Alpha of the light landing-tile fill under a hovered local warp (about 35%).
-pub const WARP_HOVER_FILL_ALPHA: u8 = 90;
-/// Synthetic resource id base for a warp-colour landing-tile outline ring:
-/// a dark outer edge with a two-pixel colour border.
-pub const WARP_OUTLINE_MARKER_BASE: u32 = 182;
-
-/// Synthetic bitmap reference for the two-pixel landing-tile outline ring.
-pub fn warp_outline_marker_ref(color: u8) -> BitmapRef {
-    BitmapRef::new(
-        EDITOR_MARKER_GFX,
-        WARP_OUTLINE_MARKER_BASE + u32::from(color % WARP_COLOR_COUNT as u8),
-    )
-}
-
-/// Parses a landing-tile outline resource id into its palette colour.
-pub fn warp_outline_marker_color(id: u32) -> Option<u8> {
-    let offset = id.checked_sub(WARP_OUTLINE_MARKER_BASE)?;
-    (offset < WARP_COLOR_COUNT as u32).then_some(offset as u8)
-}
-
-/// Synthetic bitmap reference for a light fill of a warp landing tile.
-pub fn warp_fill_marker_ref(color: u8) -> BitmapRef {
-    BitmapRef::new(
-        EDITOR_MARKER_GFX,
-        WARP_FILL_MARKER_BASE + u32::from(color % WARP_COLOR_COUNT as u8),
-    )
-}
-
-/// Parses a warp landing-fill resource id into its palette colour.
-pub fn warp_fill_marker_color(id: u32) -> Option<u8> {
-    let offset = id.checked_sub(WARP_FILL_MARKER_BASE)?;
-    (offset < WARP_COLOR_COUNT as u32).then_some(offset as u8)
 }
 
 /// First synthetic resource id for walkability tint diamonds inside
@@ -280,7 +246,7 @@ impl EditorOverlayKind {
     /// Resource id inside [`EDITOR_MARKER_GFX`] identifying this marker kind.
     pub const fn marker_id(self) -> u32 {
         match self {
-            Self::Warp => 1,
+            Self::Warp => WARP_LOCAL_MARKER,
             Self::Sign => 2,
         }
     }
@@ -337,8 +303,8 @@ pub struct PreviewGrid {
 pub struct PreviewMarker {
     pub tile: (i32, i32),
     pub kind: EditorOverlayKind,
-    /// Warp marker style; `None` uses the kind's default marker.
-    pub style: Option<WarpStyle>,
+    /// Warp marker kind; `None` uses the kind's default marker.
+    pub warp_kind: Option<WarpMarkerKind>,
 }
 
 /// One NPC or item spawn sprite of the cursor preview, including its stack
@@ -393,8 +359,10 @@ pub struct MapRenderOptions {
     pub hidden_entity_layers: Vec<String>,
     /// Walkability tint overlay, when the View toggle is on.
     pub walkability: Option<std::sync::Arc<WalkabilityOverlay>>,
-    /// Per-warp-record marker styles (cached per map revision by the app).
-    pub warp_styles: Option<std::sync::Arc<Vec<WarpStyle>>>,
+    /// Grouped warps of this map (cached per map revision by the app).
+    pub warp_groups: Option<std::sync::Arc<WarpGroups>>,
+    /// Whether the Warps layer is visible in the editor overlay.
+    pub warp_visible: bool,
     /// Tile-spec overlay opacity percentage (10..=100).
     pub spec_opacity: u8,
     /// Warp, sign and spawn marker opacity percentage (10..=100).
@@ -417,7 +385,8 @@ impl Default for MapRenderOptions {
             preview: None,
             hidden_entity_layers: Vec::new(),
             walkability: None,
-            warp_styles: None,
+            warp_groups: None,
+            warp_visible: true,
             spec_opacity: SPEC_OPACITY_DEFAULT,
             marker_opacity: MARKER_OPACITY_DEFAULT,
         }
@@ -484,8 +453,13 @@ impl MapRenderOptions {
         self
     }
 
-    pub fn with_warp_styles(mut self, styles: Option<std::sync::Arc<Vec<WarpStyle>>>) -> Self {
-        self.warp_styles = styles;
+    pub fn with_warp_groups(mut self, groups: Option<std::sync::Arc<WarpGroups>>) -> Self {
+        self.warp_groups = groups;
+        self
+    }
+
+    pub fn with_warp_visible(mut self, visible: bool) -> Self {
+        self.warp_visible = visible;
         self
     }
 
@@ -1227,11 +1201,10 @@ fn push_preview_overlays(
         if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
             continue;
         }
-        let size = marker_bitmap_size(marker.kind);
-        let src = marker
-            .style
-            .map(WarpStyle::marker_ref)
-            .unwrap_or_else(|| marker.kind.marker_ref());
+        let (size, src) = match marker.warp_kind {
+            Some(kind) => (kind.size(), kind.marker_ref()),
+            None => (marker_bitmap_size(marker.kind), marker.kind.marker_ref()),
+        };
         scene.sprites.push(Sprite {
             src,
             src_rect: None,
@@ -1654,8 +1627,8 @@ pub fn map_scene_with_index(
     scene
 }
 
-/// Synthetic 32x16 warp/sign marker bitmap size. Markers are centred on the
-/// tile diamond's centre (`origin + (32, 16)`).
+/// Synthetic 32x16 sign marker bitmap size. Markers are centred on the tile
+/// diamond's centre (`origin + (32, 16)`).
 fn marker_bitmap_size(_kind: EditorOverlayKind) -> (i32, i32) {
     (32, 16)
 }
@@ -1691,41 +1664,135 @@ fn push_editor_overlays(
     bounds: (i32, i32, i32, i32),
 ) {
     let (bx0, bx1, by0, by1) = bounds;
-    type Marker = (i32, i32, EditorOverlayKind, u32);
+    // Local landing tiles get a thin pale outline with a dark edge.
+    if options.warp_visible
+        && let Some(groups) = options.warp_groups.as_ref()
+    {
+        let outline_blend = marker_blend(Blend::Keyed, options.marker_opacity);
+        for tile in groups.local_landing_tiles() {
+            if tile.0 < bx0 || tile.0 > bx1 || tile.1 < by0 || tile.1 > by1 {
+                continue;
+            }
+            let origin = tile_origin(scroll_x, scroll_y, tile.0, tile.1);
+            if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
+                continue;
+            }
+            let mut sprite = Sprite::new(
+                BitmapRef::new(EDITOR_MARKER_GFX, WARP_LANDING_OUTLINE_MARKER),
+                origin,
+            );
+            sprite.blend = outline_blend;
+            scene.sprites.push(sprite);
+        }
+    }
+
+    enum MarkerKind {
+        Warp(WarpMarkerKind),
+        Sign,
+    }
+    type Marker = (i32, i32, u32, u32, u32, MarkerKind);
     let mut markers: Vec<Marker> = Vec::new();
-    index
-        .warps
-        .for_each_in(bx0, bx1, by0, by1, |(x, y), record| {
-            markers.push((x, y, EditorOverlayKind::Warp, record as u32));
-        });
+    if options.warp_visible
+        && let Some(groups) = options.warp_groups.as_ref()
+    {
+        let mut tiles: BTreeMap<(i32, i32), [bool; 3]> = BTreeMap::new();
+        for record in groups.records() {
+            let Some(tile) = record.source_tile else {
+                continue;
+            };
+            if tile.0 < bx0 || tile.0 > bx1 || tile.1 < by0 || tile.1 > by1 {
+                continue;
+            }
+            let flags = tiles.entry(tile).or_insert([false; 3]);
+            if !record.valid {
+                flags[2] = true;
+            } else if record.local {
+                flags[0] = true;
+            } else {
+                flags[1] = true;
+            }
+        }
+        for (tile, flags) in tiles {
+            for (slot, kind) in [
+                WarpMarkerKind::Local,
+                WarpMarkerKind::Other,
+                WarpMarkerKind::Invalid,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if flags[slot] {
+                    markers.push((
+                        tile.0,
+                        tile.1,
+                        kind.marker_ref().id,
+                        slot as u32,
+                        1,
+                        MarkerKind::Warp(kind),
+                    ));
+                }
+            }
+        }
+    }
     index
         .signs
-        .for_each_in(bx0, bx1, by0, by1, |(x, y), record| {
-            markers.push((x, y, EditorOverlayKind::Sign, record as u32));
+        .for_each_in(bx0, bx1, by0, by1, |(x, y), _record| {
+            markers.push((
+                x,
+                y,
+                EditorOverlayKind::Sign.marker_id(),
+                9,
+                2,
+                MarkerKind::Sign,
+            ));
         });
-    markers.sort_by_key(|&(x, y, kind, order)| (y, x, kind.marker_id(), order));
-    for (x, y, kind, record) in markers {
+    markers.sort_by_key(|&(x, y, id, order, kind, _)| (y, x, kind, id, order));
+    for (x, y, _, _, _, kind) in markers {
         let origin = tile_origin(scroll_x, scroll_y, x, y);
         if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
             continue;
         }
-        let size = marker_bitmap_size(kind);
+        let (size, src) = match &kind {
+            MarkerKind::Warp(marker_kind) => (marker_kind.size(), marker_kind.marker_ref()),
+            MarkerKind::Sign => (
+                marker_bitmap_size(EditorOverlayKind::Sign),
+                EditorOverlayKind::Sign.marker_ref(),
+            ),
+        };
         let dst = (
             origin.0 + (TILE_WIDTH - size.0) / 2,
             origin.1 + (TILE_HEIGHT - size.1) / 2,
         );
-        let src = match kind {
-            EditorOverlayKind::Warp => options
-                .warp_styles
-                .as_ref()
-                .and_then(|styles| styles.get(record as usize).copied())
-                .unwrap_or_default()
-                .marker_ref(),
-            EditorOverlayKind::Sign => kind.marker_ref(),
-        };
         let mut sprite = Sprite::new(src, dst);
         sprite.blend = marker_blend(Blend::Keyed, options.marker_opacity);
         scene.sprites.push(sprite);
+    }
+
+    // A tile with several warps keeps its stack badge above the marker.
+    if options.warp_visible
+        && let Some(groups) = options.warp_groups.as_ref()
+    {
+        let badge_blend = marker_blend(Blend::Keyed, options.marker_opacity);
+        let mut badged: std::collections::BTreeSet<(i32, i32)> = std::collections::BTreeSet::new();
+        for record in groups.records() {
+            let Some(tile) = record.source_tile else {
+                continue;
+            };
+            if tile.0 < bx0 || tile.0 > bx1 || tile.1 < by0 || tile.1 > by1 {
+                continue;
+            }
+            let count = groups.warp_count_at_source(tile);
+            if count < 2 || !badged.insert(tile) {
+                continue;
+            }
+            let origin = tile_origin(scroll_x, scroll_y, tile.0, tile.1);
+            if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
+                continue;
+            }
+            let mut sprite = Sprite::new(stack_badge_ref(count), (origin.0 + 40, origin.1 + 2));
+            sprite.blend = badge_blend;
+            scene.sprites.push(sprite);
+        }
     }
 }
 

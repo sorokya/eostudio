@@ -1252,7 +1252,8 @@ fn rebuild_map_diff(
                 preview: None,
                 hidden_entity_layers: Vec::new(),
                 walkability: None,
-                warp_styles: None,
+                warp_groups: None,
+                warp_visible: true,
                 spec_opacity: eostudio_render::map::SPEC_OPACITY_DEFAULT,
                 marker_opacity: eostudio_render::map::MARKER_OPACITY_DEFAULT,
             };

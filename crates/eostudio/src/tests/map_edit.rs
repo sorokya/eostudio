@@ -5211,8 +5211,9 @@ fn r2_maps_hiding_warps_or_signs_clears_markers_in_other_open_maps() {
                 .filter(|sprite| match role {
                     "warp" => {
                         sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
-                            && sprite.src.id >= eostudio_render::map::WARP_MARKER_BASE
-                            && sprite.src.id <= eostudio_render::map::WARP_INVALID_MARKER
+                            && (eostudio_render::map::WARP_LOCAL_MARKER
+                                ..=eostudio_render::map::WARP_INVALID_MARKER)
+                                .contains(&sprite.src.id)
                     }
                     _ => sprite.src == eostudio_render::EditorOverlayKind::Sign.marker_ref(),
                 })
@@ -10685,9 +10686,9 @@ fn r5_down_wall_keeps_tile_preview_and_minimap_picture() {
     );
 }
 #[test]
-fn r7_map_warp_colors_cache_and_entity_list_swatches() {
-    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warp-colors") else {
-        eprintln!("skipping r7 warp colors test: test data missing");
+fn r7_warps_rest_groups_cache_and_entity_list_has_no_color_swatches() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warps-rest") else {
+        eprintln!("skipping r7 warps rest test: test data missing");
         return;
     };
     let base_doc = DocKey::Map(base_map.clone());
@@ -10724,12 +10725,10 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
         record
     };
     let records = vec![
-        make_warp(0, 0, Some(&base_map), 5, 5),
-        make_warp(1, 0, Some(&base_map), 6, 6),
-        make_warp(2, 0, Some(&key), 2, 2),
-        make_warp(3, 0, Some(&key), 3, 2),
-        make_warp(4, 0, Some(&key), 6, 6),
-        make_warp(5, 0, None, 0, 0),
+        make_warp(0, 0, Some(&key), 5, 5),
+        make_warp(1, 0, Some(&key), 6, 6),
+        make_warp(2, 0, Some(&base_map), 2, 2),
+        make_warp(4, 0, None, 0, 0),
     ];
     h.send(Msg::Command(CommandMsg::Apply {
         doc: doc.clone(),
@@ -10743,300 +10742,86 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
     }));
     let _ = h.render();
     let _ = h.render();
-
     let project = h.app().open.as_ref().expect("open").project.clone();
     let map = project.map_documents.get(&key).expect("map");
-    let styles = crate::map_edit::warps::map_warp_styles(&project, &schema, &key, map);
-    assert_eq!(styles.len(), 6);
-    assert_eq!(styles[0], styles[1], "same destination map shares a color");
-    assert_ne!(styles[0], styles[2], "other destination maps differ");
+    let groups = crate::map_edit::warps::map_warp_groups(&project, &schema, &key, map);
     assert_eq!(
-        styles[2], styles[3],
-        "adjacent local landings group together"
+        groups.groups().len(),
+        2,
+        "one local doorway and one other-map warp"
     );
-    assert_ne!(styles[2], styles[4], "distant local landings differ");
-    assert!(
-        !styles[5].valid,
-        "missing destination is the gray question mark"
-    );
+    assert!(groups.group_of(0).is_some());
 
-    // Colors are cached per map revision: idle frames and small pointer
-    // moves inside one tile never recompute them.
-    let computes = map_doc_at(&h, &doc).warp_style_computes;
+    // Groups are cached per map revision: idle frames and sub-tile pointer
+    // moves never recompute them.
+    let computes = map_doc_at(&h, &doc).warp_group_computes;
     assert!(computes >= 1);
     let _ = h.render();
     let _ = h.render();
     let rect = h
         .widget_rect(map_doc_at(&h, &doc).viewport)
         .expect("viewport");
-    let tile = (2, 2);
-    let (sx, sy) = map_doc_at(&h, &doc).tile_screen_point(tile);
+    let (sx, sy) = map_doc_at(&h, &doc).tile_screen_point((2, 2));
     for delta in [0, 1, 2] {
         h.pointer_move(Point::new(rect.x + sx + delta, rect.y + sy));
         let _ = h.render();
     }
     assert_eq!(
-        map_doc_at(&h, &doc).warp_style_computes,
+        map_doc_at(&h, &doc).warp_group_computes,
         computes,
-        "idle frames and sub-tile pointer moves do not recompute warp colors"
+        "idle frames and sub-tile pointer moves do not recompute warp groups"
     );
 
-    // The Entity List shows each warp's color as a small square before it.
+    // Entity List rows no longer carry colour swatches.
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &key, map, &schema);
+    let warp_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.layer_key == warp_layer.key)
+        .collect();
+    assert_eq!(warp_rows.len(), 4);
     let tree = h
         .app()
         .entity_list_dock
         .as_ref()
         .expect("Entity List dock")
         .tree;
-    let rows = crate::map_edit::entity_list::collect_entities(&project, &key, map, &schema);
-    let warp_rows: Vec<_> = rows
-        .iter()
-        .filter(|row| row.layer_key == warp_layer.key)
-        .collect();
-    assert_eq!(warp_rows.len(), 6);
-    for (index, row) in warp_rows.iter().enumerate() {
-        assert_eq!(
-            row.warp_style,
-            Some(styles[index]),
-            "Entity List row {index} uses the map's warp style"
-        );
-        let swatch = crate::map_edit::entity_list::warp_swatch_image(styles[index]);
-        let pixel = swatch.pixel(8, 8);
-        let expected = styles[index].color_rgb();
-        assert_eq!(
-            [pixel.r, pixel.g, pixel.b],
-            expected,
-            "warp row {index} swatch uses the marker color"
+    for row in &warp_rows {
+        let node = h.ui()[tree].find(&row.key).expect("warp node");
+        let image = h.ui()[tree].node_image(node).expect("row icon");
+        let picture = h
+            .app()
+            .entity_list_dock
+            .as_ref()
+            .expect("dock")
+            .images
+            .get(image)
+            .expect("image");
+        assert!(
+            picture.pixel(8, 8).a != 0,
+            "warp rows still have a normal generic map icon"
         );
     }
-    let first = warp_rows
-        .iter()
-        .find(|row| row.first_index == 0)
-        .expect("first warp row");
-    let node = h.ui()[tree].find(&first.key).expect("warp node");
-    let image = h.ui()[tree].node_image(node).expect("warp swatch image");
-    let picture = h
-        .app()
-        .entity_list_dock
-        .as_ref()
-        .expect("Entity List dock")
-        .images
-        .get(image)
-        .expect("image list entry")
-        .clone();
-    let pixel = picture.pixel(8, 8);
-    assert_eq!(
-        [pixel.r, pixel.g, pixel.b],
-        styles[0].color_rgb(),
-        "the tree draws the warp color square"
-    );
-}
-#[test]
-fn r7_map_hover_warp_marks_landing_line_and_distance() {
-    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-hover-warp") else {
-        eprintln!("skipping r7 hover warp test: test data missing");
-        return;
-    };
-    let base_doc = DocKey::Map(base_map.clone());
-    let key = create_small_map(&mut h, &base_doc, 30, 30);
-    let doc = DocKey::Map(key.clone());
-    let project = h.app().open.as_ref().expect("open").project.clone();
-    let schema = project.map_schema().expect("maps schema").clone();
-    let warp_layer = entity_layer_by_role(&schema, "warp")
-        .expect("warp layer")
-        .clone();
-    let make_warp = |x: i32, y: i32, dest: Option<&Key>, to_map: Option<&Key>, dx: i32, dy: i32| {
-        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
-        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
-        if let Some(dest) = dest {
-            crate::map_edit::set_record_value_path(
-                &mut record,
-                &warp_layer.fields,
-                "to.map",
-                Value::Ref(RefValue::Key(dest.clone())),
-            );
-            crate::map_edit::set_record_value_path(
-                &mut record,
-                &warp_layer.fields,
-                "to.x",
-                Value::Int(i64::from(dx)),
-            );
-            crate::map_edit::set_record_value_path(
-                &mut record,
-                &warp_layer.fields,
-                "to.y",
-                Value::Int(i64::from(dy)),
-            );
-        }
-        let _ = to_map;
-        record
-    };
-    let records = vec![
-        // A local warp whose landing tile is comfortably inside the view.
-        make_warp(2, 2, Some(&key), None, 4, 4),
-        // Another warp leading to the same landing tile (reverse highlight).
-        make_warp(1, 2, Some(&key), None, 4, 4),
-        // A local warp landing far outside the view.
-        make_warp(3, 2, Some(&key), None, 28, 28),
-        // A warp to another map: hovering it marks nothing.
-        make_warp(4, 2, Some(&base_map), None, 5, 5),
-    ];
-    h.send(Msg::Command(CommandMsg::Apply {
-        doc: doc.clone(),
-        command: Command::SetMapEntityTiles {
-            key: key.clone(),
-            layer: warp_layer.key.clone(),
-            old: Vec::new(),
-            new: records,
+    // The Warps layer eye hides both markers and landing outlines.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Entity(warp_layer.key.clone()),
+            visible: false,
         },
-        coalesce: false,
-    }));
-    let _ = h.render();
-    let (origin, rect) = center_tile(&mut h, &doc, (2, 2));
-    let point_for = |h: &Harness<App>, tile: (i32, i32)| {
-        let map = map_doc_at(h, &doc);
-        let (sx, sy) = map.tile_screen_point(tile);
-        Point::new(rect.x + sx, rect.y + sy)
-    };
-    let _ = origin;
-
-    // Hover a local warp with a visible landing tile: a connector line and a
-    // highlighted landing tile appear.
-    h.pointer_move(point_for(&h, (2, 2)));
-    let _ = h.render();
-    let (hover_lines, fill_alpha) = {
-        let viewport = map_doc_at(&h, &doc).viewport;
-        let scene = h.ui()[viewport].renderer().scene();
-        assert!(
-            !scene.lines.is_empty(),
-            "hovering a local warp draws a connector line and landing outline"
-        );
-        assert!(
-            scene
-                .lines
-                .iter()
-                .any(|line| line.color == [24, 24, 34] && line.alpha == 255),
-            "the hover line and tile outline have a dark outer edge"
-        );
-        assert!(
-            scene.lines.len() >= 12,
-            "the hover line is 2 px in color with dark edges and arrow head: {} lines",
-            scene.lines.len()
-        );
-        let fills: Vec<u8> = scene
-            .sprites
-            .iter()
-            .filter(|sprite| eostudio_render::map::warp_fill_marker_color(sprite.src.id).is_some())
-            .filter_map(|sprite| match sprite.blend {
-                eostudio_render::Blend::Alpha(alpha) => Some(alpha),
-                _ => None,
-            })
-            .collect();
-        assert!(!fills.is_empty(), "landing tile has a light fill");
-        assert!(
-            fills.iter().all(|alpha| (80..=100).contains(alpha)),
-            "landing tile fill is about 35 percent: {fills:?}"
-        );
-        (scene.lines.len(), fills[0])
-    };
-    // Hover overlays ignore the Specs and Markers opacity sliders.
-    h.send(Msg::Map(MapMsg::SetOpacity {
-        doc: doc.clone(),
-        spec: Some(10),
-        marker: Some(10),
-    }));
-    let _ = h.render();
-    {
-        let viewport = map_doc_at(&h, &doc).viewport;
-        let scene = h.ui()[viewport].renderer().scene();
-        assert_eq!(
-            scene.lines.len(),
-            hover_lines,
-            "hover markings stay visible at the lowest opacity slider"
-        );
-        let fill = scene
-            .sprites
-            .iter()
-            .find(|sprite| eostudio_render::map::warp_fill_marker_color(sprite.src.id).is_some())
-            .and_then(|sprite| match sprite.blend {
-                eostudio_render::Blend::Alpha(alpha) => Some(alpha),
-                _ => None,
-            })
-            .expect("landing fill");
-        assert_eq!(fill, fill_alpha, "landing fill ignores the opacity sliders");
-    }
-    h.send(Msg::Map(MapMsg::SetOpacity {
-        doc: doc.clone(),
-        spec: Some(35),
-        marker: Some(70),
-    }));
-    let _ = h.render();
-    let builds_before = map_doc_at(&h, &doc).build_count;
-    // A tiny move inside the same tile must not rebuild.
-    let (sx, sy) = map_doc_at(&h, &doc).tile_screen_point((2, 2));
-    h.pointer_move(Point::new(rect.x + sx + 2, rect.y + sy + 1));
-    let _ = h.render();
-    assert_eq!(
-        map_doc_at(&h, &doc).build_count,
-        builds_before,
-        "moving inside the same hovered tile does not repaint"
     );
-
-    // Hover a warp whose landing tile is outside the view: distance text in
-    // the status bar and an arrow at the view border.
-    h.pointer_move(point_for(&h, (3, 2)));
-    let _ = h.render();
-    let status = map_doc_at(&h, &doc).status_full_context.clone();
+    let viewport = map_doc_at(&h, &doc).viewport;
+    let scene = h.ui()[viewport].renderer().scene();
     assert!(
-        status.contains("tiles"),
-        "offscreen local warp shows the distance in the status bar: {status:?}"
+        scene.sprites.iter().all(|sprite| sprite.src.gfx
+            != eostudio_render::map::EDITOR_MARKER_GFX
+            || !(eostudio_render::map::WARP_LOCAL_MARKER
+                ..=eostudio_render::map::WARP_LANDING_OUTLINE_MARKER)
+                .contains(&sprite.src.id)),
+        "hiding the Warps layer hides warp markers and landing outlines"
     );
-    {
-        let viewport = map_doc_at(&h, &doc).viewport;
-        let scene = h.ui()[viewport].renderer().scene();
-        assert!(
-            scene.lines.len() >= 2,
-            "offscreen local warp draws an arrow at the border"
-        );
-    }
-
-    // Hover the landing tile: the warps leading to it are highlighted.
-    h.pointer_move(point_for(&h, (4, 4)));
-    let _ = h.render();
-    {
-        let viewport = map_doc_at(&h, &doc).viewport;
-        let scene = h.ui()[viewport].renderer().scene();
-        assert!(
-            !scene.lines.is_empty(),
-            "hovering a local warp landing tile highlights the warps leading to it"
-        );
-    }
-
-    // Hover a warp to another map: no marking appears.
-    h.pointer_move(point_for(&h, (4, 2)));
-    let _ = h.render();
-    {
-        let viewport = map_doc_at(&h, &doc).viewport;
-        let scene = h.ui()[viewport].renderer().scene();
-        assert!(
-            scene.lines.is_empty(),
-            "warps to another map draw no hover marking"
-        );
-    }
-
-    // Hovering works with every tool.
-    for tool in Tool::ALL {
-        send_tool(&mut h, &doc, tool);
-        h.pointer_move(point_for(&h, (2, 2)));
-        let _ = h.render();
-        let viewport = map_doc_at(&h, &doc).viewport;
-        let scene = h.ui()[viewport].renderer().scene();
-        assert!(
-            !scene.lines.is_empty(),
-            "hover warp marking works with {tool:?}"
-        );
-    }
 }
+
 #[test]
 fn r7_map_overlay_opacity_defaults_are_lower() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-opacity") else {
@@ -11125,8 +10910,9 @@ fn r7_map_overlay_opacity_defaults_are_lower() {
         .iter()
         .find(|sprite| {
             sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
-                && sprite.src.id >= eostudio_render::map::WARP_MARKER_BASE
-                && sprite.src.id <= eostudio_render::map::WARP_INVALID_MARKER
+                && (eostudio_render::map::WARP_LOCAL_MARKER
+                    ..=eostudio_render::map::WARP_INVALID_MARKER)
+                    .contains(&sprite.src.id)
         })
         .map(|sprite| match sprite.blend {
             eostudio_render::Blend::Alpha(alpha) => Some(alpha),
@@ -11235,8 +11021,9 @@ fn r7_map_opacity_sliders_boost_settings_and_double_click() {
             .iter()
             .find(|sprite| {
                 sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
-                    && sprite.src.id >= eostudio_render::map::WARP_MARKER_BASE
-                    && sprite.src.id <= eostudio_render::map::WARP_INVALID_MARKER
+                    && (eostudio_render::map::WARP_LOCAL_MARKER
+                        ..=eostudio_render::map::WARP_INVALID_MARKER)
+                        .contains(&sprite.src.id)
             })
             .map(|sprite| sprite.blend)
             .expect("warp marker sprite")
