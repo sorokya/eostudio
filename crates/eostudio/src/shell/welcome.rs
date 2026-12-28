@@ -68,9 +68,9 @@ pub struct WelcomeLayout {
     pub panel: Handle<DockPanel>,
     pub scroll: Handle<ScrollBox>,
     pub root: Handle<Panel>,
-    panel_start: Handle<Panel>,
-    panel_recent: Handle<Panel>,
-    panel_shortcuts: Handle<Panel>,
+    pub(crate) panel_start: Handle<Panel>,
+    pub(crate) panel_recent: Handle<Panel>,
+    pub(crate) panel_shortcuts: Handle<Panel>,
     caption_recent: Handle<Label>,
     caption_shortcuts: Handle<Label>,
     title: Handle<Label>,
@@ -354,7 +354,14 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
 
     let wide = width >= 1500;
     let col_count = if wide { 3 } else { 1 };
-    let col_w = ((width - MARGIN * 2 - GAP * (col_count - 1)).max(280) / col_count).max(200);
+    // Keep the whole page a readable width on very wide windows, centred.
+    let block_w = (width - MARGIN * 2).min(1200).max(280);
+    let block_x = MARGIN + ((width - MARGIN * 2 - block_w).max(0) / 2);
+    let col_w = if wide {
+        ((block_w - GAP * (col_count - 1)) / col_count).max(200)
+    } else {
+        block_w
+    };
 
     let blurb_w = col_w - PAD * 2;
     let blurb_lines = 2.max(ceil_div(
@@ -395,18 +402,14 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
     } else {
         0
     };
-    let recent_min_h =
-        PAD * 2 + caption_h + 4 + empty_h + recent_rows * (row_h + 1) + 4 + footnote_h;
-    let panel_h = height - MARGIN * 2;
+    let recent_h = PAD * 2 + caption_h + 4 + empty_h + recent_rows * (row_h + 1) + 4 + footnote_h;
 
-    let root_h = if wide {
-        let needed = start_h.max(recent_min_h).max(shortcuts_h).max(panel_h);
-        (needed + MARGIN * 2).max(height)
+    let content_h = if wide {
+        start_h.max(recent_h).max(shortcuts_h)
     } else {
-        let stacked = start_h + GAP + recent_min_h + GAP + shortcuts_h;
-        let needed = stacked.max(panel_h);
-        (needed + MARGIN * 2).max(height)
+        start_h + GAP + recent_h + GAP + shortcuts_h
     };
+    let root_h = (content_h + MARGIN * 2).max(height);
     ui[layout.root].set_bounds(0, 0, width, root_h);
 
     let content_caption = |ui: &mut Ui<Msg>, handle: Handle<Label>| {
@@ -416,20 +419,18 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
     content_caption(ui, layout.caption_shortcuts);
 
     let (start_rect, recent_rect, shortcuts_rect) = if wide {
-        let panel_h = panel_h.max(start_h).max(recent_min_h).max(shortcuts_h);
         (
-            (MARGIN, MARGIN, col_w, panel_h),
-            (MARGIN + col_w + GAP, MARGIN, col_w, panel_h),
-            (MARGIN + (col_w + GAP) * 2, MARGIN, col_w, panel_h),
+            (block_x, MARGIN, col_w, start_h),
+            (block_x + col_w + GAP, MARGIN, col_w, recent_h),
+            (block_x + (col_w + GAP) * 2, MARGIN, col_w, shortcuts_h),
         )
     } else {
-        let extra = (panel_h - (start_h + GAP + recent_min_h + GAP + shortcuts_h)).max(0);
         (
-            (MARGIN, MARGIN, col_w, start_h),
-            (MARGIN, MARGIN + start_h + GAP, col_w, recent_min_h + extra),
+            (block_x, MARGIN, col_w, start_h),
+            (block_x, MARGIN + start_h + GAP, col_w, recent_h),
             (
-                MARGIN,
-                MARGIN + start_h + GAP + recent_min_h + extra + GAP,
+                block_x,
+                MARGIN + start_h + GAP + recent_h + GAP,
                 col_w,
                 shortcuts_h,
             ),
@@ -444,9 +445,9 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
         shortcuts_rect.3,
     );
 
-    // Start panel content (vertically centred when the panel is tall).
+    // Start panel content, top aligned at its content height.
     let inner_w = col_w - PAD * 2;
-    let start_content_y = PAD + ((start_rect.3 - (PAD * 2 + start_content_h)).max(0) / 2);
+    let start_content_y = PAD;
     let mut y = start_content_y;
     ui[layout.title].set_bounds(PAD, y, inner_w, title_h);
     y += title_h + 2;

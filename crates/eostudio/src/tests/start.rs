@@ -962,6 +962,68 @@ fn start_page_setting_off_and_view_command_reopens_it() {
 }
 
 #[test]
+fn welcome_page_1920_is_centered_top_aligned_and_content_sized() {
+    let temp = TempDir::new("r5-start-welcome-layout");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut settings = Settings {
+        reopen_last_project: false,
+        ..Default::default()
+    };
+    for index in 0..10 {
+        let dir = temp.path.join(format!("recent_project_{index}"));
+        fs::create_dir_all(&dir).expect("recent project dir");
+        settings.add_recent(&dir.to_string_lossy());
+    }
+    assert_eq!(settings.recent_projects.len(), 10);
+    write_settings(&config, &settings);
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1920, 1080).expect("GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1920, 1080);
+    settle(&mut h);
+    let layout = h.app().welcome_layout.clone().expect("welcome layout");
+    let start = h.widget_rect(layout.panel_start).expect("start panel");
+    let recent = h.widget_rect(layout.panel_recent).expect("recent panel");
+    let shortcuts = h
+        .widget_rect(layout.panel_shortcuts)
+        .expect("shortcuts panel");
+    assert_eq!(start.y, recent.y, "wide panels are top aligned");
+    assert_eq!(recent.y, shortcuts.y, "wide panels are top aligned");
+    assert!(
+        recent.height > 220,
+        "Recent Projects shows all 10 rows: {}",
+        recent.height
+    );
+    assert!(
+        recent.height < 460,
+        "Recent Projects is content-sized, not stretched: {}",
+        recent.height
+    );
+    assert!(
+        start.height < 300,
+        "Start panel is content-sized: {}",
+        start.height
+    );
+    assert!(
+        shortcuts.height < 220,
+        "Shortcuts is content-sized: {}",
+        shortcuts.height
+    );
+    let block_right = shortcuts.x + shortcuts.width;
+    let block_width = block_right - start.x;
+    assert!(
+        block_width <= 1202,
+        "the whole welcome block is at most about 1200 px wide: {block_width}"
+    );
+    assert!(
+        start.x > 250,
+        "the 1920 welcome block is centred with side margins: {}",
+        start.x
+    );
+}
+
+#[test]
 fn welcome_page_lists_recent_projects_with_folder_and_date() {
     let temp = TempDir::new("r5-start-welcome-date");
     let config = temp.path.join("config");
