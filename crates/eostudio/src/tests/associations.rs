@@ -1394,3 +1394,92 @@ fn m5_f_refreshed_references_layout_matches_fresh_editor_and_count_shrinks() {
         "refreshed scroll content height matches a freshly opened editor"
     );
 }
+
+#[test]
+fn r5_reference_heading_and_attach_button_do_not_overlap_narrow() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r5-refs-narrow", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_reference_heading_and_attach_button_do_not_overlap_narrow: test data is missing"
+        );
+        return;
+    };
+    let filler_key = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .next()
+        .expect("an item");
+    let check = |h: &mut Harness<App>, doc: &DocKey, label: &str| -> bool {
+        let Some(editor) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+        else {
+            return false;
+        };
+        let Some(button) = editor.references.attach_button else {
+            return false;
+        };
+        let heading = editor.references.heading;
+        let Some(heading_rect) = h.widget_rect(heading) else {
+            return false;
+        };
+        let Some(button_rect) = h.widget_rect(button) else {
+            return false;
+        };
+        assert!(
+            heading_rect.right() <= button_rect.x,
+            "{label}: heading {heading_rect:?} must not overlap Attach button {button_rect:?}"
+        );
+        let heading_caption = h.ui()[heading].caption().to_owned();
+        assert!(
+            h.ui().text_size(&heading_caption, false).width <= heading_rect.width,
+            "{label}: heading caption {heading_caption:?} fits its {heading_rect:?}"
+        );
+        let button_caption = h.ui()[button].caption().to_owned();
+        assert!(
+            h.ui().text_size(&button_caption, false).width <= button_rect.width,
+            "{label}: button caption {button_caption:?} fits its {button_rect:?}"
+        );
+        true
+    };
+    let mut checked = 0;
+    for table in ["inns", "shops", "skill_masters"] {
+        let key = m47_v1_sorted_keys(&project, table)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("a {table} record"));
+        // Normal width at 1024x768.
+        h.send(Msg::Document(DocumentMsg::CloseAll));
+        let _ = h.render();
+        let doc = m47_v1_open_record(&mut h, table, &key);
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let _ = h.render();
+        if check(&mut h, &doc, &format!("{table} at 1024")) {
+            checked += 1;
+        }
+        // Narrow split group: the record sits in the left half.
+        let filler = m47_v1_open_record(&mut h, "items", &filler_key);
+        let _ = h.render();
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::SplitEditor));
+        let _ = h.render();
+        let _ = h.render();
+        let dock = h.app().dock;
+        assert!(h.ui()[dock].is_document_area_split());
+        assert!(
+            check(&mut h, &doc, &format!("{table} in a split view")),
+            "{table}: references panel visible in split view"
+        );
+        h.send(Msg::Menu(MenuMsg::CloseSplit));
+        let _ = h.render();
+        let _ = (filler, doc);
+        checked += 1;
+    }
+    assert_eq!(
+        checked, 6,
+        "inns, shops and skill masters checked normally and split"
+    );
+}

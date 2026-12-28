@@ -7780,17 +7780,33 @@ pub(crate) fn layout_references_list(
     let height = height.max(REFERENCES_MIN_PANEL_HEIGHT);
     widget.layout_bounds.set(Some((x, y, width, height)));
     ui[widget.panel].set_bounds(x, y, width, height);
-    let attach_width = if widget.attach_button.is_some() {
-        (width - 8).clamp(20, 116)
-    } else {
-        0
+    let attach_width = match widget.attach_button {
+        Some(button) => {
+            let caption = ui[button].caption().to_owned();
+            let needed = ui.text_size(&caption, false).width + 10;
+            needed.clamp(20, (width - 8).max(20)).min(116)
+        }
+        None => 0,
     };
     let heading_width = if attach_width > 0 {
-        (width - attach_width - 10).max(20)
+        (width - attach_width - 10).max(0)
     } else {
         width
     };
-    ui[widget.heading].set_bounds(0, 0, heading_width, REFERENCES_HEADING_HEIGHT);
+    let heading_full = format!("Referenced by ({})", widget.links.len());
+    let heading_shown = if ui.text_size(&heading_full, false).width <= heading_width {
+        heading_full
+    } else if heading_width >= 8 {
+        truncate_to_width(ui, &heading_full, heading_width)
+    } else {
+        String::new()
+    };
+    if ui[widget.heading].caption() != heading_shown {
+        ui[widget.heading].set_caption(heading_shown);
+    }
+    let heading_visible = !ui[widget.heading].caption().is_empty();
+    ui[widget.heading].set_visible(heading_visible);
+    ui[widget.heading].set_bounds(0, 0, heading_width.max(1), REFERENCES_HEADING_HEIGHT);
     if let Some(button) = widget.attach_button {
         ui[button].set_bounds(
             width - 4 - attach_width,
