@@ -593,7 +593,7 @@ fn show_restore_dialog(app: &mut App, ui: &mut Ui<Msg>, candidates: Vec<Recovery
     let mut form = ui
         .form()
         .caption("Recover Unsaved Work")
-        .size(width, height)
+        .client_size(width, client_height)
         .border(BorderStyle::Dialog)
         .modal(app.form)
         .centered()

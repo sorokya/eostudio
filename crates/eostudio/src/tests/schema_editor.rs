@@ -2499,3 +2499,663 @@ fn w8_schema_tabs_fit_with_rows_and_plain_labels_at_both_sizes() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// r4-texts: Add Field dialog, dropdown cells, stored-in marker and retained
+// invalid entries with their reason.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
+    let temp = TempDir::new("r4-schema-add-field");
+    let project_dir = temp.path.join("project");
+    build_schema_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1200, 780);
+    let schema_doc = open_schema(&mut h);
+    let fields_grid = schema_state(&h, &schema_doc).fields_grid;
+    for (caption, index) in [
+        ("Type", crate::schema_doc::FIELD_COL_TYPE),
+        ("Group", crate::schema_doc::FIELD_COL_GROUP),
+        ("Ref", crate::schema_doc::FIELD_COL_REF),
+        ("Store in File", crate::schema_doc::FIELD_COL_STORED),
+    ] {
+        let column = &h.ui()[fields_grid].columns()[index];
+        assert_eq!(column.caption(), caption);
+        assert!(
+            matches!(column.get_edit(), bevel::GridEdit::Combo(_)),
+            "{caption} cells are drop-downs"
+        );
+    }
+
+    let add_button = schema_state(&h, &schema_doc).add_field_btn;
+    h.click_widget(add_button);
+    let _ = h.render();
+    let (
+        label_edit,
+        name_edit,
+        type_combo,
+        ok,
+        store_warning,
+        type_options,
+        store_options,
+        parent_options,
+    ) = {
+        let dialog = schema_state(&h, &schema_doc)
+            .add_field_dialog
+            .as_ref()
+            .expect("Add Field dialog opens");
+        let labels: Vec<&str> = dialog
+            .type_options
+            .iter()
+            .map(|(_, label)| label.as_str())
+            .collect();
+        for label in [
+            "Whole number (0 to 252)",
+            "Whole number (0 to 64,008)",
+            "Whole number (0 to 16,194,276)",
+            "Whole number (up to 4 billion)",
+            "Yes / No",
+        ] {
+            assert!(labels.contains(&label), "offers {label}: {labels:?}");
+        }
+        assert!(
+            dialog
+                .ref_options
+                .iter()
+                .any(|(_, label)| label == "Spells")
+        );
+        assert!(
+            dialog
+                .group_options
+                .iter()
+                .any(|(_, label)| label == "Stats")
+        );
+        assert!(
+            dialog
+                .store_options
+                .iter()
+                .any(|(value, _)| value == "vanilla"),
+            "the target layouts are offered: {:?}",
+            dialog.store_options
+        );
+        assert_eq!(
+            dialog
+                .store_options
+                .first()
+                .map(|(_, label)| label.as_str()),
+            Some("Not exported"),
+            "the first store choice is Not exported"
+        );
+        assert!(dialog.store_value.is_empty());
+        assert_eq!(
+            dialog
+                .parent_options
+                .first()
+                .map(|(_, label)| label.as_str()),
+            Some("The record itself")
+        );
+        (
+            dialog.label_edit,
+            dialog.name_edit,
+            dialog.type_combo,
+            dialog.ok,
+            dialog.store_warning,
+            dialog.type_options.clone(),
+            dialog.store_options.clone(),
+            dialog.parent_options.clone(),
+        )
+    };
+    let _ = (type_options, store_options, parent_options);
+    assert!(
+        !h.ui()[store_warning].is_visible(),
+        "no layout warning while Not exported is chosen"
+    );
+    assert!(!h.ui()[ok].is_enabled(), "a field needs a label and a name");
+    h.focus_widget(label_edit);
+    h.type_text("Mana Regen");
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[name_edit].text(),
+        "mana_regen",
+        "the name is made from the label"
+    );
+    assert!(h.ui()[ok].is_enabled());
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: schema_doc.clone(),
+        key: crate::msg::AddFieldOption::Type,
+        value: "string".into(),
+    }));
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: schema_doc.clone(),
+        key: crate::msg::AddFieldOption::Ref,
+        value: "spells".into(),
+    }));
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: schema_doc.clone(),
+        key: crate::msg::AddFieldOption::Group,
+        value: "Stats".into(),
+    }));
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: schema_doc.clone(),
+        key: crate::msg::AddFieldOption::Store,
+        value: "vanilla".into(),
+    }));
+    let _ = h.render();
+    assert!(
+        h.ui()[store_warning].is_visible(),
+        "choosing a layout shows the compatibility warning"
+    );
+    assert_eq!(
+        h.ui()[store_warning].caption(),
+        "Only a client and server that know this field can read the file."
+    );
+    // A table reference forces a whole number holding a record number and greys Type.
+    assert!(
+        !h.ui()[type_combo].is_enabled(),
+        "Type is greyed while Refers to names a table"
+    );
+    let dialog = schema_state(&h, &schema_doc)
+        .add_field_dialog
+        .as_ref()
+        .expect("dialog still open");
+    assert_eq!(dialog.type_value, "int:short");
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: schema_doc.clone(),
+        key: crate::msg::AddFieldOption::Type,
+        value: "string".into(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        schema_state(&h, &schema_doc)
+            .add_field_dialog
+            .as_ref()
+            .unwrap()
+            .type_value,
+        "int:short",
+        "typing cannot contradict the reference type"
+    );
+    h.click_widget(ok);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        schema_state(&h, &schema_doc).add_field_dialog.is_none(),
+        "dialog closes after adding the field"
+    );
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("items").unwrap();
+        let field = schema.field("mana_regen").expect("new field exists");
+        assert_eq!(
+            field.ty,
+            eostudio_core::schema::FieldType::Int {
+                min: 0,
+                max: eostudio_core::schema::EO_SHORT_MAX
+            },
+            "a reference is a whole number that holds a record number"
+        );
+        assert_eq!(
+            field.reference,
+            Some(eostudio_core::schema::FieldRef::Table("spells".into()))
+        );
+        assert!(field.roles.contains(&eostudio_core::schema::Role::Ref));
+        assert_eq!(field.hints.label.as_deref(), Some("Mana Regen"));
+        assert_eq!(field.hints.group.as_deref(), Some("Stats"));
+        assert!(
+            schema
+                .layout("vanilla")
+                .unwrap()
+                .items
+                .iter()
+                .any(|item| item.field.as_deref() == Some("mana_regen")
+                    && item.encoding == eostudio_core::schema::Encoding::Short),
+            "the field is stored in the chosen file layout with the matching encoding"
+        );
+    }
+    let row = field_row(&h, &schema_doc, "mana_regen");
+    let fields_grid = schema_state(&h, &schema_doc).fields_grid;
+    assert!(
+        h.ui()[fields_grid]
+            .cell(row, crate::schema_doc::FIELD_COL_STORED)
+            .contains("Vanilla"),
+        "the table shows where the field is stored"
+    );
+
+    // A field that no layout stores is marked not exported.
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::AddField {
+            doc: schema_doc.clone(),
+            name: Some("hidden_custom".into()),
+        },
+    );
+    let hidden_row = field_row(&h, &schema_doc, "hidden_custom");
+    let fields_grid = schema_state(&h, &schema_doc).fields_grid;
+    assert_eq!(
+        h.ui()[fields_grid].cell(hidden_row, crate::schema_doc::FIELD_COL_STORED),
+        "Not exported"
+    );
+
+    // An invalid entry stays in its cell with its reason.
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::FieldCell {
+            doc: schema_doc.clone(),
+            row,
+            col: crate::schema_doc::FIELD_COL_TYPE,
+            text: "not a type".into(),
+        },
+    );
+    let fields_grid = schema_state(&h, &schema_doc).fields_grid;
+    assert_eq!(
+        h.ui()[fields_grid].cell(row, crate::schema_doc::FIELD_COL_TYPE),
+        "not a type",
+        "invalid typed text stays in the cell"
+    );
+    let hint = h.ui()[fields_grid]
+        .cell_hint(row, crate::schema_doc::FIELD_COL_TYPE)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        hint.contains("Invalid type") || hint.contains("Whole number"),
+        "the cell carries the reason: {hint:?}"
+    );
+    assert_eq!(
+        h.ui()[fields_grid].cell_color(row, crate::schema_doc::FIELD_COL_TYPE),
+        Some(TextColor::Role(ColorRole::ErrorText))
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .field("mana_regen")
+            .unwrap()
+            .ty,
+        eostudio_core::schema::FieldType::Int {
+            min: 0,
+            max: eostudio_core::schema::EO_SHORT_MAX
+        }
+    );
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::FieldCell {
+            doc: schema_doc.clone(),
+            row,
+            col: crate::schema_doc::FIELD_COL_TYPE,
+            text: "int:short".into(),
+        },
+    );
+    let fields_grid = schema_state(&h, &schema_doc).fields_grid;
+    assert_eq!(
+        h.ui()[fields_grid].cell(row, crate::schema_doc::FIELD_COL_TYPE),
+        "Whole number"
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .field("mana_regen")
+            .unwrap()
+            .ty,
+        eostudio_core::schema::FieldType::Int {
+            min: 0,
+            max: eostudio_core::schema::EO_SHORT_MAX
+        }
+    );
+    assert!(
+        h.ui()[fields_grid]
+            .cell_hint(row, crate::schema_doc::FIELD_COL_TYPE)
+            .unwrap_or_default()
+            .is_empty()
+    );
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::FieldCell {
+            doc: schema_doc.clone(),
+            row,
+            col: crate::schema_doc::FIELD_COL_REF,
+            text: "Nowhere Table".into(),
+        },
+    );
+    let fields_grid = schema_state(&h, &schema_doc).fields_grid;
+    assert_eq!(
+        h.ui()[fields_grid].cell(row, crate::schema_doc::FIELD_COL_REF),
+        "Nowhere Table"
+    );
+    assert!(
+        h.ui()[fields_grid]
+            .cell_hint(row, crate::schema_doc::FIELD_COL_REF)
+            .unwrap_or_default()
+            .contains("No table named")
+    );
+}
+
+#[test]
+fn r4_schema_add_field_reference_size_uses_examples_and_layout() {
+    let temp = TempDir::new("r4-schema-ref-size");
+    let project_dir = temp.path.join("project");
+    build_schema_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1200, 780);
+    let items_doc = open_schema(&mut h);
+
+    // No direct reference example in items; a non-game layout can use 4 billion.
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddField {
+        doc: items_doc.clone(),
+        name: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: items_doc.clone(),
+        key: crate::msg::AddFieldOption::Ref,
+        value: "maps".into(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        schema_state(&h, &items_doc)
+            .add_field_dialog
+            .as_ref()
+            .unwrap()
+            .type_value,
+        "int:int",
+        "no example and Not exported uses a 4 billion reference"
+    );
+    // A game-file layout uses the game's 16-bit record reference range.
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: items_doc.clone(),
+        key: crate::msg::AddFieldOption::Store,
+        value: "vanilla".into(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        schema_state(&h, &items_doc)
+            .add_field_dialog
+            .as_ref()
+            .unwrap()
+            .type_value,
+        "int:short",
+        "a game-file layout uses 0..64,008 for references"
+    );
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldResult {
+        doc: items_doc,
+        result: bevel::ModalResult::Cancel,
+    }));
+    let _ = h.render();
+
+    // In classes, parent_type is an existing reference to classes (0..252).
+    let classes_doc = DocKey::Schema("classes".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(classes_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddField {
+        doc: classes_doc.clone(),
+        name: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: classes_doc.clone(),
+        key: crate::msg::AddFieldOption::Label,
+        value: "Parent Class".into(),
+    }));
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: classes_doc.clone(),
+        key: crate::msg::AddFieldOption::Ref,
+        value: "classes".into(),
+    }));
+    let _ = h.render();
+    let dialog = schema_state(&h, &classes_doc)
+        .add_field_dialog
+        .as_ref()
+        .expect("Add Field dialog");
+    assert_eq!(
+        dialog.type_value, "int:char",
+        "the schema's other class reference uses 0..252"
+    );
+    let ok = dialog.ok;
+    h.click_widget(ok);
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let field = open
+            .project
+            .schema("classes")
+            .unwrap()
+            .field("parent_class")
+            .expect("new class reference field");
+        assert_eq!(
+            field.ty,
+            eostudio_core::schema::FieldType::Int {
+                min: 0,
+                max: eostudio_core::schema::EO_CHAR_MAX
+            }
+        );
+        assert_eq!(
+            field.reference,
+            Some(eostudio_core::schema::FieldRef::Table("classes".into()))
+        );
+    }
+}
+
+#[test]
+fn r4_schema_review_whole_number_sizes_and_list_row_parent() {
+    let temp = TempDir::new("r4-schema-review-sizes");
+    let project_dir = temp.path.join("project");
+    build_schema_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1200, 780);
+    let items_doc = open_schema(&mut h);
+    let add_button = schema_state(&h, &items_doc).add_field_btn;
+    h.click_widget(add_button);
+    let _ = h.render();
+    let (label_edit, type_combo, store_combo, ok) = {
+        let dialog = schema_state(&h, &items_doc)
+            .add_field_dialog
+            .as_ref()
+            .expect("Add Field dialog");
+        (
+            dialog.label_edit,
+            dialog.type_combo,
+            dialog.store_combo,
+            dialog.ok,
+        )
+    };
+    h.focus_widget(label_edit);
+    h.type_text("Short Number");
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: items_doc.clone(),
+        key: crate::msg::AddFieldOption::Type,
+        value: "int:short".into(),
+    }));
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: items_doc.clone(),
+        key: crate::msg::AddFieldOption::Store,
+        value: "vanilla".into(),
+    }));
+    let _ = h.render();
+    assert!(h.ui()[type_combo].is_enabled());
+    let _ = store_combo;
+    h.click_widget(ok);
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("items").unwrap();
+        let field = schema.field("short_number").expect("short number field");
+        assert_eq!(
+            field.ty,
+            eostudio_core::schema::FieldType::Int {
+                min: 0,
+                max: eostudio_core::schema::EO_SHORT_MAX
+            }
+        );
+        assert!(
+            schema
+                .layout("vanilla")
+                .unwrap()
+                .items
+                .iter()
+                .any(|item| item.field.as_deref() == Some("short_number")
+                    && item.encoding == eostudio_core::schema::Encoding::Short),
+            "short choice uses the short encoding in the layout"
+        );
+    }
+
+    // Selecting a field inside a list row presets Add to that list, and the
+    // new field is added inside the list row and its layout array items.
+    let drops_doc = DocKey::Schema("drops".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(drops_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let row = field_row(&h, &drops_doc, "drops.rate");
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::SelectField {
+            doc: drops_doc.clone(),
+            row,
+        },
+    );
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::AddField {
+            doc: drops_doc.clone(),
+            name: None,
+        },
+    );
+    {
+        let dialog = schema_state(&h, &drops_doc)
+            .add_field_dialog
+            .as_ref()
+            .expect("Add Field dialog for drops");
+        assert!(
+            dialog
+                .parent_options
+                .iter()
+                .any(|(value, label)| value == "drops" && label == "Drops"),
+            "lists are offered: {:?}",
+            dialog.parent_options
+        );
+        assert_eq!(
+            dialog.parent_value, "drops",
+            "Add to is preset from the selected list row field"
+        );
+        assert_eq!(dialog.store_value, "", "safe Not exported default");
+    }
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: drops_doc.clone(),
+        key: crate::msg::AddFieldOption::Label,
+        value: "Extra Drop".into(),
+    }));
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: drops_doc.clone(),
+        key: crate::msg::AddFieldOption::Type,
+        value: "int:three".into(),
+    }));
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
+        doc: drops_doc.clone(),
+        key: crate::msg::AddFieldOption::Store,
+        value: "vanilla".into(),
+    }));
+    let _ = h.render();
+    let ok = schema_state(&h, &drops_doc)
+        .add_field_dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.click_widget(ok);
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("drops").unwrap();
+        let drops_field = schema.field("drops").expect("drops list");
+        let eostudio_core::schema::FieldType::List { item, .. } = &drops_field.ty else {
+            panic!("drops is a list");
+        };
+        let eostudio_core::schema::FieldType::Struct(rows) = item.as_ref() else {
+            panic!("drops rows are a struct");
+        };
+        let extra = rows
+            .iter()
+            .find(|field| field.name == "extra_drop")
+            .expect("field added inside the list row");
+        assert_eq!(
+            extra.ty,
+            eostudio_core::schema::FieldType::Int {
+                min: 0,
+                max: eostudio_core::schema::EO_THREE_MAX
+            }
+        );
+        let array = schema
+            .layout("vanilla")
+            .unwrap()
+            .items
+            .iter()
+            .find(|item| item.field.as_deref() == Some("drops"))
+            .expect("drops array layout item");
+        let eostudio_core::schema::Encoding::Array { items, .. } = &array.encoding else {
+            panic!("drops layout is an array");
+        };
+        assert!(
+            items
+                .iter()
+                .any(|item| item.field.as_deref() == Some("extra_drop")
+                    && item.encoding == eostudio_core::schema::Encoding::Three),
+            "the new row field is stored in the list's layout array: {items:?}"
+        );
+    }
+}
+
+#[test]
+fn r4_schema_text_boxes_undo_by_words() {
+    let temp = TempDir::new("r4-schema-undo-words");
+    let project_dir = temp.path.join("project");
+    build_schema_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1100, 720);
+    let schema_doc = open_schema(&mut h);
+    let description = schema_state(&h, &schema_doc).description_edit;
+    let original_description = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .schema("items")
+        .unwrap()
+        .description
+        .clone();
+    h.focus_widget(description);
+    h.type_text("one two");
+    let _ = h.render();
+    let current_description = |h: &Harness<App>| -> Option<String> {
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .description
+            .clone()
+    };
+    assert_eq!(current_description(&h).as_deref(), Some("one two"));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        current_description(&h).as_deref(),
+        Some("one"),
+        "undo removes the last word, not one letter or the whole session"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        current_description(&h),
+        original_description,
+        "a second undo removes the first word"
+    );
+}

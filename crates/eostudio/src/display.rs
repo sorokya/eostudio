@@ -2109,6 +2109,9 @@ pub fn problem_category(code: &str) -> String {
         HELP_BROKEN_LINK => "Broken help link",
         HELP_ENCODING | STRING_ENCODING => "Text not supported",
         WORD_FILTER_DELIMITER => "Invalid word entry",
+        eostudio_core::validate::FORMULA_UNREADABLE => "Formula can't be read",
+        eostudio_core::validate::FORMULA_UNKNOWN_NAME => "Unknown formula name",
+        eostudio_core::validate::FORMULA_UNEXPECTED_VARIABLE => "Formula does not receive variable",
         "schema-error" => "Schema error",
         other => {
             let text = other.replace(['_', '-'], " ");
@@ -2161,6 +2164,15 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
             changed_path_title(project, file),
             line_suffix.unwrap_or_default()
         );
+    }
+    if let Some(field_text) = file.strip_prefix("formulas.toml:") {
+        if let Some(field) = eostudio_core::formulas::FormulaField::parse(field_text) {
+            return formula_label(&field);
+        }
+        return "Formulas".to_owned();
+    }
+    if file == "formulas.toml" {
+        return "Formulas".to_owned();
     }
     if let Some(relative) = file.strip_prefix("client/") {
         let title = client_file_title_in(project, relative);

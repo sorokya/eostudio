@@ -78,21 +78,13 @@ pub(crate) fn show_changed_on_disk_dialog(
     items: Vec<ChangedOnDiskItem>,
 ) -> ChangedOnDiskDialog {
     let width = 640;
-    let height = 540;
-    let metrics = ui.theme_metrics();
-    let border = metrics.fixed_border_width.max(0);
-    let caption_height = if metrics.fixed_caption_height > 0 {
-        metrics.fixed_caption_height
-    } else {
-        metrics.caption_height
-    };
-    let client_height = (height - (2 * border + caption_height + 1)).max(260);
+    let client_height = 540;
     let list_width = width - 24;
     let usable = list_width - 4;
     let mut form = ui
         .form()
         .caption("Changed on Disk")
-        .size(width, height)
+        .client_size(width, client_height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

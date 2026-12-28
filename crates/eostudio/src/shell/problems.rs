@@ -507,6 +507,9 @@ fn build_problem_rows(project: Option<&Project>, problems: &[Problem]) -> Vec<Pr
                 Location::Gfx { .. } | Location::GfxLibrary { .. }
             ) {
                 String::new()
+            } else if matches!(&first.location, Location::File { path } if path.starts_with("formulas.toml:"))
+            {
+                location_text(project, &first)
             } else {
                 first.location.to_string()
             };
@@ -1312,6 +1315,38 @@ impl App {
             }
             Location::File { path } => {
                 let (file_part, line) = split_file_line(path);
+                if let Some(field_text) = file_part.strip_prefix("formulas.toml:") {
+                    let field = eostudio_core::formulas::FormulaField::parse(field_text);
+                    self.open_document(DocKey::Formulas, ui);
+                    if let Some(field) = field {
+                        let row = self
+                            .documents
+                            .iter()
+                            .find(|document| document.key == DocKey::Formulas)
+                            .and_then(|document| document.formula.as_ref())
+                            .and_then(|formula| {
+                                formula.items.iter().position(|(item, _)| *item == field)
+                            });
+                        if let Some(row) = row {
+                            self.handle_formula_message(
+                                ui,
+                                crate::msg::FormulaMsg::Select {
+                                    doc: DocKey::Formulas,
+                                    row,
+                                },
+                            );
+                        }
+                    }
+                    if let Some(index) = self
+                        .documents
+                        .iter()
+                        .position(|document| document.key == DocKey::Formulas)
+                        && let Some(formula) = self.documents[index].formula.as_ref()
+                    {
+                        ui.focus(formula.expression_edit);
+                    }
+                    return;
+                }
                 let line = line.unwrap_or(1);
                 let broken = self
                     .open

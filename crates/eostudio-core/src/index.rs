@@ -210,6 +210,16 @@ impl RefIndex {
         index
     }
 
+    /// Replaces the cached schema for a metadata-only edit (a table
+    /// description) that cannot change any reference edge.
+    pub fn replace_schema(&mut self, table: &str, schema: Schema) {
+        if let Some(slot) = self.schemas.get_mut(table) {
+            *slot = schema;
+        } else {
+            self.schemas.insert(table.to_owned(), schema);
+        }
+    }
+
     /// The references pointing at `(table, key)`, sorted deterministically.
     pub fn refs_to(&self, table: &str, key: &Key) -> &[RefSite] {
         let target = RefTarget {

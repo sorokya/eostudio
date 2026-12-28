@@ -16,11 +16,53 @@ use eostudio_core::schema_edit::encode_sample;
 use super::{
     DETAIL_EDIT_KEYS, DETAIL_EDIT_LABELS, DETAIL_HELP_LABEL, FIELD_COL_COUNT, FIELD_COL_LABEL,
     SampleRecordRow, SchemaDoc, TAB_CAPTIONS, TAB_ENUMS, TAB_FIELDS, TAB_GROUPS, TAB_LAYOUTS,
-    TAB_SAMPLE, flatten_fields, flatten_layout, format_attr_value, format_condition,
-    format_default, format_default_toml, format_field_bounds, format_field_type, format_ref,
-    format_roles, header_role_plain, locate_field, scalar_encoding_plain,
+    TAB_SAMPLE, field_group_options, field_ref_display, field_store_options, field_table_options,
+    field_type_display, field_type_options, flatten_fields, flatten_layout, format_attr_value,
+    format_condition, format_default, format_default_toml, format_field_bounds, format_ref,
+    format_roles, header_role_plain, locate_field, scalar_encoding_plain, stored_layout_label,
 };
 use crate::msg::{Msg, SchemaMsg};
+
+fn fields_columns(project: &Project, schema: Option<&Schema>) -> Vec<GridColumn> {
+    let type_labels: Vec<String> = schema
+        .map(field_type_options)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, label)| label)
+        .collect();
+    let group_labels: Vec<String> = schema
+        .map(field_group_options)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, label)| label)
+        .collect();
+    let ref_labels: Vec<String> = field_table_options(project)
+        .into_iter()
+        .map(|(_, label)| label)
+        .collect();
+    let store_labels: Vec<String> = schema
+        .map(|schema| field_store_options(project, schema))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, label)| label)
+        .collect();
+    vec![
+        GridColumn::new("Name").width(96),
+        GridColumn::new("Type").width(96).combo(type_labels),
+        GridColumn::new("Min/Max").width(68),
+        GridColumn::new("Default").width(52),
+        GridColumn::new("Label").width(92),
+        GridColumn::new("Group").width(80).combo(group_labels),
+        GridColumn::new("Roles").width(90),
+        GridColumn::new("Ref").width(80).combo(ref_labels),
+        GridColumn::new("Tooltip").width(42).check(),
+        GridColumn::new("Widget").width(56),
+        GridColumn::new("Reserved").width(56).check(),
+        GridColumn::new("Store in File")
+            .width(96)
+            .combo(store_labels),
+    ]
+}
 
 fn label(text: &str, bold: bool) -> Label {
     Label::new(text)
@@ -102,7 +144,7 @@ pub(super) fn build(
     let add_field_btn = ui.add(
         scrolls[TAB_FIELDS],
         fields_btn(
-            "Add Field",
+            "Add Field...",
             SchemaMsg::AddField {
                 doc: doc_key.clone(),
                 name: None,
@@ -146,17 +188,6 @@ pub(super) fn build(
             .indicator(false)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 600, 300)
-            .column(GridColumn::new("Name").width(96))
-            .column(GridColumn::new("Type").width(72))
-            .column(GridColumn::new("Min/Max").width(68))
-            .column(GridColumn::new("Default").width(52))
-            .column(GridColumn::new("Label").width(92))
-            .column(GridColumn::new("Group").width(72))
-            .column(GridColumn::new("Roles").width(100))
-            .column(GridColumn::new("Ref").width(70))
-            .column(GridColumn::new("Tooltip").width(42).check())
-            .column(GridColumn::new("Widget").width(56))
-            .column(GridColumn::new("Reserved").width(56).check())
             .on_select({
                 let doc = doc_key.clone();
                 move |row, _col| {
@@ -178,6 +209,7 @@ pub(super) fn build(
                 }
             }),
     );
+    ui[fields_grid].set_columns(fields_columns(project, project.schema(table)));
     let detail_scroll = ui.add(scrolls[TAB_FIELDS], ScrollBox::new().bounds(0, 0, 300, 120));
     let detail_title = ui.add(
         detail_scroll,
@@ -1004,6 +1036,8 @@ pub(super) fn build(
         error_groups: Vec::new(),
         dialog_form: None,
         pending: None,
+        field_cell_errors: Vec::new(),
+        add_field_dialog: None,
     };
     init_sample_records(ui, &mut state, project, thumbs);
     state
@@ -1133,14 +1167,14 @@ pub(super) fn refresh_all(ui: &mut Ui<Msg>, state: &mut SchemaDoc, project: &Pro
     let Some(schema) = project.schema(&state.table).cloned() else {
         return;
     };
-    refresh_fields(ui, state, &schema);
+    refresh_fields(ui, state, &schema, project);
     refresh_groups(ui, state, &schema);
     refresh_enums(ui, state, &schema);
     refresh_layouts(ui, state, &schema);
     refresh_sample(ui, state, &schema, project);
 }
 
-fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
+fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, project: &Project) {
     let mut rows = Vec::new();
     flatten_fields(&schema.fields, &[], 0, &mut rows);
     state.field_rows = rows;
@@ -1152,10 +1186,49 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     if state.selected_field.is_none() {
         state.selected_field = state.field_rows.first().map(|meta| meta.path.clone());
     }
-    let cells: Vec<Vec<String>> = state
+    ui[state.fields_grid].set_columns(fields_columns(project, Some(schema)));
+    let mut stored_paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for layout in schema.layouts.values() {
+        let mut layout_rows = Vec::new();
+        flatten_layout(&layout.items, &schema.fields, &[], 0, &mut layout_rows);
+        for row in layout_rows {
+            if let Some(path) = row.bound_field_path {
+                stored_paths.insert(path);
+            }
+        }
+    }
+    let storage_by_path: Vec<(String, String)> = state
         .field_rows
         .iter()
         .map(|meta| {
+            let path = meta.path.to_string();
+            let layouts: Vec<String> = schema
+                .layouts
+                .keys()
+                .filter(|format| {
+                    schema.layout(format).is_some_and(|layout| {
+                        let mut rows = Vec::new();
+                        flatten_layout(&layout.items, &schema.fields, &[], 0, &mut rows);
+                        rows.iter()
+                            .any(|row| row.bound_field_path.as_deref() == Some(path.as_str()))
+                    })
+                })
+                .map(|format| stored_layout_label(format))
+                .collect();
+            let label = if layouts.is_empty() {
+                "Not exported".to_owned()
+            } else {
+                layouts.join(", ")
+            };
+            (path, label)
+        })
+        .collect();
+    let _ = stored_paths;
+    let mut cells: Vec<Vec<String>> = state
+        .field_rows
+        .iter()
+        .enumerate()
+        .map(|(row_index, meta)| {
             let Some(field) = locate_field(&schema.fields, meta.path.segments()) else {
                 return vec![String::new(); FIELD_COL_COUNT];
             };
@@ -1164,22 +1237,51 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             } else {
                 format!("{} ", "·".repeat(meta.depth))
             };
+            let stored = storage_by_path
+                .get(row_index)
+                .map(|(_, label)| label.clone())
+                .unwrap_or_else(|| "Not exported".to_owned());
             vec![
                 format!("{indent}{}", field.name),
-                format_field_type(field),
+                field_type_display(schema, &field.ty),
                 format_field_bounds(field),
                 format_default(field.default.as_ref()),
                 field.hints.label.clone().unwrap_or_default(),
                 field.hints.group.clone().unwrap_or_default(),
                 format_roles(&field.roles),
-                format_ref(field.reference.as_ref()),
+                field_ref_display(project, field.reference.as_ref()),
                 field.hints.tooltip.to_string(),
                 field.hints.widget.clone().unwrap_or_default(),
                 field.reserved.to_string(),
+                stored,
             ]
         })
         .collect();
+    let overrides = state.field_cell_errors.clone();
+    let mut error_hints: Vec<(usize, usize, String)> = Vec::new();
+    for error in &overrides {
+        if let Some(row) = state
+            .field_rows
+            .iter()
+            .position(|meta| meta.path == error.path)
+            && error.col < FIELD_COL_COUNT
+        {
+            if let Some(cell_row) = cells.get_mut(row) {
+                cell_row[error.col] = error.text.clone();
+            }
+            error_hints.push((row, error.col, error.reason.clone()));
+        }
+    }
     ui[state.fields_grid].set_cells(cells);
+    for row in 0..state.field_rows.len() {
+        for col in 0..FIELD_COL_COUNT {
+            ui[state.fields_grid].set_cell_hint(row, col, None);
+        }
+    }
+    for (row, col, reason) in error_hints {
+        ui[state.fields_grid].set_cell_color(row, col, Some(TextColor::Role(ColorRole::ErrorText)));
+        ui[state.fields_grid].set_cell_hint(row, col, Some(reason));
+    }
     let selected_row = state.selected_field.as_ref().and_then(|selected| {
         state
             .field_rows
@@ -1222,7 +1324,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
                 .as_ref()
                 .map(ToString::to_string)
                 .unwrap_or_else(|| field.name.clone()),
-            format_field_type(field)
+            field_type_display(schema, &field.ty)
         ));
         let help_value = field.hints.help.clone().unwrap_or_default();
         if ui[state.detail_help].text() != help_value && !ui.has_focus(state.detail_help) {
@@ -1916,7 +2018,7 @@ fn layout_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
     let grid_y = 32;
     let wide = content_w >= 900;
     let (grid_w, grid_h, detail_x, detail_y, detail_w, detail_h) = if wide {
-        let desired_detail_w = (content_w * 42 / 100).clamp(340, 680);
+        let desired_detail_w = (content_w * 36 / 100).clamp(340, 600);
         let grid_w = (content_w - margin * 3 - desired_detail_w).max(360);
         let grid_h = (h - grid_y - 8).max(240);
         (

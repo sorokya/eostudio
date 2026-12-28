@@ -3174,7 +3174,7 @@ impl App {
         let mut form = ui
             .form()
             .caption("Rename Layer")
-            .size(width, height)
+            .client_size(width, height)
             .border(BorderStyle::Dialog)
             .modal(self.form)
             .centered()
