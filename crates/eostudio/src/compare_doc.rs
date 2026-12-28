@@ -1166,7 +1166,7 @@ impl CompareDoc {
         self.width = width.max(320);
         let rows = self.visible.len() + self.groups.len();
         let usable = crate::list_style::report_usable_width(ui, self.list, self.width, rows);
-        let diff_w = 72.min(usable / 5).max(48);
+        let diff_w = 132.min(usable / 4).max(72);
         let field_w = ((usable * 26) / 100).clamp(120, 300);
         let value_w = ((usable - diff_w - field_w) / 2).max(90);
         ui[self.list].set_column_width(0, diff_w);
