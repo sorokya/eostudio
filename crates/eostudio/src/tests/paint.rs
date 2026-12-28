@@ -3984,3 +3984,46 @@ fn r7_paint_interface_keyed_resource_shows_checkerboard() {
         );
     }
 }
+
+#[test]
+fn r7_saving_unchanged_graphics_with_backdrops_keeps_identical_bytes() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-backdrop-save") else {
+        eprintln!(
+            "skipping r7_saving_unchanged_graphics_with_backdrops_keeps_identical_bytes: test data is missing"
+        );
+        return;
+    };
+    let ground = project
+        .gfx_ids("gfx003")
+        .into_iter()
+        .find(|id| *id >= 101)
+        .expect("a ground tile");
+    let object = project
+        .gfx_ids("gfx004")
+        .into_iter()
+        .find(|id| *id >= 101)
+        .expect("a map object");
+    let mut cases = vec![("gfx003", ground), ("gfx004", object)];
+    if project.gfx_ids("gfx002").contains(&124) {
+        cases.push(("gfx002", 124));
+    }
+    if project.gfx_ids("gfx001").contains(&104) {
+        cases.push(("gfx001", 104));
+    }
+    for (file, id) in cases {
+        let before = project_png(&h, file, id);
+        let key = open_paint(&mut h, file, id);
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::Save));
+        let _ = h.render();
+        let after = project_png(&h, file, id);
+        assert_eq!(
+            after, before,
+            "{file} #{id} stored PNG bytes stay identical when saved unchanged"
+        );
+        assert!(
+            !h.app().documents[doc_index(&h, &key)].dirty,
+            "opening Paint and saving leaves no dirty document"
+        );
+    }
+}

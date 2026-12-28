@@ -828,6 +828,55 @@ mod tests {
     }
 
     #[test]
+    fn r7_other_libraries_are_see_through_on_keyed_black() {
+        for number in 1..=26u32 {
+            let file = format!("gfx{number:03}");
+            for resource in [
+                1u32, 101, 104, 112, 124, 125, 127, 132, 138, 140, 145, 155, 158, 168, 170, 171,
+                173, 174, 202,
+            ] {
+                let expected = match number {
+                    1 => matches!(resource, 104 | 112..=115 | 122 | 124 | 141..=144 | 161..=168),
+                    2 => matches!(
+                        resource,
+                        124 | 132 | 138..=141 | 145 | 146 | 155 | 158 | 168 | 170 | 171 | 173 | 174
+                    ),
+                    _ => true,
+                };
+                assert_eq!(
+                    resource_uses_black_key(&file, resource),
+                    expected,
+                    "{file} #{resource} colour key"
+                );
+                let backdrop = graphic_backdrop(&file, resource, None);
+                if matches!(number, 1 | 2) {
+                    assert_eq!(
+                        backdrop,
+                        if expected {
+                            GraphicBackdrop::SeeThrough
+                        } else {
+                            GraphicBackdrop::NearBlack
+                        },
+                        "{file} #{resource} backdrop"
+                    );
+                } else if number == 3 {
+                    assert_eq!(
+                        backdrop,
+                        GraphicBackdrop::NearBlack,
+                        "gfx003 is ground when no layer is known"
+                    );
+                } else {
+                    assert_eq!(
+                        backdrop,
+                        GraphicBackdrop::SeeThrough,
+                        "{file} #{resource} is see-through in the client"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn r7_interface_keyed_resources_follow_the_client_load_sites() {
         assert_eq!(
             graphic_backdrop("gfx002", 124, None),
