@@ -106,6 +106,8 @@ pub struct ImportJobOk {
     pub imported: usize,
     /// How many listed files were skipped as unrecognised or not tracked.
     pub skipped: usize,
+    /// Plain summary of the import for the Import Report tab.
+    pub summary: crate::import_report::ImportSummary,
     /// The newly loaded target project, already validated in the background.
     pub open: Box<OpenProject>,
 }
@@ -226,6 +228,10 @@ pub enum WorkMsg {
     LossFileDialogAction(FileDialogAction),
     LossFileDialogResult(FileDialogResult),
     LossOpenFolder(String),
+    /// Expand or collapse the import report's skipped-files list.
+    LossToggleSkipped,
+    /// Expand or collapse the import report's raw details.
+    LossToggleDetails,
 }
 
 /// A resolved link target for one loss-report entry.
@@ -255,6 +261,9 @@ pub struct LossContent {
     pub migrations: Vec<MigrationInfo>,
     pub output_dir: Option<String>,
     pub heading: String,
+    /// Plain import summary (what came in, what was linked, what was skipped),
+    /// present for an Import Report and absent for build/export reports.
+    pub import: Option<crate::import_report::ImportSummary>,
 }
 
 impl LossContent {
@@ -265,6 +274,7 @@ impl LossContent {
             migrations: Vec::new(),
             output_dir: None,
             heading: heading.into(),
+            import: None,
         }
     }
 }

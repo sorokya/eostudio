@@ -38,6 +38,12 @@ pub const HELP_ENCODING: &str = "help-encoding";
 pub const STRING_ENCODING: &str = "string-encoding";
 /// The stable code for a Word Filter entry split by an extra `:` delimiter.
 pub const WORD_FILTER_DELIMITER: &str = "word-filter-delimiter";
+/// The stable code for a formula expression that does not parse.
+pub const FORMULA_UNREADABLE: &str = "formula-unreadable";
+/// The stable code for a formula that names an unknown variable or function.
+pub const FORMULA_UNKNOWN_NAME: &str = "formula-unknown-name";
+/// The stable code for a known variable that this formula does not receive.
+pub const FORMULA_UNEXPECTED_VARIABLE: &str = "formula-unexpected-variable";
 /// The stable code for a missing referenced key.
 pub const MISSING_REF: &str = "missing-ref";
 /// The stable code for a reference whose target file could not be read.
@@ -82,6 +88,10 @@ pub const LEVEL_ABOVE_CAP: &str = "level-above-cap";
 /// The stable code for a field or map tile naming a graphic that is not in
 /// its graphics library.
 pub const MISSING_GRAPHIC: &str = "missing-graphic";
+/// The stable code for a graphics library that is absent from the project as
+/// a whole, reported once per library as a warning instead of one error per
+/// reference.
+pub const MISSING_GRAPHICS_LIBRARY: &str = "missing-graphics-library";
 /// The stable code for a coordinate triple pointing outside its map's bounds.
 pub const COORD_OFF_MAP: &str = "coord-off-map";
 /// The stable code for a map entity whose schema `requires` grid flag is missing.
@@ -111,6 +121,7 @@ pub const CODE_NAMES: &[&str] = &[
     ORPHAN_ATTACHED,
     LEVEL_ABOVE_CAP,
     MISSING_GRAPHIC,
+    MISSING_GRAPHICS_LIBRARY,
     COORD_OFF_MAP,
     ENTITY_REQUIRES,
     HELP_UNKNOWN_TAG,
@@ -118,6 +129,8 @@ pub const CODE_NAMES: &[&str] = &[
     HELP_ENCODING,
     STRING_ENCODING,
     WORD_FILTER_DELIMITER,
+    FORMULA_UNREADABLE,
+    FORMULA_UNKNOWN_NAME,
 ];
 
 /// The severity of a validation problem.
@@ -169,6 +182,9 @@ pub enum Location {
     /// One graphics entry (a frame group of one library), named by display
     /// title in the app rather than exposing raw ids or file names.
     Gfx { file: String, entry_id: u32 },
+    /// A whole graphics library absent from the project, named by display
+    /// name in the app rather than exposing the raw file stem.
+    GfxLibrary { file: String },
 }
 
 impl fmt::Display for Location {
@@ -205,7 +221,7 @@ impl fmt::Display for Location {
                 Ok(())
             }
             Self::File { path } => f.write_str(path),
-            Self::Gfx { .. } => f.write_str("Graphics"),
+            Self::Gfx { .. } | Self::GfxLibrary { .. } => f.write_str("Graphics"),
         }
     }
 }
@@ -222,6 +238,7 @@ pub struct Problem {
 /// Validates a project and returns problems in deterministic location order.
 pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     let mut problems = Vec::new();
+    let mut missing_libraries = BTreeSet::new();
 
     for broken in project.broken_files.values() {
         let location_path = match broken.line {
@@ -277,6 +294,7 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
                 record,
                 &FieldPath::default(),
                 &mut problems,
+                &mut missing_libraries,
             );
         }
     }
@@ -304,20 +322,43 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
                     record,
                     &FieldPath::default(),
                     &mut problems,
+                    &mut missing_libraries,
                 );
             }
         }
     }
 
-    validate_maps(project, &mut problems);
+    validate_maps(project, &mut problems, &mut missing_libraries);
     validate_unreachable_drops(project, &mut problems);
     validate_orphan_attached(project, &mut problems);
     validate_help_pages(project, &mut problems);
     validate_string_tables(project, &mut problems);
+    validate_formulas(project, &mut problems);
     validate_quests(project, &mut problems);
+    push_missing_library_warnings(project, &missing_libraries, &mut problems);
 
     sort_problems(&mut problems);
     problems
+}
+
+/// Adds one warning per absent graphics library, in deterministic library order.
+fn push_missing_library_warnings(
+    project: &Project,
+    missing_libraries: &BTreeSet<String>,
+    problems: &mut Vec<Problem>,
+) {
+    for file in missing_libraries {
+        push(
+            problems,
+            Severity::Warning,
+            MISSING_GRAPHICS_LIBRARY,
+            Location::GfxLibrary { file: file.clone() },
+            format!(
+                "The graphics library {} is not in this project, so its graphics cannot be checked",
+                project.gfx_display_name(file)
+            ),
+        );
+    }
 }
 
 /// The EHF tags the 0.3.29K client understands.
@@ -510,6 +551,46 @@ fn validate_string_tables(project: &Project, problems: &mut Vec<Problem>) {
     }
 }
 
+/// Checks every project formula expression for syntax errors and unknown
+/// variables or functions (`formulas.toml`).
+fn validate_formulas(project: &Project, problems: &mut Vec<Problem>) {
+    for (field, _) in project.formulas.items() {
+        let Some(source) = project.formulas.get(&field) else {
+            continue;
+        };
+        for issue in crate::formulas::check_expression_for(&field, source) {
+            let (severity, code) = match issue.kind {
+                crate::formulas::FormulaDiagnosticKind::Syntax => {
+                    (Severity::Error, FORMULA_UNREADABLE)
+                }
+                crate::formulas::FormulaDiagnosticKind::UnknownVariable
+                | crate::formulas::FormulaDiagnosticKind::UnknownFunction => {
+                    (Severity::Error, FORMULA_UNKNOWN_NAME)
+                }
+                crate::formulas::FormulaDiagnosticKind::UnexpectedVariable => {
+                    (Severity::Warning, FORMULA_UNEXPECTED_VARIABLE)
+                }
+            };
+            let message = match issue.kind {
+                crate::formulas::FormulaDiagnosticKind::Syntax => {
+                    format!("cannot be read: {}", issue.message)
+                }
+                crate::formulas::FormulaDiagnosticKind::UnknownVariable
+                | crate::formulas::FormulaDiagnosticKind::UnknownFunction
+                | crate::formulas::FormulaDiagnosticKind::UnexpectedVariable => issue.message,
+            };
+            problems.push(Problem {
+                severity,
+                code,
+                location: Location::File {
+                    path: format!("formulas.toml:{field}"),
+                },
+                message,
+            });
+        }
+    }
+}
+
 /// Runs the quest language analysis for every quest source and reports each
 /// diagnostic at `quests/<key>.<extension>:<line>`, plus missing symbolic references.
 fn validate_quests(project: &Project, problems: &mut Vec<Problem>) {
@@ -600,7 +681,7 @@ pub fn problem_record(problem: &Problem) -> Option<RecordRef> {
             ..
         } => Some(RecordRef::new(owner_table.clone(), owner_key.clone())),
         Location::Map { key, .. } => Some(RecordRef::new("maps".to_owned(), key.clone())),
-        Location::File { .. } | Location::Gfx { .. } => None,
+        Location::File { .. } | Location::Gfx { .. } | Location::GfxLibrary { .. } => None,
     }
 }
 
@@ -708,11 +789,19 @@ pub fn validate_records(project: &Project, refs: &RefIndex, changed: &[RecordRef
 }
 
 fn validate_record_target(project: &Project, target: &RecordRef, problems: &mut Vec<Problem>) {
+    let mut missing_libraries = BTreeSet::new();
     if target.table == "maps" {
         if let (Some(map), Some(schema)) =
             (project.map_documents.get(&target.key), project.map_schema())
         {
-            validate_map(project, schema, &target.key, map, problems);
+            validate_map(
+                project,
+                schema,
+                &target.key,
+                map,
+                problems,
+                &mut missing_libraries,
+            );
         }
         return;
     }
@@ -738,6 +827,7 @@ fn validate_record_target(project: &Project, target: &RecordRef, problems: &mut 
             record,
             &FieldPath::default(),
             problems,
+            &mut missing_libraries,
         );
         if schema.attach_to.is_some() {
             validate_orphan_standalone_record(
@@ -788,6 +878,7 @@ fn validate_record_target(project: &Project, target: &RecordRef, problems: &mut 
                 record,
                 &FieldPath::default(),
                 problems,
+                &mut missing_libraries,
             );
         }
         validate_unreachable_drops_for_owner(
@@ -824,6 +915,8 @@ fn validate_record_target(project: &Project, target: &RecordRef, problems: &mut 
             }
         }
     }
+    // Missing-library warnings are project-wide and not tied to one record;
+    // the full validation owns them so incremental edits do not repeat them.
 }
 
 #[derive(Debug, Clone)]
@@ -888,6 +981,7 @@ fn validate_fields(
     record: &Record,
     prefix: &FieldPath,
     problems: &mut Vec<Problem>,
+    missing_libraries: &mut BTreeSet<String>,
 ) {
     for field in fields {
         let Some(value) = record.get(&field.name) else {
@@ -906,6 +1000,7 @@ fn validate_fields(
                     value,
                     file,
                     problems,
+                    missing_libraries,
                 ),
                 Role::DollGraphic => validate_doll_graphic(
                     project,
@@ -917,6 +1012,7 @@ fn validate_fields(
                     value,
                     record,
                     problems,
+                    missing_libraries,
                 ),
                 _ => {}
             }
@@ -1051,7 +1147,16 @@ fn validate_fields(
             }
             continue;
         }
-        validate_type_value(project, schema, origin, &field.ty, value, &path, problems);
+        validate_type_value(
+            project,
+            schema,
+            origin,
+            &field.ty,
+            value,
+            &path,
+            problems,
+            missing_libraries,
+        );
     }
     if prefix.as_str().is_empty() {
         validate_coord_triples(project, schema, origin, record, problems);
@@ -1234,20 +1339,30 @@ fn validate_reference(
     let _ = schema;
 }
 
-/// Whether a graphics library entry `value` has at least one bitmap stored
-/// in the project's lazy graphics store.
-fn graphic_entry_exists(project: &Project, file: &str, value: i64) -> bool {
+/// The result of looking up one graphic reference in the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GraphicLookup {
+    Present,
+    /// The library exists, but it has no bitmap for this entry.
+    MissingEntry,
+    /// The whole graphics library is absent from the project.
+    MissingLibrary,
+}
+
+/// Looks up graphics entry `value` in `file`, distinguishing an absent library
+/// (one warning for the library) from a missing entry (one error per use).
+fn graphic_entry_lookup(project: &Project, file: &str, value: i64) -> GraphicLookup {
     if value <= 0 {
-        return true;
+        return GraphicLookup::Present;
+    }
+    if !project.gfx_library_exists(file) {
+        return GraphicLookup::MissingLibrary;
     }
     let Ok(id) = u32::try_from(value) else {
-        return false;
+        return GraphicLookup::MissingEntry;
     };
     let ids = project.gfx_ids(file);
-    if ids.is_empty() {
-        return false;
-    }
-    match crate::gfx_lib::library_info(file).map(|info| info.layout) {
+    let present = match crate::gfx_lib::library_info(file).map(|info| info.layout) {
         Some(crate::gfx_lib::LibraryLayout::CharacterBodies) => {
             id < crate::gfx_lib::BODY_SKIN_COUNT
                 && ids
@@ -1260,6 +1375,11 @@ fn graphic_entry_exists(project: &Project, file: &str, value: i64) -> bool {
             .iter()
             .any(|resource| crate::gfx_lib::entry_id_for_resource(file, *resource) == Some(id)),
         None => ids.contains(&id),
+    };
+    if present {
+        GraphicLookup::Present
+    } else {
+        GraphicLookup::MissingEntry
     }
 }
 
@@ -1281,27 +1401,34 @@ fn validate_graphic_field(
     value: &Value,
     file: &str,
     problems: &mut Vec<Problem>,
+    missing_libraries: &mut BTreeSet<String>,
 ) {
     let Value::Int(number) = value else {
         return;
     };
-    if !graphic_entry_exists(project, file, *number) {
-        let label = graphic_field_label(field, presentation);
-        let subject = match origin {
-            Origin::Record { key, .. } | Origin::Attached { owner_key: key, .. } => {
-                format!("`{key}` ({label})")
-            }
-        };
-        push(
-            problems,
-            Severity::Error,
-            MISSING_GRAPHIC,
-            origin.location(path),
-            format!(
-                "{subject} refers to graphic {number}, which does not exist in {}",
-                project.gfx_display_name(file)
-            ),
-        );
+    match graphic_entry_lookup(project, file, *number) {
+        GraphicLookup::Present => {}
+        GraphicLookup::MissingLibrary => {
+            missing_libraries.insert(file.to_owned());
+        }
+        GraphicLookup::MissingEntry => {
+            let label = graphic_field_label(field, presentation);
+            let subject = match origin {
+                Origin::Record { key, .. } | Origin::Attached { owner_key: key, .. } => {
+                    format!("`{key}` ({label})")
+                }
+            };
+            push(
+                problems,
+                Severity::Error,
+                MISSING_GRAPHIC,
+                origin.location(path),
+                format!(
+                    "{subject} refers to graphic {number}, which does not exist in {}",
+                    project.gfx_display_name(file)
+                ),
+            );
+        }
     }
 }
 
@@ -1316,6 +1443,7 @@ fn validate_doll_graphic(
     value: &Value,
     record: &Record,
     problems: &mut Vec<Problem>,
+    missing_libraries: &mut BTreeSet<String>,
 ) {
     let Value::Int(number) = value else {
         return;
@@ -1361,8 +1489,12 @@ fn validate_doll_graphic(
         }
     };
     for file in files {
-        if !graphic_entry_exists(project, file, *number) {
-            push(
+        match graphic_entry_lookup(project, file, *number) {
+            GraphicLookup::Present => {}
+            GraphicLookup::MissingLibrary => {
+                missing_libraries.insert(file.to_owned());
+            }
+            GraphicLookup::MissingEntry => push(
                 problems,
                 Severity::Error,
                 MISSING_GRAPHIC,
@@ -1371,7 +1503,7 @@ fn validate_doll_graphic(
                     "{subject} refers to graphic {number}, which does not exist in {}",
                     project.gfx_display_name(file)
                 ),
-            );
+            ),
         }
     }
 }
@@ -1507,6 +1639,7 @@ fn validate_type_value(
     value: &Value,
     path: &FieldPath,
     problems: &mut Vec<Problem>,
+    missing_libraries: &mut BTreeSet<String>,
 ) {
     match ty {
         FieldType::Int { min, max } => {
@@ -1587,13 +1720,23 @@ fn validate_type_value(
                         element,
                         &element_path,
                         problems,
+                        missing_libraries,
                     );
                 }
             }
         }
         FieldType::Struct(subfields) => {
             if let Value::Struct(inner) = value {
-                validate_fields(project, schema, origin, subfields, inner, path, problems);
+                validate_fields(
+                    project,
+                    schema,
+                    origin,
+                    subfields,
+                    inner,
+                    path,
+                    problems,
+                    missing_libraries,
+                );
             }
         }
     }
@@ -1607,12 +1750,16 @@ fn map_in_bounds(schema: &Schema, map: &MapDocument, x: i32, y: i32) -> bool {
     x >= 0 && y >= 0 && x <= map_width(map, schema) && y <= map_height(map, schema)
 }
 
-fn validate_maps(project: &Project, problems: &mut Vec<Problem>) {
+fn validate_maps(
+    project: &Project,
+    problems: &mut Vec<Problem>,
+    missing_libraries: &mut BTreeSet<String>,
+) {
     let Some(schema) = project.map_schema() else {
         return;
     };
     for (map_key, map) in &project.map_documents {
-        validate_map(project, schema, map_key, map, problems);
+        validate_map(project, schema, map_key, map, problems, missing_libraries);
     }
 }
 
@@ -1651,6 +1798,7 @@ fn validate_map(
     map_key: &Key,
     map: &MapDocument,
     problems: &mut Vec<Problem>,
+    missing_libraries: &mut BTreeSet<String>,
 ) {
     let width = map_width(map, schema);
     let height = map_height(map, schema);
@@ -1940,6 +2088,7 @@ fn validate_map(
     for layer_def in &map_schema.graphic_layers {
         let layer_name = &layer_def.key;
         let present = present_graphics.get(&layer_def.gfx);
+        let library_missing = !project.gfx_library_exists(&layer_def.gfx);
         let resource_present = |resource: i64| -> bool {
             u32::try_from(resource)
                 .ok()
@@ -1948,7 +2097,10 @@ fn validate_map(
         // Header fill field pre-fills every cell of this graphic layer.
         if let Some(fill_field) = layer_def.fill_field.as_deref() {
             let fill = crate::map_model::layer_fill_tile(map, layer_def);
-            if fill >= 1 {
+            if fill >= 1 && library_missing {
+                missing_libraries.insert(layer_def.gfx.clone());
+            }
+            if fill >= 1 && !library_missing {
                 let resource = i64::from(fill) + i64::from(layer_def.resource_offset);
                 if !resource_present(resource) {
                     let path = FieldPath::new(fill_field);
@@ -1986,7 +2138,10 @@ fn validate_map(
                         ),
                     );
                 }
-                if tile.graphic >= 1 {
+                if tile.graphic >= 1 && library_missing {
+                    missing_libraries.insert(layer_def.gfx.clone());
+                }
+                if tile.graphic >= 1 && !library_missing {
                     let resource = i64::from(tile.graphic) + i64::from(layer_def.resource_offset);
                     if !resource_present(resource) {
                         let entry = missing.entry(tile.graphic).or_insert((0, tile.x, row.y));
@@ -2035,21 +2190,28 @@ fn validate_map(
         };
         let presentation = field.presentation_for(&map.header);
         for role in &presentation.roles {
-            if let Role::Graphic(Some(file)) = role
-                && !graphic_entry_exists(project, file, *number)
-            {
-                let path = FieldPath::new(&field.name);
-                push(
-                    problems,
-                    Severity::Error,
-                    MISSING_GRAPHIC,
-                    map_location(map_key, None, None, &path),
-                    format!(
-                        "{} uses graphic {number}, which does not exist in {}",
-                        graphic_field_label(field, &presentation),
-                        project.gfx_display_name(file)
-                    ),
-                );
+            let Role::Graphic(Some(file)) = role else {
+                continue;
+            };
+            match graphic_entry_lookup(project, file, *number) {
+                GraphicLookup::Present => {}
+                GraphicLookup::MissingLibrary => {
+                    missing_libraries.insert(file.clone());
+                }
+                GraphicLookup::MissingEntry => {
+                    let path = FieldPath::new(&field.name);
+                    push(
+                        problems,
+                        Severity::Error,
+                        MISSING_GRAPHIC,
+                        map_location(map_key, None, None, &path),
+                        format!(
+                            "{} uses graphic {number}, which does not exist in {}",
+                            graphic_field_label(field, &presentation),
+                            project.gfx_display_name(file)
+                        ),
+                    );
+                }
             }
         }
     }
@@ -4003,6 +4165,12 @@ mod tests {
         use eostudio_egf::bitmap::BitmapFormat;
 
         let mut project = project();
+        let format = BitmapFormat::default_new();
+        // Existing libraries with an unrelated entry, so missing references
+        // are missing-entry errors rather than an absent-library warning.
+        for file in ["gfx023", "gfx021", "gfx024", "gfx003", "gfx004"] {
+            project.gfx_insert_png(file, 9999, Vec::new(), format.clone());
+        }
         let item_schema = project.schema("items").expect("items schema").clone();
         let mut item = blank_record(&item_schema);
         item.insert("name".to_owned(), Value::Str("Broken Sword".into()));
@@ -4104,7 +4272,6 @@ mod tests {
         );
 
         // Adding the referenced bitmaps clears the related problems.
-        let format = BitmapFormat::default_new();
         for (entry_id, resource) in [("gfx023", 109u32), ("gfx021", 141), ("gfx024", 107)] {
             project.gfx_insert_png(entry_id, resource, Vec::new(), format.clone());
         }
@@ -4120,6 +4287,104 @@ mod tests {
             .filter(|problem| problem.code == MISSING_GRAPHIC)
             .collect();
         assert!(remaining.is_empty(), "{remaining:?}");
+    }
+
+    #[test]
+    fn a_missing_graphics_library_is_one_warning_not_an_error_per_use() {
+        use eostudio_egf::bitmap::BitmapFormat;
+
+        let mut project = project();
+        let item_schema = project.schema("items").expect("items schema").clone();
+        for (name, graphic) in [("first_sword", 5), ("second_sword", 6)] {
+            let mut item = blank_record(&item_schema);
+            item.insert("name".to_owned(), Value::Str(name.into()));
+            item.insert("graphic_id".to_owned(), Value::Int(graphic));
+            project.insert_record("items", key(name), item);
+        }
+        let mut map = empty_map(10, 10);
+        map.header.insert("fill_tile".to_owned(), Value::Int(2));
+        let ground = map.graphic_layers.get_mut("ground").unwrap();
+        ground.rows.push(GraphicRow {
+            y: 4,
+            tiles: vec![
+                GraphicTile { x: 3, graphic: 7 },
+                GraphicTile { x: 4, graphic: 8 },
+            ],
+        });
+        map.graphic_layers
+            .get_mut("objects")
+            .unwrap()
+            .rows
+            .push(GraphicRow {
+                y: 5,
+                tiles: vec![GraphicTile { x: 6, graphic: 9 }],
+            });
+        project.insert_map_document(key("test_map"), map);
+
+        let found = problems(&project);
+        assert!(
+            !found.iter().any(|problem| problem.code == MISSING_GRAPHIC),
+            "no per-use missing-graphic errors while the libraries are absent: {found:?}"
+        );
+        let warnings: Vec<&Problem> = found
+            .iter()
+            .filter(|problem| problem.code == MISSING_GRAPHICS_LIBRARY)
+            .collect();
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        let library = |file: &str| {
+            warnings.iter().find(|problem| {
+                problem.location
+                    == Location::GfxLibrary {
+                        file: file.to_owned(),
+                    }
+            })
+        };
+        let tiles = library("gfx003").expect("one Map Tiles warning for fill and tiles");
+        assert_eq!(tiles.severity, Severity::Warning);
+        assert_eq!(
+            tiles.message,
+            "The graphics library Map Tiles is not in this project, so its graphics cannot be checked"
+        );
+        assert!(
+            library("gfx004").is_some_and(|problem| problem.message
+                == "The graphics library Map Objects is not in this project, so its graphics cannot be checked"),
+            "one Map Objects warning for all cells: {warnings:?}"
+        );
+        assert!(
+            library("gfx023").is_some_and(|problem| problem.message
+                == "The graphics library Map Items is not in this project, so its graphics cannot be checked"),
+            "one Map Items warning for both items: {warnings:?}"
+        );
+
+        // A library that exists but lacks one entry still reports an error.
+        project.gfx_insert_png("gfx023", 109, Vec::new(), BitmapFormat::default_new());
+        let after = problems(&project);
+        let errors: Vec<&Problem> = after
+            .iter()
+            .filter(|problem| problem.code == MISSING_GRAPHIC)
+            .collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].severity == Severity::Error
+                && matches!(
+                    &errors[0].location,
+                    Location::Record { table, key: record_key, path }
+                        if table == "items"
+                            && record_key == &key("second_sword")
+                            && path.as_str() == "graphic_id"
+                ),
+            "{errors:?}"
+        );
+        assert!(
+            !after.iter().any(|problem| {
+                problem.code == MISSING_GRAPHICS_LIBRARY
+                    && problem.location
+                        == Location::GfxLibrary {
+                            file: "gfx023".to_owned(),
+                        }
+            }),
+            "the warning disappears once Map Items exists"
+        );
     }
 
     #[test]

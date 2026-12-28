@@ -1,4 +1,5 @@
 use super::harness::*;
+use crate::outfit::{self, OutfitSettings, OutfitSlot};
 
 #[test]
 fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
@@ -620,16 +621,7 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     let _ = h.render();
     let _ = h.render();
-    let (
-        char_viewport,
-        direction_buttons,
-        pose_buttons,
-        gender_combo,
-        skin_combo,
-        hair_combo,
-        hair_colour_combo,
-        controls_panel,
-    ) = {
+    let (char_viewport, direction_buttons, pose_buttons, controls_panel, outfit_button) = {
         let editor = w2_editor(&h, &doc);
         let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
             panic!("item preview");
@@ -638,17 +630,22 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
             item.character_viewport,
             item.direction_buttons,
             item.pose_buttons,
-            item.gender_combo,
-            item.skin_combo,
-            item.hair_combo,
-            item.hair_colour_combo,
             item.controls_panel,
+            item.outfit_button,
         )
     };
     assert!(
         h.ui()[controls_panel].is_visible(),
-        "appearance controls visible"
+        "pose and outfit controls visible"
     );
+    h.click_widget(outfit_button);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().outfit_dialog.is_some(),
+        "Outfit... opens the Preview Outfit dialog"
+    );
+    close_outfit_dialog(&mut h);
     let mut current = h.ui()[char_viewport].renderer().scene().clone();
     assert!(
         !current.sprites.is_empty(),
@@ -731,33 +728,43 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         male: true,
     }));
     let _ = h.render();
-    assert_eq!(h.ui()[gender_combo].selection(), Some(1));
+    assert_eq!(
+        h.app().bitmaps.as_ref().unwrap().project_outfit().male,
+        Some(true)
+    );
     let male_scene = h.ui()[char_viewport].renderer().scene().clone();
     assert_ne!(male_scene, current, "male body renders differently");
     current = male_scene;
 
     // Skin rows come from the gfx008 StandSheet (12 skins in 0.3.29K, 7 in
     // the 0.0.28 art; `docs/rendering/actors.md` §2.2).
-    assert!(h.ui()[skin_combo].len() >= 7);
+    assert!(crate::gfx_preview::body_skins(&source) >= 7);
     h.send(Msg::Preview(PreviewMsg::ItemSkin {
         doc: doc.clone(),
         skin: 3,
     }));
     let _ = h.render();
-    assert_eq!(h.ui()[skin_combo].selection(), Some(3));
+    assert_eq!(h.app().bitmaps.as_ref().unwrap().project_outfit().skin, 3);
     let skin_scene = h.ui()[char_viewport].renderer().scene().clone();
     assert_ne!(skin_scene, current, "skin row changes the body crop");
     current = skin_scene;
 
     // Hair style and colour select layers from the gendered hair library
     // (`40*hair_style + 4*hair_color + 61`; `K/Sys_players.cpp:544`).
-    assert!(h.ui()[hair_combo].len() > 1);
     h.send(Msg::Preview(PreviewMsg::ItemHair {
         doc: doc.clone(),
         style: 1,
     }));
     let _ = h.render();
-    assert_eq!(h.ui()[hair_combo].selection(), Some(1));
+    assert_eq!(
+        h.app()
+            .bitmaps
+            .as_ref()
+            .unwrap()
+            .project_outfit()
+            .hair_style,
+        1
+    );
     let hair_scene = h.ui()[char_viewport].renderer().scene().clone();
     assert_ne!(hair_scene, current, "hair style adds hair layers");
     current = hair_scene;
@@ -766,7 +773,15 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         colour: 1,
     }));
     let _ = h.render();
-    assert_eq!(h.ui()[hair_colour_combo].selection(), Some(1));
+    assert_eq!(
+        h.app()
+            .bitmaps
+            .as_ref()
+            .unwrap()
+            .project_outfit()
+            .hair_color,
+        1
+    );
     let colour_scene = h.ui()[char_viewport].renderer().scene().clone();
     assert_ne!(colour_scene, current, "hair colour changes the hair sheet");
 
@@ -873,4 +888,959 @@ fn r3_paint_hat_item_with_hair_style_preview_screenshot() {
         "the item preview draws the composed character cell"
     );
     save_app_screenshot(&mut h, "r3-paint-hat-item-hair.png");
+}
+
+pub(super) fn outfit_slot_candidates(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+    slot: OutfitSlot,
+) -> Vec<Key> {
+    let Some(schema) = project.schema("items") else {
+        return Vec::new();
+    };
+    let Some(items) = project.tables.get("items") else {
+        return Vec::new();
+    };
+    let mut keys: Vec<&Key> = items.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    let mut out = Vec::new();
+    for key in keys {
+        let Some(record) = items.get(key) else {
+            continue;
+        };
+        if project.item_paperdoll(record) != Some(slot.sheet_kind()) {
+            continue;
+        }
+        let Some(doll) = eostudio_render::doll_from_item(record, schema, slot.equip_slot()) else {
+            continue;
+        };
+        if doll.value <= 0 {
+            continue;
+        }
+        let equipment = OutfitSettings::default().equipment(project, Some(doll));
+        let sprites = eostudio_render::character_sprites(
+            eostudio_render::Appearance::default(),
+            equipment,
+            Direction::Down,
+            eostudio_render::CharacterAction::Stand,
+            0,
+            (0, 0),
+            source,
+        );
+        if sprites
+            .iter()
+            .any(|sprite| source.size(sprite.src).is_some())
+        {
+            out.push(key.clone());
+        }
+    }
+    out
+}
+
+fn outfit_button_for_item(h: &Harness<App>, doc: &DocKey) -> bevel::Handle<Button<Msg>> {
+    let editor = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("open item editor");
+    let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
+        panic!("item preview");
+    };
+    item.outfit_button
+}
+
+fn open_outfit_dialog_with_button(h: &mut Harness<App>, doc: &DocKey) -> bevel::FormId {
+    if let Some(dialog) = h.app().outfit_dialog.as_ref() {
+        return dialog.form;
+    }
+    let button = outfit_button_for_item(h, doc);
+    h.click_widget(button);
+    let _ = h.render();
+    let _ = h.render();
+    h.app()
+        .outfit_dialog
+        .as_ref()
+        .expect("Preview Outfit dialog opens")
+        .form
+}
+
+fn close_outfit_dialog(h: &mut Harness<App>) {
+    if h.app().outfit_dialog.is_some() {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        let _ = h.render();
+    }
+    assert!(
+        h.app().outfit_dialog.is_none(),
+        "Preview Outfit dialog closes"
+    );
+}
+
+pub(super) fn pick_outfit_with_picker(
+    h: &mut Harness<App>,
+    doc: &DocKey,
+    project: &Project,
+    slot: OutfitSlot,
+    key: &Key,
+) {
+    let opened = h.app().outfit_dialog.is_none();
+    let _ = open_outfit_dialog_with_button(h, doc);
+    h.send(Msg::Preview(PreviewMsg::ItemOutfitPick {
+        doc: doc.clone(),
+        slot,
+    }));
+    let _ = h.render();
+    let entries = h
+        .app()
+        .outfit_dialog
+        .as_ref()
+        .expect("Preview Outfit dialog open")
+        .pick_entries
+        .clone();
+    assert!(entries.len() > 1, "outfit picker lists items for {slot:?}");
+    for entry in entries.iter().skip(1) {
+        let entry_key = entry.key.as_ref().expect("item row");
+        assert!(
+            outfit::item_matches_slot(project, slot, entry_key),
+            "outfit picker for {slot:?} lists only matching schema slot items"
+        );
+    }
+    let index = entries
+        .iter()
+        .position(|entry| entry.key.as_ref() == Some(key))
+        .unwrap_or_else(|| panic!("{slot:?} picker contains {}", key.as_str()));
+    h.send(Msg::Preview(PreviewMsg::ItemOutfitPicked {
+        doc: doc.clone(),
+        row: index,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    if opened {
+        close_outfit_dialog(h);
+    }
+}
+
+#[test]
+fn r6_outfit_picks_each_piece_with_normal_picker_and_clear() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r6-outfit-pieces", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r6_outfit_picks_each_piece_with_normal_picker_and_clear: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let candidates: Vec<(OutfitSlot, Vec<Key>)> = OutfitSlot::ALL
+        .iter()
+        .map(|slot| (*slot, outfit_slot_candidates(&project, &source, *slot)))
+        .collect();
+    for (slot, keys) in &candidates {
+        assert!(!keys.is_empty(), "test data has an item for {slot:?}");
+    }
+    let base_slot = OutfitSlot::Armor;
+    let base_key = candidates[base_slot.index()].1[0].clone();
+    let doc = m47_v1_open_record(&mut h, "items", &base_key);
+    let _ = h.render();
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    let (character_viewport, outfit_button) = {
+        let editor = w2_editor(&h, &doc);
+        let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
+            panic!("item preview");
+        };
+        (item.character_viewport, item.outfit_button)
+    };
+    assert!(h.ui()[outfit_button].is_visible());
+    let initial_scene = h.ui()[character_viewport].renderer().scene().clone();
+    assert!(
+        initial_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+    );
+    let project_key = h.app().current_project_key.clone().expect("project key");
+
+    let mut current_scene = initial_scene.clone();
+    for slot in [
+        OutfitSlot::Hat,
+        OutfitSlot::Boots,
+        OutfitSlot::Weapon,
+        OutfitSlot::Shield,
+    ] {
+        let key = candidates[slot.index()].1[0].clone();
+        pick_outfit_with_picker(&mut h, &doc, &project, slot, &key);
+        assert_eq!(source.project_outfit().key(slot), Some(&key));
+        assert_eq!(
+            h.app().settings.outfit_for(&project_key).key(slot),
+            Some(&key)
+        );
+        let scene = h.ui()[character_viewport].renderer().scene().clone();
+        assert_ne!(
+            scene, current_scene,
+            "{slot:?} picker choice changes the worn character"
+        );
+        current_scene = scene;
+    }
+
+    // The saved outfit belongs to this project and round-trips through the
+    // local settings file.
+    let saved = source.project_outfit();
+    assert_eq!(h.app().settings.outfit_for(&project_key), saved);
+    assert_eq!(Settings::load().outfit_for(&project_key), saved);
+    assert!(saved.hat.is_some() && saved.boots.is_some());
+    assert!(saved.weapon.is_some() && saved.shield.is_some());
+
+    // Appearance is part of the per-project outfit and updates live too.
+    h.send(Msg::Preview(PreviewMsg::ItemGender {
+        doc: doc.clone(),
+        male: true,
+    }));
+    h.send(Msg::Preview(PreviewMsg::ItemSkin {
+        doc: doc.clone(),
+        skin: 1,
+    }));
+    h.send(Msg::Preview(PreviewMsg::ItemHair {
+        doc: doc.clone(),
+        style: 1,
+    }));
+    h.send(Msg::Preview(PreviewMsg::ItemHairColour {
+        doc: doc.clone(),
+        colour: 1,
+    }));
+    let _ = h.render();
+    let with_appearance = source.project_outfit();
+    assert_eq!(with_appearance.male, Some(true));
+    assert_eq!(with_appearance.skin, 1);
+    assert_eq!(with_appearance.hair_style, 1);
+    assert_eq!(with_appearance.hair_color, 1);
+    assert_eq!(h.app().settings.outfit_for(&project_key), with_appearance);
+    assert_eq!(Settings::load().outfit_for(&project_key), with_appearance);
+    assert_ne!(
+        h.ui()[character_viewport].renderer().scene(),
+        &current_scene,
+        "appearance changes update the preview"
+    );
+
+    // Clear returns to the piece alone and forgets the project outfit.
+    h.send(Msg::Preview(PreviewMsg::ItemOutfitClear {
+        doc: doc.clone(),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(source.project_outfit(), OutfitSettings::default());
+    assert_eq!(
+        h.app().settings.outfit_for(&project_key),
+        OutfitSettings::default()
+    );
+    assert_eq!(
+        Settings::load().outfit_for(&project_key),
+        OutfitSettings::default()
+    );
+    assert_eq!(
+        h.ui()[character_viewport].renderer().scene(),
+        &initial_scene
+    );
+    assert_editor_layout_fits(&mut h, &doc, "r6 outfit pieces");
+}
+
+#[test]
+fn r6_outfit_piece_updates_live_for_every_equipment_slot() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r6-outfit-live", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r6_outfit_piece_updates_live_for_every_equipment_slot: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let schema = project.schema("items").expect("items schema");
+    let candidates: Vec<(OutfitSlot, Vec<Key>)> = OutfitSlot::ALL
+        .iter()
+        .map(|slot| (*slot, outfit_slot_candidates(&project, &source, *slot)))
+        .collect();
+    for (slot, keys) in &candidates {
+        assert!(!keys.is_empty(), "test data has an item for {slot:?}");
+    }
+    for slot in OutfitSlot::ALL {
+        let key = candidates[slot.index()].1[0].clone();
+        let doc = m47_v1_open_record(&mut h, "items", &key);
+        let _ = h.render();
+        let _ = h.render();
+        h.send(Msg::Preview(PreviewMsg::ItemOutfitClear {
+            doc: doc.clone(),
+        }));
+        let _ = h.render();
+        let character_viewport = {
+            let editor = w2_editor(&h, &doc);
+            let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
+                panic!("item preview");
+            };
+            item.character_viewport
+        };
+        let single_scene = h.ui()[character_viewport].renderer().scene().clone();
+        let other_slot = OutfitSlot::ALL[(slot.index() + 1) % OutfitSlot::ALL.len()];
+        let other_key = candidates[other_slot.index()].1[0].clone();
+        pick_outfit_with_picker(&mut h, &doc, &project, other_slot, &other_key);
+        let outfit_scene = h.ui()[character_viewport].renderer().scene().clone();
+        assert_ne!(
+            outfit_scene, single_scene,
+            "choosing {other_slot:?} changes the {slot:?} preview"
+        );
+
+        let current = h
+            .app()
+            .open
+            .as_ref()
+            .expect("project")
+            .project
+            .tables
+            .get("items")
+            .and_then(|items| items.get(&key))
+            .cloned()
+            .expect("current item");
+        let field = project
+            .item_doll_field(&current)
+            .expect("schema doll_field for equipment type")
+            .to_owned();
+        let old_value = match current.get(&field) {
+            Some(Value::Int(value)) => *value,
+            other => panic!("doll value: {other:?}"),
+        };
+        let new_value = candidates[slot.index()]
+            .1
+            .iter()
+            .filter_map(|candidate| {
+                let record = project.tables.get("items")?.get(candidate)?;
+                eostudio_render::doll_from_item(record, schema, slot.equip_slot())
+                    .map(|doll| doll.value)
+            })
+            .find(|value| *value != old_value)
+            .unwrap_or(old_value + 1);
+        h.send(Msg::Editor(EditorMsg::Int {
+            doc: doc.clone(),
+            path: FieldPath::new(field),
+            value: new_value,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        let edited_scene = h.ui()[character_viewport].renderer().scene().clone();
+        assert_ne!(
+            edited_scene, outfit_scene,
+            "editing the {slot:?} piece updates its preview live with the outfit"
+        );
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+        let _ = h.render();
+        assert_eq!(
+            h.ui()[character_viewport].renderer().scene(),
+            &outfit_scene,
+            "undo restores the {slot:?} preview live"
+        );
+    }
+}
+
+#[test]
+fn r6_outfit_settings_round_trip_per_project() {
+    let hat = Key::new("travel_hat").expect("test key");
+    let mut settings = Settings::default();
+    let outfit = OutfitSettings {
+        hat: Some(hat.clone()),
+        male: Some(true),
+        skin: 2,
+        hair_style: 1,
+        hair_color: 3,
+        ..OutfitSettings::default()
+    };
+    settings.set_outfit("project-a", outfit.clone());
+    assert_eq!(settings.outfit_for("project-a"), outfit);
+    assert_eq!(settings.outfit_for("project-b"), OutfitSettings::default());
+    let text = toml::to_string(&settings).expect("serialise settings");
+    let loaded: Settings = toml::from_str(&text).expect("parse settings");
+    assert_eq!(loaded.outfit_for("project-a"), outfit);
+    assert_eq!(loaded.outfit_for("project-b"), OutfitSettings::default());
+    settings.set_outfit("project-a", OutfitSettings::default());
+    assert!(settings.project_outfits.is_empty());
+}
+
+#[test]
+fn r6_outfit_screenshots_both_sizes() {
+    for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r6-outfit-shot-{size}"), width, height)
+        else {
+            eprintln!("skipping r6_outfit_screenshots_both_sizes: test data is missing");
+            return;
+        };
+        let source = h.app().bitmaps.clone().expect("bitmap source");
+        let candidates: Vec<(OutfitSlot, Vec<Key>)> = OutfitSlot::ALL
+            .iter()
+            .map(|slot| (*slot, outfit_slot_candidates(&project, &source, *slot)))
+            .collect();
+        let base_slot = OutfitSlot::Armor;
+        let base_key = candidates[base_slot.index()].1[0].clone();
+        let doc = m47_v1_open_record(&mut h, "items", &base_key);
+        let _ = h.render();
+        let _ = h.render();
+        w2_settle_thumbs(&mut h);
+        for slot in [
+            OutfitSlot::Hat,
+            OutfitSlot::Boots,
+            OutfitSlot::Weapon,
+            OutfitSlot::Shield,
+        ] {
+            let key = candidates[slot.index()].1[0].clone();
+            pick_outfit_with_picker(&mut h, &doc, &project, slot, &key);
+        }
+        h.send(Msg::Preview(PreviewMsg::ItemGender {
+            doc: doc.clone(),
+            male: true,
+        }));
+        h.send(Msg::Preview(PreviewMsg::ItemSkin {
+            doc: doc.clone(),
+            skin: 1,
+        }));
+        h.send(Msg::Preview(PreviewMsg::ItemHair {
+            doc: doc.clone(),
+            style: 1,
+        }));
+        h.send(Msg::Preview(PreviewMsg::ItemHairColour {
+            doc: doc.clone(),
+            colour: 1,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        assert_editor_layout_fits(&mut h, &doc, &format!("r6 outfit {size}"));
+        let (outfit_button, preview_group) = {
+            let editor = w2_editor(&h, &doc);
+            let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
+                panic!("item preview");
+            };
+            (item.outfit_button, item.group)
+        };
+        h.click_widget(outfit_button);
+        let _ = h.render();
+        let _ = h.render();
+        let dialog_form = h
+            .app()
+            .outfit_dialog
+            .as_ref()
+            .expect("Preview Outfit dialog open")
+            .form;
+        let dialog_rect = h.form_rect(dialog_form).expect("dialog rect");
+        let group_rect = h.widget_rect(preview_group).expect("preview group rect");
+        assert!(
+            dialog_rect.x >= group_rect.right()
+                || dialog_rect.right() <= group_rect.x
+                || dialog_rect.y >= group_rect.bottom()
+                || dialog_rect.bottom() <= group_rect.y,
+            "dialog {dialog_rect:?} opens beside preview {group_rect:?}, never over it"
+        );
+        save_app_screenshot(&mut h, &format!("r6-outfit-{size}.png"));
+
+        h.send(Msg::Preview(PreviewMsg::ItemOutfitPick {
+            doc: doc.clone(),
+            slot: OutfitSlot::Hat,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r6-outfit-picker-{size}.png"));
+        h.send(Msg::Preview(PreviewMsg::ItemOutfitPickCancelled {
+            doc: doc.clone(),
+        }));
+        let _ = h.render();
+        close_outfit_dialog(&mut h);
+    }
+}
+
+#[test]
+fn r6_outfit_kept_per_project_loads_on_reopen() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r6_outfit_kept_per_project_loads_on_reopen: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r6_outfit_kept_per_project_loads_on_reopen: client data is missing");
+        return;
+    };
+    let temp = TempDir::new("r6-outfit-reopen");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let schema = project.schema("items").expect("items schema");
+    let candidate = |slot: OutfitSlot| -> Key {
+        let mut keys: Vec<&Key> = project.tables["items"].keys().collect();
+        keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        keys.into_iter()
+            .find(|key| {
+                let Some(record) = project.tables["items"].get(*key) else {
+                    return false;
+                };
+                project.item_paperdoll(record) == Some(slot.sheet_kind())
+                    && eostudio_render::doll_from_item(record, schema, slot.equip_slot())
+                        .is_some_and(|doll| doll.value > 0)
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("test project has an item for {slot:?}"))
+    };
+    let base_key = candidate(OutfitSlot::Armor);
+    let hat_key = candidate(OutfitSlot::Hat);
+    let mut outfit = OutfitSettings::default();
+    outfit.set(OutfitSlot::Hat, Some(hat_key.clone()));
+    outfit.male = Some(true);
+    outfit.skin = 2;
+    outfit.hair_style = 1;
+    outfit.hair_color = 2;
+    let project_key = Settings::project_key(&project_dir);
+    let mut settings = Settings {
+        reopen_last_project: false,
+        ..Settings::default()
+    };
+    settings.set_outfit(&project_key, outfit.clone());
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(&settings).expect("serialise settings"),
+    )
+    .expect("seed settings");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    assert_eq!(
+        source.project_outfit(),
+        outfit,
+        "saved project outfit loads when the project reopens"
+    );
+    let doc = m47_v1_open_record(&mut h, "items", &base_key);
+    let _ = h.render();
+    let _ = h.render();
+    let (character_viewport, state_gender, state_appearance) = {
+        let editor = w2_editor(&h, &doc);
+        let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
+            panic!("item preview");
+        };
+        let state = item.state.borrow();
+        (item.character_viewport, state.gender, state.appearance)
+    };
+    assert_eq!(state_gender, eostudio_render::Gender::Male);
+    assert_eq!(state_appearance.skin, 2);
+    assert_eq!(state_appearance.hair_style, 1);
+    assert_eq!(state_appearance.hair_color, 2);
+    assert_eq!(
+        source.project_outfit().key(OutfitSlot::Hat),
+        Some(&hat_key),
+        "saved hat stays selected"
+    );
+    let scene = h.ui()[character_viewport].renderer().scene();
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
+        "reopened preview draws the saved outfit"
+    );
+}
+
+fn choose_combo_with_keyboard(
+    h: &mut Harness<App>,
+    combo: bevel::Handle<bevel::ComboBox<Msg>>,
+    target_row: usize,
+) {
+    assert!(h.has_focus(combo), "combo has keyboard focus");
+    h.press_key(InputKey::F(4), Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.ui()[combo].is_dropped_down(), "F4 drops the combo list");
+    h.press_key(InputKey::Home, Modifiers::NONE);
+    for _ in 0..target_row {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+    }
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        !h.ui()[combo].is_dropped_down(),
+        "Enter commits the combo choice"
+    );
+}
+
+#[test]
+fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r6-outfit-dialog", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let candidates: Vec<(OutfitSlot, Vec<Key>)> = OutfitSlot::ALL
+        .iter()
+        .map(|slot| (*slot, outfit_slot_candidates(&project, &source, *slot)))
+        .collect();
+    for (slot, keys) in &candidates {
+        assert!(!keys.is_empty(), "test data has an item for {slot:?}");
+    }
+    let base_slot = OutfitSlot::Armor;
+    let base_key = candidates[base_slot.index()].1[0].clone();
+    let doc = m47_v1_open_record(&mut h, "items", &base_key);
+    let _ = h.render();
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    let (character_viewport, outfit_button, preview_group) = {
+        let editor = w2_editor(&h, &doc);
+        let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
+            panic!("item preview");
+        };
+        (item.character_viewport, item.outfit_button, item.group)
+    };
+    let host = w2_editor(&h, &doc).preview_host.expect("preview host");
+    let host_rect = h.widget_rect(host).expect("preview host rect");
+    assert!(
+        host_rect.height <= 170,
+        "preview area keeps its old compact height: {host_rect:?}"
+    );
+    let initial_scene = h.ui()[character_viewport].renderer().scene().clone();
+
+    // Reach Outfit... and open the Preview Outfit dialog using only the keyboard.
+    let mut tabs = 0;
+    while !h.has_focus(outfit_button) && tabs < 500 {
+        h.press_key(InputKey::Tab, Modifiers::NONE);
+        tabs += 1;
+    }
+    assert!(
+        h.has_focus(outfit_button),
+        "Tab reaches Outfit... (stopped after {tabs} tabs)"
+    );
+    h.press_key(InputKey::Space, Modifiers::NONE);
+    let _ = h.render();
+    let _ = h.render();
+    let (dialog_form, gender, skin, hair, colour, clear, pieces) = {
+        let dialog = h
+            .app()
+            .outfit_dialog
+            .as_ref()
+            .expect("Preview Outfit dialog opens");
+        (
+            dialog.form,
+            dialog.gender,
+            dialog.skin,
+            dialog.hair,
+            dialog.colour,
+            dialog.clear,
+            dialog.pieces.clone(),
+        )
+    };
+    let initial_gender = h.ui()[gender].selection();
+    let initial_hair_row = h.ui()[hair].selection();
+    assert!(
+        h.has_focus(gender),
+        "dialog opens with keyboard focus on the Gender combo"
+    );
+    for (combo, name) in [
+        (gender, "Gender"),
+        (skin, "Skin"),
+        (hair, "Hair"),
+        (colour, "Colour"),
+    ] {
+        let accessible = h.accessible(combo).expect("combo accessible info");
+        assert_eq!(accessible.role, bevel::Role::ComboBox, "{name} role");
+        assert_eq!(accessible.name, name, "{name} accessible name");
+    }
+    let group_rect = h.widget_rect(preview_group).expect("preview group rect");
+    let dialog_rect = h.form_rect(dialog_form).expect("dialog rect");
+    assert!(
+        dialog_rect.x >= group_rect.right()
+            || dialog_rect.right() <= group_rect.x
+            || dialog_rect.y >= group_rect.bottom()
+            || dialog_rect.bottom() <= group_rect.y,
+        "dialog {dialog_rect:?} opens beside preview {group_rect:?}, never over it"
+    );
+    // The edited Armor piece is a greyed "this item" field.
+    let armor = &pieces[OutfitSlot::Armor.index()];
+    assert_eq!(h.ui()[armor.none].caption(), "this item");
+    assert!(!h.ui()[armor.none].is_enabled(), "this item is greyed");
+    assert!(
+        !h.ui()[armor.frame].is_enabled(),
+        "this item frame is greyed"
+    );
+    assert!(!h.ui()[armor.focus].is_visible());
+    assert!(!h.ui()[armor.link].is_visible());
+
+    let mut current = initial_scene.clone();
+    let target_gender = usize::from(initial_gender == Some(0));
+    choose_combo_with_keyboard(&mut h, gender, target_gender);
+    assert_eq!(source.project_outfit().male, Some(target_gender == 1));
+    assert!(
+        h.app().outfit_dialog.is_some(),
+        "appearance change keeps the dialog open"
+    );
+    let scene = h.ui()[character_viewport].renderer().scene().clone();
+    assert_ne!(
+        scene, current,
+        "gender changes the preview behind the dialog"
+    );
+    current = scene;
+
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.has_focus(skin), "Tab reaches Skin");
+    choose_combo_with_keyboard(&mut h, skin, 1);
+    assert_eq!(source.project_outfit().skin, 1);
+    let scene = h.ui()[character_viewport].renderer().scene().clone();
+    assert_ne!(scene, current, "skin changes the preview behind the dialog");
+    current = scene;
+
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.has_focus(hair), "Tab reaches Hair");
+    choose_combo_with_keyboard(&mut h, hair, 1);
+    assert_ne!(
+        h.ui()[hair].selection(),
+        initial_hair_row,
+        "hair choice changes"
+    );
+    assert!(source.project_outfit().hair_style > 0);
+    let scene = h.ui()[character_viewport].renderer().scene().clone();
+    assert_ne!(scene, current, "hair changes the preview behind the dialog");
+    current = scene;
+
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.has_focus(colour), "Tab reaches Colour");
+    choose_combo_with_keyboard(&mut h, colour, 1);
+    assert_eq!(source.project_outfit().hair_color, 1);
+    let scene = h.ui()[character_viewport].renderer().scene().clone();
+    assert_ne!(
+        scene, current,
+        "hair colour changes the preview behind the dialog"
+    );
+    current = scene;
+
+    // Tab skips the disabled edited piece and reaches the Hat picker field.
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    let _ = h.render();
+    let hat = &pieces[OutfitSlot::Hat.index()];
+    assert!(
+        h.has_focus(hat.focus),
+        "Tab skips this item and reaches the Hat field"
+    );
+    assert_eq!(
+        h.accessible(hat.focus).expect("hat accessible").name,
+        "Hat piece"
+    );
+    let hat_keys = &candidates[OutfitSlot::Hat.index()].1;
+    let (hat_key, hat_name) = hat_keys
+        .iter()
+        .find_map(|key| {
+            let name = crate::display::record_name(&project, "items", key);
+            let count = hat_keys
+                .iter()
+                .filter(|other| crate::display::record_name(&project, "items", other) == name)
+                .count();
+            (count == 1).then(|| (key.clone(), name))
+        })
+        .expect("a uniquely named hat item");
+    h.press_key(InputKey::Space, Modifiers::NONE);
+    let _ = h.render();
+    let dialog_picker = h.app().outfit_dialog.as_ref().expect("dialog open").picker;
+    assert!(
+        h.ui()[dialog_picker].is_open(),
+        "Space on Hat opens the normal record picker"
+    );
+    h.type_text(&hat_name);
+    let _ = h.render();
+    h.press_key(InputKey::Home, Modifiers::NONE);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(source.project_outfit().key(OutfitSlot::Hat), Some(&hat_key));
+    assert!(
+        h.app().outfit_dialog.is_some(),
+        "picking a piece keeps the dialog open"
+    );
+    assert!(
+        h.has_focus(hat.focus),
+        "focus returns to the Hat field after picking"
+    );
+    let hat_link =
+        h.app().outfit_dialog.as_ref().expect("dialog open").pieces[OutfitSlot::Hat.index()].link;
+    assert_eq!(
+        h.ui()[hat_link].caption(),
+        hat_name,
+        "the Hat field shows the picked item name"
+    );
+    assert!(h.ui()[hat_link].is_visible());
+    let scene = h.ui()[character_viewport].renderer().scene().clone();
+    assert_ne!(scene, current, "picked Hat shows in the preview at once");
+
+    // Tab to Clear and press it from the keyboard.
+    let mut tabs = 0;
+    while !h.has_focus(clear) && tabs < 20 {
+        h.press_key(InputKey::Tab, Modifiers::NONE);
+        tabs += 1;
+    }
+    assert!(h.has_focus(clear), "Tab reaches Clear");
+    h.press_key(InputKey::Space, Modifiers::NONE);
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(source.project_outfit(), OutfitSettings::default());
+    assert!(
+        h.app().outfit_dialog.is_some(),
+        "Clear keeps the dialog open"
+    );
+    assert_eq!(
+        h.ui()[character_viewport].renderer().scene(),
+        &initial_scene,
+        "Clear shows the edited piece alone again at once"
+    );
+    let (clear_after, hat_link, hat_none) = {
+        let dialog = h.app().outfit_dialog.as_ref().expect("dialog open");
+        let hat = &dialog.pieces[OutfitSlot::Hat.index()];
+        (dialog.clear, hat.link, hat.none)
+    };
+    assert!(
+        !h.ui()[clear_after].is_enabled(),
+        "Clear is greyed when the outfit is already empty"
+    );
+    assert!(!h.ui()[hat_link].is_visible());
+    assert_eq!(h.ui()[hat_none].caption(), "(none)");
+
+    // Escape closes and returns focus to Outfit...; Enter closes too.
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.app().outfit_dialog.is_none(), "Escape closes the dialog");
+    assert!(
+        h.has_focus(outfit_button),
+        "focus returns to Outfit... after Escape"
+    );
+    h.press_key(InputKey::Space, Modifiers::NONE);
+    let _ = h.render();
+    let _ = h.render();
+    let reopened_gender = h
+        .app()
+        .outfit_dialog
+        .as_ref()
+        .expect("dialog reopens")
+        .gender;
+    assert!(h.has_focus(reopened_gender));
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.app().outfit_dialog.is_none(), "Enter closes the dialog");
+    assert!(
+        h.has_focus(outfit_button),
+        "focus returns to Outfit... after Enter"
+    );
+    assert_editor_layout_fits(&mut h, &doc, "r6 outfit dialog");
+}
+
+#[test]
+fn r6_outfit_follows_rename_and_keeps_deleted_key_for_undo() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r6-outfit-rename", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r6_outfit_follows_rename_and_keeps_deleted_key_for_undo: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let base_key = outfit_slot_candidates(&project, &source, OutfitSlot::Armor)
+        .into_iter()
+        .next()
+        .expect("armour item");
+    let hat_key = outfit_slot_candidates(&project, &source, OutfitSlot::Hat)
+        .into_iter()
+        .next()
+        .expect("hat item");
+    let doc = m47_v1_open_record(&mut h, "items", &base_key);
+    let _ = h.render();
+    pick_outfit_with_picker(&mut h, &doc, &project, OutfitSlot::Hat, &hat_key);
+    assert_eq!(source.project_outfit().key(OutfitSlot::Hat), Some(&hat_key));
+    let project_key = h.app().current_project_key.clone().expect("project key");
+    let renamed = Key::new("renamed_hat").expect("key");
+    let command = edit::rename_key_command(
+        &h.app().open.as_ref().expect("open").project,
+        "items",
+        &hat_key,
+        &renamed,
+    )
+    .expect("rename command");
+    h.send(Msg::Command(CommandMsg::ApplyProjectForTest {
+        command,
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        source.project_outfit().key(OutfitSlot::Hat),
+        Some(&renamed),
+        "outfit follows the renamed item key"
+    );
+    assert_eq!(
+        h.app()
+            .settings
+            .outfit_for(&project_key)
+            .key(OutfitSlot::Hat),
+        Some(&renamed)
+    );
+    let command = edit::delete_record_command(
+        &h.app().open.as_ref().expect("open").project,
+        "items",
+        &renamed,
+    )
+    .expect("delete command");
+    h.send(Msg::Command(CommandMsg::ApplyProjectForTest {
+        command,
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        source.project_outfit().key(OutfitSlot::Hat),
+        Some(&renamed),
+        "deleting the item keeps its key in the outfit"
+    );
+    assert!(
+        outfit::item_display_name(
+            &h.app().open.as_ref().expect("open").project,
+            OutfitSlot::Hat,
+            &renamed
+        )
+        .is_none(),
+        "unknown key has no display name and shows as empty"
+    );
+    assert!(
+        outfit::resolve_item_doll(
+            &h.app().open.as_ref().expect("open").project,
+            OutfitSlot::Hat,
+            &renamed
+        )
+        .is_none(),
+        "unknown key resolves to an empty slot"
+    );
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        source.project_outfit().key(OutfitSlot::Hat),
+        Some(&renamed),
+        "undo restores the item because the key was kept"
+    );
+    assert!(
+        outfit::item_display_name(
+            &h.app().open.as_ref().expect("open").project,
+            OutfitSlot::Hat,
+            &renamed
+        )
+        .is_some(),
+        "undo makes the kept key resolve again"
+    );
 }

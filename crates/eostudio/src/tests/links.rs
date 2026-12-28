@@ -730,3 +730,226 @@ fn r3_links_import_summary_screenshots_both_sizes() {
         );
     }
 }
+
+#[test]
+fn r6_import_report_plain_words_screenshots_both_sizes() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r6_import_report: server test data is missing");
+        return;
+    };
+    for (width, height, label) in [(1024u32, 768u32, "1024x768"), (1920, 1080, "1920x1080")] {
+        let temp = TempDir::new(&format!("r6-import-report-{label}"));
+        let config = temp.path.join("config");
+        fs::create_dir_all(&config).expect("config dir");
+        let target = temp.path.join("imported");
+        let _hooks = TestHooks::set(Some(config), None);
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        h.send(Msg::Menu(MenuMsg::ImportProject));
+        let _ = h.render();
+        let (target_edit, name_edit, ok) = {
+            let dialog = h.app().import_dialog.as_ref().expect("import dialog");
+            (dialog.target_edit, dialog.name_edit, dialog.ok)
+        };
+        let target_text = target.to_string_lossy().into_owned();
+        h.ui()[target_edit].set_text(&target_text);
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::ImportProjectFolder(target_text),
+        ));
+        h.ui()[name_edit].set_text("Imported World");
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::ImportProjectName("Imported World".to_owned()),
+        ));
+        h.send(Msg::Work(
+            crate::dialogs::messages::WorkMsg::ImportAddPaths(vec![server.clone()]),
+        ));
+        let _ = h.render();
+        h.click_widget(ok);
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !(h
+            .app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.path == target)
+            && h.app().import_dialog.is_none()
+            && h.app().build_state.active_token.is_none())
+        {
+            assert!(Instant::now() < deadline, "{label}: import did not finish");
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !h
+            .app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::LossReport && document.loss.is_some())
+        {
+            assert!(
+                Instant::now() < deadline,
+                "{label}: import report did not open"
+            );
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+
+        let (
+            summary,
+            summary_handle,
+            import_lines,
+            list_handle,
+            skipped_link,
+            skipped_panel,
+            skipped_list,
+            details_link,
+            details_panel,
+            details_memo,
+        ) = {
+            let loss = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == DocKey::LossReport)
+                .and_then(|document| document.loss.as_ref())
+                .expect("loss report");
+            (
+                loss.content.import.clone().expect("plain import summary"),
+                loss.summary,
+                loss.import_lines.expect("plain lines"),
+                loss.list,
+                loss.skipped_link.expect("skipped link"),
+                loss.skipped_panel.expect("skipped panel"),
+                loss.skipped_list.expect("skipped list"),
+                loss.details_link.expect("details link"),
+                loss.details_panel.expect("details panel"),
+                loss.details_memo.expect("details memo"),
+            )
+        };
+        assert!(
+            summary.incoming.iter().any(|entry| entry == "490 items"),
+            "incoming lists items: {:?}",
+            summary.incoming
+        );
+        assert!(
+            summary.incoming.iter().any(|entry| entry == "302 NPCs")
+                && summary.incoming.iter().any(|entry| entry == "282 maps"),
+            "incoming lists NPCs and maps: {:?}",
+            summary.incoming
+        );
+        assert!(
+            summary.incoming.iter().any(|entry| entry == "8 classes"),
+            "incoming lists classes: {:?}",
+            summary.incoming
+        );
+        assert!(
+            !summary.incoming.iter().any(|entry| entry.contains('=')),
+            "incoming is plain words, not raw counts: {:?}",
+            summary.incoming
+        );
+        assert!(
+            summary.linked.starts_with("Linked ") || summary.linked.contains("already linked"),
+            "linked summary is plain: {}",
+            summary.linked
+        );
+        for label in ["shops", "quests", "inns"] {
+            assert!(
+                summary.linked.contains(label),
+                "linked summary names {label} records too: {}",
+                summary.linked
+            );
+        }
+        let conflicts_lower = summary.conflicts.to_lowercase();
+        assert!(
+            conflicts_lower.contains("added")
+                && conflicts_lower.contains("replaced")
+                && conflicts_lower.contains("kept"),
+            "conflicts say what was added, replaced and kept: {}",
+            summary.conflicts
+        );
+        let summary_caption = h.ui()[summary_handle].caption().to_owned();
+        assert!(
+            summary_caption.contains("Imported 490 items")
+                && !summary_caption.contains("no changes"),
+            "report heading says what came in: {summary_caption}"
+        );
+        let lines = h.ui()[import_lines].caption().to_owned();
+        assert!(
+            lines.contains(&summary.linked)
+                && lines.contains(&summary.conflicts)
+                && lines.contains("Nothing was lost"),
+            "report lines show linked, conflicts and losses: {lines}"
+        );
+        assert!(
+            !h.ui()[list_handle].is_visible(),
+            "no empty loss table when nothing was lost"
+        );
+
+        // Skipped files are a list to expand, with plain reasons.
+        assert!(
+            !summary.skipped.is_empty(),
+            "server folder has skipped files"
+        );
+        assert!(!h.ui()[skipped_panel].is_visible());
+        let caption = h.ui()[skipped_link].caption().replace('&', "");
+        assert!(
+            caption.starts_with("Show skipped files (") && !caption.contains('_'),
+            "skipped link caption: {caption}"
+        );
+        assert!(!h.ui()[details_panel].is_visible());
+        save_app_screenshot(&mut h, &format!("r6-import-report-{label}.png"));
+
+        h.click_widget(skipped_link);
+        let _ = h.render();
+        let _ = h.render();
+        let skipped_expanded = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::LossReport)
+            .and_then(|document| document.loss.as_ref())
+            .is_some_and(|loss| loss.skipped_expanded);
+        assert!(skipped_expanded);
+        assert!(h.ui()[skipped_panel].is_visible());
+        let skipped_rect = h
+            .widget_rect(skipped_panel)
+            .expect("expanded skipped panel visible");
+        assert!(
+            skipped_rect.height > 220,
+            "{label}: skipped list fills the page instead of four rows: {skipped_rect:?}"
+        );
+        assert_eq!(
+            h.ui()[skipped_link].caption().replace('&', ""),
+            "Hide skipped files"
+        );
+        for (index, item) in summary.skipped.iter().enumerate() {
+            let row = h.ui()[skipped_list].item(index);
+            assert_eq!(row.caption(), item.name);
+            assert!(
+                row.text(1).contains(&item.reason),
+                "skip reason is shown: {:?}",
+                row.text(1)
+            );
+        }
+        save_app_screenshot(&mut h, &format!("r6-import-report-skipped-{label}.png"));
+
+        h.click_widget(details_link);
+        let _ = h.render();
+        let _ = h.render();
+        let details_expanded = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::LossReport)
+            .and_then(|document| document.loss.as_ref())
+            .is_some_and(|loss| loss.details_expanded);
+        assert!(details_expanded);
+        assert!(h.ui()[details_panel].is_visible());
+        let details_text = h.ui()[details_memo].text();
+        assert!(
+            details_text.contains("counts:") && details_text.contains("items=490"),
+            "details hold the raw counts: {details_text}"
+        );
+        save_app_screenshot(&mut h, &format!("r6-import-report-details-{label}.png"));
+    }
+}

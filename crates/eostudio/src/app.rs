@@ -292,7 +292,7 @@ pub struct App {
     pub(crate) toolbar: Handle<ToolBar<Msg>>,
     /// Small "?" button at the right end of the main toolbar.
     pub(crate) help_button: Handle<bevel::Button<Msg>>,
-    pub(crate) status: Handle<StatusBar>,
+    pub(crate) status: Handle<StatusBar<Msg>>,
     pub(crate) default_layout: Option<DockLayout>,
     /// Last responsive default bottom height applied, so resizing only moves a
     /// dock that is still at the default instead of overriding a user drag.
@@ -335,6 +335,10 @@ pub struct App {
     pub(crate) schema_update_dialog: Option<dialogs::schema_update::SchemaUpdateDialog>,
     /// Open multi-record bulk editor for one record table.
     pub(crate) bulk_edit_dialog: Option<dialogs::bulk_edit::BulkEditDialog>,
+    /// The Compare With picker dialog, when open.
+    pub(crate) compare_pick: Option<dialogs::compare_pick::ComparePicker>,
+    /// The Preview Outfit dialog, when open.
+    pub(crate) outfit_dialog: Option<crate::outfit::OutfitDialog>,
     pub(crate) folder_pick: Option<dialogs::folder::FolderPick>,
     pub(crate) loss_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) build_state: crate::shell::build::BuildState,
@@ -629,6 +633,8 @@ impl Application for App {
             settings_dialog: None,
             schema_update_dialog: None,
             bulk_edit_dialog: None,
+            compare_pick: None,
+            outfit_dialog: None,
             folder_pick: None,
             loss_file_dialog: None,
             build_state: crate::shell::build::BuildState::new(),
@@ -984,6 +990,8 @@ impl App {
             Msg::Watch(message) => crate::watch::handle_watch_message(self, ui, message),
             Msg::Git(message) => git_panel::handle_message(self, ui, message),
             Msg::Work(message) => self.handle_work_message(ui, message),
+            Msg::Status(message) => self.handle_status_message(ui, message),
+            Msg::Compare(message) => self.handle_compare_message(ui, message),
             Msg::Recovery(message) => crate::recovery::handle_message(self, ui, message),
         }
         self.capture_focused_document(ui);
@@ -1131,6 +1139,9 @@ impl App {
                     }
                     self.quest_focused
                         .store(self.documents[index].quest.is_some(), Ordering::Relaxed);
+                    if matches!(key, DocKey::Compare { .. }) {
+                        crate::compare_doc::refresh_compare_document(self, ui, &key);
+                    }
                     // A click inside a document that already received focus should keep
                     // that control focused; tab clicks and Ctrl+Tab focus the document's
                     // first field.
@@ -2353,6 +2364,7 @@ impl App {
     pub(crate) fn open_project(&mut self, ui: &mut Ui<Msg>, path: PathBuf) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::status::clear_build_links(ui, self.status);
         let path = if path.is_absolute() {
             path
         } else if let Ok(cwd) = std::env::current_dir() {
@@ -2424,6 +2436,7 @@ impl App {
     pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::status::clear_build_links(ui, self.status);
         crate::shell::badges::update_output(self, ui);
         self.pending_after_save = None;
         if let Some(form) = self.open_error_form.take() {
@@ -2521,6 +2534,7 @@ impl App {
         {
             bitmaps.set_map_schema(schema);
         }
+        bitmaps.set_project_outfit(self.settings.outfit_for(&project_key));
         self.bitmaps = Some(bitmaps);
         self.watch.attach(ui, Path::new(&path));
         // The notes are taken after the new project is installed, and via the
@@ -2741,6 +2755,7 @@ impl App {
     pub(crate) fn after_project_reloaded(&mut self, ui: &mut Ui<Msg>) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::status::clear_build_links(ui, self.status);
         self.pending_after_save = None;
         self.pending_after_save_excluded.clear();
         if let Some(dialog) = self.changed_on_disk_dialog.take() {
@@ -2843,6 +2858,7 @@ impl App {
     fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::status::clear_build_links(ui, self.status);
         crate::shell::badges::update_output(self, ui);
         self.pending_after_save = None;
         crate::recovery::end_session(self, ui);
@@ -2864,6 +2880,9 @@ impl App {
             ui.close(picker.form);
         }
         if let Some(dialog) = self.quest_translate_dialog.take() {
+            ui.close(dialog.form);
+        }
+        if let Some(dialog) = self.outfit_dialog.take() {
             ui.close(dialog.form);
         }
         self.close_bulk_edit_dialog(ui);
@@ -3117,6 +3136,11 @@ impl App {
 
         if matches!(key, DocKey::GitDiff { .. } | DocKey::GitHistory { .. }) {
             crate::git_diff_doc::open_document(self, ui, &key);
+            self.mark_document_preview(ui, &key, preview);
+            return;
+        }
+        if matches!(key, DocKey::Compare { .. }) {
+            crate::compare_doc::open_compare_document(self, ui, &key);
             self.mark_document_preview(ui, &key, preview);
             return;
         }
@@ -3504,6 +3528,8 @@ impl App {
             crate::git_diff_doc::focus_document(ui, git);
         } else if let Some(loss) = document.loss.as_ref() {
             ui.focus(loss.list);
+        } else if let Some(compare) = document.compare.as_ref() {
+            ui.focus(compare.list);
         }
     }
 
@@ -6385,6 +6411,16 @@ impl App {
                 map_doc::refresh(ui, state, map, &open.project, source);
             }
         }
+
+        let compare_keys: Vec<DocKey> = self
+            .documents
+            .iter()
+            .filter(|document| document.compare.is_some())
+            .map(|document| document.key.clone())
+            .collect();
+        for key in compare_keys {
+            crate::compare_doc::refresh_compare_document(self, ui, &key);
+        }
     }
 
     /// Applies graphics-only command effects: refresh the bitmap sources,
@@ -6536,6 +6572,18 @@ impl App {
         ui: &mut Ui<Msg>,
         effects: &[ProjectEffect],
     ) -> Option<String> {
+        // Commands without document effects (new maps, graphics renames) still
+        // change the tree, so only a pure description edit skips the refresh.
+        let refresh_tree = effects.is_empty()
+            || effects.iter().any(|effect| {
+                !matches!(
+                    effect,
+                    ProjectEffect::SchemaChanged {
+                        refresh_tree: false,
+                        ..
+                    }
+                )
+            });
         let remap_project = self.open.as_ref().map(|open| open.project.clone());
         let tree_had_focus = self.tree_or_filter_focused(ui);
         let mut active_key = self.active_document_key(ui);
@@ -6605,6 +6653,9 @@ impl App {
                             table: table.clone(),
                             key: new.clone(),
                         });
+                    }
+                    if table == "items" {
+                        crate::outfit::item_record_renamed(self, ui, old, new);
                     }
                 }
                 ProjectEffect::RecordDeleted { table, key } => {
@@ -6758,7 +6809,7 @@ impl App {
                         ui.close(dialog.form);
                     }
                 }
-                ProjectEffect::SchemaChanged { table, fields } => {
+                ProjectEffect::SchemaChanged { table, fields, .. } => {
                     let affected = self
                         .open
                         .as_ref()
@@ -6886,11 +6937,13 @@ impl App {
             ui.activate_panel(panel);
         }
         if let Some(open) = self.open.as_ref() {
-            let model = crate::shell::project_tree::build_model_for_app(
-                &open.project,
-                self.bitmaps.as_ref(),
-            );
-            self.tree.update_model(ui, &mut self.project_tree, model);
+            if refresh_tree {
+                let model = crate::shell::project_tree::build_model_for_app(
+                    &open.project,
+                    self.bitmaps.as_ref(),
+                );
+                self.tree.update_model(ui, &mut self.project_tree, model);
+            }
             let panels: Vec<(Handle<DockPanel>, DocKey)> = self
                 .documents
                 .iter()
@@ -9328,6 +9381,27 @@ impl App {
     }
 
     fn handle_preview_message(&mut self, ui: &mut Ui<Msg>, message: PreviewMsg) {
+        if let PreviewMsg::ItemOutfitOpen { doc } = &message {
+            crate::outfit::open_outfit_dialog(self, ui, doc);
+            return;
+        }
+        if let PreviewMsg::ItemOutfitDialogClosed { doc } = &message {
+            crate::outfit::close_outfit_dialog(self, ui, doc);
+            return;
+        }
+        if let PreviewMsg::ItemOutfitPick { doc, slot } = &message {
+            crate::outfit::open_outfit_dialog_picker(self, ui, doc, *slot);
+            return;
+        }
+        if let PreviewMsg::ItemOutfitPicked { doc, row } = &message {
+            crate::outfit::pick_outfit_dialog_row(self, ui, doc, *row);
+            return;
+        }
+        if let PreviewMsg::ItemOutfitPickCancelled { doc } = &message {
+            crate::outfit::cancel_outfit_dialog_picker(self, ui, doc);
+            return;
+        }
+        let outfit_changed = crate::outfit::preview_message_changes_outfit(&message);
         let doc = message.doc().clone();
         let Some(index) = self
             .documents
@@ -9368,6 +9442,9 @@ impl App {
             &open.project,
             &message,
         );
+        if outfit_changed {
+            crate::outfit::outfit_changed(self, ui);
+        }
     }
 
     fn panel_handle(&self, kind: PanelKind) -> (Handle<DockPanel>, &'static str) {
@@ -10652,6 +10729,9 @@ pub(crate) enum ProjectEffect {
     SchemaChanged {
         table: String,
         fields: Vec<SchemaFieldPath>,
+        /// False for metadata-only edits (description, hints, defaults) that
+        /// leave every project tree row unchanged.
+        refresh_tree: bool,
     },
     GfxChanged {
         file: String,
@@ -10782,6 +10862,29 @@ fn project_command_affects_doc(command: &Command, document: &DocKey) -> bool {
         (Command::RenameQuestKey { old, new }, DocKey::Quest(key)) => key == old || key == new,
         (Command::Schema(schema), DocKey::Schema(table)) => schema.table() == table,
         (Command::Schema(schema), DocKey::Record { table, .. }) => schema.table() == table,
+        (
+            Command::SetValue { target, .. }
+            | Command::InsertListItem { target, .. }
+            | Command::RemoveListItem { target, .. }
+            | Command::MoveListItem { target, .. }
+            | Command::InsertAttachedRecord { target, .. }
+            | Command::WithCreatedAttached { target, .. },
+            DocKey::Compare { table, left, right },
+        ) => {
+            target.table == *table
+                && if target.table == "maps" {
+                    false
+                } else {
+                    &target.key == left || &target.key == right
+                }
+        }
+        (
+            Command::SetMapHeader { map, .. }
+            | Command::SetMapEntity { map, .. }
+            | Command::InsertMapEntity { map, .. }
+            | Command::RemoveMapEntity { map, .. },
+            DocKey::Compare { table, left, right },
+        ) if table == "maps" => map == left || map == right,
         (Command::Composite(commands), doc) | (Command::LinkNumbers { changes: commands }, doc) => {
             commands
                 .iter()
@@ -11199,6 +11302,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
         Command::Schema(command) => vec![ProjectEffect::SchemaChanged {
             table: command.table().to_owned(),
             fields: command.touched_fields(),
+            refresh_tree: !command.is_metadata_only(),
         }],
         Command::SetGfxBitmap {
             file,

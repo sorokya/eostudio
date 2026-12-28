@@ -2362,3 +2362,242 @@ fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
         save_app_screenshot(&mut h, &format!("w7-graphics-{label}-problems.png"));
     }
 }
+
+#[test]
+fn r6_missing_graphics_library_is_one_warning_and_import_opens() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r6_missing_graphics_library: server test data is missing");
+        return;
+    };
+    let temp = TempDir::new("r6-missing-library");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let _ = h.render();
+
+    let problems = h.app().problem_state.all.clone();
+    assert!(
+        !problems
+            .iter()
+            .any(|problem| problem.code == eostudio_core::validate::MISSING_GRAPHIC),
+        "a project without client graphics must not list one error per use: {}",
+        problems.len()
+    );
+    let warnings: Vec<&Problem> = problems
+        .iter()
+        .filter(|problem| problem.code == eostudio_core::validate::MISSING_GRAPHICS_LIBRARY)
+        .collect();
+    assert!(
+        !warnings.is_empty(),
+        "the server-only project reports absent graphics libraries"
+    );
+    let map_tiles = warnings
+        .iter()
+        .find(|problem| {
+            problem
+                .message
+                .starts_with("The graphics library Map Tiles is not in this project")
+        })
+        .expect("Map Tiles warning");
+    assert_eq!(map_tiles.severity, Severity::Warning);
+    assert_eq!(
+        map_tiles.message,
+        "The graphics library Map Tiles is not in this project, so its graphics cannot be checked"
+    );
+    assert!(
+        warnings
+            .iter()
+            .all(|problem| problem.severity == Severity::Warning),
+        "absent libraries are warnings"
+    );
+
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| entry.location == "Map Tiles")
+        .expect("a Map Tiles graphics library Problems row");
+    let entry = h.app().problem_state.view[row].clone();
+    assert_eq!(entry.category, "Graphics not in project");
+    assert_eq!(
+        entry.message,
+        "The graphics library Map Tiles is not in this project, so its graphics cannot be checked"
+    );
+    assert_eq!(entry.location, "Map Tiles");
+    assert!(
+        entry.detail.is_empty(),
+        "no raw gfx path in the row: {}",
+        entry.detail
+    );
+
+    // Activating the warning offers the normal Import dialog.
+    h.send(Msg::Problems(ProblemsMsg::Activate(row)));
+    let _ = h.render();
+    assert!(
+        h.app().import_dialog.is_some(),
+        "activating the warning opens Import to add the client graphics"
+    );
+}
+
+#[test]
+fn r6_missing_graphics_library_screenshots_both_sizes() {
+    for (width, height, label) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some(server) = eostudio_testdata::server() else {
+            eprintln!("skipping r6_missing_graphics_library_screenshots: server test data missing");
+            return;
+        };
+        let temp = TempDir::new(&format!("r6-missing-library-shots-{label}"));
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        fs::create_dir_all(&config).expect("create test config directory");
+        import_test_project(&server, &project_dir);
+        let _hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().open.is_none() {
+            assert!(Instant::now() < deadline, "project load timed out");
+            let _ = h.wait_for_message(Duration::from_millis(100));
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width, height);
+        maximize_main_form(&mut h);
+        let _ = h.render();
+        let problems_panel = h.app().problems_panel;
+        h.ui().activate_panel(problems_panel);
+        let row = h
+            .app()
+            .problem_state
+            .view
+            .iter()
+            .position(|entry| entry.location == "Map Tiles")
+            .expect("a Map Tiles graphics library Problems row");
+        let list = h.app().problem_state.list;
+        h.ui()[list].select(Some(row));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r6-missing-graphics-{label}.png"));
+        // Also capture the way to import the graphics: the row's context menu.
+        h.send(Msg::Problems(ProblemsMsg::ContextMenu {
+            row,
+            point: Point::new(40, 8),
+        }));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r6-missing-graphics-menu-{label}.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+    }
+}
+
+#[test]
+fn r6_missing_library_warnings_stay_single_through_incremental_edits() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping r6_missing_library_warnings_stay_single_through_incremental_edits: server test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("r6-missing-incremental");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let _ = h.render();
+    let library_counts = |h: &Harness<App>| -> BTreeMap<String, usize> {
+        let mut counts = BTreeMap::new();
+        for problem in &h.app().problem_state.all {
+            if problem.code == eostudio_core::validate::MISSING_GRAPHICS_LIBRARY
+                && let Location::GfxLibrary { file } = &problem.location
+            {
+                *counts.entry(file.clone()).or_insert(0) += 1;
+            }
+        }
+        counts
+    };
+    let initial = library_counts(&h);
+    assert!(
+        !initial.is_empty(),
+        "server-only project reports missing libraries"
+    );
+    assert!(initial.values().all(|count| *count == 1));
+    assert!(
+        initial.contains_key("gfx023"),
+        "Map Items is one missing library"
+    );
+
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned())
+        .expect("an item");
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    let _ = h.render();
+    let old_graphic = match project.tables["items"][&item_key].get("graphic_id") {
+        Some(Value::Int(value)) => *value,
+        _ => 1,
+    };
+    for step in 0..5 {
+        h.send(Msg::Editor(EditorMsg::Int {
+            doc: item_doc.clone(),
+            path: FieldPath::new("graphic_id"),
+            value: old_graphic + step + 1,
+        }));
+        let _ = h.render();
+        h.run_timers_after(Duration::from_millis(300));
+        let _ = h.render();
+    }
+    let after_items = library_counts(&h);
+    assert_eq!(
+        after_items, initial,
+        "editing items five times keeps one warning per library"
+    );
+
+    let map_key = project.map_documents.keys().next().cloned().expect("a map");
+    let map_doc = DocKey::Map(map_key);
+    h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::HeaderEdit {
+        doc: map_doc,
+        path: FieldPath::new("fill_tile"),
+        value: Value::Int(2),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(300));
+    let _ = h.render();
+    assert_eq!(
+        library_counts(&h),
+        initial,
+        "a map edit keeps one warning per library"
+    );
+
+    h.send(Msg::Menu(MenuMsg::Validate));
+    h.run_timers_after(Duration::from_millis(500));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        library_counts(&h),
+        initial,
+        "a full check still shows one warning per absent library"
+    );
+}

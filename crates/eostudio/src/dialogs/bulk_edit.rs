@@ -282,7 +282,7 @@ pub(crate) fn show_bulk_edit_dialog(
     let mut form = ui
         .form()
         .caption(&title)
-        .size(DIALOG_WIDTH, DIALOG_HEIGHT)
+        .client_size(DIALOG_WIDTH, DIALOG_HEIGHT)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

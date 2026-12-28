@@ -516,6 +516,8 @@ struct Shared {
     /// The open project's map schema for schema-driven spec marker art and
     /// graphics previews.
     map_schema: Mutex<Option<Schema>>,
+    /// Equipment-preview outfit shared by every preview in the open project.
+    outfit: Mutex<crate::outfit::OutfitSettings>,
     /// Fitted entity-marker bitmaps: source frames cropped to their visible
     /// pixels and scaled down (never up) for fanned spawn groups.
     fitted: Mutex<FittedMarkers>,
@@ -697,6 +699,7 @@ impl AppBitmapSource {
             overrides: Mutex::new(HashMap::new()),
             drafts: Mutex::new(HashMap::new()),
             map_schema: Mutex::new(None),
+            outfit: Mutex::new(crate::outfit::OutfitSettings::default()),
             fitted: Mutex::new(FittedMarkers::default()),
             composed: Mutex::new(ComposeCache::new()),
         });
@@ -776,6 +779,16 @@ impl AppBitmapSource {
         if queued {
             self.inner.shared.work_ready.notify_all();
         }
+    }
+
+    /// The equipment-preview outfit of the open project.
+    pub fn project_outfit(&self) -> crate::outfit::OutfitSettings {
+        lock(&self.inner.shared.outfit).clone()
+    }
+
+    /// Replaces the equipment-preview outfit shown by item and Paint previews.
+    pub fn set_project_outfit(&self, outfit: crate::outfit::OutfitSettings) {
+        *lock(&self.inner.shared.outfit) = outfit;
     }
 
     /// Installs the project map schema used to render synthetic spec markers

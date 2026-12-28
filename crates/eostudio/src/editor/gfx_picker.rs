@@ -605,7 +605,7 @@ fn build_picker_dialog(
     let mut form = ui
         .form()
         .caption(title)
-        .size(picker_width, picker_height)
+        .client_size(client_width, client_height)
         .border(BorderStyle::Dialog)
         .modal(owner);
     form = match owner_rect {

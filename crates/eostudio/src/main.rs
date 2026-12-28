@@ -3,6 +3,7 @@
 mod app;
 mod art;
 mod bitmap_source;
+mod compare_doc;
 mod dialogs;
 mod display;
 mod documents;
@@ -15,12 +16,14 @@ mod gfx_preview;
 mod gfx_sheet_doc;
 mod git_diff_doc;
 mod help_doc;
+mod import_report;
 mod iso_stage;
 mod list_style;
 mod loss_doc;
 mod map_doc;
 mod map_edit;
 mod msg;
+mod outfit;
 mod preview_view;
 mod quest_doc;
 mod recovery;
@@ -30,6 +33,7 @@ mod shell;
 mod strings_doc;
 #[cfg(test)]
 mod tests;
+mod text_undo;
 mod tooltips;
 mod watch;
 

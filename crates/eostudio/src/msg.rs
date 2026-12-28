@@ -19,6 +19,7 @@ use crate::app::OpenProject;
 use crate::documents::DocKey;
 use crate::map_doc::LayerToggle;
 use crate::map_edit::{MapEditMsg, tools::Tool};
+use crate::outfit::OutfitSlot;
 
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)] // project commands keep full records/maps for revert
@@ -52,6 +53,61 @@ pub enum Msg {
     Git(GitMsg),
     Work(crate::dialogs::messages::WorkMsg),
     Recovery(RecoveryMsg),
+    Status(StatusMsg),
+    Compare(CompareMsg),
+}
+
+/// Events from the main status bar's link panels.
+#[derive(Debug, Clone)]
+pub enum StatusMsg {
+    /// A linked status bar panel was clicked (its panel index).
+    PanelClick(usize),
+}
+
+/// Which side of a comparison an action copies from or to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareSide {
+    Left,
+    Right,
+}
+
+/// The copy actions available for a compare row or its group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareCopyAction {
+    CopyValue(CompareSide),
+    CopyGroup(CompareSide),
+}
+
+/// Events from a record/map Compare document and its picker.
+#[derive(Debug, Clone)]
+pub enum CompareMsg {
+    /// The "Only differences" check box changed.
+    OnlyDifferences(bool),
+    /// A compare row was selected; update the copy buttons.
+    Select(Option<usize>),
+    /// Copy the selected value or its whole group from the chosen source side.
+    Copy { from: CompareSide, group: bool },
+    /// Right-click on a compare row.
+    ContextMenu { row: usize, point: bevel::Point },
+    /// Run one item from a compare row's context menu.
+    ContextAction {
+        row: usize,
+        action: CompareCopyAction,
+    },
+    /// The compare document was resized; stretch the value columns.
+    Resize(i32),
+    /// Open the Compare With picker for a tree row (its node key).
+    PickFromTree(String),
+    /// Open the Compare With picker for the active record/map document.
+    PickFromActive,
+    /// The picker filter changed.
+    PickerFilter(String),
+    /// The picker's selection changed.
+    PickerSelect(Option<usize>),
+    /// The picker's OK button was pressed.
+    PickerAccept,
+    /// The picker dialog closed.
+    PickerClosed(bevel::ModalResult),
 }
 
 /// Events from crash-safe recovery snapshots and the restore dialog.
@@ -351,6 +407,17 @@ pub enum SchemaMsg {
         doc: DocKey,
         name: Option<String>,
     },
+    /// An option changed in the Add Field dialog.
+    AddFieldOption {
+        doc: DocKey,
+        key: AddFieldOption,
+        value: String,
+    },
+    /// The Add Field dialog closed.
+    AddFieldResult {
+        doc: DocKey,
+        result: ModalResult,
+    },
     RemoveField {
         doc: DocKey,
     },
@@ -525,6 +592,18 @@ pub enum SchemaMsg {
     },
 }
 
+/// Which field in the Add Field dialog changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddFieldOption {
+    Label,
+    Name,
+    Parent,
+    Type,
+    Ref,
+    Group,
+    Store,
+}
+
 /// Events from the Formulas document (formula editor and sample variables).
 #[derive(Debug, Clone)]
 pub enum FormulaMsg {
@@ -552,6 +631,22 @@ pub enum FormulaMsg {
         doc: DocKey,
         row: usize,
         text: String,
+    },
+    /// A variable or function name was clicked in the formula helper list.
+    InsertSymbol {
+        doc: DocKey,
+        name: String,
+        function: bool,
+    },
+    /// A helper-list row was clicked; insert the row for the selected formula.
+    InsertCatalog {
+        doc: DocKey,
+        row: usize,
+    },
+    /// A helper-list row was selected; show its full meaning in the status bar.
+    CatalogSelected {
+        doc: DocKey,
+        row: usize,
     },
 }
 
@@ -1300,6 +1395,7 @@ pub enum PreviewViewport {
 
 /// Events from the record editor's preview panels.
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // some variants are scripted by tests and kept for panel actions
 pub enum PreviewMsg {
     NpcDirection {
         doc: DocKey,
@@ -1337,6 +1433,32 @@ pub enum PreviewMsg {
     ItemAction {
         doc: DocKey,
         action: CharacterAction,
+    },
+    /// Open the Preview Outfit dialog beside the item preview.
+    ItemOutfitOpen {
+        doc: DocKey,
+    },
+    /// The Preview Outfit dialog closed (Close, Escape or Enter).
+    ItemOutfitDialogClosed {
+        doc: DocKey,
+    },
+    /// Open the record picker for one worn piece in the Preview Outfit dialog.
+    ItemOutfitPick {
+        doc: DocKey,
+        slot: OutfitSlot,
+    },
+    /// A record row was picked in the Preview Outfit dialog's piece picker.
+    ItemOutfitPicked {
+        doc: DocKey,
+        row: usize,
+    },
+    /// The Preview Outfit dialog's piece picker was cancelled.
+    ItemOutfitPickCancelled {
+        doc: DocKey,
+    },
+    /// Clear the saved outfit and return to the edited piece alone.
+    ItemOutfitClear {
+        doc: DocKey,
     },
     SpellPlay {
         doc: DocKey,
@@ -1381,6 +1503,12 @@ impl PreviewMsg {
             | Self::ItemHair { doc, .. }
             | Self::ItemHairColour { doc, .. }
             | Self::ItemAction { doc, .. }
+            | Self::ItemOutfitOpen { doc, .. }
+            | Self::ItemOutfitDialogClosed { doc, .. }
+            | Self::ItemOutfitPick { doc, .. }
+            | Self::ItemOutfitPicked { doc, .. }
+            | Self::ItemOutfitPickCancelled { doc, .. }
+            | Self::ItemOutfitClear { doc, .. }
             | Self::SpellPlay { doc, .. }
             | Self::SpellLoop { doc, .. }
             | Self::CurveAllocation { doc, .. }
@@ -1726,6 +1854,12 @@ pub enum StringsMsg {
         doc: DocKey,
         text: String,
     },
+    /// One part (0 title, 1 message) of the selected target row changed.
+    DetailPartChanged {
+        doc: DocKey,
+        part: usize,
+        text: String,
+    },
     /// Clear the selected row's text across every language, keeping the row.
     Clear {
         doc: DocKey,
@@ -1758,6 +1892,36 @@ pub enum StringsMsg {
         doc: DocKey,
         width: i32,
         height: i32,
+    },
+    /// Choose the source language in the translator view.
+    SourceLanguage {
+        doc: DocKey,
+        row: usize,
+    },
+    /// Choose the translation language in the translator view.
+    TargetLanguage {
+        doc: DocKey,
+        row: usize,
+    },
+    /// Show only rows still missing a translation in the chosen language.
+    UntranslatedFilter {
+        doc: DocKey,
+        checked: bool,
+    },
+    /// Show every language column instead of only the source and translation.
+    AllLanguages {
+        doc: DocKey,
+        checked: bool,
+    },
+    /// The detail pane's client size changed (document resize or splitter drag).
+    DetailResize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    /// Ctrl+Enter in the translation editor: save and go to the next missing one.
+    TranslateNext {
+        doc: DocKey,
     },
 }
 
@@ -1910,11 +2074,21 @@ pub enum HelpDocMsg {
     TextChanged { doc: DocKey, text: String },
     /// A link line in the rendered help preview was clicked.
     PreviewClick { doc: DocKey, x: i32, y: i32 },
-    /// The preview pane was resized; rewrap the rendered page to fit it.
-    PreviewResize {
+    /// The source caret moved; keep the preview on the matching line.
+    CaretMoved { doc: DocKey, caret: usize },
+    /// Open the page picker for the Insert Link button.
+    OpenLinkPicker { doc: DocKey },
+    /// A page was chosen from the link picker.
+    LinkPicked { doc: DocKey, row: usize },
+    /// The link picker was dismissed.
+    LinkPickCancel,
+    /// Insert a line tag (`title` or `bold`) at the start of the current line.
+    InsertTag { doc: DocKey, tag: String },
+    /// Answer to the broken-link offer to create the missing page.
+    CreateLinkPageResult {
         doc: DocKey,
-        width: i32,
-        height: i32,
+        target: String,
+        result: ModalResult,
     },
 }
 
@@ -2279,6 +2453,7 @@ pub enum ProblemAction {
     OpenFile,
     OpenFolder,
     LinkNumbers,
+    ImportGraphics,
 }
 
 /// Events from the unified search picker (Ctrl+P and Ctrl+,).
@@ -2338,4 +2513,5 @@ pub enum TreeAction {
     TranslateQuest,
     History,
     CopyKey,
+    Compare,
 }

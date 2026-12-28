@@ -953,7 +953,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built target `Deep Server`"))
+                .any(|line| line.contains("Built Deep Server:"))
             && app
                 .documents
                 .iter()
@@ -1024,11 +1024,7 @@ fn m11_b_build_without_validation_errors() {
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built target `Vanilla Server`"))
-            && app
-                .documents
-                .iter()
-                .any(|document| document.key == DocKey::LossReport)
+                .any(|line| line.contains("Built Vanilla Server:"))
     });
     let _ = h.render();
     assert!(
@@ -1044,8 +1040,56 @@ fn m11_b_build_without_validation_errors() {
     );
     assert!(dialog_button(&mut h, "Build Anyway").is_none());
     assert!(project_dir.join("build/vanilla").is_dir());
-    let loss = open_loss_doc(&h);
-    assert!(loss.content.heading.contains("Build Vanilla Server"));
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::LossReport),
+        "a clean build with no losses does not open the report tab"
+    );
+    let status = h.app().status;
+    let message = h.ui()[status]
+        .text(crate::shell::status::MESSAGE)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        message.starts_with("Built Vanilla Server: ")
+            && message.contains(" files, ")
+            && message.contains(" changed"),
+        "status bar summarises the build result: {message}"
+    );
+    assert!(
+        h.ui()[status].panel_visible(crate::shell::status::REPORT_LINK)
+            && h.ui()[status].panel_visible(crate::shell::status::FOLDER_LINK),
+        "status bar shows report and folder links"
+    );
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.starts_with("Built Vanilla Server: ")),
+        "Output summarises the build result: {:?}",
+        h.app().output_lines
+    );
+
+    // The status bar's report link opens the report on demand.
+    h.send(Msg::Status(crate::msg::StatusMsg::PanelClick(
+        crate::shell::status::REPORT_LINK,
+    )));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::LossReport),
+        "Report link opens the build report"
+    );
+    assert!(
+        open_loss_doc(&h)
+            .content
+            .heading
+            .contains("Build Vanilla Server")
+    );
 
     // Build All runs all four default targets through the same background path.
     h.send(Msg::Menu(MenuMsg::BuildAll));
@@ -1062,9 +1106,19 @@ fn m11_b_build_without_validation_errors() {
             h.app()
                 .output_lines
                 .iter()
-                .any(|line| line.contains(&format!("Built {label} into"))),
+                .any(|line| line.contains(&format!("Built {label}:"))),
             "Build All built {label}: {:?}",
             h.app().output_lines
+        );
+    }
+    let status_text = h.ui()[status]
+        .text(crate::shell::status::MESSAGE)
+        .unwrap_or("")
+        .to_owned();
+    for label in ["Client", "Vanilla Server", "EOSERV Server", "Deep Server"] {
+        assert!(
+            status_text.contains(label),
+            "Build All status summarises {label}: {status_text}"
         );
     }
     assert!(open_loss_doc(&h).content.heading.contains("Build All"));
@@ -3033,4 +3087,129 @@ fn r2_find_build_validation_dialog_uses_display_helpers_and_show_problems() {
         Some(true),
         "Show Problems brings the Problems panel to the front"
     );
+}
+
+#[test]
+fn r6_build_result_status_links_and_summary_both_sizes() {
+    for (width, height, label) in [(1024u32, 768u32, "1024x768"), (1920, 1080, "1920x1080")] {
+        let temp = TempDir::new(&format!("r6-build-result-{label}"));
+        let config = temp.path.join("config");
+        fs::create_dir_all(&config).expect("create config dir");
+        let project_dir = new_empty_project(&temp, "empty");
+        let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        wait_for_open(&mut h);
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        maximize_main_form(&mut h);
+        let _ = h.render();
+
+        h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
+        wait_until(&mut h, "clean vanilla build", |app| {
+            app.build_state.active_token.is_none()
+                && app
+                    .output_lines
+                    .iter()
+                    .any(|line| line.contains("Built Vanilla Server:"))
+        });
+        let _ = h.render();
+        let status = h.app().status;
+        let message = h.ui()[status]
+            .text(crate::shell::status::MESSAGE)
+            .unwrap_or("")
+            .to_owned();
+        assert!(
+            message.starts_with("Built Vanilla Server: ")
+                && message.contains(" files, ")
+                && message.ends_with(" changed"),
+            "{label}: status bar result: {message}"
+        );
+        assert!(
+            !message.contains("0 changed"),
+            "{label}: first build changed files: {message}"
+        );
+        assert!(
+            !h.app()
+                .documents
+                .iter()
+                .any(|document| document.key == DocKey::LossReport),
+            "{label}: report tab stays closed for a clean build"
+        );
+        assert!(h.ui()[status].panel_visible(crate::shell::status::REPORT_LINK));
+        assert!(h.ui()[status].panel_visible(crate::shell::status::FOLDER_LINK));
+        assert!(
+            h.app()
+                .output_lines
+                .iter()
+                .any(|line| line.starts_with("Built Vanilla Server: ")),
+            "{label}: Output has the result summary"
+        );
+
+        let output_panel = h.app().output_panel;
+        h.ui().activate_panel(output_panel);
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r6-build-result-{label}.png"));
+
+        // The folder link points at the target's output folder.
+        h.send(Msg::Status(crate::msg::StatusMsg::PanelClick(
+            crate::shell::status::FOLDER_LINK,
+        )));
+        let _ = h.render();
+        let opened = h
+            .app()
+            .build_state
+            .last_opened_folder
+            .clone()
+            .expect("folder link opens the output folder");
+        assert!(
+            opened.ends_with("build/vanilla") || opened.ends_with("build\\vanilla"),
+            "{label}: folder link path: {opened}"
+        );
+
+        // The report link opens the same report on demand and lists the result.
+        h.send(Msg::Status(crate::msg::StatusMsg::PanelClick(
+            crate::shell::status::REPORT_LINK,
+        )));
+        let _ = h.render();
+        let loss = open_loss_doc(&h);
+        assert!(
+            loss.content.heading.contains("Build Vanilla Server"),
+            "{label}: report heading: {}",
+            loss.content.heading
+        );
+        assert!(
+            loss.content.report.is_empty(),
+            "{label}: clean build report has nothing to lose"
+        );
+
+        // A second identical build reports no changed files.
+        h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
+        wait_until(&mut h, "second vanilla build", |app| {
+            let lines: Vec<&String> = app
+                .output_lines
+                .iter()
+                .filter(|line| line.starts_with("Built Vanilla Server:"))
+                .collect();
+            app.build_state.active_token.is_none()
+                && lines.len() >= 2
+                && lines.last().is_some_and(|line| line.ends_with("0 changed"))
+        });
+        let _ = h.render();
+        let message = h.ui()[status]
+            .text(crate::shell::status::MESSAGE)
+            .unwrap_or("")
+            .to_owned();
+        assert!(
+            message.starts_with("Built Vanilla Server: ") && message.ends_with("0 changed"),
+            "{label}: second build reports no changed files: {message}"
+        );
+
+        // Closing the project clears the build links from the status bar.
+        h.send(Msg::Menu(MenuMsg::CloseProject));
+        let _ = h.render();
+        assert!(!h.ui()[status].panel_visible(crate::shell::status::REPORT_LINK));
+        assert!(!h.ui()[status].panel_visible(crate::shell::status::FOLDER_LINK));
+    }
 }

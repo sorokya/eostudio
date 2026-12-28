@@ -5071,7 +5071,7 @@ pub fn layout_editor_in(
     let original_preview_h = editor.preview_height;
     let suppress_preview = original_preview_h > 0
         && width < PREVIEW_STACK_MIN_WIDTH
-        && available_height.is_some_and(|height| height < original_preview_h + 260);
+        && available_height.is_some_and(|height| height < original_preview_h + 200);
     if let Some(host) = editor.preview_host {
         ui[host].set_visible(!suppress_preview);
     }
@@ -11016,7 +11016,7 @@ pub(crate) fn open_ref_list_modal(
     let mut form = ui
         .form()
         .caption(field_label(&field))
-        .size(dialog_width, dialog_height)
+        .client_size(client_width, client_height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

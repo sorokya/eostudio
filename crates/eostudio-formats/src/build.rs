@@ -107,6 +107,8 @@ pub struct BuildResult {
     /// Exported files plus migration scripts / mapping JSON, relative to the
     /// output folder, in canonical path order.
     pub files: Vec<BuildFile>,
+    /// How many files were new or had different bytes from what was on disk.
+    pub changed_files: usize,
     pub losses: LossReport,
     pub validation: ValidationSummary,
     pub migrations: Vec<MigrationScript>,
@@ -372,12 +374,17 @@ pub fn run_export(
     files.sort_by(|left, right| left.path.cmp(&right.path));
 
     let output_dir = resolve_output_dir(options.project_root, &target.output);
+    let mut changed_files = 0usize;
     for file in &files {
         let path = join_path(&output_dir, &file.path);
         if let Some((parent, _)) = path.rsplit_once('/')
             && !parent.is_empty()
         {
             options.fs.create_dir_all(parent)?;
+        }
+        let unchanged = matches!(options.fs.read(&path), Ok(existing) if existing == file.bytes);
+        if !unchanged {
+            changed_files += 1;
         }
         options.fs.write_bulk(&path, &file.bytes)?;
     }
@@ -386,6 +393,7 @@ pub fn run_export(
         format: target.format,
         output_dir,
         files,
+        changed_files,
         losses,
         validation,
         migrations,

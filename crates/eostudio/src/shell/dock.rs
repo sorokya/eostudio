@@ -10,6 +10,7 @@ use bevel::{
 };
 
 use crate::app::App;
+use crate::documents::DocKey;
 use crate::msg::{DockMsg, MenuMsg, Msg, TreeMsg};
 use crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT;
 use crate::shell::find::{self, FindWidgets};
@@ -347,12 +348,18 @@ pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) ->
         },
     );
     let panel_id = key.panel_id();
-    let menu = Menu::new()
-        .item(
-            MenuItem::new("&Show in Project Tree")
-                .shortcut(show_shortcut)
-                .on_click(Msg::Menu(MenuMsg::ShowInProjectTree)),
-        )
+    let mut menu = Menu::new().item(
+        MenuItem::new("&Show in Project Tree")
+            .shortcut(show_shortcut)
+            .on_click(Msg::Menu(MenuMsg::ShowInProjectTree)),
+    );
+    if matches!(key, DocKey::Record { .. } | DocKey::Map(_)) {
+        menu = menu.item(
+            MenuItem::new("Compare &With\u{2026}")
+                .on_click(Msg::Compare(crate::msg::CompareMsg::PickFromActive)),
+        );
+    }
+    let menu = menu
         .separator()
         .item(
             MenuItem::new("&Close")

@@ -362,6 +362,14 @@ impl Project {
         self.graphics.files.keys().map(String::as_str).collect()
     }
 
+    /// Whether the project contains a graphics library file at all. An
+    /// absent library is different from a library that exists but lacks one
+    /// entry: validation warns once for an absent library instead of
+    /// reporting every reference to it as a missing graphic.
+    pub fn gfx_library_exists(&self, file: &str) -> bool {
+        self.graphics.files.contains_key(file)
+    }
+
     /// The resource ids present in one gfx file.
     pub fn gfx_ids(&self, file: &str) -> Vec<u32> {
         self.graphics

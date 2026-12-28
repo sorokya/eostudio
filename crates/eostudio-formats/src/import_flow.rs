@@ -351,6 +351,8 @@ pub struct FlowReport {
     pub losses: LossReport,
     pub conflicts: ConflictCounts,
     pub imported: usize,
+    /// Client files deliberately left out of the project, with plain reasons.
+    pub skipped: Vec<crate::client::ClientSkippedFile>,
     /// What the linking pass linked during this import and what is still dangling.
     pub link: eostudio_core::link::LinkReport,
 }
@@ -1373,11 +1375,12 @@ pub fn import_selected(
         merge_sub_link(&mut report, &client_report.link);
         report.passthrough.extend(client_report.passthrough);
         report.conflicts.merge(client_report.conflicts);
-        for skipped in client_report.skipped {
+        for skipped in &client_report.skipped {
             report
                 .warnings
                 .push(format!("skipped {} ({})", skipped.path, skipped.reason));
         }
+        report.skipped.extend(client_report.skipped);
         report.imported += clients.len();
         processed += clients.len();
         progress(

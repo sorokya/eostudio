@@ -38,6 +38,7 @@ use crate::documents::{DocKey, Document};
 use crate::editor::associations::AttachSpec;
 use crate::editor::record::{self, FieldBinding};
 use crate::msg::{EditorMsg, Msg, RefMsg};
+use crate::outfit::{self, OutfitSlot};
 use crate::shell::status;
 
 const ROW_HEIGHT: i32 = 21;
@@ -1071,6 +1072,27 @@ impl RecordPicker {
     }
 }
 
+pub(crate) fn build_outfit_picker_rows(
+    project: &Project,
+    slot: OutfitSlot,
+    service: Option<&ThumbService>,
+) -> (Vec<PickerEntry>, Vec<PickRow>) {
+    let (entries, rows) = build_picker_rows(project, "items", service);
+    let mut kept_entries = Vec::new();
+    let mut kept_rows = Vec::new();
+    for (entry, row) in entries.into_iter().zip(rows) {
+        let keep = match &entry.key {
+            None => true,
+            Some(key) => outfit::item_matches_slot(project, slot, key),
+        };
+        if keep {
+            kept_entries.push(entry);
+            kept_rows.push(row);
+        }
+    }
+    (kept_entries, kept_rows)
+}
+
 /// Rows for a pure map picker (coordinate picker selector): maps only, no
 /// leading "(none)" row, icon + name, no raw ids.
 pub(crate) fn map_picker_rows(
@@ -1643,6 +1665,7 @@ impl App {
                     if let Some(picker) = self.gfx_picker.as_mut() {
                         crate::editor::gfx_picker::apply_thumb_ready(ui, picker, &key, &image);
                     }
+                    crate::outfit::apply_outfit_thumb_ready(self, ui, &key, &image);
                 }
             }
         }
@@ -2005,7 +2028,7 @@ impl App {
                 };
                 Value::Int(i64::from(id))
             }
-            PickerValueKind::Lookup { .. } => unreachable!("lookup create was rejected above"),
+            PickerValueKind::Lookup { .. } => return,
         };
         let prefix = vec![create];
         let grid_path = self.grid_path_for_cell(&session.doc, &session.path);

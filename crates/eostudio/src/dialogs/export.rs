@@ -41,7 +41,7 @@ pub fn show_export_dialog(
     let mut form = ui
         .form()
         .caption("Export Project")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

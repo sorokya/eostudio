@@ -32,6 +32,7 @@ use eostudio_render::{
 use crate::bitmap_source::AppBitmapSource;
 use crate::iso_stage::iso_stage as build_iso_stage;
 use crate::iso_stage::{self, IsoStage};
+use crate::outfit::OutfitSettings;
 
 /// Edge of the square thumbnail cell for graphics documents and pickers.
 pub const THUMBNAIL_CELL: u32 = 64;
@@ -537,6 +538,28 @@ pub(crate) fn character_stage_anchor(stage_anchor: (i32, i32)) -> (i32, i32) {
     (stage_anchor.0 + CHARACTER_STAGE_SHIFT_X, stage_anchor.1)
 }
 
+fn paperdoll_scene_from_parts(
+    source: &AppBitmapSource,
+    iso_ground: Option<BitmapRef>,
+    appearance: Appearance,
+    equipment: Equipment,
+    direction: Direction,
+    action: CharacterAction,
+    frame: u8,
+) -> Scene {
+    let stage = build_iso_stage(source, iso_ground, 220, 200);
+    let sparse = character_sprites(
+        appearance,
+        equipment,
+        direction,
+        action,
+        frame,
+        character_stage_anchor(stage.anchor),
+        source,
+    );
+    iso_stage::with_sprites(stage, sparse)
+}
+
 /// Scene for a paperdoll sheet on a default character of the library's gender,
 /// drawn over the isometric preview stage.
 #[allow(clippy::too_many_arguments)]
@@ -570,17 +593,57 @@ pub fn paperdoll_scene(
         SheetKind::Shield => equipment.shield = doll(EquipSlot::Shield),
         _ => {}
     }
-    let stage = build_iso_stage(source, iso_ground, 220, 200);
-    let sparse = character_sprites(
-        appearance,
-        equipment,
-        direction,
-        action,
-        frame,
-        character_stage_anchor(stage.anchor),
-        source,
-    );
-    iso_stage::with_sprites(stage, sparse)
+    paperdoll_scene_from_parts(
+        source, iso_ground, appearance, equipment, direction, action, frame,
+    )
+}
+
+/// Scene for a paperdoll sheet painted in Paint: the current sheet entry
+/// overrides its own slot, while the project outfit supplies the other worn
+/// pieces and appearance. The client draws these layers in its own order
+/// (`../eo-verity/client/game-0.3.29k/Sys_players.cpp:542-588`;
+/// `docs/rendering/actors.md` §2.1-2.3).
+#[allow(clippy::too_many_arguments)]
+pub fn paperdoll_scene_with_outfit(
+    source: &AppBitmapSource,
+    iso_ground: Option<BitmapRef>,
+    project: &Project,
+    outfit: &OutfitSettings,
+    file: &str,
+    kind: SheetKind,
+    value: u32,
+    direction: Direction,
+    action: CharacterAction,
+    frame: u8,
+) -> Scene {
+    use eostudio_render::{DollGraphic, EquipSlot};
+    let gender = if gfx_lib::paperdoll_is_male(file) {
+        Gender::Male
+    } else {
+        Gender::Female
+    };
+    let mut appearance = outfit.appearance(gender);
+    // The painted sheet belongs to its library's gendered body.
+    appearance.gender = gender;
+    appearance.skin = appearance
+        .skin
+        .clamp(0, i64::from(body_skins(source).max(1)).saturating_sub(1));
+    let own_doll = match kind {
+        SheetKind::Hair => {
+            appearance.hair_style = i64::from(value);
+            None
+        }
+        SheetKind::Boots => Some(DollGraphic::with_slot(i64::from(value), EquipSlot::Boots)),
+        SheetKind::Armor => Some(DollGraphic::with_slot(i64::from(value), EquipSlot::Armor)),
+        SheetKind::Hat => Some(DollGraphic::with_slot(i64::from(value), EquipSlot::Hat)),
+        SheetKind::Weapon => Some(DollGraphic::with_slot(i64::from(value), EquipSlot::Weapon)),
+        SheetKind::Shield => Some(DollGraphic::with_slot(i64::from(value), EquipSlot::Shield)),
+        _ => None,
+    };
+    let equipment = outfit.equipment(project, own_doll);
+    paperdoll_scene_from_parts(
+        source, iso_ground, appearance, equipment, direction, action, frame,
+    )
 }
 
 /// Scene for one character-body skin (`gfx008` resources 101–109), drawn over

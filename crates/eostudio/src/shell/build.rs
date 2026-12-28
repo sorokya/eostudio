@@ -25,8 +25,10 @@ use crate::dialogs::messages::{
     BuildJobFail, BuildJobOk, ExportFormat, ImportJobOk, LossContent, WorkMsg,
 };
 use crate::dialogs::new_project::{git_lfs_available, init_git_repository};
+use crate::documents::DocKey;
+use crate::import_report::{ImportSkippedItem, build_import_summary};
 use crate::loss_doc::{content_from_build, content_from_build_all, open_loss_report};
-use crate::msg::Msg;
+use crate::msg::{Msg, StatusMsg};
 use crate::shell::status;
 
 /// What a background build/export job should do.
@@ -77,6 +79,8 @@ pub struct ImportRequest {
     pub applied_to_open: bool,
     /// Number of listed files that were unrecognised or not tracked.
     pub skipped: usize,
+    /// The skipped listed files with their plain reasons, for the report.
+    pub skipped_files: Vec<ImportSkippedItem>,
 }
 
 /// App-side state of the background build/import/export workflows.
@@ -93,6 +97,10 @@ pub struct BuildState {
     pub last_opened_folder: Option<String>,
     /// Errors and warnings reported by the last finished build, for the Output badge.
     pub output_counts: Option<(usize, usize)>,
+    /// The last build/import report, kept for the Report link in the status bar.
+    pub last_report: Option<LossContent>,
+    /// The folder of the last finished build, for the Folder link in the status bar.
+    pub last_output_folder: Option<String>,
 }
 
 impl BuildState {
@@ -107,6 +115,8 @@ impl BuildState {
     /// its result is dropped when it arrives.
     pub(crate) fn project_changed(&mut self) {
         self.output_counts = None;
+        self.last_report = None;
+        self.last_output_folder = None;
         if self.active_generation.is_some() {
             if let Some(cancel) = self.active_cancel.as_ref() {
                 cancel.store(true, Ordering::Relaxed);
@@ -459,6 +469,26 @@ fn run_import_job(
         load_ms: 0,
         validate_ms,
     };
+    let mut skipped_items = request.skipped_files.clone();
+    for skipped in &report.skipped {
+        let name = skipped
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&skipped.path)
+            .to_owned();
+        skipped_items.push(ImportSkippedItem {
+            name,
+            reason: skipped.reason.clone(),
+        });
+    }
+    let summary = build_import_summary(
+        &report.counts,
+        &report.link,
+        &report.conflicts,
+        skipped_items,
+        report.imported,
+    );
     send_progress(&sender, token, "Import complete", 100);
     Ok(ImportJobOk {
         preset: request.preset,
@@ -467,6 +497,7 @@ fn run_import_job(
         applied_to_open: request.applied_to_open,
         imported: report.imported,
         skipped: request.skipped,
+        summary,
         open: Box::new(open),
     })
 }
@@ -747,6 +778,13 @@ impl App {
             ui,
             format!("Building {} target(s)\u{2026}", names.len().max(1)),
         );
+        status::clear_build_links(ui, self.status);
+        let status_progress = if names.len() == 1 {
+            format!("Building {}\u{2026}", names[0])
+        } else {
+            format!("Building {} targets\u{2026}", names.len())
+        };
+        status::set_message(ui, self.status, status_progress);
         ui.spawn(async move {
             let result = run_build_job(project, root, request, allow_errors, sender, token, cancel);
             Msg::Work(WorkMsg::BuildFinished {
@@ -784,6 +822,7 @@ impl App {
                 }
                 if !line.is_empty() {
                     self.log_output(ui, line.clone());
+                    status::set_message(ui, self.status, line.clone());
                 }
                 if let Some(dialog) = self.import_dialog.as_mut()
                     && dialog.job_token == Some(token)
@@ -890,6 +929,7 @@ impl App {
                 ui.close(dialog.form);
             }
             self.log_output(ui, "Export cancelled".to_owned());
+            status::clear_build_links(ui, self.status);
             status::set_message(ui, self.status, "Export cancelled");
             crate::shell::badges::update_output(self, ui);
             self.schedule_validation(ui, None, false);
@@ -898,17 +938,6 @@ impl App {
         }
         match result {
             Ok(job) => {
-                let labels: Vec<String> = names
-                    .iter()
-                    .map(|name| {
-                        job.project
-                            .manifest
-                            .targets
-                            .get(name)
-                            .map(|target| crate::display::target_name(target.format).to_owned())
-                            .unwrap_or_else(|| name.clone())
-                    })
-                    .collect();
                 let root = self
                     .open
                     .as_ref()
@@ -954,7 +983,20 @@ impl App {
                 } else {
                     content_from_build_all(&job.results)
                 };
-                open_loss_report(self, ui, content);
+                let should_open_report = job
+                    .results
+                    .iter()
+                    .any(|(_, result)| !result.losses.is_empty() || result.validation.errors > 0);
+                let folder = shared_output_folder(&job.results);
+                self.build_state.last_report = Some(content.clone());
+                self.build_state.last_output_folder = folder.clone();
+                let report_open = self
+                    .documents
+                    .iter()
+                    .any(|document| document.key == DocKey::LossReport);
+                if should_open_report || report_open {
+                    open_loss_report(self, ui, content);
+                }
                 let errors: usize = job
                     .results
                     .iter()
@@ -967,16 +1009,30 @@ impl App {
                     .sum();
                 self.build_state.output_counts = Some((errors, warnings));
                 crate::shell::badges::update_output(self, ui);
-                let label = if labels.len() == 1 {
-                    format!("Built target `{}`", labels[0])
+                let verb = if is_export { "Exported" } else { "Built" };
+                for (label, result) in &job.results {
+                    let name = display_result_label(label, result);
+                    self.log_output(ui, build_result_line(verb, &name, result));
+                }
+                let status_line = if job.results.len() == 1 {
+                    let (label, result) = &job.results[0];
+                    build_result_line(verb, &display_result_label(label, result), result)
                 } else {
-                    format!("Built {} targets", labels.len())
+                    build_all_summary_line(&job.results)
                 };
-                self.log_output(ui, label.clone());
+                if job.results.len() > 1 {
+                    self.log_output(ui, format!("Built {} targets", job.results.len()));
+                }
+                status::set_build_links(
+                    ui,
+                    self.status,
+                    Some("Show Report"),
+                    folder.as_deref().map(|_| "Open Folder"),
+                );
                 if was_cancelled {
                     status::set_message(ui, self.status, "The export had already finished");
                 } else {
-                    status::set_message(ui, self.status, "Build complete");
+                    status::set_message(ui, self.status, status_line);
                 }
                 self.refresh_commands(ui);
                 self.refresh_window_menu(ui);
@@ -1007,6 +1063,15 @@ impl App {
                 self.build_state.output_counts = Some((summary.errors, summary.warnings));
                 crate::shell::badges::update_output(self, ui);
                 self.log_output(ui, format!("Build blocked: {}", summary));
+                let mut content = LossContent::new(
+                    eostudio_formats::loss::LossReport::new("build", "project", ""),
+                    format!("Build blocked: {}", labels.join(", ")),
+                );
+                content.notes = vec![text.clone()];
+                self.build_state.last_report = Some(content.clone());
+                self.build_state.last_output_folder = None;
+                open_loss_report(self, ui, content);
+                status::set_build_links(ui, self.status, Some("Show Report"), None);
                 status::set_message(ui, self.status, "Build blocked: validation errors");
                 self.build_blocked_form = Some(crate::dialogs::build::show_build_blocked_dialog(
                     ui, self.form, &text,
@@ -1017,6 +1082,25 @@ impl App {
                 self.build_state.output_counts = Some((1, 0));
                 crate::shell::badges::update_output(self, ui);
                 self.log_output(ui, format!("Build failed: {error}"));
+                let labels: Vec<String> = names
+                    .iter()
+                    .map(|name| {
+                        self.open
+                            .as_ref()
+                            .and_then(|open| open.project.manifest.targets.get(name))
+                            .map(|target| crate::display::target_name(target.format).to_owned())
+                            .unwrap_or_else(|| name.clone())
+                    })
+                    .collect();
+                let mut content = LossContent::new(
+                    eostudio_formats::loss::LossReport::new("build", "project", ""),
+                    format!("Build failed: {}", labels.join(", ")),
+                );
+                content.notes = vec![format!("Build failed: {error}")];
+                self.build_state.last_report = Some(content.clone());
+                self.build_state.last_output_folder = None;
+                open_loss_report(self, ui, content);
+                status::set_build_links(ui, self.status, Some("Show Report"), None);
                 status::set_message(ui, self.status, "Build failed");
                 if is_export && let Some(dialog) = self.export_dialog.as_mut() {
                     dialog.running = false;
@@ -1075,6 +1159,7 @@ impl App {
                 }
                 let mut content =
                     LossContent::new(job.losses, format!("Import (preset {})", job.preset));
+                content.import = Some(job.summary);
                 let mut notes = job.notes.clone();
                 notes.insert(0, summary);
                 if job.applied_to_open {
@@ -1192,6 +1277,89 @@ impl App {
         } else if let Some(dialog) = self.export_dialog.as_mut() {
             dialog.running = false;
             ui[dialog.ok].set_enabled(true);
+        }
+    }
+}
+
+fn display_result_label(label: &str, result: &BuildResult) -> String {
+    if label == "export" {
+        crate::display::target_name(result.format).to_owned()
+    } else {
+        label.to_owned()
+    }
+}
+
+fn files_phrase(count: usize) -> String {
+    if count == 1 {
+        "1 file".to_owned()
+    } else {
+        format!("{count} files")
+    }
+}
+
+fn build_result_line(verb: &str, label: &str, result: &BuildResult) -> String {
+    format!(
+        "{verb} {label}: {}, {} changed",
+        files_phrase(result.files.len()),
+        result.changed_files
+    )
+}
+
+fn build_all_summary_line(results: &[(String, BuildResult)]) -> String {
+    let parts: Vec<String> = results
+        .iter()
+        .map(|(label, result)| {
+            let name = display_result_label(label, result);
+            let files = files_phrase(result.files.len());
+            if result.changed_files > 0 {
+                format!("{name} {files}, {} changed", result.changed_files)
+            } else {
+                format!("{name} {files}")
+            }
+        })
+        .collect();
+    format!("Built {} targets: {}", results.len(), parts.join(", "))
+}
+
+fn shared_output_folder(results: &[(String, BuildResult)]) -> Option<String> {
+    let first = results.first()?.1.output_dir.clone();
+    if results.len() == 1 {
+        return Some(first);
+    }
+    let parents: BTreeSet<PathBuf> = results
+        .iter()
+        .filter_map(|(_, result)| {
+            Path::new(&result.output_dir)
+                .parent()
+                .map(Path::to_path_buf)
+        })
+        .collect();
+    if parents.len() == 1 {
+        parents
+            .into_iter()
+            .next()
+            .map(|path| path.to_string_lossy().into_owned())
+    } else {
+        Some(first)
+    }
+}
+
+impl App {
+    pub(crate) fn handle_status_message(&mut self, ui: &mut Ui<Msg>, message: StatusMsg) {
+        match message {
+            StatusMsg::PanelClick(status::REPORT_LINK) => {
+                if let Some(content) = self.build_state.last_report.clone() {
+                    open_loss_report(self, ui, content);
+                } else {
+                    status::set_message(ui, self.status, "No build report yet");
+                }
+            }
+            StatusMsg::PanelClick(status::FOLDER_LINK) => {
+                if let Some(folder) = self.build_state.last_output_folder.clone() {
+                    self.open_folder(ui, &folder);
+                }
+            }
+            StatusMsg::PanelClick(_) => {}
         }
     }
 }

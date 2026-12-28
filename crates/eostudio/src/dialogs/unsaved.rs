@@ -53,7 +53,7 @@ pub fn show_unsaved_dialog(
     let mut form = ui
         .form()
         .caption("Unsaved Changes")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

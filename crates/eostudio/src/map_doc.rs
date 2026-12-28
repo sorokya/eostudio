@@ -247,7 +247,7 @@ pub struct MapViewControls {
 pub struct MapDocument {
     pub key: Key,
     pub viewport: Handle<Viewport<Msg, SceneViewport>>,
-    pub status: Handle<StatusBar>,
+    pub status: Handle<StatusBar<Msg>>,
     /// Toolbar controls for the modal picker; `None` for map documents.
     pub controls: Option<MapViewControls>,
     /// Fractional view-space pixel at the viewport's top-left, in the world
@@ -2375,7 +2375,7 @@ pub fn open_brush_shape_editor(
     let mut form = ui
         .form()
         .caption("Brush Shape")
-        .size(SHAPE_EDITOR_W, SHAPE_EDITOR_H)
+        .client_size(SHAPE_EDITOR_W, SHAPE_EDITOR_H)
         .border(bevel::BorderStyle::Dialog)
         .modal(owner)
         .centered();

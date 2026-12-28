@@ -12,8 +12,9 @@
 use std::collections::BTreeMap;
 
 use bevel::{
-    Align, Bevel, Canvas, DockPanel, GroupBox, Handle, Image, Label, Memo, MouseButton, MouseKind,
-    Panel, Point, ScrollBars, ScrollBox, Splitter, Ui,
+    Align, Bevel, Button, Canvas, CompletionContext, CompletionItem, CompletionKind,
+    CompletionStyle, DockPanel, GroupBox, Handle, Image, Label, Memo, MouseButton, MouseKind,
+    Panel, PickList, PickRow, Point, ScrollBars, ScrollBox, Ui,
 };
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;
@@ -31,6 +32,9 @@ use crate::shell::status;
 const HELP_META_FILE: &str = "help/_meta.toml";
 const HELP_LINE_HEIGHT: i32 = 14;
 const HELP_PREVIEW_WIDTH: i32 = 460;
+/// Fixed preview panel width: the game window's preview plus the scroll bar
+/// and margins the source box leaves over.
+const HELP_PREVIEW_PANEL_WIDTH: i32 = HELP_PREVIEW_WIDTH + 24;
 const HELP_ICON_SIZE: u32 = 13;
 
 // ---------------------------------------------------------------------------
@@ -381,6 +385,8 @@ pub struct PreviewLine {
     pub bold: bool,
     pub link: Option<String>,
     pub icon: bool,
+    /// Zero-based source line this preview row came from.
+    pub source_line: usize,
 }
 
 fn wrap_help_text(text: &str, max_width: i32, measure: &impl Fn(&str) -> i32) -> Vec<String> {
@@ -450,7 +456,7 @@ pub fn render_help_preview_width(
 ) -> Vec<PreviewLine> {
     let (lines, _) = help_text_lines(source);
     let mut out = Vec::new();
-    for raw in lines {
+    for (source_line, raw) in lines.into_iter().enumerate() {
         if raw.chars().count() <= 1 {
             continue;
         }
@@ -486,6 +492,7 @@ pub fn render_help_preview_width(
                 bold: false,
                 link: None,
                 icon: false,
+                source_line,
             });
             continue;
         }
@@ -509,6 +516,7 @@ pub fn render_help_preview_width(
                 bold,
                 link: (!link_target.is_empty()).then(|| link_target.clone()),
                 icon: index == 0 && link_target.is_empty() && !hide_icon,
+                source_line,
             });
         }
     }
@@ -532,11 +540,19 @@ pub struct HelpDoc {
     pub info: Handle<Label>,
     pub title_label: Handle<Label>,
     pub preview_width: i32,
-    pub preview_height: i32,
     pub preview: Vec<PreviewLine>,
     /// Text of the link that opened this page, shown on `<title>` lines.
     pub title_text: Option<String>,
     pub icon: Option<Image>,
+    #[allow(dead_code)] // buttons are read by tests and keyboard focus checks
+    pub link_button: Handle<Button<Msg>>,
+    #[allow(dead_code)]
+    pub title_button: Handle<Button<Msg>>,
+    #[allow(dead_code)]
+    pub bold_button: Handle<Button<Msg>>,
+    pub link_picker: Handle<PickList<Msg>>,
+    /// Pages offered by the link picker: `(stem, display title)`.
+    pub link_pages: Vec<(String, String)>,
 }
 
 fn load_help_icon(source: Option<&AppBitmapSource>) -> Option<Image> {
@@ -603,6 +619,116 @@ fn load_help_icon(source: Option<&AppBitmapSource>) -> Option<Image> {
     Image::from_rgba(HELP_ICON_SIZE, HELP_ICON_SIZE, pixels).ok()
 }
 
+const HELP_TAGS: &[(&str, &str)] = &[
+    ("title", "Page title line"),
+    ("bold", "Bold heading line"),
+    ("newline", "Blank line"),
+    ("normal", "Normal line with small icon"),
+    ("normal noicon", "Normal line without small icon"),
+    ("link", "Link to another help page"),
+];
+
+fn help_completion_source(
+    pages: Vec<(String, String)>,
+) -> impl Fn(&CompletionContext<'_>) -> Vec<CompletionItem> + Send + Sync + 'static {
+    move |context: &CompletionContext<'_>| {
+        let chars: Vec<char> = context.text.chars().take(context.caret).collect();
+        let line_start = chars
+            .iter()
+            .rposition(|ch| *ch == '\n')
+            .map_or(0, |index| index + 1);
+        let last_gt = chars
+            .iter()
+            .rposition(|ch| *ch == '>')
+            .map_or(0, |index| index + 1);
+        let start = line_start.max(last_gt);
+        let Some(open) = (start..chars.len())
+            .rev()
+            .find(|index| chars[*index] == '<')
+        else {
+            return Vec::new();
+        };
+        let typed: String = chars[open + 1..].iter().collect();
+        let replace = (open, context.caret);
+        if let Some(page_prefix) = typed.strip_prefix("link ") {
+            let needle = page_prefix.to_lowercase();
+            return pages
+                .iter()
+                .filter(|(stem, title)| {
+                    needle.is_empty()
+                        || title.to_lowercase().contains(&needle)
+                        || stem.to_lowercase().contains(&needle)
+                })
+                .map(|(stem, title)| {
+                    CompletionItem::new(title.clone(), CompletionKind::Property)
+                        .detail("Help page link")
+                        .insert(format!("<link {stem}>{title}"))
+                        .match_text(format!("{title} {stem}"))
+                        .replace_range(replace.0, replace.1)
+                })
+                .collect::<Vec<_>>();
+        }
+        let trimmed = typed.trim_start();
+        if trimmed.starts_with("link ") || trimmed == "link" {
+            return vec![
+                CompletionItem::new("link page", CompletionKind::Property)
+                    .detail("Link line: pick a page or type its name")
+                    .insert("<link ")
+                    .caret(6)
+                    .replace_range(replace.0, replace.1),
+            ];
+        }
+        let needle = trimmed.to_lowercase();
+        HELP_TAGS
+            .iter()
+            .filter(|(name, _)| needle.is_empty() || name.starts_with(&needle))
+            .map(|(name, detail)| {
+                let text = format!("<{name}>");
+                let caret = if *name == "link" { Some(6) } else { None };
+                let mut item = CompletionItem::new(text.clone(), CompletionKind::Keyword)
+                    .detail(*detail)
+                    .insert(if *name == "link" {
+                        "<link ".to_owned()
+                    } else {
+                        text
+                    })
+                    .match_text((*name).to_owned())
+                    .replace_range(replace.0, replace.1);
+                if let Some(caret) = caret {
+                    item = item.caret(caret);
+                }
+                item
+            })
+            .collect()
+    }
+}
+
+/// Scrolls the rendered preview so `line` of the source is visible.
+fn scroll_preview_to_line(ui: &mut Ui<Msg>, doc: &HelpDoc, line: usize) {
+    let row = doc
+        .preview
+        .iter()
+        .position(|line_info| line_info.source_line >= line)
+        .or_else(|| doc.preview.len().checked_sub(1));
+    let Some(row) = row else {
+        return;
+    };
+    let target = (row as i32 * HELP_LINE_HEIGHT - HELP_LINE_HEIGHT).max(0);
+    ui[doc.scroll].scroll_to(Point::new(0, target));
+}
+
+/// Scrolls the rendered preview so the source line at the caret is visible.
+fn scroll_preview_to_caret(ui: &mut Ui<Msg>, doc: &HelpDoc) {
+    let caret = ui[doc.memo].caret();
+    let line = ui[doc.memo]
+        .text()
+        .chars()
+        .take(caret)
+        .filter(|ch| *ch == '\n')
+        .count();
+    scroll_preview_to_line(ui, doc, line);
+}
+
 /// Builds the EHF document widgets inside `root`.
 pub fn build_help_document(
     ui: &mut Ui<Msg>,
@@ -641,19 +767,82 @@ pub fn build_help_document(
     let source_group = ui.add(
         body,
         GroupBox::new("Help Page Source")
-            .align(Align::Left)
-            .bounds(0, 0, 360, 0),
+            .align(Align::Client)
+            .bounds(0, 0, 0, 0),
     );
     let doc_key = key.clone();
+    let source_toolbar = ui.add(
+        source_group,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Top)
+            .bounds(0, 0, 0, 40),
+    );
+    let link_button = ui.add(
+        source_toolbar,
+        Button::new("Insert &Link")
+            .hint("Insert a link to another help page")
+            .bounds(8, 10, 88, 23)
+            .on_click(Msg::HelpDoc(HelpDocMsg::OpenLinkPicker {
+                doc: doc_key.clone(),
+            })),
+    );
+    let title_button = ui.add(
+        source_toolbar,
+        Button::new("&Title")
+            .hint("Make this line the page title")
+            .bounds(100, 10, 62, 23)
+            .on_click(Msg::HelpDoc(HelpDocMsg::InsertTag {
+                doc: doc_key.clone(),
+                tag: "title".to_owned(),
+            })),
+    );
+    let bold_button = ui.add(
+        source_toolbar,
+        Button::new("&Bold")
+            .hint("Make this line a bold heading")
+            .bounds(166, 10, 62, 23)
+            .on_click(Msg::HelpDoc(HelpDocMsg::InsertTag {
+                doc: doc_key.clone(),
+                tag: "bold".to_owned(),
+            })),
+    );
+    let mut link_pages: Vec<(String, String)> = help_pages(project)
+        .into_iter()
+        .map(|(_file, stem)| {
+            let title = crate::display::help_page_title(&stem);
+            (stem, title)
+        })
+        .collect();
+    link_pages.sort_by(|left, right| {
+        left.1
+            .to_lowercase()
+            .cmp(&right.1.to_lowercase())
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    let completion_pages = link_pages.clone();
     let memo = ui.add(
         source_group,
         Memo::new(source_text)
             .accessible_name("Help page source")
-            .align(Align::Client)
             .word_wrap(false)
             .line_numbers(true)
             .scroll_bars(ScrollBars::Both)
+            .completion_style(CompletionStyle::IntelliSense)
+            .completion_source(help_completion_source(completion_pages))
+            .auto_completion(true)
+            .auto_completion_triggers("<")
+            .align(Align::Client)
             .bounds(0, 0, 0, 0)
+            .on_caret({
+                let doc = doc_key.clone();
+                move |caret| {
+                    Msg::HelpDoc(HelpDocMsg::CaretMoved {
+                        doc: doc.clone(),
+                        caret,
+                    })
+                }
+            })
             .on_change({
                 let doc = doc_key.clone();
                 move |text| {
@@ -664,27 +853,11 @@ pub fn build_help_document(
                 }
             }),
     );
-    ui.add(body, Splitter::new().align(Align::Left).min_size(160));
     let preview_group = ui.add(
         body,
         GroupBox::new("Preview (Game Help Window)")
-            .align(Align::Client)
-            .bounds(0, 0, 0, 0),
-    );
-    let probe_doc = key.clone();
-    ui.add(
-        preview_group,
-        Canvas::new()
-            .visible(false)
-            .align(Align::Client)
-            .bounds(0, 0, 1, 1)
-            .on_resize(move |size| {
-                Msg::HelpDoc(HelpDocMsg::PreviewResize {
-                    doc: probe_doc.clone(),
-                    width: size.width,
-                    height: size.height,
-                })
-            }),
+            .align(Align::Right)
+            .bounds(0, 0, HELP_PREVIEW_PANEL_WIDTH, 0),
     );
     let scroll = ui.add(
         preview_group,
@@ -709,6 +882,22 @@ pub fn build_help_document(
                 }
             }),
     );
+    let picker_doc = key.clone();
+    let link_picker = ui.add(
+        root,
+        PickList::new()
+            .accessible_name("Choose help page")
+            .placeholder("Filter pages\u{2026}")
+            .visible_rows(10)
+            .width(320)
+            .on_pick(move |row| {
+                Msg::HelpDoc(HelpDocMsg::LinkPicked {
+                    doc: picker_doc.clone(),
+                    row,
+                })
+            })
+            .on_cancel(Msg::HelpDoc(HelpDocMsg::LinkPickCancel)),
+    );
     let mut doc = HelpDoc {
         file: file.clone(),
         stem,
@@ -717,11 +906,15 @@ pub fn build_help_document(
         scroll,
         info,
         title_label,
-        preview_width: HELP_PREVIEW_WIDTH,
-        preview_height: 200,
+        preview_width: HELP_PREVIEW_PANEL_WIDTH,
         preview: Vec::new(),
         title_text,
         icon: load_help_icon(source),
+        link_button,
+        title_button,
+        bold_button,
+        link_picker,
+        link_pages,
     };
     refresh_help_preview(ui, &mut doc);
     doc
@@ -735,7 +928,8 @@ pub fn refresh_help_preview(ui: &mut Ui<Msg>, doc: &mut HelpDoc) {
         .clone()
         .unwrap_or_else(|| crate::display::help_page_title(&doc.stem));
     let canvas_width = (doc.preview_width - 24).max(200);
-    let wrap_width = (canvas_width - 32).max(120);
+    // The game window wraps help text at 420 px (Ctrl_help.cpp:182).
+    let wrap_width = (canvas_width - 40).max(120);
     let lines = {
         let ui_ref = &*ui;
         render_help_preview_width(&source, Some(&title), wrap_width, |text| {
@@ -871,94 +1065,278 @@ pub fn open_text_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     status::set_message(ui, app.status, message);
 }
 
+fn show_create_help_page_dialog(
+    ui: &mut Ui<Msg>,
+    owner: bevel::FormId,
+    doc: DocKey,
+    target: String,
+) {
+    let width = 440;
+    let height = 174;
+    let doc_for_result = doc.clone();
+    let target_for_result = target.clone();
+    let mut form = ui
+        .form()
+        .caption("Missing Help Page")
+        .client_size(width, height)
+        .border(bevel::BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(move |result| {
+            Msg::HelpDoc(HelpDocMsg::CreateLinkPageResult {
+                doc: doc_for_result.clone(),
+                target: target_for_result.clone(),
+                result,
+            })
+        });
+    let title = crate::display::help_page_title(&target);
+    form.add(
+        Label::new(format!(
+            "The linked help page \"{title}\" does not exist yet."
+        ))
+        .show_accel_char(false)
+        .word_wrap(true)
+        .bounds(14, 16, width - 28, 36),
+    );
+    form.add(
+        Label::new("Create it and add it to the project?")
+            .show_accel_char(false)
+            .bounds(14, 58, width - 28, 18),
+    );
+    form.add(
+        Button::new("Create This Page")
+            .default(true)
+            .modal_result(bevel::ModalResult::Ok)
+            .bounds(width - 14 - 132 - 8 - 78, height - 30 - 23, 132, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(bevel::ModalResult::Cancel)
+            .bounds(width - 14 - 78, height - 30 - 23, 78, 23),
+    );
+}
+
+fn line_bounds_chars(text: &str, caret: usize) -> (usize, usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let caret = caret.min(chars.len());
+    let mut start = caret;
+    while start > 0 && chars[start - 1] != '\n' {
+        start -= 1;
+    }
+    let mut end = caret;
+    while end < chars.len() && chars[end] != '\n' {
+        end += 1;
+    }
+    (start, end, caret)
+}
+
+fn leading_tag_end(text: &str, line_start: usize, line_end: usize) -> Option<usize> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.get(line_start) != Some(&'<') {
+        return None;
+    }
+    (line_start + 1..line_end)
+        .find(|index| chars[*index] == '>')
+        .map(|index| index + 1)
+}
+
+fn replace_tag_at_line(text: &str, caret: usize, tag: &str) -> (String, usize) {
+    let (start, end, caret) = line_bounds_chars(text, caret);
+    let chars: Vec<char> = text.chars().collect();
+    let tag_text = format!("<{tag}>");
+    let lead = leading_tag_end(text, start, end);
+    let (remove_start, remove_end) = match lead {
+        Some(lead_end) => (start, lead_end),
+        None => (start, start),
+    };
+    let mut out: String = chars[..remove_start].iter().collect();
+    out.push_str(&tag_text);
+    out.extend(chars[remove_end..].iter());
+    let inserted_len = tag_text.chars().count();
+    let new_caret = if remove_start == remove_end {
+        if caret >= start {
+            caret + inserted_len
+        } else {
+            caret
+        }
+    } else {
+        start + inserted_len
+    };
+    (out, new_caret)
+}
+
+fn insert_link_at_line(text: &str, caret: usize, stem: &str, title: &str) -> (String, usize) {
+    let (start, end, caret) = line_bounds_chars(text, caret);
+    let chars: Vec<char> = text.chars().collect();
+    let line: String = chars[start..end].iter().collect();
+    let tag = format!("<link {stem}>");
+    let lead = leading_tag_end(text, start, end);
+    let existing_text_empty = if let Some(lead_end) = lead {
+        chars[lead_end..end]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .is_empty()
+    } else {
+        line.trim().is_empty()
+    };
+    let (remove_start, remove_end, insert) = if existing_text_empty {
+        (start, lead.unwrap_or(end), format!("{tag}{title}"))
+    } else if let Some(lead_end) = lead {
+        (start, lead_end, tag.clone())
+    } else {
+        (start, start, tag.clone())
+    };
+    let mut out: String = chars[..remove_start].iter().collect();
+    out.push_str(&insert);
+    out.extend(chars[remove_end..].iter());
+    let inserted_len = insert.chars().count();
+    let new_caret = if remove_start == remove_end {
+        if caret >= start {
+            caret + inserted_len
+        } else {
+            caret
+        }
+    } else {
+        start + inserted_len
+    };
+    (out, new_caret)
+}
+
 impl App {
     pub(crate) fn handle_help_doc_message(&mut self, ui: &mut Ui<Msg>, message: HelpDocMsg) {
         match message {
             HelpDocMsg::TextChanged { doc, text } => {
-                let kind = self
+                self.apply_help_source(ui, &doc, text, true, None);
+            }
+            HelpDocMsg::CaretMoved { doc, caret } => {
+                if let Some(help) = self
                     .documents
                     .iter()
                     .find(|d| d.key == doc)
-                    .and_then(|document| {
-                        document
-                            .help
-                            .as_ref()
-                            .map(|help| (help.file.clone(), help.stem.clone()))
-                    });
-                let Some((file, stem)) = kind else {
+                    .and_then(|document| document.help.as_ref())
+                {
+                    let line = ui[help.memo]
+                        .text()
+                        .chars()
+                        .take(caret)
+                        .filter(|ch| *ch == '\n')
+                        .count();
+                    scroll_preview_to_line(ui, help, line);
+                }
+            }
+            HelpDocMsg::OpenLinkPicker { doc } => {
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
                     return;
                 };
-                let prepared = {
+                let mut pages: Vec<(String, String)> = help_pages(&project)
+                    .into_iter()
+                    .map(|(_file, stem)| {
+                        let title = crate::display::help_page_title(&stem);
+                        (stem, title)
+                    })
+                    .collect();
+                pages.sort_by(|left, right| {
+                    left.1
+                        .to_lowercase()
+                        .cmp(&right.1.to_lowercase())
+                        .then_with(|| left.0.cmp(&right.0))
+                });
+                let rows: Vec<PickRow> = pages
+                    .iter()
+                    .map(|(stem, title)| PickRow::new(title.clone()).detail(stem.clone()))
+                    .collect();
+                if rows.is_empty() {
+                    status::set_message(ui, self.status, "There are no help pages to link to");
+                    return;
+                }
+                let Some(help) = self
+                    .documents
+                    .iter_mut()
+                    .find(|d| d.key == doc)
+                    .and_then(|document| document.help.as_mut())
+                else {
+                    return;
+                };
+                help.link_pages = pages;
+                let pick = help.link_picker;
+                let button = help.link_button;
+                ui[pick].set_filter("");
+                ui[pick].set_rows(rows);
+                ui.open_pick_list_below(pick, button);
+            }
+            HelpDocMsg::LinkPicked { doc, row } => {
+                let picked = self
+                    .documents
+                    .iter()
+                    .find(|d| d.key == doc)
+                    .and_then(|document| document.help.as_ref())
+                    .and_then(|help| Some((help.memo, help.link_pages.get(row).cloned()?)));
+                let Some((memo, (stem, title))) = picked else {
+                    return;
+                };
+                let text = ui[memo].text().to_owned();
+                let caret = ui[memo].caret();
+                let (new_text, new_caret) = insert_link_at_line(&text, caret, &stem, &title);
+                self.apply_help_source(ui, &doc, new_text, false, Some(new_caret));
+            }
+            HelpDocMsg::LinkPickCancel => {}
+            HelpDocMsg::InsertTag { doc, tag } => {
+                let Some(memo) = self
+                    .documents
+                    .iter()
+                    .find(|d| d.key == doc)
+                    .and_then(|document| document.help.as_ref())
+                    .map(|help| help.memo)
+                else {
+                    return;
+                };
+                let text = ui[memo].text().to_owned();
+                let caret = ui[memo].caret();
+                let (new_text, new_caret) = replace_tag_at_line(&text, caret, &tag);
+                self.apply_help_source(ui, &doc, new_text, false, Some(new_caret));
+            }
+            HelpDocMsg::CreateLinkPageResult {
+                doc,
+                target,
+                result,
+            } => {
+                let _ = doc;
+                if result != bevel::ModalResult::Ok {
+                    return;
+                }
+                let built = {
                     let Some(open) = self.open.as_ref() else {
                         return;
                     };
-                    let project = &open.project;
-                    let old_text = project.client_files.get(&file).cloned();
-                    let new_text = text.clone().into_bytes();
-                    let mut commands = Vec::new();
-                    if old_text.as_deref() != Some(new_text.as_slice()) {
-                        commands.push(Command::SetClientFile {
-                            path: format!("client/{file}"),
-                            before: old_text,
-                            after: Some(new_text),
-                        });
-                    }
-                    if let Some(mut meta) = parse_help_meta(project) {
-                        let old_meta = project.client_files.get(HELP_META_FILE).cloned();
-                        let trailing = text.ends_with('\n');
-                        let key = meta_key_for_stem(&meta, &stem)
-                            .unwrap_or_else(|| format!("{stem}.ehf"));
-                        let entry = meta
-                            .files
-                            .entry(key)
-                            .or_insert_with(|| default_help_meta(trailing));
-                        entry.trailing_newline = trailing;
-                        if let Ok(after) = serialize_help_meta(&meta)
-                            && old_meta.as_deref() != Some(after.as_slice())
-                        {
-                            commands.push(Command::SetClientFile {
-                                path: format!("client/{HELP_META_FILE}"),
-                                before: old_meta,
-                                after: Some(after),
-                            });
-                        }
-                    }
-                    if commands.is_empty() {
+                    new_help_page_command(&open.project, &target)
+                };
+                let (command, file) = match built {
+                    Ok(built) => built,
+                    Err(error) => {
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("Could not create the help page: {error}"),
+                        );
                         return;
                     }
-                    let coalesce = commands.len() == 1;
-                    let command = if commands.len() == 1 {
-                        commands.pop().unwrap_or(Command::Composite(Vec::new()))
-                    } else {
-                        Command::Composite(commands)
-                    };
-                    (command, coalesce)
                 };
-                let (command, coalesce) = prepared;
-                if let Err(error) = self.execute_command(ui, &doc, command, coalesce) {
-                    status::set_message(ui, self.status, error);
-                    return;
-                }
-                if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
-                    && let Some(help) = document.help.as_mut()
-                {
-                    if ui[help.memo].text() != text {
-                        ui[help.memo].set_text(text);
+                match self.execute_project_command(ui, command) {
+                    Ok(notice) => {
+                        self.open_document(DocKey::Text(file.clone()), ui);
+                        let stem = help_stem(&file).unwrap_or(&file);
+                        let message = notice.unwrap_or_else(|| {
+                            format!(
+                                "Created help page {}",
+                                crate::display::help_page_title(stem)
+                            )
+                        });
+                        status::set_message(ui, self.status, message.clone());
+                        self.log_output(ui, message);
                     }
-                    refresh_help_preview(ui, help);
-                }
-                self.log_output(ui, format!("Edited {file}"));
-                self.schedule_validation(ui, None, false);
-            }
-            HelpDocMsg::PreviewResize { doc, width, height } => {
-                if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
-                    && let Some(help) = document.help.as_mut()
-                    && width > 0
-                    && (help.preview_width != width || help.preview_height != height)
-                {
-                    help.preview_width = width;
-                    help.preview_height = height;
-                    refresh_help_preview(ui, help);
+                    Err(error) => status::set_message(ui, self.status, error),
                 }
             }
             HelpDocMsg::PreviewClick { doc, x, y } => {
@@ -985,11 +1363,7 @@ impl App {
                     return;
                 };
                 if !project.client_files.contains_key(&target_file) {
-                    status::set_message(
-                        ui,
-                        self.status,
-                        format!("Help page `{target}` does not exist"),
-                    );
+                    show_create_help_page_dialog(ui, self.form, doc, target);
                     return;
                 }
                 if let Some(document) = self
@@ -1010,5 +1384,124 @@ impl App {
                 self.open_document_preview(key, ui);
             }
         }
+    }
+
+    fn apply_help_source(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        text: String,
+        typing: bool,
+        caret: Option<usize>,
+    ) {
+        let kind = self
+            .documents
+            .iter()
+            .find(|d| &d.key == doc)
+            .and_then(|document| {
+                document
+                    .help
+                    .as_ref()
+                    .map(|help| (help.file.clone(), help.stem.clone()))
+            });
+        let Some((file, stem)) = kind else {
+            return;
+        };
+        let prepared = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let project = &open.project;
+            let old_text = project.client_files.get(&file).cloned();
+            let old_source = old_text
+                .as_deref()
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .unwrap_or("")
+                .to_owned();
+            let new_text = text.clone().into_bytes();
+            let mut commands = Vec::new();
+            if old_text.as_deref() != Some(new_text.as_slice()) {
+                commands.push(Command::SetClientFile {
+                    path: format!("client/{file}"),
+                    before: old_text,
+                    after: Some(new_text),
+                });
+            }
+            if let Some(mut meta) = parse_help_meta(project) {
+                let old_meta = project.client_files.get(HELP_META_FILE).cloned();
+                let trailing = text.ends_with('\n');
+                let key = meta_key_for_stem(&meta, &stem).unwrap_or_else(|| format!("{stem}.ehf"));
+                let entry = meta
+                    .files
+                    .entry(key)
+                    .or_insert_with(|| default_help_meta(trailing));
+                entry.trailing_newline = trailing;
+                if let Ok(after) = serialize_help_meta(&meta)
+                    && old_meta.as_deref() != Some(after.as_slice())
+                {
+                    commands.push(Command::SetClientFile {
+                        path: format!("client/{HELP_META_FILE}"),
+                        before: old_meta,
+                        after: Some(after),
+                    });
+                }
+            }
+            if commands.is_empty() {
+                return;
+            }
+            let coalesce = commands.len() == 1;
+            let command = if commands.len() == 1 {
+                commands.pop().unwrap_or(Command::Composite(Vec::new()))
+            } else {
+                Command::Composite(commands)
+            };
+            (command, coalesce, old_source)
+        };
+        let (command, coalesce, old_source) = prepared;
+        if let Some(document) = self.documents.iter_mut().find(|d| &d.key == doc) {
+            if typing {
+                let continues = document.text_edit_continues(&old_source, &text);
+                if !continues {
+                    document.undo.seal();
+                }
+            } else {
+                document.reset_text_edit();
+                document.undo.seal();
+            }
+        }
+        if let Err(error) = self.execute_command(
+            ui,
+            doc,
+            command,
+            if typing && coalesce { coalesce } else { false },
+        ) {
+            status::set_message(ui, self.status, error);
+            return;
+        }
+        let memo = self
+            .documents
+            .iter()
+            .find(|d| &d.key == doc)
+            .and_then(|document| document.help.as_ref())
+            .map(|help| help.memo);
+        if let Some(memo) = memo
+            && ui[memo].text() != text
+        {
+            ui[memo].set_text(text);
+            if let Some(caret) = caret {
+                ui[memo].set_caret(caret);
+            }
+        } else if let Some(memo) = memo
+            && let Some(caret) = caret
+        {
+            ui[memo].set_caret(caret);
+        }
+        if let Some(document) = self.documents.iter_mut().find(|d| &d.key == doc)
+            && let Some(help) = document.help.as_mut()
+        {
+            refresh_help_preview(ui, help);
+            scroll_preview_to_caret(ui, help);
+        }
+        self.schedule_validation(ui, None, false);
     }
 }

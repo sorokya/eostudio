@@ -89,7 +89,7 @@ pub fn show_targets_dialog(
     let mut form = ui
         .form()
         .caption("Manage Targets")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::ResizableDialog)
         .modal(owner)
         .centered()

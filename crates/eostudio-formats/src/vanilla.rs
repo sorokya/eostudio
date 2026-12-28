@@ -664,7 +664,14 @@ pub(crate) fn import_with_policy_mode(
                 })?;
         for (key, raw) in pending.entries {
             let record = ids_to_refs(&raw, &schema, &lookup_to_key);
-            project.insert_record(&pending.table, key, record);
+            let linked_during_import = record != raw;
+            project.insert_record(&pending.table, key.clone(), record);
+            if linked_during_import && !matches!(pending.table.as_str(), "maps" | "npcs" | "items")
+            {
+                report
+                    .link
+                    .mark_linked_record(project, &pending.table, key.as_str());
+            }
         }
     }
 
@@ -827,8 +834,14 @@ pub(crate) fn import_with_policy_mode(
             dialect: QuestDialect::Original,
             text: decode_cp1252(&bytes),
         };
-        let source = eostudio_core::quest::convert_quest_source_for_import(&source, project);
-        project.insert_quest(key, source);
+        let linked = eostudio_core::quest::convert_quest_source_for_import(&source, project);
+        let changed = linked.text != source.text;
+        project.insert_quest(key.clone(), linked);
+        if changed {
+            report
+                .link
+                .mark_linked_record(project, "quests", key.as_str());
+        }
     }
 
     // Passthrough files are scoped under passthrough/server/ in the project.

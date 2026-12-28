@@ -53,6 +53,12 @@ pub enum DocKey {
     },
     /// The single "Loss report" tab showing the latest import/build losses.
     LossReport,
+    /// Two records of one table (or two maps) compared side by side.
+    Compare {
+        table: String,
+        left: Key,
+        right: Key,
+    },
 }
 
 impl DocKey {
@@ -78,6 +84,9 @@ impl DocKey {
                 format!("githistory:{}", path.as_deref().unwrap_or("all"))
             }
             Self::LossReport => "loss-report".to_owned(),
+            Self::Compare { table, left, right } => {
+                format!("compare:{table}:{left}:{right}")
+            }
         }
     }
 }
@@ -128,6 +137,10 @@ pub struct Document {
     pub git: Option<crate::git_diff_doc::GitDoc>,
     /// The loss report document (M11 C).
     pub loss: Option<crate::loss_doc::LossDoc>,
+    /// The record/map comparison document.
+    pub compare: Option<crate::compare_doc::CompareDoc>,
+    /// Last text-box edit in this document, used to group undo by words and pauses.
+    pub last_text_edit: Option<crate::text_undo::TextEditState>,
 }
 
 impl Document {
@@ -163,6 +176,31 @@ impl Document {
             quest: None,
             git: None,
             loss: None,
+            compare: None,
+            last_text_edit: None,
+        }
+    }
+
+    /// Records a text change `old -> new` and returns whether it continues the
+    /// current word/pause undo run.
+    pub fn text_edit_continues(&mut self, old: &str, new: &str) -> bool {
+        self.last_text_edit
+            .get_or_insert_with(crate::text_undo::TextEditState::new)
+            .observe(old, new)
+    }
+
+    /// Like [`text_edit_continues`](Self::text_edit_continues), comparing with
+    /// the text after the previous edit when the widget already shows `new`.
+    pub fn text_edit_continues_next(&mut self, new: &str) -> bool {
+        self.last_text_edit
+            .get_or_insert_with(crate::text_undo::TextEditState::new)
+            .observe_next(new)
+    }
+
+    /// Forgets the previous text edit (for example after changing selection or focus).
+    pub fn reset_text_edit(&mut self) {
+        if let Some(state) = self.last_text_edit.as_mut() {
+            state.reset();
         }
     }
 }
@@ -197,6 +235,13 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         ),
         DocKey::GitHistory { path: None } => "History".to_owned(),
         DocKey::LossReport => "Report".to_owned(),
+        DocKey::Compare { table, left, right } => {
+            let side = |key: &Key| match project {
+                Some(project) => crate::display::compare_side_name(project, table, key),
+                None => crate::display::record_name_opt(None, table, key),
+            };
+            format!("Compare: {} and {}", side(left), side(right))
+        }
     }
 }
 
@@ -259,6 +304,9 @@ pub fn encode_document_key(key: &DocKey) -> String {
         ),
         DocKey::GitHistory { path } => format!("githistory\t{}", path.as_deref().unwrap_or("")),
         DocKey::LossReport => "loss-report".to_owned(),
+        DocKey::Compare { table, left, right } => {
+            format!("compare\t{table}\t{left}\t{right}")
+        }
     }
 }
 
@@ -294,6 +342,11 @@ pub fn decode_document_key(text: &str) -> Option<DocKey> {
             path: (!parts[1].is_empty()).then(|| parts[1].to_owned()),
         }),
         "loss-report" if parts.len() == 1 => Some(DocKey::LossReport),
+        "compare" if parts.len() == 4 => Some(DocKey::Compare {
+            table: parts[1].to_owned(),
+            left: Key::new(parts[2]).ok()?,
+            right: Key::new(parts[3]).ok()?,
+        }),
         _ => None,
     }
 }
@@ -321,6 +374,20 @@ pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
         DocKey::Formulas => true,
         DocKey::Schema(table) => project.schemas.contains_key(table),
         DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => false,
+        DocKey::Compare { table, left, right } => {
+            if table == "maps" {
+                project.map_documents.contains_key(left)
+                    && project.map_documents.contains_key(right)
+            } else {
+                let exists = |key: &Key| {
+                    project
+                        .tables
+                        .get(table)
+                        .is_some_and(|records| records.contains_key(key))
+                };
+                exists(left) && exists(right)
+            }
+        }
     }
 }
 
@@ -379,5 +446,6 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
             None => "Repository history.".to_owned(),
         },
         DocKey::LossReport => "Report".to_owned(),
+        DocKey::Compare { .. } => "Compare".to_owned(),
     }
 }

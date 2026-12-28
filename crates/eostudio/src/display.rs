@@ -18,10 +18,11 @@ use eostudio_core::search::{SearchLocation, SearchMatch};
 use eostudio_core::validate::{
     BEHAVIOR_TARGET_MISSING, BROKEN_FILE, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF,
     ENTITY_REQUIRES, HELP_BROKEN_LINK, HELP_ENCODING, HELP_UNKNOWN_TAG, LEVEL_ABOVE_CAP,
-    LINKABLE_NUMBERS, LIST_SIZE, Location, MERGE_CONFLICT, MISSING_GRAPHIC, MISSING_REF,
-    ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP, STALE_LAYERS, STRING_ENCODING,
-    TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, UNREADABLE_REF, VALUE_OUT_OF_BOUNDS,
-    VALUE_OUT_OF_RANGE, WARP_OFF_MAP, WARP_TARGET_OFF_MAP, WORD_FILTER_DELIMITER,
+    LINKABLE_NUMBERS, LIST_SIZE, Location, MERGE_CONFLICT, MISSING_GRAPHIC,
+    MISSING_GRAPHICS_LIBRARY, MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP,
+    STALE_LAYERS, STRING_ENCODING, TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP,
+    UNREADABLE_REF, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE, WARP_OFF_MAP, WARP_TARGET_OFF_MAP,
+    WORD_FILTER_DELIMITER,
 };
 use eostudio_formats::loss::{LossAction, LossEntry};
 
@@ -536,6 +537,18 @@ fn duplicate_item_for_table(table: &str, key: &Key) -> DuplicateItem {
             table: table.to_owned(),
             key: key.clone(),
         },
+    }
+}
+
+/// Name used in a Compare header, tab title and `Only in ...` status. Two
+/// records with the same display name carry the same differing detail as the
+/// record pickers (`duplicate_detail_for` / `assign_duplicate_details`), after
+/// an em dash, so every side is told apart.
+pub fn compare_side_name(project: &Project, table: &str, key: &Key) -> String {
+    let name = record_name(project, table, key);
+    match duplicate_detail_for(project, table, key) {
+        Some(detail) => format!("{name} \u{2014} {detail}"),
+        None => name,
     }
 }
 
@@ -1184,7 +1197,7 @@ pub fn field_path_label_indexed(schema: Option<&Schema>, path: &str) -> String {
     parts.join(" ")
 }
 
-fn singularize_label(label: &str) -> String {
+pub(crate) fn singularize_label(label: &str) -> String {
     if let Some(stem) = label.strip_suffix("ies") {
         return format!("{stem}y");
     }
@@ -2089,12 +2102,16 @@ pub fn problem_category(code: &str) -> String {
         ORPHAN_ATTACHED => "Orphaned entry",
         LEVEL_ABOVE_CAP => "Level above the cap",
         MISSING_GRAPHIC => "Missing graphic",
+        MISSING_GRAPHICS_LIBRARY => "Graphics not in project",
         COORD_OFF_MAP => "Location off the map",
         ENTITY_REQUIRES => "Missing tile below",
         HELP_UNKNOWN_TAG => "Unknown help tag",
         HELP_BROKEN_LINK => "Broken help link",
         HELP_ENCODING | STRING_ENCODING => "Text not supported",
         WORD_FILTER_DELIMITER => "Invalid word entry",
+        eostudio_core::validate::FORMULA_UNREADABLE => "Formula can't be read",
+        eostudio_core::validate::FORMULA_UNKNOWN_NAME => "Unknown formula name",
+        eostudio_core::validate::FORMULA_UNEXPECTED_VARIABLE => "Formula does not receive variable",
         "schema-error" => "Schema error",
         other => {
             let text = other.replace(['_', '-'], " ");
@@ -2126,6 +2143,10 @@ pub fn problem_location(project: Option<&Project>, problem: &Problem) -> String 
         }
         Location::File { path } => file_location_label(project, path),
         Location::Gfx { file, entry_id } => gfx_sheet_title(project, file, *entry_id),
+        Location::GfxLibrary { file } => project.map_or_else(
+            || eostudio_core::gfx_lib::library_name_or_file(file).to_owned(),
+            |project| project.gfx_display_name(file),
+        ),
     }
 }
 
@@ -2143,6 +2164,15 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
             changed_path_title(project, file),
             line_suffix.unwrap_or_default()
         );
+    }
+    if let Some(field_text) = file.strip_prefix("formulas.toml:") {
+        if let Some(field) = eostudio_core::formulas::FormulaField::parse(field_text) {
+            return formula_label(&field);
+        }
+        return "Formulas".to_owned();
+    }
+    if file == "formulas.toml" {
+        return "Formulas".to_owned();
     }
     if let Some(relative) = file.strip_prefix("client/") {
         let title = client_file_title_in(project, relative);
@@ -2183,7 +2213,7 @@ pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
                 _ => "The picture was changed outside Paint, so its saved layers no longer fit. They will be removed when you save.".to_owned(),
             };
         }
-        LINKABLE_NUMBERS => return raw.to_owned(),
+        LINKABLE_NUMBERS | MISSING_GRAPHICS_LIBRARY => return raw.to_owned(),
         DANGLING_REF => {
             if let Some((id, table)) = parse_dangling(raw) {
                 let subject = problem_subject(project, &problem.location);
@@ -2277,6 +2307,10 @@ fn problem_subject(project: Option<&Project>, location: &Location) -> String {
         }
         Location::File { path } => file_location_label(project, path),
         Location::Gfx { file, entry_id } => gfx_sheet_title(project, file, *entry_id),
+        Location::GfxLibrary { file } => project.map_or_else(
+            || eostudio_core::gfx_lib::library_name_or_file(file).to_owned(),
+            |project| project.gfx_display_name(file),
+        ),
     }
 }
 

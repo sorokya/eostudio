@@ -83,7 +83,9 @@ impl App {
             | WorkMsg::LossExportJson
             | WorkMsg::LossFileDialogAction(_)
             | WorkMsg::LossFileDialogResult(_)
-            | WorkMsg::LossOpenFolder(_) => self.handle_loss_message(ui, message),
+            | WorkMsg::LossOpenFolder(_)
+            | WorkMsg::LossToggleSkipped
+            | WorkMsg::LossToggleDetails => self.handle_loss_message(ui, message),
         }
     }
 
