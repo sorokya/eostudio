@@ -1298,6 +1298,7 @@ pub enum PreviewPart {
 
 /// Events from the record editor's preview panels.
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // some variants are scripted by tests and kept for panel actions
 pub enum PreviewMsg {
     NpcDirection {
         doc: DocKey,

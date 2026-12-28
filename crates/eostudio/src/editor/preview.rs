@@ -10,8 +10,8 @@
 use std::cell::RefCell;
 
 use bevel::{
-    Anchors, Button, Color, ComboBox, ComboStyle, Drawing, DropDownPanel, GroupBox, Handle, Label,
-    Panel, ScrollBox, Ui, Viewport,
+    Anchors, Button, ComboBox, ComboStyle, Drawing, DropDownPanel, GroupBox, Handle, Label, Panel,
+    ScrollBox, Ui, Viewport,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -1478,7 +1478,6 @@ fn draw_outfit_panel(
     outfit: &OutfitSettings,
     own_slot: Option<OutfitSlot>,
     skin_count: i64,
-    styles: &[u32],
     piece_names: &[String; 5],
 ) {
     let box_text = |drawing: &mut Drawing, rect: bevel::Rect, text: &str, enabled: bool| {
@@ -1545,11 +1544,6 @@ fn draw_outfit_panel(
     );
     let hair_text = if appearance.hair_style <= 0 {
         "No Hair".to_owned()
-    } else if styles
-        .iter()
-        .any(|style| i64::from(*style) == appearance.hair_style)
-    {
-        format!("Style {}", appearance.hair_style)
     } else {
         format!("Style {}", appearance.hair_style)
     };
@@ -1618,12 +1612,11 @@ fn update_item_outfit_panel(
             .and_then(|key| outfit::item_display_name(project, slot, key))
             .unwrap_or_default()
     });
-    let styles = hair_styles(project);
     let skin_count = i64::from(crate::gfx_preview::body_skins(&preview.source).max(1));
     let scheme = ui.scheme().clone();
     ui[preview.outfit_panel].draw(|drawing| {
         draw_outfit_panel(
-            drawing, &scheme, appearance, outfit, own_slot, skin_count, &styles, &names,
+            drawing, &scheme, appearance, outfit, own_slot, skin_count, &names,
         );
     });
 }

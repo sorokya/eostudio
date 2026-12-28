@@ -239,13 +239,6 @@ fn element_type(ty: &FieldType) -> Option<&FieldType> {
     }
 }
 
-fn struct_fields(ty: &FieldType) -> Option<&[Field]> {
-    match ty {
-        FieldType::Struct(fields) => Some(fields),
-        _ => None,
-    }
-}
-
 enum RowSink {
     Groups(Vec<(String, Vec<CompareRow>)>),
 }
@@ -373,7 +366,7 @@ fn first_reference_field(fields: &[Field]) -> Option<&Field> {
 }
 
 fn element_reference_key(
-    project: &Project,
+    _project: &Project,
     schema: &Schema,
     fields: &[Field],
     value: &Value,

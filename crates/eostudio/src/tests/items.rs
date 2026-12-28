@@ -991,13 +991,12 @@ fn r6_outfit_picks_each_piece_with_normal_picker_and_clear() {
     let _ = h.render();
     let _ = h.render();
     w2_settle_thumbs(&mut h);
-    let (character_viewport, outfit_panel, initial_gender) = {
+    let (character_viewport, outfit_panel) = {
         let editor = w2_editor(&h, &doc);
         let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
             panic!("item preview");
         };
-        let gender = item.state.borrow().gender;
-        (item.character_viewport, item.outfit_panel, gender)
+        (item.character_viewport, item.outfit_panel)
     };
     assert!(h.ui()[outfit_panel].is_visible());
     let initial_scene = h.ui()[character_viewport].renderer().scene().clone();
