@@ -69,6 +69,11 @@ pub const LIST_SIZE: &str = "list-size";
 pub const WARP_OFF_MAP: &str = "warp-off-map";
 /// The stable code for a warp destination outside the destination map.
 pub const WARP_TARGET_OFF_MAP: &str = "warp-target-off-map";
+/// The stable code for a warp landing on a blocked (wall/spec) tile.
+pub const WARP_TARGET_BLOCKED: &str = "warp-target-blocked";
+/// The stable code for a warp landing on another warp tile: players warp
+/// again after standing still there.
+pub const WARP_TARGET_IS_WARP: &str = "warp-target-is-warp";
 /// The stable code for an NPC spawn outside its map.
 pub const SPAWN_OFF_MAP: &str = "spawn-off-map";
 /// The stable code for a sign outside its map.
@@ -112,6 +117,8 @@ pub const CODE_NAMES: &[&str] = &[
     LIST_SIZE,
     WARP_OFF_MAP,
     WARP_TARGET_OFF_MAP,
+    WARP_TARGET_BLOCKED,
+    WARP_TARGET_IS_WARP,
     SPAWN_OFF_MAP,
     SIGN_OFF_MAP,
     CHEST_OFF_MAP,
@@ -1812,6 +1819,16 @@ fn validate_map(
             .entry(layer_def.gfx.clone())
             .or_insert_with(|| project.gfx_ids(&layer_def.gfx).into_iter().collect());
     }
+    let spec_grid_key = map_schema
+        .grid_layers
+        .iter()
+        .find(|grid| grid.role.as_deref() == Some(crate::schema::GRID_LAYER_ROLE_SPEC))
+        .map(|grid| grid.key.clone());
+    let warp_layer = crate::map_model::entity_layer_by_role(schema, "warp");
+    let mut warp_tiles_by_map: std::collections::HashMap<
+        Key,
+        std::collections::HashSet<(i32, i32)>,
+    > = std::collections::HashMap::new();
 
     for layer in &map_schema.entity_layers {
         let records = entity_layer_records(map, &layer.key);
@@ -2033,6 +2050,59 @@ fn validate_map(
                                             map_height(destination, schema)
                                         ),
                                     );
+                                } else {
+                                    let blocked = spec_grid_key.as_ref().is_some_and(|grid_key| {
+                                        crate::map_model::grid_cell(
+                                            destination,
+                                            grid_key,
+                                            triple.x,
+                                            triple.y,
+                                        )
+                                        .is_some()
+                                    });
+                                    if blocked {
+                                        push(
+                                            problems,
+                                            Severity::Warning,
+                                            WARP_TARGET_BLOCKED,
+                                            location.clone(),
+                                            format!(
+                                                "warp landing tile ({},{}) on `{destination_key}` is blocked by a tile spec",
+                                                triple.x, triple.y
+                                            ),
+                                        );
+                                    }
+                                    let destination_has_warp = warp_layer.is_some_and(|warp| {
+                                        warp_tiles_by_map
+                                            .entry(destination_key.clone())
+                                            .or_insert_with(|| {
+                                                entity_layer_records(destination, &warp.key)
+                                                    .iter()
+                                                    .filter_map(|record| {
+                                                        entity_coord(&warp.fields, record)
+                                                    })
+                                                    .collect()
+                                            })
+                                            .contains(&(triple.x, triple.y))
+                                    });
+                                    if destination_has_warp {
+                                        // eo-verity checks the tile a player stands on
+                                        // after standing still for 12 seconds
+                                        // (server/src/game/Packets.cpp:140-154,
+                                        // Packets.cpp:8383-8404); etheos' WarpSuck timer
+                                        // checks the same tile and its neighbours
+                                        // (src/world.cpp:166-216).
+                                        push(
+                                            problems,
+                                            Severity::Info,
+                                            WARP_TARGET_IS_WARP,
+                                            location.clone(),
+                                            format!(
+                                                "warp landing tile ({},{}) on `{destination_key}` is itself a warp; players warp again after standing still",
+                                                triple.x, triple.y
+                                            ),
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -2902,6 +2972,53 @@ mod tests {
             .expect("warp-target-off-map problem");
         assert_eq!(problem.severity, Severity::Error);
         assert!(problem.message.contains("destination"));
+    }
+
+    #[test]
+    fn warp_target_blocked_is_a_warning() {
+        let mut project = project();
+        let mut destination = empty_map(5, 5);
+        destination
+            .grid_layers
+            .get_mut("specs")
+            .expect("specs grid")
+            .rows
+            .push(GridRow {
+                y: 2,
+                tiles: vec![GridTile {
+                    x: 3,
+                    value: Value::Enum("wall".into()),
+                }],
+            });
+        project.insert_map_document(key("destination"), destination);
+        let mut map = empty_map(10, 10);
+        push_warp(&mut map, 1, 1, RefValue::Key(key("destination")), 3, 2, 0);
+        project.insert_map_document(key("origin"), map);
+        let found = problems(&project);
+        let problem = found
+            .iter()
+            .find(|p| p.code == WARP_TARGET_BLOCKED)
+            .expect("warp-target-blocked problem");
+        assert_eq!(problem.severity, Severity::Warning);
+        assert!(problem.message.contains("blocked"), "{}", problem.message);
+    }
+
+    #[test]
+    fn warp_target_on_a_warp_tile_is_information() {
+        let mut project = project();
+        let mut destination = empty_map(8, 8);
+        push_warp(&mut destination, 4, 4, RefValue::None, 0, 0, 0);
+        project.insert_map_document(key("destination"), destination);
+        let mut map = empty_map(10, 10);
+        push_warp(&mut map, 1, 1, RefValue::Key(key("destination")), 4, 4, 0);
+        project.insert_map_document(key("origin"), map);
+        let found = problems(&project);
+        let problem = found
+            .iter()
+            .find(|p| p.code == WARP_TARGET_IS_WARP)
+            .expect("warp-target-is-warp problem");
+        assert_eq!(problem.severity, Severity::Info);
+        assert!(problem.message.contains("warp"), "{}", problem.message);
     }
 
     #[test]
