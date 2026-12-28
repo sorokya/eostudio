@@ -160,6 +160,14 @@ pub struct GitPanelState {
     /// Counter raised whenever the status, branch, repository or busy state the
     /// Start page shows changes.
     pub revision: u64,
+    /// Whether repository discovery has finished for the open project.
+    pub checked: bool,
+    /// Set when a Git result changes what the Start page shows in a way that
+    /// must refresh it at once rather than waiting for the throttle timer.
+    pub refresh_now: bool,
+    /// Whether the next status/branch result is the first one after opening
+    /// a project (or initializing a repository).
+    pub first_status: bool,
 }
 
 impl GitPanelState {
@@ -191,12 +199,59 @@ impl GitPanelState {
             confirm_dialog: None,
             pull_notice: None,
             revision: 0,
+            checked: false,
+            refresh_now: false,
+            first_status: false,
         }
     }
 
     /// Records that the Start page's Git data may have changed.
     pub fn touch(&mut self) {
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Clears the displayed Git data to the unknown "Checking Git…" state
+    /// until repository discovery finishes for a newly opening project.
+    pub fn begin_project_open(&mut self) {
+        self.checked = false;
+        self.repo_root = None;
+        self.not_repo = false;
+        self.status.clear();
+        self.rows.clear();
+        self.branches = BranchList {
+            current: None,
+            branches: Vec::new(),
+        };
+        self.branch_names.clear();
+        self.busy = None;
+        self.first_status = false;
+        self.refresh_now = false;
+        self.touch();
+    }
+
+    /// Records the repository discovery result. A first result or a change
+    /// between no repository and repository refreshes the Start page at once.
+    pub fn set_repository(&mut self, repo_root: Option<PathBuf>, not_repo: bool) {
+        let was_checked = self.checked;
+        let was_repo = self.checked && self.repo_root.is_some() && !self.not_repo;
+        self.repo_root = repo_root;
+        self.not_repo = not_repo;
+        self.checked = true;
+        let is_repo = self.repo_root.is_some() && !self.not_repo;
+        if !was_checked || was_repo != is_repo {
+            self.refresh_now = true;
+        }
+        self.touch();
+    }
+
+    /// Updates whether Git is installed, refreshing the Start page at once
+    /// when the explanation it shows changes.
+    pub fn set_git_available(&mut self, available: bool) {
+        if self.git_available != available {
+            self.git_available = available;
+            self.refresh_now = true;
+            self.touch();
+        }
     }
 }
 
@@ -1038,6 +1093,8 @@ pub(crate) fn refresh_git(app: &mut App, ui: &mut Ui<Msg>) {
 pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
     close_branch_dialog(app, ui);
     close_confirm_dialog(app, ui);
+    app.git.checked = false;
+    app.git.first_status = false;
     app.git.status.clear();
     app.git.rows.clear();
     app.git.remotes.clear();
@@ -1054,10 +1111,10 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
     app.git.branch_names.clear();
     match GitRepo::discover(path) {
         Ok(repo) => {
-            app.git.repo_root = Some(repo.root().to_path_buf());
-            app.git.not_repo = false;
+            app.git
+                .set_repository(Some(repo.root().to_path_buf()), false);
             app.git.remotes = repo.remotes();
-            app.git.touch();
+            app.git.first_status = true;
             // Restore the project's saved Git layout: docked, pinned, floating,
             // auto-hidden or closed. Only show it for layouts that never named it
             // (for example an older settings file) or when there is no layout yet.
@@ -1088,9 +1145,7 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
             refresh_git(app, ui);
         }
         Err(_) => {
-            app.git.repo_root = None;
-            app.git.not_repo = true;
-            app.git.touch();
+            app.git.set_repository(None, true);
             // Keep the panel visible as a tab so it can explain why Git is
             // unavailable instead of silently disappearing (without hiding the
             // Problems panel that reports the newly loaded project).
@@ -1114,6 +1169,9 @@ pub(crate) fn project_closed(app: &mut App, ui: &mut Ui<Msg>) {
     app.git.network_token = app.git.network_token.wrapping_add(1);
     app.git.repo_root = None;
     app.git.not_repo = false;
+    app.git.checked = false;
+    app.git.refresh_now = false;
+    app.git.first_status = false;
     app.git.remotes.clear();
     app.git.notice_error = false;
     app.git.status.clear();
@@ -1172,6 +1230,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
                 return;
             }
             app.git.status_task = None;
+            let first_status = std::mem::take(&mut app.git.first_status);
             match result {
                 Ok(snapshot) => {
                     let previous = app.git.operation.clone();
@@ -1180,6 +1239,9 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
                     app.git.remotes = snapshot.remotes;
                     app.git.operation = snapshot.operation;
                     app.git.touch();
+                    if first_status {
+                        app.git.refresh_now = true;
+                    }
                     if let RepoOperation::Merge { message, .. } = &app.git.operation
                         && !matches!(previous, RepoOperation::Merge { .. })
                         && app.git.message.trim().is_empty()
@@ -1192,6 +1254,10 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
                     }
                 }
                 Err(error) => {
+                    if first_status {
+                        app.git.touch();
+                        app.git.refresh_now = true;
+                    }
                     let plain = plain_git_error("read Git status", &error);
                     set_error_notice(app, ui, plain, format!("Git status failed: {error}"));
                 }
@@ -1368,8 +1434,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
         }
         #[cfg(test)]
         GitMsg::TestGitAvailable(available) => {
-            app.git.git_available = available;
-            app.git.touch();
+            app.git.set_git_available(available);
             app.git.notice.clear();
             app.git.notice_error = false;
             refresh_git_ui(app, ui);
@@ -2894,11 +2959,11 @@ pub(crate) fn initialize_repository(app: &mut App, ui: &mut Ui<Msg>) {
             }
             match GitRepo::discover(&root) {
                 Ok(repo) => {
-                    app.git.repo_root = Some(repo.root().to_path_buf());
-                    app.git.not_repo = false;
-                    app.git.git_available = true;
+                    app.git.set_git_available(true);
+                    app.git
+                        .set_repository(Some(repo.root().to_path_buf()), false);
+                    app.git.first_status = true;
                     app.git.remotes = repo.remotes();
-                    app.git.touch();
                     app.git.notice.clear();
                     app.git.notice_error = false;
                     ui.show_panel(app.git_panel);
@@ -2928,8 +2993,7 @@ pub(crate) fn initialize_repository(app: &mut App, ui: &mut Ui<Msg>) {
             refresh_git_ui(app, ui);
         }
         Err(error) => {
-            app.git.git_available = false;
-            app.git.touch();
+            app.git.set_git_available(false);
             set_error_notice(
                 app,
                 ui,

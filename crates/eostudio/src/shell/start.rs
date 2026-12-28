@@ -70,6 +70,7 @@ pub struct RecentDocEntry {
 /// Git status shown on the Start page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitSummary {
+    Checking,
     Repo {
         branch: String,
         changed: usize,
@@ -467,7 +468,9 @@ pub fn build_model(app: &App) -> StartModel {
         .map(|row| row.problem.clone())
         .collect();
 
-    let git = if app.git.repo_root.is_some() && !app.git.not_repo {
+    let git = if !app.git.checked {
+        Some(GitSummary::Checking)
+    } else if app.git.repo_root.is_some() && !app.git.not_repo {
         let branch = app
             .git
             .branches
@@ -1280,6 +1283,16 @@ pub fn apply_model(ui: &mut Ui<Msg>, page: &StartPage, model: &StartModel, geom:
 
     // Git.
     match &model.git {
+        Some(GitSummary::Checking) => {
+            ui[page.git_branch_link].set_visible(false);
+            ui[page.git_branch_link].set_tab_stop(false);
+            ui[page.git_changes_link].set_visible(false);
+            ui[page.git_changes_link].set_tab_stop(false);
+            ui[page.git_init_link].set_visible(false);
+            ui[page.git_init_link].set_tab_stop(false);
+            ui[page.git_note].set_caption("Checking Git...");
+            ui[page.git_note].set_visible(true);
+        }
         Some(GitSummary::Repo {
             branch,
             changed,
@@ -1313,6 +1326,7 @@ pub fn apply_model(ui: &mut Ui<Msg>, page: &StartPage, model: &StartModel, geom:
             ui[page.git_changes_link].set_tab_stop(false);
             ui[page.git_init_link].set_visible(*git_available);
             ui[page.git_init_link].set_tab_stop(*git_available);
+            ui[page.git_note].set_caption("Git is not installed on this computer.");
             ui[page.git_note].set_visible(!*git_available);
         }
         None => {

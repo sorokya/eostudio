@@ -837,6 +837,28 @@ fn start_page_panels_are_content_sized_and_problems_use_available_height() {
 }
 
 #[test]
+fn start_page_git_checking_state_offers_no_repository_link() {
+    let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-git-checking");
+    let page = h.app().start_page.clone().expect("start page");
+    let mut model = h.app().start_state.model.clone();
+    model.git = Some(crate::shell::start::GitSummary::Checking);
+    let mut geom = crate::shell::start::StartGeometry::default();
+    crate::shell::start::layout_and_apply(h.ui(), &page, &model, &mut geom, 1024, 768);
+    assert!(!h.ui()[page.git_init_link].is_visible());
+    assert!(!h.ui()[page.git_branch_link].is_visible());
+    assert!(!h.ui()[page.git_changes_link].is_visible());
+    assert!(h.ui()[page.git_note].is_visible());
+    assert_eq!(h.ui()[page.git_note].caption(), "Checking Git...");
+
+    model.git = Some(crate::shell::start::GitSummary::NoRepo {
+        git_available: true,
+    });
+    crate::shell::start::layout_and_apply(h.ui(), &page, &model, &mut geom, 1024, 768);
+    assert!(h.ui()[page.git_init_link].is_visible());
+    assert!(!h.ui()[page.git_note].is_visible());
+}
+
+#[test]
 fn start_page_tab_order_moves_left_to_right_and_reaches_every_control() {
     let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-tab");
     let page = h.app().start_page.clone().expect("start page");

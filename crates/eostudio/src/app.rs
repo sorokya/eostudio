@@ -2826,8 +2826,10 @@ impl App {
             || ui[self.dock].active_document_id() != Some(welcome::EMPTY_WORKSPACE_ID)
         {
             self.stop_start_timer(ui);
+            self.git.refresh_now = false;
             return;
         }
+        let force = std::mem::take(&mut self.git.refresh_now);
         let fingerprint = start::fingerprint(self);
         if fingerprint == self.start_state.fingerprint {
             return;
@@ -2836,7 +2838,7 @@ impl App {
             .start_state
             .last_refresh
             .map_or(start::START_TICK, |last| last.elapsed());
-        if elapsed >= start::START_TICK {
+        if force || elapsed >= start::START_TICK {
             self.refresh_start_now(ui);
         } else if self.start_state.timer.is_none() {
             self.schedule_start_timer(ui, start::START_TICK - elapsed);
@@ -3373,6 +3375,7 @@ impl App {
         self.grid_paste_dialog = None;
         self.grid_clipboard = None;
         self.open = Some(open);
+        self.git.begin_project_open();
         self.sync_shell_tab_stops(ui);
         self.current_project_key = Some(project_key.clone());
         self.settings.mark_recent_documents_changed();
