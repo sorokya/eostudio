@@ -16,7 +16,7 @@ use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::toml::record_to_toml;
-use eostudio_core::record::{Record, Value};
+use eostudio_core::record::{Record, RefValue, Value, owner_field_name};
 use eostudio_core::schema::{Field, FieldRef, FieldType, Role, Schema};
 use eostudio_git::{FileChange, semantic_file_diff};
 
@@ -46,14 +46,38 @@ pub struct CompareRow {
 pub enum CompareCopy {
     /// A top-level schema field, written as a whole value (scalars and lists).
     RecordField { field: String },
-    /// One row of a schema list field (`list_field` is a path such as `trades`
-    /// or `crafts[0].ingredients`).
-    RecordRow { list_field: String, index: usize },
+    /// One row of a schema list field. The left and right paths differ when
+    /// pairing by reference moved an element; `left_insert`/`right_insert`
+    /// say where a row present on only the other side belongs.
+    RecordRow {
+        left_list: String,
+        right_list: String,
+        left_path: Option<String>,
+        right_path: Option<String>,
+        left_insert: usize,
+        right_insert: usize,
+    },
+    /// One field inside a matched nested list row.
+    NestedField {
+        left_path: String,
+        right_path: String,
+        field: String,
+    },
     /// One attached-table record (drops, talk).
     AttachedRow {
         table: String,
-        index: usize,
+        left_index: Option<usize>,
+        right_index: Option<usize>,
+        left_insert: usize,
+        right_insert: usize,
         fields: Vec<String>,
+    },
+    /// One field inside a matched attached record.
+    AttachedField {
+        table: String,
+        left_index: usize,
+        right_index: usize,
+        field: String,
     },
     /// One map header property.
     MapHeader { path: String },
@@ -252,39 +276,219 @@ impl RowSink {
     }
 }
 
+#[derive(Default)]
+struct Pairing {
+    pairs: Vec<(Option<usize>, Option<usize>)>,
+    left_to_right: Vec<Option<usize>>,
+    right_to_left: Vec<Option<usize>>,
+}
+
+fn pair_lists(left_keys: &[Option<String>], right_keys: &[Option<String>]) -> Pairing {
+    let mut used = vec![false; right_keys.len()];
+    let mut left_to_right = vec![None; left_keys.len()];
+    for (left_index, key) in left_keys.iter().enumerate() {
+        let Some(key) = key else {
+            continue;
+        };
+        if let Some((right_index, _)) =
+            right_keys
+                .iter()
+                .enumerate()
+                .find(|(right_index, right_key)| {
+                    !used[*right_index] && right_key.as_deref() == Some(key.as_str())
+                })
+        {
+            used[right_index] = true;
+            left_to_right[left_index] = Some(right_index);
+        }
+    }
+    for (left_index, key) in left_keys.iter().enumerate() {
+        if key.is_some() || left_to_right[left_index].is_some() {
+            continue;
+        }
+        if left_index < right_keys.len() && !used[left_index] && right_keys[left_index].is_none() {
+            used[left_index] = true;
+            left_to_right[left_index] = Some(left_index);
+        }
+    }
+    let mut right_to_left = vec![None; right_keys.len()];
+    for (left_index, right_index) in left_to_right.iter().enumerate() {
+        if let Some(right_index) = right_index {
+            right_to_left[*right_index] = Some(left_index);
+        }
+    }
+    let mut pairs = Vec::new();
+    let mut cursor = 0usize;
+    for (left_index, right_index) in left_to_right.iter().enumerate() {
+        if let Some(right_index) = right_index {
+            while cursor < *right_index {
+                if right_to_left[cursor].is_none() {
+                    pairs.push((None, Some(cursor)));
+                }
+                cursor += 1;
+            }
+            pairs.push((Some(left_index), Some(*right_index)));
+            if *right_index >= cursor {
+                cursor = *right_index + 1;
+            }
+        } else {
+            pairs.push((Some(left_index), None));
+        }
+    }
+    while cursor < right_keys.len() {
+        if right_to_left[cursor].is_none() {
+            pairs.push((None, Some(cursor)));
+        }
+        cursor += 1;
+    }
+    Pairing {
+        pairs,
+        left_to_right,
+        right_to_left,
+    }
+}
+
+fn insertion_index(
+    source_index: usize,
+    source_to_target: &[Option<usize>],
+    target_len: usize,
+) -> usize {
+    let previous = (0..source_index)
+        .rev()
+        .find_map(|index| source_to_target.get(index).copied().flatten());
+    let next = ((source_index + 1)..source_to_target.len())
+        .find_map(|index| source_to_target.get(index).copied().flatten());
+    match (previous, next) {
+        (Some(previous), Some(next)) if previous + 1 == next => next.min(target_len),
+        (None, Some(next)) => next.min(target_len),
+        (_, None) => target_len,
+        _ => target_len,
+    }
+}
+
+fn first_reference_field(fields: &[Field]) -> Option<&Field> {
+    fields
+        .iter()
+        .find(|field| field.reference.is_some() || field.role(&Role::Ref))
+}
+
+fn element_reference_key(
+    project: &Project,
+    schema: &Schema,
+    fields: &[Field],
+    value: &Value,
+) -> Option<String> {
+    let Value::Struct(record) = value else {
+        return None;
+    };
+    let field = first_reference_field(fields)?;
+    let value = record.get(&field.name)?;
+    let target = edit::field_reference_table(field, fields, schema, record);
+    match value {
+        Value::Ref(RefValue::None) | Value::Int(0) => None,
+        Value::Ref(RefValue::Key(key)) => Some(format!("ref:{target:?}:{}", key.as_str())),
+        Value::Ref(RefValue::Dangling(id)) => Some(format!("dangling:{target:?}:{id}")),
+        Value::Int(number) => Some(format!("int:{target:?}:{number}")),
+        other => Some(format!("other:{:?}", other)),
+    }
+}
+
+fn element_reference_display(
+    project: &Project,
+    schema: &Schema,
+    fields: &[Field],
+    value: &Value,
+) -> Option<String> {
+    let Value::Struct(record) = value else {
+        return None;
+    };
+    let field = first_reference_field(fields)?;
+    let value = record.get(&field.name)?;
+    if matches!(value, Value::Ref(RefValue::None) | Value::Int(0)) {
+        return None;
+    }
+    Some(format_field_value(project, schema, record, field, value))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn add_nested_rows(
     project: &Project,
     schema: &Schema,
     ty: &FieldType,
-    prefix: &str,
+    noun: &str,
     group: &str,
     depth: usize,
     left_list: Option<&Vec<Value>>,
     right_list: Option<&Vec<Value>>,
+    left_prefix: &str,
+    right_prefix: &str,
     sink: &mut RowSink,
 ) {
     let Some(element) = element_type(ty) else {
         return;
     };
-    let left_len = left_list.map_or(0, Vec::len);
-    let right_len = right_list.map_or(0, Vec::len);
-    let count = left_len.max(right_len);
-    for index in 0..count {
-        let left = left_list.and_then(|items| items.get(index));
-        let right = right_list.and_then(|items| items.get(index));
-        let path = format!("{prefix}[{index}]");
-        let label = crate::display::field_path_label_indexed(Some(schema), &path);
-        let left_display = left
-            .map(|value| element_display(project, schema, element, value))
-            .unwrap_or_default();
-        let right_display = right
-            .map(|value| element_display(project, schema, element, value))
-            .unwrap_or_default();
+    let left_items = left_list.map(Vec::as_slice).unwrap_or(&[]);
+    let right_items = right_list.map(Vec::as_slice).unwrap_or(&[]);
+    let mut left_keys = Vec::with_capacity(left_items.len());
+    let mut right_keys = Vec::with_capacity(right_items.len());
+    let mut struct_fields = None;
+    if let FieldType::Struct(fields) = element {
+        struct_fields = Some(fields.as_slice());
+        for value in left_items {
+            left_keys.push(element_reference_key(project, schema, fields, value));
+        }
+        for value in right_items {
+            right_keys.push(element_reference_key(project, schema, fields, value));
+        }
+    } else {
+        left_keys.resize(left_items.len(), None);
+        right_keys.resize(right_items.len(), None);
+    }
+    let pairing = pair_lists(&left_keys, &right_keys);
+    for (left_index, right_index) in pairing.pairs {
+        let left = left_index.and_then(|index| left_items.get(index));
+        let right = right_index.and_then(|index| right_items.get(index));
+        let left_path = left_index.map(|index| format!("{left_prefix}[{index}]"));
+        let right_path = right_index.map(|index| format!("{right_prefix}[{index}]"));
+        let left_insert = right_index
+            .map(|index| insertion_index(index, &pairing.right_to_left, left_items.len()))
+            .unwrap_or(left_items.len());
+        let right_insert = left_index
+            .map(|index| insertion_index(index, &pairing.left_to_right, right_items.len()))
+            .unwrap_or(right_items.len());
+        let subject = left
+            .and_then(|value| {
+                element_reference_display(project, schema, struct_fields.unwrap_or(&[]), value)
+            })
+            .or_else(|| {
+                right.and_then(|value| {
+                    element_reference_display(project, schema, struct_fields.unwrap_or(&[]), value)
+                })
+            });
+        let row_number = left_index.or(right_index).unwrap_or(0) + 1;
+        let label = match subject {
+            Some(subject) => format!("{noun}: {subject}"),
+            None => format!("{noun} {row_number}"),
+        };
+        let differs = match (left, right) {
+            (Some(left), Some(right)) => left != right,
+            _ => true,
+        };
+        let (left_display, right_display) = if struct_fields.is_some() {
+            (String::new(), String::new())
+        } else {
+            (
+                left.map(|value| element_display(project, schema, element, value))
+                    .unwrap_or_default(),
+                right
+                    .map(|value| element_display(project, schema, element, value))
+                    .unwrap_or_default(),
+            )
+        };
         sink.push(
             group,
             CompareRow {
-                id: format!("field:{path}"),
+                id: format!("field:{left_prefix}:{left_index:?}:{right_index:?}"),
                 group: group.to_owned(),
                 label,
                 depth,
@@ -292,56 +496,106 @@ fn add_nested_rows(
                 right: right_display,
                 left_value: left.cloned(),
                 right_value: right.cloned(),
-                differs: left != right,
+                differs,
                 copy: CompareCopy::RecordRow {
-                    list_field: prefix.to_owned(),
-                    index,
+                    left_list: left_prefix.to_owned(),
+                    right_list: right_prefix.to_owned(),
+                    left_path: left_path.clone(),
+                    right_path: right_path.clone(),
+                    left_insert,
+                    right_insert,
                 },
             },
         );
-        if let Some(subfields) = struct_fields(element) {
-            let left_record = match left {
-                Some(Value::Struct(record)) => Some(record),
+        let (Some(left_record), Some(right_record), Some(fields)) = (
+            left.and_then(|value| match value {
+                Value::Struct(record) => Some(record),
                 _ => None,
-            };
-            let right_record = match right {
-                Some(Value::Struct(record)) => Some(record),
+            }),
+            right.and_then(|value| match value {
+                Value::Struct(record) => Some(record),
                 _ => None,
-            };
-            for subfield in subfields {
-                if !field_visible(subfield, false) {
-                    continue;
-                }
-                let FieldType::List { .. } = &subfield.ty else {
-                    continue;
-                };
+            }),
+            struct_fields,
+        ) else {
+            continue;
+        };
+        let (Some(left_element_path), Some(right_element_path)) =
+            (left_path.as_ref(), right_path.as_ref())
+        else {
+            continue;
+        };
+        for subfield in fields {
+            if !field_visible(subfield, false) {
+                continue;
+            }
+            if matches!(subfield.ty, FieldType::List { .. }) {
                 let left_sub = left_record
-                    .and_then(|record| record.get(&subfield.name))
+                    .get(&subfield.name)
                     .and_then(|value| match value {
                         Value::List(items) => Some(items),
                         _ => None,
                     });
                 let right_sub = right_record
-                    .and_then(|record| record.get(&subfield.name))
+                    .get(&subfield.name)
                     .and_then(|value| match value {
                         Value::List(items) => Some(items),
                         _ => None,
                     });
-                if left_sub.is_none() && right_sub.is_none() {
-                    continue;
+                if left_sub.is_some() || right_sub.is_some() {
+                    let sub_noun =
+                        crate::display::singularize_label(&crate::display::field_label(subfield));
+                    add_nested_rows(
+                        project,
+                        schema,
+                        &subfield.ty,
+                        &sub_noun,
+                        group,
+                        depth + 1,
+                        left_sub,
+                        right_sub,
+                        &format!("{left_element_path}.{}", subfield.name),
+                        &format!("{right_element_path}.{}", subfield.name),
+                        sink,
+                    );
                 }
-                add_nested_rows(
-                    project,
-                    schema,
-                    &subfield.ty,
-                    &format!("{path}.{}", subfield.name),
-                    group,
-                    depth + 1,
-                    left_sub,
-                    right_sub,
-                    sink,
-                );
+                continue;
             }
+            let left_value = left_record.get(&subfield.name).cloned();
+            let right_value = right_record.get(&subfield.name).cloned();
+            if left_value.is_none() && right_value.is_none() {
+                continue;
+            }
+            let left_display = left_value
+                .as_ref()
+                .map(|value| format_field_value(project, schema, left_record, subfield, value))
+                .unwrap_or_default();
+            let right_display = right_value
+                .as_ref()
+                .map(|value| format_field_value(project, schema, right_record, subfield, value))
+                .unwrap_or_default();
+            sink.push(
+                group,
+                CompareRow {
+                    id: format!(
+                        "field:{left_element_path}.{}.{}",
+                        subfield.name, right_element_path
+                    ),
+                    group: group.to_owned(),
+                    label: crate::display::field_label(subfield),
+                    depth: depth + 1,
+                    left: left_display,
+                    right: right_display,
+                    left_value,
+                    right_value,
+                    differs: left_record.get(&subfield.name) != right_record.get(&subfield.name),
+                    copy: CompareCopy::NestedField {
+                        left_path: left_element_path.clone(),
+                        right_path: right_element_path.clone(),
+                        field: subfield.name.clone(),
+                    },
+                },
+            );
         }
     }
 }
@@ -353,13 +607,6 @@ fn element_display(
     value: &Value,
 ) -> String {
     match (element, value) {
-        (FieldType::Struct(fields), Value::Struct(record)) => {
-            summarize_record(project, schema, fields, record)
-        }
-        (FieldType::Struct(fields), _) => {
-            let _ = fields;
-            String::new()
-        }
         (FieldType::List { .. }, Value::List(items)) => format!(
             "{} {}",
             items.len(),
@@ -382,6 +629,152 @@ struct CompareData {
     rows: Vec<CompareRow>,
     left_name: String,
     right_name: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_attached_rows(
+    project: &Project,
+    attached_schema: &Schema,
+    group: &str,
+    left_records: &[Record],
+    right_records: &[Record],
+    sink: &mut RowSink,
+) {
+    let fields: Vec<&Field> = attached_schema
+        .fields
+        .iter()
+        .filter(|field| field_visible(field, true))
+        .collect();
+    let left_keys: Vec<Option<String>> = left_records
+        .iter()
+        .map(|record| {
+            element_reference_key(
+                project,
+                attached_schema,
+                &attached_schema.fields,
+                &Value::Struct(record.clone()),
+            )
+        })
+        .collect();
+    let right_keys: Vec<Option<String>> = right_records
+        .iter()
+        .map(|record| {
+            element_reference_key(
+                project,
+                attached_schema,
+                &attached_schema.fields,
+                &Value::Struct(record.clone()),
+            )
+        })
+        .collect();
+    let pairing = pair_lists(&left_keys, &right_keys);
+    let noun = crate::display::table_singular_title(&attached_schema.table);
+    for (left_index, right_index) in pairing.pairs {
+        let left = left_index.and_then(|index| left_records.get(index));
+        let right = right_index.and_then(|index| right_records.get(index));
+        let left_insert = right_index
+            .map(|index| insertion_index(index, &pairing.right_to_left, left_records.len()))
+            .unwrap_or(left_records.len());
+        let right_insert = left_index
+            .map(|index| insertion_index(index, &pairing.left_to_right, right_records.len()))
+            .unwrap_or(right_records.len());
+        let subject = left
+            .and_then(|record| {
+                element_reference_display(
+                    project,
+                    attached_schema,
+                    &attached_schema.fields,
+                    &Value::Struct(record.clone()),
+                )
+            })
+            .or_else(|| {
+                right.and_then(|record| {
+                    element_reference_display(
+                        project,
+                        attached_schema,
+                        &attached_schema.fields,
+                        &Value::Struct(record.clone()),
+                    )
+                })
+            });
+        let row_number = left_index.or(right_index).unwrap_or(0) + 1;
+        let label = match subject {
+            Some(subject) => format!("{noun}: {subject}"),
+            None => format!("{noun} {row_number}"),
+        };
+        let differs = match (left, right) {
+            (Some(left), Some(right)) => left != right,
+            _ => true,
+        };
+        sink.push(
+            group,
+            CompareRow {
+                id: format!(
+                    "attached:{}:{left_index:?}:{right_index:?}",
+                    attached_schema.table
+                ),
+                group: group.to_owned(),
+                label,
+                depth: 1,
+                left: String::new(),
+                right: String::new(),
+                left_value: left.cloned().map(Value::Struct),
+                right_value: right.cloned().map(Value::Struct),
+                differs,
+                copy: CompareCopy::AttachedRow {
+                    table: attached_schema.table.clone(),
+                    left_index,
+                    right_index,
+                    left_insert,
+                    right_insert,
+                    fields: fields.iter().map(|field| field.name.clone()).collect(),
+                },
+            },
+        );
+        let (Some(left_index), Some(right_index), Some(left), Some(right)) =
+            (left_index, right_index, left, right)
+        else {
+            continue;
+        };
+        for field in &fields {
+            let left_value = left.get(&field.name).cloned();
+            let right_value = right.get(&field.name).cloned();
+            if left_value.is_none() && right_value.is_none() {
+                continue;
+            }
+            let left_display = left_value
+                .as_ref()
+                .map(|value| format_field_value(project, attached_schema, left, field, value))
+                .unwrap_or_default();
+            let right_display = right_value
+                .as_ref()
+                .map(|value| format_field_value(project, attached_schema, right, field, value))
+                .unwrap_or_default();
+            sink.push(
+                group,
+                CompareRow {
+                    id: format!(
+                        "attached:{}[{left_index}][{right_index}].{}",
+                        attached_schema.table, field.name
+                    ),
+                    group: group.to_owned(),
+                    label: crate::display::field_label(field),
+                    depth: 2,
+                    left: left_display,
+                    right: right_display,
+                    left_value,
+                    right_value,
+                    differs: left.get(&field.name) != right.get(&field.name),
+                    copy: CompareCopy::AttachedField {
+                        table: attached_schema.table.clone(),
+                        left_index,
+                        right_index,
+                        field: field.name.clone(),
+                    },
+                },
+            );
+        }
+    }
 }
 
 fn build_record_rows(
@@ -467,97 +860,66 @@ fn build_record_rows(
             .map(|value| format_field_value(project, schema, &right_record, field, value))
             .unwrap_or_default();
         let differs = semantic_fields.contains(&field.name) || left_value != right_value;
-        let group_name = group.clone();
-        sink.push(
-            &group,
-            CompareRow {
-                id: format!("field:{}", field.name),
-                group: group_name,
-                label: crate::display::field_label(field),
-                depth: 0,
-                left: left_text,
-                right: right_text,
-                left_value: left_value.clone(),
-                right_value: right_value.clone(),
-                differs,
-                copy: CompareCopy::RecordField {
-                    field: field.name.clone(),
+        let left_items = match &left_value {
+            Some(Value::List(items)) => Some(items),
+            _ => None,
+        };
+        let right_items = match &right_value {
+            Some(Value::List(items)) => Some(items),
+            _ => None,
+        };
+        let nested_structs = matches!(
+            &field.ty,
+            FieldType::List { item, .. } if matches!(item.as_ref(), FieldType::Struct(_))
+        ) && (left_items.is_some() || right_items.is_some());
+        if !nested_structs {
+            let group_name = group.clone();
+            sink.push(
+                &group,
+                CompareRow {
+                    id: format!("field:{}", field.name),
+                    group: group_name,
+                    label: crate::display::field_label(field),
+                    depth: 0,
+                    left: left_text,
+                    right: right_text,
+                    left_value: left_value.clone(),
+                    right_value: right_value.clone(),
+                    differs,
+                    copy: CompareCopy::RecordField {
+                        field: field.name.clone(),
+                    },
                 },
-            },
-        );
-        if let FieldType::List { .. } = &field.ty {
-            let left_items = match &left_value {
-                Some(Value::List(items)) => Some(items),
-                _ => None,
-            };
-            let right_items = match &right_value {
-                Some(Value::List(items)) => Some(items),
-                _ => None,
-            };
-            if left_items.is_some() || right_items.is_some() {
-                add_nested_rows(
-                    project,
-                    schema,
-                    &field.ty,
-                    &field.name,
-                    &group,
-                    1,
-                    left_items,
-                    right_items,
-                    &mut sink,
-                );
-            }
+            );
+        }
+        if left_items.is_some() || right_items.is_some() {
+            let noun = crate::display::singularize_label(&crate::display::field_label(field));
+            add_nested_rows(
+                project,
+                schema,
+                &field.ty,
+                &noun,
+                &group,
+                1,
+                left_items,
+                right_items,
+                &field.name,
+                &field.name,
+                &mut sink,
+            );
         }
     }
 
     for (attached_index, attached_schema) in attached_schemas.iter().enumerate() {
         let group = crate::display::table_title(&attached_schema.table);
-        let left_records = &left_attached[attached_index].1;
-        let right_records = &right_attached[attached_index].1;
-        let count = left_records.len().max(right_records.len());
-        for index in 0..count {
-            let left_record = left_records.get(index);
-            let right_record = right_records.get(index);
-            let left_text = left_record
-                .map(|record| {
-                    summarize_record(project, attached_schema, &attached_schema.fields, record)
-                })
-                .unwrap_or_default();
-            let right_text = right_record
-                .map(|record| {
-                    summarize_record(project, attached_schema, &attached_schema.fields, record)
-                })
-                .unwrap_or_default();
-            let fields: Vec<String> = attached_schema
-                .fields
-                .iter()
-                .filter(|field| field_visible(field, true))
-                .map(|field| field.name.clone())
-                .collect();
-            sink.push(
-                &group,
-                CompareRow {
-                    id: format!("attached:{}[{index}]", attached_schema.table),
-                    group: group.clone(),
-                    label: format!(
-                        "{} {}",
-                        crate::display::table_singular_title(&attached_schema.table),
-                        index + 1
-                    ),
-                    depth: 0,
-                    left: left_text,
-                    right: right_text,
-                    left_value: left_record.cloned().map(Value::Struct),
-                    right_value: right_record.cloned().map(Value::Struct),
-                    differs: left_record != right_record,
-                    copy: CompareCopy::AttachedRow {
-                        table: attached_schema.table.clone(),
-                        index,
-                        fields,
-                    },
-                },
-            );
-        }
+        add_attached_rows(
+            project,
+            attached_schema,
+            &group,
+            &left_attached[attached_index].1,
+            &right_attached[attached_index].1,
+            &mut sink,
+        );
     }
     let (rows, _) = sink.finish();
     Ok(CompareData {
@@ -678,7 +1040,13 @@ impl CompareDoc {
     fn difference_count(&self) -> usize {
         self.rows
             .iter()
-            .filter(|row| row.depth == 0 && row.differs)
+            .filter(|row| {
+                row.differs
+                    && !matches!(
+                        row.copy,
+                        CompareCopy::NestedField { .. } | CompareCopy::AttachedField { .. }
+                    )
+            })
             .count()
     }
 
@@ -696,11 +1064,17 @@ impl CompareDoc {
             .map(|&index| {
                 let row = &self.rows[index];
                 let indent = "    ".repeat(row.depth);
-                ListItem::new(if row.differs { "Changed" } else { "" })
+                let status = match (row.left_value.is_some(), row.right_value.is_some()) {
+                    (false, true) => format!("Only in {}", self.right_name),
+                    (true, false) => format!("Only in {}", self.left_name),
+                    _ if row.differs => "Changed".to_owned(),
+                    _ => String::new(),
+                };
+                ListItem::new(status)
                     .subitem(format!("{indent}{}", row.label))
                     .subitem(row.left.clone())
                     .subitem(row.right.clone())
-                    .bold(row.differs)
+                    .bold(!self.only_differences && row.differs)
             })
             .collect();
         ui[self.list].set_items(items);
@@ -741,6 +1115,16 @@ impl CompareDoc {
             self.selected_id = None;
         }
         self.refresh_controls(ui);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn summary_text_for_test(&self) -> String {
+        let differences = self.difference_count();
+        match differences {
+            0 => "No differences".to_owned(),
+            1 => "1 difference".to_owned(),
+            count => format!("{count} differences"),
+        }
     }
 
     fn summary_text(&self, ui: &mut Ui<Msg>) {
@@ -888,11 +1272,11 @@ pub(crate) fn open_compare_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKe
     );
     let group_to_right = ui.add(
         toolbar,
-        Button::new("Group Right")
+        Button::new("Copy Group Right")
             .enabled(false)
             .hint("Copy the selected row's whole group left to right")
             .accessible_name("Copy the selected group from left to right")
-            .bounds(468, 5, 96, 22)
+            .bounds(468, 5, 112, 22)
             .on_click(Msg::Compare(CompareMsg::Copy {
                 from: CompareSide::Left,
                 group: true,
@@ -900,11 +1284,11 @@ pub(crate) fn open_compare_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKe
     );
     let group_to_left = ui.add(
         toolbar,
-        Button::new("Group Left")
+        Button::new("Copy Group Left")
             .enabled(false)
             .hint("Copy the selected row's whole group right to left")
             .accessible_name("Copy the selected group from right to left")
-            .bounds(568, 5, 96, 22)
+            .bounds(586, 5, 112, 22)
             .on_click(Msg::Compare(CompareMsg::Copy {
                 from: CompareSide::Right,
                 group: true,
@@ -1002,12 +1386,82 @@ fn side_key(doc: &CompareDoc, side: CompareSide) -> &Key {
     }
 }
 
+fn value_at_path(
+    project: &Project,
+    table: &str,
+    key: &Key,
+    path: &str,
+) -> Result<Option<Value>, String> {
+    match edit::value_at(
+        project,
+        &RecordRef::new(table.to_owned(), key.clone()),
+        &FieldPath::new(path.to_owned()),
+    ) {
+        Ok(value) => Ok(Some(value)),
+        Err(_) => Ok(None),
+    }
+}
+
+fn nested_field_value(
+    project: &Project,
+    table: &str,
+    key: &Key,
+    path: &str,
+    field: &str,
+) -> Result<Option<Value>, String> {
+    let Some(value) = value_at_path(project, table, key, path)? else {
+        return Ok(None);
+    };
+    let Value::Struct(record) = value else {
+        return Ok(None);
+    };
+    Ok(record.get(field).cloned())
+}
+
+fn attached_record_owner_adjusted(
+    project: &Project,
+    doc: &CompareDoc,
+    table: &str,
+    target_key: &Key,
+    record: &Record,
+) -> Record {
+    let Some(schema) = project.schema(table) else {
+        return record.clone();
+    };
+    let mut record = record.clone();
+    let Some(owner_field) = owner_field_name(schema) else {
+        return record;
+    };
+    if !record.contains_key(owner_field) {
+        return record;
+    }
+    let is_ref = schema
+        .fields
+        .iter()
+        .find(|field| field.name == owner_field)
+        .is_some_and(|field| field.reference.is_some());
+    let value = if is_ref {
+        Value::Ref(RefValue::Key(target_key.clone()))
+    } else {
+        Value::Int(
+            project
+                .lock
+                .table(&doc.table)
+                .and_then(|lock| lock.id_of(target_key))
+                .map_or(0, i64::from),
+        )
+    };
+    record.insert(owner_field.to_owned(), value);
+    record
+}
+
 fn copy_row_command(
     project: &Project,
     doc: &CompareDoc,
     row: &CompareRow,
     from: CompareSide,
     skip_if_same: bool,
+    ignore_missing: bool,
 ) -> Result<Option<Command>, String> {
     let to = match from {
         CompareSide::Left => CompareSide::Right,
@@ -1025,15 +1479,27 @@ fn copy_row_command(
                 .get(&doc.table)
                 .and_then(|records| records.get(source_key))
                 .and_then(|record| record.get(field))
-                .cloned()
-                .ok_or_else(|| "The source field has no value to copy".to_owned())?;
+                .cloned();
+            let Some(source) = source else {
+                return if ignore_missing {
+                    Ok(None)
+                } else {
+                    Err("The source field has no value to copy".to_owned())
+                };
+            };
             let target = project
                 .tables
                 .get(&doc.table)
                 .and_then(|records| records.get(target_key))
                 .and_then(|record| record.get(field))
-                .cloned()
-                .ok_or_else(|| "The target field does not exist".to_owned())?;
+                .cloned();
+            let Some(target) = target else {
+                return if ignore_missing {
+                    Ok(None)
+                } else {
+                    Err("The target field does not exist".to_owned())
+                };
+            };
             if source == target {
                 return Ok(None);
             }
@@ -1044,53 +1510,224 @@ fn copy_row_command(
                 new: source,
             }))
         }
-        CompareCopy::RecordRow { list_field, index } => {
+        CompareCopy::RecordRow {
+            left_list,
+            right_list,
+            left_path,
+            right_path,
+            left_insert,
+            right_insert,
+        } => {
+            let (source_path, target_path, target_list, target_insert) = match from {
+                CompareSide::Left => (left_path, right_path, right_list, *right_insert),
+                CompareSide::Right => (right_path, left_path, left_list, *left_insert),
+            };
+            let Some(source_path) = source_path else {
+                return Ok(None);
+            };
+            let Some(source_value) = value_at_path(project, &doc.table, source_key, source_path)?
+            else {
+                return if ignore_missing {
+                    Ok(None)
+                } else {
+                    Err("The source row no longer exists".to_owned())
+                };
+            };
             let target = RecordRef::new(doc.table.clone(), target_key.clone());
-            let source_value = edit::value_at(
-                project,
-                &RecordRef::new(doc.table.clone(), source_key.clone()),
-                &FieldPath::new(list_field.clone()),
-            )
-            .ok()
-            .and_then(|value| match value {
-                Value::List(items) => items.get(*index).cloned(),
-                _ => None,
-            })
-            .ok_or_else(|| "The source row no longer exists".to_owned())?;
-            let items = edit::value_at(project, &target, &FieldPath::new(list_field.clone()))
-                .ok()
-                .and_then(|value| match value {
-                    Value::List(items) => Some(items),
-                    _ => None,
-                })
-                .ok_or_else(|| "The target list no longer exists".to_owned())?;
-            if *index < items.len() {
-                let old = items[*index].clone();
+            if let Some(target_path) = target_path {
+                let Some(old) = value_at_path(project, &doc.table, target_key, target_path)? else {
+                    return if ignore_missing {
+                        Ok(None)
+                    } else {
+                        Err("The target row no longer exists".to_owned())
+                    };
+                };
                 if old == source_value {
                     return Ok(None);
                 }
                 Ok(Some(Command::SetValue {
                     target,
-                    path: FieldPath::new(format!("{list_field}[{index}]")),
+                    path: FieldPath::new(target_path.clone()),
                     old,
                     new: source_value,
                 }))
-            } else if *index == items.len() {
+            } else {
+                let items = edit::value_at(project, &target, &FieldPath::new(target_list.clone()))
+                    .ok()
+                    .and_then(|value| match value {
+                        Value::List(items) => Some(items),
+                        _ => None,
+                    })
+                    .ok_or_else(|| "The target list no longer exists".to_owned())?;
+                if target_insert > items.len() {
+                    return Err("The target list is shorter than this row".to_owned());
+                }
                 Ok(Some(Command::InsertListItem {
                     target,
-                    path: FieldPath::new(list_field.clone()),
-                    index: *index,
+                    path: FieldPath::new(target_list.clone()),
+                    index: target_insert,
                     value: source_value,
                 }))
-            } else {
-                Err("The target list is shorter than this row".to_owned())
             }
+        }
+        CompareCopy::NestedField {
+            left_path,
+            right_path,
+            field,
+        } => {
+            let (source_path, target_path) = match from {
+                CompareSide::Left => (left_path, right_path),
+                CompareSide::Right => (right_path, left_path),
+            };
+            let source = nested_field_value(project, &doc.table, source_key, source_path, field)?;
+            let Some(source) = source else {
+                return if ignore_missing {
+                    Ok(None)
+                } else {
+                    Err("The source field has no value to copy".to_owned())
+                };
+            };
+            let old = nested_field_value(project, &doc.table, target_key, target_path, field)?;
+            let Some(old) = old else {
+                return if ignore_missing {
+                    Ok(None)
+                } else {
+                    Err("The target field does not exist".to_owned())
+                };
+            };
+            if old == source {
+                return Ok(None);
+            }
+            Ok(Some(Command::SetValue {
+                target: RecordRef::new(doc.table.clone(), target_key.clone()),
+                path: FieldPath::new(format!("{target_path}.{field}")),
+                old,
+                new: source,
+            }))
         }
         CompareCopy::AttachedRow {
             table,
-            index,
+            left_index,
+            right_index,
+            left_insert,
+            right_insert,
             fields,
         } => {
+            let (source_index, target_index, target_insert) = match from {
+                CompareSide::Left => (left_index, right_index, *right_insert),
+                CompareSide::Right => (right_index, left_index, *left_insert),
+            };
+            let source_records = project
+                .attached
+                .get(table)
+                .and_then(|owners| owners.get(source_key))
+                .cloned()
+                .unwrap_or_default();
+            let Some(source_index) = source_index else {
+                return Ok(None);
+            };
+            let Some(source_record) = source_records.get(*source_index).cloned() else {
+                return if ignore_missing {
+                    Ok(None)
+                } else {
+                    Err("The source entry no longer exists".to_owned())
+                };
+            };
+            let target_records = project
+                .attached
+                .get(table)
+                .and_then(|owners| owners.get(target_key))
+                .cloned()
+                .unwrap_or_default();
+            let target = RecordRef::new(doc.table.clone(), target_key.clone());
+            if let Some(target_index) = target_index {
+                let Some(target_record) = target_records.get(*target_index) else {
+                    return if ignore_missing {
+                        Ok(None)
+                    } else {
+                        Err("The target has no matching entry".to_owned())
+                    };
+                };
+                let mut commands = Vec::new();
+                for field in fields {
+                    let Some(source_value) = source_record.get(field) else {
+                        continue;
+                    };
+                    let Some(old) = target_record.get(field) else {
+                        continue;
+                    };
+                    if source_value == old {
+                        continue;
+                    }
+                    commands.push(Command::SetValue {
+                        target: target.clone(),
+                        path: FieldPath::new(format!("{table}[{target_index}].{field}")),
+                        old: old.clone(),
+                        new: source_value.clone(),
+                    });
+                }
+                match commands.len() {
+                    0 => Ok(None),
+                    1 => Ok(commands.pop()),
+                    _ => Ok(Some(Command::Composite(commands))),
+                }
+            } else if target_records.is_empty() {
+                let Some(blank) =
+                    edit::default_attached_record(project, &doc.table, target_key, table)
+                else {
+                    return Err("The target has no matching entry".to_owned());
+                };
+                let mut commands = Vec::new();
+                for field in fields {
+                    let Some(source_value) = source_record.get(field) else {
+                        continue;
+                    };
+                    let Some(old) = blank.get(field) else {
+                        continue;
+                    };
+                    if old == source_value {
+                        continue;
+                    }
+                    commands.push(Command::SetValue {
+                        target: target.clone(),
+                        path: FieldPath::new(format!("{table}[0].{field}")),
+                        old: old.clone(),
+                        new: source_value.clone(),
+                    });
+                }
+                let command = match commands.len() {
+                    0 => return Ok(None),
+                    1 => commands.pop().expect("one command"),
+                    _ => Command::Composite(commands),
+                };
+                Ok(Some(Command::WithCreatedAttached {
+                    target,
+                    table: table.clone(),
+                    index: 0,
+                    record: blank,
+                    command: Box::new(command),
+                }))
+            } else {
+                let record =
+                    attached_record_owner_adjusted(project, doc, table, target_key, &source_record);
+                Ok(Some(Command::InsertAttachedRecord {
+                    target,
+                    table: table.clone(),
+                    index: target_insert.min(target_records.len()),
+                    record,
+                }))
+            }
+        }
+        CompareCopy::AttachedField {
+            table,
+            left_index,
+            right_index,
+            field,
+        } => {
+            let (source_index, target_index) = match from {
+                CompareSide::Left => (left_index, right_index),
+                CompareSide::Right => (right_index, left_index),
+            };
             let source_records = project
                 .attached
                 .get(table)
@@ -1103,49 +1740,63 @@ fn copy_row_command(
                 .and_then(|owners| owners.get(target_key))
                 .cloned()
                 .unwrap_or_default();
-            let source = source_records
-                .get(*index)
-                .ok_or_else(|| "The source entry no longer exists".to_owned())?;
-            let target = target_records
-                .get(*index)
-                .ok_or_else(|| "The target has no matching entry".to_owned())?;
-            let mut commands = Vec::new();
-            for field in fields {
-                let Some(source_value) = source.get(field) else {
-                    continue;
+            let source_value = source_records
+                .get(*source_index)
+                .and_then(|record| record.get(field))
+                .cloned();
+            let Some(source_value) = source_value else {
+                return if ignore_missing {
+                    Ok(None)
+                } else {
+                    Err("The source field has no value to copy".to_owned())
                 };
-                let Some(old) = target.get(field) else {
-                    continue;
+            };
+            let target = RecordRef::new(doc.table.clone(), target_key.clone());
+            let Some(target_record) = target_records.get(*target_index) else {
+                return Err("The target has no matching entry".to_owned());
+            };
+            let Some(old) = target_record.get(field).cloned() else {
+                return if ignore_missing {
+                    Ok(None)
+                } else {
+                    Err("The target field does not exist".to_owned())
                 };
-                if source_value == old {
-                    continue;
-                }
-                commands.push(Command::SetValue {
-                    target: RecordRef::new(doc.table.clone(), target_key.clone()),
-                    path: FieldPath::new(format!("{table}[{index}].{field}")),
-                    old: old.clone(),
-                    new: source_value.clone(),
-                });
+            };
+            if old == source_value {
+                return Ok(None);
             }
-            match commands.len() {
-                0 => Ok(None),
-                1 => Ok(commands.pop()),
-                _ => Ok(Some(Command::Composite(commands))),
-            }
+            Ok(Some(Command::SetValue {
+                target,
+                path: FieldPath::new(format!("{table}[{target_index}].{field}")),
+                old,
+                new: source_value,
+            }))
         }
         CompareCopy::MapHeader { path } => {
             let source = project
                 .map_documents
                 .get(source_key)
                 .and_then(|map| map.header.get(path))
-                .cloned()
-                .ok_or_else(|| "The source property has no value to copy".to_owned())?;
+                .cloned();
+            let Some(source) = source else {
+                return if ignore_missing {
+                    Ok(None)
+                } else {
+                    Err("The source property has no value to copy".to_owned())
+                };
+            };
             let old = project
                 .map_documents
                 .get(target_key)
                 .and_then(|map| map.header.get(path))
-                .cloned()
-                .ok_or_else(|| "The target property does not exist".to_owned())?;
+                .cloned();
+            let Some(old) = old else {
+                return if ignore_missing {
+                    Ok(None)
+                } else {
+                    Err("The target property does not exist".to_owned())
+                };
+            };
             if source == old {
                 return Ok(None);
             }
@@ -1159,6 +1810,13 @@ fn copy_row_command(
     }
 }
 
+fn field_names_record(project: &Project, doc: &CompareDoc, field: &str) -> bool {
+    project
+        .schema(&doc.table)
+        .and_then(|schema| schema.field(field))
+        .is_some_and(|field| field.role(&Role::Name))
+}
+
 fn copy_group_command(
     project: &Project,
     doc: &CompareDoc,
@@ -1167,10 +1825,19 @@ fn copy_group_command(
 ) -> Result<Option<Command>, String> {
     let mut commands = Vec::new();
     for row in &doc.rows {
-        if row.group != group || row.depth != 0 {
+        if row.group != group {
             continue;
         }
-        if let Some(command) = copy_row_command(project, doc, row, from, false)? {
+        match &row.copy {
+            CompareCopy::RecordField { field } => {
+                if field_names_record(project, doc, field) {
+                    continue;
+                }
+            }
+            CompareCopy::MapHeader { .. } => {}
+            _ => continue,
+        }
+        if let Some(command) = copy_row_command(project, doc, row, from, true, true)? {
             commands.push(command);
         }
     }
@@ -1345,7 +2012,7 @@ impl App {
                 let command = if group {
                     copy_group_command(&project, &doc_snapshot, &group_name, from)
                 } else {
-                    copy_row_command(&project, &doc_snapshot, &row_snapshot, from, true)
+                    copy_row_command(&project, &doc_snapshot, &row_snapshot, from, true, false)
                 };
                 match command {
                     Ok(Some(command)) => match self.execute_project_command(ui, command) {

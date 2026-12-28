@@ -1185,7 +1185,7 @@ pub fn field_path_label_indexed(schema: Option<&Schema>, path: &str) -> String {
     parts.join(" ")
 }
 
-fn singularize_label(label: &str) -> String {
+pub(crate) fn singularize_label(label: &str) -> String {
     if let Some(stem) = label.strip_suffix("ies") {
         return format!("{stem}y");
     }

@@ -10657,7 +10657,9 @@ fn project_command_affects_doc(command: &Command, document: &DocKey) -> bool {
             Command::SetValue { target, .. }
             | Command::InsertListItem { target, .. }
             | Command::RemoveListItem { target, .. }
-            | Command::MoveListItem { target, .. },
+            | Command::MoveListItem { target, .. }
+            | Command::InsertAttachedRecord { target, .. }
+            | Command::WithCreatedAttached { target, .. },
             DocKey::Compare { table, left, right },
         ) => {
             target.table == *table

@@ -35,6 +35,14 @@ fn compare_project() -> TempDir {
     right.insert("str".into(), Value::Int(1));
     project.insert_record("items", key("steel_sword"), right);
 
+    let mut bronze = blank_record(&items);
+    bronze.insert("name".into(), Value::Str("Bronze Dagger".into()));
+    bronze.insert("graphic_id".into(), Value::Int(3));
+    bronze.insert("type".into(), Value::Enum("Weapon".into()));
+    bronze.insert("hp".into(), Value::Int(10));
+    bronze.insert("str".into(), Value::Int(1));
+    project.insert_record("items", key("bronze_dagger"), bronze);
+
     // A pair of shops whose trade lists differ row by row (and one extra row).
     let shops = project.schema("shops").unwrap().clone();
     let row = |item: &str, buy: i64, sell: i64, max: i64| {
@@ -66,6 +74,82 @@ fn compare_project() -> TempDir {
         ]),
     );
     project.insert_record("shops", key("south_shop"), shop_right);
+
+    // Same-name shops with one trade put in front / at the end: reference
+    // pairing must report exactly one difference and copy it to the right place.
+    let mut front_left = blank_record(&shops);
+    front_left.insert("name".into(), Value::Str("Front Shop".into()));
+    front_left.insert(
+        "trades".into(),
+        Value::List(vec![
+            row("iron_sword", 100, 50, 10),
+            row("steel_sword", 200, 100, 10),
+        ]),
+    );
+    project.insert_record("shops", key("front_left"), front_left);
+    let mut front_right = blank_record(&shops);
+    front_right.insert("name".into(), Value::Str("Front Shop".into()));
+    front_right.insert(
+        "trades".into(),
+        Value::List(vec![
+            row("bronze_dagger", 75, 25, 5),
+            row("iron_sword", 100, 50, 10),
+            row("steel_sword", 200, 100, 10),
+        ]),
+    );
+    project.insert_record("shops", key("front_right"), front_right);
+    let mut tail_left = blank_record(&shops);
+    tail_left.insert("name".into(), Value::Str("Tail Shop".into()));
+    tail_left.insert(
+        "trades".into(),
+        Value::List(vec![
+            row("iron_sword", 100, 50, 10),
+            row("steel_sword", 200, 100, 10),
+        ]),
+    );
+    project.insert_record("shops", key("tail_left"), tail_left);
+    let mut tail_right = blank_record(&shops);
+    tail_right.insert("name".into(), Value::Str("Tail Shop".into()));
+    tail_right.insert(
+        "trades".into(),
+        Value::List(vec![
+            row("iron_sword", 100, 50, 10),
+            row("steel_sword", 200, 100, 10),
+            row("bronze_dagger", 75, 25, 5),
+        ]),
+    );
+    project.insert_record("shops", key("tail_right"), tail_right);
+
+    // Two NPCs: one with drops and talk, one with neither attached table.
+    let npcs = project.schema("npcs").unwrap().clone();
+    for (key_name, name) in [("goblin", "Goblin"), ("slime", "Slime")] {
+        let mut npc = blank_record(&npcs);
+        npc.insert("name".into(), Value::Str(name.into()));
+        npc.insert("graphic_id".into(), Value::Int(1));
+        npc.insert("type".into(), Value::Enum("Aggressive".into()));
+        project.insert_record("npcs", key(key_name), npc);
+    }
+    let drops_schema = project.schema("drops").unwrap().clone();
+    let mut drop = blank_record(&drops_schema);
+    drop.insert("npc_id".into(), Value::Ref(RefValue::Key(key("goblin"))));
+    let mut drop_row = Record::new();
+    drop_row.insert(
+        "item_id".into(),
+        Value::Ref(RefValue::Key(key("iron_sword"))),
+    );
+    drop_row.insert("min_amount".into(), Value::Int(1));
+    drop_row.insert("max_amount".into(), Value::Int(1));
+    drop_row.insert("rate".into(), Value::Int(1000));
+    drop.insert("drops".into(), Value::List(vec![Value::Struct(drop_row)]));
+    project.set_attached("drops", &key("goblin"), vec![drop]);
+    let talk_schema = project.schema("talk").unwrap().clone();
+    let mut talk = blank_record(&talk_schema);
+    talk.insert("npc_id".into(), Value::Ref(RefValue::Key(key("goblin"))));
+    talk.insert("rate".into(), Value::Int(50));
+    let mut message = Record::new();
+    message.insert("message".into(), Value::Str("Hello traveller".into()));
+    talk.insert("messages".into(), Value::List(vec![Value::Struct(message)]));
+    project.set_attached("talk", &key("goblin"), vec![talk]);
 
     // Two maps whose properties differ.
     let map_schema = project.map_schema().unwrap().clone();
@@ -267,49 +351,77 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
         let trade_rows: Vec<_> = compare
             .rows
             .iter()
-            .filter(|row| row.label.starts_with("Trade "))
+            .filter(|row| row.label.starts_with("Trade:"))
             .collect();
         assert!(
             trade_rows.len() >= 3,
-            "nested trade rows compared row by row: {:#?}",
+            "nested trade rows compared by item reference: {:#?}",
             compare.rows
         );
         assert!(
-            trade_rows
-                .iter()
-                .any(|row| row.label == "Trade 1" && row.differs),
-            "first trade row differs: {trade_rows:#?}"
+            trade_rows.iter().any(|row| row.label == "Trade: Iron Sword"
+                && row.left_value.is_some()
+                && row.right_value.is_some()
+                && row.differs),
+            "paired Iron Sword trade differs: {trade_rows:#?}"
         );
         assert!(
             trade_rows
                 .iter()
-                .any(|row| row.label == "Trade 2" && !row.differs),
-            "second trade row matches: {trade_rows:#?}"
+                .any(|row| row.label == "Trade: Steel Sword" && !row.differs),
+            "second trade matches by item reference: {trade_rows:#?}"
         );
         assert!(
-            trade_rows
-                .iter()
-                .any(|row| row.label == "Trade 3" && row.differs),
-            "extra trade row is shown as a difference: {trade_rows:#?}"
+            trade_rows.iter().any(|row| row.label == "Trade: Iron Sword"
+                && row.left_value.is_none()
+                && row.right_value.is_some()
+                && row.differs),
+            "extra trade on the right is shown as one-side: {trade_rows:#?}"
+        );
+        assert!(
+            compare.rows.iter().any(|row| row.label == "Player buys"
+                && row.left == "100 gold"
+                && row.right == "120 gold"
+                && row.differs),
+            "differing fields follow as one line each: {:#?}",
+            compare.rows
         );
         assert!(
             !compare
                 .visible
                 .iter()
-                .any(|&index| compare.rows[index].label == "Trade 2"),
+                .any(|&index| compare.rows[index].label == "Trade: Steel Sword"),
             "equal nested rows hidden when only differences is on"
+        );
+        let extra = compare
+            .visible
+            .iter()
+            .position(|&index| {
+                compare.rows[index].label == "Trade: Iron Sword"
+                    && compare.rows[index].left_value.is_none()
+            })
+            .expect("one-side trade visible");
+        let list_handle = compare.list;
+        let caption = h.ui()[list_handle].item(extra).caption().to_owned();
+        assert!(
+            caption.starts_with("Only in South Shop"),
+            "a one-side row says Only in, not Changed: {:?}",
+            caption
         );
     }
     let list = selected_compare(&h).list;
     h.send(Msg::Compare(crate::msg::CompareMsg::OnlyDifferences(false)));
     let _ = h.render();
-    let trade1 = selected_compare(&h)
+    let buy_row = selected_compare(&h)
         .visible
         .iter()
-        .position(|&index| selected_compare(&h).rows[index].label == "Trade 1")
-        .expect("Trade 1 visible");
-    h.ui()[list].select(Some(trade1));
-    h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(trade1))));
+        .position(|&index| {
+            selected_compare(&h).rows[index].label == "Player buys"
+                && selected_compare(&h).rows[index].left == "100 gold"
+        })
+        .expect("differing buy field visible");
+    h.ui()[list].select(Some(buy_row));
+    h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(buy_row))));
     h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
         from: crate::msg::CompareSide::Left,
         group: false,
@@ -326,6 +438,8 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
         };
         assert_eq!(first.get("buy_price"), Some(&Value::Int(100)));
     }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
 
     // Maps compare properties only (no tiles).
     h.send(Msg::Document(DocumentMsg::Open(compare_key(
@@ -425,6 +539,264 @@ fn r6_compare_from_two_selected_tree_records_and_record_tab_menu() {
 }
 
 #[test]
+fn r6_compare_reference_pairing_extra_trade_copies_in_place_one_undo() {
+    let (mut h, _temp, _hooks) = open_compare_project("pairing");
+    h.send(Msg::Document(DocumentMsg::Open(compare_key(
+        "shops",
+        "front_left",
+        "front_right",
+    ))));
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let compare = selected_compare(&h);
+        assert_eq!(
+            compare.summary_text_for_test(),
+            "1 difference",
+            "one extra trade in front is exactly one difference: {:#?}",
+            compare.rows
+        );
+        let diff_rows: Vec<_> = compare
+            .rows
+            .iter()
+            .filter(|row| {
+                row.differs
+                    && !matches!(
+                        row.copy,
+                        crate::compare_doc::CompareCopy::NestedField { .. }
+                            | crate::compare_doc::CompareCopy::AttachedField { .. }
+                    )
+            })
+            .collect();
+        assert_eq!(
+            diff_rows.len(),
+            1,
+            "only the extra trade differs: {diff_rows:#?}"
+        );
+        assert!(diff_rows[0].label.contains("Bronze Dagger"));
+        assert!(diff_rows[0].left_value.is_none() && diff_rows[0].right_value.is_some());
+        let list_handle = compare.list;
+        assert!(
+            h.ui()[list_handle]
+                .item(0)
+                .caption()
+                .starts_with("Only in ")
+        );
+    }
+    let list = selected_compare(&h).list;
+    h.ui()[list].select(Some(0));
+    h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(0))));
+    h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
+        from: crate::msg::CompareSide::Right,
+        group: false,
+    }));
+    let _ = h.render();
+    {
+        let project = &h.app().open.as_ref().unwrap().project;
+        let left = &project.tables["shops"][&key("front_left")];
+        let Some(Value::List(trades)) = left.get("trades") else {
+            panic!("trades");
+        };
+        assert_eq!(trades.len(), 3);
+        let Some(Value::Struct(first)) = trades.first() else {
+            panic!("first trade");
+        };
+        assert_eq!(
+            first.get("item_id"),
+            Some(&Value::Ref(RefValue::Key(key("bronze_dagger")))),
+            "copied row goes at the same place before Iron Sword"
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let project = &h.app().open.as_ref().unwrap().project;
+        let left = &project.tables["shops"][&key("front_left")];
+        let Some(Value::List(trades)) = left.get("trades") else {
+            panic!("trades");
+        };
+        assert_eq!(trades.len(), 2, "one undo removes the copied row");
+    }
+
+    h.send(Msg::Document(DocumentMsg::Open(compare_key(
+        "shops",
+        "tail_left",
+        "tail_right",
+    ))));
+    let _ = h.render();
+    let _ = h.render();
+    let list = selected_compare(&h).list;
+    let row = selected_compare(&h)
+        .visible
+        .iter()
+        .position(|&index| selected_compare(&h).rows[index].differs)
+        .expect("tail extra row visible");
+    h.ui()[list].select(Some(row));
+    h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(row))));
+    h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
+        from: crate::msg::CompareSide::Right,
+        group: false,
+    }));
+    let _ = h.render();
+    {
+        let project = &h.app().open.as_ref().unwrap().project;
+        let left = &project.tables["shops"][&key("tail_left")];
+        let Some(Value::List(trades)) = left.get("trades") else {
+            panic!("trades");
+        };
+        assert_eq!(trades.len(), 3);
+        let Some(Value::Struct(last)) = trades.last() else {
+            panic!("last trade");
+        };
+        assert_eq!(
+            last.get("item_id"),
+            Some(&Value::Ref(RefValue::Key(key("bronze_dagger"))))
+        );
+    }
+}
+
+#[test]
+fn r6_compare_group_copy_keeps_name_and_skips_missing_source() {
+    let (mut h, _temp, _hooks) = open_compare_project("group");
+    h.send(Msg::Document(DocumentMsg::Open(compare_key(
+        "items",
+        "iron_sword",
+        "steel_sword",
+    ))));
+    let _ = h.render();
+    h.send(Msg::Compare(crate::msg::CompareMsg::OnlyDifferences(false)));
+    let _ = h.render();
+    let list = selected_compare(&h).list;
+    let name_row = selected_compare(&h)
+        .visible
+        .iter()
+        .position(|&index| selected_compare(&h).rows[index].label == "Name")
+        .expect("Name row");
+    h.ui()[list].select(Some(name_row));
+    h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(name_row))));
+    h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
+        from: crate::msg::CompareSide::Left,
+        group: true,
+    }));
+    let _ = h.render();
+    let project = &h.app().open.as_ref().unwrap().project;
+    let right = &project.tables["items"][&key("steel_sword")];
+    assert_eq!(
+        right.get("name"),
+        Some(&Value::Str("Steel Sword".into())),
+        "group copy never overwrites the name"
+    );
+    assert_eq!(
+        right.get("graphic_id"),
+        Some(&Value::Int(1)),
+        "other fields in General copied"
+    );
+    assert!(h.app().project_undo.can_undo());
+}
+
+#[test]
+fn r6_compare_attached_copy_creates_missing_table_in_one_undo() {
+    let (mut h, _temp, _hooks) = open_compare_project("attached");
+    h.send(Msg::Document(DocumentMsg::Open(compare_key(
+        "npcs", "goblin", "slime",
+    ))));
+    let _ = h.render();
+    let _ = h.render();
+    for table in ["drops", "talk"] {
+        let list = selected_compare(&h).list;
+        let copy = selected_compare(&h);
+        let row = copy
+            .visible
+            .iter()
+            .position(|&index| {
+                matches!(&copy.rows[index].copy, crate::compare_doc::CompareCopy::AttachedRow { table: t, .. } if t == table)
+            })
+            .unwrap_or_else(|| panic!("{table} row visible: {:#?}", copy.rows));
+        h.ui()[list].select(Some(row));
+        h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(row))));
+        h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
+            from: crate::msg::CompareSide::Left,
+            group: false,
+        }));
+        let _ = h.render();
+        {
+            let project = &h.app().open.as_ref().unwrap().project;
+            let created = project
+                .attached
+                .get(table)
+                .and_then(|owners| owners.get(&key("slime")))
+                .cloned()
+                .unwrap_or_default();
+            assert_eq!(created.len(), 1, "{table} created on target NPC");
+        }
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+        {
+            let project = &h.app().open.as_ref().unwrap().project;
+            let after = project
+                .attached
+                .get(table)
+                .and_then(|owners| owners.get(&key("slime")))
+                .cloned()
+                .unwrap_or_default();
+            assert!(
+                after.is_empty(),
+                "{table} copy undone in one step: {after:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn r6_compare_only_differences_weight_and_button_labels() {
+    let (mut h, _temp, _hooks) = open_compare_project("weight");
+    h.send(Msg::Document(DocumentMsg::Open(compare_key(
+        "items",
+        "iron_sword",
+        "steel_sword",
+    ))));
+    let _ = h.render();
+    let (list, group_to_right, group_to_left, copy_to_right, copy_to_left) = {
+        let compare = selected_compare(&h);
+        (
+            compare.list,
+            compare.group_to_right,
+            compare.group_to_left,
+            compare.copy_to_right,
+            compare.copy_to_left,
+        )
+    };
+    assert_eq!(h.ui()[group_to_right].caption(), "Copy Group Right");
+    assert_eq!(h.ui()[group_to_left].caption(), "Copy Group Left");
+    let first = selected_compare(&h).visible[0];
+    let item_on = h.ui()[list].item(0);
+    assert!(
+        format!("{item_on:?}").contains("bold: false"),
+        "only differences rows are normal weight: {item_on:?}"
+    );
+    assert!(selected_compare(&h).rows[first].differs);
+    h.send(Msg::Compare(crate::msg::CompareMsg::OnlyDifferences(false)));
+    let _ = h.render();
+    let diff = selected_compare(&h)
+        .visible
+        .iter()
+        .position(|&index| selected_compare(&h).rows[index].differs)
+        .expect("differing row");
+    let item_off = h.ui()[list].item(diff);
+    assert!(
+        format!("{item_off:?}").contains("bold: true"),
+        "differing rows are bold when all fields show: {item_off:?}"
+    );
+    h.ui()[list].select(None);
+    h.send(Msg::Compare(crate::msg::CompareMsg::Select(None)));
+    let _ = h.render();
+    assert!(!h.ui()[copy_to_right].is_enabled());
+    assert!(!h.ui()[copy_to_left].is_enabled());
+    assert!(!h.ui()[group_to_right].is_enabled());
+    assert!(!h.ui()[group_to_left].is_enabled());
+}
+
+#[test]
 fn r6_compare_screenshots_both_sizes() {
     for (width, height, label) in [(1024u32, 768u32, "1024x768"), (1920, 1080, "1920x1080")] {
         let temp = compare_project();
@@ -465,5 +837,14 @@ fn r6_compare_screenshots_both_sizes() {
         let _ = h.render();
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("r6-compare-nested-{label}.png"));
+
+        h.send(Msg::Document(DocumentMsg::Open(compare_key(
+            "shops",
+            "front_left",
+            "front_right",
+        ))));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r6-compare-extra-trade-{label}.png"));
     }
 }
