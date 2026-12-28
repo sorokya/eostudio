@@ -153,7 +153,6 @@ pub struct StringsDoc {
     pub detail_group: Handle<GroupBox>,
     #[allow(dead_code)] // read by review tests
     pub detail_splitter: Handle<Splitter>,
-    pub detail_label: Handle<Label>,
     pub detail_editor: Handle<Memo<Msg>>,
     pub detail_error: Handle<Label>,
     /// Translator view controls (shown for multilingual grouped documents).
@@ -718,9 +717,8 @@ fn layout_detail_panel(ui: &mut Ui<Msg>, doc: &StringsDoc) {
     let grouped = matches!(doc.mode, StringsMode::Group { .. });
     if !grouped {
         let inner_w = (width - margin * 2).max(120);
-        ui[doc.detail_label].set_bounds(margin, 4, inner_w, 18);
         let error_y = (height - 22).max(24);
-        ui[doc.detail_editor].set_bounds(margin, 26, inner_w, (error_y - 28).max(24));
+        ui[doc.detail_editor].set_bounds(margin, 20, inner_w, (error_y - 22).max(24));
         ui[doc.detail_error].set_bounds(margin, error_y, inner_w, 18);
         return;
     }
@@ -825,7 +823,6 @@ fn refresh_detail(ui: &mut Ui<Msg>, doc: &mut StringsDoc) {
         ui[doc.source_title_editor].set_visible(false);
         ui[doc.target_title_editor].set_visible(false);
         ui[doc.detail_warning].set_visible(false);
-        ui[doc.detail_label].set_visible(true);
         ui[doc.detail_editor].set_visible(true);
         layout_detail_panel(ui, doc);
         if let Some(row) = doc.selected {
@@ -835,15 +832,14 @@ fn refresh_detail(ui: &mut Ui<Msg>, doc: &mut StringsDoc) {
                 ui[doc.detail_editor].set_text(text);
             }
             let caption = detail_caption(doc, row, col);
-            if ui[doc.detail_label].caption() != caption {
-                ui[doc.detail_label].set_caption(caption);
+            if ui[doc.detail_group].caption() != caption {
+                ui[doc.detail_group].set_caption(caption);
             }
             ui[doc.detail_editor].set_read_only(false);
         } else {
             if !ui[doc.detail_editor].text().is_empty() {
                 ui[doc.detail_editor].set_text("");
             }
-            ui[doc.detail_label].set_caption("Select a row to see and edit its full text");
         }
         return;
     }
@@ -869,7 +865,6 @@ fn refresh_detail(ui: &mut Ui<Msg>, doc: &mut StringsDoc) {
         .collect();
     set_combo(ui, doc.source_combo, &language_names, doc.source_lang);
     set_combo(ui, doc.target_combo, &language_names, doc.target_lang);
-    ui[doc.detail_label].set_visible(false);
     ui[doc.source_label].set_visible(true);
     ui[doc.source_combo].set_visible(true);
     ui[doc.target_label].set_visible(true);
@@ -1350,13 +1345,6 @@ pub fn build_strings_document(
             .bounds(0, 0, 100, 3)
             .visible(!is_derived),
     );
-    let detail_label = ui.add(
-        detail_group,
-        Label::new("Select a row to see and edit its full text")
-            .show_accel_char(false)
-            .auto_size(false)
-            .bounds(8, 6, 300, 18),
-    );
     let source_label = ui.add(
         detail_group,
         Label::new("Source")
@@ -1679,7 +1667,6 @@ pub fn build_strings_document(
         sort_button,
         detail_group,
         detail_splitter,
-        detail_label,
         detail_editor,
         detail_error,
         source_label,

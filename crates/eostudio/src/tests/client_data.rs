@@ -2371,7 +2371,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
     let doc = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     let _ = h.render();
-    let (grid, detail_editor, detail_label, detail_error) = {
+    let (grid, detail_editor, detail_group, detail_error) = {
         let strings = h
             .app()
             .documents
@@ -2382,7 +2382,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         (
             strings.grid,
             strings.detail_editor,
-            strings.detail_label,
+            strings.detail_group,
             strings.detail_error,
         )
     };
@@ -2400,8 +2400,9 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
     }));
     let _ = h.render();
     assert_eq!(
-        h.ui()[detail_label].caption(),
-        format!("Line {}", long_index + 1)
+        h.ui()[detail_group].caption(),
+        format!("Line {}", long_index + 1),
+        "the selected line number is the detail group caption, not a label over it"
     );
     assert_eq!(h.ui()[detail_editor].text(), long_text);
     assert_eq!(h.ui()[detail_error].caption(), "");
@@ -2525,7 +2526,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         .expect("dat003");
     h.send(Msg::Document(DocumentMsg::Open(filter.clone())));
     let _ = h.render();
-    let (filter_grid, filter_detail, filter_error) = {
+    let (filter_grid, filter_detail, filter_detail_group, filter_error) = {
         let strings = h
             .app()
             .documents
@@ -2533,7 +2534,12 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
             .find(|document| document.key == filter)
             .and_then(|document| document.strings.as_ref())
             .expect("word filter doc");
-        (strings.grid, strings.detail_editor, strings.detail_error)
+        (
+            strings.grid,
+            strings.detail_editor,
+            strings.detail_group,
+            strings.detail_error,
+        )
     };
     let first_word = h.ui()[filter_grid].cell(0, 1);
     h.send(Msg::Strings(StringsMsg::EditCell {
@@ -2559,6 +2565,11 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         row: 0,
     }));
     let _ = h.render();
+    assert_eq!(
+        h.ui()[filter_detail_group].caption(),
+        "Word 1",
+        "the selected word number is the detail group caption, not a label over it"
+    );
     let original_detail = h.ui()[filter_detail].text().to_owned();
     h.send(Msg::Strings(StringsMsg::DetailChanged {
         doc: filter.clone(),
