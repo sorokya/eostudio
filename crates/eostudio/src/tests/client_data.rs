@@ -5180,3 +5180,53 @@ fn r4_help_review_source_fills_height_and_width_left_by_preview() {
         "source grows with the window while preview stays fixed: {widths:?}"
     );
 }
+
+#[test]
+fn r5_strings_detail_editors_use_the_space_under_the_text() {
+    let Some((mut h, _temp, _hooks, _project)) =
+        open_review_project("r5-strings-detail-space", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_strings_detail_editors_use_the_space_under_the_text: test data is missing"
+        );
+        return;
+    };
+    for (file, grouped) in [
+        ("strings/dat001.toml", false),
+        ("strings/dat005.toml", true),
+    ] {
+        let doc = DocKey::Text(file.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let (group, editor, source_editor) = {
+            let strings = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.strings.as_ref())
+                .expect("strings doc");
+            (
+                strings.detail_group,
+                strings.detail_editor,
+                strings.source_editor,
+            )
+        };
+        let group_rect = h.widget_rect(group).expect("detail group visible");
+        let mut editors = vec![h.widget_rect(editor).expect("detail editor visible")];
+        if grouped {
+            editors.push(h.widget_rect(source_editor).expect("source editor visible"));
+        }
+        let lowest = editors
+            .iter()
+            .map(|rect| rect.bottom())
+            .max()
+            .expect("editor visible");
+        let gap = group_rect.bottom() - lowest;
+        assert!(
+            (0..=12).contains(&gap),
+            "{file} ({grouped}): the edit boxes reach the bottom of the detail group instead of leaving an empty strip: gap {gap}, group {group_rect:?}, editors {editors:?}"
+        );
+    }
+}

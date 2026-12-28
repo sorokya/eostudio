@@ -711,14 +711,30 @@ fn sync_group_grid_columns(ui: &mut Ui<Msg>, doc: &StringsDoc) {
 
 fn layout_detail_panel(ui: &mut Ui<Msg>, doc: &StringsDoc) {
     let width = doc.detail_inner.0.max(220);
-    let height = doc.detail_inner.1.max(80);
+    // Children are positioned in the group box's outer coordinates, while the
+    // resize probe reports the smaller client area; use the laid-out group
+    // height (falling back to the remembered outer height) so the bottom
+    // margin matches the sides.
+    let height = ui
+        .widget_rect(doc.detail_group)
+        .map(|rect| rect.height)
+        .unwrap_or(doc.detail_height)
+        .max(80);
     let margin = 6;
     let gap = 6;
     let grouped = matches!(doc.mode, StringsMode::Group { .. });
+    let error_visible =
+        ui[doc.detail_error].is_visible() && !ui[doc.detail_error].caption().is_empty();
+    let warning_visible =
+        ui[doc.detail_warning].is_visible() && !ui[doc.detail_warning].caption().is_empty();
     if !grouped {
         let inner_w = (width - margin * 2).max(120);
         let error_y = (height - 22).max(24);
-        ui[doc.detail_editor].set_bounds(margin, 20, inner_w, (error_y - 22).max(24));
+        if error_visible {
+            ui[doc.detail_editor].set_bounds(margin, 20, inner_w, (error_y - 22).max(24));
+        } else {
+            ui[doc.detail_editor].set_bounds(margin, 20, inner_w, (height - 24).max(24));
+        }
         ui[doc.detail_error].set_bounds(margin, error_y, inner_w, 18);
         return;
     }
@@ -748,11 +764,26 @@ fn layout_detail_panel(ui: &mut Ui<Msg>, doc: &StringsDoc) {
     x += untr_w + gap;
     ui[doc.progress_label].set_bounds(x, y + 3, (width - x - margin).max(40), 14);
 
-    let warning_y = (height - 38).max(34);
-    let error_y = (height - 19).max(48);
-    ui[doc.detail_warning].set_bounds(margin, warning_y, (width - margin * 2).max(80), 17);
+    let error_y = (height - 19).max(0);
     ui[doc.detail_error].set_bounds(margin, error_y, (width - margin * 2).max(80), 17);
-    let bottom = (warning_y - 4).max(60);
+    let mut bottom = (height - 4).max(60);
+    if error_visible {
+        bottom = (error_y - 4).max(60);
+    }
+    let warning_y = if warning_visible {
+        if error_visible {
+            (height - 38).max(0)
+        } else {
+            error_y
+        }
+    } else {
+        error_y.saturating_sub(19).max(0)
+    };
+    ui[doc.detail_warning].set_bounds(margin, warning_y, (width - margin * 2).max(80), 17);
+    if warning_visible {
+        bottom = (warning_y - 4).max(60);
+    }
+    let bottom = bottom.max(60);
     let paired = is_paired(&doc.mode);
     let half = ((width - margin * 2 - gap) / 2).max(80);
     let right_x = margin + half + gap;
@@ -949,6 +980,7 @@ fn refresh_detail(ui: &mut Ui<Msg>, doc: &mut StringsDoc) {
             ui[doc.detail_warning].set_caption(warning);
         }
         ui[doc.detail_warning].set_visible(!warnings.is_empty());
+        layout_detail_panel(ui, doc);
     } else {
         if !ui[doc.source_editor].text().is_empty() {
             ui[doc.source_editor].set_text("");
@@ -964,6 +996,7 @@ fn refresh_detail(ui: &mut Ui<Msg>, doc: &mut StringsDoc) {
         }
         ui[doc.detail_warning].set_caption("");
         ui[doc.detail_warning].set_visible(false);
+        layout_detail_panel(ui, doc);
     }
 }
 
@@ -1454,7 +1487,8 @@ pub fn build_strings_document(
             .auto_size(false)
             .word_wrap(true)
             .text_color(ColorRole::ErrorText)
-            .bounds(8, 178, 400, 20),
+            .bounds(8, 178, 400, 20)
+            .visible(false),
     );
     let source_title_editor = ui.add(
         detail_group,
@@ -2306,12 +2340,17 @@ fn selected_string_rows(ui: &Ui<Msg>, strings: &StringsDoc) -> Vec<usize> {
 fn show_strings_error(ui: &mut Ui<Msg>, doc: &StringsDoc, message: &str) {
     ui[doc.detail_error].set_caption(message.to_owned());
     ui[doc.detail_error].set_visible(true);
+    layout_detail_panel(ui, doc);
 }
 
 fn clear_strings_error(ui: &mut Ui<Msg>, doc: &StringsDoc) {
     if ui[doc.detail_error].caption() != "" {
         ui[doc.detail_error].set_caption("");
     }
+    if ui[doc.detail_error].is_visible() {
+        ui[doc.detail_error].set_visible(false);
+    }
+    layout_detail_panel(ui, doc);
 }
 
 impl App {
