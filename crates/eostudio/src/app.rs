@@ -3418,17 +3418,17 @@ impl App {
 
     /// Updates the active record editor's help pane for `focused`, used by the form's
     /// focus-change message and by programmatic focus paths.
-    fn refresh_help_after_focus(&self, ui: &mut Ui<Msg>, focused: Option<WidgetId>) {
+    fn refresh_help_after_focus(&mut self, ui: &mut Ui<Msg>, focused: Option<WidgetId>) {
         let active = ui[self.dock].active_document_id().map(str::to_owned);
         let Some(editor) = self
             .documents
-            .iter()
+            .iter_mut()
             .find(|document| {
                 document.editor.is_some()
                     && (document.open && document.key.panel_id() == active.as_deref().unwrap_or("")
                         || active.is_none())
             })
-            .and_then(|document| document.editor.as_ref())
+            .and_then(|document| document.editor.as_mut())
         else {
             return;
         };

@@ -2525,30 +2525,38 @@ pub(super) fn assert_editor_layout_fits(h: &mut Harness<App>, doc: &DocKey, labe
         "{label}: readability violations: {readability:#?}"
     );
     let root = h.widget_rect(editor.root).expect("editor root visible");
-    let help = h.widget_rect(editor.help_pane).expect("help strip visible");
+    let help = h.widget_rect(editor.help_pane);
     let scroll = h
         .widget_rect(editor.scroll)
         .expect("active tab scroll visible");
-    assert!(
-        help.bottom() >= root.bottom() - 4 && help.bottom() <= root.bottom() + 1,
-        "{label}: help strip is anchored to the bottom of the editor: help={help:?} root={root:?}"
-    );
-    assert!(
-        help.x >= root.x && help.right() <= root.right(),
-        "{label}: help strip stays inside the editor width: help={help:?} root={root:?}"
-    );
-    assert!(
-        scroll.y >= root.y && scroll.bottom() <= help.y + 1,
-        "{label}: tab body sits above the help strip: scroll={scroll:?} help={help:?}"
-    );
+    if let Some(help) = help {
+        assert!(
+            help.bottom() >= root.bottom() - 4 && help.bottom() <= root.bottom() + 1,
+            "{label}: help strip is anchored to the bottom of the editor: help={help:?} root={root:?}"
+        );
+        assert!(
+            help.x >= root.x && help.right() <= root.right(),
+            "{label}: help strip stays inside the editor width: help={help:?} root={root:?}"
+        );
+        assert!(
+            scroll.y >= root.y && scroll.bottom() <= help.y + 1,
+            "{label}: tab body sits above the help strip: scroll={scroll:?} help={help:?}"
+        );
+    } else {
+        assert!(
+            scroll.bottom() <= root.bottom() + 1 && scroll.bottom() >= root.bottom() - 4,
+            "{label}: an empty help strip takes no space; tab body reaches the editor bottom: scroll={scroll:?} root={root:?}"
+        );
+    }
     assert!(
         scroll.height >= 120,
         "{label}: tab body has usable height at this window size: {scroll:?}"
     );
     if let Some(pages) = editor.pages {
         let pages_rect = h.widget_rect(pages).expect("page control visible");
+        let body_bottom = help.map_or(root.bottom(), |help| help.y);
         assert!(
-            (pages_rect.bottom() - help.y).abs() <= 4,
+            (pages_rect.bottom() - body_bottom).abs() <= 4,
             "{label}: page body fills the space to the help strip: pages={pages_rect:?} help={help:?}"
         );
     }

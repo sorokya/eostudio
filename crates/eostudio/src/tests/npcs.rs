@@ -2056,6 +2056,63 @@ order = 999
 }
 
 #[test]
+fn r5_drops_and_talk_hide_the_empty_help_strip() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-empty-help-strip", 1024, 768)
+    else {
+        eprintln!("skipping r5_drops_and_talk_hide_the_empty_help_strip: test data missing");
+        return;
+    };
+    let npc_key = u1_find_npc_with_drops_and_talk(&project)
+        .or_else(|| npc_with_drops(&project))
+        .expect("an NPC with drops");
+    let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+    w2_settle_thumbs(&mut h);
+    for (tab, grid_path) in [("Drops", "drops[0].drops"), ("Talk", "talk[0].talk")] {
+        if !m47_v1_select_tab(&mut h, &doc, tab) {
+            continue;
+        }
+        let _ = h.render();
+        let _ = h.render();
+        let editor = w2_editor(&h, &doc);
+        let root = h.widget_rect(editor.root).expect("editor root");
+        let scroll = h.widget_rect(editor.scroll).expect("tab body");
+        assert!(
+            h.widget_rect(editor.help_pane).is_none(),
+            "{tab}: the empty help strip takes no space"
+        );
+        assert!(
+            (scroll.bottom() - root.bottom()).abs() <= 4,
+            "{tab}: the tab body extends to the bottom of the editor: scroll {scroll:?}, root {root:?}"
+        );
+        if let Some(grid) = editor.grids.get(&FieldPath::new(grid_path)).map(|g| g.grid) {
+            h.focus_widget(grid);
+            let _ = h.render();
+            let _ = h.render();
+            let editor = w2_editor(&h, &doc);
+            let help = h
+                .widget_rect(editor.help_pane)
+                .expect("help strip appears on focus");
+            assert!(help.height > 0, "{tab}: focused grid shows its help strip");
+            assert!(
+                help.bottom() <= root.bottom() + 1,
+                "{tab}: the help strip appears inside the editor: {help:?} in {root:?}"
+            );
+        }
+        // Leaving focus on the tab control returns to the empty help state.
+        if let Some(pages) = editor.pages {
+            h.focus_widget(pages);
+            let _ = h.render();
+            let _ = h.render();
+            assert!(
+                h.widget_rect(w2_editor(&h, &doc).help_pane).is_none(),
+                "{tab}: the help strip hides again when nothing has help"
+            );
+        }
+    }
+}
+
+#[test]
 fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
     for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
         let Some((mut h, _temp, _hooks, project)) =

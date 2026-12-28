@@ -5314,11 +5314,7 @@ pub fn layout_editor_in(
     );
 
     layout_disabled_tab_overlays(ui, editor, header_height);
-    let help_height = if editor.help_expanded.get() {
-        HELP_STRIP_HEIGHT
-    } else {
-        HELP_COLLAPSED_HEIGHT
-    };
+    let help_height = help_strip_height(editor);
     editor.help_height.set(help_height);
     // Let each section fit as many compact label/control pairs per row as its
     // own width allows; the per-section loop falls back to fewer columns.
@@ -5386,10 +5382,26 @@ pub fn layout_editor_in(
     }
     // The field-help strip is a docked property-page description pane: it
     // stays anchored to the bottom edge of the editor while the tab body
-    // (grids stretching, forms top-aligned) fills everything above it.
+    // (grids stretching, forms top-aligned) fills everything above it. When
+    // there is nothing to describe, the strip takes no space at all.
     let help_y = (root_height - help_height).max(header_height);
-    ui[editor.help_pane].set_bounds(0, help_y, width, help_height);
+    ui[editor.help_pane].set_visible(help_height > 0);
+    ui[editor.help_pane].set_bounds(0, help_y, width, help_height.max(1));
     update_help(ui, editor);
+}
+
+/// Height the description pane should occupy for the current title/body:
+/// zero when there is nothing to show, expanded or collapsed otherwise.
+fn help_strip_height(editor: &RecordEditor) -> i32 {
+    let empty =
+        editor.help_title.borrow().trim().is_empty() && editor.help_body.borrow().trim().is_empty();
+    if empty {
+        0
+    } else if editor.help_expanded.get() {
+        HELP_STRIP_HEIGHT
+    } else {
+        HELP_COLLAPSED_HEIGHT
+    }
 }
 
 /// Natural and minimum widths of one grid column, from its header caption and
@@ -7164,7 +7176,7 @@ pub(crate) fn ref_open_target(
 }
 
 /// Updates the description pane from the focused widget or the active tab.
-pub fn refresh_help(ui: &mut Ui<Msg>, editor: &RecordEditor, _project: &Project) {
+pub fn refresh_help(ui: &mut Ui<Msg>, editor: &mut RecordEditor, _project: &Project) {
     let focused = ui.focused();
     refresh_help_for_focus(ui, editor, focused);
 }
@@ -7172,7 +7184,7 @@ pub fn refresh_help(ui: &mut Ui<Msg>, editor: &RecordEditor, _project: &Project)
 /// Updates the description pane for the widget with focus, mapping its id to a field.
 pub fn refresh_help_for_focus(
     ui: &mut Ui<Msg>,
-    editor: &RecordEditor,
+    editor: &mut RecordEditor,
     focused_id: Option<WidgetId>,
 ) {
     let mut focused: Option<(String, String)> = None;
@@ -7257,7 +7269,11 @@ pub fn refresh_help_for_focus(
     };
     *editor.help_title.borrow_mut() = title;
     *editor.help_body.borrow_mut() = body;
-    update_help(ui, editor);
+    if help_strip_height(editor) != editor.help_height.get() {
+        layout_editor(ui, editor, editor.width.get());
+    } else {
+        update_help(ui, editor);
+    }
 }
 
 /// Selects a tab by index, showing it immediately and updating the help pane.
@@ -9451,7 +9467,7 @@ pub(crate) fn restore_location(
 }
 
 /// Focuses the first field of the record form and scrolls it into view.
-pub fn focus_first_field(ui: &mut Ui<Msg>, editor: &RecordEditor) -> bool {
+pub fn focus_first_field(ui: &mut Ui<Msg>, editor: &mut RecordEditor) -> bool {
     for path in &editor.field_order {
         if let Some(binding) = editor.fields.get(path) {
             let scroll = if editor.field_tabs.contains_key(path) {
