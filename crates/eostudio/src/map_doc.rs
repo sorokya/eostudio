@@ -2489,9 +2489,12 @@ fn context_status_variants(
     {
         return (reason.clone(), vec![reason]);
     }
+    let status_tile = doc.hover_tile.or(doc.selected_tile);
     let specials = match &doc.hover_detail {
-        Some(detail) if detail.tile == doc.hover_tile => detail.specials.clone(),
-        _ => match doc.hover_tile {
+        Some(detail) if doc.hover_tile.is_some() && detail.tile == doc.hover_tile => {
+            detail.specials.clone()
+        }
+        _ => match status_tile {
             Some(tile) => describe_tile(project, map, tile),
             None => String::new(),
         },
@@ -4102,6 +4105,8 @@ pub fn reveal_tile(
 ) {
     if tile_comfortably_in_view(doc, tile) {
         doc.selected_tile = Some(tile);
+        doc.last_pointer = None;
+        doc.hover_tile = None;
         set_highlight(ui, doc, Some(tile));
         rebuild_scene(ui, doc, map, project, source);
         update_hover(ui, doc, map, project, source);
@@ -4124,6 +4129,7 @@ pub fn center_on(
         doc.center = tile;
         doc.selected_tile = Some(tile);
         doc.last_pointer = None;
+        doc.hover_tile = None;
         set_highlight(ui, doc, Some(tile));
     }
     rebuild_scene(ui, doc, map, project, source);
@@ -4146,6 +4152,7 @@ pub(crate) fn picker_center_on(
         doc.center = tile;
         doc.selected_tile = Some(tile);
         doc.last_pointer = None;
+        doc.hover_tile = None;
     }
     doc.highlight = highlight;
     rebuild_scene(ui, doc, map, project, source);

@@ -11446,6 +11446,24 @@ fn r7_entity_list_click_loads_brush_without_editing() {
     // Single click loads the brush panel, activates the layer, scrolls/reveals
     // the tile, and changes no map data; the Eraser becomes Brush.
     send_tool(&mut h, &doc, Tool::Eraser);
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some((2, 2)),
+    }));
+    let _ = h.render();
+    {
+        let map_doc = map_doc_at(&h, &doc);
+        let rect = h.widget_rect(map_doc.viewport).expect("viewport");
+        let (sx, sy) = map_doc.tile_screen_point((6, 4));
+        h.pointer_move(Point::new(rect.x + sx, rect.y + sy));
+    }
+    let _ = h.render();
+    let stale_tile_text = map_doc::describe_tile(&project, &map, (6, 4));
+    assert_eq!(
+        map_doc_at(&h, &doc).status_full_context,
+        stale_tile_text,
+        "hover shows the tile under the pointer before the jump"
+    );
     let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
     let map_before = project_map(&h, &key);
     let node = h.ui()[tree].find(&first.key).expect("first row node");
@@ -11478,6 +11496,11 @@ fn r7_entity_list_click_loads_brush_without_editing() {
         );
         assert_eq!(stamp.records[0].get("amount"), Some(&Value::Int(1)));
         assert_eq!(state.highlight, Some((2, 2)), "the tile is marked");
+        assert_eq!(
+            state.status_full_context,
+            map_doc::describe_tile(&project, &map, (2, 2)),
+            "after the jump the status text describes the marked tile"
+        );
         assert!(
             h.ui().focused() == Some(tree.id()),
             "focus stays in the Entity List after the click"
