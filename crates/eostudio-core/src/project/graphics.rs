@@ -1215,6 +1215,11 @@ impl Project {
         }
     }
 
+    /// Whether saved graphics layers were dropped since the last call.
+    pub fn has_gfx_layer_notices(&self) -> bool {
+        !self.gfx_layer_notices.is_empty()
+    }
+
     /// Graphics entries whose saved layers were dropped since the last call.
     pub fn take_gfx_layer_notices(&mut self) -> Vec<(String, u32)> {
         std::mem::take(&mut self.gfx_layer_notices)

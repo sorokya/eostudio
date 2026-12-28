@@ -213,6 +213,9 @@ pub struct SchemaDoc {
     // Fields tab.
     pub fields_grid: Handle<Grid<Msg>>,
     pub field_rows: Vec<FieldRowMeta>,
+    /// Cached "Store in File" label for each row, built with the row layout
+    /// lookup and reused while metadata edits only redraw one row.
+    pub field_stored: Vec<String>,
     pub selected_field: Option<SchemaFieldPath>,
     pub detail_scroll: Handle<ScrollBox>,
     pub detail_title: Handle<Label>,
@@ -1479,7 +1482,9 @@ pub(crate) fn build_schema_document(
     thumbs: Option<&ThumbService>,
 ) -> SchemaDoc {
     let mut state = ui::build(ui, root, doc_key, table, project, thumbs);
-    ui::refresh_all(ui, &mut state, project);
+    if let Some(schema) = project.schema(table) {
+        ui::refresh_all(ui, &mut state, schema, project);
+    }
     let (width, height) = (state.width, state.height);
     ui::layout_schema_doc(ui, &mut state, width, height);
     state
@@ -1794,15 +1799,66 @@ pub(crate) fn refresh_schema_doc(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) 
     let Some(index) = document_index(app, key) else {
         return;
     };
-    let Some(open) = app.open.as_ref() else {
+    let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
         return;
     };
-    let project = open.project.clone();
     let Some(state) = app.documents[index].schema_doc.as_mut() else {
         return;
     };
-    ui::refresh_all(ui, state, &project);
+    let Some(schema) = project.schema(&state.table) else {
+        return;
+    };
+    ui::refresh_all(ui, state, schema, &project);
     ui::layout_schema_doc(ui, state, state.width, state.height);
+}
+
+/// Refreshes only the description box after a schema description edit.
+pub(crate) fn refresh_schema_doc_description(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
+    let Some(index) = document_index(app, key) else {
+        return;
+    };
+    let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
+        return;
+    };
+    let Some(state) = app.documents[index].schema_doc.as_mut() else {
+        return;
+    };
+    let Some(schema) = project.schema(&state.table) else {
+        return;
+    };
+    ui::refresh_description(ui, state, schema);
+}
+
+/// Refreshes one field's grid row and detail form after a metadata edit.
+/// Falls back to the full refresh when the row cache is missing.
+pub(crate) fn refresh_schema_doc_field(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    key: &DocKey,
+    path: &SchemaFieldPath,
+) {
+    let result = {
+        let Some(index) = document_index(app, key) else {
+            return;
+        };
+        let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(state) = app.documents[index].schema_doc.as_mut() else {
+            return;
+        };
+        let Some(schema) = project.schema(&state.table) else {
+            return;
+        };
+        let result = ui::refresh_field(ui, state, schema, &project, path);
+        if result == Some(true) {
+            ui::layout_schema_doc(ui, state, state.width, state.height);
+        }
+        result
+    };
+    if result.is_none() {
+        refresh_schema_doc(app, ui, key);
+    }
 }
 
 pub(crate) fn apply_thumb_ready(
@@ -1871,6 +1927,7 @@ fn run_command_coalesced(
 ) -> bool {
     let touched = command.touched_fields();
     let refresh_tree = !command.is_metadata_only();
+    let refresh = command.refresh_kind();
     let result = app.edit_project(|project, refs| command.apply(project, refs));
     let Some(result) = result else {
         return false;
@@ -1894,6 +1951,7 @@ fn run_command_coalesced(
                     table: effect_table,
                     fields: touched,
                     refresh_tree,
+                    refresh,
                 }],
             );
             if let Some(notice) = notice {

@@ -21,7 +21,7 @@ use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project, ProjectError};
 use eostudio_core::record::{RefValue, Value};
 use eostudio_core::schema::FieldType;
-use eostudio_core::schema_edit::SchemaFieldPath;
+use eostudio_core::schema_edit::{SchemaFieldPath, SchemaRefresh};
 use eostudio_core::validate::{self, Problem};
 
 use crate::art;
@@ -6495,9 +6495,16 @@ impl App {
                 self.apply_gfx_changed_file(ui, &file, &ids);
             }
         }
-        let notices = self
-            .edit_project(|project, _| project.take_gfx_layer_notices())
-            .unwrap_or_default();
+        let notices = if self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.has_gfx_layer_notices())
+        {
+            self.edit_project(|project, _| project.take_gfx_layer_notices())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         self.log_gfx_layer_notices(ui, notices);
         self.schedule_validation(ui, None, false);
         None
@@ -6584,7 +6591,6 @@ impl App {
                     }
                 )
             });
-        let remap_project = self.open.as_ref().map(|open| open.project.clone());
         let tree_had_focus = self.tree_or_filter_focused(ui);
         let mut active_key = self.active_document_key(ui);
         let mut notice: Option<String> = None;
@@ -6631,6 +6637,7 @@ impl App {
                     }
                 }
                 ProjectEffect::RecordRenamed { table, old, new } => {
+                    let remap_project = self.open.as_ref().map(|open| open.project.clone());
                     for document in &mut self.documents {
                         document
                             .undo
@@ -6659,6 +6666,7 @@ impl App {
                     }
                 }
                 ProjectEffect::RecordDeleted { table, key } => {
+                    let remap_project = self.open.as_ref().map(|open| open.project.clone());
                     let mut total = 0usize;
                     for document in &mut self.documents {
                         let dropped = document.undo.drop_record(
@@ -6707,6 +6715,7 @@ impl App {
                     }
                 }
                 ProjectEffect::MapRenamed { old, new } => {
+                    let remap_project = self.open.as_ref().map(|open| open.project.clone());
                     for document in &mut self.documents {
                         document
                             .undo
@@ -6724,6 +6733,7 @@ impl App {
                     }
                 }
                 ProjectEffect::MapDeleted { key } => {
+                    let remap_project = self.open.as_ref().map(|open| open.project.clone());
                     let mut total = 0usize;
                     for document in &mut self.documents {
                         let dropped = document.undo.drop_record(
@@ -6809,7 +6819,12 @@ impl App {
                         ui.close(dialog.form);
                     }
                 }
-                ProjectEffect::SchemaChanged { table, fields, .. } => {
+                ProjectEffect::SchemaChanged {
+                    table,
+                    fields,
+                    refresh,
+                    ..
+                } => {
                     let affected = self
                         .open
                         .as_ref()
@@ -6864,18 +6879,29 @@ impl App {
                         .map(|document| document.key.clone())
                         .collect();
                     for key in schema_keys {
-                        if let Some(state) = self
+                        let had_error_markers = self
                             .documents
                             .iter_mut()
                             .find(|document| document.key == key)
                             .and_then(|document| document.schema_doc.as_mut())
-                        {
-                            state.schema_errors.clear();
-                            state.error_fields.clear();
-                            state.error_layouts.clear();
-                            state.error_groups.clear();
+                            .is_some_and(|state| {
+                                let had = !state.schema_errors.is_empty()
+                                    || !state.error_fields.is_empty()
+                                    || !state.error_layouts.is_empty()
+                                    || !state.error_groups.is_empty();
+                                state.schema_errors.clear();
+                                state.error_fields.clear();
+                                state.error_layouts.clear();
+                                state.error_groups.clear();
+                                had
+                            });
+                        if had_error_markers || matches!(refresh, SchemaRefresh::Full) {
+                            crate::schema_doc::refresh_schema_doc(self, ui, &key);
+                        } else if matches!(refresh, SchemaRefresh::Description) {
+                            crate::schema_doc::refresh_schema_doc_description(self, ui, &key);
+                        } else if let SchemaRefresh::Field(path) = refresh {
+                            crate::schema_doc::refresh_schema_doc_field(self, ui, &key, path);
                         }
-                        crate::schema_doc::refresh_schema_doc(self, ui, &key);
                     }
                 }
                 ProjectEffect::ClientFilesChanged { deleted, renamed } => {
@@ -10732,6 +10758,8 @@ pub(crate) enum ProjectEffect {
         /// False for metadata-only edits (description, hints, defaults) that
         /// leave every project tree row unchanged.
         refresh_tree: bool,
+        /// The smallest schema-document refresh that shows the edit.
+        refresh: SchemaRefresh,
     },
     GfxChanged {
         file: String,
@@ -11303,6 +11331,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
             table: command.table().to_owned(),
             fields: command.touched_fields(),
             refresh_tree: !command.is_metadata_only(),
+            refresh: command.refresh_kind(),
         }],
         Command::SetGfxBitmap {
             file,

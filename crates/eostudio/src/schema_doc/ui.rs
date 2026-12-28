@@ -11,15 +11,16 @@ use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value, refs_to_ids};
 use eostudio_core::schema::{Role, Schema};
-use eostudio_core::schema_edit::encode_sample;
+use eostudio_core::schema_edit::{SchemaFieldPath, encode_sample};
 
 use super::{
     DETAIL_EDIT_KEYS, DETAIL_EDIT_LABELS, DETAIL_HELP_LABEL, FIELD_COL_COUNT, FIELD_COL_LABEL,
-    SampleRecordRow, SchemaDoc, TAB_CAPTIONS, TAB_ENUMS, TAB_FIELDS, TAB_GROUPS, TAB_LAYOUTS,
-    TAB_SAMPLE, field_group_options, field_ref_display, field_store_options, field_table_options,
-    field_type_display, field_type_options, flatten_fields, flatten_layout, format_attr_value,
-    format_condition, format_default, format_default_toml, format_field_bounds, format_ref,
-    format_roles, header_role_plain, locate_field, scalar_encoding_plain, stored_layout_label,
+    FieldRowMeta, SampleRecordRow, SchemaDoc, TAB_CAPTIONS, TAB_ENUMS, TAB_FIELDS, TAB_GROUPS,
+    TAB_LAYOUTS, TAB_SAMPLE, field_group_options, field_ref_display, field_store_options,
+    field_table_options, field_type_display, field_type_options, flatten_fields, flatten_layout,
+    format_attr_value, format_condition, format_default, format_default_toml, format_field_bounds,
+    format_ref, format_roles, header_role_plain, locate_field, scalar_encoding_plain,
+    stored_layout_label,
 };
 use crate::msg::{Msg, SchemaMsg};
 
@@ -932,6 +933,7 @@ pub(super) fn build(
         active_tab: 0,
         fields_grid,
         field_rows: Vec::new(),
+        field_stored: Vec::new(),
         selected_field: None,
         detail_scroll,
         detail_title,
@@ -1163,15 +1165,97 @@ fn record_display_name(schema: &Schema, key: &Key, record: &Record) -> String {
 // Refresh
 // ---------------------------------------------------------------------------
 
-pub(super) fn refresh_all(ui: &mut Ui<Msg>, state: &mut SchemaDoc, project: &Project) {
-    let Some(schema) = project.schema(&state.table).cloned() else {
-        return;
+pub(super) fn refresh_all(
+    ui: &mut Ui<Msg>,
+    state: &mut SchemaDoc,
+    schema: &Schema,
+    project: &Project,
+) {
+    refresh_fields(ui, state, schema, project);
+    refresh_groups(ui, state, schema);
+    refresh_enums(ui, state, schema);
+    refresh_layouts(ui, state, schema);
+    refresh_sample(ui, state, schema, project);
+}
+
+/// Updates only the schema description box after a description edit.
+pub(super) fn refresh_description(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
+    refresh_description_edit(ui, state, schema);
+}
+
+/// Updates one field's grid row and its detail form after a metadata-only edit.
+/// Returns whether the row's cell text changed, so the caller can refit columns.
+pub(super) fn refresh_field(
+    ui: &mut Ui<Msg>,
+    state: &mut SchemaDoc,
+    schema: &Schema,
+    project: &Project,
+    path: &SchemaFieldPath,
+) -> Option<bool> {
+    let row = state
+        .field_rows
+        .iter()
+        .position(|meta| &meta.path == path)?;
+    if state.field_stored.len() != state.field_rows.len() {
+        return None;
+    }
+    let meta = state.field_rows[row].clone();
+    let mut cells = field_row_cells(schema, project, &meta, &state.field_stored[row]);
+    let mut error_cols: Vec<(usize, String)> = Vec::new();
+    for error in &state.field_cell_errors {
+        if error.path == *path && error.col < FIELD_COL_COUNT {
+            cells[error.col] = error.text.clone();
+            error_cols.push((error.col, error.reason.clone()));
+        }
+    }
+    let mut row_changed = false;
+    for (col, text) in cells.into_iter().enumerate() {
+        if ui[state.fields_grid].cell(row, col) != text {
+            ui[state.fields_grid].set_text(row, col, text);
+            row_changed = true;
+        }
+        let error = error_cols.iter().find(|(error_col, _)| *error_col == col);
+        ui[state.fields_grid].set_cell_hint(row, col, error.map(|(_, reason)| reason.clone()));
+        ui[state.fields_grid].set_cell_color(
+            row,
+            col,
+            error.map(|_| TextColor::Role(ColorRole::ErrorText)),
+        );
+    }
+    refresh_selected_field_detail(ui, state, schema);
+    // The stored-in marker is part of this row; metadata edits leave the
+    // cached layout labels alone and only redraw the row above.
+    Some(row_changed)
+}
+
+fn field_row_cells(
+    schema: &Schema,
+    project: &Project,
+    meta: &FieldRowMeta,
+    stored: &str,
+) -> Vec<String> {
+    let Some(field) = locate_field(&schema.fields, meta.path.segments()) else {
+        return vec![String::new(); FIELD_COL_COUNT];
     };
-    refresh_fields(ui, state, &schema, project);
-    refresh_groups(ui, state, &schema);
-    refresh_enums(ui, state, &schema);
-    refresh_layouts(ui, state, &schema);
-    refresh_sample(ui, state, &schema, project);
+    let indent = if meta.depth == 0 {
+        String::new()
+    } else {
+        format!("{} ", "·".repeat(meta.depth))
+    };
+    vec![
+        format!("{indent}{}", field.name),
+        field_type_display(schema, &field.ty),
+        format_field_bounds(field),
+        format_default(field.default.as_ref()),
+        field.hints.label.clone().unwrap_or_default(),
+        field.hints.group.clone().unwrap_or_default(),
+        format_roles(&field.roles),
+        field_ref_display(project, field.reference.as_ref()),
+        field.hints.tooltip.to_string(),
+        field.hints.widget.clone().unwrap_or_default(),
+        field.reserved.to_string(),
+        stored.to_owned(),
+    ]
 }
 
 fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, project: &Project) {
@@ -1187,74 +1271,41 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
         state.selected_field = state.field_rows.first().map(|meta| meta.path.clone());
     }
     ui[state.fields_grid].set_columns(fields_columns(project, Some(schema)));
-    let mut stored_paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for layout in schema.layouts.values() {
+    // Flatten each layout once and index its bound field paths; the old code
+    // repeated this scan for every field row.
+    let mut storage_by_path: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    for (format, layout) in &schema.layouts {
         let mut layout_rows = Vec::new();
         flatten_layout(&layout.items, &schema.fields, &[], 0, &mut layout_rows);
+        let label = stored_layout_label(format);
         for row in layout_rows {
             if let Some(path) = row.bound_field_path {
-                stored_paths.insert(path);
+                let labels = storage_by_path.entry(path).or_default();
+                if !labels.contains(&label) {
+                    labels.push(label.clone());
+                }
             }
         }
     }
-    let storage_by_path: Vec<(String, String)> = state
+    state.field_stored = state
         .field_rows
         .iter()
         .map(|meta| {
             let path = meta.path.to_string();
-            let layouts: Vec<String> = schema
-                .layouts
-                .keys()
-                .filter(|format| {
-                    schema.layout(format).is_some_and(|layout| {
-                        let mut rows = Vec::new();
-                        flatten_layout(&layout.items, &schema.fields, &[], 0, &mut rows);
-                        rows.iter()
-                            .any(|row| row.bound_field_path.as_deref() == Some(path.as_str()))
-                    })
-                })
-                .map(|format| stored_layout_label(format))
-                .collect();
-            let label = if layouts.is_empty() {
-                "Not exported".to_owned()
-            } else {
-                layouts.join(", ")
-            };
-            (path, label)
+            storage_by_path
+                .get(&path)
+                .filter(|labels| !labels.is_empty())
+                .map(|labels| labels.join(", "))
+                .unwrap_or_else(|| "Not exported".to_owned())
         })
         .collect();
-    let _ = stored_paths;
     let mut cells: Vec<Vec<String>> = state
         .field_rows
         .iter()
         .enumerate()
         .map(|(row_index, meta)| {
-            let Some(field) = locate_field(&schema.fields, meta.path.segments()) else {
-                return vec![String::new(); FIELD_COL_COUNT];
-            };
-            let indent = if meta.depth == 0 {
-                String::new()
-            } else {
-                format!("{} ", "·".repeat(meta.depth))
-            };
-            let stored = storage_by_path
-                .get(row_index)
-                .map(|(_, label)| label.clone())
-                .unwrap_or_else(|| "Not exported".to_owned());
-            vec![
-                format!("{indent}{}", field.name),
-                field_type_display(schema, &field.ty),
-                format_field_bounds(field),
-                format_default(field.default.as_ref()),
-                field.hints.label.clone().unwrap_or_default(),
-                field.hints.group.clone().unwrap_or_default(),
-                format_roles(&field.roles),
-                field_ref_display(project, field.reference.as_ref()),
-                field.hints.tooltip.to_string(),
-                field.hints.widget.clone().unwrap_or_default(),
-                field.reserved.to_string(),
-                stored,
-            ]
+            field_row_cells(schema, project, meta, &state.field_stored[row_index])
         })
         .collect();
     let overrides = state.field_cell_errors.clone();
@@ -1273,11 +1324,6 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
         }
     }
     ui[state.fields_grid].set_cells(cells);
-    for row in 0..state.field_rows.len() {
-        for col in 0..FIELD_COL_COUNT {
-            ui[state.fields_grid].set_cell_hint(row, col, None);
-        }
-    }
     for (row, col, reason) in error_hints {
         ui[state.fields_grid].set_cell_color(row, col, Some(TextColor::Role(ColorRole::ErrorText)));
         ui[state.fields_grid].set_cell_hint(row, col, Some(reason));
@@ -1312,7 +1358,12 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
         }
     }
 
-    // Master-detail form and cases for the selected field.
+    refresh_selected_field_detail(ui, state, schema);
+    refresh_cases(ui, state, schema);
+    refresh_description_edit(ui, state, schema);
+}
+
+fn refresh_selected_field_detail(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     let selected_field = state.selected_field.clone();
     let field = selected_field
         .as_ref()
@@ -1378,12 +1429,14 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
     for label in state.detail_labels {
         ui[label].set_enabled(field.is_some());
     }
-    let description = schema.description.clone().unwrap_or_default();
-    if ui[state.description_edit].text() != description && !ui.has_focus(state.description_edit) {
-        ui[state.description_edit].set_text(description);
-        ui[state.description_edit].select(0, 0);
-    }
-    ui[state.description_edit].set_enabled(true);
+    ui[state.remove_field_btn].set_enabled(field.is_some());
+}
+
+fn refresh_cases(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
+    let selected_field = state.selected_field.clone();
+    let field = selected_field
+        .as_ref()
+        .and_then(|path| locate_field(&schema.fields, path.segments()).cloned());
     let cases = field
         .as_ref()
         .map(|field| field.hints.cases.clone())
@@ -1427,7 +1480,15 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
     ));
     ui[state.add_case_btn].set_enabled(field.is_some());
     ui[state.remove_case_btn].set_enabled(field.is_some() && state.selected_case.is_some());
-    ui[state.remove_field_btn].set_enabled(field.is_some());
+}
+
+fn refresh_description_edit(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
+    let description = schema.description.clone().unwrap_or_default();
+    if ui[state.description_edit].text() != description && !ui.has_focus(state.description_edit) {
+        ui[state.description_edit].set_text(description);
+        ui[state.description_edit].select(0, 0);
+    }
+    ui[state.description_edit].set_enabled(true);
 }
 
 fn refresh_groups(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
