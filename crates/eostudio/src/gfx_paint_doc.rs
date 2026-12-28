@@ -5087,6 +5087,17 @@ impl App {
             }
             let thumbs = self.ref_ui.service();
             crate::gfx_doc::refresh_document(ui, gfx, &project, &source, thumbs);
+        } else if let Some(drawing) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.client_drawing.as_mut())
+        {
+            drawing.client_state.place = Some(place);
+            if recenter {
+                drawing.client_state.camera = None;
+            }
+            self.refresh_client_drawing_doc(ui, doc);
         }
         self.persist_paint_client_prefs(ui, doc);
     }

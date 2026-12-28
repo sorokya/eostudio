@@ -91,6 +91,20 @@ pub enum ClientDrawingMsg {
     ResetField { doc: DocKey, row: usize },
     /// Every value of the current entry was reset to the client default.
     ResetAll { doc: DocKey },
+    /// Events from the Client Drawing document's Client View.
+    ClientEvent {
+        doc: DocKey,
+        event: crate::client_view::ClientViewEvent,
+    },
+    /// Toolbar action in the Client Drawing document's Client View.
+    ClientAction {
+        doc: DocKey,
+        action: ClientViewAction,
+    },
+    /// Character Poses side choice (0 Front, 1 Back).
+    PoseSide { doc: DocKey, row: usize },
+    /// Character Poses gender choice (0 Female, 1 Male).
+    PoseGender { doc: DocKey, row: usize },
     /// Reset the named client drawing fields of one entry to their defaults.
     ResetOffset {
         doc: DocKey,

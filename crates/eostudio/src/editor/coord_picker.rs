@@ -1550,6 +1550,12 @@ impl App {
                     .as_ref()
                     .map(|paint| &paint.client_state)
                     .or_else(|| document.gfx.as_ref().map(|gfx| &gfx.client_state))
+                    .or_else(|| {
+                        document
+                            .client_drawing
+                            .as_ref()
+                            .map(|drawing| &drawing.client_state)
+                    })
             })
             .and_then(|state| state.resolved_place(&open.project));
         let picker = self::open_client_place(

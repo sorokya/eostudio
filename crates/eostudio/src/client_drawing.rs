@@ -9,22 +9,23 @@ use bevel::{
     Handle, Label, ListBox, PageControl, Panel, SpinEdit, TabSheet, TextColor, Ui, Viewport,
 };
 use eostudio_core::client_tables::{
-    ClientGroup, FieldValue, PoseAction, PoseGender, PoseSide, ScreenAction,
+    ClientGroup, FieldValue, PlaceId, PoseAction, PoseGender, PoseSide,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
+use eostudio_render::CharacterAction;
+use eostudio_render::Direction;
 use eostudio_render::gpu::SceneViewport;
-use eostudio_render::{
-    Appearance, Camera, CharacterAction, Direction, Equipment, Gender, Scene, character_sprites,
-    npc_preview_sprites,
-};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
+use crate::client_view::{
+    self, ClientSubject, ClientToolbar, ClientView, ClientViewEvent, LabelActor,
+};
 use crate::documents::{DocKey, Document};
-use crate::msg::{ClientDrawingMsg, Msg};
+use crate::msg::{ClientDrawingMsg, ClientViewAction, Msg};
 
 /// One editable table entry target.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -127,8 +128,8 @@ pub fn fields_for(group: ClientGroup, key: &str) -> Vec<FieldDef> {
                 ("hat", "Hat"),
                 ("hand_shield", "Hand Shield"),
                 ("back_item", "Back Item"),
-                ("kind", "Extra Part"),
-                ("kind_late", "Extra Part Late"),
+                ("kind", "Extra Part (First Step)"),
+                ("kind_late", "Extra Part (Second Step)"),
             ] {
                 fields.push(FieldDef::int(
                     &format!("{prefix}_x"),
@@ -632,7 +633,12 @@ pub fn used_by_hint(project: &Project, target: &Target) -> String {
         ClientGroup::Weapon | ClientGroup::Hat | ClientGroup::Shield | ClientGroup::Skin => {
             ("item", "items")
         }
-        ClientGroup::Pose | ClientGroup::Screen => return "Shared by both genders".to_owned(),
+        ClientGroup::Pose => {
+            return "Changes apply to this action, side and gender".to_owned();
+        }
+        ClientGroup::Screen => {
+            return "Changes apply to this action and direction".to_owned();
+        }
         ClientGroup::Place | ClientGroup::Constant => {
             return "Changes apply everywhere it is used".to_owned();
         }
@@ -757,31 +763,19 @@ pub struct ClientDrawingDoc {
     pub width: Cell<i32>,
     pub height: Cell<i32>,
     pub revision: Cell<u64>,
+    pub client_state: ClientView,
+    pub client_toolbar: Option<ClientToolbar<Msg>>,
+    pub pose_side_label: Option<Handle<Label>>,
+    pub pose_side_combo: Option<Handle<ComboBox<Msg>>>,
+    pub pose_gender_label: Option<Handle<Label>>,
+    pub pose_gender_combo: Option<Handle<ComboBox<Msg>>>,
+    pub pose_side: Cell<PoseSide>,
+    pub pose_gender: Cell<PoseGender>,
+    /// Prefix of the pose layer whose numbers were last edited or clicked.
+    pub selected_pose_layer: RefCell<Option<String>>,
 }
 
 pub const DRAWING_TABS: [&str; 3] = ["Character Poses", "Labels", "Gold"];
-
-fn direction_word(index: u8) -> &'static str {
-    match index {
-        0 => "Down",
-        1 => "Left",
-        2 => "Up",
-        3 => "Right",
-        _ => "Down",
-    }
-}
-
-fn screen_short_label(action: ScreenAction) -> &'static str {
-    match action {
-        ScreenAction::Stand => "Stand / Attack 0",
-        ScreenAction::MeleeAttack => "Melee Attack 1-3",
-        ScreenAction::RangedAttack => "Ranged Attack 1-2",
-        ScreenAction::WalkBase => "Walk Start",
-        ScreenAction::WalkStep => "Walk Step",
-        ScreenAction::SitFloor => "Sit on Floor",
-        ScreenAction::SitChair => "Sit on Chair",
-    }
-}
 
 /// Builds the Client Drawing document into `root`.
 pub fn build_document(
@@ -824,42 +818,11 @@ pub fn build_document(
             }),
     );
     let mut rows: [Vec<DrawingRow>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-    for pose in &project.client_tables.poses {
+    for action in PoseAction::ALL {
         rows[0].push(DrawingRow {
-            label: format!(
-                "{} {} {}",
-                pose.action.label(),
-                match pose.side {
-                    PoseSide::Front => "Front",
-                    PoseSide::Back => "Back",
-                },
-                match pose.gender {
-                    PoseGender::Female => "Female",
-                    PoseGender::Male => "Male",
-                }
-            ),
+            label: action.label().to_owned(),
             group: ClientGroup::Pose,
-            key: format!(
-                "{}.{}.{}",
-                pose.action.key(),
-                pose.side.key(),
-                pose.gender.key()
-            ),
-        });
-    }
-    for row in &project.client_tables.screen {
-        let direction = eostudio_core::client_tables::DIRECTION_KEYS
-            .get(row.direction as usize)
-            .copied()
-            .unwrap_or("down");
-        rows[0].push(DrawingRow {
-            label: format!(
-                "{} {}",
-                screen_short_label(row.action),
-                direction_word(row.direction)
-            ),
-            group: ClientGroup::Screen,
-            key: format!("{}.{}", row.action.key(), direction),
+            key: action.key().to_owned(),
         });
     }
     for place in &project.client_tables.places {
@@ -886,6 +849,10 @@ pub fn build_document(
     let max_rows = [18usize, 2, 2];
     let mut lists_vec = Vec::new();
     let mut panels_vec = Vec::new();
+    let mut pose_side_label = None;
+    let mut pose_side_combo = None;
+    let mut pose_gender_label = None;
+    let mut pose_gender_combo = None;
     for (tab, title) in DRAWING_TABS.iter().enumerate() {
         let sheet = ui.add(pages, TabSheet::new(*title));
         let captions: Vec<String> = rows[tab].iter().map(|row| row.label.clone()).collect();
@@ -907,6 +874,56 @@ pub fn build_document(
                     }
                 }),
         );
+        if tab == 0 {
+            let side_label = ui.add(
+                sheet,
+                Label::new("Side:")
+                    .show_accel_char(false)
+                    .bounds(8, 190, 34, 14),
+            );
+            let doc = doc_key.clone();
+            let side_combo = ui.add(
+                sheet,
+                ComboBox::new()
+                    .accessible_name("Pose Side")
+                    .style(ComboStyle::DropDownList)
+                    .items(["Front", "Back"])
+                    .selected(0)
+                    .bounds(44, 186, 120, 21)
+                    .on_change(move |row| {
+                        Msg::ClientDrawing(ClientDrawingMsg::PoseSide {
+                            doc: doc.clone(),
+                            row: row.unwrap_or(0),
+                        })
+                    }),
+            );
+            let gender_label = ui.add(
+                sheet,
+                Label::new("Gender:")
+                    .show_accel_char(false)
+                    .bounds(8, 218, 46, 14),
+            );
+            let doc = doc_key.clone();
+            let gender_combo = ui.add(
+                sheet,
+                ComboBox::new()
+                    .accessible_name("Pose Gender")
+                    .style(ComboStyle::DropDownList)
+                    .items(["Female", "Male"])
+                    .selected(0)
+                    .bounds(44, 214, 120, 21)
+                    .on_change(move |row| {
+                        Msg::ClientDrawing(ClientDrawingMsg::PoseGender {
+                            doc: doc.clone(),
+                            row: row.unwrap_or(0),
+                        })
+                    }),
+            );
+            pose_side_label = Some(side_label);
+            pose_side_combo = Some(side_combo);
+            pose_gender_label = Some(gender_label);
+            pose_gender_combo = Some(gender_combo);
+        }
         let panel = build_panel(ui, sheet, doc_key, max_rows[tab], false, false, false);
         lists_vec.push(list);
         panels_vec.push(panel);
@@ -921,31 +938,49 @@ pub fn build_document(
         root,
         Panel::new()
             .bevel_outer(bevel::Bevel::None)
-            .bounds(660, 4, 232, 540),
+            .bounds(660, 4, 300, 540),
     );
-    let preview = ui.add(
+    let client_toolbar = {
+        let doc = doc_key.clone();
+        client_view::build_toolbar(
+            ui,
+            side,
+            Arc::new(move |action| {
+                Msg::ClientDrawing(ClientDrawingMsg::ClientAction {
+                    doc: doc.clone(),
+                    action,
+                })
+            }),
+            None,
+        )
+    };
+    let view_doc = doc_key.clone();
+    let preview = client_view::build_viewport(
+        ui,
         side,
-        Viewport::new(SceneViewport::new(source.clone()))
-            .bounds(8, 12, 208, 200)
-            .animate(false),
+        source.clone(),
+        Arc::new(move |event| {
+            Msg::ClientDrawing(ClientDrawingMsg::ClientEvent {
+                doc: view_doc.clone(),
+                event,
+            })
+        }),
     );
     let preview_hint = ui.add(
         side,
-        Label::new(
-            "The original client has these built in.\nExport them for a client you build yourself.",
-        )
-        .show_accel_char(false)
-        .word_wrap(true)
-        .bounds(8, 222, 208, 44),
+        Label::new("The original client has these built in.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(8, 222, 284, 32),
     );
     let export_button = ui.add(
         side,
         Button::new("Export Client Drawing\u{2026}")
             .hint("Export these drawing values for a client build")
-            .bounds(8, 272, 190, 23)
+            .bounds(8, 272, 284, 23)
             .on_click(Msg::ClientDrawing(ClientDrawingMsg::ExportOpen)),
     );
-    let doc = ClientDrawingDoc {
+    let mut doc = ClientDrawingDoc {
         pages,
         lists: [list0, list1, list2],
         panels: [panel0, panel1, panel2],
@@ -959,40 +994,68 @@ pub fn build_document(
         width: Cell::new(900),
         height: Cell::new(560),
         revision: Cell::new(u64::MAX),
+        client_state: ClientView::new(),
+        client_toolbar: Some(client_toolbar),
+        pose_side_label,
+        pose_side_combo,
+        pose_gender_label,
+        pose_gender_combo,
+        pose_side: Cell::new(PoseSide::Front),
+        pose_gender: Cell::new(PoseGender::Female),
+        selected_pose_layer: RefCell::new(None),
     };
-    layout_document(ui, &doc, 900, 560);
-    refresh_document(ui, &doc, project, source);
+    layout_document(ui, &mut doc, 900, 560);
+    refresh_document(ui, &mut doc, project, source);
     doc
 }
 
 /// Lays out the Client Drawing document for a host size.
-pub fn layout_document(ui: &mut Ui<Msg>, doc: &ClientDrawingDoc, width: i32, height: i32) {
+pub fn layout_document(ui: &mut Ui<Msg>, doc: &mut ClientDrawingDoc, width: i32, height: i32) {
     doc.width.set(width);
     doc.height.set(height);
     let width = width.max(480);
     let height = height.max(360);
-    let side_w = 232;
-    let pages_w = (width - side_w - 8).max(300);
-    ui[doc.pages].set_bounds(4, 4, pages_w, height - 8);
-    ui[doc.side].set_bounds(width - side_w - 4, 4, side_w, height - 8);
+    let side_w = 300.min((width - 320).max(220));
+    let pages_w = (width - side_w - 8).max(240);
+    let pane_h = height - 8;
+    ui[doc.pages].set_bounds(4, 4, pages_w, pane_h);
+    ui[doc.side].set_bounds(width - side_w - 4, 4, side_w, pane_h);
     let list_w = 170;
     let list_h = (height - 64).max(120);
+    let list_h_pose = list_h.min(172);
     let panel_x = 8 + list_w + 8;
     let panel_w = (pages_w - panel_x - 12).max(120);
     for tab in 0..3 {
-        ui[doc.lists[tab]].set_bounds(8, 10, list_w, list_h);
+        let h = if tab == 0 { list_h_pose } else { list_h };
+        ui[doc.lists[tab]].set_bounds(8, 10, list_w, h);
         ui[doc.panels[tab].group].set_bounds(panel_x, 10, panel_w, 120);
     }
-    let preview_w = (side_w - 24).max(120);
-    ui[doc.preview].set_bounds(8, 12, preview_w, 200);
-    ui[doc.preview_hint].set_bounds(8, 222, preview_w, 44);
-    ui[doc.export_button].set_bounds(8, 272, (preview_w - 8).max(100), 23);
+    if let (Some(label), Some(combo)) = (doc.pose_side_label, doc.pose_side_combo) {
+        ui[label].set_bounds(8, 190, 34, 14);
+        ui[combo].set_bounds(44, 186, 120, 21);
+    }
+    if let (Some(label), Some(combo)) = (doc.pose_gender_label, doc.pose_gender_combo) {
+        ui[label].set_bounds(8, 218, 46, 14);
+        ui[combo].set_bounds(44, 214, 120, 21);
+    }
+    let preview_w = (side_w - 16).max(120);
+    if let Some(ref toolbar) = doc.client_toolbar {
+        client_view::layout_toolbar(ui, toolbar, 8, 8, preview_w, false);
+    }
+    let export_y = pane_h - 8 - 24;
+    let hint_y = export_y - 4 - 34;
+    let view_y = 8 + client_view::CLIENT_TOOLBAR_HEIGHT + 4;
+    let view_h = (hint_y - view_y - 4).max(80);
+    ui[doc.preview].set_bounds(8, view_y, preview_w, view_h);
+    doc.client_state.view_size = (preview_w.max(1), view_h.max(1));
+    ui[doc.preview_hint].set_bounds(8, hint_y, preview_w, 34);
+    ui[doc.export_button].set_bounds(8, export_y, preview_w, 23);
 }
 
 /// Refreshes panel widgets, tab visibility and preview for the document.
 pub fn refresh_document(
     ui: &mut Ui<Msg>,
-    doc: &ClientDrawingDoc,
+    doc: &mut ClientDrawingDoc,
     project: &Project,
     source: &AppBitmapSource,
 ) {
@@ -1001,23 +1064,40 @@ pub fn refresh_document(
     if ui[doc.pages].active_page() != tab {
         ui[doc.pages].set_active_page(tab);
     }
-    let label = format!("Active: {}", DRAWING_TABS[tab]);
-    let _ = label;
-    let pages_w = (width - 232 - 8).max(300);
+    if let Some(combo) = doc.pose_side_combo {
+        let selected = match doc.pose_side.get() {
+            PoseSide::Front => 0,
+            PoseSide::Back => 1,
+        };
+        if ui[combo].selection() != Some(selected) {
+            ui[combo].select(Some(selected));
+        }
+    }
+    if let Some(combo) = doc.pose_gender_combo {
+        let selected = match doc.pose_gender.get() {
+            PoseGender::Female => 0,
+            PoseGender::Male => 1,
+        };
+        if ui[combo].selection() != Some(selected) {
+            ui[combo].select(Some(selected));
+        }
+    }
+    let side_w = 300.min((width - 320).max(220));
+    let pages_w = (width - side_w - 8).max(240);
     let panel_x = 8 + 170 + 8;
     let panel_w = (pages_w - panel_x - 12).max(120);
     let rows = doc.rows.borrow();
     for tab_index in 0..3 {
         let selected = doc.selected[tab_index].get();
-        let target = rows[tab_index]
-            .get(selected)
-            .map(|row| Target::new(row.group, row.key.clone()));
-        if target.is_some()
+        if rows
+            .get(tab_index)
+            .is_some_and(|rows| selected < rows.len())
             && ui[doc.lists[tab_index]].selection() != Some(selected)
             && tab_index == tab
         {
             ui[doc.lists[tab_index]].select(Some(selected));
         }
+        let target = target_for_tab(doc, tab_index, project);
         refresh_panel(
             ui,
             &doc.panels[tab_index],
@@ -1028,24 +1108,138 @@ pub fn refresh_document(
             panel_w,
         );
     }
-    let target = rows[tab]
-        .get(doc.selected[tab].get())
-        .map(|row| Target::new(row.group, row.key.clone()));
     drop(rows);
-    let scene = build_preview_scene(project, source, doc, target.as_ref());
-    ui[doc.preview]
-        .renderer_mut()
-        .set_scene(scene, Camera::identity());
+    let hint = match tab {
+        0 => "Drag a layer to move it. Click a layer to pick its numbers.",
+        1 => "Drag a label in the view to move it.",
+        _ => "Gold piles on the ground for each amount.",
+    };
+    if ui[doc.preview_hint].caption() != hint {
+        ui[doc.preview_hint].set_caption(hint);
+    }
+    if let Some(subject) = client_subject_for(doc, project, source) {
+        let outfit = source.project_outfit();
+        let direction = match &subject {
+            ClientSubject::Pose { direction, .. } => *direction,
+            _ => Direction::Down,
+        };
+        doc.client_state.direction = direction;
+        doc.client_state.direction_override = Some(direction);
+        let pinned = if tab == 0 {
+            doc.selected_pose_layer
+                .borrow()
+                .as_deref()
+                .and_then(|prefix| {
+                    doc.client_state
+                        .pose_layer_hit_by_prefix(project, source, &subject, &outfit, prefix)
+                })
+        } else {
+            None
+        };
+        doc.client_state.set_pinned_offset(pinned);
+        let update = doc
+            .client_state
+            .render_update(project, source, &subject, &outfit, None);
+        client_view::apply_client_update(ui, doc.preview, update);
+        if let Some(ref toolbar) = doc.client_toolbar {
+            client_view::sync_toolbar(ui, toolbar, &doc.client_state);
+        }
+    }
     doc.revision.set(project.client_tables_generation());
 }
 
-/// The currently selected target in the Client Drawing document.
-pub fn current_target(doc: &ClientDrawingDoc, _project: &Project) -> Option<Target> {
+fn target_for_tab(doc: &ClientDrawingDoc, tab: usize, _project: &Project) -> Option<Target> {
+    let rows = doc.rows.borrow();
+    let row = rows.get(tab)?.get(doc.selected[tab].get())?;
+    if tab == 0 {
+        let action = PoseAction::from_key(&row.key)?;
+        Some(Target::new(
+            ClientGroup::Pose,
+            format!(
+                "{}.{}.{}",
+                action.key(),
+                doc.pose_side.get().key(),
+                doc.pose_gender.get().key()
+            ),
+        ))
+    } else {
+        Some(Target::new(row.group, row.key.clone()))
+    }
+}
+
+/// The Client View subject for the Client Drawing document's active tab.
+pub(crate) fn client_subject_for(
+    doc: &ClientDrawingDoc,
+    _project: &Project,
+    _source: &AppBitmapSource,
+) -> Option<ClientSubject> {
     let tab = doc.active_tab.get().min(2);
     let rows = doc.rows.borrow();
-    rows[tab]
-        .get(doc.selected[tab].get())
-        .map(|row| Target::new(row.group, row.key.clone()))
+    match tab {
+        0 => {
+            let row = rows[0].get(doc.selected[0].get())?;
+            let pose = PoseAction::from_key(&row.key)?;
+            let side = doc.pose_side.get();
+            let gender = doc.pose_gender.get();
+            let direction = match side {
+                PoseSide::Front => Direction::Down,
+                PoseSide::Back => Direction::Left,
+            };
+            let (action, frame) = match pose {
+                PoseAction::Stand => (CharacterAction::Stand, 0),
+                PoseAction::Walk => (CharacterAction::Walk, 2),
+                PoseAction::Attack1 => (CharacterAction::Attack, 0),
+                PoseAction::Attack2 => (CharacterAction::Attack, 1),
+                PoseAction::Ranged => (CharacterAction::Ranged, 1),
+                PoseAction::Cast => (CharacterAction::Cast, 0),
+                PoseAction::Chair => (CharacterAction::SitChair, 0),
+                PoseAction::Floor => (CharacterAction::SitFloor, 0),
+            };
+            Some(ClientSubject::Pose {
+                pose,
+                side,
+                gender,
+                direction,
+                action,
+                frame,
+            })
+        }
+        1 => {
+            let row = rows[1].get(doc.selected[1].get())?;
+            let focus = if row.group == ClientGroup::Place {
+                PlaceId::from_key(&row.key)
+            } else {
+                None
+            };
+            let actor = match focus {
+                Some(
+                    PlaceId::PlayerName
+                    | PlaceId::PlayerText
+                    | PlaceId::PlayerBalloon
+                    | PlaceId::PlayerHealth
+                    | PlaceId::PlayerHealthFloor
+                    | PlaceId::PlayerHealthChair
+                    | PlaceId::PlayerHealthFill
+                    | PlaceId::PlayerDamageMiss
+                    | PlaceId::PlayerDamageDigits
+                    | PlaceId::PlayerDamageFloorMiss
+                    | PlaceId::PlayerDamageFloorDigits
+                    | PlaceId::PlayerDamageChairMiss
+                    | PlaceId::PlayerDamageChairDigits,
+                ) => LabelActor::Player,
+                _ => LabelActor::Npc,
+            };
+            Some(ClientSubject::Labels { actor, focus })
+        }
+        _ => Some(ClientSubject::GoldPiles {
+            selected: Some(doc.selected[2].get()),
+        }),
+    }
+}
+
+/// The currently selected target in the Client Drawing document.
+pub fn current_target(doc: &ClientDrawingDoc, project: &Project) -> Option<Target> {
+    target_for_tab(doc, doc.active_tab.get().min(2), project)
 }
 
 /// Target for an open document.
@@ -1059,153 +1253,6 @@ pub fn target_for_document(document: &Document, project: &Project) -> Option<Tar
             .and_then(|doc| current_target(doc, project)),
         _ => None,
     }
-}
-
-fn build_preview_scene(
-    project: &Project,
-    source: &AppBitmapSource,
-    doc: &ClientDrawingDoc,
-    target: Option<&Target>,
-) -> Scene {
-    let tab = doc.active_tab.get().min(2);
-    let ground = crate::iso_stage::ground_tile(project, source);
-    let stage = crate::iso_stage::iso_stage(source, ground, 208, 200);
-    let anchor = stage.anchor;
-    match tab {
-        0 => {
-            let (action, direction, frame, gender) = pose_preview_spec(doc, target, project);
-            let appearance = Appearance::new(gender);
-            let sprites = character_sprites(
-                appearance,
-                Equipment::none(),
-                direction,
-                action,
-                frame,
-                anchor,
-                source,
-            );
-            crate::iso_stage::with_sprites(stage, sprites)
-        }
-        1 => {
-            let mut sprites = npc_preview_sprites(
-                1,
-                Direction::Down,
-                eostudio_render::NpcAction::Stand,
-                0,
-                anchor,
-                None,
-                source,
-            );
-            let table = &project.client_tables;
-            let head = table.npc(1).map_or(0, |npc| npc.name_height);
-            sprites.extend(eostudio_render::effects::health_bar_sprites(
-                source,
-                eostudio_render::effects::HealthBarTarget::Npc,
-                eostudio_render::effects::HealthBarPose::Normal,
-                anchor,
-                50,
-                0,
-            ));
-            let mut scene = crate::iso_stage::with_sprites(stage, sprites);
-            let tag = eostudio_render::effects::npc_name_position(table, anchor, head, 54, 12);
-            let balloon =
-                eostudio_render::effects::npc_balloon_position(table, anchor, head, 56, 28);
-            for (x, y, w, h, color) in [
-                (tag.0, tag.1, 54, 12, [235, 235, 235]),
-                (balloon.0, balloon.1, 56, 28, [255, 230, 140]),
-            ] {
-                for (start, end) in [
-                    ((x, y), (x + w, y)),
-                    ((x + w, y), (x + w, y + h)),
-                    ((x + w, y + h), (x, y + h)),
-                    ((x, y + h), (x, y)),
-                ] {
-                    scene
-                        .lines
-                        .push(eostudio_render::Line::new(start, end, color, 255));
-                }
-            }
-            scene
-        }
-        _ => {
-            let amount = target
-                .and_then(|target| target.key.parse::<i64>().ok())
-                .and_then(|index| {
-                    let pile = index.checked_sub(1)?;
-                    project.client_tables.gold.get(usize::try_from(pile).ok()?)
-                })
-                .map(|pile| pile.min_amount.max(1))
-                .unwrap_or(1);
-            let sprites =
-                eostudio_render::effects::ground_item_sprites(source, 1, amount, true, anchor);
-            crate::iso_stage::with_sprites(stage, sprites)
-        }
-    }
-}
-
-fn pose_preview_spec(
-    _doc: &ClientDrawingDoc,
-    target: Option<&Target>,
-    project: &Project,
-) -> (CharacterAction, Direction, u8, Gender) {
-    let Some(target) = target else {
-        return (CharacterAction::Stand, Direction::Down, 0, Gender::Female);
-    };
-    if target.group == ClientGroup::Screen
-        && let Some(row) = project.client_tables.screen.iter().find(|row| {
-            let dir = eostudio_core::client_tables::DIRECTION_KEYS
-                .get(row.direction as usize)
-                .copied()
-                .unwrap_or("down");
-            format!("{}.{}", row.action.key(), dir) == target.key
-        })
-    {
-        let direction = match row.direction {
-            1 => Direction::Left,
-            2 => Direction::Up,
-            3 => Direction::Right,
-            _ => Direction::Down,
-        };
-        let action = match row.action {
-            ScreenAction::Stand => CharacterAction::Stand,
-            ScreenAction::MeleeAttack => CharacterAction::Attack,
-            ScreenAction::RangedAttack => CharacterAction::Ranged,
-            ScreenAction::WalkBase | ScreenAction::WalkStep => CharacterAction::Walk,
-            ScreenAction::SitFloor => CharacterAction::SitFloor,
-            ScreenAction::SitChair => CharacterAction::SitChair,
-        };
-        let frame = match row.action {
-            ScreenAction::MeleeAttack | ScreenAction::RangedAttack => 1,
-            ScreenAction::WalkBase | ScreenAction::WalkStep => 2,
-            _ => 0,
-        };
-        return (action, direction, frame, Gender::Female);
-    }
-    if target.group == ClientGroup::Pose {
-        let mut parts = target.key.split('.');
-        let action = parts.next().and_then(PoseAction::from_key);
-        let side = parts.next().and_then(PoseSide::from_key);
-        let gender = parts.next().and_then(PoseGender::from_key);
-        let direction = match side {
-            Some(PoseSide::Back) => Direction::Left,
-            _ => Direction::Down,
-        };
-        let (action, frame) = match action {
-            Some(PoseAction::Walk) => (CharacterAction::Walk, 2),
-            Some(PoseAction::Attack1) | Some(PoseAction::Attack2) => (CharacterAction::Attack, 1),
-            Some(PoseAction::Ranged) => (CharacterAction::Ranged, 1),
-            Some(PoseAction::Cast) => (CharacterAction::Cast, 0),
-            Some(PoseAction::Chair) => (CharacterAction::SitChair, 0),
-            Some(PoseAction::Floor) => (CharacterAction::SitFloor, 0),
-            _ => (CharacterAction::Stand, 0),
-        };
-        let gender = match gender {
-            Some(PoseGender::Male) => Gender::Male,
-            _ => Gender::Female,
-        };
-        return (action, direction, frame, gender);
-    }
-    (CharacterAction::Stand, Direction::Down, 0, Gender::Female)
 }
 
 /// Handles one Client Drawing message in the app.
@@ -1239,9 +1286,9 @@ impl App {
                 if changed {
                     if let Some(drawing) = self
                         .documents
-                        .iter()
+                        .iter_mut()
                         .find(|d| d.key == doc)
-                        .and_then(|d| d.client_drawing.as_ref())
+                        .and_then(|d| d.client_drawing.as_mut())
                     {
                         layout_document(ui, drawing, width, height);
                     }
@@ -1305,6 +1352,42 @@ impl App {
             } => {
                 self.reset_client_offset(ui, &doc, group, &key, &fields);
             }
+            ClientDrawingMsg::PoseSide { doc, row } => {
+                if let Some(drawing) = self
+                    .documents
+                    .iter_mut()
+                    .find(|d| d.key == doc)
+                    .and_then(|d| d.client_drawing.as_mut())
+                {
+                    drawing.pose_side.set(if row == 1 {
+                        PoseSide::Back
+                    } else {
+                        PoseSide::Front
+                    });
+                }
+                self.refresh_client_drawing_doc(ui, &doc);
+            }
+            ClientDrawingMsg::PoseGender { doc, row } => {
+                if let Some(drawing) = self
+                    .documents
+                    .iter_mut()
+                    .find(|d| d.key == doc)
+                    .and_then(|d| d.client_drawing.as_mut())
+                {
+                    drawing.pose_gender.set(if row == 1 {
+                        PoseGender::Male
+                    } else {
+                        PoseGender::Female
+                    });
+                }
+                self.refresh_client_drawing_doc(ui, &doc);
+            }
+            ClientDrawingMsg::ClientEvent { doc, event } => {
+                self.handle_client_drawing_client_event(ui, &doc, &event);
+            }
+            ClientDrawingMsg::ClientAction { doc, action } => {
+                self.handle_client_drawing_client_action(ui, &doc, action);
+            }
             ClientDrawingMsg::ExportOpen
             | ClientDrawingMsg::ExportFormat(_)
             | ClientDrawingMsg::ExportOutput(_)
@@ -1313,6 +1396,206 @@ impl App {
             | ClientDrawingMsg::ExportChangedOnly(_)
             | ClientDrawingMsg::ExportStart
             | ClientDrawingMsg::ExportResult(_) => {}
+        }
+    }
+
+    fn handle_client_drawing_client_event(
+        &mut self,
+        ui: &mut bevel::Ui<Msg>,
+        doc: &DocKey,
+        event: &ClientViewEvent,
+    ) {
+        let Some(index) = self.documents.iter().position(|d| &d.key == doc) else {
+            return;
+        };
+        let (Some(project), Some(source)) = (
+            self.open.as_ref().map(|open| open.project.clone()),
+            self.bitmaps.as_ref().cloned(),
+        ) else {
+            return;
+        };
+        let Some(subject) = self.documents[index]
+            .client_drawing
+            .as_ref()
+            .and_then(|drawing| client_subject_for(drawing, &project, &source))
+        else {
+            return;
+        };
+        let outfit = source.project_outfit();
+        let mut edit_outcome = None;
+        let mut changed = false;
+        match event {
+            ClientViewEvent::Resize { width, height } => {
+                if let Some(drawing) = self.documents[index].client_drawing.as_mut() {
+                    drawing.client_state.view_size = ((*width).max(1), (*height).max(1));
+                    changed = true;
+                }
+            }
+            ClientViewEvent::Frame { since } => {
+                if let Some(drawing) = self.documents[index].client_drawing.as_mut()
+                    && drawing.client_state.playing
+                {
+                    drawing.client_state.clock.advance_elapsed(*since);
+                    changed = true;
+                }
+            }
+            ClientViewEvent::Key(event) => {
+                let cancel = self.documents[index]
+                    .client_drawing
+                    .as_mut()
+                    .and_then(|drawing| drawing.client_state.cancel_edit_key(event));
+                if let Some(cancel) = cancel {
+                    edit_outcome = Some(cancel);
+                    changed = true;
+                } else if event.pressed && !event.modifiers.ctrl {
+                    let state = &mut self.documents[index]
+                        .client_drawing
+                        .as_mut()
+                        .expect("drawing doc")
+                        .client_state;
+                    match event.key {
+                        bevel::Key::Char('+') | bevel::Key::Char('=')
+                            if state.zoom_in(&project, None) =>
+                        {
+                            changed = true;
+                        }
+                        bevel::Key::Char('-') if state.zoom_out(&project, None) => {
+                            changed = true;
+                        }
+                        bevel::Key::Char('0') if state.reset_zoom(&project) => {
+                            changed = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            ClientViewEvent::Mouse(event) => {
+                let outcome = {
+                    let drawing = self.documents[index]
+                        .client_drawing
+                        .as_mut()
+                        .expect("drawing doc");
+                    drawing
+                        .client_state
+                        .handle_mouse_with(&project, &source, &subject, &outfit, true, event)
+                };
+                edit_outcome = outcome.edit.clone();
+                changed = outcome.changed;
+            }
+        }
+        let viewport = self.documents[index]
+            .client_drawing
+            .as_ref()
+            .map(|drawing| drawing.preview);
+        if let Some(viewport) = viewport {
+            let cursor = self.documents[index]
+                .client_drawing
+                .as_ref()
+                .map(|drawing| drawing.client_state.edit_cursor())
+                .unwrap_or(bevel::Cursor::Arrow);
+            ui[viewport].set_cursor(cursor);
+        }
+        let mut focus_field = None;
+        if let Some(edit) = edit_outcome {
+            if let crate::client_view::ClientEditOutcome::DragStart(hit) = &edit
+                && hit.group == ClientGroup::Pose
+            {
+                let prefix = hit
+                    .fields
+                    .first()
+                    .and_then(|pair| pair.x_field.as_deref())
+                    .and_then(|field| field.strip_suffix("_x"))
+                    .unwrap_or("")
+                    .to_owned();
+                if let Some(drawing) = self.documents[index].client_drawing.as_mut() {
+                    drawing.selected_pose_layer.replace(Some(prefix.clone()));
+                }
+                focus_field = pose_layer_row_index(&prefix).map(|layer| layer * 2);
+            }
+            self.apply_client_edit_outcome(ui, doc, Some(edit));
+        }
+        if changed {
+            self.refresh_client_drawing_doc(ui, doc);
+        }
+        if let Some(row_index) = focus_field
+            && let Some(drawing) = self.documents[index].client_drawing.as_ref()
+            && let Some(row) = drawing.panels[0].rows.get(row_index)
+        {
+            ui.focus(row.spin);
+        }
+    }
+
+    fn handle_client_drawing_client_action(
+        &mut self,
+        ui: &mut bevel::Ui<Msg>,
+        doc: &DocKey,
+        action: ClientViewAction,
+    ) {
+        if action == ClientViewAction::PickPlace {
+            self.open_client_place_picker(ui, doc.clone());
+            return;
+        }
+        let Some(index) = self.documents.iter().position(|d| &d.key == doc) else {
+            return;
+        };
+        let (Some(project), Some(source)) = (
+            self.open.as_ref().map(|open| open.project.clone()),
+            self.bitmaps.as_ref().cloned(),
+        ) else {
+            return;
+        };
+        let subject = self.documents[index]
+            .client_drawing
+            .as_ref()
+            .and_then(|drawing| client_subject_for(drawing, &project, &source));
+        let outfit = source.project_outfit();
+        let mut changed = false;
+        let Some(drawing) = self.documents[index].client_drawing.as_mut() else {
+            return;
+        };
+        match action {
+            ClientViewAction::ZoomIn => changed = drawing.client_state.zoom_in(&project, None),
+            ClientViewAction::ZoomOut => changed = drawing.client_state.zoom_out(&project, None),
+            ClientViewAction::ResetZoom => changed = drawing.client_state.reset_zoom(&project),
+            ClientViewAction::Grid(checked) => {
+                if drawing.client_state.grid != checked {
+                    drawing.client_state.grid = checked;
+                    changed = true;
+                }
+            }
+            ClientViewAction::Play(checked) => {
+                if drawing.client_state.playing != checked {
+                    drawing.client_state.playing = checked;
+                    changed = true;
+                }
+            }
+            ClientViewAction::Direction(direction) => {
+                if drawing.active_tab.get() == 0 {
+                    drawing.pose_side.set(if direction.is_front_side() {
+                        PoseSide::Front
+                    } else {
+                        PoseSide::Back
+                    });
+                } else {
+                    drawing.client_state.direction = direction;
+                    drawing.client_state.direction_override = Some(direction);
+                }
+                changed = true;
+            }
+            ClientViewAction::RandomPlace => {
+                changed = drawing.client_state.random_next_place(&project).is_some();
+            }
+            ClientViewAction::Fit => {
+                changed = subject.as_ref().is_some_and(|subject| {
+                    drawing
+                        .client_state
+                        .fit(&project, &source, subject, &outfit)
+                });
+            }
+            ClientViewAction::NextLayer | ClientViewAction::PickPlace => {}
+        }
+        if changed {
+            self.refresh_client_drawing_doc(ui, doc);
         }
     }
 
@@ -1350,6 +1633,15 @@ impl App {
             return;
         }
         let edit_key = Some((target_entry.group, target_entry.key.clone(), field.clone()));
+        if target_entry.group == ClientGroup::Pose
+            && let Some((prefix, _)) = field.rsplit_once('_')
+            && let Some(document) = self.documents.get_mut(index)
+        {
+            document
+                .client_drawing
+                .as_ref()
+                .map(|drawing| drawing.selected_pose_layer.replace(Some(prefix.to_owned())));
+        }
         if let Some(document) = self.documents.get_mut(index) {
             if coalesce {
                 if document.last_client_tables_field != edit_key {
@@ -1438,9 +1730,9 @@ impl App {
         };
         if let Some(drawing) = self
             .documents
-            .iter()
+            .iter_mut()
             .find(|d| &d.key == doc)
-            .and_then(|d| d.client_drawing.as_ref())
+            .and_then(|d| d.client_drawing.as_mut())
         {
             refresh_document(ui, drawing, &project, &source);
         }
@@ -1476,4 +1768,19 @@ impl App {
         self.schedule_validation(ui, None, false);
         self.refresh_commands(ui);
     }
+}
+
+fn pose_layer_row_index(prefix: &str) -> Option<usize> {
+    Some(match prefix {
+        "hair" => 0,
+        "body" => 1,
+        "boots" => 2,
+        "armor" => 3,
+        "hat" => 4,
+        "hand_shield" => 5,
+        "back_item" => 6,
+        "kind" => 7,
+        "kind_late" => 8,
+        _ => return None,
+    })
 }

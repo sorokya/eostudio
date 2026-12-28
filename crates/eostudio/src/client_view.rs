@@ -135,7 +135,12 @@ pub enum ClientSubject {
         frame: u8,
     },
     /// A sample actor with its editable labels.
-    Labels { actor: LabelActor },
+    Labels {
+        actor: LabelActor,
+        focus: Option<PlaceId>,
+    },
+    /// The gold piles shown side by side on the ground.
+    GoldPiles { selected: Option<usize> },
     /// A map graphic library frame placed in its schema layer.
     MapGraphic {
         file: String,
@@ -318,7 +323,8 @@ impl SceneSubjectKind {
             | ClientSubject::Body { .. }
             | ClientSubject::Effect { .. }
             | ClientSubject::Pose { .. }
-            | ClientSubject::Labels { .. } => Self::Character,
+            | ClientSubject::Labels { .. }
+            | ClientSubject::GoldPiles { .. } => Self::Character,
         }
     }
 }
@@ -451,6 +457,7 @@ struct EditContext<'a> {
 struct ClientOffsetEdit {
     hovered: Option<OffsetHit>,
     drag: Option<OffsetDragState>,
+    pinned: Option<OffsetHit>,
 }
 
 #[derive(Debug, Clone)]
@@ -1116,6 +1123,11 @@ impl ClientView {
         self.edit.drag = None;
     }
 
+    /// Outlines one layer whose numbers are being edited, without hovering it.
+    pub fn set_pinned_offset(&mut self, hit: Option<OffsetHit>) {
+        self.edit.pinned = hit;
+    }
+
     /// Whether an offset drag is active.
     pub fn edit_drag_active(&self) -> bool {
         self.edit.drag.is_some()
@@ -1156,6 +1168,26 @@ impl ClientView {
         }
         self.edit.hovered =
             point.and_then(|point| self.offset_hit(project, source, subject, outfit, point, false));
+    }
+
+    /// Builds the outline handle for a named pose layer (field prefix).
+    pub fn pose_layer_hit_by_prefix(
+        &self,
+        project: &Project,
+        source: &AppBitmapSource,
+        subject: &ClientSubject,
+        outfit: &OutfitSettings,
+        prefix: &str,
+    ) -> Option<OffsetHit> {
+        let anchor = self.subject_anchor(project);
+        let tables = source.client_tables();
+        let defaults = default_client_tables(&tables.preset);
+        let entries =
+            pose_layer_entries(project, source, outfit, subject, &tables, &defaults, anchor)?;
+        entries
+            .into_iter()
+            .find(|entry| entry.layer.field().0 == prefix)
+            .map(|entry| entry.hit)
     }
 
     /// Finds the editable offset handle at a viewport point.
@@ -1339,86 +1371,23 @@ impl ClientView {
                     fields,
                 })
             }
-            ClientSubject::Pose {
-                pose,
-                side,
-                gender,
-                direction,
-                action,
-                frame,
-            } => {
-                let (appearance, equipment) = subject_character(project, source, outfit, subject)?;
-                let cell_sprites = character_sprites(
-                    appearance, equipment, *direction, *action, *frame, anchor, source,
-                );
-                let cell = cell_sprites.first()?;
-                let layers = eostudio_render::character_layer_plan(
-                    &tables, appearance, equipment, *direction, *action, *frame,
-                );
-                let row = tables.pose(*pose, *side, *gender)?;
-                let default_row = defaults.pose(*pose, *side, *gender)?;
-                let x_sign = if direction.is_mirrored() { -1 } else { 1 };
-                for layer in layers.iter().rev() {
-                    let Some(pose_layer) = pose_layer_of(layer, &tables, &equipment, *pose, *frame)
-                    else {
-                        continue;
-                    };
-                    let (width, height) = match layer.crop {
-                        Some(crop) if crop.width > 0 && crop.height > 0 => {
-                            (crop.width, crop.height)
-                        }
-                        _ => match source.size(layer.bitmap()) {
-                            Some((w, h)) => {
-                                (i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0))
-                            }
-                            None => continue,
-                        },
-                    };
-                    let (x, y) = if cell.flip_x {
-                        (
-                            cell.dst
-                                .0
-                                .saturating_add(eostudio_render::PLAYER_FRAME_WIDTH)
-                                .saturating_sub(layer.offset.0)
-                                .saturating_sub(width),
-                            cell.dst.1.saturating_add(layer.offset.1),
-                        )
-                    } else {
-                        (
-                            cell.dst.0.saturating_add(layer.offset.0),
-                            cell.dst.1.saturating_add(layer.offset.1),
-                        )
-                    };
-                    let rect = (x, y, width, height);
-                    if !in_rect(rect) {
-                        continue;
-                    }
-                    let value = pose_layer.offset(&row.offsets);
-                    let default_value = pose_layer.offset(&default_row.offsets);
-                    let (prefix, label) = pose_layer.field();
-                    return Some(OffsetHit {
-                        group: ClientGroup::Pose,
-                        key: format!("{}.{}.{}", pose.key(), side.key(), gender.key()),
-                        label: label.to_owned(),
-                        rect,
-                        value: (value.x, value.y),
-                        default_value: (default_value.x, default_value.y),
-                        x_sign,
-                        y_sign: 1,
-                        fields: vec![OffsetFieldPair {
-                            x_field: Some(format!("{prefix}_x")),
-                            y_field: Some(format!("{prefix}_y")),
-                            x_sign,
-                            y_sign: 1,
-                        }],
-                    });
-                }
-                None
+            ClientSubject::Pose { .. } => {
+                let entries = pose_layer_entries(
+                    project, source, outfit, subject, &tables, &defaults, anchor,
+                )?;
+                entries
+                    .into_iter()
+                    .rev()
+                    .find(|entry| in_rect(entry.rect))
+                    .map(|entry| entry.hit)
             }
-            ClientSubject::Labels { actor } => {
-                for (id, rect, label) in
-                    label_hit_boxes(project, &tables, &defaults, *actor, anchor, source)
-                {
+            ClientSubject::Labels { actor, focus } => {
+                let mut boxes =
+                    label_hit_boxes(project, &tables, &defaults, *actor, anchor, source);
+                if let Some(focus) = focus {
+                    boxes.sort_by_key(|(id, _, _)| u8::from(id != focus));
+                }
+                for (id, rect, label) in boxes {
                     if in_rect(rect) {
                         let value = tables.place(id);
                         let default_value = defaults.place(id);
@@ -1445,6 +1414,7 @@ impl ClientView {
             ClientSubject::Paperdoll { .. }
             | ClientSubject::Body { .. }
             | ClientSubject::GroundItem { .. }
+            | ClientSubject::GoldPiles { .. }
             | ClientSubject::MapGraphic { .. }
             | ClientSubject::Picture { .. } => None,
         }
@@ -1487,7 +1457,7 @@ impl ClientView {
         let mut lines = Vec::new();
         let tables = source.client_tables();
         let defaults = default_client_tables(&tables.preset);
-        if let ClientSubject::Labels { actor } = subject {
+        if let ClientSubject::Labels { actor, .. } = subject {
             let anchor = self.subject_anchor(project);
             for (id, rect, _) in
                 label_hit_boxes(project, &tables, &defaults, *actor, anchor, source)
@@ -1506,8 +1476,11 @@ impl ClientView {
             }
         }
         let _ = outfit;
-        let hit = self.hovered_offset();
-        if let Some(hit) = hit {
+        if let Some(hit) = self
+            .hovered_offset()
+            .cloned()
+            .or_else(|| self.edit.pinned.clone())
+        {
             lines.extend(outline_lines(hit.rect, [255, 255, 255], 235));
             if hit.value != hit.default_value {
                 let dx = hit
@@ -2155,6 +2128,7 @@ fn subject_character(
         }
         ClientSubject::Labels {
             actor: LabelActor::Player,
+            ..
         } => {
             let dressed = dressed_outfit(project, outfit);
             let mut appearance = dressed.appearance(Gender::Female);
@@ -2279,7 +2253,7 @@ fn subject_sprites_at(
             }
             sprites
         }
-        ClientSubject::Labels { actor } => {
+        ClientSubject::Labels { actor, .. } => {
             let tables = source.client_tables();
             let mut sprites = Vec::new();
             match actor {
@@ -2330,6 +2304,23 @@ fn subject_sprites_at(
                         0,
                     ));
                 }
+            }
+            sprites
+        }
+        ClientSubject::GoldPiles { .. } => {
+            let tables = source.client_tables();
+            let count = tables.gold.len();
+            let mut sprites = Vec::new();
+            for (index, pile) in tables.gold.iter().enumerate() {
+                let dx = (index as i32 - (count as i32 - 1) / 2).saturating_mul(54);
+                let origin = (anchor.0.saturating_add(dx), anchor.1);
+                sprites.extend(ground_item_sprites(
+                    source,
+                    1,
+                    pile.min_amount.max(1),
+                    true,
+                    origin,
+                ));
             }
             sprites
         }
@@ -2469,6 +2460,98 @@ fn pose_layer_of(
         _ => return None,
     };
     Some(layer)
+}
+
+struct PoseLayerEntry {
+    layer: PoseLayer,
+    rect: (i32, i32, i32, i32),
+    hit: OffsetHit,
+}
+
+fn pose_layer_entries(
+    project: &Project,
+    source: &AppBitmapSource,
+    outfit: &OutfitSettings,
+    subject: &ClientSubject,
+    tables: &ClientTables,
+    defaults: &ClientTables,
+    anchor: (i32, i32),
+) -> Option<Vec<PoseLayerEntry>> {
+    let ClientSubject::Pose {
+        pose,
+        side,
+        gender,
+        direction,
+        action,
+        frame,
+    } = subject
+    else {
+        return None;
+    };
+    let (appearance, equipment) = subject_character(project, source, outfit, subject)?;
+    let cell_sprites = character_sprites(
+        appearance, equipment, *direction, *action, *frame, anchor, source,
+    );
+    let cell = cell_sprites.first()?;
+    let layers = eostudio_render::character_layer_plan(
+        tables, appearance, equipment, *direction, *action, *frame,
+    );
+    let row = tables.pose(*pose, *side, *gender)?;
+    let default_row = defaults.pose(*pose, *side, *gender)?;
+    let x_sign = if direction.is_mirrored() { -1 } else { 1 };
+    let mut entries = Vec::new();
+    for layer in &layers {
+        let Some(pose_layer) = pose_layer_of(layer, tables, &equipment, *pose, *frame) else {
+            continue;
+        };
+        let (width, height) = match layer.crop {
+            Some(crop) if crop.width > 0 && crop.height > 0 => (crop.width, crop.height),
+            _ => match source.size(layer.bitmap()) {
+                Some((w, h)) => (i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0)),
+                None => continue,
+            },
+        };
+        let (x, y) = if cell.flip_x {
+            (
+                cell.dst
+                    .0
+                    .saturating_add(eostudio_render::PLAYER_FRAME_WIDTH)
+                    .saturating_sub(layer.offset.0)
+                    .saturating_sub(width),
+                cell.dst.1.saturating_add(layer.offset.1),
+            )
+        } else {
+            (
+                cell.dst.0.saturating_add(layer.offset.0),
+                cell.dst.1.saturating_add(layer.offset.1),
+            )
+        };
+        let rect = (x, y, width, height);
+        let value = pose_layer.offset(&row.offsets);
+        let default_value = pose_layer.offset(&default_row.offsets);
+        let (prefix, label) = pose_layer.field();
+        entries.push(PoseLayerEntry {
+            layer: pose_layer,
+            rect,
+            hit: OffsetHit {
+                group: ClientGroup::Pose,
+                key: format!("{}.{}.{}", pose.key(), side.key(), gender.key()),
+                label: label.to_owned(),
+                rect,
+                value: (value.x, value.y),
+                default_value: (default_value.x, default_value.y),
+                x_sign,
+                y_sign: 1,
+                fields: vec![OffsetFieldPair {
+                    x_field: Some(format!("{prefix}_x")),
+                    y_field: Some(format!("{prefix}_y")),
+                    x_sign,
+                    y_sign: 1,
+                }],
+            },
+        });
+    }
+    Some(entries)
 }
 
 fn label_hit_boxes(
@@ -2672,6 +2755,7 @@ impl MapHooks for SubjectHooks<'_> {
                     | ClientSubject::Effect { .. }
                     | ClientSubject::Pose { .. }
                     | ClientSubject::Labels { .. }
+                    | ClientSubject::GoldPiles { .. }
             )
         {
             self.push_subject(anchor, scene);
@@ -2693,6 +2777,7 @@ impl MapHooks for SubjectHooks<'_> {
                     | ClientSubject::Effect { .. }
                     | ClientSubject::Pose { .. }
                     | ClientSubject::Labels { .. }
+                    | ClientSubject::GoldPiles { .. }
             )
     }
 
@@ -3248,7 +3333,7 @@ impl crate::app::App {
                 crate::gfx_doc::refresh_document(ui, gfx, &project, &source, thumbs);
             } else if let Some(paint) = document.paint.as_mut() {
                 crate::gfx_paint_doc::refresh_paint_preview(ui, paint, &project, &source);
-            } else if let Some(drawing) = document.client_drawing.as_ref() {
+            } else if let Some(drawing) = document.client_drawing.as_mut() {
                 crate::client_drawing::refresh_document(ui, drawing, &project, &source);
             }
             break;
@@ -3413,6 +3498,7 @@ pub(crate) fn client_offset_context_menu(
         enum View<'a> {
             Gfx(&'a crate::gfx_doc::GfxDocument),
             Paint(&'a crate::gfx_paint_doc::GfxPaintDocument),
+            Drawing(&'a crate::client_drawing::ClientDrawingDoc),
         }
         let (rect, view, editing) = if let Some(gfx) = document.gfx.as_ref() {
             (ui.widget_rect(gfx.preview), View::Gfx(gfx), true)
@@ -3442,6 +3528,10 @@ pub(crate) fn client_offset_context_menu(
             View::Paint(paint) => {
                 let subject = crate::gfx_paint_doc::client_subject(paint, &project);
                 (&paint.client_state, subject)
+            }
+            View::Drawing(drawing) => {
+                let subject = crate::client_drawing::client_subject_for(drawing, &project, &source);
+                (&drawing.client_state, subject)
             }
         };
         let Some(subject) = subject else { continue };

@@ -3890,7 +3890,6 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
         let rect = h.widget_rect(view)?;
         let project = h.app().open.as_ref()?.project.clone();
         let source = h.app().bitmaps.clone()?;
-        let tables = source.client_tables();
         let outfit = source.project_outfit();
         let paint = paint_doc(h, &key);
         let subject = crate::gfx_paint_doc::client_subject(paint, &project)?;

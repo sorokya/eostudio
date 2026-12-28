@@ -596,9 +596,9 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
             [rows[0].len(), rows[1].len(), rows[2].len()],
         )
     };
-    assert_eq!(tab_counts, [60, 39, 5]);
+    assert_eq!(tab_counts, [8, 39, 5]);
     let _ = pages;
-    assert_eq!(h.ui()[lists[0]].len(), 60);
+    assert_eq!(h.ui()[lists[0]].len(), 8);
     assert_eq!(h.ui()[lists[1]].len(), 39);
     assert_eq!(h.ui()[lists[2]].len(), 5);
 
@@ -984,6 +984,11 @@ fn find_offset_point(
         (
             &paint.client_state,
             crate::gfx_paint_doc::client_subject(paint, &project),
+        )
+    } else if let Some(drawing) = document.client_drawing.as_ref() {
+        (
+            &drawing.client_state,
+            crate::client_drawing::client_subject_for(drawing, &project, &source),
         )
     } else {
         return None;
@@ -1425,6 +1430,357 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         .and_then(|d| d.gfx.as_ref())
         .unwrap();
     assert_eq!(on_npc.effect_target, crate::client_view::EffectTarget::Npc);
+}
+
+#[test]
+fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag-point3", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag_point3: test data is missing");
+        return;
+    };
+    let doc = DocKey::ClientDrawing;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (preview, lists, row_count, panel_hint, side_combo, gender_combo) = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .expect("drawing doc");
+        (
+            drawing.preview,
+            drawing.lists,
+            drawing.rows.borrow()[0].len(),
+            drawing.panels[0].hint,
+            drawing.pose_side_combo.expect("side choice"),
+            drawing.pose_gender_combo.expect("gender choice"),
+        )
+    };
+    assert_eq!(row_count, 8, "one row per action");
+    assert_eq!(h.ui()[lists[0]].len(), 8);
+    assert!(h.widget_rect(side_combo).is_some());
+    assert!(h.widget_rect(gender_combo).is_some());
+    let labels: Vec<String> = (0..8).map(|row| h.ui()[lists[0]].text(row)).collect();
+    assert_eq!(
+        labels,
+        [
+            "Stand", "Walk", "Attack 1", "Attack 2", "Ranged", "Cast", "Chair", "Floor"
+        ]
+    );
+    assert!(
+        !h.ui()[panel_hint]
+            .caption()
+            .contains("Shared by both genders"),
+        "pose hint: {}",
+        h.ui()[panel_hint].caption()
+    );
+    assert!(
+        h.find::<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>("Client View")
+            .is_some(),
+        "the poses tab shows the Client View"
+    );
+    // The dressed figure has a composed character cell that differs from a
+    // naked, bald figure.
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let scene = h.ui()[preview].renderer().scene().clone();
+    let cell_src = scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+        .expect("dressed figure cell")
+        .src;
+    let dressed = source
+        .pixels(cell_src)
+        .expect("dressed pixels")
+        .pixels
+        .clone();
+    let naked = eostudio_render::character_sprites(
+        eostudio_render::Appearance::new(eostudio_render::Gender::Female),
+        eostudio_render::Equipment::none(),
+        eostudio_render::Direction::Down,
+        eostudio_render::CharacterAction::Stand,
+        0,
+        (0, 0),
+        &source,
+    );
+    let naked_src = naked[0].src;
+    let naked_pixels = source
+        .pixels(naked_src)
+        .expect("naked pixels")
+        .pixels
+        .clone();
+    assert_ne!(
+        dressed, naked_pixels,
+        "the Character Poses figure is dressed"
+    );
+
+    // Side, gender and action follow the picked pose.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 0,
+        row: 1,
+    }));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::PoseSide {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::PoseGender {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    let _ = h.render();
+    let target = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        crate::client_drawing::current_target(drawing, &project).expect("pose target")
+    };
+    assert_eq!(target.key, "walk.back.male");
+    let subject = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        crate::client_drawing::client_subject_for(drawing, &project, &source).expect("pose subject")
+    };
+    match subject {
+        crate::client_view::ClientSubject::Pose {
+            pose,
+            side,
+            gender,
+            direction,
+            ..
+        } => {
+            assert_eq!(pose, eostudio_core::client_tables::PoseAction::Walk);
+            assert_eq!(side, eostudio_core::client_tables::PoseSide::Back);
+            assert_eq!(gender, eostudio_core::client_tables::PoseGender::Male);
+            assert_eq!(direction, eostudio_render::Direction::Left);
+        }
+        _ => panic!("expected pose subject"),
+    }
+
+    // Click a layer: it becomes the outlined layer and its numbers are picked.
+    let doc_for_click = doc.clone();
+    let search = |h: &mut Harness<App>| -> Option<Point> {
+        let rect = h.widget_rect(preview)?;
+        let project = h.app().open.as_ref()?.project.clone();
+        let source = h.app().bitmaps.clone()?;
+        let outfit = source.project_outfit();
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc_for_click)
+            .and_then(|d| d.client_drawing.as_ref())?;
+        let subject = crate::client_drawing::client_subject_for(drawing, &project, &source)?;
+        for y in (4..(rect.height - 4)).step_by(2) {
+            for x in (4..(rect.width - 4)).step_by(2) {
+                if let Some(hit) = drawing.client_state.offset_hit(
+                    &project,
+                    &source,
+                    &subject,
+                    &outfit,
+                    (x, y),
+                    false,
+                ) && hit.label == "Armor"
+                {
+                    return Some(Point::new(rect.x + x, rect.y + y));
+                }
+            }
+        }
+        None
+    };
+    let armor_point = search(&mut h).expect("armor layer in the view");
+    h.pointer_move(armor_point);
+    let _ = h.render();
+    h.mouse_button(bevel::MouseButton::Left, true);
+    h.mouse_button(bevel::MouseButton::Left, false);
+    let _ = h.render();
+    let (armor_spin, selected_layer) = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        let selected = drawing.selected_pose_layer.borrow().clone();
+        (drawing.panels[0].rows[6].spin, selected)
+    };
+    let lines = h.ui()[preview].renderer().scene().lines.len();
+    assert_eq!(selected_layer.as_deref(), Some("armor"));
+    assert_eq!(h.widget_rect(armor_spin).is_some(), true);
+    assert!(h.has_focus(armor_spin), "clicking a layer picks its fields");
+    assert!(lines > 0, "the picked layer is outlined");
+    // Editing the outlined layer's number keeps it outlined live.
+    let pose_index = |h: &Harness<App>| {
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .poses
+            .iter()
+            .position(|row| {
+                row.action == eostudio_core::client_tables::PoseAction::Walk
+                    && row.side == eostudio_core::client_tables::PoseSide::Back
+                    && row.gender == eostudio_core::client_tables::PoseGender::Male
+            })
+            .expect("walk back male pose")
+    };
+    let index = pose_index(&h);
+    let armor_before = h.app().open.as_ref().unwrap().project.client_tables.poses[index]
+        .offsets
+        .armor
+        .x;
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+        doc: doc.clone(),
+        row: 6,
+        value: FieldValue::Int(i64::from(armor_before + 4)),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let armor_after = h.app().open.as_ref().unwrap().project.client_tables.poses[index]
+        .offsets
+        .armor
+        .x;
+    let drawing_sprites = h.ui()[preview].renderer().scene().lines.len();
+    assert_eq!(armor_after, armor_before + 4);
+    assert!(drawing_sprites > 0);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Labels tab shows all four label kinds and dragging edits the focused one.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+        doc: doc.clone(),
+        tab: 1,
+    }));
+    let _ = h.render();
+    let (health_row, player_name_row, npc_name_row) = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        let rows = drawing.rows.borrow();
+        (
+            rows[1]
+                .iter()
+                .position(|row| row.key == PlaceId::NpcHealth.key())
+                .unwrap(),
+            rows[1]
+                .iter()
+                .position(|row| row.key == PlaceId::PlayerName.key())
+                .unwrap(),
+            rows[1]
+                .iter()
+                .position(|row| row.key == PlaceId::NpcName.key())
+                .unwrap(),
+        )
+    };
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: npc_name_row,
+    }));
+    let _ = h.render();
+    let label_lines = h.ui()[preview].renderer().scene().lines.len();
+    assert!(
+        label_lines >= 16,
+        "name tag, balloon, health bar and damage number are drawn: {label_lines} lines"
+    );
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: health_row,
+    }));
+    let _ = h.render();
+    let health_point = find_offset_point(&mut h, &doc, preview, |hit| {
+        hit.group == ClientGroup::Place && hit.key == PlaceId::NpcHealth.key()
+    })
+    .expect("health bar handle");
+    let old_health = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .place(PlaceId::NpcHealth);
+    drag_steps(&mut h, health_point, 12, 8, false);
+    let new_health = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .place(PlaceId::NpcHealth);
+    assert_ne!((new_health.x, new_health.y), (old_health.x, old_health.y));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    // Player labels switch the sample actor.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: player_name_row,
+    }));
+    let _ = h.render();
+    let player_subject = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        crate::client_drawing::client_subject_for(drawing, &project, &source).unwrap()
+    };
+    assert!(matches!(
+        player_subject,
+        crate::client_view::ClientSubject::Labels {
+            actor: crate::client_view::LabelActor::Player,
+            ..
+        }
+    ));
+
+    // Gold tab: the piles lie side by side on the ground.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+        doc: doc.clone(),
+        tab: 2,
+    }));
+    let _ = h.render();
+    let scene = h.ui()[preview].renderer().scene().clone();
+    let mut piles: Vec<(i32, i32)> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src.gfx == 23)
+        .map(|sprite| sprite.dst)
+        .collect();
+    piles.sort();
+    piles.dedup();
+    assert!(
+        piles.len() >= 3,
+        "the gold piles are drawn side by side: {piles:?}"
+    );
+    assert!(
+        piles.windows(2).any(|pair| pair[0].0 != pair[1].0),
+        "gold piles differ horizontally: {piles:?}"
+    );
 }
 
 #[test]

@@ -364,9 +364,9 @@ impl ScreenAction {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Stand => "Stand / Attack 0 / Cast",
-            Self::MeleeAttack => "Melee Attack 1-3",
-            Self::RangedAttack => "Ranged Attack 1-2",
+            Self::Stand => "Stand, Attack Start, Cast",
+            Self::MeleeAttack => "Melee Attack",
+            Self::RangedAttack => "Ranged Attack",
             Self::WalkBase => "Walk Start",
             Self::WalkStep => "Walk Step",
             Self::SitFloor => "Sit on Floor",
