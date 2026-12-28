@@ -1457,7 +1457,9 @@ fn r2_content_sheet_move_refuses_unreadable_frame_and_changes_nothing() {
 
 #[test]
 fn r2_content_sheet_frame_edits_are_all_or_nothing() {
+    crate::watch::set_watching_off_for_test(true);
     let Some((mut h, temp, _hooks, _project)) = g1_import_project_full("r2-content-atomic") else {
+        crate::watch::set_watching_off_for_test(false);
         eprintln!("skipping r2_content_sheet_frame_edits_are_all_or_nothing: test data is missing");
         return;
     };
@@ -1507,6 +1509,16 @@ fn r2_content_sheet_frame_edits_are_all_or_nothing() {
         "first resource is unchanged after the second fails"
     );
     dismiss_sheet_error(&mut h);
+
+    // The watcher seeing the broken PNG first must not hide Replace's error.
+    h.send(Msg::Watch(crate::msg::WatchMsg::Changed {
+        paths: vec![format!("gfx/gfx021/{}.png", second.resource)],
+    }));
+    let _ = h.render();
+    assert!(
+        sheet_error_message(&h).is_none(),
+        "the watcher batch itself leaves no error dialog open"
+    );
 
     // Replace (import) a strip covering the same two resources behaves the same.
     let strip = temp.path.join("atomic-strip.png");

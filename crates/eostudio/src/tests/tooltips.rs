@@ -515,3 +515,175 @@ fn m49_g_schema_tooltips_and_screenshots() {
     h.pointer_leave();
     let _ = h.render();
 }
+
+fn assert_no_surface_tooltips(h: &mut Harness<App>, label: &str) {
+    for canvas in h.widgets::<bevel::Canvas<Msg>>() {
+        assert!(
+            h.ui()[canvas].hint_text().is_empty(),
+            "{label}: a Canvas has a tooltip: {:?}",
+            h.ui()[canvas].hint_text()
+        );
+        assert!(
+            h.ui()[canvas].tooltip_content().is_none(),
+            "{label}: a Canvas has a rich tooltip"
+        );
+    }
+    for viewport in h.widgets::<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>() {
+        assert!(
+            h.ui()[viewport].hint_text().is_empty(),
+            "{label}: a Viewport has a tooltip: {:?}",
+            h.ui()[viewport].hint_text()
+        );
+        assert!(
+            h.ui()[viewport].tooltip_content().is_none(),
+            "{label}: a Viewport has a rich tooltip"
+        );
+    }
+}
+
+fn walk_all_document_types(
+    h: &mut Harness<App>,
+    project: &Project,
+    visit: &mut impl FnMut(&mut Harness<App>, &str),
+) {
+    let _ = h.render();
+    visit(h, "shell with no document open");
+
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned());
+    if let Some(key) = item_key {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Record {
+            table: "items".to_owned(),
+            key,
+        })));
+        let _ = h.render();
+        let _ = h.render();
+        visit(h, "record editor");
+    }
+    if let Some(map_key) = project.map_documents.keys().next().cloned() {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Map(map_key))));
+        let _ = h.render();
+        let _ = h.render();
+        visit(h, "map editor with its docks");
+    }
+    if let Some(quest_key) = project.quests.keys().next().cloned() {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Quest(quest_key))));
+        let _ = h.render();
+        let _ = h.render();
+        visit(h, "quest editor and graph");
+    }
+    if let Some(gfx) = project
+        .graphics
+        .files
+        .keys()
+        .find(|file| file.as_str() == "gfx021")
+        .cloned()
+        .or_else(|| project.graphics.files.keys().next().cloned())
+    {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Gfx(gfx.clone()))));
+        let _ = h.render();
+        let _ = h.render();
+        visit(h, "graphics library");
+        let with_entry = project.gfx_ids(&gfx).into_iter().next();
+        if let Some(id) = with_entry {
+            for key in [
+                DocKey::GfxSheet {
+                    file: gfx.clone(),
+                    id,
+                },
+                DocKey::GfxPaint {
+                    file: gfx.clone(),
+                    id,
+                },
+            ] {
+                h.send(Msg::Document(DocumentMsg::Open(key)));
+                let _ = h.render();
+                let _ = h.render();
+                visit(h, "graphics sheet/paint editor");
+            }
+        }
+    }
+    if let Some(help) = project
+        .client_files
+        .keys()
+        .find(|path| path.starts_with("help/"))
+        .cloned()
+    {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(help))));
+        let _ = h.render();
+        let _ = h.render();
+        visit(h, "help page preview");
+    }
+    if let Some(strings) = project
+        .client_files
+        .keys()
+        .find(|path| path.starts_with("strings/"))
+        .cloned()
+    {
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(strings))));
+        let _ = h.render();
+        let _ = h.render();
+        visit(h, "client strings");
+    }
+    for key in [DocKey::Formulas, DocKey::Schema("items".to_owned())] {
+        h.send(Msg::Document(DocumentMsg::Open(key)));
+        let _ = h.render();
+        let _ = h.render();
+        visit(h, "generated editor");
+    }
+}
+
+#[test]
+fn no_document_puts_a_tooltip_on_a_canvas_or_viewport() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r3-shell-no-canvas-tooltips")
+    else {
+        eprintln!(
+            "skipping no_document_puts_a_tooltip_on_a_canvas_or_viewport: test data is missing"
+        );
+        return;
+    };
+    walk_all_document_types(&mut h, &project, &mut |h, label| {
+        assert_no_surface_tooltips(h, label);
+    });
+}
+
+fn short_tooltip_violations(h: &Harness<App>, label: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    for (name, hint, rich) in h.widget_tooltips() {
+        // Record cards are the deliberate multi-line rich tooltips; cut-off texts repeat
+        // the widget's own caption as a hint so the full value can be read.
+        let cut_off = !name.is_empty() && hint == name;
+        if !hint.is_empty()
+            && !cut_off
+            && (hint.chars().count() > 80 || hint.contains('\n') || hint.contains('\r'))
+        {
+            violations.push(format!(
+                "{label}: {name:?} tooltip ({} chars): {hint:?}",
+                hint.chars().count()
+            ));
+        }
+        if rich.len() > 1 || rich.iter().any(|line| line.chars().count() > 80) {
+            violations.push(format!("{label}: {name:?} rich tooltip: {rich:?}"));
+        }
+    }
+    violations
+}
+
+#[test]
+fn every_document_keeps_tooltips_one_short_line() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r3-shell-short-tooltips") else {
+        eprintln!("skipping every_document_keeps_tooltips_one_short_line: test data is missing");
+        return;
+    };
+    let mut violations = short_tooltip_violations(&h, "shell with no document open");
+    walk_all_document_types(&mut h, &project, &mut |h, label| {
+        violations.extend(short_tooltip_violations(h, label));
+    });
+    assert!(
+        violations.is_empty(),
+        "tooltips must be one line of at most 80 characters:\n{}",
+        violations.join("\n")
+    );
+}

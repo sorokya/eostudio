@@ -43,6 +43,7 @@ use crate::bitmap_source::AppBitmapSource;
 use crate::editor::record::format_source_site;
 use crate::gfx_doc::GfxUsage;
 use crate::msg::{GfxMsg, Msg, ProjectMsg, TreeMsg};
+use crate::quest_doc::new_quest::QuestStartingPoint;
 
 /// Handles to the widgets of the Open Project dialog that the app updates.
 pub struct OpenProjectDialog {
@@ -357,12 +358,36 @@ pub struct NewMapDialog {
     pub height: String,
 }
 
-/// The open New Quest dialog (dialect choice).
-#[allow(dead_code)] // handles are kept for tests and future focus tweaks
+/// The open New Quest dialog (title, dialect, starting point and its pickers).
 pub struct NewQuestDialog {
     pub form: FormId,
+    #[allow(dead_code)]
+    pub title_edit: Handle<Edit<Msg>>,
     pub dialect_combo: Handle<ComboBox<Msg>>,
+    pub template_combo: Handle<ComboBox<Msg>>,
+    pub npc_label: Handle<Label>,
+    pub npc_button: Handle<Button<Msg>>,
+    pub item_label: Handle<Label>,
+    pub item_button: Handle<Button<Msg>>,
+    pub amount_label: Handle<Label>,
+    pub amount_edit: Handle<Edit<Msg>>,
+    pub validation: Handle<Label>,
+    pub ok: Handle<Button<Msg>>,
+    pub cancel: Handle<Button<Msg>>,
+    pub picker: Handle<bevel::PickList<Msg>>,
     pub dialect: QuestDialect,
+    pub title: String,
+    pub template: QuestStartingPoint,
+    pub npc: Option<Key>,
+    pub npc_name: String,
+    pub item: Option<Key>,
+    pub item_name: String,
+    pub amount: String,
+    pub pick_field: Option<usize>,
+    pub pick_choices: Vec<(Key, String)>,
+    pub pick_icons: Vec<Option<eostudio::thumbs::ThumbKey>>,
+    pub width: i32,
+    pub height: i32,
 }
 
 pub const DEFAULT_MAP_WIDTH: i32 = 50;
@@ -1035,10 +1060,15 @@ pub fn update_new_map_dialog(
     }
 }
 
-/// Shows the New Quest dialog: choose the source dialect (`.oqf` or `.eqf`).
-pub fn show_new_quest_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewQuestDialog {
-    let width = 400;
-    let height = 186;
+/// Shows the New Quest dialog: title, dialect, starting point and its record pickers.
+pub fn show_new_quest_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    service: Option<&ThumbService>,
+) -> NewQuestDialog {
+    let width = 460;
+    let height = 202;
     let mut form = ui
         .form()
         .caption("New Quest")
@@ -1048,49 +1078,385 @@ pub fn show_new_quest_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewQuestDialog 
         .centered()
         .on_result(|result| Msg::Tree(TreeMsg::NewQuestResult(result)));
     form.add(
-        Label::new("Create a new quest from a minimal template.")
+        Label::new("Title:")
             .show_accel_char(false)
-            .word_wrap(true)
-            .bounds(12, 12, width - 24, 20),
+            .bounds(12, 10, 80, 14),
+    );
+    let title_edit = form.add(
+        Edit::new("New Quest")
+            .accessible_name("Quest title")
+            .max_length(120)
+            .bounds(12, 28, width - 24, 21)
+            .on_change(|text| Msg::Tree(TreeMsg::NewQuestTitle(text))),
     );
     form.add(
-        Label::new("Dialect:")
+        Label::new("Format:")
             .show_accel_char(false)
-            .bounds(12, 52, 80, 14),
+            .bounds(12, 58, 80, 14),
     );
     let dialect_combo = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
+            .accessible_name("Quest format")
             .items(["Original (.oqf)", "EO+ (.eqf)"])
             .selected(0)
-            .bounds(12, 70, 220, 21)
+            .bounds(12, 76, 170, 21)
             .on_change(|row| Msg::Tree(TreeMsg::NewQuestDialect(row.unwrap_or(0)))),
     );
     form.add(
-        Label::new("Original is the 0.0.28 grammar; EO+ is the .eqf grammar.")
+        Label::new("Starting point:")
+            .show_accel_char(false)
+            .bounds(194, 58, 120, 14),
+    );
+    let template_combo = form.add(
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .accessible_name("Starting point")
+            .items(QuestStartingPoint::ALL.iter().map(|point| point.label()))
+            .selected(0)
+            .bounds(194, 76, width - 206, 21)
+            .on_change(|row| Msg::Tree(TreeMsg::NewQuestTemplate(row.unwrap_or(0)))),
+    );
+    let npc_label = form.add(
+        Label::new("NPC:")
+            .show_accel_char(false)
+            .bounds(12, 108, 42, 14),
+    );
+    let npc_button = form.add(
+        Button::new("Choose NPC\u{2026}")
+            .accessible_name("Choose NPC")
+            .bounds(56, 104, width - 68, 22)
+            .on_click(Msg::Tree(TreeMsg::NewQuestPick(0))),
+    );
+    let item_label = form.add(
+        Label::new("Item:")
+            .show_accel_char(false)
+            .bounds(12, 136, 42, 14),
+    );
+    let item_button = form.add(
+        Button::new("Choose Item\u{2026}")
+            .accessible_name("Choose item")
+            .bounds(56, 132, width - 68, 22)
+            .on_click(Msg::Tree(TreeMsg::NewQuestPick(1))),
+    );
+    let amount_label = form.add(
+        Label::new("Amount:")
+            .show_accel_char(false)
+            .bounds(12, 164, 56, 14),
+    );
+    let amount_edit = form.add(
+        Edit::new("1")
+            .accessible_name("Amount")
+            .max_length(6)
+            .bounds(70, 160, 70, 21)
+            .on_change(|text| Msg::Tree(TreeMsg::NewQuestAmount(text))),
+    );
+    let validation = form.add(
+        Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .text_color(bevel::ColorRole::GrayText)
-            .bounds(12, 102, width - 24, 30),
+            .text_color(ColorRole::GrayText)
+            .bounds(12, 192, width - 24, 32),
     );
-    form.add(
+    let ok = form.add(
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+            .bounds(width - 12 - 75 - 8 - 78, 0, 75, 23),
     );
-    form.add(
+    let cancel = form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 12 - 78, 0, 78, 23),
     );
-    form.ui().focus(dialect_combo);
-    NewQuestDialog {
+    let picker = form.add(
+        bevel::PickList::new()
+            .accessible_name("Choose a record")
+            .placeholder("Filter\u{2026}")
+            .visible_rows(9)
+            .width(380)
+            .empty_text("No matching records")
+            .on_pick(|index| Msg::Tree(TreeMsg::NewQuestPicked(index)))
+            .on_cancel(Msg::Tree(TreeMsg::NewQuestPickCancelled)),
+    );
+    let mut dialog = NewQuestDialog {
         form: form.id(),
+        title_edit,
         dialect_combo,
+        template_combo,
+        npc_label,
+        npc_button,
+        item_label,
+        item_button,
+        amount_label,
+        amount_edit,
+        validation,
+        ok,
+        cancel,
+        picker,
         dialect: QuestDialect::Original,
+        title: "New Quest".to_owned(),
+        template: QuestStartingPoint::Blank,
+        npc: None,
+        npc_name: String::new(),
+        item: None,
+        item_name: String::new(),
+        amount: "1".to_owned(),
+        pick_field: None,
+        pick_choices: Vec::new(),
+        pick_icons: Vec::new(),
+        width,
+        height,
+    };
+    let _ = (project, service);
+    update_new_quest_dialog(ui, &mut dialog);
+    ui.focus(title_edit);
+    ui[title_edit].select_all();
+    dialog
+}
+
+/// Updates the New Quest dialog's visible fields, button captions, layout and OK state.
+pub fn update_new_quest_dialog(ui: &mut Ui<Msg>, dialog: &mut NewQuestDialog) {
+    let point = dialog.template;
+    let needs_npc = point.needs_npc();
+    let needs_item = point.needs_item();
+    let needs_amount = point.needs_amount();
+    ui[dialog.npc_label].set_visible(needs_npc);
+    ui[dialog.npc_button].set_visible(needs_npc);
+    ui[dialog.item_label].set_visible(needs_item);
+    ui[dialog.item_button].set_visible(needs_item);
+    ui[dialog.amount_label].set_visible(needs_amount);
+    ui[dialog.amount_edit].set_visible(needs_amount);
+    // Reflow the visible rows so hiding a field leaves no empty band in the dialog.
+    let width = dialog.width;
+    let mut y = 108;
+    if needs_npc {
+        ui[dialog.npc_label].set_bounds(12, y + 4, 42, 14);
+        ui[dialog.npc_button].set_bounds(56, y, width - 68, 22);
+        y += 28;
     }
+    if needs_item {
+        ui[dialog.item_label].set_bounds(12, y + 4, 42, 14);
+        ui[dialog.item_button].set_bounds(56, y, width - 68, 22);
+        y += 28;
+    }
+    if needs_amount {
+        ui[dialog.amount_label].set_bounds(12, y + 4, 56, 14);
+        ui[dialog.amount_edit].set_bounds(70, y, 70, 21);
+        y += 28;
+    }
+    let validation_height = 32;
+    ui[dialog.validation].set_bounds(12, y, width - 24, validation_height);
+    let buttons_y = y + validation_height + 9;
+    ui[dialog.ok].set_bounds(width - 12 - 75 - 8 - 78, buttons_y, 75, 23);
+    ui[dialog.cancel].set_bounds(width - 12 - 78, buttons_y, 78, 23);
+    let height = buttons_y + 23 + 30;
+    if dialog.height != height {
+        ui.set_form_size(dialog.form, width, height);
+        dialog.height = height;
+    }
+    let npc_caption = if dialog.npc_name.trim().is_empty() {
+        "Choose NPC\u{2026}"
+    } else {
+        dialog.npc_name.as_str()
+    };
+    if ui[dialog.npc_button].caption().replace('&', "") != npc_caption {
+        ui[dialog.npc_button].set_caption(npc_caption.replace('&', "&&"));
+    }
+    let item_caption = if dialog.item_name.trim().is_empty() {
+        "Choose Item\u{2026}"
+    } else {
+        dialog.item_name.as_str()
+    };
+    if ui[dialog.item_button].caption().replace('&', "") != item_caption {
+        ui[dialog.item_button].set_caption(item_caption.replace('&', "&&"));
+    }
+    let mut message = String::new();
+    let mut valid = true;
+    if dialog.title.trim().is_empty() {
+        valid = false;
+        message = "Enter a title for the quest.".to_owned();
+    } else if needs_npc && dialog.npc.is_none() {
+        valid = false;
+        message = if point.npc_behavior() {
+            // Keep the NPC filter: a new quest has no locked numeric id until a build
+            // assigns one, and the project lock is not part of the undoable edit model,
+            // so a quest number cannot be assigned to the NPC in this step (see
+            // eostudio_core::quest::npc_behavior_number and eostudio-formats build ids).
+            "Choose the NPC who gives the quest. Only NPCs with a quest number are listed; set it in the NPC editor.".to_owned()
+        } else {
+            "Choose the NPC to kill.".to_owned()
+        };
+    } else if needs_item && dialog.item.is_none() {
+        valid = false;
+        message = "Choose the item.".to_owned();
+    } else if needs_amount && parse_new_quest_amount(&dialog.amount).is_err() {
+        valid = false;
+        message = "Enter a whole amount of at least 1.".to_owned();
+    }
+    if valid {
+        message = match point {
+            QuestStartingPoint::Blank => {
+                "A quest with one starting state and an End action.".to_owned()
+            }
+            QuestStartingPoint::Talk => {
+                "Talk to the chosen quest NPC and finish the conversation.".to_owned()
+            }
+            QuestStartingPoint::Kill => {
+                "Kill the chosen monsters and report back when done.".to_owned()
+            }
+            QuestStartingPoint::Fetch => "Collect the chosen item, then hand it in.".to_owned(),
+            QuestStartingPoint::Deliver => {
+                "Talk to the NPC, collect the item, then return to the NPC.".to_owned()
+            }
+        };
+    }
+    ui[dialog.validation].set_caption(&message);
+    ui[dialog.ok].set_enabled(valid);
+}
+
+/// Parses the dialog's amount text.
+pub fn parse_new_quest_amount(text: &str) -> Result<i64, String> {
+    let value: i64 = text
+        .trim()
+        .parse()
+        .map_err(|_| "Enter a whole amount of at least 1.".to_owned())?;
+    if value < 1 {
+        return Err("Enter a whole amount of at least 1.".to_owned());
+    }
+    Ok(value)
+}
+
+/// Opens the dialog's record picker for the NPC (0) or item (1) field.
+pub fn open_new_quest_picker(
+    ui: &mut Ui<Msg>,
+    dialog: &mut NewQuestDialog,
+    project: &Project,
+    service: Option<&ThumbService>,
+    field: usize,
+) {
+    let kind = if field == 0 {
+        eostudio_quest::RefKind::Npc
+    } else {
+        eostudio_quest::RefKind::Item
+    };
+    let table = eostudio_core::quest::table_for_ref_kind(kind);
+    let (entries, rows) = crate::editor::ref_field::build_picker_rows(project, table, service);
+    let behavior_only = field == 0 && dialog.template.npc_behavior();
+    let mut choices = Vec::new();
+    let mut icons = Vec::new();
+    let mut pick_rows = Vec::new();
+    for (entry, row) in entries.into_iter().zip(rows) {
+        let Some(key) = entry.key else {
+            continue;
+        };
+        if behavior_only && eostudio_core::quest::npc_behavior_number(project, &key).is_none() {
+            continue;
+        }
+        choices.push((key, entry.label));
+        icons.push(entry.icon_key);
+        pick_rows.push(row);
+    }
+    if pick_rows.is_empty() {
+        ui[dialog.validation].set_caption(if behavior_only {
+            "No NPC has a quest number yet. Set one in the NPC editor."
+        } else if field == 0 {
+            "No NPCs are in this project."
+        } else {
+            "No items are in this project."
+        });
+        return;
+    }
+    dialog.pick_field = Some(field);
+    dialog.pick_choices = choices;
+    dialog.pick_icons = icons;
+    ui[dialog.picker].set_filter("");
+    ui[dialog.picker].set_rows(pick_rows);
+    let target = if field == 0 {
+        dialog.npc_button
+    } else {
+        dialog.item_button
+    };
+    ui.open_pick_list_below(dialog.picker, target);
+}
+
+/// Applies a picked row from the dialog's NPC or item picker.
+pub fn apply_new_quest_pick(ui: &mut Ui<Msg>, dialog: &mut NewQuestDialog, row: usize) {
+    let Some(field) = dialog.pick_field.take() else {
+        return;
+    };
+    ui.close_pick_list(dialog.picker);
+    let Some((key, name)) = dialog.pick_choices.get(row).cloned() else {
+        return;
+    };
+    if field == 0 {
+        dialog.npc = Some(key);
+        dialog.npc_name = name;
+    } else {
+        dialog.item = Some(key);
+        dialog.item_name = name;
+    }
+    update_new_quest_dialog(ui, dialog);
+}
+
+/// Updates a visible dialog picker row when its thumbnail arrives.
+pub fn apply_new_quest_thumb_ready(
+    service: Option<&ThumbService>,
+    dialog: &mut NewQuestDialog,
+    ui: &mut Ui<Msg>,
+    ready: &eostudio::thumbs::ThumbReady,
+) {
+    let Some(service) = service else {
+        return;
+    };
+    let Some(image) = service.get(&ready.0) else {
+        return;
+    };
+    let rows: Vec<usize> = dialog
+        .pick_icons
+        .iter()
+        .enumerate()
+        .filter_map(|(index, icon)| (icon.as_ref() == Some(&ready.0)).then_some(index))
+        .collect();
+    for row in rows {
+        ui[dialog.picker].set_row_image(row, Some(image.clone()));
+    }
+}
+
+/// Builds the new quest's source from the dialog's choices.
+pub fn build_new_quest_source(dialog: &NewQuestDialog) -> Result<String, String> {
+    let amount = if dialog.template.needs_amount() {
+        parse_new_quest_amount(&dialog.amount)?
+    } else {
+        1
+    };
+    if dialog.title.trim().is_empty() {
+        return Err("Enter a title for the quest.".to_owned());
+    }
+    if dialog.template.needs_npc() && dialog.npc.is_none() {
+        return Err("Choose the NPC.".to_owned());
+    }
+    if dialog.template.needs_item() && dialog.item.is_none() {
+        return Err("Choose the item.".to_owned());
+    }
+    let dialect = match dialog.dialect {
+        QuestDialect::Original => eostudio_quest::Dialect::Original,
+        QuestDialect::EoPlus => eostudio_quest::Dialect::EoPlus,
+    };
+    let input = crate::quest_doc::new_quest::TemplateInput {
+        title: dialog.title.clone(),
+        npc: dialog.npc.clone(),
+        npc_label: dialog.npc_name.clone(),
+        item: dialog.item.clone(),
+        item_label: dialog.item_name.clone(),
+        amount,
+    };
+    Ok(crate::quest_doc::new_quest::template(
+        dialect,
+        dialog.template,
+        &input,
+    ))
 }
 
 pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {

@@ -8,10 +8,9 @@ use crate::msg::Msg;
 /// Height of the standard header strip (title + detail line).
 pub const HEADER_HEIGHT: i32 = 48;
 
-/// Handles to a shared document header's panel and labels.
+/// Handles to a shared document header's labels.
 #[derive(Debug, Clone, Copy)]
 pub struct DocHeader {
-    pub panel: Handle<Panel>,
     pub title: Handle<Label>,
     pub detail: Handle<Label>,
 }
@@ -51,11 +50,7 @@ pub fn build(
             .anchors(Anchors::LEFT | Anchors::TOP | Anchors::RIGHT)
             .bounds(12, 26, 600, 15),
     );
-    DocHeader {
-        panel,
-        title,
-        detail,
-    }
+    DocHeader { title, detail }
 }
 
 /// Standard-height header (title + one detail line).

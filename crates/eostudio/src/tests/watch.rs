@@ -46,12 +46,23 @@ fn open_watch_fixture_at(
     width: u32,
     height: u32,
 ) -> Option<(Harness<App>, TempDir, TestHooks)> {
+    open_watch_fixture_prepared(label, items, width, height, |_| {})
+}
+
+fn open_watch_fixture_prepared(
+    label: &str,
+    items: &[(&str, &str)],
+    width: u32,
+    height: u32,
+    prepare: impl FnOnce(&Path),
+) -> Option<(Harness<App>, TempDir, TestHooks)> {
     let temp = TempDir::new(label);
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config dir");
     fs::create_dir_all(&project_dir).expect("create project dir");
     write_small_project(&project_dir, items);
+    prepare(&project_dir);
     let hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let form = h.app().form;
@@ -1996,6 +2007,184 @@ fn reading_changed_png_before_the_batch_does_not_hide_the_change() {
         h.app().watch.reload_count > before_reload,
         "reading changed PNG bytes before the batch must not hide the external change"
     );
+}
+
+fn open_watch_fixture_with_client_file(label: &str) -> Option<(Harness<App>, TempDir, TestHooks)> {
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    fs::create_dir_all(&project_dir).expect("create project dir");
+    write_small_project(&project_dir, &[("sword", "Sword")]);
+    {
+        let root = project_dir.to_string_lossy().into_owned();
+        let mut project = Project::load(&NativeFs, &root).expect("load project");
+        project.insert_client_file("help/index.txt".to_owned(), b"hello\n".to_vec());
+        project.save(&NativeFs, &root).expect("save client file");
+    }
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1100, 720);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let _ = h.render();
+    Some((h, temp, hooks))
+}
+
+#[test]
+fn folder_event_for_existing_client_folder_is_skipped_before_content_check() {
+    crate::watch::set_watching_off_for_test(true);
+    let Some((mut h, _temp, _hooks)) = open_watch_fixture_with_client_file("r2-watch-folder")
+    else {
+        return;
+    };
+    let output_before = h.app().output_lines.clone();
+    let reload_before = h.app().watch.reload_count;
+    let status = h.app().status;
+    let status_before = h.ui()[status].text(0).unwrap_or("").to_owned();
+    // Windows reports the parent folder as changed whenever a file inside is written.
+    h.send(Msg::Watch(WatchMsg::Changed {
+        paths: vec!["client/help".to_owned()],
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.app().output_lines,
+        output_before,
+        "a folder event logs no error or reload line"
+    );
+    assert_eq!(
+        h.ui()[status].text(0).unwrap_or(""),
+        status_before,
+        "a folder event shows no status message"
+    );
+    assert_eq!(h.app().watch.reload_count, reload_before);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.client_files.contains_key("help/index.txt")),
+        "the project still knows its client file"
+    );
+}
+
+#[test]
+fn removed_client_folder_is_noticed_and_removes_the_files_under_it() {
+    crate::watch::set_watching_off_for_test(true);
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture_with_client_file("r2-watch-folder-removed")
+    else {
+        return;
+    };
+    let folder = project_path(&h, "client/help");
+    fs::remove_dir_all(&folder).expect("remove client/help outside the app");
+    let reload_before = h.app().watch.reload_count;
+    h.send(Msg::Watch(WatchMsg::Changed {
+        paths: vec!["client/help".to_owned()],
+    }));
+    let _ = h.render();
+    assert!(
+        h.app().watch.reload_count > reload_before,
+        "removing the folder is a real reload"
+    );
+    let project = &h.app().open.as_ref().expect("open").project;
+    assert!(
+        !project.client_files.contains_key("help/index.txt"),
+        "the file under the removed folder is gone from the project"
+    );
+    let status = h.app().status;
+    let status_text = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        status_text.contains("Reloaded"),
+        "the status bar reports the reload: {status_text:?}"
+    );
+}
+
+#[test]
+fn folder_with_three_records_renamed_inside_project_reloads() {
+    let Some((mut h, _temp, _hooks)) = open_watch_fixture_prepared(
+        "r3-watch-folder-rename",
+        &[("alpha", "Alpha"), ("beta", "Beta"), ("gamma", "Gamma")],
+        1100,
+        720,
+        |project_dir| {
+            fs::rename(project_dir.join("items"), project_dir.join("staging"))
+                .expect("move items folder aside before opening");
+        },
+    ) else {
+        return;
+    };
+    assert!(h.app().watch.is_watching(), "the real watcher is running");
+    assert_eq!(
+        item_name(&h, "alpha"),
+        None,
+        "project opened without the folder"
+    );
+    let staging = project_path(&h, "staging");
+    let items = project_path(&h, "items");
+    fs::rename(&staging, &items).expect("rename the folder inside the project");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            ["alpha", "beta", "gamma"].iter().all(|item| {
+                app.open
+                    .as_ref()
+                    .and_then(|open| open.project.tables.get("items"))
+                    .and_then(|records| records.get(&key(item)))
+                    .is_some()
+            })
+        }),
+        "the three records inside the renamed folder reload without a restart"
+    );
+    assert_eq!(item_name(&h, "alpha").as_deref(), Some("Alpha"));
+    assert_eq!(item_name(&h, "beta").as_deref(), Some("Beta"));
+    assert_eq!(item_name(&h, "gamma").as_deref(), Some("Gamma"));
+}
+
+#[test]
+fn folder_with_three_records_moved_in_from_outside_reloads() {
+    let Some((mut h, temp, _hooks)) = open_watch_fixture_prepared(
+        "r3-watch-folder-moved-in",
+        &[("alpha", "Alpha"), ("beta", "Beta"), ("gamma", "Gamma")],
+        1100,
+        720,
+        |project_dir| {
+            let outside = project_dir
+                .parent()
+                .expect("temp dir")
+                .join("outside-items");
+            fs::rename(project_dir.join("items"), &outside)
+                .expect("move items folder outside before opening");
+        },
+    ) else {
+        return;
+    };
+    assert!(h.app().watch.is_watching(), "the real watcher is running");
+    assert_eq!(
+        item_name(&h, "alpha"),
+        None,
+        "project opened without the folder"
+    );
+    let outside = temp.path.join("outside-items");
+    let items = project_path(&h, "items");
+    fs::rename(&outside, &items).expect("move the folder in from outside");
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            ["alpha", "beta", "gamma"].iter().all(|item| {
+                app.open
+                    .as_ref()
+                    .and_then(|open| open.project.tables.get("items"))
+                    .and_then(|records| records.get(&key(item)))
+                    .is_some()
+            })
+        }),
+        "the three records inside the moved-in folder reload without a restart"
+    );
+    assert_eq!(item_name(&h, "alpha").as_deref(), Some("Alpha"));
+    assert_eq!(item_name(&h, "beta").as_deref(), Some("Beta"));
+    assert_eq!(item_name(&h, "gamma").as_deref(), Some("Gamma"));
 }
 
 #[test]

@@ -40,11 +40,6 @@ pub fn quest_display_name(project: &Project, key: &Key) -> String {
     crate::display::quest_name(project, key)
 }
 
-/// Header/tab form of a quest name. The raw key stays only in the tooltip.
-pub fn quest_header_name(project: &Project, key: &Key) -> String {
-    quest_display_name(project, key)
-}
-
 /// Tooltip for a map tree node: name, size and entity counts.
 pub fn map_tooltip(project: &Project, key: &Key) -> String {
     let Some(map) = project.map_documents.get(key) else {

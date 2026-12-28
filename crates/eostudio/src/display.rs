@@ -154,6 +154,73 @@ pub fn duplicate_details(project: &Project, items: &[DuplicateItem]) -> Vec<Stri
     details
 }
 
+/// The [`DuplicateItem`] describing a record in `table`.
+pub fn duplicate_item(table: &str, key: &Key) -> DuplicateItem {
+    match table {
+        "maps" => DuplicateItem::Map(key.clone()),
+        "quests" => DuplicateItem::Quest(key.clone()),
+        _ => DuplicateItem::Record {
+            table: table.to_owned(),
+            key: key.clone(),
+        },
+    }
+}
+
+/// The differing detail for one record among all records in `table` that share its
+/// display name, or `None` when its name is unique. Used by pickers, completion, the
+/// quest side panel and hover cards so equal names say what differs.
+pub fn duplicate_detail_for(project: &Project, table: &str, key: &Key) -> Option<String> {
+    let exists = match table {
+        "maps" => project.map_documents.contains_key(key),
+        "quests" => project.quests.contains_key(key),
+        _ => project
+            .tables
+            .get(table)
+            .is_some_and(|records| records.contains_key(key)),
+    };
+    if !exists {
+        return None;
+    }
+    let name = record_name(project, table, key).to_lowercase();
+    let keys: Vec<Key> = match table {
+        "maps" => project
+            .map_documents
+            .keys()
+            .filter(|candidate| record_name(project, table, candidate).to_lowercase() == name)
+            .cloned()
+            .collect(),
+        "quests" => project
+            .quests
+            .keys()
+            .filter(|candidate| record_name(project, table, candidate).to_lowercase() == name)
+            .cloned()
+            .collect(),
+        _ => project
+            .tables
+            .get(table)
+            .map(|records| {
+                records
+                    .keys()
+                    .filter(|candidate| {
+                        record_name(project, table, candidate).to_lowercase() == name
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    if keys.len() < 2 {
+        return None;
+    }
+    let items: Vec<DuplicateItem> = keys.iter().map(|k| duplicate_item(table, k)).collect();
+    let details = duplicate_details(project, &items);
+    let index = keys.iter().position(|candidate| candidate == key)?;
+    details
+        .get(index)
+        .filter(|detail| !detail.is_empty())
+        .cloned()
+}
+
 fn duplicate_facts(project: &Project, item: &DuplicateItem) -> DuplicateFacts {
     match item {
         DuplicateItem::Record { table, key } => record_duplicate_facts(project, table, key),

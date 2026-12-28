@@ -556,15 +556,22 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         let _ = h.render();
         h.run_timers_after(Duration::from_millis(800));
         let _ = h.render();
-        let viewport = m47_v1_map_doc(&h, &map_doc).map(|map| map.viewport);
-        let hint = viewport
-            .map(|viewport| h.ui()[viewport].hint_text().to_owned())
+        let status = m47_v1_map_doc(&h, &map_doc).map(|map| map.status);
+        let hint = status
+            .map(|status| {
+                h.ui()[status]
+                    .text(map_doc::PANEL_SPECIALS)
+                    .unwrap_or("")
+                    .to_owned()
+            })
             .unwrap_or_default();
-        assert!(h.ui().has_tooltip(), "stack tooltip shows at {zoom}%");
-        let tooltip = h.ui().tooltip_text().unwrap_or("").to_owned();
         assert!(
-            tooltip.contains("NPC") || hint.contains("NPC"),
-            "tooltip lists stacked spawns at {zoom}%: {tooltip:?} / {hint:?}"
+            !h.ui().has_tooltip(),
+            "the map view shows no tooltip at {zoom}%"
+        );
+        assert!(
+            !hint.is_empty() && hint != "—",
+            "the status bar lists the stacked spawns at {zoom}%: {hint:?}"
         );
         save_app_screenshot(&mut h, &format!("m48-c-aeven-stack-{zoom}.png"));
         h.pointer_leave();
@@ -646,23 +653,22 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     let _ = h.render();
     h.run_timers_after(Duration::from_millis(800));
     let _ = h.render();
-    assert!(h.ui().has_tooltip(), "item stack tooltip shows");
-    let tooltip = h.ui().tooltip_text().unwrap_or("").to_owned();
-    let item_label = entity_layer_by_role(
-        h.app()
-            .open
-            .as_ref()
-            .expect("open")
-            .project
-            .map_schema()
-            .expect("schema"),
-        "item_spawn",
-    )
-    .map(|layer| layer.label.as_str())
-    .unwrap_or("Item");
     assert!(
-        tooltip.contains(&format!("{item_label}:")),
-        "item stack tooltip lists the items with the schema layer label: {tooltip:?}"
+        !h.ui().has_tooltip(),
+        "the map view shows no tooltip for an item stack"
+    );
+    let status = m47_v1_map_doc(&h, &map_doc).map(|map| map.status);
+    let hint = status
+        .map(|status| {
+            h.ui()[status]
+                .text(map_doc::PANEL_SPECIALS)
+                .unwrap_or("")
+                .to_owned()
+        })
+        .unwrap_or_default();
+    assert!(
+        hint.contains('\u{00d7}') && hint != "\u{2014}",
+        "the status bar lists the items on the tile: {hint:?}"
     );
     let scene = {
         let viewport = m47_v1_map_doc(&h, &map_doc)

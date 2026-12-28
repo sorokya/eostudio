@@ -522,7 +522,7 @@ fn build_problem_rows(project: Option<&Project>, problems: &[Problem]) -> Vec<Pr
         .collect()
 }
 
-fn counts(problems: &[Problem]) -> (usize, usize, usize) {
+pub(crate) fn counts(problems: &[Problem]) -> (usize, usize, usize) {
     let mut errors = 0;
     let mut warnings = 0;
     let mut infos = 0;
@@ -1144,6 +1144,7 @@ impl App {
 
     pub(crate) fn sync_problem_status(&mut self, ui: &mut Ui<Msg>) {
         status::set_problems(ui, self.status, &self.problem_state.all);
+        crate::shell::badges::update_problems(self, ui);
     }
 
     fn problems_context_menu(&mut self, ui: &mut Ui<Msg>, row: usize, point: Point) {

@@ -1266,6 +1266,15 @@ pub(super) fn h_rect(
     h.widget_rect(viewport).expect("map viewport visible")
 }
 
+/// The text currently in the main status bar's message panel.
+pub(super) fn status_message_text(h: &mut Harness<App>) -> String {
+    let status = h.app().status;
+    h.ui()[status]
+        .text(crate::shell::status::MESSAGE)
+        .unwrap_or("")
+        .to_owned()
+}
+
 pub(super) fn doc_index(h: &Harness<App>, doc: &DocKey) -> usize {
     h.app()
         .documents

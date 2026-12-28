@@ -281,6 +281,8 @@ pub struct App {
     pub(crate) search_state: search::SearchState,
     pub(crate) output: Handle<Memo<Msg>>,
     pub(crate) toolbar: Handle<ToolBar<Msg>>,
+    /// Small "?" button at the right end of the main toolbar.
+    pub(crate) help_button: Handle<bevel::Button<Msg>>,
     pub(crate) status: Handle<StatusBar>,
     pub(crate) default_layout: Option<DockLayout>,
     /// Last responsive default bottom height applied, so resizing only moves a
@@ -290,6 +292,10 @@ pub struct App {
     pub(crate) open: Option<OpenProject>,
     pub(crate) documents: Vec<Document>,
     pub(crate) output_lines: Vec<String>,
+    /// Status-bar hint shown while the pointer is over a drawing surface.
+    pub(crate) status_hint: Option<String>,
+    /// The normal status message to restore when the pointer leaves the surface.
+    status_hint_saved: Option<String>,
     pub(crate) pending_load: Option<u64>,
     pub(crate) load_task: Option<bevel::Task>,
     pub(crate) next_load_token: u64,
@@ -330,6 +336,9 @@ pub struct App {
     pub(crate) open_generation: u64,
     pub(crate) pending_loss_after_open: Option<crate::dialogs::messages::LossContent>,
     pub(crate) ref_ui: RefUi,
+    /// Reusable picker for quest references and Insert Reference…
+    pub(crate) quest_pick: Handle<PickList<Msg>>,
+    pub(crate) quest_pick_session: Option<crate::quest_doc::QuestPickSession>,
     /// Shared renderer bitmap source for the open project.
     pub(crate) bitmaps: Option<AppBitmapSource>,
     /// The document waiting for the answer to its "Save changes?" prompt.
@@ -526,8 +535,11 @@ impl Application for App {
             .on_close(Msg::Menu(MenuMsg::Exit));
         let form_id = form.id();
         let toolbar = form.add(toolbar::build(images));
+        let help_button =
+            form.add(crate::shell::about::help_button().bounds(WINDOW_WIDTH - 34, 2, 24, 22));
         let status = form.add(status::build());
         let ref_picker = form.add(ref_field::picker_widget());
+        let quest_pick = form.add(crate::quest_doc::quest_picker_widget());
         let chrome = dock::build(&mut form);
         let default_layout = chrome.default_layout;
         let last_default_bottom = default_layout
@@ -567,6 +579,7 @@ impl Application for App {
             search_state,
             output: chrome.output,
             toolbar,
+            help_button,
             status,
             default_layout,
             last_default_bottom,
@@ -574,6 +587,8 @@ impl Application for App {
             open: None,
             documents: Vec::new(),
             output_lines: Vec::new(),
+            status_hint: None,
+            status_hint_saved: None,
             pending_load: None,
             load_task: None,
             next_load_token: 1,
@@ -604,6 +619,8 @@ impl Application for App {
             open_generation: 0,
             pending_loss_after_open: None,
             ref_ui: RefUi::new(ref_picker),
+            quest_pick,
+            quest_pick_session: None,
             bitmaps: None,
             pending_close: None,
             pending_bulk_close: None,
@@ -912,6 +929,7 @@ impl App {
                     && !crate::map_edit::context_menu::map_context_menu(self, ui, point)
                     && !crate::editor::grid_ops::grid_context_menu(self, ui, point)
                     && !git_panel::editor_context_menu(self, ui, point)
+                    && !ui.show_widget_context_menu_at(self.form, point)
                 {
                     self.handle_tree_message(ui, TreeMsg::ContextMenu(point));
                 }
@@ -921,6 +939,11 @@ impl App {
                 if let crate::msg::RefMsg::ThumbReady(ready) = &message {
                     crate::schema_doc::apply_thumb_ready(self, ui, ready);
                     crate::quest_doc::apply_thumb_ready(self, ui, ready);
+                    crate::quest_doc::apply_picker_thumb_ready(self, ui, ready);
+                    if let Some(dialog) = self.new_quest_dialog.as_mut() {
+                        let service = self.ref_ui.service();
+                        crate::dialogs::apply_new_quest_thumb_ready(service, dialog, ui, ready);
+                    }
                 }
                 self.handle_ref_message(ui, message)
             }
@@ -1016,6 +1039,11 @@ impl App {
             MenuMsg::FindNext => self.find_next(ui, true),
             MenuMsg::FindPrevious => self.find_next(ui, false),
             MenuMsg::GoTo => self.open_go_to(ui),
+            MenuMsg::InsertReference => {
+                if let Some(doc @ DocKey::Quest(_)) = self.active_document_key(ui) {
+                    crate::quest_doc::open_insert_reference(self, ui, &doc);
+                }
+            }
             MenuMsg::Validate => self.validate_project(ui),
             MenuMsg::LinkNumbers => self.link_numbers_to_records(ui),
             MenuMsg::UpdateSchemas => self.open_schema_update_dialog(ui),
@@ -2376,6 +2404,7 @@ impl App {
     pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::badges::update_output(self, ui);
         self.pending_after_save = None;
         if let Some(form) = self.open_error_form.take() {
             ui.close(form);
@@ -2794,6 +2823,7 @@ impl App {
     fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
+        crate::shell::badges::update_output(self, ui);
         self.pending_after_save = None;
         crate::recovery::end_session(self, ui);
         if let Some(dialog) = self.changed_on_disk_dialog.take() {
@@ -7998,14 +8028,12 @@ impl App {
                     .palette_dock
                     .as_ref()
                     .is_some_and(|palette| palette.hovered != value || palette.hover_hint != hint);
-                if let Some(palette) = self.palette_dock.as_mut() {
-                    if let Some(canvas) = palette.canvas {
-                        ui[canvas].set_hint(hint.clone());
-                    }
-                    if changed {
-                        crate::map_edit::palette::set_hover(ui, palette, value, &hint);
-                    }
+                if let Some(palette) = self.palette_dock.as_mut()
+                    && changed
+                {
+                    crate::map_edit::palette::set_hover(ui, palette, value, &hint);
                 }
+                self.set_status_hint(ui, &hint);
                 return;
             }
             MapMsg::Edit { doc, edit } => {
@@ -8027,12 +8055,14 @@ impl App {
                 return;
             }
             MapMsg::MinimapMouse { event } => {
+                match event.kind {
+                    bevel::MouseKind::Enter | bevel::MouseKind::Move => {
+                        self.set_status_hint(ui, "Click or drag to move the map view")
+                    }
+                    bevel::MouseKind::Leave => self.clear_status_hint(ui),
+                    _ => {}
+                }
                 crate::map_edit::minimap::handle_mouse(self, ui, event);
-                self.refresh_commands(ui);
-                return;
-            }
-            MapMsg::MinimapKey { event } => {
-                crate::map_edit::minimap::handle_key(self, ui, &event);
                 self.refresh_commands(ui);
                 return;
             }
@@ -8239,7 +8269,6 @@ impl App {
             | MapMsg::DoorKeyRemove { .. }
             | MapMsg::BrushShapeResult { .. }
             | MapMsg::MinimapMouse { .. }
-            | MapMsg::MinimapKey { .. }
             | MapMsg::MinimapResize { .. }
             | MapMsg::MinimapTick
             | MapMsg::PaletteHint { .. } => return,
@@ -8257,6 +8286,10 @@ impl App {
         };
         let mut frame_tick = false;
         let mut activation_entry = None;
+        let map_mouse_event = match &message {
+            MapMsg::Mouse { event, .. } => Some(event.kind),
+            _ => None,
+        };
         let activation = match message {
             MapMsg::PickActivation(_)
             | MapMsg::PickCancel
@@ -8280,7 +8313,6 @@ impl App {
             | MapMsg::BrushShapeResult { .. }
             | MapMsg::FollowWarp { .. }
             | MapMsg::MinimapMouse { .. }
-            | MapMsg::MinimapKey { .. }
             | MapMsg::MinimapResize { .. }
             | MapMsg::MinimapTick
             | MapMsg::PaletteHint { .. } => return,
@@ -8631,6 +8663,22 @@ impl App {
                 .map(map_doc::view_state)
         {
             self.apply_map_view_change(ui, view);
+        }
+        if let Some(kind) = map_mouse_event
+            && matches!(
+                kind,
+                bevel::MouseKind::Move | bevel::MouseKind::Enter | bevel::MouseKind::Leave
+            )
+        {
+            let hint = self
+                .documents
+                .get(index)
+                .and_then(|document| document.map.as_ref())
+                .and_then(|map| map.pointer_hint());
+            match hint {
+                Some(hint) if !hint.is_empty() => self.set_status_hint(ui, &hint),
+                _ => self.clear_status_hint(ui),
+            }
         }
         if let Some(tile) = activation {
             self.activate_map_tile(ui, &map_key, tile, activation_entry);
@@ -9212,6 +9260,9 @@ impl App {
     /// default bottom dock proportional to the window height (a smaller share
     /// at 1024x768, roomier at 1920x1080).
     fn handle_app_resize(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(rect) = ui.widget_rect(self.toolbar) {
+            ui[self.help_button].set_bounds((rect.width - 32).max(0), 2, 24, 22);
+        }
         let saved_size = self
             .settings
             .layout_with_size(self.current_project_key.as_deref())
@@ -9863,6 +9914,49 @@ impl App {
         dock::set_output_lines(ui, self.output, &self.output_lines);
     }
 
+    /// Shows a short pointer hint in the status bar, saving the normal message to restore.
+    pub(crate) fn set_status_hint(&mut self, ui: &mut Ui<Msg>, hint: &str) {
+        if hint.is_empty() {
+            self.clear_status_hint(ui);
+            return;
+        }
+        if self.status_hint.as_deref() == Some(hint) {
+            return;
+        }
+        let current = ui[self.status]
+            .text(status::MESSAGE)
+            .unwrap_or("")
+            .to_owned();
+        if let Some(previous) = &self.status_hint {
+            if current != *previous {
+                // A command changed the normal message while the pointer rested here.
+                self.status_hint_saved = Some(current);
+            }
+        } else {
+            self.status_hint_saved = Some(current);
+        }
+        self.status_hint = Some(hint.to_owned());
+        status::set_message(ui, self.status, hint);
+    }
+
+    /// Restores the normal status message when the pointer leaves a drawing surface.
+    pub(crate) fn clear_status_hint(&mut self, ui: &mut Ui<Msg>) {
+        let Some(hint) = self.status_hint.take() else {
+            return;
+        };
+        let current = ui[self.status]
+            .text(status::MESSAGE)
+            .unwrap_or("")
+            .to_owned();
+        if current == hint
+            && let Some(saved) = self.status_hint_saved.take()
+        {
+            status::set_message(ui, self.status, saved);
+        } else {
+            self.status_hint_saved = None;
+        }
+    }
+
     pub(crate) fn refresh_recent_menu(&self, ui: &mut Ui<Msg>) {
         menus::update_recent_menu(ui, self.form, &self.settings.recent_projects);
     }
@@ -10122,6 +10216,13 @@ impl App {
         let active_document = self.active_open_document(ui);
         let (undo_label, redo_label) = self.undo_redo_labels(ui);
         menus::set_edit_commands(ui, self.form, undo_label.is_some(), redo_label.is_some());
+        menus::set_insert_reference_command(
+            ui,
+            self.form,
+            active_document
+                .and_then(|document| document.quest.as_ref())
+                .is_some(),
+        );
         set_edit_menu_captions(ui, self.form, undo_label.as_deref(), redo_label.as_deref());
         ui[self.toolbar].set_button_enabled(toolbar::UNDO, undo_label.is_some());
         ui[self.toolbar].set_button_enabled(toolbar::REDO, redo_label.is_some());

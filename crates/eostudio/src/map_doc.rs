@@ -438,6 +438,18 @@ impl MapDocument {
         self.hover_tile
     }
 
+    /// The one-line status-bar hint for the pointer over this map view.
+    pub fn pointer_hint(&self) -> Option<String> {
+        self.last_pointer?;
+        if let Some(detail) = &self.hover_detail
+            && !detail.specials.is_empty()
+            && detail.specials != "—"
+        {
+            return Some(detail.specials.clone());
+        }
+        Some("Right-drag or middle-drag to pan \u{00b7} wheel zooms".to_owned())
+    }
+
     /// Last pointer position in viewport pixels, if the pointer is inside.
     pub(crate) fn last_pointer_position(&self) -> Option<(i32, i32)> {
         self.last_pointer
@@ -995,10 +1007,15 @@ pub fn describe_tile(project: &Project, map: &CoreMapDocument, tile: (i32, i32))
         let target = record_ref_key(&destination)
             .map(|key| record_display_name(project, &table, key))
             .unwrap_or_else(|| "(none)".to_owned());
-        parts.push(format!("Warp -> {target} ({x}, {y})"));
+        parts.push(format!("Warp to {target} ({x}, {y})"));
     }
     if let Some(sign) = sign_at(map, schema, tile) {
-        parts.push(format!("Sign: {}", sign_title(sign)));
+        let title = sign_title(sign);
+        parts.push(if title.is_empty() {
+            "Sign".to_owned()
+        } else {
+            format!("Sign: {title}")
+        });
     }
     if let Some(spec) = spec_at(map, schema, tile) {
         parts.push(format!("Spec: {}", spec_label(schema, spec)));
@@ -1010,8 +1027,7 @@ pub fn describe_tile(project: &Project, map: &CoreMapDocument, tile: (i32, i32))
                 .map(|(table, key)| record_display_name(project, &table, &key))
                 .unwrap_or_else(|| "(none)".to_owned());
             parts.push(format!(
-                "{}: {item_name} ×{}",
-                layer.label,
+                "{item_name} \u{00d7} {}",
                 entity_amount(layer, item)
             ));
         }
@@ -1022,18 +1038,26 @@ pub fn describe_tile(project: &Project, map: &CoreMapDocument, tile: (i32, i32))
         parts.push(spec_label(schema, value));
     }
     if let Some(layer) = entity_layer_by_role(schema, "npc_spawn") {
-        let label = entity_ref_label(layer);
+        let mut spawns: Vec<(String, i32)> = Vec::new();
         for spawn in spawns_at(map, schema, tile) {
             let npc_name = entity_ref_target(layer, spawn)
                 .map(|(table, key)| record_display_name(project, &table, &key))
                 .unwrap_or_else(|| "(none)".to_owned());
-            parts.push(format!("{label} spawn: {npc_name}"));
+            let amount = entity_amount(layer, spawn);
+            if let Some((_, total)) = spawns.iter_mut().find(|(name, _)| *name == npc_name) {
+                *total += amount;
+            } else {
+                spawns.push((npc_name, amount));
+            }
+        }
+        for (npc_name, amount) in spawns {
+            parts.push(format!("{npc_name} \u{00d7} {amount}"));
         }
     }
     if parts.is_empty() {
         "—".to_owned()
     } else {
-        parts.join(" | ")
+        parts.join(" \u{00b7} ")
     }
 }
 
@@ -1775,7 +1799,7 @@ fn build_walkability_legend(
             .visible(visible)
             .color(ui.scheme().button_face)
             .accessible_name("Walkability legend")
-            .hint("Blocked tiles cannot be walked on; NPCs blocked tiles can be walked on by players but block NPCs; Unreachable open tiles cannot be reached from a warp landing tile or the relog position.")
+            .accessible_description("Blocked tiles cannot be walked on. Npcs blocked tiles block Npcs. Unreachable tiles cannot be reached from a warp landing tile or the relog position.")
             .bounds(0, 0, 320, 24),
     )
 }
@@ -2096,7 +2120,7 @@ fn update_hover_inner(
         .map(|detail| detail.hint.clone())
         .unwrap_or_default();
     if hint != doc.last_hint {
-        ui[doc.viewport].set_hint(hint.clone());
+        ui[doc.viewport].set_accessible_description(hint.clone());
         doc.last_hint = hint;
     }
     update_status(ui, doc, project, map);
@@ -2717,10 +2741,12 @@ pub(crate) fn build_map_view_inner(
         content,
         Viewport::new(SceneViewport::new(source.clone()))
             .accessible_name("Map view")
+            .accessible_description(
+                "Map viewport. Drag with the right or middle mouse button to pan; the wheel zooms.",
+            )
             .align(Align::Client)
             .focusable(true)
             .animate(true)
-            .hint("Map view")
             .on_mouse({
                 let target = target.clone();
                 move |event| Some(target.mouse(event))

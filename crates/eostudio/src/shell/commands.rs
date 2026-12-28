@@ -118,6 +118,7 @@ pub enum CommandId {
     FindNext,
     FindPrevious,
     GoTo,
+    InsertReference,
     ViewProject,
     ViewProblems,
     ViewOutput,
@@ -164,6 +165,7 @@ pub enum CommandId {
     PinTab,
     UnpinTab,
     Help,
+    HelpShortcuts,
     About,
 }
 
@@ -194,6 +196,7 @@ impl CommandId {
         Self::FindNext,
         Self::FindPrevious,
         Self::GoTo,
+        Self::InsertReference,
         Self::ViewProject,
         Self::ViewProblems,
         Self::ViewOutput,
@@ -240,6 +243,7 @@ impl CommandId {
         Self::PinTab,
         Self::UnpinTab,
         Self::Help,
+        Self::HelpShortcuts,
         Self::About,
     ];
 
@@ -535,6 +539,23 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
                 None,
                 None,
                 Menu(MenuMsg::GoTo),
+            );
+            s.enabled = false;
+            s
+        }
+        CommandId::InsertReference => {
+            let mut s = spec(
+                "Insert &Reference\u{2026}",
+                Some(Shortcut::new(
+                    bevel::Key::Char('i'),
+                    bevel::Modifiers {
+                        shift: true,
+                        ..bevel::Modifiers::CTRL
+                    },
+                )),
+                None,
+                None,
+                Menu(MenuMsg::InsertReference),
             );
             s.enabled = false;
             s
@@ -976,6 +997,13 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         }
         CommandId::Help => spec(
             "&EO Studio Help",
+            None,
+            Some(icon::HELP),
+            None,
+            Help(crate::msg::HelpMsg::Help),
+        ),
+        CommandId::HelpShortcuts => spec(
+            "&Keyboard and Mouse",
             Some(Shortcut::key(bevel::Key::F(1))),
             Some(icon::HELP),
             None,
@@ -1087,6 +1115,7 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ImportProject
         | CommandId::Options
         | CommandId::Help
+        | CommandId::HelpShortcuts
         | CommandId::About
         | CommandId::CommandPalette => true,
         CommandId::Save
@@ -1096,6 +1125,7 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::FindNext
         | CommandId::FindPrevious
         | CommandId::GoTo
+        | CommandId::InsertReference
         | CommandId::Validate
         | CommandId::LinkNumbers
         | CommandId::ExportVanillaServer

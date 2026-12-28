@@ -53,6 +53,15 @@ pub struct ProjectWorkspace {
     pub map_positions: BTreeMap<String, MapPosition>,
 }
 
+/// Remembered quest editor side panel state: an explicit show/hide choice and width.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestPanelPrefs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i32>,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -99,6 +108,9 @@ pub struct Settings {
     /// Reopenable document tabs, active document and tree expansion per project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_workspace: BTreeMap<String, ProjectWorkspace>,
+    /// Quest editor side panel visibility and width per project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub quest_side_panels: BTreeMap<String, QuestPanelPrefs>,
     /// Remembered Problems dock height in logical pixels (`None` uses the 120 px default).
     #[serde(default)]
     pub problems_dock_height: Option<i32>,
@@ -143,6 +155,7 @@ impl Default for Settings {
             project_columns: BTreeMap::new(),
             project_grid_columns: BTreeMap::new(),
             project_workspace: BTreeMap::new(),
+            quest_side_panels: BTreeMap::new(),
             problems_dock_height: None,
             map_view: MapViewState::default(),
             default_projects_folder: String::new(),

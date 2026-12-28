@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use bevel::{
-    Bevel, Canvas, Color, DockHost, DockPanel, DockSide, Handle, Image, Key as BevelKey, KeyEvent,
-    MouseButton, MouseEvent, MouseKind, Panel, Point, Rect, TimerId, Ui,
+    Bevel, Canvas, Color, DockHost, DockPanel, DockSide, Handle, Image, MouseButton, MouseEvent,
+    MouseKind, Panel, Point, Rect, TimerId, Ui,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{GraphicLayer, MapDocument, layer_fill_tile, map_height, map_width};
@@ -38,9 +38,8 @@ const CHUNK_WIDTH: i32 = 64;
 const CHUNK_HEIGHT: i32 = 32;
 /// Accessible name of the minimap canvas.
 pub const MINIMAP_ACCESSIBLE_NAME: &str = "Map Minimap";
-/// Tooltip and accessible description of the minimap canvas.
-pub const MINIMAP_HINT: &str =
-    "Overview of the whole map; click or drag, or press the arrow keys, to move the map view";
+/// Accessible description of the minimap canvas.
+pub const MINIMAP_HINT: &str = "Click or drag to move the map view";
 
 /// Canvas geometry of the fitted isometric (diamond) map bounding box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -373,7 +372,6 @@ pub fn build_dock(ui: &mut Ui<Msg>, dock: Handle<DockHost<Msg>>, map_key: &Key) 
         dock,
         DockPanel::new("Minimap")
             .id(MINIMAP_PANEL_ID)
-            .hint("Map overview with the current view area")
             .closable(false),
         DockSide::Right,
         body,
@@ -383,17 +381,9 @@ pub fn build_dock(ui: &mut Ui<Msg>, dock: Handle<DockHost<Msg>>, map_key: &Key) 
         Canvas::new()
             .align(bevel::Align::Client)
             .color(Color::rgb(0x181c20))
-            .focusable(true)
             .accessible_name(MINIMAP_ACCESSIBLE_NAME)
-            .hint(MINIMAP_HINT)
+            .accessible_description(MINIMAP_HINT)
             .on_mouse(|event| Some(Msg::Map(MapMsg::MinimapMouse { event })))
-            .on_key(|event| {
-                event.pressed.then(|| {
-                    Msg::Map(MapMsg::MinimapKey {
-                        event: event.clone(),
-                    })
-                })
-            })
             .on_resize(|size| Msg::Map(MapMsg::MinimapResize { size })),
     );
     MinimapDock {
@@ -715,50 +705,6 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, event: MouseEvent) {
     if let Some(tile) = tile {
         center_on_tile(app, ui, &map_key, tile);
     }
-}
-
-/// Handles keyboard navigation on the minimap canvas: arrow keys move the map
-/// view one tile at a time without changing zoom.
-pub fn handle_key(app: &mut App, ui: &mut Ui<Msg>, event: &KeyEvent) {
-    if !event.pressed {
-        return;
-    }
-    let delta = match event.key {
-        BevelKey::Left => (-1, 0),
-        BevelKey::Right => (1, 0),
-        BevelKey::Up => (0, -1),
-        BevelKey::Down => (0, 1),
-        _ => return,
-    };
-    let Some(map_key) = app.current_map_key(ui) else {
-        return;
-    };
-    let Some(center) = app
-        .documents
-        .iter()
-        .find(|document| document.key == crate::documents::DocKey::Map(map_key.clone()))
-        .and_then(|document| document.map.as_ref())
-        .map(|doc| doc.center)
-    else {
-        return;
-    };
-    let bounds = {
-        let Some(open) = app.open.as_ref() else {
-            return;
-        };
-        let Some(schema) = open.project.map_schema() else {
-            return;
-        };
-        let Some(map) = open.project.map_documents.get(&map_key) else {
-            return;
-        };
-        (map_width(map, schema), map_height(map, schema))
-    };
-    let tile = (
-        (center.0 + delta.0).clamp(0, bounds.0),
-        (center.1 + delta.1).clamp(0, bounds.1),
-    );
-    center_on_tile(app, ui, &map_key, tile);
 }
 
 fn center_on_tile(app: &mut App, ui: &mut Ui<Msg>, map_key: &Key, tile: (i32, i32)) {

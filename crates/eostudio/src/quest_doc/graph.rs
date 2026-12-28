@@ -136,6 +136,26 @@ struct EdgeRouteInfo {
     label_max_x: f32,
 }
 
+/// One resolved record name shown inside an edge label, with its character range in the
+/// full label text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphLink {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+    pub kind: RefKind,
+    pub key: String,
+}
+
+/// A screen-space link rectangle in the prepared graph canvas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphLinkHit {
+    pub rect: Rect,
+    pub kind: RefKind,
+    pub key: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphEdge {
     pub from: usize,
@@ -144,6 +164,8 @@ pub struct GraphEdge {
     pub label: String,
     /// Raw rule/action source text shown in the hover tooltip.
     pub raw: String,
+    /// Record names inside the label that behave like the text editor's reference links.
+    pub links: Vec<GraphLink>,
     /// Measured width of the wrapped label lines in logical pixels.
     label_width: i32,
 }
@@ -224,11 +246,13 @@ impl QuestGraph {
                     continue;
                 };
                 let label_width = measured_label_width(&target.label, measure);
+                let links = attach_links(&target.label, &target.links);
                 let edge = GraphEdge {
                     from,
                     to,
                     label: target.label,
                     raw: target.raw,
+                    links,
                     label_width,
                 };
                 if !edges.iter().any(|existing| {
@@ -909,6 +933,124 @@ struct Transition {
     target: String,
     label: String,
     raw: String,
+    links: Vec<RawLink>,
+}
+
+type RawLink = (String, RefKind, String);
+
+/// Finds the display text of every resolved reference argument inside a finished label.
+fn attach_links(label: &str, raw_links: &[RawLink]) -> Vec<GraphLink> {
+    let mut out = Vec::new();
+    let mut search_from = 0usize;
+    for (text, kind, key) in raw_links {
+        if text.is_empty() {
+            continue;
+        }
+        let found = label
+            .get(search_from..)
+            .and_then(|rest| rest.find(text).map(|offset| search_from + offset))
+            .or_else(|| label.find(text));
+        let Some(byte_start) = found else {
+            continue;
+        };
+        let start = label[..byte_start].chars().count();
+        let end = start + text.chars().count();
+        if end <= start {
+            continue;
+        }
+        if !out
+            .iter()
+            .any(|link: &GraphLink| link.start == start && link.end == end)
+        {
+            out.push(GraphLink {
+                start,
+                end,
+                text: text.clone(),
+                kind: *kind,
+                key: key.clone(),
+            });
+        }
+        search_from = byte_start + text.len();
+    }
+    out.sort_by_key(|link| link.start);
+    out
+}
+
+fn collect_call_links(
+    call: &Call,
+    role: eostudio_quest::CallKind,
+    project: Option<&Project>,
+    env: Option<&dyn QuestEnv>,
+    out: &mut Vec<RawLink>,
+) {
+    let Some(env) = env else {
+        return;
+    };
+    for (index, arg) in call.args.iter().enumerate() {
+        let param = env
+            .catalog()
+            .entry(role, &call.name)
+            .and_then(|entry| entry.param(index))
+            .map(|param| param.ty);
+        match &arg.value {
+            ArgValue::Ref(reference) => {
+                let param = param.unwrap_or_else(|| ParamType::from_ref_kind(reference.kind));
+                let display = display_ref(reference, param, Some(env));
+                out.push((display, reference.kind, reference.key.clone()));
+            }
+            ArgValue::Int(id) => {
+                let Some(param) = param else {
+                    continue;
+                };
+                if !param.is_reference() {
+                    continue;
+                }
+                if let Some(reference) = env.format_ref(param, *id) {
+                    let display = display_ref(&reference, param, Some(env));
+                    out.push((display, reference.kind, reference.key.clone()));
+                } else if param == ParamType::Npc
+                    && let Some(project) = project
+                    && let Ok(id_u32) = u32::try_from(*id)
+                    && let Some(key) = project
+                        .lock
+                        .table("npcs")
+                        .and_then(|lock| lock.key_of(id_u32))
+                {
+                    let display = resolve_npc_record_id(*id, Some(project), Some(env))
+                        .unwrap_or_else(|| key.as_str().to_owned());
+                    out.push((display, RefKind::Npc, key.as_str().to_owned()));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn entry_links(
+    entry: &eostudio_quest::Entry,
+    project: Option<&Project>,
+    env: Option<&dyn QuestEnv>,
+) -> Vec<RawLink> {
+    let mut out = Vec::new();
+    if let Some(condition) = &entry.condition {
+        collect_call_links(
+            condition,
+            eostudio_quest::CallKind::Rule,
+            project,
+            env,
+            &mut out,
+        );
+    }
+    if let RuleAction::Call(call) = &entry.action {
+        collect_call_links(
+            call,
+            eostudio_quest::CallKind::Action,
+            project,
+            env,
+            &mut out,
+        );
+    }
+    out
 }
 
 fn span_text(source: &str, span: Span) -> String {
@@ -1287,11 +1429,13 @@ fn state_transitions(
     for entry in &state.entries {
         let label = entry_label(entry, project, env);
         let raw = entry_raw(source, entry);
+        let links = entry_links(entry, project, env);
         match &entry.action {
             RuleAction::Goto { target, .. } => out.push(Transition {
                 target: target.value.clone(),
                 label: label.clone(),
                 raw: raw.clone(),
+                links: links.clone(),
             }),
             RuleAction::Call(call) => match call.name.as_str() {
                 "setstate" => {
@@ -1300,6 +1444,7 @@ fn state_transitions(
                             target: target.value.clone(),
                             label: label.clone(),
                             raw: raw.clone(),
+                            links: links.clone(),
                         });
                     }
                 }
@@ -1309,6 +1454,7 @@ fn state_transitions(
                             target,
                             label: label.clone(),
                             raw: raw.clone(),
+                            links: links.clone(),
                         });
                     }
                 }
@@ -1318,6 +1464,7 @@ fn state_transitions(
                             target,
                             label: label.clone(),
                             raw: raw.clone(),
+                            links: links.clone(),
                         });
                     }
                 }
@@ -1602,6 +1749,8 @@ pub struct PreparedGraph {
     empty: bool,
     edges: Vec<EdgePaint>,
     pub(crate) labels: Vec<LabelPaint>,
+    /// Screen-space reference links in the edge labels.
+    pub(crate) links: Vec<GraphLinkHit>,
     nodes: Vec<NodePaint>,
 }
 
@@ -1625,6 +1774,7 @@ pub fn prepare(
             empty: true,
             edges: Vec::new(),
             labels: Vec::new(),
+            links: Vec::new(),
             nodes: Vec::new(),
         };
     }
@@ -1746,6 +1896,7 @@ pub fn prepare(
             || node_rects.iter().any(|other| rects_overlap(rect, *other))
     };
     let mut label_paints = Vec::new();
+    let mut link_paints = Vec::new();
     for (edge_index, label, space) in labels {
         if zoom < 0.18 {
             continue;
@@ -1841,9 +1992,26 @@ pub fn prepare(
         label_paints.push(LabelPaint {
             edge: edge_index,
             rect,
-            lines,
+            lines: lines.clone(),
             highlighted: hover_edge == Some(edge_index),
         });
+        for link in &graph.edges[edge_index].links {
+            for (line_index, line) in lines.iter().enumerate() {
+                let Some(byte) = line.find(&link.text) else {
+                    continue;
+                };
+                let prefix_width = measure(&line[..byte], false);
+                let width = measure(&link.text, false).max(1);
+                let x = rect.x + 2 + prefix_width;
+                let y = rect.y + 1 + line_index as i32 * LABEL_LINE_HEIGHT;
+                link_paints.push(GraphLinkHit {
+                    rect: Rect::new(x, y, width, LABEL_LINE_HEIGHT),
+                    kind: link.kind,
+                    key: link.key.clone(),
+                    text: link.text.clone(),
+                });
+            }
+        }
     }
 
     PreparedGraph {
@@ -1857,6 +2025,7 @@ pub fn prepare(
             })
             .collect(),
         labels: label_paints,
+        links: link_paints,
         nodes,
     }
 }
@@ -1961,6 +2130,23 @@ pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
                 },
             );
         }
+    }
+    for link in &paint.links {
+        let y = link
+            .rect
+            .bottom()
+            .saturating_sub(1)
+            .min(link.rect.y + link.rect.height);
+        let color = if link.rect.x >= 0 {
+            EDGE_HOVER
+        } else {
+            EDGE_LABEL
+        };
+        drawing.line(
+            Point::new(link.rect.x, y),
+            Point::new(link.rect.right(), y),
+            color,
+        );
     }
 }
 
