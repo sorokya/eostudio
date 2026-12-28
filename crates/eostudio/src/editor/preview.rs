@@ -10,8 +10,7 @@
 use std::cell::RefCell;
 
 use bevel::{
-    Anchors, Button, ComboBox, ComboStyle, Drawing, DropDownPanel, GroupBox, Handle, Label, Panel,
-    ScrollBox, Ui, Viewport,
+    Anchors, Button, ComboBox, ComboStyle, GroupBox, Handle, Label, Panel, ScrollBox, Ui, Viewport,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -34,7 +33,7 @@ use crate::documents::DocKey;
 use crate::editor::record::GROUP_X;
 use crate::iso_stage;
 use crate::msg::{Msg, PreviewMsg, PreviewPart};
-use crate::outfit::{self, OutfitSettings, OutfitSlot};
+use crate::outfit::OutfitSettings;
 
 pub const NPC_PREVIEW_WIDTH: u32 = 150;
 pub const NPC_PREVIEW_HEIGHT: u32 = 150;
@@ -193,13 +192,12 @@ pub struct ItemPreview {
     pub character_label: Handle<Label>,
     pub direction_label: Handle<Label>,
     pub direction_buttons: [Handle<Button<Msg>>; 4],
-    /// Pose controls and the Outfit... drop-down button below the preview group.
+    /// Pose controls and the Outfit... button below the preview group.
     pub controls_panel: Handle<Panel>,
     pub pose_label: Handle<Label>,
     pub pose_buttons: [Handle<Button<Msg>>; 5],
-    /// Drop-down panel holding gender, skin, hair, colour, the five worn pieces
-    /// and Clear.
-    pub outfit_panel: Handle<DropDownPanel<Msg>>,
+    /// Plain button opening the Preview Outfit dialog beside the preview.
+    pub outfit_button: Handle<Button<Msg>>,
     pub state: RefCell<ItemPreviewState>,
     ground_tile: Option<BitmapRef>,
     source: AppBitmapSource,
@@ -702,20 +700,6 @@ const ITEM_POSE_ROW_Y: i32 = 2;
 const ITEM_POSE_BUTTON_STEP: i32 = 60;
 const ITEM_POSE_BUTTON_WIDTH: i32 = 58;
 const ITEM_OUTFIT_BUTTON_BOUNDS: (i32, i32, i32, i32) = (342, ITEM_POSE_ROW_Y, 78, 21);
-const OUTFIT_PANEL_WIDTH: i32 = 400;
-const OUTFIT_PANEL_HEIGHT: i32 = 300;
-const OUTFIT_PANEL_LABEL_X: i32 = 8;
-const OUTFIT_PANEL_CONTROL_X: i32 = 112;
-const OUTFIT_PANEL_CONTROL_W: i32 = 272;
-const OUTFIT_PANEL_ROW_H: i32 = 22;
-const OUTFIT_GENDER_Y: i32 = 6;
-const OUTFIT_SKIN_Y: i32 = 32;
-const OUTFIT_HAIR_Y: i32 = 58;
-const OUTFIT_COLOUR_Y: i32 = 84;
-const OUTFIT_PIECES_TITLE_Y: i32 = 118;
-const OUTFIT_PIECES_Y: i32 = 138;
-const OUTFIT_PIECE_STEP: i32 = 24;
-const OUTFIT_CLEAR_Y: i32 = OUTFIT_PIECES_Y + 5 * OUTFIT_PIECE_STEP + 6;
 
 fn item_pose_frame(action: CharacterAction) -> u8 {
     match action {
@@ -733,7 +717,7 @@ fn pose_index(action: CharacterAction) -> usize {
 
 /// Hair style sheets present in the project's hair libraries (`gfx009`
 /// male, `gfx010` female), or a small default when neither has entries.
-fn hair_styles(project: &Project) -> Vec<u32> {
+pub(crate) fn hair_styles(project: &Project) -> Vec<u32> {
     let mut styles = Vec::new();
     for file in ["gfx009", "gfx010"] {
         let ids = project.gfx_ids(file);
@@ -1003,9 +987,9 @@ pub(crate) fn build_preview(
             let equipment = item_doll(project, record);
             let ground_tile = iso_stage::ground_tile(project, source);
 
-            // Pose controls and one Outfit... drop-down panel: the preview
-            // area keeps its old height while the panel holds gender, skin,
-            // hair, colour, the five worn pieces and Clear.
+            // Pose controls and one plain Outfit... button: the preview
+            // area keeps its old height; the button opens the Preview Outfit
+            // dialog beside the preview.
             let controls_y = y + ITEM_PREVIEW_GROUP_HEIGHT + 2;
             let controls_panel = ui.add(
                 scroll,
@@ -1055,21 +1039,13 @@ pub(crate) fn build_preview(
                 .try_into()
                 .unwrap_or_else(|_| unreachable!("five pose buttons"));
             let (outfit_x, outfit_y, outfit_w, outfit_h) = ITEM_OUTFIT_BUTTON_BOUNDS;
-            let outfit_panel = ui.add(
+            let outfit_button = ui.add(
                 controls_panel,
-                DropDownPanel::new("Outfit...")
-                    .panel_size(OUTFIT_PANEL_WIDTH, OUTFIT_PANEL_HEIGHT)
+                Button::new("Outfit...")
                     .bounds(outfit_x, outfit_y, outfit_w, outfit_h)
-                    .on_click({
-                        let doc = doc_key.clone();
-                        move |point| {
-                            Msg::Preview(PreviewMsg::ItemOutfitPanelClick {
-                                doc: doc.clone(),
-                                x: point.x,
-                                y: point.y,
-                            })
-                        }
-                    }),
+                    .on_click(Msg::Preview(PreviewMsg::ItemOutfitOpen {
+                        doc: doc_key.clone(),
+                    })),
             );
             let project_outfit = source.project_outfit();
             let initial = item_preview_appearance(source, project, Some(record), &project_outfit);
@@ -1086,7 +1062,7 @@ pub(crate) fn build_preview(
                 controls_panel,
                 pose_label,
                 pose_buttons,
-                outfit_panel,
+                outfit_button,
                 state: RefCell::new(ItemPreviewState {
                     direction: Direction::Down,
                     graphic,
@@ -1380,7 +1356,7 @@ fn equipment_with(doll: DollGraphic) -> Equipment {
     equipment
 }
 
-fn item_preview_appearance(
+pub(crate) fn item_preview_appearance(
     source: &AppBitmapSource,
     project: &Project,
     record: Option<&Record>,
@@ -1398,225 +1374,6 @@ fn item_preview_appearance(
         hair_style: appearance.hair_style.max(0),
         hair_color: appearance.hair_color.clamp(0, 9),
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OutfitPanelHit {
-    Gender,
-    Skin,
-    Hair,
-    HairColour,
-    Piece(OutfitSlot),
-    Clear,
-    None,
-}
-
-fn inside_rect(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
-    x >= rx && x < rx + rw && y >= ry && y < ry + rh
-}
-
-/// Which control in the Outfit... drop-down received a click at drawing-area
-/// coordinates.
-pub(crate) fn outfit_panel_hit(x: i32, y: i32) -> OutfitPanelHit {
-    if inside_rect(
-        x,
-        y,
-        OUTFIT_PANEL_CONTROL_X,
-        OUTFIT_GENDER_Y,
-        OUTFIT_PANEL_CONTROL_W,
-        OUTFIT_PANEL_ROW_H,
-    ) {
-        return OutfitPanelHit::Gender;
-    }
-    if inside_rect(
-        x,
-        y,
-        OUTFIT_PANEL_CONTROL_X,
-        OUTFIT_SKIN_Y,
-        OUTFIT_PANEL_CONTROL_W,
-        OUTFIT_PANEL_ROW_H,
-    ) {
-        return OutfitPanelHit::Skin;
-    }
-    if inside_rect(
-        x,
-        y,
-        OUTFIT_PANEL_CONTROL_X,
-        OUTFIT_HAIR_Y,
-        OUTFIT_PANEL_CONTROL_W,
-        OUTFIT_PANEL_ROW_H,
-    ) {
-        return OutfitPanelHit::Hair;
-    }
-    if inside_rect(
-        x,
-        y,
-        OUTFIT_PANEL_CONTROL_X,
-        OUTFIT_COLOUR_Y,
-        OUTFIT_PANEL_CONTROL_W,
-        OUTFIT_PANEL_ROW_H,
-    ) {
-        return OutfitPanelHit::HairColour;
-    }
-    for slot in OutfitSlot::ALL {
-        let y0 = OUTFIT_PIECES_Y + slot.index() as i32 * OUTFIT_PIECE_STEP;
-        if inside_rect(x, y, OUTFIT_PANEL_CONTROL_X, y0, OUTFIT_PANEL_CONTROL_W, 20) {
-            return OutfitPanelHit::Piece(slot);
-        }
-    }
-    if inside_rect(x, y, OUTFIT_PANEL_CONTROL_X, OUTFIT_CLEAR_Y, 80, 22) {
-        return OutfitPanelHit::Clear;
-    }
-    OutfitPanelHit::None
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_outfit_panel(
-    drawing: &mut Drawing,
-    scheme: &bevel::Scheme,
-    appearance: Appearance,
-    outfit: &OutfitSettings,
-    own_slot: Option<OutfitSlot>,
-    skin_count: i64,
-    piece_names: &[String; 5],
-) {
-    let box_text = |drawing: &mut Drawing, rect: bevel::Rect, text: &str, enabled: bool| {
-        let fill = if enabled {
-            scheme.window
-        } else {
-            scheme.button_face
-        };
-        let frame = if enabled {
-            scheme.window_frame
-        } else {
-            scheme.button_shadow
-        };
-        drawing.fill_rect(rect, fill);
-        drawing.frame_rect(rect, frame);
-        drawing.text(
-            bevel::Point::new(rect.x + 6, rect.y + 4),
-            text,
-            if enabled {
-                scheme.window_text
-            } else {
-                scheme.gray_text
-            },
-        );
-    };
-    let row = |drawing: &mut Drawing, label: &str, y: i32, text: &str, enabled: bool| {
-        drawing.text(
-            bevel::Point::new(OUTFIT_PANEL_LABEL_X, y + 5),
-            label,
-            scheme.window_text,
-        );
-        box_text(
-            drawing,
-            bevel::Rect::new(
-                OUTFIT_PANEL_CONTROL_X,
-                y,
-                OUTFIT_PANEL_CONTROL_W,
-                OUTFIT_PANEL_ROW_H,
-            ),
-            text,
-            enabled,
-        );
-    };
-    row(
-        drawing,
-        "Gender:",
-        OUTFIT_GENDER_Y,
-        if appearance.gender == Gender::Male {
-            "Male"
-        } else {
-            "Female"
-        },
-        true,
-    );
-    row(
-        drawing,
-        "Skin:",
-        OUTFIT_SKIN_Y,
-        &format!(
-            "Skin {}",
-            appearance.skin.clamp(0, skin_count.max(1) - 1) + 1
-        ),
-        true,
-    );
-    let hair_text = if appearance.hair_style <= 0 {
-        "No Hair".to_owned()
-    } else {
-        format!("Style {}", appearance.hair_style)
-    };
-    row(drawing, "Hair:", OUTFIT_HAIR_Y, &hair_text, true);
-    row(
-        drawing,
-        "Colour:",
-        OUTFIT_COLOUR_Y,
-        &format!("{}", appearance.hair_color.clamp(0, 9) + 1),
-        true,
-    );
-    drawing.bold_text(
-        bevel::Point::new(OUTFIT_PANEL_LABEL_X, OUTFIT_PIECES_TITLE_Y),
-        "Worn pieces",
-        scheme.window_text,
-    );
-    for slot in OutfitSlot::ALL {
-        let index = slot.index();
-        let y = OUTFIT_PIECES_Y + index as i32 * OUTFIT_PIECE_STEP;
-        drawing.text(
-            bevel::Point::new(OUTFIT_PANEL_LABEL_X, y + 4),
-            slot.label(),
-            scheme.window_text,
-        );
-        let own = own_slot == Some(slot);
-        let value = if own {
-            "this piece".to_owned()
-        } else if let Some(name) = piece_names.get(index).filter(|name| !name.is_empty()) {
-            name.clone()
-        } else {
-            "(none)".to_owned()
-        };
-        box_text(
-            drawing,
-            bevel::Rect::new(OUTFIT_PANEL_CONTROL_X, y, OUTFIT_PANEL_CONTROL_W, 20),
-            &value,
-            !own,
-        );
-    }
-    let clear_enabled = outfit != &OutfitSettings::default();
-    box_text(
-        drawing,
-        bevel::Rect::new(OUTFIT_PANEL_CONTROL_X, OUTFIT_CLEAR_Y, 80, 22),
-        "Clear",
-        clear_enabled,
-    );
-}
-
-fn update_item_outfit_panel(
-    ui: &mut Ui<Msg>,
-    preview: &ItemPreview,
-    project: &Project,
-    outfit: &OutfitSettings,
-    own_slot: Option<OutfitSlot>,
-    appearance: Appearance,
-) {
-    let names: [String; 5] = std::array::from_fn(|index| {
-        let slot = OutfitSlot::ALL[index];
-        if own_slot == Some(slot) {
-            return String::new();
-        }
-        outfit
-            .key(slot)
-            .and_then(|key| outfit::item_display_name(project, slot, key))
-            .unwrap_or_default()
-    });
-    let skin_count = i64::from(crate::gfx_preview::body_skins(&preview.source).max(1));
-    let scheme = ui.scheme().clone();
-    ui[preview.outfit_panel].draw(|drawing| {
-        draw_outfit_panel(
-            drawing, &scheme, appearance, outfit, own_slot, skin_count, &names,
-        );
-    });
 }
 
 fn refresh_item(
@@ -1637,9 +1394,6 @@ fn refresh_item(
     let appearance = item_preview_appearance(&preview.source, project, record, &outfit);
     let own_equipment = record.and_then(|record| item_doll(project, record));
     let equipment = outfit.equipment(project, own_equipment);
-    let own_slot = own_equipment
-        .and_then(|doll| doll.slot)
-        .and_then(OutfitSlot::from_equip_slot);
     let previews = record
         .map(|record| project.item_previews(record))
         .unwrap_or_else(|| vec![PreviewPane::Inventory, PreviewPane::Ground]);
@@ -1705,7 +1459,6 @@ fn refresh_item(
         ui[preview.controls_panel].set_visible(show_character);
     }
     if show_character {
-        update_item_outfit_panel(ui, preview, project, &outfit, own_slot, appearance);
         sync_direction_buttons(ui, &preview.direction_buttons, state.direction);
         let pose = pose_index(state.action);
         for (index, button) in preview.pose_buttons.iter().enumerate() {
@@ -2010,8 +1763,8 @@ impl RecordPreview {
                         ui,
                         panel,
                         0,
-                        "item outfit panel button",
-                        preview.outfit_panel,
+                        "item outfit button",
+                        preview.outfit_button,
                         violations,
                     );
                 }
@@ -2155,28 +1908,6 @@ pub fn refresh_preview(
 }
 
 /// Handles a preview control or animation-frame message for one record editor.
-/// The slot whose normal item picker a click inside the Outfit panel opens,
-/// unless it is the piece being edited (always shown).
-pub(crate) fn outfit_panel_pick_slot(
-    preview: &RecordPreview,
-    x: i32,
-    y: i32,
-) -> Option<OutfitSlot> {
-    let RecordPreview::Item(item) = preview else {
-        return None;
-    };
-    let OutfitPanelHit::Piece(slot) = outfit_panel_hit(x, y) else {
-        return None;
-    };
-    let own_slot = item
-        .state
-        .borrow()
-        .equipment
-        .and_then(|doll| doll.slot)
-        .and_then(OutfitSlot::from_equip_slot);
-    (own_slot != Some(slot)).then_some(slot)
-}
-
 pub fn handle_preview_message(
     ui: &mut Ui<Msg>,
     table: &str,
@@ -2259,49 +1990,15 @@ pub fn handle_preview_message(
                 refresh_preview(ui, table, key, preview, project);
             }
         }
-        PreviewMsg::ItemOutfitPick { .. } => {}
+        PreviewMsg::ItemOutfitPick { .. }
+        | PreviewMsg::ItemOutfitOpen { .. }
+        | PreviewMsg::ItemOutfitDialogClosed { .. }
+        | PreviewMsg::ItemOutfitPicked { .. }
+        | PreviewMsg::ItemOutfitPickCancelled { .. } => {}
         PreviewMsg::ItemOutfitClear { .. } => {
             if let RecordPreview::Item(item) = preview {
                 item.source.set_project_outfit(OutfitSettings::default());
                 refresh_preview(ui, table, key, preview, project);
-            }
-        }
-        PreviewMsg::ItemOutfitPanelClick { x, y, .. } => {
-            if let RecordPreview::Item(item) = preview {
-                let hit = outfit_panel_hit(*x, *y);
-                let old = item.source.project_outfit();
-                let mut outfit = old.clone();
-                let appearance = item.state.borrow().appearance;
-                match hit {
-                    OutfitPanelHit::Gender => {
-                        outfit.male = Some(appearance.gender != Gender::Male);
-                    }
-                    OutfitPanelHit::Skin => {
-                        let count = i64::from(crate::gfx_preview::body_skins(&item.source).max(1));
-                        outfit.skin = (appearance.skin + 1).rem_euclid(count);
-                    }
-                    OutfitPanelHit::Hair => {
-                        let mut choices = vec![0i64];
-                        choices.extend(hair_styles(project).into_iter().map(i64::from));
-                        let next = choices
-                            .iter()
-                            .position(|style| *style == appearance.hair_style)
-                            .map(|index| (index + 1) % choices.len())
-                            .unwrap_or(0);
-                        outfit.hair_style = choices[next];
-                    }
-                    OutfitPanelHit::HairColour => {
-                        outfit.hair_color = (appearance.hair_color + 1).rem_euclid(10);
-                    }
-                    OutfitPanelHit::Clear => {
-                        outfit = OutfitSettings::default();
-                    }
-                    OutfitPanelHit::Piece(_) | OutfitPanelHit::None => {}
-                }
-                if outfit != old {
-                    item.source.set_project_outfit(outfit);
-                    refresh_preview(ui, table, key, preview, project);
-                }
             }
         }
         PreviewMsg::SpellPlay { playing, .. } => {

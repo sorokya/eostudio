@@ -337,6 +337,8 @@ pub struct App {
     pub(crate) bulk_edit_dialog: Option<dialogs::bulk_edit::BulkEditDialog>,
     /// The Compare With picker dialog, when open.
     pub(crate) compare_pick: Option<dialogs::compare_pick::ComparePicker>,
+    /// The Preview Outfit dialog, when open.
+    pub(crate) outfit_dialog: Option<crate::outfit::OutfitDialog>,
     pub(crate) folder_pick: Option<dialogs::folder::FolderPick>,
     pub(crate) loss_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) build_state: crate::shell::build::BuildState,
@@ -632,6 +634,7 @@ impl Application for App {
             schema_update_dialog: None,
             bulk_edit_dialog: None,
             compare_pick: None,
+            outfit_dialog: None,
             folder_pick: None,
             loss_file_dialog: None,
             build_state: crate::shell::build::BuildState::new(),
@@ -2877,6 +2880,9 @@ impl App {
             ui.close(picker.form);
         }
         if let Some(dialog) = self.quest_translate_dialog.take() {
+            ui.close(dialog.form);
+        }
+        if let Some(dialog) = self.outfit_dialog.take() {
             ui.close(dialog.form);
         }
         self.close_bulk_edit_dialog(ui);
@@ -9293,22 +9299,25 @@ impl App {
     }
 
     fn handle_preview_message(&mut self, ui: &mut Ui<Msg>, message: PreviewMsg) {
-        if let PreviewMsg::ItemOutfitPick { doc, slot } = &message {
-            crate::outfit::open_outfit_picker(self, ui, doc, *slot);
+        if let PreviewMsg::ItemOutfitOpen { doc } = &message {
+            crate::outfit::open_outfit_dialog(self, ui, doc);
             return;
         }
-        if let PreviewMsg::ItemOutfitPanelClick { doc, x, y } = &message {
-            let slot = self
-                .documents
-                .iter()
-                .find(|document| &document.key == doc)
-                .and_then(|document| document.editor.as_ref())
-                .and_then(|editor| editor.preview.as_ref())
-                .and_then(|preview| preview::outfit_panel_pick_slot(preview, *x, *y));
-            if let Some(slot) = slot {
-                crate::outfit::open_outfit_picker(self, ui, doc, slot);
-                return;
-            }
+        if let PreviewMsg::ItemOutfitDialogClosed { doc } = &message {
+            crate::outfit::close_outfit_dialog(self, ui, doc);
+            return;
+        }
+        if let PreviewMsg::ItemOutfitPick { doc, slot } = &message {
+            crate::outfit::open_outfit_dialog_picker(self, ui, doc, *slot);
+            return;
+        }
+        if let PreviewMsg::ItemOutfitPicked { doc, row } = &message {
+            crate::outfit::pick_outfit_dialog_row(self, ui, doc, *row);
+            return;
+        }
+        if let PreviewMsg::ItemOutfitPickCancelled { doc } = &message {
+            crate::outfit::cancel_outfit_dialog_picker(self, ui, doc);
+            return;
         }
         let outfit_changed = crate::outfit::preview_message_changes_outfit(&message);
         let doc = message.doc().clone();

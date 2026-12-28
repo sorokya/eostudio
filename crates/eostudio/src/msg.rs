@@ -1337,20 +1337,31 @@ pub enum PreviewMsg {
         doc: DocKey,
         action: CharacterAction,
     },
-    /// Open the normal record picker for one outfit slot.
+    /// Open the Preview Outfit dialog beside the item preview.
+    ItemOutfitOpen {
+        doc: DocKey,
+    },
+    /// The Preview Outfit dialog closed (Close, Escape or Enter).
+    ItemOutfitDialogClosed {
+        doc: DocKey,
+    },
+    /// Open the record picker for one worn piece in the Preview Outfit dialog.
     ItemOutfitPick {
         doc: DocKey,
         slot: OutfitSlot,
     },
+    /// A record row was picked in the Preview Outfit dialog's piece picker.
+    ItemOutfitPicked {
+        doc: DocKey,
+        row: usize,
+    },
+    /// The Preview Outfit dialog's piece picker was cancelled.
+    ItemOutfitPickCancelled {
+        doc: DocKey,
+    },
     /// Clear the saved outfit and return to the edited piece alone.
     ItemOutfitClear {
         doc: DocKey,
-    },
-    /// A click inside the Outfit... drop-down panel (panel-local coordinates).
-    ItemOutfitPanelClick {
-        doc: DocKey,
-        x: i32,
-        y: i32,
     },
     SpellPlay {
         doc: DocKey,
@@ -1389,9 +1400,12 @@ impl PreviewMsg {
             | Self::ItemHair { doc, .. }
             | Self::ItemHairColour { doc, .. }
             | Self::ItemAction { doc, .. }
+            | Self::ItemOutfitOpen { doc, .. }
+            | Self::ItemOutfitDialogClosed { doc, .. }
             | Self::ItemOutfitPick { doc, .. }
+            | Self::ItemOutfitPicked { doc, .. }
+            | Self::ItemOutfitPickCancelled { doc, .. }
             | Self::ItemOutfitClear { doc, .. }
-            | Self::ItemOutfitPanelClick { doc, .. }
             | Self::SpellPlay { doc, .. }
             | Self::SpellLoop { doc, .. }
             | Self::CurveAllocation { doc, .. }

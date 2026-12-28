@@ -78,11 +78,6 @@ pub enum PickerValueKind {
     Lookup {
         apply_all: bool,
     },
-    /// An equipment-preview outfit slot: the chosen item key (or `None` for
-    /// "(none)") goes to the project outfit, not to a record field.
-    Outfit {
-        slot: OutfitSlot,
-    },
 }
 
 /// A case-driven reference presentation override. `table` names the table to
@@ -1046,47 +1041,6 @@ impl RecordPicker {
         ui[self.pick].select(selected);
     }
 
-    /// Opens the normal item picker filtered to one equipment slot, preselected
-    /// to the slot's current outfit item.
-    #[allow(clippy::too_many_arguments)]
-    pub fn open_outfit(
-        &mut self,
-        ui: &mut Ui<Msg>,
-        project: &Project,
-        service: Option<&ThumbService>,
-        doc: DocKey,
-        slot: OutfitSlot,
-        current: Option<&Key>,
-        anchor: Rect,
-    ) {
-        let (entries, rows) = build_outfit_picker_rows(project, slot, service);
-        let selected = current
-            .and_then(|key| {
-                entries
-                    .iter()
-                    .position(|entry| entry.key.as_ref() == Some(key))
-            })
-            .or(Some(0));
-        ui[self.pick].set_rows(rows);
-        ui.open_pick_list(self.pick, anchor);
-        ui[self.pick].set_filter("");
-        if let Some(index) = selected {
-            ui[self.pick].select(Some(index));
-        }
-        self.session = Some(PickerSession {
-            doc,
-            path: FieldPath::default(),
-            base: entries.clone(),
-            entries,
-            value_kind: PickerValueKind::Outfit { slot },
-            table: "items".to_owned(),
-            filter: String::new(),
-            lookup: None,
-            allow_create: false,
-            attach: None,
-        });
-    }
-
     /// Takes the active session after a pick or cancel.
     pub fn take_session(&mut self) -> Option<PickerSession> {
         self.session.take()
@@ -1118,7 +1072,7 @@ impl RecordPicker {
     }
 }
 
-fn build_outfit_picker_rows(
+pub(crate) fn build_outfit_picker_rows(
     project: &Project,
     slot: OutfitSlot,
     service: Option<&ThumbService>,
@@ -1554,16 +1508,6 @@ impl App {
                 let Some(session) = self.ref_ui.picker.take_session() else {
                     return;
                 };
-                if let PickerValueKind::Outfit { slot } = &session.value_kind {
-                    let slot = *slot;
-                    let key = session
-                        .entries
-                        .get(index)
-                        .and_then(|entry| entry.key.clone());
-                    self.ref_ui.picker.close(ui);
-                    outfit::pick_outfit_slot(self, ui, slot, key);
-                    return;
-                }
                 let Some(entry) = session.entries.get(index) else {
                     return;
                 };
@@ -1609,7 +1553,6 @@ impl App {
                         None => Value::Int(0),
                     },
                     PickerValueKind::Lookup { .. } => Value::Int(entry.value.unwrap_or(0)),
-                    PickerValueKind::Outfit { .. } => Value::Ref(RefValue::None),
                 };
                 if matches!(session.doc, DocKey::Map(_)) {
                     if let PickerValueKind::Lookup { apply_all } = &session.value_kind {
@@ -1677,10 +1620,6 @@ impl App {
                 let Some(session) = self.ref_ui.picker.take_session() else {
                     return;
                 };
-                if matches!(&session.value_kind, PickerValueKind::Outfit { .. }) {
-                    self.ref_ui.picker.close(ui);
-                    return;
-                }
                 let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
                 if let Some(grid_path) = grid_path {
                     self.focus_grid_for_doc(ui, &session.doc, &grid_path);
@@ -1726,6 +1665,7 @@ impl App {
                     if let Some(picker) = self.gfx_picker.as_mut() {
                         crate::editor::gfx_picker::apply_thumb_ready(ui, picker, &key, &image);
                     }
+                    crate::outfit::apply_outfit_thumb_ready(self, ui, &key, &image);
                 }
             }
         }
@@ -2065,10 +2005,7 @@ impl App {
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
-        if matches!(
-            session.value_kind,
-            PickerValueKind::Lookup { .. } | PickerValueKind::Outfit { .. }
-        ) {
+        if matches!(session.value_kind, PickerValueKind::Lookup { .. }) {
             status::set_message(ui, self.status, "Create is not available in this list");
             return;
         }
@@ -2091,7 +2028,7 @@ impl App {
                 };
                 Value::Int(i64::from(id))
             }
-            PickerValueKind::Lookup { .. } | PickerValueKind::Outfit { .. } => return,
+            PickerValueKind::Lookup { .. } => return,
         };
         let prefix = vec![create];
         let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
