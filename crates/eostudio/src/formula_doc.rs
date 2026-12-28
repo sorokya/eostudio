@@ -51,6 +51,8 @@ pub struct FormulaDoc {
     /// Clickable list of formula variables and functions with their meanings.
     pub catalog_group: Handle<GroupBox>,
     pub catalog_list: Handle<ListView<Msg>>,
+    /// Ordered clickable helper rows for the selected formula: `(name, function, meaning)`.
+    pub catalog_symbols: Vec<(String, bool, String)>,
     /// Level comparison of the default and edited formula.
     pub levels_group: Handle<GroupBox>,
     pub levels_grid: Handle<Grid<Msg>>,
@@ -58,10 +60,29 @@ pub struct FormulaDoc {
     pub height: i32,
 }
 
-/// One clickable entry in the formula helper list.
-fn formula_symbols() -> Vec<(String, String, String, bool)> {
+/// One clickable entry in the formula helper list: `(usage, name, meaning, function)`.
+/// Variables received by the selected formula come first.
+fn formula_symbols(field: Option<&FormulaField>) -> Vec<(String, String, String, bool)> {
     let mut out = Vec::new();
+    let received = field.and_then(formulas::received_variables);
+    if let Some(received) = received {
+        for name in received {
+            if let Some((_, description)) =
+                formulas::VARIABLES.iter().find(|(known, _)| known == name)
+            {
+                out.push((
+                    (*name).to_owned(),
+                    (*name).to_owned(),
+                    (*description).to_owned(),
+                    false,
+                ));
+            }
+        }
+    }
     for (name, description) in formulas::VARIABLES {
+        if received.is_some_and(|received| received.contains(name)) {
+            continue;
+        }
         out.push((
             (*name).to_owned(),
             (*name).to_owned(),
@@ -78,6 +99,17 @@ fn formula_symbols() -> Vec<(String, String, String, bool)> {
         ));
     }
     out
+}
+
+fn catalog_items(symbols: &[(String, String, String, bool)]) -> Vec<ListItem> {
+    symbols
+        .iter()
+        .map(|(usage, _name, meaning, _function)| {
+            ListItem::new(usage.clone())
+                .subitem(meaning.clone())
+                .hint(meaning.clone())
+        })
+        .collect()
 }
 
 fn completion_source()
@@ -270,19 +302,9 @@ pub fn build_formula_document(
         scroll,
         GroupBox::new("Variables and Functions").bounds(0, 0, 280, 160),
     );
-    let symbols_info = formula_symbols();
-    let symbols: Vec<(String, bool)> = symbols_info
-        .iter()
-        .map(|(_, name, _, function)| (name.clone(), *function))
-        .collect();
-    let catalog_items: Vec<ListItem> = symbols_info
-        .iter()
-        .map(|(usage, _name, meaning, _function)| {
-            ListItem::new(usage.clone())
-                .subitem(meaning.clone())
-                .hint(meaning.clone())
-        })
-        .collect();
+    let initial_field = items.get(selected).map(|(field, _)| field);
+    let initial_symbols = formula_symbols(initial_field);
+    let initial_catalog = catalog_items(&initial_symbols);
     let catalog_list = ui.add(
         catalog_group,
         ListView::new()
@@ -294,29 +316,32 @@ pub fn build_formula_document(
             .hint("Click a name to insert it at the caret")
             .column(Column::new("Name").width(110))
             .column(Column::new("Meaning"))
-            .items(catalog_items)
+            .items(initial_catalog)
             .bounds(8, GROUP_INSET, 264, 134)
+            .on_change({
+                let doc = doc.clone();
+                move |row| {
+                    Msg::Formula(FormulaMsg::CatalogSelected {
+                        doc: doc.clone(),
+                        row: row.unwrap_or(0),
+                    })
+                }
+            })
             .on_click({
                 let doc = doc.clone();
-                let symbols = symbols.clone();
                 move |row| {
-                    let (name, function) = symbols.get(row).cloned().unwrap_or_default();
-                    Msg::Formula(FormulaMsg::InsertSymbol {
+                    Msg::Formula(FormulaMsg::InsertCatalog {
                         doc: doc.clone(),
-                        name,
-                        function,
+                        row,
                     })
                 }
             })
             .on_activate({
                 let doc = doc.clone();
-                let symbols = symbols.clone();
                 move |row| {
-                    let (name, function) = symbols.get(row).cloned().unwrap_or_default();
-                    Msg::Formula(FormulaMsg::InsertSymbol {
+                    Msg::Formula(FormulaMsg::InsertCatalog {
                         doc: doc.clone(),
-                        name,
-                        function,
+                        row,
                     })
                 }
             }),
@@ -358,6 +383,10 @@ pub fn build_formula_document(
         reset_samples_button,
         catalog_group,
         catalog_list,
+        catalog_symbols: initial_symbols
+            .iter()
+            .map(|(_, name, meaning, function)| (name.clone(), *function, meaning.clone()))
+            .collect(),
         levels_group,
         levels_grid,
         width: 780,
@@ -435,8 +464,11 @@ pub fn layout_formula_doc(ui: &mut Ui<Msg>, doc: &FormulaDoc, width: i32, height
 
     // Below: clickable variable/function list beside the level comparison table.
     let bottom_y = body_top + top_h + gap;
-    let left_w = ((width - CONTENT_X * 2 - gap) * 42 / 100).clamp(200, 420);
-    let right_w = (width - CONTENT_X * 2 - gap - left_w).max(180);
+    let bottom_w = width - CONTENT_X * 2 - gap;
+    let left_w = (bottom_w * 54 / 100)
+        .clamp(380, 640)
+        .min((bottom_w - 300).max(200));
+    let right_w = (bottom_w - left_w).max(180);
     ui[doc.catalog_group].set_bounds(CONTENT_X, bottom_y, left_w, bottom_h);
     ui[doc.levels_group].set_bounds(CONTENT_X + left_w + gap, bottom_y, right_w, bottom_h);
     let catalog_inner_w = (left_w - 16).max(100);
@@ -647,6 +679,16 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
         doc.items = project.formulas.items();
     }
     if let Some((field, _)) = doc.items.get(doc.selected).cloned() {
+        let symbols = formula_symbols(Some(&field));
+        let updated: Vec<(String, bool, String)> = symbols
+            .iter()
+            .map(|(_, name, meaning, function)| (name.clone(), *function, meaning.clone()))
+            .collect();
+        if doc.catalog_symbols != updated {
+            doc.catalog_symbols = updated;
+            let items = catalog_items(&symbols);
+            ui[doc.catalog_list].set_items(items);
+        }
         let name = crate::display::formula_label(&field);
         ui[doc.reset_button].set_hint(format!("Restore the default expression for {name}"));
         let expr = project.formulas.get(&field).unwrap_or("").to_owned();
@@ -891,6 +933,41 @@ impl App {
                     if let Some(open) = self.open.as_ref() {
                         refresh_formula_doc(ui, formula_doc, &open.project);
                     }
+                }
+            }
+            FormulaMsg::InsertCatalog { doc, row } => {
+                let Some((name, function, _meaning)) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.formula.as_ref())
+                    .and_then(|formula| formula.catalog_symbols.get(row))
+                    .cloned()
+                else {
+                    return;
+                };
+                self.handle_formula_message(
+                    ui,
+                    FormulaMsg::InsertSymbol {
+                        doc,
+                        name,
+                        function,
+                    },
+                );
+            }
+            FormulaMsg::CatalogSelected { doc, row } => {
+                let Some(meaning) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.formula.as_ref())
+                    .and_then(|formula| formula.catalog_symbols.get(row))
+                    .map(|(_, _, meaning)| meaning.clone())
+                else {
+                    return;
+                };
+                if !meaning.is_empty() {
+                    status::set_message(ui, self.status, meaning);
                 }
             }
             FormulaMsg::InsertSymbol {

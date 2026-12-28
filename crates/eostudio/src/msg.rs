@@ -581,6 +581,16 @@ pub enum FormulaMsg {
         name: String,
         function: bool,
     },
+    /// A helper-list row was clicked; insert the row for the selected formula.
+    InsertCatalog {
+        doc: DocKey,
+        row: usize,
+    },
+    /// A helper-list row was selected; show its full meaning in the status bar.
+    CatalogSelected {
+        doc: DocKey,
+        row: usize,
+    },
 }
 
 /// Resource-level graphics actions in a graphics document.
@@ -1635,6 +1645,12 @@ pub enum StringsMsg {
         doc: DocKey,
         text: String,
     },
+    /// One part (0 title, 1 message) of the selected target row changed.
+    DetailPartChanged {
+        doc: DocKey,
+        part: usize,
+        text: String,
+    },
     /// Clear the selected row's text across every language, keeping the row.
     Clear {
         doc: DocKey,
@@ -1682,6 +1698,17 @@ pub enum StringsMsg {
     UntranslatedFilter {
         doc: DocKey,
         checked: bool,
+    },
+    /// Show every language column instead of only the source and translation.
+    AllLanguages {
+        doc: DocKey,
+        checked: bool,
+    },
+    /// The detail pane's client size changed (document resize or splitter drag).
+    DetailResize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
     },
     /// Ctrl+Enter in the translation editor: save and go to the next missing one.
     TranslateNext {

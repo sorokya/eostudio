@@ -161,6 +161,7 @@ pub enum FormulaDiagnosticKind {
     Syntax,
     UnknownVariable,
     UnknownFunction,
+    UnexpectedVariable,
 }
 
 /// Checks that an expression parses and only names known variables and functions.
@@ -200,6 +201,133 @@ pub fn check_expression(source: &str) -> Vec<FormulaDiagnostic> {
             });
         }
     }
+    out
+}
+
+/// The variables a formula receives in its server evaluation context, or
+/// `None` when the sources do not define a context for that formula.
+///
+/// These come from the original server's calculations (`docs/combat.md` §1-§5)
+/// and the sample inputs in the Formulas editor. The lists are intentionally
+/// conservative: a formula not covered there gets no context check.
+pub fn received_variables(field: &FormulaField) -> Option<&'static [&'static str]> {
+    const STAT_GROUP: &[&str] = &[
+        "adj_str",
+        "adj_int",
+        "adj_wis",
+        "adj_agi",
+        "adj_con",
+        "adj_cha",
+        "stat_group",
+        "parent_type",
+    ];
+    const EQUIP_SLOTS: &[&str] = &[
+        "accessory_min_damage",
+        "armor_min_damage",
+        "armlet1_min_damage",
+        "armlet2_min_damage",
+        "belt_min_damage",
+        "boots_min_damage",
+        "bracer1_min_damage",
+        "bracer2_min_damage",
+        "gloves_min_damage",
+        "hat_min_damage",
+        "necklace_min_damage",
+        "ring1_min_damage",
+        "ring2_min_damage",
+        "shield_min_damage",
+        "weapon_min_damage",
+    ];
+    const MAX_HP: &[&str] = &["base_hp", "level", "adj_con", "equip_bonus_hp"];
+    const MAX_TP: &[&str] = &["base_tp", "level", "adj_int", "adj_wis", "equip_bonus_tp"];
+    const MAX_SP: &[&str] = &["base_sp", "level", "adj_con"];
+    const LEVEL_UP_HP: &[&str] = &["base_hp", "level"];
+    const LEVEL_UP_TP: &[&str] = &["base_tp"];
+    const LEVEL_UP_SP: &[&str] = &["base_sp", "level"];
+    const EXP_TO_LEVEL: &[&str] = &["level"];
+    const HP_REGEN: &[&str] = &["max_hp", "sitting"];
+    const TP_REGEN: &[&str] = &["max_tp", "sitting"];
+    const NPC_REGEN: &[&str] = &["npc_max_hp"];
+    const HP_DRAIN: &[&str] = &["max_hp"];
+    const TP_DRAIN: &[&str] = &["max_tp"];
+    const SPIKE_DAMAGE: &[&str] = &["max_hp"];
+    const HIT_RATE: &[&str] = &["accuracy", "target_evade", "factor"];
+    const ARMOR_PEN: &[&str] = &["avg_damage", "target_armor", "factor"];
+    const DAMAGE: &[&str] = &["hit", "armor_pen", "min_damage", "max_damage"];
+    const BACK_BONUS: &[&str] = &["damage"];
+    const ELEMENT_SCORE: &[&str] = &["element_power", "atk_power", "target_value"];
+    const ELEMENT_MULT: &[&str] = &[
+        "element",
+        "atk_power",
+        "element_power",
+        "target_value",
+        "element_score",
+    ];
+    const ELEMENT_TARGET_INDEX: &[&str] = &["element"];
+    const NPC_ATTACK_HIT_RATE: &[&str] = &["player_sitting", "player_on_chair", "armor_pen"];
+    const SPELL_HEAL: &[&str] = &["target_max_hp", "target_hp", "spell_hp_heal"];
+    const CAST_TIMESTAMP: &[&str] = &["spell_cast_time", "request_client_tick"];
+    const NPC_EXP_SHARE: &[&str] = &["members", "experience"];
+
+    match field {
+        FormulaField::Named(name) => Some(match name.as_str() {
+            "hp" => MAX_HP,
+            "tp" => MAX_TP,
+            "sp" => MAX_SP,
+            "max_weight" => &["adj_str"],
+            "weight_limit" => &["max_weight"],
+            "level_up_hp" => LEVEL_UP_HP,
+            "level_up_tp" => LEVEL_UP_TP,
+            "level_up_sp" => LEVEL_UP_SP,
+            "exp_to_level" => EXP_TO_LEVEL,
+            "hp_regen" => HP_REGEN,
+            "tp_regen" => TP_REGEN,
+            "npc_regen" => NPC_REGEN,
+            "hp_drain" => HP_DRAIN,
+            "tp_drain" => TP_DRAIN,
+            "spike_damage" => SPIKE_DAMAGE,
+            "equip_min_damage" => EQUIP_SLOTS,
+            "hit_rate" => HIT_RATE,
+            "armor_pen" => ARMOR_PEN,
+            "damage" => DAMAGE,
+            "back_bonus" => BACK_BONUS,
+            "element_score" => ELEMENT_SCORE,
+            "element_mult" => ELEMENT_MULT,
+            "element_target_index" => ELEMENT_TARGET_INDEX,
+            "npc_attack_hit_rate" => NPC_ATTACK_HIT_RATE,
+            "spell_heal" => SPELL_HEAL,
+            "cast_timestamp" => CAST_TIMESTAMP,
+            "npc_exp_share" => NPC_EXP_SHARE,
+            _ => return None,
+        }),
+        FormulaField::StatGroup { .. } => Some(STAT_GROUP),
+    }
+}
+
+/// Like [`check_expression`], and also reports known variables that the
+/// formula's evaluation context does not receive as `UnexpectedVariable`.
+pub fn check_expression_for(field: &FormulaField, source: &str) -> Vec<FormulaDiagnostic> {
+    let mut out = check_expression(source);
+    let Some(received) = received_variables(field) else {
+        return out;
+    };
+    let Ok(parsed) = Expr::parse(source) else {
+        return out;
+    };
+    for reference in parsed.references() {
+        if reference.function || !is_known_variable(&reference.name) {
+            continue;
+        }
+        if !received.contains(&reference.name.as_str()) {
+            out.push(FormulaDiagnostic {
+                pos: reference.pos,
+                len: reference.len,
+                kind: FormulaDiagnosticKind::UnexpectedVariable,
+                message: format!("this formula does not receive {}", reference.name),
+            });
+        }
+    }
+    out.sort_by_key(|issue| issue.pos);
     out
 }
 
@@ -810,6 +938,32 @@ pub const VARIABLES: &[(&str, &str)] = &[
     ("target_max_hp", "Target maximum hit points."),
     ("target_value", "Target value from the element calculation."),
     ("tp", "Current technique points."),
+    (
+        "accessory_min_damage",
+        "Minimum damage of the equipped accessory.",
+    ),
+    ("armor_min_damage", "Minimum damage of the equipped armor."),
+    ("armlet1_min_damage", "Minimum damage of the first armlet."),
+    ("armlet2_min_damage", "Minimum damage of the second armlet."),
+    ("belt_min_damage", "Minimum damage of the equipped belt."),
+    ("boots_min_damage", "Minimum damage of the equipped boots."),
+    ("bracer1_min_damage", "Minimum damage of the first bracer."),
+    ("bracer2_min_damage", "Minimum damage of the second bracer."),
+    (
+        "gloves_min_damage",
+        "Minimum damage of the equipped gloves.",
+    ),
+    ("hat_min_damage", "Minimum damage of the equipped hat."),
+    (
+        "necklace_min_damage",
+        "Minimum damage of the equipped necklace.",
+    ),
+    ("ring1_min_damage", "Minimum damage of the first ring."),
+    ("ring2_min_damage", "Minimum damage of the second ring."),
+    (
+        "shield_min_damage",
+        "Minimum damage of the equipped shield.",
+    ),
     (
         "weapon_min_damage",
         "Minimum damage of the equipped weapon.",

@@ -2018,6 +2018,7 @@ pub fn problem_category(code: &str) -> String {
         WORD_FILTER_DELIMITER => "Invalid word entry",
         eostudio_core::validate::FORMULA_UNREADABLE => "Formula can't be read",
         eostudio_core::validate::FORMULA_UNKNOWN_NAME => "Unknown formula name",
+        eostudio_core::validate::FORMULA_UNEXPECTED_VARIABLE => "Formula does not receive variable",
         "schema-error" => "Schema error",
         other => {
             let text = other.replace(['_', '-'], " ");

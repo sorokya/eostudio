@@ -42,6 +42,8 @@ pub const WORD_FILTER_DELIMITER: &str = "word-filter-delimiter";
 pub const FORMULA_UNREADABLE: &str = "formula-unreadable";
 /// The stable code for a formula that names an unknown variable or function.
 pub const FORMULA_UNKNOWN_NAME: &str = "formula-unknown-name";
+/// The stable code for a known variable that this formula does not receive.
+pub const FORMULA_UNEXPECTED_VARIABLE: &str = "formula-unexpected-variable";
 /// The stable code for a missing referenced key.
 pub const MISSING_REF: &str = "missing-ref";
 /// The stable code for a reference whose target file could not be read.
@@ -524,21 +526,29 @@ fn validate_formulas(project: &Project, problems: &mut Vec<Problem>) {
         let Some(source) = project.formulas.get(&field) else {
             continue;
         };
-        for issue in crate::formulas::check_expression(source) {
-            let code = match issue.kind {
-                crate::formulas::FormulaDiagnosticKind::Syntax => FORMULA_UNREADABLE,
+        for issue in crate::formulas::check_expression_for(&field, source) {
+            let (severity, code) = match issue.kind {
+                crate::formulas::FormulaDiagnosticKind::Syntax => {
+                    (Severity::Error, FORMULA_UNREADABLE)
+                }
                 crate::formulas::FormulaDiagnosticKind::UnknownVariable
-                | crate::formulas::FormulaDiagnosticKind::UnknownFunction => FORMULA_UNKNOWN_NAME,
+                | crate::formulas::FormulaDiagnosticKind::UnknownFunction => {
+                    (Severity::Error, FORMULA_UNKNOWN_NAME)
+                }
+                crate::formulas::FormulaDiagnosticKind::UnexpectedVariable => {
+                    (Severity::Warning, FORMULA_UNEXPECTED_VARIABLE)
+                }
             };
             let message = match issue.kind {
                 crate::formulas::FormulaDiagnosticKind::Syntax => {
                     format!("cannot be read: {}", issue.message)
                 }
                 crate::formulas::FormulaDiagnosticKind::UnknownVariable
-                | crate::formulas::FormulaDiagnosticKind::UnknownFunction => issue.message,
+                | crate::formulas::FormulaDiagnosticKind::UnknownFunction
+                | crate::formulas::FormulaDiagnosticKind::UnexpectedVariable => issue.message,
             };
             problems.push(Problem {
-                severity: Severity::Error,
+                severity,
                 code,
                 location: Location::File {
                     path: format!("formulas.toml:{field}"),

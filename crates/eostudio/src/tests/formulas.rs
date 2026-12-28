@@ -766,3 +766,129 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
     );
     assert!(message.contains("read"), "clear explanation: {message}");
 }
+
+#[test]
+fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r4_formula_context: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("r4-formula-context");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let doc = DocKey::Formulas;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let catalog_list = {
+        let formula = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.formula.as_ref())
+            .expect("formulas doc");
+        formula.catalog_list
+    };
+    let select = |h: &mut Harness<App>, name: &str| {
+        let row = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.formula.as_ref())
+            .and_then(|f| {
+                f.items
+                    .iter()
+                    .position(|(field, _)| field.to_string() == name)
+            })
+            .expect("formula item");
+        h.send(Msg::Formula(FormulaMsg::Select {
+            doc: doc.clone(),
+            row,
+        }));
+        let _ = h.render();
+    };
+
+    // The selected formula's received variables are listed first.
+    select(&mut h, "hp");
+    let first_rows: Vec<String> = (0..4)
+        .map(|row| h.ui()[catalog_list].item(row).text(0).to_owned())
+        .collect();
+    assert_eq!(
+        first_rows,
+        ["base_hp", "level", "adj_con", "equip_bonus_hp"],
+        "Maximum HP lists its own inputs first"
+    );
+    // At 1024 the meaning column fits the full meaning text.
+    let meaning_width = h.ui()[catalog_list].columns()[1].get_width();
+    let longest = "Adjusted CON (base, class and equipment).";
+    let needed = h.ui().text_size(longest, false).width;
+    assert!(
+        meaning_width >= needed,
+        "meaning column fits the longest meaning at 1024: {meaning_width} < {needed}"
+    );
+
+    // Selecting a line shows its whole meaning in the status bar.
+    h.focus_widget(catalog_list);
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    let _ = h.render();
+    let status_handle = h.app().status;
+    let status = h.ui()[status_handle]
+        .text(crate::shell::status::MESSAGE)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        status.contains("Stored base maximum HP") || status.contains("Adjusted"),
+        "selected helper line shows its meaning: {status:?}"
+    );
+
+    // A known variable this formula does not receive is only a warning.
+    h.send(Msg::Formula(FormulaMsg::ExpressionChanged {
+        doc: doc.clone(),
+        text: "npc_armor".to_owned(),
+    }));
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(300));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !h
+        .app()
+        .problem_state
+        .all
+        .iter()
+        .any(|problem| problem.message.contains("does not receive npc_armor"))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "formula context validation timed out"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let problem = h
+        .app()
+        .problem_state
+        .all
+        .iter()
+        .find(|problem| problem.message.contains("does not receive npc_armor"))
+        .cloned()
+        .expect("unexpected variable problem");
+    assert_eq!(problem.severity, eostudio_core::validate::Severity::Warning);
+    assert_eq!(
+        problem.code,
+        eostudio_core::validate::FORMULA_UNEXPECTED_VARIABLE
+    );
+    assert_eq!(
+        crate::display::problem_location(
+            h.app().open.as_ref().map(|open| open.project.as_ref()),
+            &problem
+        ),
+        "Maximum HP"
+    );
+}
