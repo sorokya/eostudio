@@ -1573,8 +1573,6 @@ fn draw_outfit_panel(
             "this piece".to_owned()
         } else if let Some(name) = piece_names.get(index).filter(|name| !name.is_empty()) {
             name.clone()
-        } else if outfit.key(slot).is_some() {
-            "missing item".to_owned()
         } else {
             "(none)".to_owned()
         };

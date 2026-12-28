@@ -6619,9 +6619,6 @@ impl App {
                             index += 1;
                         }
                     }
-                    if table == "items" {
-                        crate::outfit::item_record_deleted(self, ui, key);
-                    }
                 }
                 ProjectEffect::MapRenamed { old, new } => {
                     for document in &mut self.documents {

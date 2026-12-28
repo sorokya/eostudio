@@ -364,24 +364,3 @@ pub(crate) fn item_record_renamed(app: &mut App, ui: &mut Ui<Msg>, old: &Key, ne
         outfit_changed(app, ui);
     }
 }
-
-/// Leaves the slot empty when an item in the saved outfit is deleted.
-pub(crate) fn item_record_deleted(app: &mut App, ui: &mut Ui<Msg>, key: &Key) {
-    let Some(source) = app.bitmaps.as_ref() else {
-        return;
-    };
-    let mut outfit = source.project_outfit();
-    let mut changed = false;
-    let slots: Vec<OutfitSlot> = OutfitSlot::ALL
-        .into_iter()
-        .filter(|slot| outfit.key(*slot) == Some(key))
-        .collect();
-    for slot in slots {
-        outfit.set(slot, None);
-        changed = true;
-    }
-    if changed {
-        source.set_project_outfit(outfit);
-        outfit_changed(app, ui);
-    }
-}

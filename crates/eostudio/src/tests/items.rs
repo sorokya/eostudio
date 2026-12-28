@@ -1467,11 +1467,11 @@ fn r6_outfit_panel_is_one_dropdown_and_controls_stay_open() {
 }
 
 #[test]
-fn r6_outfit_follows_renamed_item_and_clears_deleted_item() {
+fn r6_outfit_follows_rename_and_keeps_deleted_key_for_undo() {
     let Some((mut h, _temp, _hooks, project)) = open_review_project("r6-outfit-rename", 1024, 768)
     else {
         eprintln!(
-            "skipping r6_outfit_follows_renamed_item_and_clears_deleted_item: test data is missing"
+            "skipping r6_outfit_follows_rename_and_keeps_deleted_key_for_undo: test data is missing"
         );
         return;
     };
@@ -1529,14 +1529,44 @@ fn r6_outfit_follows_renamed_item_and_clears_deleted_item() {
     let _ = h.render();
     assert_eq!(
         source.project_outfit().key(OutfitSlot::Hat),
-        None,
-        "deleted item leaves its slot empty"
+        Some(&renamed),
+        "deleting the item keeps its key in the outfit"
     );
+    assert!(
+        outfit::item_display_name(
+            &h.app().open.as_ref().expect("open").project,
+            OutfitSlot::Hat,
+            &renamed
+        )
+        .is_none(),
+        "unknown key has no display name and shows as empty"
+    );
+    assert!(
+        outfit::resolve_item_doll(
+            &h.app().open.as_ref().expect("open").project,
+            OutfitSlot::Hat,
+            &renamed
+        )
+        .is_none(),
+        "unknown key resolves to an empty slot"
+    );
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
     assert_eq!(
-        h.app()
-            .settings
-            .outfit_for(&project_key)
-            .key(OutfitSlot::Hat),
-        None
+        source.project_outfit().key(OutfitSlot::Hat),
+        Some(&renamed),
+        "undo restores the item because the key was kept"
+    );
+    assert!(
+        outfit::item_display_name(
+            &h.app().open.as_ref().expect("open").project,
+            OutfitSlot::Hat,
+            &renamed
+        )
+        .is_some(),
+        "undo makes the kept key resolve again"
     );
 }
