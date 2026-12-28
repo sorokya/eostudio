@@ -6286,3 +6286,113 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
         "narrow map button is just the icon: {rect:?}"
     );
 }
+
+#[test]
+fn r7_paint_client_view_uses_project_client_tables_for_npc_and_effect() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-project-tables") else {
+        eprintln!(
+            "skipping r7_paint_client_view_uses_project_client_tables_for_npc_and_effect: test data is missing"
+        );
+        return;
+    };
+    // NPC graphic 22 idles by default; the project turns its idle animation off.
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .find(|entry| entry.id == 22)
+        .unwrap_or_else(|| {
+            gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+                .into_iter()
+                .next()
+                .expect("an NPC entry")
+        });
+    let mut tables = project.client_tables.clone();
+    tables.npc[(entry.id - 1) as usize].idle_animation = false;
+    h.app()
+        .bitmaps
+        .as_ref()
+        .expect("bitmap source")
+        .set_client_tables(&tables);
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    h.send(Msg::Paint(PaintMsg::ClientAction {
+        doc: key.clone(),
+        action: crate::msg::ClientViewAction::Play(true),
+    }));
+    h.send(Msg::Paint(PaintMsg::ClientEvent {
+        doc: key.clone(),
+        event: crate::client_view::ClientViewEvent::Frame {
+            since: std::time::Duration::from_millis(240),
+        },
+    }));
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let scene = h.ui()[view].renderer().scene().clone();
+    let base = 40 * entry.id + 61;
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(21, base)),
+        "NPC idle animation off from the project table shows frame 0"
+    );
+    assert!(
+        !scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(21, base + 1)),
+        "the built-in idle animation is not used"
+    );
+
+    // Effect frames change from 4 to 2 in the project table; two passes draw
+    // frame 0 instead of the built-in frame 2.
+    let effect = gfx_lib::group_entries("gfx024", &project.gfx_ids("gfx024"))
+        .into_iter()
+        .find(|entry| {
+            let Ok(id) = u8::try_from(entry.id.saturating_sub(1)) else {
+                return false;
+            };
+            let Some(layers) = eostudio_core::gfx_ids::spell_effect_layers(i64::from(entry.id))
+            else {
+                return false;
+            };
+            eostudio_render::effects::EffectLayer::ALL
+                .iter()
+                .all(|layer| {
+                    eostudio_render::effects::effect_layer_enabled(id, *layer)
+                        && layers[layer.resource_offset() as usize] > 0
+                })
+        })
+        .expect("an effect entry with all three layers");
+    let mut tables = project.client_tables.clone();
+    tables.effects[(effect.id - 1) as usize].frames = 2;
+    h.app()
+        .bitmaps
+        .as_ref()
+        .expect("bitmap source")
+        .set_client_tables(&tables);
+    let effect_key = open_paint(&mut h, "gfx024", effect.id);
+    h.send(Msg::Paint(PaintMsg::ClientAction {
+        doc: effect_key.clone(),
+        action: crate::msg::ClientViewAction::Play(true),
+    }));
+    h.send(Msg::Paint(PaintMsg::ClientEvent {
+        doc: effect_key.clone(),
+        event: crate::client_view::ClientViewEvent::Frame {
+            since: std::time::Duration::from_millis(240),
+        },
+    }));
+    let _ = h.render();
+    let effect_view = paint_doc(&h, &effect_key).client_view;
+    let scene = h.ui()[effect_view].renderer().scene().clone();
+    let effect_sprites: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src.gfx == 24)
+        .collect();
+    assert!(!effect_sprites.is_empty(), "the effect draws its layers");
+    assert!(
+        effect_sprites
+            .iter()
+            .all(|sprite| sprite.src_rect.is_some_and(|rect| rect.x == 0)),
+        "the project table's two-frame effect draws frame 0 after two passes"
+    );
+}

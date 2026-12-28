@@ -1228,6 +1228,12 @@ impl App {
                 source.set_client_tables(&tables);
             }
             self.bitmaps_tables_generation = generation;
+            let tables = Arc::new(tables);
+            if let Some(service) = self.ref_ui.service.as_ref() {
+                service.set_client_tables(tables.clone());
+            }
+            self.tree.set_client_tables(tables.clone());
+            self.find.set_client_tables(tables);
             true
         } else {
             false

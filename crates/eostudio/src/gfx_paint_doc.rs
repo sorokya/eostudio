@@ -2202,7 +2202,8 @@ fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Option<ClientSub
             if playing {
                 step = match action {
                     NpcAction::Stand => {
-                        let idle = eostudio_render::npc_graphic_info(graphic)
+                        let tables = doc.bitmap_source.client_tables();
+                        let idle = eostudio_render::npc_graphic_info_with(&tables, graphic)
                             .is_some_and(|info| info.idle_animation);
                         clock.npc_idle_frame(idle)
                     }
@@ -2292,7 +2293,10 @@ fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Option<ClientSub
             let graphic = i64::from(doc.entry_id);
             if playing
                 && let Ok(effect_id) = u8::try_from(graphic.saturating_sub(1))
-                && let Some(timing) = eostudio_render::effect_timing(effect_id)
+                && let Some(timing) = eostudio_render::effect_timing_with(
+                    &doc.bitmap_source.client_tables(),
+                    effect_id,
+                )
                 && timing.frames > 0
             {
                 effect_frame = (clock.animate_passes() % u64::from(timing.frames)) as u32;
