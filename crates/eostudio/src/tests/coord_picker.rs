@@ -181,7 +181,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
     );
     assert_eq!(
         picker.map_view.center, original_tile,
-        "current coordinate tile is centred"
+        "current coordinate tile is centered"
     );
     let picker_viewport = picker.map_view.viewport;
     let (hover_point, _) = picker_tile_point(&h, original_tile);
@@ -261,7 +261,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
         let map = project.map_documents.get(&switched).expect("switched map");
         assert!(
             picker.tile_allowed(map, project.map_schema().expect("maps schema"), center),
-            "view centre {center:?} is selectable on {switched}"
+            "view center {center:?} is selectable on {switched}"
         );
         center
     };
@@ -391,7 +391,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
         .expect("Show on map opens the destination map document");
     assert_eq!(
         map_doc.center, original_tile,
-        "Show on map centres the coordinate tile"
+        "Show on map centers the coordinate tile"
     );
 }
 

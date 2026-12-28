@@ -217,7 +217,7 @@ impl Fs for JobFs {
         if self.cancelled() {
             return Err(FsError::Other {
                 path: path.to_owned(),
-                message: "build cancelled".to_owned(),
+                message: "build canceled".to_owned(),
             });
         }
         self.backup_path(path)?;
@@ -228,7 +228,7 @@ impl Fs for JobFs {
         if self.cancelled() {
             return Err(FsError::Other {
                 path: path.to_owned(),
-                message: "build cancelled".to_owned(),
+                message: "build canceled".to_owned(),
             });
         }
         self.backup_path(path)?;
@@ -239,7 +239,7 @@ impl Fs for JobFs {
         if self.cancelled() {
             return Err(FsError::Other {
                 path: path.to_owned(),
-                message: "build cancelled".to_owned(),
+                message: "build canceled".to_owned(),
             });
         }
         let mut missing = Vec::new();
@@ -274,7 +274,7 @@ impl Fs for JobFs {
         if self.cancelled() {
             return Err(FsError::Other {
                 path: path.to_owned(),
-                message: "build cancelled".to_owned(),
+                message: "build canceled".to_owned(),
             });
         }
         self.backup_path(path)?;
@@ -437,7 +437,7 @@ fn run_import_job(
     }
     if request.skipped > 0 {
         notes.push(format!(
-            "skipped {} unrecognised or untracked file(s)",
+            "skipped {} unrecognized or untracked file(s)",
             request.skipped
         ));
     }
@@ -881,13 +881,13 @@ impl App {
     }
 
     fn finish_override_cancelled(&mut self, ui: &mut Ui<Msg>, is_export: bool) {
-        self.log_output(ui, "Build cancelled: validation errors".to_owned());
-        status::set_message(ui, self.status, "Build cancelled");
+        self.log_output(ui, "Build canceled: validation errors".to_owned());
+        status::set_message(ui, self.status, "Build canceled");
         if is_export && let Some(dialog) = self.export_dialog.as_mut() {
             dialog.running = false;
             dialog.job_token = None;
             ui[dialog.status_label]
-                .set_caption("Cancelled: validation errors block the export.".to_owned());
+                .set_caption("Canceled: validation errors block the export.".to_owned());
             ui[dialog.ok].set_enabled(true);
         }
     }
@@ -928,9 +928,9 @@ impl App {
             if let Some(dialog) = self.export_dialog.take() {
                 ui.close(dialog.form);
             }
-            self.log_output(ui, "Export cancelled".to_owned());
+            self.log_output(ui, "Export canceled".to_owned());
             status::clear_build_links(ui, self.status);
-            status::set_message(ui, self.status, "Export cancelled");
+            status::set_message(ui, self.status, "Export canceled");
             crate::shell::badges::update_output(self, ui);
             self.schedule_validation(ui, None, false);
             self.refresh_commands(ui);
@@ -1077,7 +1077,7 @@ impl App {
                     ui, self.form, &text,
                 ));
             }
-            Err(BuildJobFail::Cancelled) => unreachable!("cancelled handled above"),
+            Err(BuildJobFail::Cancelled) => unreachable!("canceled handled above"),
             Err(BuildJobFail::Error(error)) => {
                 self.build_state.output_counts = Some((1, 0));
                 crate::shell::badges::update_output(self, ui);
@@ -1433,7 +1433,7 @@ mod tests {
 
         cancel.store(true, Ordering::Relaxed);
         assert!(
-            fs.write(old.to_str().unwrap(), b"cancelled").is_err(),
+            fs.write(old.to_str().unwrap(), b"canceled").is_err(),
             "write refused after cancel"
         );
         assert!(

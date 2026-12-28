@@ -783,7 +783,7 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         1
     );
     let colour_scene = h.ui()[char_viewport].renderer().scene().clone();
-    assert_ne!(colour_scene, current, "hair colour changes the hair sheet");
+    assert_ne!(colour_scene, current, "hair color changes the hair sheet");
 
     assert_editor_layout_fits(&mut h, &doc, "w7 item equipment preview");
 }
@@ -1256,7 +1256,7 @@ fn r6_outfit_settings_round_trip_per_project() {
     settings.set_outfit("project-a", outfit.clone());
     assert_eq!(settings.outfit_for("project-a"), outfit);
     assert_eq!(settings.outfit_for("project-b"), OutfitSettings::default());
-    let text = toml::to_string(&settings).expect("serialise settings");
+    let text = toml::to_string(&settings).expect("serialize settings");
     let loaded: Settings = toml::from_str(&text).expect("parse settings");
     assert_eq!(loaded.outfit_for("project-a"), outfit);
     assert_eq!(loaded.outfit_for("project-b"), OutfitSettings::default());
@@ -1401,7 +1401,7 @@ fn r6_outfit_kept_per_project_loads_on_reopen() {
     settings.set_outfit(&project_key, outfit.clone());
     fs::write(
         config.join("settings.toml"),
-        toml::to_string(&settings).expect("serialise settings"),
+        toml::to_string(&settings).expect("serialize settings"),
     )
     .expect("seed settings");
     let _hooks = TestHooks::set(Some(config), Some(project_dir));
@@ -1563,10 +1563,10 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
     // The edited Armor piece is a greyed "this item" field.
     let armor = &pieces[OutfitSlot::Armor.index()];
     assert_eq!(h.ui()[armor.none].caption(), "this item");
-    assert!(!h.ui()[armor.none].is_enabled(), "this item is greyed");
+    assert!(!h.ui()[armor.none].is_enabled(), "this item is grayed");
     assert!(
         !h.ui()[armor.frame].is_enabled(),
-        "this item frame is greyed"
+        "this item frame is grayed"
     );
     assert!(!h.ui()[armor.focus].is_visible());
     assert!(!h.ui()[armor.link].is_visible());
@@ -1617,7 +1617,7 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
     let scene = h.ui()[character_viewport].renderer().scene().clone();
     assert_ne!(
         scene, current,
-        "hair colour changes the preview behind the dialog"
+        "hair color changes the preview behind the dialog"
     );
     current = scene;
 
@@ -1705,7 +1705,7 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
     };
     assert!(
         !h.ui()[clear_after].is_enabled(),
-        "Clear is greyed when the outfit is already empty"
+        "Clear is grayed when the outfit is already empty"
     );
     assert!(!h.ui()[hat_link].is_visible());
     assert_eq!(h.ui()[hat_none].caption(), "(none)");
@@ -1753,7 +1753,7 @@ fn r6_outfit_follows_rename_and_keeps_deleted_key_for_undo() {
     let base_key = outfit_slot_candidates(&project, &source, OutfitSlot::Armor)
         .into_iter()
         .next()
-        .expect("armour item");
+        .expect("armor item");
     let hat_key = outfit_slot_candidates(&project, &source, OutfitSlot::Hat)
         .into_iter()
         .next()

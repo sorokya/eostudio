@@ -550,7 +550,7 @@ fn m6_b_replace_warnings_alpha_key_depth_and_undo() {
     assert_eq!(
         &image.pixels[4..8],
         &[0, 0, 0, 255],
-        "semi-transparent pixel converted to the black colour key"
+        "semi-transparent pixel converted to the black color key"
     );
     assert_eq!(
         h.app()
@@ -2117,7 +2117,7 @@ fn r4_libraries_blank_and_copy_of_selected_work_everywhere_and_open_paint() {
                 .0
                 .iter()
                 .all(|pixel| *pixel == [0, 0, 0, 255]),
-            "plain blank entry is the black colour key"
+            "plain blank entry is the black color key"
         );
     }
     // Undo and redo as one step on the library document.
@@ -2367,7 +2367,7 @@ fn r4_libraries_blank_and_copy_of_selected_work_everywhere_and_open_paint() {
             assert_ne!(
                 fill,
                 &[0, 0, 0, 255],
-                "blank hat's see-through colour is not black"
+                "blank hat's see-through color is not black"
             );
             assert!(
                 image
@@ -2376,14 +2376,14 @@ fn r4_libraries_blank_and_copy_of_selected_work_everywhere_and_open_paint() {
                     .0
                     .iter()
                     .all(|pixel| pixel == fill),
-                "the whole blank hat frame uses its see-through colour"
+                "the whole blank hat frame uses its see-through color"
             );
             if image.width > 1 && image.height > 32 {
                 let at = ((32 * image.width + 1) * 4) as usize;
                 assert_eq!(
                     &image.pixels[at..at + 4],
                     fill,
-                    "pixel (1,32) carries the hat's see-through colour"
+                    "pixel (1,32) carries the hat's see-through color"
                 );
             }
         }
@@ -3707,7 +3707,7 @@ fn r4_libraries_add_dialog_start_from_sections_slots_and_drag_swap() {
         let _ = form;
         assert!(
             !h.ui()[copy_radio].is_enabled(),
-            "Copy is greyed when nothing is selected"
+            "Copy is grayed when nothing is selected"
         );
     }
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));

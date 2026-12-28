@@ -69,7 +69,7 @@ impl DetectedFormat {
             Self::ClientConfig => "Client configuration",
             Self::EoservData => "EOSERV data",
             Self::DeepServer => "Deep (EoPub)",
-            Self::NotRecognised => "Not recognised",
+            Self::NotRecognised => "Not recognized",
         }
     }
 }
@@ -827,10 +827,10 @@ pub fn detect_file(input: &InputFile) -> DetectedFile {
             input.path
         )
     } else if lower.ends_with(".ini") {
-        format!("{} is not a recognised data file.", input.path)
+        format!("{} is not a recognized data file.", input.path)
     } else {
         format!(
-            "{} is not a recognised Endless Online data file.",
+            "{} is not a recognized Endless Online data file.",
             input.path
         )
     };
@@ -1660,7 +1660,7 @@ mod tests {
             .iter()
             .find(|row| matches!(&row.id, DataSetId::Unknown(path) if path.ends_with("unrelated.bin")))
             .expect("unknown row");
-        assert!(unknown.tooltip(0).contains("not a recognised"));
+        assert!(unknown.tooltip(0).contains("not a recognized"));
         // Both built-in presets share the layout, so the Deep file leaves the
         // preset ambiguous and the dialog asks.
         assert!(discovery.preset.is_ambiguous());

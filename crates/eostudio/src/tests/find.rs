@@ -657,7 +657,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
         .expect("map document");
     assert_eq!(
         map_state.center, tile,
-        "map opens centred on the result tile"
+        "map opens centered on the result tile"
     );
     assert_eq!(
         map_state.highlight,

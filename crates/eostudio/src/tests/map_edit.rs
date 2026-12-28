@@ -532,7 +532,7 @@ fn m7_b1_brush_shape_fill_bounds_and_stack_overwrite() {
     assert_eq!(
         map_doc_at(&h, &doc).edit.shape.offsets().len(),
         5,
-        "default centre plus four toggled cells"
+        "default center plus four toggled cells"
     );
     send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
     send_edit(
@@ -556,7 +556,7 @@ fn m7_b1_brush_shape_fill_bounds_and_stack_overwrite() {
     assert_eq!(
         map_model::graphic_cell(&map, "ground", center.0 - 1, center.1),
         None,
-        "unselected neighbour untouched"
+        "unselected neighbor untouched"
     );
 
     // Eraser uses the same shape.
@@ -1095,7 +1095,7 @@ fn m7_int_palette_dense_grid_and_animated_thumbnails() {
         let palette = h.app().palette_dock.as_ref().expect("palette");
         assert!(palette.canvas.is_some(), "dense tile grid canvas");
         assert!(palette.scroll.is_some(), "palette scroll box");
-        assert!(palette.list.is_none(), "no labelled list view");
+        assert!(palette.list.is_none(), "no labeled list view");
         (palette.canvas.unwrap(), palette.scroll.unwrap())
     };
     let total = h.app().palette_dock.as_ref().expect("palette").tile_count();
@@ -2968,7 +2968,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
     let labels = page_label_texts(&mut h);
     for expected in [
         "NPC:",
-        "Behaviour:",
+        "Behavior:",
         "Respawn:",
         "Amount:",
         "0\u{2013}64,008",
@@ -3003,13 +3003,13 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             .stamp_combos
             .get("spawn_type")
             .copied()
-            .expect("behaviour combo")
+            .expect("behavior combo")
     };
     h.focus_widget(behaviour_combo);
     let _ = h.render();
     let (title, body) = fb2_palette_help(&mut h);
-    assert_eq!(title, "Behaviour", "help strip updates on focus");
-    assert!(body.contains("Static"), "behaviour help: {body}");
+    assert_eq!(title, "Behavior", "help strip updates on focus");
+    assert!(body.contains("Static"), "behavior help: {body}");
 
     // Clicking a stack entry selects it and the highlight stays visible even
     // after focus returns to a form field.
@@ -3865,7 +3865,7 @@ fn w2_c1_project_commands_preserve_map_view_tool_selection_undo_and_dirty() {
             .expect("map document stays open");
         let map_doc = document.map.as_ref().expect("map view");
         assert_eq!(map_doc.camera, snapshot.0, "camera preserved");
-        assert_eq!(map_doc.center, snapshot.1, "centre preserved");
+        assert_eq!(map_doc.center, snapshot.1, "center preserved");
         assert_eq!(map_doc.zoom, snapshot.2, "zoom preserved");
         assert_eq!(
             map_doc.edit.active_layer, snapshot.3,
@@ -3928,7 +3928,7 @@ fn w2_c1_project_commands_preserve_map_view_tool_selection_undo_and_dirty() {
             .expect("renamed map document open");
         let map_doc = document.map.as_ref().expect("map view");
         assert_eq!(map_doc.camera, snapshot.0, "camera preserved across rename");
-        assert_eq!(map_doc.center, snapshot.1, "centre preserved across rename");
+        assert_eq!(map_doc.center, snapshot.1, "center preserved across rename");
         assert_eq!(map_doc.zoom, snapshot.2, "zoom preserved across rename");
         assert_eq!(
             map_doc.edit.active_layer, snapshot.3,
@@ -6164,7 +6164,7 @@ fn r2_mb_editing_second_entity_on_a_tile_preserves_the_first() {
     );
     let edited = project_map(&h, &key);
     let records = map_model::entity_cell_records(&edited, &sign_def, 2, 2);
-    assert_eq!(records.len(), 2, "editing one sign keeps its neighbour");
+    assert_eq!(records.len(), 2, "editing one sign keeps its neighbor");
     let titles: Vec<String> = records
         .iter()
         .map(|record| map_model::sign_text(record).title)
@@ -6838,7 +6838,7 @@ fn r2_mb_multiple_warps_edit_chosen_record_and_find_the_valid_warp() {
     r2_mb_click_form_button(&mut h, form, "Only This Warp");
     let a_map = project_map(&h, &key_a);
     let records = map_model::entity_cell_records(&a_map, &warp_def, 2, 2);
-    assert_eq!(records.len(), 2, "the neighbouring warp is kept");
+    assert_eq!(records.len(), 2, "the neighboring warp is kept");
     assert_eq!(
         crate::map_edit::record_value_path(&records[0], "to.map"),
         Some(&Value::Ref(RefValue::Key(missing))),
@@ -8782,7 +8782,7 @@ fn r2_mappaint_walkability_legend_fills_full_width_after_resize() {
             assert_eq!(
                 [pixel[0], pixel[1], pixel[2]],
                 face,
-                "{label}: legend background at ({x},{y}) is toolbar grey across its full width {rect:?}"
+                "{label}: legend background at ({x},{y}) is toolbar gray across its full width {rect:?}"
             );
         }
         rect
@@ -9936,7 +9936,7 @@ fn r2_mappaint_painting_preview_map_promotes_tab() {
     let document = &h.app().documents[doc_index(&h, &doc)];
     assert!(
         !document.preview,
-        "painting a preview map promotes it even when finalising adds no new revision"
+        "painting a preview map promotes it even when finalizing adds no new revision"
     );
     assert!(document.dirty);
     assert_eq!(document.undo.len(), 1);
@@ -10528,7 +10528,7 @@ fn r5_map_palette_entity_forms_fit_the_narrow_panel() {
         ),
         (
             "npc_spawn",
-            "Spawns copies of the chosen NPC here. Behaviour controls movement; static NPCs use Direction.",
+            "Spawns copies of the chosen NPC here. Behavior controls movement; static NPCs use Direction.",
         ),
     ] {
         let layer = entity_layer_by_role(&schema, role)

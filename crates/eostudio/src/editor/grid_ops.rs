@@ -2788,7 +2788,7 @@ pub(crate) fn handle_paste_result(
     }
     ui.close(dialog.form);
     if result != ModalResult::Ok {
-        status::set_message(ui, app.status, "Paste cancelled".to_owned());
+        status::set_message(ui, app.status, "Paste canceled".to_owned());
         return;
     }
     let doc = dialog.doc.clone();

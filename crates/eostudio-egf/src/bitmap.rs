@@ -560,11 +560,11 @@ pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError
     };
 
     let palette_entries = usize::try_from(clr_used)
-        .map_err(|_| invalid(32, "bitmap colour table entry count does not fit in usize"))?;
+        .map_err(|_| invalid(32, "bitmap color table entry count does not fit in usize"))?;
     let palette_len = palette_entries
         .checked_mul(4)
-        .ok_or_else(|| invalid(32, "bitmap colour table size overflows"))?;
-    let _ = read_slice(data, masks_end, palette_len, "bitmap colour table")?;
+        .ok_or_else(|| invalid(32, "bitmap color table size overflows"))?;
+    let _ = read_slice(data, masks_end, palette_len, "bitmap color table")?;
     let pixel_offset = masks_end
         .checked_add(palette_len)
         .ok_or_else(|| invalid(masks_end, "pixel data offset overflows"))?;
@@ -923,7 +923,7 @@ mod tests {
         assert_eq!(&image.pixels[8..12], &[0, 0, 255, 255]);
         assert_eq!(&image.pixels[12..16], &[255, 255, 255, 255]);
         let clean = encode_dib(&image, &format).expect("encode");
-        assert_ne!(clean, dib, "top-down source normalises to bottom-up");
+        assert_ne!(clean, dib, "top-down source normalizes to bottom-up");
         assert_eq!(&clean[0..4], &40u32.to_le_bytes());
         assert!(i32::from_le_bytes(clean[8..12].try_into().expect("height")) > 0);
         assert_eq!(

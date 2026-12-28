@@ -11705,10 +11705,7 @@ mod tests {
             None,
         );
         assert_eq!(missing.text, "missing reference");
-        assert!(
-            missing.error,
-            "missing reference cells use the error colour"
-        );
+        assert!(missing.error, "missing reference cells use the error color");
         let dangling = grid_ref_cell(
             &project,
             Some("items"),
@@ -11720,7 +11717,7 @@ mod tests {
         assert_eq!(dangling.text, "missing (number 42)");
         assert!(
             dangling.error,
-            "dangling reference cells use the error colour"
+            "dangling reference cells use the error color"
         );
     }
 

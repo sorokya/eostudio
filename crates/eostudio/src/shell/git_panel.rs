@@ -2116,7 +2116,7 @@ fn show_abort_confirmation(app: &mut App, ui: &mut Ui<Msg>) {
         .map(|entry| display_name(app, &entry.path))
         .collect();
     let mut detail = String::from(
-        "The merge will be cancelled. Changes brought in from the other branch and any conflict resolutions will be lost:",
+        "The merge will be canceled. Changes brought in from the other branch and any conflict resolutions will be lost:",
     );
     for name in names.iter().take(8) {
         detail.push_str("\n  \u{2022} ");

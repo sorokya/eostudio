@@ -168,7 +168,7 @@ fn compare_project() -> TempDir {
     talk.insert("npc_id".into(), Value::Ref(RefValue::Key(key("goblin"))));
     talk.insert("rate".into(), Value::Int(50));
     let mut message = Record::new();
-    message.insert("message".into(), Value::Str("Hello traveller".into()));
+    message.insert("message".into(), Value::Str("Hello traveler".into()));
     talk.insert("messages".into(), Value::List(vec![Value::Struct(message)]));
     project.set_attached("talk", &key("goblin"), vec![talk]);
 
@@ -248,7 +248,7 @@ fn r6_compare_records_rows_groups_nested_lists_copy_value_group_and_undo() {
                 && row.differs
                 && row.left == "Iron Sword"
                 && row.right == "Steel Sword"),
-            "side-by-side labelled fields: {:#?}",
+            "side-by-side labeled fields: {:#?}",
             compare.rows
         );
         assert!(

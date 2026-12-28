@@ -2652,7 +2652,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
     // A table reference forces a whole number holding a record number and greys Type.
     assert!(
         !h.ui()[type_combo].is_enabled(),
-        "Type is greyed while Refers to names a table"
+        "Type is grayed while Refers to names a table"
     );
     let dialog = schema_state(&h, &schema_doc)
         .add_field_dialog

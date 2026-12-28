@@ -1898,7 +1898,7 @@ fn preset_npc_type_rules_match_the_sources() {
     for ty in ["Friendly", "Reserved3", "Bank", "Barber", "Reserved8"] {
         assert!(
             !behavior.applies_to(&record(ty)),
-            "behaviour id does not apply to {ty}"
+            "behavior id does not apply to {ty}"
         );
     }
     let combat_fields = [

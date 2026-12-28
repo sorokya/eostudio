@@ -55,7 +55,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             .bounds(16, 106, width - 32, 16),
     );
     form.add(
-        Label::new(format!("Licence: {}", env!("CARGO_PKG_LICENSE")))
+        Label::new(format!("License: {}", env!("CARGO_PKG_LICENSE")))
             .show_accel_char(false)
             .bounds(16, 124, width - 32, 16),
     );

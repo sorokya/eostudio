@@ -1895,7 +1895,7 @@ fn update_status(
 ) {
     let tile_text = match doc.hover_tile {
         Some((x, y)) => format!("Tile ({x}, {y})"),
-        None => format!("Centre ({}, {})", doc.center.0, doc.center.1),
+        None => format!("Center ({}, {})", doc.center.0, doc.center.1),
     };
     let layer_text = active_layer_status(project, map, doc);
     let tool_text = tool_status_text(doc);
@@ -2427,7 +2427,7 @@ pub struct BrushShapeDialog {
 
 fn brush_cell_direction(dx: i32, dy: i32) -> String {
     if dx == 0 && dy == 0 {
-        return "centre, the cursor tile".to_owned();
+        return "center, the cursor tile".to_owned();
     }
     let mut parts = Vec::new();
     if dy < 0 {
@@ -2461,7 +2461,7 @@ pub fn open_brush_shape_editor(
     let form_id = form.id();
     form = form.on_result(move |_| Msg::Map(MapMsg::BrushShapeResult { form: form_id }));
     form.add(
-        Label::new("Toggle the 5×5 brush shape; the centre is the cursor tile.")
+        Label::new("Toggle the 5×5 brush shape; the center is the cursor tile.")
             .show_accel_char(false)
             .word_wrap(true)
             .bounds(12, 8, SHAPE_EDITOR_W - 24, 28),
@@ -2508,7 +2508,7 @@ pub fn open_brush_shape_editor(
     let reset_doc = doc_key.clone();
     let reset = form.add(
         Button::new("Reset")
-            .hint("Reset the brush shape to the default 1×1 centre cell")
+            .hint("Reset the brush shape to the default 1×1 center cell")
             .bounds(12, SHAPE_EDITOR_H - 35, 75, 23)
             .on_click(Msg::Map(MapMsg::Edit {
                 doc: reset_doc,

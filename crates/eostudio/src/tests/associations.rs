@@ -174,7 +174,7 @@ fn choose_association_npc(
             best = Some((score, key, behavior, spawns));
         }
     }
-    let (_, key, behavior, spawns) = best.expect("the test data has a spawn or behaviour NPC");
+    let (_, key, behavior, spawns) = best.expect("the test data has a spawn or behavior NPC");
     (key, behavior, spawns)
 }
 
@@ -207,20 +207,20 @@ fn m5_d_reference_groups_and_links() {
         !spawn_rows.is_empty(),
         "the chosen reference NPC has map spawns: {npc_key}"
     );
-    let (behavior_table, behavior_key) = behavior_target.clone().expect("behaviour target");
+    let (behavior_table, behavior_key) = behavior_target.clone().expect("behavior target");
     let npc_schema = initial.schema("npcs").expect("npcs schema");
     let npc_record = initial.tables["npcs"].get(&npc_key).expect("NPC record");
     let behavior_field = npc_schema
         .fields
         .iter()
         .find(|field| field.role(&Role::BehaviorId))
-        .expect("behaviour field");
+        .expect("behavior field");
     let behavior_group_caption = behavior_field
         .presentation_for(npc_record)
         .label
         .filter(|label| !label.is_empty())
         .or_else(|| behavior_field.hints.label.clone())
-        .unwrap_or_else(|| "Behaviour".to_owned());
+        .unwrap_or_else(|| "Behavior".to_owned());
     let behavior_target_name = test_display_name(&initial, &behavior_table, &behavior_key);
 
     // A real NPC with a spawn stack/amount above one exercises the count suffix.
@@ -289,11 +289,11 @@ fn m5_d_reference_groups_and_links() {
         !npc_groups
             .iter()
             .any(|caption| caption.starts_with(&format!("{behavior_group_caption} ("))),
-        "outgoing behaviour ref is not listed: {npc_groups:?}"
+        "outgoing behavior ref is not listed: {npc_groups:?}"
     );
     assert!(
         !npc_captions.contains(&behavior_target_name) || spawn_rows.contains(&behavior_target_name),
-        "outgoing behaviour target is not repeated in references"
+        "outgoing behavior target is not repeated in references"
     );
     assert_eq!(
         npc_captions, spawn_rows,
@@ -348,7 +348,7 @@ fn m5_d_reference_groups_and_links() {
         .find(|document| document.key == map_doc)
         .and_then(|document| document.map.as_ref())
         .expect("clicking a spawn row opens the map");
-    assert_eq!(opened_map.center, tile, "map opens centred on the tile");
+    assert_eq!(opened_map.center, tile, "map opens centered on the tile");
     assert_eq!(opened_map.highlight, Some(tile), "spawn tile highlighted");
 
     // A real item fallback group: "Used by" keeps the readable source captions.

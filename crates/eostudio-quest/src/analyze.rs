@@ -337,7 +337,7 @@ fn check_arg_type(
                         diagnostics.push(Diagnostic::error(
                             DiagnosticCode::MissingNpcBehavior,
                             format!(
-                                "{name} has no quest behaviour id, so it can't be used in {}",
+                                "{name} has no quest behavior id, so it can't be used in {}",
                                 entry.name
                             ),
                             arg.span,

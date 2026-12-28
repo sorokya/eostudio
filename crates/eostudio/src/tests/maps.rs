@@ -382,7 +382,7 @@ fn warp_double_click_opens_destination_centred_and_highlights() {
         .expect("destination map state");
     assert_eq!(
         dest_map.center, dest_tile,
-        "destination map centred on tile"
+        "destination map centered on tile"
     );
     assert_eq!(
         dest_map.highlight,
@@ -509,7 +509,7 @@ fn map_document_town_snapshot_with_overlays() {
         .save_png(&scratch.join("a9-map.png"))
         .expect("save a9-map.png");
     eprintln!(
-        "a9-map.png: map {} ({}) centre {:?}",
+        "a9-map.png: map {} ({}) center {:?}",
         key,
         map_display_name(
             &key,
@@ -1999,14 +1999,14 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
 #[test]
 fn fb2_render_markers_single_spawns_use_real_game_placement() {
     let Some(server) = eostudio_testdata::server() else {
-        eprintln!("skipping fb2-render marker centring: test data is missing");
+        eprintln!("skipping fb2-render marker centering: test data is missing");
         return;
     };
     let Some(client_dir) = eostudio_testdata::client() else {
-        eprintln!("skipping fb2-render marker centring: client test data is missing");
+        eprintln!("skipping fb2-render marker centering: client test data is missing");
         return;
     };
-    let temp = TempDir::new("fb2-render-centre");
+    let temp = TempDir::new("fb2-render-center");
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
@@ -2073,7 +2073,7 @@ fn fb2_render_markers_single_spawns_use_real_game_placement() {
     let item = find_record("item_spawn").expect("item spawn record");
 
     let mut map = map_model::MapDocument::empty(&schema);
-    map_model::set_map_name(&mut map, &schema, "Marker centre");
+    map_model::set_map_name(&mut map, &schema, "Marker center");
     map_model::set_map_size(&mut map, &schema, 14, 0);
     map.header.insert("fill_tile".into(), Value::Int(0));
     let mut place = |role: &str, mut record: Record, tile: (i32, i32)| {
@@ -2199,7 +2199,7 @@ fn fb2_render_markers_single_spawns_use_real_game_placement() {
         let center_y = (f64::from(min_y) + f64::from(max_y + 1)) / 2.0;
         assert!(
             (center_x - expected_x).abs() <= 1.0 && (center_y - expected_y).abs() <= 1.0,
-            "overlay marker {index} at {tile:?}: bbox centre ({center_x}, {center_y}) vs tile centre ({expected_x}, {expected_y})"
+            "overlay marker {index} at {tile:?}: bbox center ({center_x}, {center_y}) vs tile center ({expected_x}, {expected_y})"
         );
     }
 }
@@ -2556,7 +2556,7 @@ fn fb3_markers_group_layout_pixels_are_scaled_tight_and_not_overlapping() {
         let distance_sq = (cx - tile_center.0).powi(2) + (cy - tile_center.1).powi(2);
         assert!(
             distance_sq <= 52.0 * 52.0,
-            "member {position} centre ({cx}, {cy}) stays in the tight fan radius"
+            "member {position} center ({cx}, {cy}) stays in the tight fan radius"
         );
         rects.push((left, top, right, bottom));
     }
@@ -3084,8 +3084,8 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
         h.ui()[status]
             .text(map_doc::PANEL_TILE)
             .unwrap_or("")
-            .starts_with("Centre ("),
-        "no-hover status shows the centre coordinate: {:?}",
+            .starts_with("Center ("),
+        "no-hover status shows the center coordinate: {:?}",
         h.ui()[status].text(map_doc::PANEL_TILE)
     );
 

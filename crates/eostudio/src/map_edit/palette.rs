@@ -1839,7 +1839,7 @@ fn layer_help_default(def: &EntityLayerDef) -> (String, String) {
     match def.role.as_deref() {
         Some("npc_spawn") => (
             def.label.clone(),
-            "Spawns copies of the chosen NPC here. Behaviour controls movement; static NPCs use Direction."
+            "Spawns copies of the chosen NPC here. Behavior controls movement; static NPCs use Direction."
                 .to_owned(),
         ),
         Some("item_spawn") => (

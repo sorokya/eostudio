@@ -66,7 +66,7 @@ fn parse_help_meta(project: &Project) -> Option<HelpMetaFile> {
 fn serialize_help_meta(meta: &HelpMetaFile) -> Result<Vec<u8>, String> {
     toml::to_string(meta)
         .map(String::into_bytes)
-        .map_err(|error| format!("serialising help/_meta.toml: {error}"))
+        .map_err(|error| format!("serializing help/_meta.toml: {error}"))
 }
 
 fn meta_key_for_stem(meta: &HelpMetaFile, stem: &str) -> Option<String> {

@@ -511,7 +511,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     );
     assert!(
         band <= top + page / 2 + 1,
-        "selected cell is centred (band {band}, top {top}, page {page})"
+        "selected cell is centered (band {band}, top {top}, page {page})"
     );
     assert!(
         h.has_focus(h.app().gfx_picker.as_ref().expect("picker").filter_edit),
@@ -606,7 +606,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         armor_scene.sprites.iter().any(|sprite| {
             sprite.src == ground && sprite.dst == crate::iso_stage::stage_anchor(220, 200)
         }),
-        "real ground tile sits on the centre tile"
+        "real ground tile sits on the center tile"
     );
     assert_iso_fills_view(&armor_scene, &source, 220, 200, "Female Armor");
     assert_character_on_centre_tile(
@@ -739,7 +739,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         for sprite in &expected {
             assert!(
                 scene.sprites.contains(sprite),
-                "NPC anchored on centre tile"
+                "NPC anchored on center tile"
             );
         }
     }
@@ -821,7 +821,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     assert_eq!(
         h.ui()[icon_preview].renderer().camera().zoom_percent(),
         200,
-        "spell icon panel excerpt is shown at 2x nearest-neighbour"
+        "spell icon panel excerpt is shown at 2x nearest-neighbor"
     );
     let normal_scene = h.ui()[icon_preview].renderer().scene().clone();
     let panel = normal_scene
@@ -839,7 +839,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     );
     assert!(
         normal_scene.clear.is_some_and(|clear| clear != [0, 0, 0]),
-        "panel excerpt margins use the panel background colour, not black"
+        "panel excerpt margins use the panel background color, not black"
     );
     assert!(normal_scene.sprites.iter().any(|sprite| {
         sprite.src == BitmapRef::new(25, icon_resource)
@@ -1309,7 +1309,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
             armor_item = Some((key, name, value));
         }
     }
-    let (armor_key, armor_name, armor_value) = armor_item.expect("armour item");
+    let (armor_key, armor_name, armor_value) = armor_item.expect("armor item");
 
     // Non-actor equipment types store a doll graphic in the server player record
     // but never draw an actor layer (`K/Sys_players.cpp:542-549`).
@@ -1404,7 +1404,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
         gfx.visible
             .iter()
             .position(|entry| gfx.entries[*entry].id == armor_value as u32)
-            .expect("armour doll graphic sheet is present")
+            .expect("armor doll graphic sheet is present")
     };
     h.send(Msg::Gfx(GfxMsg::DocSelect {
         doc: armor_doc.clone(),
@@ -1456,7 +1456,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
         .iter()
         .zip(link_captions.iter())
         .find_map(|(link, caption)| (caption == &armor_name).then_some(*link))
-        .expect("armour item link handle");
+        .expect("armor item link handle");
     h.click_widget(armor_link);
     h.render();
     assert!(
@@ -1503,7 +1503,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
         .collect();
     assert!(
         picker_links.iter().any(|caption| caption == &armor_name),
-        "picker Used by lists the armour item link: {picker_links:?}"
+        "picker Used by lists the armor item link: {picker_links:?}"
     );
     assert!(
         picker_links
@@ -1737,7 +1737,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
                 .sprites
                 .iter()
                 .any(|sprite| sprite.dst == crate::iso_stage::stage_anchor(220, 200)),
-            "one copy sits on the centre tile"
+            "one copy sits on the center tile"
         );
         assert!(!scene.lines.is_empty(), "iso grid lines overlay the tiles");
     }
@@ -1790,7 +1790,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
     assert_eq!(
         map_document.center,
         (expected_x, expected_y),
-        "map opens centred on the tile from the usage link"
+        "map opens centered on the tile from the usage link"
     );
     assert_eq!(
         map_document.highlight,

@@ -660,7 +660,7 @@ name = "spawn_type"
 type = "enum"
 enum = "NpcSpawnType"
 default = "very_fast"
-label = "Behaviour"
+label = "Behavior"
 help = "How often the NPC moves. Static NPCs stay on the spawn tile and use Direction."
 
 # Respawn time is real seconds for normal NPCs:

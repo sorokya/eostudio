@@ -239,7 +239,7 @@ pub enum ProjectError {
     IdLock(#[from] idlock::IdLockError),
     #[error("invalid formulas.toml: {0}")]
     Formulas(#[from] FormulasError),
-    #[error("invalid quest catalogue in {path}: {message}")]
+    #[error("invalid quest catalog in {path}: {message}")]
     QuestCatalog { path: String, message: String },
     #[error("invalid UTF-8 in {path}: {message}")]
     Utf8 { path: String, message: String },

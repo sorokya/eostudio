@@ -634,7 +634,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
     let _ = h.render();
     assert!(
         h.ui()[expr_edit].text().contains("level"),
-        "a clicked catalogue name inserts into the expression"
+        "a clicked catalog name inserts into the expression"
     );
 
     // An unknown variable is marked while typing and reported in Problems.

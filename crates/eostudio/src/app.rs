@@ -8522,7 +8522,7 @@ impl App {
                 if result == bevel::ModalResult::Ok {
                     self.apply_map_resize(ui, &doc, width, height, anchor);
                 } else {
-                    status::set_message(ui, self.status, "Resize cancelled");
+                    status::set_message(ui, self.status, "Resize canceled");
                     self.refresh_properties_dock(ui);
                 }
                 return;

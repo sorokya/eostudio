@@ -927,10 +927,10 @@ mod tests {
                 .find(|diagnostic| {
                     diagnostic.code == eostudio_quest::DiagnosticCode::MissingNpcBehavior
                 })
-                .unwrap_or_else(|| panic!("expected behaviour error: {:#?}", analysis.diagnostics));
+                .unwrap_or_else(|| panic!("expected behavior error: {:#?}", analysis.diagnostics));
             assert_eq!(
                 error.message,
-                format!("{name} has no quest behaviour id, so it can't be used in AddNpcChat")
+                format!("{name} has no quest behavior id, so it can't be used in AddNpcChat")
             );
         }
         // The same NPC record reference is valid in a record-id rule.
@@ -994,7 +994,7 @@ mod tests {
         let catalog = &project.quest_catalog;
         let start = catalog
             .entry(CallKind::Action, "StartQuest")
-            .expect("StartQuest in catalogue");
+            .expect("StartQuest in catalog");
         let quest_param = start.param(0).expect("quest parameter").ty;
         assert_eq!(
             quest_param.name(),
@@ -1147,7 +1147,7 @@ mod tests {
         assert!(
             converted.contains("AddNpcText( @npc:merchant, \"hi\" )")
                 || converted.contains("AddNpcText( @npc:quest_giver, \"hi\" )"),
-            "behaviour number without a quest still becomes @npc: {converted}"
+            "behavior number without a quest still becomes @npc: {converted}"
         );
         assert!(
             converted.contains("TalkedToNpc( @npc:merchant )")

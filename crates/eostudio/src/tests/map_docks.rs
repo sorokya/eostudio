@@ -288,7 +288,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     h.click(point);
     let _ = h.render();
     let map_doc = m47_v1_map_doc(&h, &doc).expect("map document");
-    assert_eq!(map_doc.center, coord, "clicking the row centres the map");
+    assert_eq!(map_doc.center, coord, "clicking the row centers the map");
     assert_eq!(
         map_doc.highlight,
         Some(coord),
@@ -1524,8 +1524,8 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
     let _ = h.render();
     {
         let state = m47_v1_map_doc(&h, &doc).expect("map open");
-        assert_eq!(state.center, first_tile, "clicking a row centres the map");
-        assert_eq!(state.zoom, 150, "centring keeps the current zoom");
+        assert_eq!(state.center, first_tile, "clicking a row centers the map");
+        assert_eq!(state.zoom, 150, "centering keeps the current zoom");
         assert_eq!(state.highlight, Some(first_tile));
         assert_eq!(
             h.app()
@@ -1612,7 +1612,7 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         let state = m47_v1_map_doc(&h, &problem_doc).expect("problem map open");
         assert_eq!(
             state.center, problem_tile,
-            "activating a map problem centres its tile"
+            "activating a map problem centers its tile"
         );
         assert_eq!(state.zoom, 125, "problem navigation keeps the current zoom");
         assert_eq!(state.highlight, Some(problem_tile));
@@ -1677,7 +1677,7 @@ fn w3_minimap_geometry_and_viewport_rectangle() {
         assert_eq!(
             geometry.point_to_tile(center),
             tile,
-            "diamond centre round-trips to {tile:?}"
+            "diamond center round-trips to {tile:?}"
         );
     }
     let cell = geometry.tile_rect(3, 4, 3, 4);
@@ -1969,7 +1969,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
             && m47_v1_map_doc(&h, &doc).unwrap().center.0 <= vx1
             && vy0 <= m47_v1_map_doc(&h, &doc).unwrap().center.1
             && m47_v1_map_doc(&h, &doc).unwrap().center.1 <= vy1,
-        "viewport tile rectangle ({vx0},{vy0})..=({vx1},{vy1}) contains the view centre"
+        "viewport tile rectangle ({vx0},{vy0})..=({vx1},{vy1}) contains the view center"
     );
 
     // Clicking another map tile on the minimap centres the view there, keeps
@@ -1991,7 +1991,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
         let map = m47_v1_map_doc(&h, &doc).expect("map");
         assert_eq!(
             map.center, target_tile,
-            "minimap click centres the target tile"
+            "minimap click centers the target tile"
         );
         assert_eq!(map.zoom, 150, "minimap click preserves zoom");
         assert_eq!(map.edit.tool, tool, "minimap click preserves the tool");
@@ -2057,7 +2057,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     assert_eq!(
         m47_v1_map_doc(&h, &doc).unwrap().center,
         drag_target,
-        "dragging on the minimap centres the pointer tile"
+        "dragging on the minimap centers the pointer tile"
     );
 
     // The View menu toggles the minimap off and the toolbar toggles it back on.
@@ -2559,7 +2559,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     assert_eq!(
         dest_doc.map.as_ref().expect("dest map view").center,
         (2, 2),
-        "destination map opens centred on the warp destination tile"
+        "destination map opens centered on the warp destination tile"
     );
     // Filtering out every row says so (back on the source map's Entity List).
     h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
@@ -2725,7 +2725,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     assert_eq!(
         source_view.center,
         (1, 1),
-        "lead click centres the warp tile"
+        "lead click centers the warp tile"
     );
     // Clicking an inn lead opens the inn record.
     h.send(Msg::Document(DocumentMsg::Activate(dest_doc.clone())));
@@ -2939,7 +2939,7 @@ fn r2_mappaint_minimap_average_fill_colors_diamond_and_frame_follows_pan() {
             expected_fill[2],
             255
         )),
-        "a fill-tile ground cell uses the average colour of the fill bitmap"
+        "a fill-tile ground cell uses the average color of the fill bitmap"
     );
     map_model::set_graphic_cell(
         &mut test_map,
@@ -3061,7 +3061,7 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
         }
         assert!(
             Instant::now() < deadline,
-            "minimap colours did not finish decoding"
+            "minimap colors did not finish decoding"
         );
         source.wait_idle();
         h.run_timers_after(crate::map_edit::minimap::COLOR_RETRY_INTERVAL);
@@ -3073,7 +3073,7 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
             .as_ref()
             .expect("minimap dock")
             .pending_colors,
-        "minimap colours are complete"
+        "minimap colors are complete"
     );
     let canvas = h.app().minimap_dock.as_ref().expect("minimap dock").canvas;
     let rect = h.widget_rect(canvas).expect("minimap canvas visible");
@@ -3090,7 +3090,7 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
     }
     assert!(
         colored > 300,
-        "the 1920x1080 minimap draws the map's tile colours, not a blank image: {colored} colored pixels"
+        "the 1920x1080 minimap draws the map's tile colors, not a blank image: {colored} colored pixels"
     );
     save_app_screenshot(&mut h, "r2-mappaint-minimap-1920x1080.png");
 
@@ -3159,7 +3159,7 @@ fn r2_mappaint_minimap_pixel_sampling_fills_both_sizes_and_maps() {
                 }
                 assert!(
                     Instant::now() < deadline,
-                    "minimap tile colours did not finish decoding for {label} at {size:?}"
+                    "minimap tile colors did not finish decoding for {label} at {size:?}"
                 );
                 source.wait_idle();
             };
@@ -3188,7 +3188,7 @@ fn r2_mappaint_minimap_pixel_sampling_fills_both_sizes_and_maps() {
                     let pixel = [pixels[at], pixels[at + 1], pixels[at + 2]];
                     assert_ne!(
                         pixel, background,
-                        "{label} at {size:?}: pixel ({px},{py}) inside the map is background, not a tile colour"
+                        "{label} at {size:?}: pixel ({px},{py}) inside the map is background, not a tile color"
                     );
                     checked += 1;
                 }

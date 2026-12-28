@@ -1615,36 +1615,36 @@ pub(super) fn assert_character_on_centre_tile(
             let feet_mid = (feet_min + feet_max) as f32 / 2.0;
             assert!(
                 (feet_mid - centre.0 as f32).abs() <= 4.0,
-                "{label}: character feet x {feet_min}..={feet_max} centred at {feet_mid},          centre tile diamond at {centre:?}"
+                "{label}: character feet x {feet_min}..={feet_max} centered at {feet_mid},          center tile diamond at {centre:?}"
             );
             for x in &lowest {
                 let dx = (*x as i32 - centre.0).abs();
                 let dy = (max_y as i32 - centre.1).abs();
                 assert!(
                     dx + 2 * dy <= 33,
-                    "{label}: lowest character pixel ({x}, {max_y}) is outside the centre diamond"
+                    "{label}: lowest character pixel ({x}, {max_y}) is outside the center diamond"
                 );
             }
             assert!(
                 abs_diff_i32(max_y as i32, centre.1) <= 16,
-                "{label}: lowest row {max_y} lies inside the centre diamond vertically"
+                "{label}: lowest row {max_y} lies inside the center diamond vertically"
             );
         }
         CentreTileAnchor::Centred => {
             assert!(
                 (mid_x - centre.0 as f32).abs() <= 4.0,
-                "{label}: ground item bbox x {min_x}..={max_x} centred at {mid_x},          centre tile diamond at {centre:?}"
+                "{label}: ground item bbox x {min_x}..={max_x} centered at {mid_x},          center tile diamond at {centre:?}"
             );
             assert!(
                 (mid_y - centre.1 as f32).abs() <= 4.0,
-                "{label}: ground item bbox y {min_y}..={max_y} centred at {mid_y},          centre tile diamond at {centre:?}"
+                "{label}: ground item bbox y {min_y}..={max_y} centered at {mid_y},          center tile diamond at {centre:?}"
             );
             assert!(
                 min_x as i32 <= centre.0
                     && max_x as i32 >= centre.0
                     && min_y as i32 <= centre.1
                     && max_y as i32 >= centre.1,
-                "{label}: ground item bbox x {min_x}..={max_x} y {min_y}..={max_y} does not cover centre tile {centre:?}"
+                "{label}: ground item bbox x {min_x}..={max_x} y {min_y}..={max_y} does not cover center tile {centre:?}"
             );
         }
     }
@@ -2447,7 +2447,7 @@ pub(super) fn maximize_main_form(h: &mut Harness<App>) {
     assert_eq!(
         h.form_state(form),
         Some("maximized"),
-        "the main window maximises on the headless desktop"
+        "the main window maximizes on the headless desktop"
     );
 }
 

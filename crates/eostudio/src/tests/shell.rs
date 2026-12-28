@@ -10,7 +10,7 @@ fn seed_recent_settings(config: &Path, recent: &[String]) {
     };
     fs::write(
         config.join("settings.toml"),
-        toml::to_string(&settings).expect("serialise settings"),
+        toml::to_string(&settings).expect("serialize settings"),
     )
     .expect("seed settings");
 }
@@ -1238,7 +1238,7 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
     let _ = h.render();
     assert!(
         h.app().open_dialog,
-        "cancelling Browse keeps Open Project open"
+        "canceling Browse keeps Open Project open"
     );
     assert!(h.app().open_file_dialog.is_none());
 
@@ -2511,7 +2511,7 @@ fn recent_projects_use_windows_paths_and_deduplicate_case_and_slashes() {
     };
     fs::write(
         config.join("settings.toml"),
-        toml::to_string(&seeded).expect("serialise settings"),
+        toml::to_string(&seeded).expect("serialize settings"),
     )
     .expect("seed settings");
     let _hooks = TestHooks::set(Some(config), None);
@@ -2592,8 +2592,8 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
     );
     assert!(labels.iter().any(|text| text.starts_with("Version ")));
     assert!(
-        labels.iter().any(|text| text == "Licence: MIT"),
-        "the About dialog names the MIT licence plainly: {labels:?}"
+        labels.iter().any(|text| text == "License: MIT"),
+        "the About dialog names the MIT license plainly: {labels:?}"
     );
     assert!(
         !labels.iter().any(|text| text.contains("LICENSE")),
@@ -4315,7 +4315,7 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
 #[test]
 fn ux_shell_maximised_window_fills_desktop_and_keeps_status_bar_inside() {
     for (width, height) in [(1024u32, 768u32), (1920u32, 1080u32)] {
-        let temp = TempDir::new(&format!("ux-shell-maximise-{width}x{height}"));
+        let temp = TempDir::new(&format!("ux-shell-maximize-{width}x{height}"));
         let config = temp.path.join("config");
         fs::create_dir_all(&config).expect("create test config directory");
         let _hooks = TestHooks::set(Some(config), None);
@@ -4515,7 +4515,7 @@ fn r2_find_start_reopens_last_project_with_map_position() {
         .find(|document| document.key == DocKey::Map(map_key.clone()))
         .expect("map tab restored");
     let map_state = reopened.map.as_ref().expect("map state");
-    assert_eq!(map_state.center, (7, 9), "map centre restored");
+    assert_eq!(map_state.center, (7, 9), "map center restored");
     assert_eq!(map_state.zoom, 200, "map zoom restored");
 }
 

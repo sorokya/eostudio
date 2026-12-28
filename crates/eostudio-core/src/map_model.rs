@@ -2155,7 +2155,7 @@ mod tests {
         let text = map.to_toml(&schema);
         assert!(
             text.contains("zeros = [1]"),
-            "explicit 0 serialises: {text}"
+            "explicit 0 serializes: {text}"
         );
         let loaded = MapDocument::from_toml(&schema, &text).expect("map TOML reloads");
         assert_eq!(graphic_cell(&loaded, "ground", 0, 0), Some(7));

@@ -1414,7 +1414,7 @@ fn m47_v1_screenshot_tour() {
                     &mut h,
                     "maps",
                     "after-warp-navigation",
-                    &format!("After double-clicking the warp on `{}`, the destination map `{}` opened centred on its destination tile.", source_key.as_str(), dest_key.as_str()),
+                    &format!("After double-clicking the warp on `{}`, the destination map `{}` opened centered on its destination tile.", source_key.as_str(), dest_key.as_str()),
                 );
             } else {
                 tour.skip(
@@ -3044,7 +3044,7 @@ fn m11_final_tour() {
         } else {
             tour.skip(
                 "Map tile context menu",
-                "centre tile was not visible in the map viewport",
+                "center tile was not visible in the map viewport",
             );
         }
 
@@ -3984,7 +3984,7 @@ fn ux_audit_tour() {
             tour.shot(
                 &mut h,
                 "about-dialog",
-                "Help > About EO Studio dialog with app icon, version, licence and bevel credit",
+                "Help > About EO Studio dialog with app icon, version, license and bevel credit",
                 "Help > About EO Studio",
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
@@ -3999,7 +3999,7 @@ fn ux_audit_tour() {
             tour.shot(
                 &mut h,
                 "help-dialog",
-                "EO Studio Help dialog (F1) summarising the main areas and keyboard shortcuts",
+                "EO Studio Help dialog (F1) summarizing the main areas and keyboard shortcuts",
                 "Help > EO Studio Help (F1)",
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
@@ -4057,11 +4057,11 @@ fn ux_audit_tour() {
                 ux_tour_settle(&mut h);
                 let what = match tab.as_str() {
                     "General" => format!(
-                        "NPC editor for {npc_name} (`{}`) — General tab with animated graphics preview, sprite controls and behaviour link",
+                        "NPC editor for {npc_name} (`{}`) — General tab with animated graphics preview, sprite controls and behavior link",
                         npc_key.as_str()
                     ),
                     "Combat" => format!(
-                        "NPC editor for {npc_name} (`{}`) — Combat tab with stats such as HP, attack and defence",
+                        "NPC editor for {npc_name} (`{}`) — Combat tab with stats such as HP, attack and defense",
                         npc_key.as_str()
                     ),
                     caption if caption.starts_with("Drops (") => format!(
@@ -4619,7 +4619,7 @@ fn ux_audit_tour() {
                     &mut h,
                     "quest-state-graph",
                     &format!(
-                        "Quest editor for {} (`{}`) — read-only State graph tab with labelled states and rules",
+                        "Quest editor for {} (`{}`) — read-only State graph tab with labeled states and rules",
                         f7_record_name(&project, "quests", &key),
                         key.as_str()
                     ),
@@ -4904,7 +4904,7 @@ fn ux_audit_tour() {
                     &mut h,
                     "map-entity-list",
                     &format!(
-                        "Map editor for {town_name} with the right-hand Entity List dock showing named entities and a selected row centred on the map"
+                        "Map editor for {town_name} with the right-hand Entity List dock showing named entities and a selected row centered on the map"
                     ),
                     "activated the Entity List tab in the map editor's right dock",
                 );
@@ -4936,7 +4936,7 @@ fn ux_audit_tour() {
                     &format!(
                         "Brush Shape dialog over the map editor with a plus-shaped 5×5 brush ({shape}), Reset and Close visible"
                     ),
-                    "Map editor: View > Brush Shape and toggled the four cells around the centre",
+                    "Map editor: View > Brush Shape and toggled the four cells around the center",
                 );
                 h.press_key(InputKey::Escape, Modifiers::NONE);
                 ux_tour_settle(&mut h);

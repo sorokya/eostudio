@@ -1709,9 +1709,9 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
 fn r5_paint_canvas_is_centred() {
     for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
         let Some((mut h, _temp, _hooks, project)) =
-            open_review_project(&format!("r5-paint-centre-{label}"), width, height)
+            open_review_project(&format!("r5-paint-center-{label}"), width, height)
         else {
-            eprintln!("skipping r5_paint_canvas_is_centred: test data is missing");
+            eprintln!("skipping r5_paint_canvas_is_centered: test data is missing");
             return;
         };
         let id = project.gfx_ids("gfx021").into_iter().next().unwrap_or(1);
@@ -1738,7 +1738,7 @@ fn r5_paint_canvas_is_centred() {
         let canvas_cy2 = rect.height;
         assert!(
             (frame_cx2 - canvas_cx2).abs() <= 2 && (frame_cy2 - canvas_cy2).abs() <= 2,
-            "{label}: the frame is centred in the paint canvas: frame centre ({}, {}), canvas centre ({}, {}) (zoom {zoom})",
+            "{label}: the frame is centered in the paint canvas: frame center ({}, {}), canvas center ({}, {}) (zoom {zoom})",
             frame_cx2 as f32 / 2.0,
             frame_cy2 as f32 / 2.0,
             canvas_cx2 as f32 / 2.0,
@@ -1911,10 +1911,10 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
             let grid = paint_doc(&h, &armor).frame_grid_size();
             let scroll = h
                 .widget_rect(paint_doc(&h, &armor).frame_scroll)
-                .expect("armour frame scroll");
+                .expect("armor frame scroll");
             assert!(
                 grid.0 <= scroll.width - 4,
-                "armour actions fit the width at 1920 without sideways scrolling: {grid:?} in {scroll:?}"
+                "armor actions fit the width at 1920 without sideways scrolling: {grid:?} in {scroll:?}"
             );
         }
         save_app_screenshot(&mut h, &format!("r3-paint-armor-{label}.png"));
@@ -2072,7 +2072,7 @@ fn assert_layout(h: &Harness<App>, key: &DocKey, width: u32, height: u32, label:
         ("palette", h.widget_rect(paint.palette_canvas)),
         ("current swatch", h.widget_rect(paint.current_swatch)),
         ("hex", h.widget_rect(paint.hex_edit)),
-        ("more colours", h.widget_rect(paint.more_button)),
+        ("more colors", h.widget_rect(paint.more_button)),
         ("frame grid", h.widget_rect(paint.frame_canvas)),
         ("tool strip", h.widget_rect(paint.tool_strip)),
     ];
@@ -2877,7 +2877,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
     let paint_key = eostudio_core::gfx_paint::PaintKey::for_file("gfx015", Some(&image));
     assert!(
         paint_key.is_transparent(key_pixel),
-        "the (1,32) colour is See-through"
+        "the (1,32) color is See-through"
     );
     assert!(
         !paint_key.is_transparent([0, 0, 0, 255]),
@@ -2954,7 +2954,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
     assert_eq!(
         pixel_of_layer(&h, see_at),
         key_pixel_stored,
-        "the eraser paints the key colour"
+        "the eraser paints the key color"
     );
     assert!(paint_key.is_transparent(pixel_of_layer(&h, see_at)));
 
@@ -2990,7 +2990,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
     let status_text = h.ui()[status].text(0).unwrap_or("").to_owned();
     assert!(
         status_text.contains("See-through"),
-        "status names the key-colour hole: {status_text:?}"
+        "status names the key-color hole: {status_text:?}"
     );
     // Remove the hover outline before sampling the canvas.
     h.send(Msg::Paint(PaintMsg::Mouse {
@@ -3030,7 +3030,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
     );
     assert!(
         light.contains(&see_color),
-        "canvas shows the key colour as the usual light checkerboard: {see_color:?}"
+        "canvas shows the key color as the usual light checkerboard: {see_color:?}"
     );
 
     // The frame thumbnail makes the same distinction: key pixels are
@@ -3353,9 +3353,9 @@ fn r3_paint_layers_list_fills_its_white_panel_and_rows_span_the_width() {
 
 #[test]
 fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used() {
-    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-colour-panel") else {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-color-panel") else {
         eprintln!(
-            "skipping r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used: test data is missing"
+            "skipping r3_paint_current_color_sits_under_tools_and_recent_is_only_shown_when_used: test data is missing"
         );
         return;
     };
@@ -3363,7 +3363,7 @@ fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used()
     let _ = h.render();
     assert!(
         paint_doc(&h, &key).recent.is_empty(),
-        "no recent colours before one is used"
+        "no recent colors before one is used"
     );
     let (swatch, tool_strip, tools, palette_before) = {
         let paint = paint_doc(&h, &key);
@@ -3382,15 +3382,15 @@ fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used()
     let tools_bottom = tools.iter().map(|rect| rect.bottom()).max().unwrap_or(0);
     assert!(
         swatch.y >= tools_bottom && swatch.y <= tools_bottom + 16,
-        "current colour sits directly under the tools: swatch {swatch:?}, tools bottom {tools_bottom}"
+        "current color sits directly under the tools: swatch {swatch:?}, tools bottom {tools_bottom}"
     );
     assert!(
         swatch.x >= tool_strip.x && swatch.right() <= tool_strip.right(),
-        "current colour is inside the tool strip: {swatch:?} in {tool_strip:?}"
+        "current color is inside the tool strip: {swatch:?} in {tool_strip:?}"
     );
     assert!(
         palette_before.height < 44,
-        "with no recent colours the palette has no recent row: {palette_before:?}"
+        "with no recent colors the palette has no recent row: {palette_before:?}"
     );
     h.send(Msg::Paint(PaintMsg::HexChanged {
         doc: key.clone(),
@@ -3407,7 +3407,7 @@ fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used()
     assert_eq!(recent.first().copied(), Some([0x12, 0x34, 0x56]));
     assert!(
         palette_after.height > palette_before.height,
-        "using a colour adds the labelled recent row: {palette_before:?} -> {palette_after:?}"
+        "using a color adds the labeled recent row: {palette_before:?} -> {palette_after:?}"
     );
 }
 
@@ -3682,7 +3682,7 @@ fn r6_paint_preview_shows_project_outfit_and_paints_live() {
         super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Armor)
             .into_iter()
             .next()
-            .expect("an armour item");
+            .expect("an armor item");
     let hat_key =
         super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Hat)
             .into_iter()
@@ -3725,7 +3725,7 @@ fn r6_paint_preview_shows_project_outfit_and_paints_live() {
     let after_outfit = raster_preview(&mut h, &paint_key);
     assert_ne!(
         after_outfit, before_outfit,
-        "Paint preview shows the selected armour piece"
+        "Paint preview shows the selected armor piece"
     );
 
     // Painting the current paperdoll sheet updates the in-game preview as the

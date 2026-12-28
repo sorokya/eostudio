@@ -281,7 +281,7 @@ fn parse_text_meta(path: &str, bytes: &[u8]) -> Result<FileMeta, ClientError> {
 fn text_meta_to_bytes(path: &str, meta: &FileMeta) -> Result<Vec<u8>, ClientError> {
     toml::to_string(meta)
         .map(String::into_bytes)
-        .map_err(|error| invalid(path, format!("serialising meta TOML: {error}")))
+        .map_err(|error| invalid(path, format!("serializing meta TOML: {error}")))
 }
 
 fn text_from_lines(lines: &[String], trailing_newline: bool) -> String {

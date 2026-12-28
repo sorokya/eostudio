@@ -520,7 +520,7 @@ mod tests {
                     numeric_identical += 1;
                 } else {
                     panic!(
-                        "{} does not round-trip after name-padding normalisation",
+                        "{} does not round-trip after name-padding normalization",
                         path.display()
                     );
                 }
@@ -536,7 +536,7 @@ mod tests {
         }
 
         println!(
-            "EMF maps: {numeric_decoded} numeric decoded, {numeric_identical} byte-identical after name-padding normalisation; {non_numeric_decoded} non-numeric variants decoded ({})",
+            "EMF maps: {numeric_decoded} numeric decoded, {numeric_identical} byte-identical after name-padding normalization; {non_numeric_decoded} non-numeric variants decoded ({})",
             non_numeric_paths.join(", ")
         );
         assert_eq!(numeric_decoded, 282);

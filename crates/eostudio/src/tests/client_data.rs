@@ -1030,7 +1030,7 @@ fn m6_a2_passthrough_files_are_not_shown_or_openable() {
         .keys()
         .find(|key| key.starts_with("client/"))
         .cloned()
-        .expect("client import keeps unmodelled files under passthrough/client/");
+        .expect("client import keeps unmodeled files under passthrough/client/");
     let tree = h.app().project_tree;
     assert!(
         h.ui()[tree].find("table:clientfiles").is_none(),
@@ -1709,7 +1709,7 @@ fn fb5_client_multilingual_missing_entries_show_empty_and_edit_creates_line() {
             let bytes = project.client_files.get(file).cloned().expect("Dutch file");
             let mut edf = edf_project_from_toml(file, &bytes).expect("parse Dutch");
             edf.lines.pop();
-            let shortened = edf_project_to_toml(&edf).expect("serialise Dutch");
+            let shortened = edf_project_to_toml(&edf).expect("serialize Dutch");
             project.insert_client_file(file.to_owned(), shortened);
         })
     else {
@@ -2663,13 +2663,13 @@ fn w9_strings_problems_report_existing_unencodable_text_and_bad_words() {
         let bytes = project.client_files.get(file).cloned().expect("dat001");
         let mut edf = edf_project_from_toml(file, &bytes).expect("parse dat001");
         edf.lines[0] = "Bad 世界".to_owned();
-        let bytes = edf_project_to_toml(&edf).expect("serialise dat001");
+        let bytes = edf_project_to_toml(&edf).expect("serialize dat001");
         project.insert_client_file(file.to_owned(), bytes);
         let file = "strings/dat003.toml";
         let bytes = project.client_files.get(file).cloned().expect("dat003");
         let mut edf = edf_project_from_toml(file, &bytes).expect("parse dat003");
         edf.lines = vec!["good::bad:".to_owned()];
-        let bytes = edf_project_to_toml(&edf).expect("serialise dat003");
+        let bytes = edf_project_to_toml(&edf).expect("serialize dat003");
         project.insert_client_file(file.to_owned(), bytes);
     }) else {
         eprintln!(
@@ -4205,7 +4205,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
             .expect("English dialog file");
         let mut edf = edf_project_from_toml(english, &bytes).expect("parse English");
         edf.lines[0] = "Hello %s [name]".to_owned();
-        let updated = edf_project_to_toml(&edf).expect("serialise English");
+        let updated = edf_project_to_toml(&edf).expect("serialize English");
         project.insert_client_file(english.to_owned(), updated);
 
         let dutch = "strings/dat007.toml";
@@ -4218,7 +4218,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         edf.lines[0] = "Hallo".to_owned();
         edf.lines[1].clear();
         edf.lines.pop();
-        let updated = edf_project_to_toml(&edf).expect("serialise Dutch");
+        let updated = edf_project_to_toml(&edf).expect("serialize Dutch");
         project.insert_client_file(dutch.to_owned(), updated);
     }) else {
         eprintln!("skipping r4_translations: test data is missing");
@@ -4859,7 +4859,7 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
             edf.lines[3].clear();
             edf.lines[5 * 2] = "Zeldzaam".to_owned();
             edf.lines[5 * 2 + 1] = String::new();
-            let updated = edf_project_to_toml(&edf).expect("serialise Dutch");
+            let updated = edf_project_to_toml(&edf).expect("serialize Dutch");
             project.insert_client_file(dutch.to_owned(), updated);
         })
     else {

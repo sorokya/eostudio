@@ -3976,7 +3976,7 @@ impl App {
                     }
                 }
                 if restored {
-                    status::set_message(ui, self.status, "Cancelled");
+                    status::set_message(ui, self.status, "Canceled");
                 } else if cleared {
                     status::set_message(ui, self.status, "Selection cleared");
                 }

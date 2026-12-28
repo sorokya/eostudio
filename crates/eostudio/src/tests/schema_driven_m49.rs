@@ -189,25 +189,25 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
         .unwrap_or(1);
 
     let mut plate = eostudio_core::project::blank_record(&preset_schema);
-    plate.insert("name".into(), Value::Str("Plate Armour".into()));
+    plate.insert("name".into(), Value::Str("Plate Armor".into()));
     plate.insert("graphic_id".into(), Value::Int(1));
     plate.insert("type".into(), Value::Enum("Plate".into()));
     plate.insert("spec1".into(), Value::Int(doll_value));
     plate.insert("spec2".into(), Value::Int(0));
     plate.insert("armor".into(), Value::Int(10));
     plate.insert("hp".into(), Value::Int(20));
-    let plate_key = Key::new("plate_armour").expect("key");
+    let plate_key = Key::new("plate_armor").expect("key");
     project.insert_record("items", plate_key.clone(), plate);
 
     let mut cape = eostudio_core::project::blank_record(&preset_schema);
-    cape.insert("name".into(), Value::Str("Traveller Cape".into()));
+    cape.insert("name".into(), Value::Str("Traveler Cape".into()));
     cape.insert("graphic_id".into(), Value::Int(2));
     cape.insert("type".into(), Value::Enum("Cape".into()));
     cape.insert("spec1".into(), Value::Int(doll_value));
     cape.insert("spec2".into(), Value::Int(0));
     cape.insert("armor".into(), Value::Int(5));
     cape.insert("hp".into(), Value::Int(10));
-    let cape_key = Key::new("traveller_cape").expect("key");
+    let cape_key = Key::new("traveler_cape").expect("key");
     project.insert_record("items", cape_key.clone(), cape);
     let root = project_dir.to_string_lossy().into_owned();
     project.save(&NativeFs, &root).expect("save custom project");
@@ -2086,7 +2086,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     assert_eq!(
         h.ui()[drops_grid].cell_color(0, rate_col),
         Some(TextColor::Role(ColorRole::ErrorText)),
-        "the invalid cell is marked in the error colour"
+        "the invalid cell is marked in the error color"
     );
     let hint = h.ui()[drops_grid]
         .cell_hint(0, rate_col)

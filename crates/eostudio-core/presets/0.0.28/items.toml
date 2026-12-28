@@ -650,7 +650,7 @@ when = { field = "type", values = ["Armor"] }
 label = "Gender"
 widget = "choice"
 labels = ["Female", "Male"]
-help = "Which gender can wear this armour: 0 for female, 1 for male. A character of the other gender cannot equip it."
+help = "Which gender can wear this armor: 0 for female, 1 for male. A character of the other gender cannot equip it."
 
 # eo-verity server/src/game/Itemvalues.cpp:230-242;
 # client/game-0.3.29k/Itemvalues.cpp:183.

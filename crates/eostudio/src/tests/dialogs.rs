@@ -1213,8 +1213,8 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
                 Msg::Help(HelpMsg::MessageBoxClosed)
             });
         settle(&mut h);
-        check_dialog(&mut h, "Colour dialog", form);
-        check_and_escape(&mut h, "Colour dialog");
+        check_dialog(&mut h, "Color dialog", form);
+        check_and_escape(&mut h, "Color dialog");
 
         let dialog = crate::dialogs::changed_on_disk::show_changed_on_disk_dialog(
             h.ui(),

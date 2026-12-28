@@ -194,7 +194,7 @@ default = "Heal"
 label = "Type"
 group = "General"
 tab = "General"
-help = "Spell behaviour: Heal (0) restores HP, Attack (1) deals damage and Bard (2) opens the musician window; Discover is not available in this version."
+help = "Spell behavior: Heal (0) restores HP, Attack (1) deals damage and Bard (2) opens the musician window; Discover is not available in this version."
 order = 10
 tooltip = true
 

@@ -782,13 +782,13 @@ fn ux_layout_open_project_empty_state_and_centered_start_page() {
         let right = root_rect.right() - footnote_rect.right();
         assert!(
             block_w <= 620 && (left - right).abs() <= 2,
-            "{width}: start page block is horizontally centred: left {left}, right {right}, width {block_w}, root {root_rect:?}"
+            "{width}: start page block is horizontally centered: left {left}, right {right}, width {block_w}, root {root_rect:?}"
         );
         let top = title_rect.y - root_rect.y;
         let bottom = root_rect.bottom() - footnote_rect.bottom();
         assert!(
             top > 20 && bottom > 20 && (top - bottom).abs() <= 32,
-            "{width}: start page block is vertically centred: top {top}, bottom {bottom}"
+            "{width}: start page block is vertically centered: top {top}, bottom {bottom}"
         );
 
         h.send(Msg::Menu(MenuMsg::OpenProject));

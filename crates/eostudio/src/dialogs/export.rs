@@ -208,8 +208,8 @@ impl App {
                     if let Some(cancel) = self.build_state.active_cancel.clone() {
                         cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
-                    self.log_output(ui, "Cancelling export\u{2026}".to_owned());
-                    status::set_message(ui, self.status, "Cancelling export\u{2026}");
+                    self.log_output(ui, "Canceling export\u{2026}".to_owned());
+                    status::set_message(ui, self.status, "Canceling export\u{2026}");
                 }
             }
             _ => {}

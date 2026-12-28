@@ -438,7 +438,7 @@ fn gfx_meta_lists_only_real_format_overrides() {
 #[test]
 fn quest_catalogue_override_is_loaded_and_merged_without_becoming_a_record_schema() {
     let fs = MemoryFs::new();
-    let mut project = Project::from_preset("0.3.x", "Quest Catalogue").unwrap();
+    let mut project = Project::from_preset("0.3.x", "Quest Catalog").unwrap();
     project.save(&fs, "proj").unwrap();
     let override_toml = r#"
 [[actions]]
