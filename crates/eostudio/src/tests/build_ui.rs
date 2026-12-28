@@ -3255,6 +3255,7 @@ fn r5_import_rechecks_edits_made_while_saving() {
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
+        hold_after: None,
     }));
     let _ = h.render();
     let ok = h.app().import_dialog.as_ref().unwrap().ok;

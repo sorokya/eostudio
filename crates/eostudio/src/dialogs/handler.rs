@@ -49,10 +49,15 @@ impl App {
                 self.finish_save_job(ui, token, report);
             }
             #[cfg(test)]
-            WorkMsg::SetAsyncSaveForTest { enabled, hold } => {
+            WorkMsg::SetAsyncSaveForTest {
+                enabled,
+                hold,
+                hold_after,
+            } => {
                 let enabled = *enabled;
                 let hold = hold.clone();
-                self.set_async_save_for_test(enabled, hold);
+                let hold_after = hold_after.clone();
+                self.set_async_save_for_test(enabled, hold, hold_after);
             }
             WorkMsg::SchemaUpdatePreset(_)
             | WorkMsg::SchemaUpdateToggle(_, _)

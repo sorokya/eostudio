@@ -1440,3 +1440,105 @@ fn changes_made_while_a_background_save_is_held_stay_dirty_for_every_kind() {
         |p| edit_meta(p, 24),
     );
 }
+
+struct TrackingFs {
+    inner: MemoryFs,
+    tracker: crate::project::SeenContentTracker,
+    fail: String,
+    saw_before_write: std::sync::Mutex<Vec<String>>,
+}
+
+impl crate::project::Fs for TrackingFs {
+    fn read(&self, path: &str) -> Result<Vec<u8>, crate::project::FsError> {
+        self.inner.read(path)
+    }
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), crate::project::FsError> {
+        let relative = path.strip_prefix("proj/").unwrap_or(path);
+        assert_eq!(
+            self.tracker.value(relative),
+            Some(Some(hash_bytes(bytes))),
+            "worker records the expected hash before replacing {relative}"
+        );
+        self.saw_before_write
+            .lock()
+            .unwrap()
+            .push(relative.to_owned());
+        if relative == self.fail {
+            return Err(crate::project::FsError::other(path, "simulated busy disk"));
+        }
+        self.inner.write(path, bytes)
+    }
+    fn create_dir_all(&self, path: &str) -> Result<(), crate::project::FsError> {
+        self.inner.create_dir_all(path)
+    }
+    fn list_dir(
+        &self,
+        path: &str,
+    ) -> Result<Vec<crate::project::DirEntry>, crate::project::FsError> {
+        self.inner.list_dir(path)
+    }
+    fn exists(&self, path: &str) -> Result<bool, crate::project::FsError> {
+        self.inner.exists(path)
+    }
+    fn remove_file(&self, path: &str) -> Result<(), crate::project::FsError> {
+        self.inner.remove_file(path)
+    }
+}
+
+#[test]
+fn background_save_records_seen_content_before_each_write_and_restores_failures() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Seen Save").unwrap();
+    let schema = project.schema("items").unwrap().clone();
+    for name in ["first", "second"] {
+        let mut item = blank_record(&schema);
+        item.insert("name".into(), Value::Str(name.into()));
+        project.insert_record("items", key(name), item);
+    }
+    project.save(&fs, "proj").unwrap();
+    let tracker = project.seen_content_tracker();
+    let old_first = tracker.value("items/first.toml");
+    let old_second = tracker.value("items/second.toml");
+    for name in ["first", "second"] {
+        project
+            .record_mut("items", &key(name))
+            .unwrap()
+            .insert("name".into(), Value::Str(format!("{name} changed")));
+    }
+    let ops = project.prepare_save_excluding(&BTreeSet::new());
+    let tracking = TrackingFs {
+        inner: fs,
+        tracker: tracker.clone(),
+        fail: "items/second.toml".to_owned(),
+        saw_before_write: std::sync::Mutex::new(Vec::new()),
+    };
+    let report =
+        crate::project::run_save_ops_tracking(&tracking, "proj", &ops, false, Some(&tracker));
+    assert_eq!(
+        *tracking.saw_before_write.lock().unwrap(),
+        ["items/first.toml", "items/second.toml"]
+    );
+    let new_first = ops
+        .iter()
+        .find(|op| op.path == "items/first.toml")
+        .and_then(|op| match &op.action {
+            SaveAction::Write(bytes) => Some(hash_bytes(bytes)),
+            _ => None,
+        })
+        .expect("first write op");
+    assert_eq!(
+        tracker.value("items/first.toml"),
+        Some(Some(new_first)),
+        "successful write keeps the new expected hash"
+    );
+    assert_eq!(
+        tracker.value("items/second.toml"),
+        old_second,
+        "failed write restores the previous expected hash"
+    );
+    assert!(
+        old_first.is_some(),
+        "first path had a previous tracked value"
+    );
+    let _ = report;
+}

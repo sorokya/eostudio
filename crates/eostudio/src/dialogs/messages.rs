@@ -220,6 +220,7 @@ pub enum WorkMsg {
     SetAsyncSaveForTest {
         enabled: bool,
         hold: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+        hold_after: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     },
 
     // Shared background job progress.

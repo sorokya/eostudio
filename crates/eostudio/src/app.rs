@@ -306,6 +306,8 @@ struct SaveState {
     async_in_tests: bool,
     #[cfg(test)]
     hold: Option<Arc<AtomicBool>>,
+    #[cfg(test)]
+    hold_after: Option<Arc<AtomicBool>>,
 }
 
 /// A single-field edit that should refresh only the surfaces that depend on
@@ -3165,10 +3167,11 @@ impl App {
             return false;
         }
         let excluded: BTreeSet<String> = excluded_paths.iter().cloned().collect();
-        let (ops, revision) = match self.open.as_ref() {
+        let (ops, revision, seen) = match self.open.as_ref() {
             Some(open) => (
                 open.project.prepare_save_excluding(&excluded),
                 open.project.revision(),
+                open.project.seen_content_tracker(),
             ),
             None => return false,
         };
@@ -3190,11 +3193,19 @@ impl App {
         #[cfg(not(test))]
         let run_sync = false;
         if run_sync {
-            let report = eostudio_core::project::run_save_ops(&NativeFs, &root, &ops, false);
+            let report = eostudio_core::project::run_save_ops_tracking(
+                &NativeFs,
+                &root,
+                &ops,
+                false,
+                Some(&seen),
+            );
             return self.finish_save_job(ui, token, report);
         }
         #[cfg(test)]
         let hold = self.save_state.hold.clone();
+        #[cfg(test)]
+        let hold_after = self.save_state.hold_after.clone();
         let _ = ui.spawn(async move {
             #[cfg(test)]
             if let Some(hold) = hold {
@@ -3202,7 +3213,19 @@ impl App {
                     std::thread::sleep(Duration::from_millis(5));
                 }
             }
-            let report = eostudio_core::project::run_save_ops(&NativeFs, &root, &ops, false);
+            let report = eostudio_core::project::run_save_ops_tracking(
+                &NativeFs,
+                &root,
+                &ops,
+                false,
+                Some(&seen),
+            );
+            #[cfg(test)]
+            if let Some(hold) = hold_after {
+                while hold.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
             Msg::Work(crate::dialogs::messages::WorkMsg::SaveFinished { token, report })
         });
         true
@@ -3343,9 +3366,15 @@ impl App {
     }
 
     #[cfg(test)]
-    pub(crate) fn set_async_save_for_test(&mut self, enabled: bool, hold: Option<Arc<AtomicBool>>) {
+    pub(crate) fn set_async_save_for_test(
+        &mut self,
+        enabled: bool,
+        hold: Option<Arc<AtomicBool>>,
+        hold_after: Option<Arc<AtomicBool>>,
+    ) {
         self.save_state.async_in_tests = enabled;
         self.save_state.hold = hold;
+        self.save_state.hold_after = hold_after;
     }
 
     /// While a background save is still flushing exactly the current state,

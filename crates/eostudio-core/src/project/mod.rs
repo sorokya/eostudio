@@ -702,6 +702,22 @@ impl SeenContentTracker {
             .get(relative)
             .cloned()
     }
+
+    /// Puts a path back to its previous tracked value (including absence).
+    pub fn restore(&self, relative: &str, previous: Option<Option<String>>) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match previous {
+            Some(value) => {
+                entries.insert(relative.to_owned(), value);
+            }
+            None => {
+                entries.remove(relative);
+            }
+        }
+    }
 }
 
 /// Whether saves from this Project instance should update the shared seen
@@ -3449,6 +3465,18 @@ fn delete_if_exists(fs: &dyn Fs, path: &str) -> Result<(), ProjectError> {
 /// sync path unless `bulk` is set. Reports every success and failure without
 /// stopping at the first failed file.
 pub fn run_save_ops(fs: &dyn Fs, root: &str, ops: &[SaveOp], bulk: bool) -> SaveRunReport {
+    run_save_ops_tracking(fs, root, ops, bulk, None)
+}
+
+/// Like [`run_save_ops`], and records each path's expected disk content in
+/// `seen` before replacing or deleting it so the watcher ignores our own save.
+pub fn run_save_ops_tracking(
+    fs: &dyn Fs,
+    root: &str,
+    ops: &[SaveOp],
+    bulk: bool,
+    seen: Option<&SeenContentTracker>,
+) -> SaveRunReport {
     let mut report = SaveRunReport::default();
     let message_for = |error: &ProjectError| match error {
         ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
@@ -3458,21 +3486,42 @@ pub fn run_save_ops(fs: &dyn Fs, root: &str, ops: &[SaveOp], bulk: bool) -> Save
     for op in ops {
         match &op.action {
             SaveAction::Write(bytes) => {
+                let hash = hash_bytes(bytes);
+                let previous = seen.map(|seen| {
+                    let previous = seen.value(&op.path);
+                    seen.set(&op.path, Some(hash.clone()));
+                    previous
+                });
                 match write_if_changed_mode(fs, &join(root, &op.path), bytes, bulk) {
                     Ok(()) => {
-                        report
-                            .saved
-                            .insert(op.path.clone(), Some(hash_bytes(bytes)));
+                        report.saved.insert(op.path.clone(), Some(hash));
                     }
-                    Err(error) => report.failures.push((op.path.clone(), message_for(&error))),
+                    Err(error) => {
+                        if let (Some(seen), Some(previous)) = (seen, previous) {
+                            seen.restore(&op.path, previous);
+                        }
+                        report.failures.push((op.path.clone(), message_for(&error)));
+                    }
                 }
             }
-            SaveAction::Delete => match delete_if_exists(fs, &join(root, &op.path)) {
-                Ok(()) => {
-                    report.saved.insert(op.path.clone(), None);
+            SaveAction::Delete => {
+                let previous = seen.map(|seen| {
+                    let previous = seen.value(&op.path);
+                    seen.set(&op.path, None);
+                    previous
+                });
+                match delete_if_exists(fs, &join(root, &op.path)) {
+                    Ok(()) => {
+                        report.saved.insert(op.path.clone(), None);
+                    }
+                    Err(error) => {
+                        if let (Some(seen), Some(previous)) = (seen, previous) {
+                            seen.restore(&op.path, previous);
+                        }
+                        report.failures.push((op.path.clone(), message_for(&error)));
+                    }
                 }
-                Err(error) => report.failures.push((op.path.clone(), message_for(&error))),
-            },
+            }
             SaveAction::SaveError(message) => {
                 report.failures.push((op.path.clone(), message.clone()));
             }

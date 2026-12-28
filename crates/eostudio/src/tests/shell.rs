@@ -1854,6 +1854,7 @@ fn r5_start_exit_save(
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
+        hold_after: None,
     }));
     let _ = h.render();
     h.send(Msg::Menu(MenuMsg::Exit));
@@ -1919,6 +1920,7 @@ fn r5_save_then_close_project_rechecks_edits_made_during_save() {
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
+        hold_after: None,
     }));
     let _ = h.render();
     h.send(Msg::Menu(MenuMsg::CloseProject));
@@ -1974,6 +1976,7 @@ fn r5_save_then_switch_rechecks_edits_made_during_save() {
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
+        hold_after: None,
     }));
     let _ = h.render();
     h.send(Msg::Menu(MenuMsg::OpenRecent(other)));
@@ -2038,6 +2041,7 @@ fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
+        hold_after: None,
     }));
     let _ = h.render();
     h.send(Msg::Menu(MenuMsg::Save));
@@ -2085,6 +2089,7 @@ fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: false,
         hold: None,
+        hold_after: None,
     }));
     let _ = h.render();
     h.send(Msg::Menu(MenuMsg::Save));
@@ -2153,6 +2158,7 @@ fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
+        hold_after: None,
     }));
     let _ = h.render();
     let status = h.app().status;
