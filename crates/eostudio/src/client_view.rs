@@ -7,7 +7,7 @@
 //! override for the frame being painted) and a sample place, and it builds the
 //! real map scene with the same renderer as the map editor.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bevel::{Handle, KeyEvent, MouseEvent, Panel, ScrollZoom, Ui, Viewport};
@@ -118,8 +118,141 @@ pub enum ClientViewEvent {
     Frame { since: Duration },
 }
 
-/// The client view's interactive state, independent of Paint.
+/// Counters for the cached Client View renderer (tests and perf checks).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClientViewStats {
+    /// Full map scene builds (panning, zooming, layer or map-graphic switch).
+    pub map_builds: u64,
+    /// Full scene builds of any kind (including plain-grass and picture scenes).
+    pub scene_builds: u64,
+    /// Cheap live updates that reused the cached map scene.
+    pub live_updates: u64,
+}
+
+/// Sprites replacing a contiguous range in the cached scene (one actor or
+/// item drew at the sample tile).
 #[derive(Debug, Clone)]
+pub struct ClientSpriteReplace {
+    pub start: usize,
+    pub old_count: usize,
+    pub sprites: Vec<Sprite>,
+}
+
+/// What changed in the cached Client View for one refresh.
+#[derive(Debug, Clone, Default)]
+pub struct ClientUpdate {
+    /// Replace the whole scene and camera (first render or scene key changed).
+    pub full: Option<(Scene, Camera)>,
+    /// Replace one sprite range without touching the cached map background.
+    pub replace: Option<ClientSpriteReplace>,
+    /// Raw bitmaps whose pixels changed; their atlas entries must be re-uploaded.
+    pub invalidate: Vec<BitmapRef>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum SceneSubjectKind {
+    Character,
+    Npc,
+    GroundItem,
+    MapGraphic {
+        file: String,
+        resource: u32,
+        src_rect: Option<IRect>,
+    },
+    Picture {
+        file: String,
+        resource: u32,
+        src_rect: Option<IRect>,
+    },
+}
+
+impl SceneSubjectKind {
+    fn of(subject: &ClientSubject) -> Self {
+        match subject {
+            ClientSubject::Npc { .. } => Self::Npc,
+            ClientSubject::GroundItem { .. } => Self::GroundItem,
+            ClientSubject::MapGraphic {
+                file,
+                resource,
+                src_rect,
+            } => Self::MapGraphic {
+                file: file.clone(),
+                resource: *resource,
+                src_rect: *src_rect,
+            },
+            ClientSubject::Picture {
+                file,
+                resource,
+                src_rect,
+            } => Self::Picture {
+                file: file.clone(),
+                resource: *resource,
+                src_rect: *src_rect,
+            },
+            ClientSubject::Paperdoll { .. }
+            | ClientSubject::Body { .. }
+            | ClientSubject::Effect { .. } => Self::Character,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SceneKey {
+    place: Option<ClientPlace>,
+    view_size: (i32, i32),
+    camera: Option<(f64, f64)>,
+    zoom: u16,
+    playing: bool,
+    layer: Option<String>,
+    subject: SceneSubjectKind,
+}
+
+#[derive(Debug)]
+struct ClientRenderCache {
+    key: Option<SceneKey>,
+    scene: Scene,
+    camera: Camera,
+    place: Option<ClientPlace>,
+    anchor: (i32, i32),
+    subject_slot: Option<(usize, usize)>,
+    map_cache: MapSceneCache,
+    map_key: Option<Key>,
+    initialized: bool,
+    map_builds: u64,
+    scene_builds: u64,
+    live_updates: u64,
+}
+
+impl Default for ClientRenderCache {
+    fn default() -> Self {
+        Self {
+            key: None,
+            scene: Scene::new(),
+            camera: Camera::identity(),
+            place: None,
+            anchor: (0, 0),
+            subject_slot: None,
+            map_cache: MapSceneCache::default(),
+            map_key: None,
+            initialized: false,
+            map_builds: 0,
+            scene_builds: 0,
+            live_updates: 0,
+        }
+    }
+}
+
+struct BuiltClientScene {
+    scene: Scene,
+    camera: Camera,
+    place: Option<ClientPlace>,
+    anchor: (i32, i32),
+    subject_slot: Option<(usize, usize)>,
+    built_map: bool,
+}
+
+/// The client view's interactive state, independent of Paint.
+#[derive(Debug)]
 pub struct ClientView {
     pub zoom: u16,
     pub camera: Option<(f64, f64)>,
@@ -131,6 +264,7 @@ pub struct ClientView {
     pub layer: Option<String>,
     pub gesture: ScrollZoom,
     pub clock: Clock,
+    cache: Mutex<ClientRenderCache>,
 }
 
 impl Default for ClientView {
@@ -146,6 +280,7 @@ impl Default for ClientView {
             layer: None,
             gesture: ScrollZoom::new().scroll_zooms(true),
             clock: Clock::default(),
+            cache: Mutex::new(ClientRenderCache::default()),
         }
     }
 }
@@ -179,6 +314,19 @@ impl ClientView {
         self.zoom
     }
 
+    /// Snapshot of the cached renderer's build counters.
+    pub fn stats(&self) -> ClientViewStats {
+        let cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ClientViewStats {
+            map_builds: cache.map_builds,
+            scene_builds: cache.scene_builds,
+            live_updates: cache.live_updates,
+        }
+    }
+
     /// The remembered place when its map still exists (clamped to that map),
     /// otherwise a sensible default tile on the first real map. `None` only
     /// when the project has no maps to sample.
@@ -201,7 +349,8 @@ impl ClientView {
         default_place(project)
     }
 
-    /// Builds the Client View scene for `subject`.
+    /// Builds a fresh Client View scene for `subject` without touching the
+    /// cached scene (used by direct scene tests and inspection).
     pub fn build_scene(
         &self,
         project: &Project,
@@ -209,13 +358,163 @@ impl ClientView {
         subject: &ClientSubject,
         outfit: &OutfitSettings,
     ) -> ClientScene {
+        let mut map_cache = MapSceneCache::new();
+        let built = self.build_scene_parts(project, source, subject, outfit, &mut map_cache);
+        ClientScene {
+            scene: built.scene,
+            camera: built.camera,
+            place: built.place,
+        }
+    }
+
+    /// Produces the delta for one live refresh, reusing the cached map scene
+    /// whenever only the subject's pixels/outfit changed. `painted` is the
+    /// bitmap resource the Paint canvas currently writes to, so a pencil step
+    /// re-uploads only that atlas texture.
+    pub(crate) fn render_update(
+        &self,
+        project: &Project,
+        source: &AppBitmapSource,
+        subject: &ClientSubject,
+        outfit: &OutfitSettings,
+        painted: Option<BitmapRef>,
+    ) -> ClientUpdate {
+        let place = self.resolved_place(project);
+        let zoom = self.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        let key = SceneKey {
+            place: place.clone(),
+            view_size: self.view_size,
+            camera: self.camera,
+            zoom,
+            playing: self.playing,
+            layer: self.layer.clone(),
+            subject: SceneSubjectKind::of(subject),
+        };
+        let mut cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let full_rebuild = !cache.initialized || cache.key.as_ref() != Some(&key);
+        if full_rebuild {
+            let key_map = place.as_ref().map(|sample| sample.map.clone());
+            if cache.map_key != key_map {
+                cache.map_cache.invalidate();
+                cache.map_key = key_map;
+            }
+            let built =
+                self.build_scene_parts(project, source, subject, outfit, &mut cache.map_cache);
+            cache.key = Some(key);
+            cache.scene = built.scene.clone();
+            cache.camera = built.camera;
+            cache.place = built.place;
+            cache.anchor = built.anchor;
+            cache.subject_slot = built.subject_slot;
+            cache.initialized = true;
+            cache.scene_builds += 1;
+            if built.built_map {
+                cache.map_builds += 1;
+            }
+            let mut invalidate = Vec::new();
+            if let Some(bitmap) = painted {
+                invalidate.push(bitmap);
+            } else {
+                if let Some((start, count)) = cache.subject_slot {
+                    if let Some(slice) = cache.scene.sprites.get(start..start + count) {
+                        for sprite in slice {
+                            if sprite.src.gfx != eostudio_render::CHARACTER_CELL_GFX
+                                && !invalidate.contains(&sprite.src)
+                            {
+                                invalidate.push(sprite.src);
+                            }
+                        }
+                    }
+                }
+                if let Some(bitmap) = subject_bitmap(subject)
+                    && !invalidate.contains(&bitmap)
+                {
+                    invalidate.push(bitmap);
+                }
+            }
+            return ClientUpdate {
+                full: Some((built.scene, built.camera)),
+                replace: None,
+                invalidate,
+            };
+        }
+        let mut invalidate = Vec::new();
+        let mut replace = None;
+        match &key.subject {
+            SceneSubjectKind::Character | SceneSubjectKind::Npc | SceneSubjectKind::GroundItem => {
+                let new_sprites =
+                    subject_sprites_at(project, source, outfit, subject, cache.anchor);
+                if let Some((start, count)) = cache.subject_slot {
+                    let same = cache
+                        .scene
+                        .sprites
+                        .get(start..start + count)
+                        .is_some_and(|old| old == new_sprites.as_slice());
+                    if !same {
+                        cache
+                            .scene
+                            .sprites
+                            .splice(start..start + count, new_sprites.clone());
+                        cache.subject_slot = Some((start, new_sprites.len()));
+                        replace = Some(ClientSpriteReplace {
+                            start,
+                            old_count: count,
+                            sprites: new_sprites.clone(),
+                        });
+                    }
+                }
+                if let Some(bitmap) = painted {
+                    invalidate.push(bitmap);
+                } else {
+                    for sprite in &new_sprites {
+                        if sprite.src.gfx != eostudio_render::CHARACTER_CELL_GFX
+                            && !invalidate.contains(&sprite.src)
+                        {
+                            invalidate.push(sprite.src);
+                        }
+                    }
+                }
+            }
+            SceneSubjectKind::MapGraphic { .. } | SceneSubjectKind::Picture { .. } => {
+                if let Some(bitmap) = painted.or_else(|| subject_bitmap(subject)) {
+                    invalidate.push(bitmap);
+                }
+            }
+        }
+        cache.live_updates += 1;
+        ClientUpdate {
+            full: None,
+            replace,
+            invalidate,
+        }
+    }
+
+    fn build_scene_parts(
+        &self,
+        project: &Project,
+        source: &AppBitmapSource,
+        subject: &ClientSubject,
+        outfit: &OutfitSettings,
+        map_cache: &mut MapSceneCache,
+    ) -> BuiltClientScene {
         if let ClientSubject::Picture {
             file,
             resource,
             src_rect,
         } = subject
         {
-            return picture_scene(source, file, *resource, *src_rect);
+            let built = picture_scene(source, file, *resource, *src_rect);
+            return BuiltClientScene {
+                scene: built.scene,
+                camera: built.camera,
+                place: built.place,
+                anchor: (0, 0),
+                subject_slot: None,
+                built_map: false,
+            };
         }
         let zoom = self.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         let Some(place) = self.resolved_place(project) else {
@@ -227,6 +526,7 @@ impl ClientView {
         let Some(map) = project.map_documents.get(&place.map) else {
             return self.plain_grass_scene(project, source, subject, outfit, zoom);
         };
+        let _ = schema;
         let mut options = MapRenderOptions::default();
         options.center = Some((0, 0));
         options.animate = self.playing;
@@ -247,7 +547,6 @@ impl ClientView {
             place.tile(),
             self.layer.as_deref(),
         );
-        let mut cache = MapSceneCache::new();
         let (scene, camera) = map_doc::build_scene_for_camera_cached_with_hooks(
             map,
             project,
@@ -261,14 +560,17 @@ impl ClientView {
             self.view_size,
             camera,
             zoom,
-            &mut cache,
+            map_cache,
             &mut hooks,
         );
-        let _ = schema;
-        ClientScene {
+        let anchor = eostudio_render::map::tile_to_view((0, 0), place.tile());
+        BuiltClientScene {
             scene,
             camera,
             place: Some(place),
+            anchor,
+            subject_slot: hooks.subject_slot,
+            built_map: true,
         }
     }
 
@@ -279,7 +581,7 @@ impl ClientView {
         subject: &ClientSubject,
         outfit: &OutfitSettings,
         zoom: u16,
-    ) -> ClientScene {
+    ) -> BuiltClientScene {
         let zoom_i64 = i64::from(zoom.max(1));
         let view_w = ((i64::from(self.view_size.0.max(1)) * 100 + zoom_i64 - 1) / zoom_i64) as i32;
         let view_h = ((i64::from(self.view_size.1.max(1)) * 100 + zoom_i64 - 1) / zoom_i64) as i32;
@@ -288,81 +590,8 @@ impl ClientView {
         let anchor = stage.anchor;
         let mut scene = stage.scene;
         scene.clear = Some(gfx_lib::CLIENT_BACKGROUND);
+        let mut subject_slot = None;
         match subject {
-            ClientSubject::Npc {
-                graphic,
-                direction,
-                action,
-                frame,
-            } => {
-                scene.sprites.extend(npc_sprites(
-                    *graphic, *direction, *action, *frame, anchor, None, source,
-                ));
-            }
-            ClientSubject::Paperdoll {
-                direction,
-                action,
-                frame,
-                ..
-            } => {
-                if let Some((appearance, equipment)) =
-                    subject_character(project, source, outfit, subject)
-                {
-                    scene.sprites.extend(character_sprites(
-                        appearance, equipment, *direction, *action, *frame, anchor, source,
-                    ));
-                }
-            }
-            ClientSubject::Body {
-                direction,
-                action,
-                frame,
-                ..
-            } => {
-                if let Some((appearance, equipment)) =
-                    subject_character(project, source, outfit, subject)
-                {
-                    scene.sprites.extend(character_sprites(
-                        appearance, equipment, *direction, *action, *frame, anchor, source,
-                    ));
-                }
-            }
-            ClientSubject::GroundItem { graphic } => {
-                scene
-                    .sprites
-                    .extend(ground_item_sprites(source, *graphic, 1, false, anchor));
-            }
-            ClientSubject::Effect { graphic, frame } => {
-                if let Some((appearance, equipment)) =
-                    subject_character(project, source, outfit, subject)
-                {
-                    scene.sprites.extend(effect_sprites(
-                        *graphic,
-                        *frame,
-                        EffectAnchor::Actor(anchor),
-                        EffectLayer::Behind,
-                        source,
-                    ));
-                    scene.sprites.extend(character_sprites(
-                        appearance,
-                        equipment,
-                        Direction::Down,
-                        CharacterAction::Stand,
-                        0,
-                        anchor,
-                        source,
-                    ));
-                    for layer in [EffectLayer::Blend, EffectLayer::Front] {
-                        scene.sprites.extend(effect_sprites(
-                            *graphic,
-                            *frame,
-                            EffectAnchor::Actor(anchor),
-                            layer,
-                            source,
-                        ));
-                    }
-                }
-            }
             ClientSubject::MapGraphic {
                 file,
                 resource,
@@ -381,16 +610,38 @@ impl ClientView {
                 }
             }
             ClientSubject::Picture { .. } => {}
+            _ => {
+                let start = scene.sprites.len();
+                let sprites = subject_sprites_at(project, source, outfit, subject, anchor);
+                scene.sprites.extend(sprites);
+                subject_slot = Some((start, scene.sprites.len() - start));
+            }
         }
         let camera = self
             .camera
             .map_or(Camera::at(0.0, 0.0, zoom), |(x, y)| Camera::at(x, y, zoom));
-        ClientScene {
+        BuiltClientScene {
             scene,
             camera,
             place: None,
+            anchor,
+            subject_slot,
+            built_map: false,
         }
     }
+}
+
+fn subject_bitmap(subject: &ClientSubject) -> Option<BitmapRef> {
+    match subject {
+        ClientSubject::MapGraphic { file, resource, .. }
+        | ClientSubject::Picture { file, resource, .. } => bitmap_ref(file, *resource),
+        _ => None,
+    }
+}
+
+fn bitmap_ref(file: &str, resource: u32) -> Option<BitmapRef> {
+    let gfx = gfx_lib::library_number(file).and_then(|number| u16::try_from(number).ok())?;
+    Some(BitmapRef::new(gfx, resource))
 }
 
 /// Default sample place: the middle of the first real map in the project.
@@ -604,6 +855,76 @@ fn subject_character(
     }
 }
 
+fn subject_sprites_at(
+    project: &Project,
+    source: &AppBitmapSource,
+    outfit: &OutfitSettings,
+    subject: &ClientSubject,
+    anchor: (i32, i32),
+) -> Vec<Sprite> {
+    match subject {
+        ClientSubject::Npc {
+            graphic,
+            direction,
+            action,
+            frame,
+        } => npc_sprites(*graphic, *direction, *action, *frame, anchor, None, source),
+        ClientSubject::Paperdoll {
+            direction,
+            action,
+            frame,
+            ..
+        }
+        | ClientSubject::Body {
+            direction,
+            action,
+            frame,
+            ..
+        } => match subject_character(project, source, outfit, subject) {
+            Some((appearance, equipment)) => character_sprites(
+                appearance, equipment, *direction, *action, *frame, anchor, source,
+            ),
+            None => Vec::new(),
+        },
+        ClientSubject::GroundItem { graphic } => {
+            ground_item_sprites(source, *graphic, 1, false, anchor)
+        }
+        ClientSubject::Effect { graphic, frame } => {
+            let Some((appearance, equipment)) = subject_character(project, source, outfit, subject)
+            else {
+                return Vec::new();
+            };
+            let mut sprites = effect_sprites(
+                *graphic,
+                *frame,
+                EffectAnchor::Actor(anchor),
+                EffectLayer::Behind,
+                source,
+            );
+            sprites.extend(character_sprites(
+                appearance,
+                equipment,
+                Direction::Down,
+                CharacterAction::Stand,
+                0,
+                anchor,
+                source,
+            ));
+            for layer in [EffectLayer::Blend, EffectLayer::Front] {
+                sprites.extend(effect_sprites(
+                    *graphic,
+                    *frame,
+                    EffectAnchor::Actor(anchor),
+                    layer,
+                    source,
+                ));
+            }
+            sprites
+        }
+        ClientSubject::MapGraphic { .. } | ClientSubject::Picture { .. } => Vec::new(),
+    }
+}
+
 struct SubjectHooks<'a> {
     project: &'a Project,
     source: &'a AppBitmapSource,
@@ -612,6 +933,7 @@ struct SubjectHooks<'a> {
     tile: (i32, i32),
     layer_index: Option<usize>,
     cells: Vec<(i32, i32)>,
+    subject_slot: Option<(usize, usize)>,
 }
 
 impl<'a> SubjectHooks<'a> {
@@ -640,108 +962,42 @@ impl<'a> SubjectHooks<'a> {
             tile,
             layer_index,
             cells,
+            subject_slot: None,
         }
+    }
+
+    fn push_subject(&mut self, anchor: (i32, i32), scene: &mut Scene) {
+        let start = scene.sprites.len();
+        let sprites =
+            subject_sprites_at(self.project, self.source, self.outfit, self.subject, anchor);
+        scene.sprites.extend(sprites);
+        self.subject_slot = Some((start, scene.sprites.len() - start));
     }
 }
 
 impl MapHooks for SubjectHooks<'_> {
     fn ground_items(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
-        if tile != self.tile {
-            return;
-        }
-        if let ClientSubject::GroundItem { graphic } = self.subject {
-            scene
-                .sprites
-                .extend(ground_item_sprites(self.source, *graphic, 1, false, anchor));
+        if tile == self.tile && matches!(self.subject, ClientSubject::GroundItem { .. }) {
+            self.push_subject(anchor, scene);
         }
     }
 
     fn players(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
-        if tile != self.tile {
-            return;
-        }
-        match self.subject {
-            ClientSubject::Paperdoll {
-                direction,
-                action,
-                frame,
-                ..
-            }
-            | ClientSubject::Body {
-                direction,
-                action,
-                frame,
-                ..
-            } => {
-                if let Some((appearance, equipment)) =
-                    subject_character(self.project, self.source, self.outfit, self.subject)
-                {
-                    scene.sprites.extend(character_sprites(
-                        appearance,
-                        equipment,
-                        *direction,
-                        *action,
-                        *frame,
-                        anchor,
-                        self.source,
-                    ));
-                }
-            }
-            ClientSubject::Effect { graphic, frame } => {
-                if let Some((appearance, equipment)) =
-                    subject_character(self.project, self.source, self.outfit, self.subject)
-                {
-                    scene.sprites.extend(effect_sprites(
-                        *graphic,
-                        *frame,
-                        EffectAnchor::Actor(anchor),
-                        EffectLayer::Behind,
-                        self.source,
-                    ));
-                    scene.sprites.extend(character_sprites(
-                        appearance,
-                        equipment,
-                        Direction::Down,
-                        CharacterAction::Stand,
-                        0,
-                        anchor,
-                        self.source,
-                    ));
-                    for layer in [EffectLayer::Blend, EffectLayer::Front] {
-                        scene.sprites.extend(effect_sprites(
-                            *graphic,
-                            *frame,
-                            EffectAnchor::Actor(anchor),
-                            layer,
-                            self.source,
-                        ));
-                    }
-                }
-            }
-            _ => {}
+        if tile == self.tile
+            && matches!(
+                self.subject,
+                ClientSubject::Paperdoll { .. }
+                    | ClientSubject::Body { .. }
+                    | ClientSubject::Effect { .. }
+            )
+        {
+            self.push_subject(anchor, scene);
         }
     }
 
     fn npcs(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
-        if tile != self.tile {
-            return;
-        }
-        if let ClientSubject::Npc {
-            graphic,
-            direction,
-            action,
-            frame,
-        } = self.subject
-        {
-            scene.sprites.extend(npc_sprites(
-                *graphic,
-                *direction,
-                *action,
-                *frame,
-                anchor,
-                None,
-                self.source,
-            ));
+        if tile == self.tile && matches!(self.subject, ClientSubject::Npc { .. }) {
+            self.push_subject(anchor, scene);
         }
     }
 

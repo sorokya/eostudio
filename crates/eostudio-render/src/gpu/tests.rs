@@ -135,6 +135,35 @@ fn atlas_cache_shelf_packs_into_pages_without_overlap() {
 }
 
 #[test]
+fn atlas_cache_invalidate_forgets_one_bitmap_for_reupload() {
+    let mut cache = AtlasCache::new(AtlasConfig {
+        page_size: 8,
+        max_bytes: 1 << 20,
+    });
+    let a = cache_key(1);
+    let b = cache_key(2);
+    let ea = cache.insert(a, (4, 3)).expect("insert a");
+    let eb = cache.insert(b, (4, 3)).expect("insert b");
+    assert_eq!(ea.entry.page, eb.entry.page);
+    assert!(cache.invalidate(a), "invalidate existing bitmap");
+    assert!(!cache.contains(a));
+    assert!(cache.contains(b));
+    assert!(!cache.invalidate(a), "second invalidation is a no-op");
+    assert_eq!(cache.entry_count(), 1);
+    let again = cache.insert(a, (4, 3)).expect("insert a again");
+    assert!(
+        !rects_overlap(again.entry.rect, eb.entry.rect),
+        "reinserted bitmap must not overlap the surviving entry"
+    );
+    assert!(cache.invalidate(b));
+    assert_eq!(cache.entry_count(), 1, "page survives while a is live");
+    assert!(cache.invalidate(a));
+    assert_eq!(cache.entry_count(), 0);
+    assert_eq!(cache.page_count(), 0, "empty page is freed");
+    assert_eq!(cache.total_bytes(), 0);
+}
+
+#[test]
 fn atlas_cache_evicts_least_recently_used_entries_and_pages() {
     // Two pages of 8x8 RGBA8 = 512 bytes each; the budget allows two pages.
     let mut cache = AtlasCache::new(AtlasConfig {

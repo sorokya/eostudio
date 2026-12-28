@@ -4404,3 +4404,330 @@ fn r7_paint_client_view_interface_picture_is_1x_on_black_without_map() {
     assert_eq!(scene.sprites[0].dst, (0, 0));
     assert!(scene.sprites.iter().all(|sprite| sprite.src.gfx != 3));
 }
+
+#[test]
+fn r7_paint_client_view_repaints_live_when_painting_a_map_tile() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-live-map") else {
+        eprintln!(
+            "skipping r7_paint_client_view_repaints_live_when_painting_a_map_tile: test data is missing"
+        );
+        return;
+    };
+    let tile = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))
+        .into_iter()
+        .find(|entry| entry.id >= 101)
+        .expect("a map tile entry");
+    let key = open_paint(&mut h, "gfx003", tile.id);
+    let _ = h.render();
+    let frame = frame_snap(&h, &key, 0);
+    let view = paint_doc(&h, &key).client_view;
+    let view_rect = h.widget_rect(view).expect("client view visible");
+    let before = h.render();
+    // Paint a red dot at the centre of the tile frame.
+    let local_x = (frame.rect.x + frame.rect.width / 2).min(frame.rect.width.saturating_sub(1));
+    let local_y = (frame.rect.y + frame.rect.height / 2).min(frame.rect.height.saturating_sub(1));
+    paint_pixel_click(&mut h, &key, local_x, local_y);
+    let after = h.render();
+    let mut changed = 0usize;
+    let x0 = view_rect.x.max(0) as u32;
+    let y0 = view_rect.y.max(0) as u32;
+    let x1 = (view_rect.right()).min(before.width as i32).max(0) as u32;
+    let y1 = (view_rect.bottom()).min(before.height as i32).max(0) as u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if before.pixel(x, y) != after.pixel(x, y) {
+                changed += 1;
+            }
+        }
+    }
+    assert!(
+        changed > 0,
+        "the Client View repaints the painted map tile live ({changed} pixels changed in {view_rect:?})"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_caches_the_map_through_strokes_layers_and_undo() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-cache") else {
+        eprintln!(
+            "skipping r7_paint_client_view_caches_the_map_through_strokes_layers_and_undo: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let hat_key =
+        super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Hat)
+            .into_iter()
+            .next()
+            .expect("a hat item");
+    let hat_value = {
+        let record = &project.tables["items"][&hat_key];
+        eostudio_render::doll_from_item(
+            record,
+            project.schema("items").expect("items schema"),
+            eostudio_render::EquipSlot::Hat,
+        )
+        .expect("hat doll graphic")
+        .value
+    };
+    let key = open_paint(&mut h, "gfx015", hat_value as u32);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let cell_pixels = |h: &mut Harness<App>| {
+        let scene = h.ui()[view].renderer().scene();
+        let sprite = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+            .expect("composed character cell");
+        source
+            .pixels(sprite.src)
+            .expect("cell pixels")
+            .pixels
+            .clone()
+    };
+    let initial_pixels = cell_pixels(&mut h);
+    let initial_stats = paint_doc(&h, &key).client_state.stats();
+    assert!(
+        initial_stats.map_builds >= 1,
+        "the map scene is built for the initial view"
+    );
+    assert_eq!(initial_stats.scene_builds, initial_stats.map_builds);
+
+    // Start a brush stroke; the Client View updates live before mouse-up.
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::Pencil,
+    }));
+    let frame = frame_snap(&h, &key, 0);
+    let from = (frame.rect.x + 2, frame.rect.y + frame.rect.height / 2);
+    let to = (frame.rect.right() - 2, from.1);
+    let a = paint_doc(&h, &key).canvas_point_for_pixel(from.0, from.1);
+    let b = paint_doc(&h, &key).canvas_point_for_pixel(to.0, to.1);
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        a,
+        bevel::MouseButton::Left,
+    );
+    send_mouse(&mut h, &key, MouseKind::Move, b, bevel::MouseButton::Left);
+    let _ = h.render();
+    let during_pixels = cell_pixels(&mut h);
+    assert_ne!(
+        during_pixels, initial_pixels,
+        "the Client View shows the stroke while it is in progress"
+    );
+    let during_stats = paint_doc(&h, &key).client_state.stats();
+    assert_eq!(
+        during_stats.map_builds, initial_stats.map_builds,
+        "a stroke step does not rebuild the map scene"
+    );
+    assert_eq!(during_stats.scene_builds, initial_stats.scene_builds);
+    assert!(during_stats.live_updates > initial_stats.live_updates);
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        b,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    let painted_pixels = cell_pixels(&mut h);
+
+    // Hiding the active layer changes the Client View without rebuilding the map.
+    let eye = paint_doc(&h, &key).layer_row_point(0, true);
+    h.send(Msg::Paint(PaintMsg::LayerMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            eye,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    let hidden_pixels = cell_pixels(&mut h);
+    assert_ne!(
+        hidden_pixels, painted_pixels,
+        "hiding the layer updates the Client View"
+    );
+    let hidden_stats = paint_doc(&h, &key).client_state.stats();
+    assert_eq!(hidden_stats.map_builds, initial_stats.map_builds);
+    let eye = paint_doc(&h, &key).layer_row_point(0, true);
+    h.send(Msg::Paint(PaintMsg::LayerMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            eye,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        cell_pixels(&mut h),
+        painted_pixels,
+        "showing the layer restores the painted Client View"
+    );
+
+    // Undo restores the earlier Client View pixels and still reuses the map
+    // (the two visibility toggles and the stroke are three undo steps).
+    for _ in 0..3 {
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+    }
+    assert_eq!(
+        cell_pixels(&mut h),
+        initial_pixels,
+        "undo restores the Client View"
+    );
+    let undo_stats = paint_doc(&h, &key).client_state.stats();
+    assert_eq!(undo_stats.map_builds, initial_stats.map_builds);
+    assert_eq!(undo_stats.scene_builds, initial_stats.scene_builds);
+}
+
+#[test]
+fn r7_paint_client_view_map_tile_stroke_caches_map_and_repaints_only_the_tile() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-tile-cache")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_view_map_tile_stroke_caches_map_and_repaints_only_the_tile: test data is missing"
+        );
+        return;
+    };
+    let tile = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))
+        .into_iter()
+        .find(|entry| entry.id >= 101)
+        .expect("a map tile entry");
+    let key = open_paint(&mut h, "gfx003", tile.id);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let stats = paint_doc(&h, &key).client_state.stats();
+    assert!(stats.map_builds >= 1, "the map scene is built initially");
+    let frame = frame_snap(&h, &key, 0);
+    let before_prepared = h.ui()[view].renderer().prepared_frames();
+    let local_x = (frame.rect.x + frame.rect.width / 2).min(frame.rect.width.saturating_sub(1));
+    let local_y = (frame.rect.y + frame.rect.height / 2).min(frame.rect.height.saturating_sub(1));
+    paint_pixel_click(&mut h, &key, local_x, local_y);
+    let _ = h.render();
+    let after = paint_doc(&h, &key).client_state.stats();
+    assert_eq!(
+        after.map_builds, stats.map_builds,
+        "painting a map tile repaints through the atlas without rebuilding the map scene"
+    );
+    assert_eq!(after.scene_builds, stats.scene_builds);
+    assert!(after.live_updates > stats.live_updates);
+    assert!(
+        h.ui()[view].renderer().prepared_frames() > before_prepared,
+        "invalidating the painted bitmap re-prepares the viewport even with an identical scene"
+    );
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_paint_client_view_stroke_step_keeps_map_cached() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-perf") else {
+        eprintln!(
+            "skipping perf_paint_client_view_stroke_step_keeps_map_cached: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .find(|entry| {
+            eostudio_core::gfx_sheet::sheet_frames(
+                "gfx021",
+                entry.id,
+                &entry.resources,
+                &|resource| {
+                    let source = h.app().bitmaps.as_ref()?;
+                    source.size(eostudio_render::BitmapRef::new(21, resource))
+                },
+            )
+            .iter()
+            .any(|frame| frame.caption == "Walk Down 2")
+        })
+        .expect("an NPC sheet with a walk frame");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let walk = paint_doc(&h, &key)
+        .frames
+        .iter()
+        .position(|frame| frame.caption == "Walk Down 2")
+        .expect("Walk Down 2 frame");
+    let cell = paint_doc(&h, &key)
+        .frame_cell_center(walk)
+        .expect("frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::Brush,
+    }));
+    h.send(Msg::Paint(PaintMsg::BrushSize {
+        doc: key.clone(),
+        size: 2,
+    }));
+    let _ = h.render();
+    let stats = paint_doc(&h, &key).client_state.stats();
+    let start = paint_doc(&h, &key).canvas_point_for_pixel(2, 2);
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        start,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    const WARMUP: usize = 3;
+    const MOVES: usize = 20;
+    let mut steps = Vec::with_capacity(MOVES);
+    for index in 0..(WARMUP + MOVES) {
+        let point = Point::new(start.x + (index as i32) % 7, start.y + (index as i32) / 7);
+        let started = Instant::now();
+        send_mouse(
+            &mut h,
+            &key,
+            MouseKind::Move,
+            point,
+            bevel::MouseButton::Left,
+        );
+        let _ = h.render();
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        if index >= WARMUP {
+            steps.push(elapsed);
+        }
+    }
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        start,
+        bevel::MouseButton::Left,
+    );
+    let avg = steps.iter().sum::<f64>() / steps.len().max(1) as f64;
+    let max = steps.iter().copied().fold(0.0, f64::max);
+    let after = paint_doc(&h, &key).client_state.stats();
+    eprintln!(
+        "perf paint Client View stroke step: avg {avg:.3} ms max {max:.3} ms; map builds {} -> {}",
+        stats.map_builds, after.map_builds
+    );
+    assert_eq!(
+        after.map_builds, stats.map_builds,
+        "stroke steps reuse the cached map scene"
+    );
+    assert_eq!(after.scene_builds, stats.scene_builds);
+    perf_budget(
+        "paint stroke step with Client View (event + frame paint)",
+        avg,
+        8.0,
+        true,
+    );
+}

@@ -245,7 +245,7 @@ pub struct PaintButtons {
 
 /// Initial Client View state handed to a new Paint document from the user's
 /// settings.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct PaintClientInit {
     pub visible: bool,
     pub split_permille: u16,
@@ -1920,6 +1920,12 @@ fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Option<ClientSub
     }
 }
 
+fn client_painted_bitmap(doc: &GfxPaintDocument) -> Option<BitmapRef> {
+    let frame = doc.frames.get(doc.current_frame)?;
+    let gfx = u16::try_from(gfx_lib::library_number(&doc.file)?).ok()?;
+    Some(BitmapRef::new(gfx, frame.resource))
+}
+
 fn refresh_client_view(
     ui: &mut Ui<Msg>,
     doc: &GfxPaintDocument,
@@ -1927,27 +1933,38 @@ fn refresh_client_view(
     source: &AppBitmapSource,
 ) {
     let outfit = source.project_outfit();
-    let client = if let Some(subject) = client_subject(doc, project) {
-        doc.client_state
-            .build_scene(project, source, &subject, &outfit)
+    let viewport = doc.client_view;
+    if let Some(subject) = client_subject(doc, project) {
+        let painted = client_painted_bitmap(doc);
+        let update = doc
+            .client_state
+            .render_update(project, source, &subject, &outfit, painted);
+        let renderer = ui[viewport].renderer_mut();
+        if let Some((scene, camera)) = update.full {
+            renderer.set_scene(scene, camera);
+        }
+        if let Some(replace) = update.replace {
+            renderer.edit_scene(|scene| {
+                let end = (replace.start + replace.old_count).min(scene.sprites.len());
+                let start = replace.start.min(end);
+                scene.sprites.splice(start..end, replace.sprites);
+            });
+        }
+        for bitmap in update.invalidate {
+            renderer.invalidate_bitmap(bitmap);
+        }
     } else {
         let mut scene = eostudio_render::Scene::new();
         scene.clear = Some(eostudio_core::gfx_lib::CLIENT_BACKGROUND);
-        crate::client_view::ClientScene {
-            scene,
-            camera: eostudio_render::Camera::identity(),
-            place: None,
-        }
-    };
-    ui[doc.client_view]
-        .renderer_mut()
-        .set_scene(client.scene, client.camera);
+        ui[viewport]
+            .renderer_mut()
+            .set_scene(scene, eostudio_render::Camera::identity());
+    }
     let animating = doc.client_state.playing;
-    if ui[doc.client_view].is_animating() != animating {
-        ui[doc.client_view].set_animating(animating);
+    if ui[viewport].is_animating() != animating {
+        ui[viewport].set_animating(animating);
     }
 }
-
 /// Refreshes the live Client View (outfit changes, frame switches and edits).
 pub(crate) fn refresh_paint_preview(
     ui: &mut Ui<Msg>,
