@@ -54,6 +54,10 @@ const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-
 const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 720;
 
+/// After targeted per-key edits, wait for this much typing silence before
+/// running the full derived-surface refresh once.
+const TYPING_REFRESH_PAUSE: Duration = Duration::from_millis(300);
+
 /// A loaded project together with its derived reference index and validation findings.
 #[derive(Debug, Clone)]
 pub struct OpenProject {
@@ -343,6 +347,9 @@ struct SaveState {
 /// the changed field instead of every open editor.
 #[derive(Debug, Clone)]
 enum TargetedRefresh {
+    /// More than one distinct targeted edit arrived in one message; the whole
+    /// derived-surface refresh must run instead.
+    Full,
     RecordField {
         doc: DocKey,
         target: RecordRef,
@@ -355,6 +362,45 @@ enum TargetedRefresh {
         doc: DocKey,
         key: Key,
     },
+}
+
+impl TargetedRefresh {
+    /// Combines two targeted edits from the same message. Compatible edits
+    /// merge their changed paths; anything else needs the full refresh.
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (
+                Self::RecordField {
+                    doc,
+                    target,
+                    mut paths,
+                },
+                Self::RecordField {
+                    doc: other_doc,
+                    target: other_target,
+                    paths: other_paths,
+                },
+            ) if doc == other_doc && target == other_target => {
+                for path in other_paths {
+                    if !paths.contains(&path) {
+                        paths.push(path);
+                    }
+                }
+                Self::RecordField { doc, target, paths }
+            }
+            (Self::QuestMeta { key }, Self::QuestMeta { key: other_key }) if key == other_key => {
+                Self::QuestMeta { key }
+            }
+            (
+                Self::QuestSource { doc, key },
+                Self::QuestSource {
+                    doc: other_doc,
+                    key: other_key,
+                },
+            ) if doc == other_doc && key == other_key => Self::QuestSource { doc, key },
+            _ => Self::Full,
+        }
+    }
 }
 
 /// The application shell state.
@@ -461,6 +507,8 @@ pub struct App {
     pending_after_save_excluded: Vec<String>,
     /// A field edit waiting for end-of-message targeted refresh.
     pending_targeted_refresh: Option<TargetedRefresh>,
+    /// Debounced full refresh after targeted per-key edits.
+    typing_refresh_timer: Option<bevel::TimerId>,
     /// Background save state.
     save_state: SaveState,
     /// Reusable chooser for a tile with several stacked spawns/items.
@@ -748,6 +796,7 @@ impl Application for App {
             pending_after_save: None,
             pending_after_save_excluded: Vec::new(),
             pending_targeted_refresh: None,
+            typing_refresh_timer: None,
             save_state: SaveState::default(),
             map_pick,
             map_pick_targets: Vec::new(),
@@ -882,9 +931,23 @@ impl Application for App {
                     self.promote_active_preview(ui);
                 }
                 match targeted {
-                    Some(refresh) if !deferred => self.refresh_after_targeted_edit(ui, refresh),
-                    _ if revision_changed || deferred => self.refresh_after_project_revision(ui),
-                    _ => {}
+                    Some(TargetedRefresh::Full) => {
+                        self.cancel_typing_refresh(ui);
+                        self.refresh_after_project_revision(ui);
+                    }
+                    Some(refresh) if !deferred => {
+                        self.refresh_after_targeted_edit(ui, refresh);
+                        self.schedule_typing_refresh(ui);
+                    }
+                    Some(_) => {
+                        self.cancel_typing_refresh(ui);
+                        self.refresh_after_project_revision(ui);
+                    }
+                    None if revision_changed || deferred => {
+                        self.cancel_typing_refresh(ui);
+                        self.refresh_after_project_revision(ui);
+                    }
+                    None => {}
                 }
                 if deferred {
                     self.refresh_live_references(ui);
@@ -1026,6 +1089,15 @@ impl App {
             return;
         }
         self.refresh_open_record_editors(ui);
+        let compare_keys: Vec<DocKey> = self
+            .documents
+            .iter()
+            .filter(|document| document.compare.is_some())
+            .map(|document| document.key.clone())
+            .collect();
+        for key in compare_keys {
+            crate::compare_doc::refresh_compare_document(self, ui, &key);
+        }
         if let Some(open) = self.open.as_ref() {
             let project = open.project.clone();
             let panels: Vec<(Handle<bevel::DockPanel>, DocKey)> = self
@@ -1066,6 +1138,7 @@ impl App {
         let refs = Arc::clone(&open.refs);
         let service = self.ref_ui.service();
         match refresh {
+            TargetedRefresh::Full => {}
             TargetedRefresh::RecordField { doc, target, paths } => {
                 if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
                     && let Some(editor) = document.editor.as_mut()
@@ -1128,6 +1201,63 @@ impl App {
         self.find_project_revision_changed(ui);
     }
 
+    /// Stops the pending typing-pause full refresh, if any.
+    fn cancel_typing_refresh(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(timer) = self.typing_refresh_timer.take() {
+            ui.kill_timer(timer);
+        }
+    }
+
+    /// Restarts the typing-pause timer so one full refresh runs after the
+    /// user stops typing for [`TYPING_REFRESH_PAUSE`].
+    fn schedule_typing_refresh(&mut self, ui: &mut Ui<Msg>) {
+        self.cancel_typing_refresh(ui);
+        self.typing_refresh_timer = Some(ui.set_timer(
+            TYPING_REFRESH_PAUSE,
+            Msg::Project(ProjectMsg::TypingRefreshPause),
+        ));
+    }
+
+    /// Runs a pending pause refresh immediately, for example before a tab
+    /// change so the newly shown tab sees the current derived state.
+    fn flush_pending_typing_refresh(&mut self, ui: &mut Ui<Msg>) {
+        if self.typing_refresh_timer.take().is_none() {
+            return;
+        }
+        if self.open.is_none() {
+            return;
+        }
+        if self.has_live_map_stroke() {
+            self.deferred_paint_refresh = true;
+            return;
+        }
+        self.refresh_after_project_revision(ui);
+        self.refresh_live_references(ui);
+    }
+
+    /// Commits multiple targeted edits from one message, merging compatible
+    /// ones and promoting a conflict to a full refresh.
+    fn note_targeted_refresh(&mut self, refresh: TargetedRefresh) {
+        self.pending_targeted_refresh = Some(match self.pending_targeted_refresh.take() {
+            Some(existing) => existing.merge(refresh),
+            None => refresh,
+        });
+    }
+
+    /// Handles the typing-pause timer: one full refresh, never during a map
+    /// paint stroke (the stroke-end deferred refresh covers it instead).
+    fn typing_refresh_pause(&mut self, ui: &mut Ui<Msg>) {
+        self.typing_refresh_timer = None;
+        if self.open.is_none() {
+            return;
+        }
+        if self.has_live_map_stroke() {
+            self.deferred_paint_refresh = true;
+            return;
+        }
+        self.refresh_after_project_revision(ui);
+    }
+
     /// Applies a quest metadata title change without rebuilding every open
     /// document and the whole Project tree, which would make typing in the
     /// title box slow and steal focus on the first key.
@@ -1164,13 +1294,13 @@ impl App {
     /// Marks a quest metadata title edit for targeted refresh (tree row and
     /// tab title) instead of refreshing every open editor.
     pub(crate) fn note_quest_meta_edit(&mut self, key: Key) {
-        self.pending_targeted_refresh = Some(TargetedRefresh::QuestMeta { key });
+        self.note_targeted_refresh(TargetedRefresh::QuestMeta { key });
     }
 
     /// Marks a quest source edit for targeted refresh (tree row and any open
     /// record editor referencing the quest) instead of refreshing every editor.
     pub(crate) fn note_quest_source_edit(&mut self, key: Key) {
-        self.pending_targeted_refresh = Some(TargetedRefresh::QuestSource {
+        self.note_targeted_refresh(TargetedRefresh::QuestSource {
             doc: DocKey::Quest(key.clone()),
             key,
         });
@@ -1393,6 +1523,7 @@ impl App {
             DockMsg::CloseRequested(id) => self.request_close_panel(ui, &id),
             DockMsg::Activate(id) => {
                 self.finish_live_map_strokes(ui);
+                self.flush_pending_typing_refresh(ui);
                 if matches!(id.as_str(), dock::PROBLEMS_ID | dock::OUTPUT_ID) {
                     self.restore_problems_height(ui);
                 }
@@ -1992,6 +2123,7 @@ impl App {
 
     fn handle_project(&mut self, ui: &mut Ui<Msg>, message: ProjectMsg) {
         match message {
+            ProjectMsg::TypingRefreshPause => self.typing_refresh_pause(ui),
             ProjectMsg::OpenDialogPath(path) => self.open_dialog_path = path,
             ProjectMsg::OpenDialogBrowse => self.show_browse_dialog(ui),
             ProjectMsg::OpenDialogRecent(index) => {
@@ -3142,6 +3274,7 @@ impl App {
     /// any build result, Changed on Disk dialog, pending continuation and
     /// recovery snapshot that belonged to the previous project state.
     pub(crate) fn after_project_reloaded(&mut self, ui: &mut Ui<Msg>) {
+        self.cancel_typing_refresh(ui);
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
@@ -3457,6 +3590,7 @@ impl App {
             push_waiting_action(&mut active.after, PendingAfterSave::CloseProject);
             return;
         }
+        self.cancel_typing_refresh(ui);
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
@@ -3696,6 +3830,7 @@ impl App {
     }
 
     fn open_document_mode(&mut self, key: DocKey, ui: &mut Ui<Msg>, preview: bool) {
+        self.flush_pending_typing_refresh(ui);
         if let DocKey::Map(map_key) = &key {
             let map_key = map_key.clone();
             self.open_map_at_with_view_mode(ui, &map_key, None, preview, None, None);
@@ -3997,6 +4132,7 @@ impl App {
     }
 
     fn activate_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        self.flush_pending_typing_refresh(ui);
         let Some(index) = self.documents.iter().position(|doc| &doc.key == key) else {
             self.open_document(key.clone(), ui);
             return;
@@ -6108,7 +6244,7 @@ impl App {
                     .and_then(|document| document.editor.as_ref())
                     .map(|editor| editor.target.clone());
                 if let Some(target) = target {
-                    self.pending_targeted_refresh = Some(TargetedRefresh::RecordField {
+                    self.note_targeted_refresh(TargetedRefresh::RecordField {
                         doc: doc.clone(),
                         target,
                         paths: changed_paths,

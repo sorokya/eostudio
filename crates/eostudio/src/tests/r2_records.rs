@@ -2439,6 +2439,328 @@ fn r2_records_graphic_picker_filter_focus_no_preselection_and_unused_only() {
     }
 }
 
+fn open_r5_typing_pause_project(
+    label: &str,
+) -> Option<(Harness<App>, TempDir, TestHooks, Key, Key, Key, Key)> {
+    use eostudio_core::project::{QuestDialect, QuestSource};
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    let (npc_key, other_npc, shop_key, quest_key) = super::fixture::prepare_client_project(
+        &server,
+        &client_dir,
+        &project_dir,
+        "R5 Typing Pause Project",
+        |project| {
+            let shop_key = project
+                .tables
+                .get("shops")
+                .and_then(|shops| shops.keys().next())
+                .expect("a shop")
+                .clone();
+            let mut npc_keys = project.tables.get("npcs").expect("npcs").keys().cloned();
+            let npc_key = npc_keys.next().expect("an NPC");
+            let other_npc = npc_keys.next().expect("a second NPC");
+            {
+                let record = project
+                    .tables
+                    .get_mut("npcs")
+                    .unwrap()
+                    .get_mut(&npc_key)
+                    .expect("the NPC record");
+                record.insert("name".into(), Value::Str("Old Keeper".into()));
+                record.insert("type".into(), Value::Enum("Shop".into()));
+                record.insert(
+                    "behavior_id".into(),
+                    Value::Ref(RefValue::Key(shop_key.clone())),
+                );
+            }
+            {
+                let record = project
+                    .tables
+                    .get_mut("npcs")
+                    .unwrap()
+                    .get_mut(&other_npc)
+                    .expect("the second NPC record");
+                record.insert("name".into(), Value::Str("Other NPC".into()));
+            }
+            let quest_key = Key::new("r5_typing_pause").expect("quest key");
+            let source = format!(
+                "Main\n{{\n\tquestname \"Keeper Quest\"\n\tversion 2\n}}\n\nstate Begin\n{{\n\trule KilledNpcs(@npc:{}, 1) goto Done\n\taction End()\n}}\n\nstate Done\n{{\n\taction End()\n}}\n",
+                npc_key.as_str()
+            );
+            project.insert_quest(
+                quest_key.clone(),
+                QuestSource {
+                    dialect: QuestDialect::Original,
+                    text: source,
+                },
+            );
+            (npc_key, other_npc, shop_key, quest_key)
+        },
+    );
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    Some((h, temp, hooks, npc_key, other_npc, shop_key, quest_key))
+}
+
+#[test]
+fn r5_typing_pause_refreshes_compare_attached_shop_and_quest_after_npc_rename() {
+    let Some((mut h, _temp, _hooks, npc_key, other_npc, shop_key, quest_key)) =
+        open_r5_typing_pause_project("r5-typing-pause-surfaces")
+    else {
+        eprintln!(
+            "skipping r5_typing_pause_refreshes_compare_attached_shop_and_quest_after_npc_rename: test data is missing"
+        );
+        return;
+    };
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    let shop_doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key,
+    };
+    let quest_doc = DocKey::Quest(quest_key);
+    let compare_doc = DocKey::Compare {
+        table: "npcs".to_owned(),
+        left: npc_key,
+        right: other_npc,
+    };
+    for doc in [
+        npc_doc.clone(),
+        shop_doc.clone(),
+        quest_doc.clone(),
+        compare_doc.clone(),
+    ] {
+        h.send(Msg::Document(DocumentMsg::Open(doc)));
+        settle(&mut h);
+    }
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc.clone())));
+    settle(&mut h);
+    let compare_name = |h: &Harness<App>| {
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == compare_doc)
+            .and_then(|document| document.compare.as_ref())
+            .and_then(|compare| {
+                compare
+                    .rows
+                    .iter()
+                    .find(|row| row.label == "Name" && row.right == "Other NPC")
+                    .map(|row| row.left.clone())
+            })
+            .expect("compare Name row")
+    };
+    assert_eq!(compare_name(&h), "Old Keeper");
+
+    let name_edit = match w2_editor(&h, &npc_doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("npc name binding: {other:?}"),
+    };
+    h.focus_widget(name_edit);
+    h.ui()[name_edit].select_all();
+    h.type_text("New Keeper");
+    settle(&mut h);
+    assert_eq!(
+        compare_name(&h),
+        "Old Keeper",
+        "the fast per-key path leaves the compare tab for the pause refresh"
+    );
+
+    h.run_timers_after(Duration::from_millis(350));
+    settle(&mut h);
+    assert_eq!(
+        compare_name(&h),
+        "New Keeper",
+        "the pause refresh updates the open Compare tab"
+    );
+    let shop_captions = w2_editor(&h, &shop_doc).references.captions.clone();
+    assert!(
+        shop_captions
+            .iter()
+            .any(|caption| caption.contains("New Keeper")),
+        "the open attached shop shows the new NPC name: {shop_captions:?}"
+    );
+    assert!(
+        !shop_captions
+            .iter()
+            .any(|caption| caption.contains("Old Keeper")),
+        "the old NPC name is gone from the shop: {shop_captions:?}"
+    );
+    let quest_memo = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == quest_doc)
+        .and_then(|document| document.quest.as_ref())
+        .map(|quest| quest.memo)
+        .expect("quest document open");
+    let chips = h.ui()[quest_memo].chips();
+    assert!(
+        chips
+            .iter()
+            .any(|chip| chip.label.as_deref() == Some("New Keeper")),
+        "the open quest naming the NPC shows its new name: {chips:?}"
+    );
+    assert!(
+        !chips
+            .iter()
+            .any(|chip| chip.label.as_deref() == Some("Old Keeper")),
+        "the old NPC name is gone from the quest: {chips:?}"
+    );
+}
+
+#[test]
+fn r5_typing_tab_change_flushes_pending_pause_refresh() {
+    let Some((mut h, _temp, _hooks, npc_key, other_npc, shop_key, _quest_key)) =
+        open_r5_typing_pause_project("r5-typing-tab-flush")
+    else {
+        eprintln!(
+            "skipping r5_typing_tab_change_flushes_pending_pause_refresh: test data is missing"
+        );
+        return;
+    };
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    let shop_doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key,
+    };
+    let compare_doc = DocKey::Compare {
+        table: "npcs".to_owned(),
+        left: npc_key,
+        right: other_npc,
+    };
+    for doc in [npc_doc.clone(), shop_doc.clone(), compare_doc.clone()] {
+        h.send(Msg::Document(DocumentMsg::Open(doc)));
+        settle(&mut h);
+    }
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc.clone())));
+    settle(&mut h);
+    let name_edit = match w2_editor(&h, &npc_doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("npc name binding: {other:?}"),
+    };
+    h.focus_widget(name_edit);
+    h.ui()[name_edit].select_all();
+    h.type_text("Tab Keeper");
+    settle(&mut h);
+    let compare_name = |h: &Harness<App>| {
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == compare_doc)
+            .and_then(|document| document.compare.as_ref())
+            .and_then(|compare| {
+                compare
+                    .rows
+                    .iter()
+                    .find(|row| row.label == "Name" && row.right == "Other NPC")
+                    .map(|row| row.left.clone())
+            })
+            .expect("compare Name row")
+    };
+    assert_eq!(compare_name(&h), "Old Keeper");
+    h.send(Msg::Document(DocumentMsg::Activate(shop_doc)));
+    settle(&mut h);
+    assert_eq!(
+        compare_name(&h),
+        "Tab Keeper",
+        "switching tabs flushes the pending pause refresh first"
+    );
+}
+
+#[test]
+fn r5_typing_pause_refresh_keeps_caret_and_selection() {
+    let Some((mut h, _temp, _hooks, npc_key, other_npc, _shop_key, _quest_key)) =
+        open_r5_typing_pause_project("r5-typing-pause-caret")
+    else {
+        eprintln!(
+            "skipping r5_typing_pause_refresh_keeps_caret_and_selection: test data is missing"
+        );
+        return;
+    };
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    let compare_doc = DocKey::Compare {
+        table: "npcs".to_owned(),
+        left: npc_key,
+        right: other_npc,
+    };
+    for doc in [npc_doc.clone(), compare_doc.clone()] {
+        h.send(Msg::Document(DocumentMsg::Open(doc)));
+        settle(&mut h);
+    }
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc.clone())));
+    settle(&mut h);
+    let name_edit = match w2_editor(&h, &npc_doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("npc name binding: {other:?}"),
+    };
+    h.focus_widget(name_edit);
+    h.ui()[name_edit].select_all();
+    h.type_text("Caret Keeper");
+    h.ui()[name_edit].select(1, 5);
+    settle(&mut h);
+    h.run_timers_after(Duration::from_millis(350));
+    settle(&mut h);
+    let compare_name = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == compare_doc)
+        .and_then(|document| document.compare.as_ref())
+        .and_then(|compare| {
+            compare
+                .rows
+                .iter()
+                .find(|row| row.label == "Name" && row.right == "Other NPC")
+                .map(|row| row.left.clone())
+        })
+        .expect("compare Name row");
+    assert_eq!(
+        compare_name, "Caret Keeper",
+        "the pause refresh ran the full refresh"
+    );
+    assert!(
+        h.has_focus(name_edit),
+        "the pause refresh keeps focus in the name field"
+    );
+    assert_eq!(
+        h.ui()[name_edit].text(),
+        "Caret Keeper",
+        "the pause refresh keeps the typed text"
+    );
+    assert_eq!(
+        h.ui()[name_edit].caret(),
+        5,
+        "the pause refresh keeps the caret"
+    );
+    assert_eq!(
+        h.ui()[name_edit].selection(),
+        (1, 5),
+        "the pause refresh keeps the selection"
+    );
+}
+
 #[test]
 #[ignore = "perf: run with cargo xtask perf"]
 fn perf_typing_name_field_with_twenty_records_open() {

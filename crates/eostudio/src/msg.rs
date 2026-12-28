@@ -1653,6 +1653,9 @@ pub enum DockMsg {
 /// Project opening: the path prompt, its result, and the background load.
 #[derive(Debug, Clone)]
 pub enum ProjectMsg {
+    /// The typing pause timer fired after targeted edits: run the full
+    /// derived-surface refresh once.
+    TypingRefreshPause,
     OpenDialogPath(String),
     OpenDialogBrowse,
     OpenDialogRecent(usize),
