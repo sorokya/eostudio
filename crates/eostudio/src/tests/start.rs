@@ -1,0 +1,869 @@
+//! Start page tests: open-project dashboard, welcome page, refresh throttling,
+//! quick create, recent documents, Git and build results, plus review pictures.
+
+use super::harness::*;
+
+use std::path::Path;
+
+use crate::msg::StartMsg;
+
+fn settle(h: &mut Harness<App>) {
+    let _ = h.render();
+    let _ = h.render();
+}
+
+fn wait_open(h: &mut Harness<App>) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    settle(h);
+}
+
+fn write_settings(config: &Path, settings: &Settings) {
+    fs::create_dir_all(config).expect("create config directory");
+    fs::write(
+        config.join("settings.toml"),
+        toml::to_string(settings).expect("serialise settings"),
+    )
+    .expect("write settings");
+}
+
+fn open_empty_project(label: &str) -> (Harness<App>, TempDir, TestHooks, PathBuf) {
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Empty Project").expect("preset");
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_open(&mut h);
+    (h, temp, hooks, project_dir)
+}
+
+#[test]
+fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping start_page_dashboard_actions: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping start_page_dashboard_actions: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("r5-start-dashboard");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .next()
+        .expect("item");
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    let encoded = crate::documents::encode_document_key(&doc);
+    let missing = DocKey::Record {
+        table: "items".to_owned(),
+        key: Key::new("gone_forever").expect("key"),
+    };
+    let project_key = Settings::project_key(&project_dir);
+    let mut settings = Settings {
+        reopen_last_project: false,
+        ..Default::default()
+    };
+    settings.add_recent(&project_dir.to_string_lossy());
+    settings.project_recent_documents.insert(
+        project_key.clone(),
+        vec![encoded, crate::documents::encode_document_key(&missing)],
+    );
+    write_settings(&config, &settings);
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_open(&mut h);
+
+    let page = h.app().start_page.clone().expect("start page open");
+    assert!(h.app().empty_panel.is_some());
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(crate::shell::welcome::EMPTY_WORKSPACE_ID)
+    );
+
+    // Recent documents: icon, name and kind, filtered by existence.
+    {
+        let list = page.recent_list;
+        assert_eq!(h.ui()[list].len(), 1, "one recent document");
+        let item = h.ui()[list].item(0);
+        let expected_name = document_title(Some(&project), &doc);
+        assert_eq!(item.text(0), expected_name);
+        assert_eq!(item.text(1), "Item");
+        assert!(h.ui()[list].image_list().is_some());
+        assert_eq!(
+            h.ui()[list].len(),
+            1,
+            "a missing record in settings is left out"
+        );
+    }
+
+    // Problems: severity counts and clickable first rows.
+    {
+        assert!(h.ui()[page.error_link].caption().starts_with("Errors ("));
+        assert!(
+            h.ui()[page.warning_link]
+                .caption()
+                .starts_with("Warnings (")
+        );
+        assert!(h.ui()[page.info_link].caption().starts_with("Info ("));
+        let total = h.app().problem_state.all.len();
+        assert!(total > 0, "the full project has validation problems");
+        let visible_links = page
+            .problem_links
+            .iter()
+            .filter(|link| h.ui()[**link].is_visible())
+            .count();
+        assert!(visible_links >= 1, "first problems are listed");
+        let model = &h.app().start_state.model;
+        let problem_index = model
+            .problems
+            .iter()
+            .position(|problem| {
+                matches!(
+                    problem.location,
+                    Location::Record { .. } | Location::Map { .. }
+                )
+            })
+            .expect("a record or map problem");
+        let link = page.problem_links[problem_index];
+        h.click_widget(link);
+        settle(&mut h);
+        assert!(
+            !h.app().documents.is_empty(),
+            "clicking a problem goes to its place"
+        );
+    }
+
+    // Opening a document records it as recent; closing all shows the Start page again.
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    settle(&mut h);
+    let list = h.app().start_page.as_ref().expect("start page").recent_list;
+    let row = (0..h.ui()[list].len())
+        .find(|row| h.ui()[list].item(*row).text(1) == "Item")
+        .expect("opened item is recent");
+    h.focus_widget(list);
+    h.ui()[list].select(Some(row));
+    settle(&mut h);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(&mut h);
+    assert!(
+        h.app().documents.iter().any(|document| document.key == doc),
+        "Enter on a recent document opens it"
+    );
+
+    // Git: without a repository one line with Create Repository…, then branch and changes.
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    settle(&mut h);
+    let page = h.app().start_page.clone().expect("start page");
+    assert!(h.ui()[page.git_init_link].is_visible());
+    assert_eq!(
+        h.ui()[page.git_init_link].caption(),
+        "Create Repository\u{2026}"
+    );
+    assert!(!h.ui()[page.git_branch_link].is_visible());
+    h.click_widget(page.git_init_link);
+    settle(&mut h);
+    assert!(
+        h.app().git.repo_root.is_some(),
+        "Create Repository initializes Git"
+    );
+    h.send(Msg::Start(StartMsg::Tick));
+    settle(&mut h);
+    assert!(h.ui()[page.git_branch_link].is_visible());
+    assert!(!h.ui()[page.git_init_link].is_visible());
+    assert!(
+        h.ui()[page.git_branch_link]
+            .caption()
+            .starts_with("Branch: ")
+    );
+    assert!(h.ui()[page.git_changes_link].is_visible());
+    h.click_widget(page.git_branch_link);
+    settle(&mut h);
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].is_panel_active(crate::shell::dock::GIT_ID),
+        Some(true),
+        "clicking Git opens the Git panel"
+    );
+
+    // Quick create: four largest tables then Map and Quest, with schema icons.
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    settle(&mut h);
+    let page = h.app().start_page.clone().expect("start page");
+    let actions = h.app().start_state.model.quick_actions.clone();
+    assert_eq!(actions.len(), 6);
+    let mut by_count: Vec<(String, usize)> = project
+        .tables
+        .iter()
+        .map(|(table, records)| (table.clone(), records.len()))
+        .collect();
+    by_count.sort_by(|left, right| {
+        right.1.cmp(&left.1).then_with(|| {
+            crate::display::table_title(&left.0).cmp(&crate::display::table_title(&right.0))
+        })
+    });
+    let top: Vec<String> = by_count
+        .into_iter()
+        .take(4)
+        .map(|(table, _)| table)
+        .collect();
+    let action_tables: Vec<String> = actions
+        .iter()
+        .take(4)
+        .map(|action| match action {
+            crate::shell::start::QuickAction::Table(table) => table.clone(),
+            _ => panic!("table expected"),
+        })
+        .collect();
+    assert_eq!(action_tables, top, "quick create uses the largest tables");
+    assert!(matches!(actions[4], crate::shell::start::QuickAction::Map));
+    assert!(matches!(
+        actions[5],
+        crate::shell::start::QuickAction::Quest
+    ));
+    assert_eq!(
+        h.ui()[page.quick_buttons[0]].caption(),
+        format!(
+            "New {}\u{2026}",
+            crate::display::table_singular_title(&top[0])
+        )
+    );
+    assert!(h.ui()[page.quick_buttons[0]].is_enabled());
+
+    // Map quick create uses the existing New Map dialog.
+    h.click_widget(page.quick_buttons[4]);
+    settle(&mut h);
+    assert!(h.app().new_map_dialog.is_some());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.app().new_map_dialog.is_none());
+    // Quest quick create uses the existing New Quest dialog.
+    let page = h.app().start_page.clone().expect("start page");
+    h.click_widget(page.quick_buttons[5]);
+    settle(&mut h);
+    assert!(h.app().new_quest_dialog.is_some());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.app().new_quest_dialog.is_none());
+    // A record quick create creates and opens a record.
+    let page = h.app().start_page.clone().expect("start page");
+    let before = h
+        .app()
+        .open
+        .as_ref()
+        .expect("project")
+        .project
+        .tables
+        .get(&top[0])
+        .map_or(0, |records| records.len());
+    let docs_before = h.app().documents.len();
+    h.click_widget(page.quick_buttons[0]);
+    settle(&mut h);
+    let after = h
+        .app()
+        .open
+        .as_ref()
+        .expect("project")
+        .project
+        .tables
+        .get(&top[0])
+        .map_or(0, |records| records.len());
+    assert_eq!(after, before + 1, "quick create adds a record");
+    assert_eq!(h.app().documents.len(), docs_before + 1);
+    let created_key = h
+        .app()
+        .documents
+        .last()
+        .expect("created document")
+        .key
+        .clone();
+    assert!(matches!(
+        &created_key,
+        DocKey::Record { table, .. } if table == &top[0]
+    ));
+    let expected_id = created_key.panel_id();
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(expected_id.as_str())
+    );
+    let loaded = Settings::load();
+    let recent_saved = loaded.recent_documents_for(&project_key);
+    assert!(
+        recent_saved.contains(&crate::documents::encode_document_key(&created_key)),
+        "opened documents are remembered per project in local settings: {recent_saved:?}"
+    );
+
+    // Build targets list has every target and Not built yet before building.
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    settle(&mut h);
+    let page = h.app().start_page.clone().expect("start page");
+    let build_list = page.build_list;
+    assert_eq!(h.ui()[build_list].len(), 4);
+    for row in 0..4 {
+        assert_eq!(h.ui()[build_list].item(row).text(1), "Not built yet");
+    }
+    assert!(h.ui()[page.build_button].is_enabled());
+}
+
+#[test]
+fn start_page_tab_order_moves_left_to_right_and_reaches_every_control() {
+    let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-tab");
+    let page = h.app().start_page.clone().expect("start page");
+    let mut names = Vec::new();
+    h.focus_widget(page.quick_buttons[0]);
+    settle(&mut h);
+    for _ in 0..16 {
+        let Some(id) = h.ui().focused() else {
+            break;
+        };
+        let mut name = String::new();
+        for button in h.widgets::<Button<Msg>>() {
+            if button.id() == id {
+                name = h.accessible(button).map(|a| a.name).unwrap_or_default();
+                break;
+            }
+        }
+        if name.is_empty() {
+            for link in h.widgets::<bevel::LinkLabel<Msg>>() {
+                if link.id() == id {
+                    name = h.accessible(link).map(|a| a.name).unwrap_or_default();
+                    break;
+                }
+            }
+        }
+        if name.is_empty() {
+            for list in h.widgets::<bevel::ListView<Msg>>() {
+                if list.id() == id {
+                    name = h.accessible(list).map(|a| a.name).unwrap_or_default();
+                    break;
+                }
+            }
+        }
+        if name.is_empty() {
+            break;
+        }
+        names.push(name);
+        h.press_key(InputKey::Tab, Modifiers::NONE);
+        settle(&mut h);
+        if names.len() > 1 && h.ui().focused() == Some(page.quick_buttons[0].id()) {
+            break;
+        }
+    }
+    assert!(
+        names.starts_with(&[
+            "New Class\u{2026}".to_owned(),
+            "New Inn\u{2026}".to_owned(),
+            "New Item\u{2026}".to_owned(),
+            "New NPC\u{2026}".to_owned(),
+            "New Map\u{2026}".to_owned(),
+            "New Quest\u{2026}".to_owned(),
+        ]),
+        "quick-create buttons tab in visual order: {names:?}"
+    );
+    let tail = &names[6..];
+    assert!(
+        tail.contains(&"Create Repository\u{2026}".to_owned()),
+        "Tab reaches Git actions: {names:?}"
+    );
+    assert!(
+        tail.contains(&"Build Targets".to_owned()) && tail.contains(&"Build".to_owned()),
+        "Tab reaches the build list and button: {names:?}"
+    );
+    let git_index = tail
+        .iter()
+        .position(|name| name == "Create Repository\u{2026}")
+        .expect("git control");
+    let build_index = tail
+        .iter()
+        .position(|name| name == "Build Targets")
+        .expect("build list");
+    assert!(
+        git_index < build_index,
+        "the right column follows the left column: {names:?}"
+    );
+}
+
+#[test]
+fn start_page_build_button_records_target_result() {
+    let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-build");
+    let page = h.app().start_page.clone().expect("start page");
+    let list = page.build_list;
+    assert_eq!(h.ui()[list].item(0).text(2), "");
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(crate::shell::welcome::EMPTY_WORKSPACE_ID)
+    );
+    h.click_widget(page.build_button);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let done = h.app().build_state.target_results.contains_key("client")
+            && h.app().build_state.active_token.is_none();
+        if done {
+            break;
+        }
+        assert!(Instant::now() < deadline, "build did not finish");
+    }
+    settle(&mut h);
+    let status = h
+        .app()
+        .build_state
+        .target_results
+        .get("client")
+        .cloned()
+        .expect("client build status");
+    assert!(
+        status.outcome.starts_with("Built"),
+        "result: {}",
+        status.outcome
+    );
+    assert!(!status.time.is_empty(), "build time recorded");
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    settle(&mut h);
+    h.send(Msg::Start(StartMsg::Tick));
+    settle(&mut h);
+    let page = h.app().start_page.clone().expect("start page");
+    let list = page.build_list;
+    let row = (0..h.ui()[list].len())
+        .find(|row| h.ui()[list].item(*row).text(0) == "Client")
+        .expect("client row");
+    assert_eq!(h.ui()[list].item(row).text(1), status.time);
+    assert!(h.ui()[list].item(row).text(2).starts_with("Built"));
+}
+
+#[test]
+fn start_page_refreshes_only_while_visible_and_at_a_bounded_rate() {
+    let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-refresh");
+    let start_count = h.app().start_refresh_count;
+    assert!(start_count >= 1, "the start page refreshed when shown");
+
+    // A project change while visible refreshes once on the next tick; idle ticks do nothing.
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let command =
+        eostudio_core::edit::create_record_command(&project, "items").expect("create item command");
+    h.send(Msg::Command(CommandMsg::ApplyProjectForTest {
+        command,
+        coalesce: false,
+    }));
+    settle(&mut h);
+    h.run_timers_after(Duration::from_millis(300));
+    settle(&mut h);
+    let after_change = h.app().start_refresh_count;
+    assert_eq!(
+        after_change,
+        start_count + 1,
+        "one refresh per data change while visible"
+    );
+    h.run_timers_after(Duration::from_millis(900));
+    settle(&mut h);
+    assert_eq!(
+        h.app().start_refresh_count,
+        after_change,
+        "idle ticks do no refresh work"
+    );
+
+    // Open the Start page explicitly so it stays as a background tab, then open a document.
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    settle(&mut h);
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:items".to_owned(),
+    }));
+    settle(&mut h);
+    assert!(
+        h.app().start_page.is_some(),
+        "an explicit Start page stays in the background"
+    );
+    let hidden_count = h.app().start_refresh_count;
+    let dock = h.app().dock;
+    assert_ne!(
+        h.ui()[dock].active_document_id(),
+        Some(crate::shell::welcome::EMPTY_WORKSPACE_ID)
+    );
+    // Project changes and timer intervals while hidden cost no refresh.
+    for _ in 0..5 {
+        let project = h.app().open.as_ref().expect("project").project.clone();
+        let command = eostudio_core::edit::create_record_command(&project, "items")
+            .expect("create item command");
+        h.send(Msg::Command(CommandMsg::ApplyProjectForTest {
+            command,
+            coalesce: false,
+        }));
+        h.send(Msg::Start(StartMsg::Tick));
+        h.run_timers_after(Duration::from_millis(300));
+        settle(&mut h);
+    }
+    assert_eq!(
+        h.app().start_refresh_count,
+        hidden_count,
+        "hidden Start page does no work"
+    );
+
+    // Shown again: immediate refresh, then a data change refreshes once more.
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    settle(&mut h);
+    assert_eq!(
+        h.app().start_refresh_count,
+        hidden_count + 1,
+        "showing the Start page refreshes it once"
+    );
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let command =
+        eostudio_core::edit::create_record_command(&project, "items").expect("create item command");
+    h.send(Msg::Command(CommandMsg::ApplyProjectForTest {
+        command,
+        coalesce: false,
+    }));
+    h.run_timers_after(Duration::from_millis(300));
+    settle(&mut h);
+    assert_eq!(h.app().start_refresh_count, hidden_count + 2);
+    // Several rapid changes in one interval still refresh at most once per interval.
+    for _ in 0..8 {
+        let project = h.app().open.as_ref().expect("project").project.clone();
+        let command = eostudio_core::edit::create_record_command(&project, "items")
+            .expect("create item command");
+        h.send(Msg::Command(CommandMsg::ApplyProjectForTest {
+            command,
+            coalesce: false,
+        }));
+    }
+    settle(&mut h);
+    h.run_timers_after(Duration::from_millis(300));
+    settle(&mut h);
+    assert_eq!(
+        h.app().start_refresh_count,
+        hidden_count + 3,
+        "rapid changes collapse into one refresh per interval"
+    );
+}
+
+#[test]
+fn start_page_setting_off_and_view_command_reopens_it() {
+    let temp = TempDir::new("r5-start-setting-off");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Quiet Project").expect("preset");
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let settings = Settings {
+        reopen_last_project: false,
+        show_start_page_on_open: false,
+        ..Default::default()
+    };
+    write_settings(&config, &settings);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_open(&mut h);
+    assert!(h.app().start_page.is_none(), "setting off skips Start page");
+    assert!(h.app().empty_panel.is_none());
+
+    // View > Start Page always opens it, and it stays while documents open.
+    let form = h.app().form;
+    assert!(
+        h.ui()
+            .menu_mut(form)
+            .expect("menu")
+            .items()
+            .iter()
+            .any(|item| item.caption() == "&View")
+    );
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    settle(&mut h);
+    assert!(h.app().start_page.is_some());
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(crate::shell::welcome::EMPTY_WORKSPACE_ID)
+    );
+    let page = h.app().start_page.clone().expect("start page");
+    h.click_widget(page.quick_buttons[0]);
+    settle(&mut h);
+    assert!(!h.app().documents.is_empty());
+    assert!(
+        h.app().start_page.is_some(),
+        "explicit Start page stays open with documents"
+    );
+
+    // Options has the setting checkbox and persists it.
+    h.send(Msg::Menu(MenuMsg::Options));
+    settle(&mut h);
+    let mut checkbox = None;
+    for handle in h.widgets::<bevel::CheckBox<Msg>>() {
+        if h.ui()[handle].caption() == "Show Start page when a project opens" {
+            checkbox = Some(handle);
+            break;
+        }
+    }
+    let checkbox = checkbox.expect("Options checkbox");
+    assert!(!h.ui()[checkbox].is_checked());
+    h.send(Msg::Work(
+        crate::dialogs::messages::WorkMsg::SettingsShowStartPage(true),
+    ));
+    h.send(Msg::Work(
+        crate::dialogs::messages::WorkMsg::SettingsResult(bevel::ModalResult::Ok),
+    ));
+    settle(&mut h);
+    assert!(Settings::load().show_start_page_on_open);
+}
+
+#[test]
+fn welcome_page_lists_recent_projects_with_folder_and_date() {
+    let temp = TempDir::new("r5-start-welcome-date");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("harbor_world");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Harbor World").expect("preset");
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let mut settings = Settings {
+        reopen_last_project: false,
+        ..Default::default()
+    };
+    settings.add_recent(&project_dir.to_string_lossy());
+    let date = bevel::Date::new(2026, 12, 28).short();
+    let key = Settings::recent_key(&project_dir.to_string_lossy());
+    settings.recent_project_dates.insert(key, date.clone());
+    write_settings(&config, &settings);
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    settle(&mut h);
+    assert!(h.app().welcome_panel.is_some());
+    let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h.widgets();
+    let link = links
+        .into_iter()
+        .find(|handle| h.ui()[*handle].caption().contains("Harbor World"))
+        .expect("recent project link");
+    let caption = h.ui()[link].caption().to_owned();
+    assert!(caption.contains("Harbor World"), "name shown: {caption}");
+    assert!(caption.contains("harbor_world"), "folder shown: {caption}");
+    let date_shown = h
+        .widgets::<Label>()
+        .into_iter()
+        .any(|label| h.ui()[label].is_visible() && h.ui()[label].caption() == date);
+    assert!(date_shown, "date shown next to the recent project");
+    let mut buttons = Vec::new();
+    for button in h.widgets::<Button<Msg>>() {
+        if h.ui()[button].is_visible() {
+            buttons.push(h.ui()[button].caption().replace('&', ""));
+        }
+    }
+    for expected in [
+        "New Project\u{2026}",
+        "Open Project\u{2026}",
+        "Import\u{2026}",
+    ] {
+        assert!(buttons.iter().any(|caption| caption == expected));
+    }
+}
+
+fn seeded_full_project_settings(config: &Path, project_dir: &Path, project: &Project) {
+    let item_key = m47_v1_sorted_keys(project, "items")
+        .into_iter()
+        .next()
+        .expect("item");
+    let npc_key = m47_v1_sorted_keys(project, "npcs")
+        .into_iter()
+        .next()
+        .expect("npc");
+    let map_key = project.map_documents.keys().next().cloned().expect("map");
+    let docs = [
+        DocKey::Record {
+            table: "items".to_owned(),
+            key: item_key,
+        },
+        DocKey::Map(map_key),
+        DocKey::Record {
+            table: "npcs".to_owned(),
+            key: npc_key,
+        },
+    ];
+    let project_key = Settings::project_key(project_dir);
+    let mut settings = Settings {
+        reopen_last_project: false,
+        ..Default::default()
+    };
+    settings.add_recent(&project_dir.to_string_lossy());
+    settings.project_recent_documents.insert(
+        project_key,
+        docs.iter()
+            .map(crate::documents::encode_document_key)
+            .collect(),
+    );
+    write_settings(config, &settings);
+}
+
+fn run_git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "EO Studio")
+        .env("GIT_AUTHOR_EMAIL", "studio@example.test")
+        .env("GIT_COMMITTER_NAME", "EO Studio")
+        .env("GIT_COMMITTER_EMAIL", "studio@example.test")
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+/// Creates a small repository with one tracked file and one untracked file.
+fn init_git_with_changes(dir: &Path) {
+    run_git(dir, &["init", "-q"]);
+    run_git(dir, &["branch", "-M", "main"]);
+    fs::write(
+        dir.join(".git/info/exclude"),
+        "*\n!tracked.txt\n!new_file.txt\n",
+    )
+    .expect("write exclude");
+    fs::write(dir.join("tracked.txt"), "first\n").expect("write tracked");
+    run_git(dir, &["add", "tracked.txt"]);
+    run_git(dir, &["commit", "-q", "-m", "First commit"]);
+    fs::write(dir.join("tracked.txt"), "second\n").expect("modify tracked");
+    fs::write(dir.join("new_file.txt"), "new\n").expect("write untracked");
+}
+
+#[test]
+#[ignore = "r5 start page review screenshots (writes PNGs to target/review; run with --ignored)"]
+fn r5_start_pictures() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r5_start_pictures: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r5_start_pictures: client test data is missing");
+        return;
+    };
+    for (size, width, height) in [("1024", 1024u32, 768u32), ("1920", 1920u32, 1080u32)] {
+        for (font_suffix, large) in [("", false), ("-large", true)] {
+            // Full project with recent documents, problems, Git status and build targets.
+            {
+                let temp = TempDir::new(&format!("r5-start-pic-full-{size}{font_suffix}"));
+                let config = temp.path.join("config");
+                let project_dir = temp.path.join("project");
+                fs::create_dir_all(&config).expect("config dir");
+                let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+                seeded_full_project_settings(&config, &project_dir, &project);
+                init_git_with_changes(&project_dir);
+                let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+                let mut h = Harness::<App>::new(width, height).expect("GPU adapter");
+                if large {
+                    h.ui().set_font(large_font());
+                }
+                wait_open(&mut h);
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while h.app().git.status.is_empty()
+                    && h.app().git.status_task.is_some()
+                    && Instant::now() < deadline
+                {
+                    let _ = h.wait_for_message(Duration::from_millis(50));
+                }
+                let form = h.app().form;
+                h.ui().set_form_size(form, width as i32, height as i32);
+                settle(&mut h);
+                h.send(Msg::Start(StartMsg::Tick));
+                settle(&mut h);
+                save_app_screenshot(&mut h, &format!("r5-start-full-{size}{font_suffix}.png"));
+            }
+            // New empty project.
+            {
+                let temp = TempDir::new(&format!("r5-start-pic-empty-{size}{font_suffix}"));
+                let config = temp.path.join("config");
+                let project_dir = temp.path.join("empty_project");
+                fs::create_dir_all(&config).expect("config dir");
+                let mut project = Project::from_preset("0.3.x", "New Project").expect("preset");
+                project
+                    .save(&NativeFs, &project_dir.to_string_lossy())
+                    .expect("save project");
+                let _hooks = TestHooks::set(Some(config), Some(project_dir));
+                let mut h = Harness::<App>::new(width, height).expect("GPU adapter");
+                if large {
+                    h.ui().set_font(large_font());
+                }
+                wait_open(&mut h);
+                let form = h.app().form;
+                h.ui().set_form_size(form, width as i32, height as i32);
+                settle(&mut h);
+                save_app_screenshot(&mut h, &format!("r5-start-empty-{size}{font_suffix}.png"));
+            }
+            // Welcome with no recent projects.
+            {
+                let temp = TempDir::new(&format!("r5-start-pic-none-{size}{font_suffix}"));
+                let config = temp.path.join("config");
+                fs::create_dir_all(&config).expect("config dir");
+                let _hooks = TestHooks::set(Some(config), None);
+                let mut h = Harness::<App>::new(width, height).expect("GPU adapter");
+                if large {
+                    h.ui().set_font(large_font());
+                }
+                let form = h.app().form;
+                h.ui().set_form_size(form, width as i32, height as i32);
+                settle(&mut h);
+                save_app_screenshot(
+                    &mut h,
+                    &format!("r5-start-welcome-empty-{size}{font_suffix}.png"),
+                );
+            }
+            // Welcome with recent projects (folder and date).
+            {
+                let temp = TempDir::new(&format!("r5-start-pic-recent-{size}{font_suffix}"));
+                let config = temp.path.join("config");
+                fs::create_dir_all(&config).expect("config dir");
+                let mut settings = Settings {
+                    reopen_last_project: false,
+                    ..Default::default()
+                };
+                for (index, name) in ["Harbor World", "Amber Isles", "Night Market"]
+                    .iter()
+                    .enumerate()
+                {
+                    let dir = temp.path.join(format!("project_{index}"));
+                    let mut project = Project::from_preset("0.3.x", name).expect("preset");
+                    project
+                        .save(&NativeFs, &dir.to_string_lossy())
+                        .expect("save project");
+                    settings.add_recent(&dir.to_string_lossy());
+                    let key = Settings::recent_key(&dir.to_string_lossy());
+                    settings
+                        .recent_project_dates
+                        .insert(key, bevel::Date::new(2026, 12, 28 - index as i32).short());
+                }
+                write_settings(&config, &settings);
+                let _hooks = TestHooks::set(Some(config), None);
+                let mut h = Harness::<App>::new(width, height).expect("GPU adapter");
+                if large {
+                    h.ui().set_font(large_font());
+                }
+                let form = h.app().form;
+                h.ui().set_form_size(form, width as i32, height as i32);
+                settle(&mut h);
+                save_app_screenshot(
+                    &mut h,
+                    &format!("r5-start-welcome-recent-{size}{font_suffix}.png"),
+                );
+            }
+        }
+    }
+}

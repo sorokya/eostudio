@@ -21,6 +21,8 @@ pub struct SettingsDialog {
     pub recent_list: Handle<ListView<Msg>>,
     #[allow(dead_code)] // kept for tests and future focus tweaks
     pub reopen_check: Handle<CheckBox<Msg>>,
+    #[allow(dead_code)] // kept for tests and focus handling
+    pub start_page_check: Handle<CheckBox<Msg>>,
     pub layout_label: Handle<Label>,
     pub projects_folder: String,
     pub import_folder: String,
@@ -28,6 +30,7 @@ pub struct SettingsDialog {
     pub recent_projects: Vec<String>,
     pub reset_layout: bool,
     pub reopen_last_project: bool,
+    pub show_start_page_on_open: bool,
 }
 
 fn recent_items(recent: &[String]) -> Vec<ListItem> {
@@ -51,7 +54,7 @@ pub fn show_settings_dialog(
     settings: &Settings,
 ) -> SettingsDialog {
     let width = 640;
-    let height = 560;
+    let height = 610;
     let mut form = ui
         .form()
         .caption("Options")
@@ -151,13 +154,13 @@ pub fn show_settings_dialog(
             .bounds(12, 144, 400, 14),
     );
 
-    let startup_group = form.add(GroupBox::new("Startup").bounds(12, 360, width - 24, 62));
+    let startup_group = form.add(GroupBox::new("Startup").bounds(12, 360, width - 24, 96));
     let reopen_check = form.add_to(
         startup_group,
         CheckBox::new("Reopen last project on start")
             .checked(settings.reopen_last_project)
             .hint("Open the most recent project when EO Studio starts")
-            .bounds(12, 24, 260, 17)
+            .bounds(12, 22, 300, 18)
             .on_change(|on| Msg::Work(WorkMsg::SettingsReopenLastProject(on))),
     );
     form.add_to(
@@ -165,10 +168,25 @@ pub fn show_settings_dialog(
         Label::new("Opens the most recent project when the app starts.")
             .show_accel_char(false)
             .text_color(bevel::ColorRole::GrayText)
-            .bounds(12, 42, 480, 14),
+            .bounds(12, 40, 480, 14),
+    );
+    let start_page_check = form.add_to(
+        startup_group,
+        CheckBox::new("Show Start page when a project opens")
+            .checked(settings.show_start_page_on_open)
+            .hint("Open the Start page when a project opens with no documents")
+            .bounds(12, 58, 360, 18)
+            .on_change(|on| Msg::Work(WorkMsg::SettingsShowStartPage(on))),
+    );
+    form.add_to(
+        startup_group,
+        Label::new("Shows the Start page when a project opens and no documents are restored.")
+            .show_accel_char(false)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(12, 76, 520, 14),
     );
 
-    let layout_group = form.add(GroupBox::new("Layout").bounds(12, 430, width - 24, 76));
+    let layout_group = form.add(GroupBox::new("Layout").bounds(12, 464, width - 24, 76));
     form.add_to(
         layout_group,
         Button::new("&Reset Layout")
@@ -206,6 +224,7 @@ pub fn show_settings_dialog(
         export_edit,
         recent_list,
         reopen_check,
+        start_page_check,
         layout_label,
         projects_folder: settings.default_projects_folder.clone(),
         import_folder: settings.default_import_folder.clone(),
@@ -213,6 +232,7 @@ pub fn show_settings_dialog(
         recent_projects: settings.recent_projects.clone(),
         reset_layout: false,
         reopen_last_project: settings.reopen_last_project,
+        show_start_page_on_open: settings.show_start_page_on_open,
     }
 }
 
@@ -246,6 +266,11 @@ impl App {
                     dialog.reopen_last_project = on;
                 }
             }
+            WorkMsg::SettingsShowStartPage(on) => {
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.show_start_page_on_open = on;
+                }
+            }
             WorkMsg::SettingsClearRecent => {
                 if let Some(dialog) = self.settings_dialog.as_mut() {
                     dialog.recent_projects.clear();
@@ -271,6 +296,7 @@ impl App {
         self.settings.default_export_folder = dialog.export_folder.trim().to_owned();
         self.settings.recent_projects = dialog.recent_projects;
         self.settings.reopen_last_project = dialog.reopen_last_project;
+        self.settings.show_start_page_on_open = dialog.show_start_page_on_open;
         if dialog.reset_layout {
             self.reset_layout(ui);
         }

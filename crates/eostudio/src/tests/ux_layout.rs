@@ -777,18 +777,20 @@ fn ux_layout_open_project_empty_state_and_centered_start_page() {
             })
             .expect("welcome footnote");
         let footnote_rect = h.widget_rect(footnote).expect("welcome footnote visible");
-        let block_w = footnote_rect.width;
         let left = title_rect.x - root_rect.x;
         let right = root_rect.right() - footnote_rect.right();
         assert!(
-            block_w <= 620 && (left - right).abs() <= 2,
-            "{width}: start page block is horizontally centred: left {left}, right {right}, width {block_w}, root {root_rect:?}"
+            root_rect.width >= width - 320,
+            "{width}: welcome panels fill the workspace width: {root_rect:?}"
+        );
+        assert!(
+            (6..=30).contains(&left) && (0..=30).contains(&right),
+            "{width}: welcome content sits inside the panel margins: left {left}, right {right}"
         );
         let top = title_rect.y - root_rect.y;
-        let bottom = root_rect.bottom() - footnote_rect.bottom();
         assert!(
-            top > 20 && bottom > 20 && (top - bottom).abs() <= 32,
-            "{width}: start page block is vertically centred: top {top}, bottom {bottom}"
+            top >= 10 && top <= root_rect.height / 2,
+            "{width}: welcome title is inside the Start panel: top {top}, root {root_rect:?}"
         );
 
         h.send(Msg::Menu(MenuMsg::OpenProject));

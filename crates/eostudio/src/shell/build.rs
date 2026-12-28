@@ -83,6 +83,15 @@ pub struct ImportRequest {
     pub skipped_files: Vec<ImportSkippedItem>,
 }
 
+/// The result of the last build of one target in this session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetBuildStatus {
+    /// Clock time the build finished (plain 12-hour time).
+    pub time: String,
+    /// Plain result text such as `Built`, `Blocked` or `Failed`.
+    pub outcome: String,
+}
+
 /// App-side state of the background build/import/export workflows.
 #[derive(Debug, Default)]
 pub struct BuildState {
@@ -101,6 +110,10 @@ pub struct BuildState {
     pub last_report: Option<LossContent>,
     /// The folder of the last finished build, for the Folder link in the status bar.
     pub last_output_folder: Option<String>,
+    /// Last build result per manifest target name in this project session.
+    pub target_results: BTreeMap<String, TargetBuildStatus>,
+    /// Incremented whenever `target_results` changes, for change detection.
+    pub target_results_revision: u64,
 }
 
 impl BuildState {
@@ -117,6 +130,8 @@ impl BuildState {
         self.output_counts = None;
         self.last_report = None;
         self.last_output_folder = None;
+        self.target_results.clear();
+        self.target_results_revision = self.target_results_revision.wrapping_add(1);
         if self.active_generation.is_some() {
             if let Some(cancel) = self.active_cancel.as_ref() {
                 cancel.store(true, Ordering::Relaxed);
@@ -134,6 +149,33 @@ impl BuildState {
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Relaxed))
     }
+
+    fn record_target_results(&mut self, names: &[String], outcome: impl Fn(&str) -> String) {
+        let time = build_clock_time();
+        let mut changed = false;
+        for name in names {
+            let entry = TargetBuildStatus {
+                time: time.clone(),
+                outcome: outcome(name),
+            };
+            if self.target_results.get(name) != Some(&entry) {
+                changed = true;
+            }
+            self.target_results.insert(name.clone(), entry);
+        }
+        if changed {
+            self.target_results_revision = self.target_results_revision.wrapping_add(1);
+        }
+    }
+}
+
+fn build_clock_time() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let day = seconds % 86_400;
+    format!("{:02}:{:02}:{:02}", day / 3600, (day % 3600) / 60, day % 60)
 }
 
 /// Filesystem passed to the background build: refuses writes once cancelled
@@ -928,6 +970,10 @@ impl App {
             if let Some(dialog) = self.export_dialog.take() {
                 ui.close(dialog.form);
             }
+            if !is_export && !names.is_empty() {
+                self.build_state
+                    .record_target_results(&names, |_| "Cancelled".to_owned());
+            }
             self.log_output(ui, "Export cancelled".to_owned());
             status::clear_build_links(ui, self.status);
             status::set_message(ui, self.status, "Export cancelled");
@@ -1009,6 +1055,16 @@ impl App {
                     .sum();
                 self.build_state.output_counts = Some((errors, warnings));
                 crate::shell::badges::update_output(self, ui);
+                if !is_export {
+                    let results_by_name: Vec<(String, usize)> = names
+                        .iter()
+                        .zip(job.results.iter())
+                        .map(|(name, (_, result))| (name.clone(), result.changed_files))
+                        .collect();
+                    let _ = results_by_name;
+                    self.build_state
+                        .record_target_results(&names, |_| "Built".to_owned());
+                }
                 let verb = if is_export { "Exported" } else { "Built" };
                 for (label, result) in &job.results {
                     let name = display_result_label(label, result);
@@ -1062,6 +1118,10 @@ impl App {
                 };
                 self.build_state.output_counts = Some((summary.errors, summary.warnings));
                 crate::shell::badges::update_output(self, ui);
+                if !is_export {
+                    self.build_state
+                        .record_target_results(&names, |_| "Blocked".to_owned());
+                }
                 self.log_output(ui, format!("Build blocked: {}", summary));
                 let mut content = LossContent::new(
                     eostudio_formats::loss::LossReport::new("build", "project", ""),
@@ -1081,6 +1141,10 @@ impl App {
             Err(BuildJobFail::Error(error)) => {
                 self.build_state.output_counts = Some((1, 0));
                 crate::shell::badges::update_output(self, ui);
+                if !is_export {
+                    self.build_state
+                        .record_target_results(&names, |_| "Failed".to_owned());
+                }
                 self.log_output(ui, format!("Build failed: {error}"));
                 let labels: Vec<String> = names
                     .iter()

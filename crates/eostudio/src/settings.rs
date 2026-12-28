@@ -15,6 +15,9 @@ use crate::outfit::OutfitSettings;
 /// Maximum number of recent projects remembered.
 pub const RECENT_LIMIT: usize = 10;
 
+/// Maximum number of recent documents remembered per project.
+pub const RECENT_DOCUMENTS_LIMIT: usize = 10;
+
 /// Default height of the Problems dock in logical pixels: title bar, filter row and
 /// three report rows plus bevel's bottom tab strip; editors keep the rest of the height.
 pub const PROBLEMS_DOCK_DEFAULT_HEIGHT: i32 = 140;
@@ -73,6 +76,9 @@ pub struct Settings {
     /// Project directory paths, most recent first.
     #[serde(default)]
     pub recent_projects: Vec<String>,
+    /// Date each recent project was last opened, keyed by [`Self::recent_key`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recent_project_dates: BTreeMap<String, String>,
     /// The default dock host layout as RON text (`DockLayout::save`), used for new
     /// projects and as the fallback when a project has no saved layout. Also kept in
     /// sync with the last saved project layout for compatibility with older settings.
@@ -134,9 +140,16 @@ pub struct Settings {
     /// Default folder offered by the Export dialog.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_export_folder: String,
-    /// Reopen the most recent project when the app starts.
+    /// Remembered recent documents per canonical project path, most recent
+    /// first (encoded with `documents::encode_document_key`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_recent_documents: BTreeMap<String, Vec<String>>,
+    /// Reopen the last project when the app starts.
     #[serde(default = "default_true")]
     pub reopen_last_project: bool,
+    /// Show the Start page when a project opens (and when no documents are open).
+    #[serde(default = "default_true")]
+    pub show_start_page_on_open: bool,
     /// Set just before an automatic startup open; cleared when the project
     /// loads or fails cleanly. A leftover value means the previous start
     /// crashed or hung while opening the recent project.
@@ -152,6 +165,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             recent_projects: Vec::new(),
+            recent_project_dates: BTreeMap::new(),
             dock_layout: None,
             dock_layout_size: None,
             project_layouts: BTreeMap::new(),
@@ -170,7 +184,9 @@ impl Default for Settings {
             default_projects_folder: String::new(),
             default_import_folder: String::new(),
             default_export_folder: String::new(),
+            project_recent_documents: BTreeMap::new(),
             reopen_last_project: true,
+            show_start_page_on_open: true,
             auto_open_in_progress: false,
         }
     }
@@ -220,6 +236,15 @@ impl Settings {
             .retain(|entry| Self::recent_key(entry) != key);
         self.recent_projects.insert(0, stored);
         self.recent_projects.truncate(RECENT_LIMIT);
+        let today = bevel::Date::today().short();
+        let kept: BTreeSet<String> = self
+            .recent_projects
+            .iter()
+            .map(|entry| Self::recent_key(entry))
+            .collect();
+        self.recent_project_dates
+            .retain(|key, _| kept.contains(key));
+        self.recent_project_dates.insert(key, today);
     }
 
     /// Removes every recent entry matching `path` under [`Self::recent_key`].
@@ -227,9 +252,64 @@ impl Settings {
     pub fn remove_recent(&mut self, path: &str) -> bool {
         let key = Self::recent_key(path);
         let before = self.recent_projects.len();
+        let removed: Vec<String> = self
+            .recent_projects
+            .iter()
+            .filter(|entry| Self::recent_key(entry) == key)
+            .cloned()
+            .collect();
         self.recent_projects
             .retain(|entry| Self::recent_key(entry) != key);
+        for entry in removed {
+            self.recent_project_dates.remove(&Self::recent_key(&entry));
+        }
         self.recent_projects.len() != before
+    }
+
+    /// The date a recent project was last opened, or the manifest's modified
+    /// date when no stored date is known (for settings written before dates).
+    pub fn recent_project_date(&self, path: &str) -> Option<String> {
+        let key = Self::recent_key(path);
+        if let Some(date) = self.recent_project_dates.get(&key) {
+            return Some(date.clone());
+        }
+        let manifest = if Path::new(path).is_file() {
+            PathBuf::from(path)
+        } else {
+            Path::new(path).join(eostudio_core::project::MANIFEST_FILE)
+        };
+        let modified = fs::metadata(manifest).ok()?.modified().ok()?;
+        let seconds = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0) as i64;
+        Some(bevel::Date::from_days(seconds.div_euclid(86_400)).short())
+    }
+
+    /// Remembered recent documents for `project`, most recent first, encoded
+    /// with `documents::encode_document_key`.
+    pub fn recent_documents_for(&self, project: &str) -> Vec<String> {
+        self.project_recent_documents
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Remembers `encoded` as the most recent document of `project`. Returns
+    /// whether the list changed.
+    pub fn add_recent_document(&mut self, project: &str, encoded: &str) -> bool {
+        if encoded.is_empty() {
+            return false;
+        }
+        let entry = self
+            .project_recent_documents
+            .entry(project.to_owned())
+            .or_default();
+        let before = entry.clone();
+        entry.retain(|existing| existing != encoded);
+        entry.insert(0, encoded.to_owned());
+        entry.truncate(RECENT_DOCUMENTS_LIMIT);
+        *entry != before
     }
 
     /// Stable comparison key for a recent-project path. Existing paths are

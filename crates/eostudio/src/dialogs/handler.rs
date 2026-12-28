@@ -74,6 +74,7 @@ impl App {
             | WorkMsg::SettingsExportFolder(_)
             | WorkMsg::SettingsResetLayout
             | WorkMsg::SettingsReopenLastProject(_)
+            | WorkMsg::SettingsShowStartPage(_)
             | WorkMsg::SettingsClearRecent
             | WorkMsg::SettingsResult(_) => self.handle_settings_message(ui, message),
             WorkMsg::LossSort(_)

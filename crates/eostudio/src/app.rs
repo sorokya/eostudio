@@ -47,7 +47,7 @@ use crate::msg::{
 use crate::settings::{ProjectWorkspace, Settings};
 use crate::shell::git_panel::{self, GitPanelState};
 use crate::shell::project_tree::{self, ProjectTreeState};
-use crate::shell::{dock, find, menus, problems, search, status, toolbar, welcome};
+use crate::shell::{dock, find, menus, problems, search, start, status, toolbar, welcome};
 
 const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
 
@@ -322,6 +322,21 @@ pub struct App {
     pub(crate) welcome_layout: Option<welcome::WelcomeLayout>,
     /// Calm placeholder document shown while a project is open and no document is.
     pub(crate) empty_panel: Option<Handle<DockPanel>>,
+    /// The open-project Start page document, when it is open.
+    pub(crate) start_page: Option<start::StartPage>,
+    /// Start page snapshot, layout and refresh timer.
+    pub(crate) start_state: start::StartState,
+    /// Whether the Start page may auto-open for this project session.
+    start_allowed: bool,
+    /// Whether the Start page was explicitly opened from View and must stay.
+    start_explicit: bool,
+    /// Suppresses recent-document recording while restoring a workspace.
+    suppress_recent_record: bool,
+    /// Encoded key of the active document last recorded as recent.
+    last_recent_document: Option<String>,
+    /// Test counter: number of data refreshes of the Start page.
+    #[cfg(test)]
+    pub(crate) start_refresh_count: usize,
     /// M11 project workflow dialogs and background job state.
     pub(crate) new_project_dialog: Option<dialogs::new_project::NewProjectDialog>,
     pub(crate) import_dialog: Option<dialogs::import::ImportDialog>,
@@ -623,6 +638,14 @@ impl Application for App {
             welcome_notice: None,
             welcome_layout: None,
             empty_panel: None,
+            start_page: None,
+            start_state: start::StartState::default(),
+            start_allowed: true,
+            start_explicit: false,
+            suppress_recent_record: false,
+            last_recent_document: None,
+            #[cfg(test)]
+            start_refresh_count: 0,
             new_project_dialog: None,
             import_dialog: None,
             import_file_dialog: None,
@@ -793,6 +816,8 @@ impl Application for App {
             }
         }
         self.capture_active_map_edit(ui);
+        self.track_recent_document(ui);
+        self.sync_start_visibility(ui);
         crate::recovery::on_app_update(self, ui);
     }
 }
@@ -993,6 +1018,7 @@ impl App {
             Msg::Status(message) => self.handle_status_message(ui, message),
             Msg::Compare(message) => self.handle_compare_message(ui, message),
             Msg::Recovery(message) => crate::recovery::handle_message(self, ui, message),
+            Msg::Start(message) => self.handle_start(ui, message),
         }
         self.capture_focused_document(ui);
         let map_panning = self
@@ -1116,6 +1142,7 @@ impl App {
             MenuMsg::MoveTabToOtherGroup => self.move_active_tab_to_other_group(ui),
             MenuMsg::PinTab => self.set_active_tab_pinned(ui, true),
             MenuMsg::UnpinTab => self.set_active_tab_pinned(ui, false),
+            MenuMsg::ShowStartPage => self.show_start_page(ui, true),
         }
     }
 
@@ -1147,6 +1174,11 @@ impl App {
                     // first field.
                     if !ui.contains_focus(panel) {
                         self.focus_document(ui, &key);
+                    }
+                } else if id == welcome::EMPTY_WORKSPACE_ID {
+                    if let Some(page) = self.start_page.clone() {
+                        self.refresh_start_if_active(ui);
+                        start::focus_first(ui, &page);
                     }
                 } else {
                     self.focus_panel_by_id(ui, &id);
@@ -1777,13 +1809,14 @@ impl App {
             ViewMsg::AppResize => self.handle_app_resize(ui),
             ViewMsg::WelcomeResize { width, height } => {
                 if let Some(layout) = &self.welcome_layout {
-                    // Prefer the panel's laid-out size: the hidden resize probe
-                    // can report its tiny pre-anchor bounds first.
-                    let (width, height) = ui
-                        .widget_rect(layout.root)
-                        .map(|rect| (rect.width, rect.height))
-                        .filter(|(width, height)| *width > 40 && *height > 40)
-                        .unwrap_or((width.max(900), height.max(600)));
+                    let (width, height) = if width > 40 && height > 40 {
+                        (width, height)
+                    } else {
+                        ui.widget_rect(layout.scroll)
+                            .map(|rect| (rect.width, rect.height))
+                            .filter(|(width, height)| *width > 40 && *height > 40)
+                            .unwrap_or((width.max(900), height.max(600)))
+                    };
                     welcome::layout_welcome(ui, layout, width, height);
                 }
             }
@@ -2046,7 +2079,7 @@ impl App {
         let layout = welcome::show_welcome(
             ui,
             self.dock,
-            &self.settings.recent_projects,
+            &self.settings,
             self.welcome_notice.as_deref(),
         );
         self.welcome_panel = Some(layout.panel);
@@ -2131,18 +2164,273 @@ impl App {
         );
     }
 
-    /// Shows the empty-workspace placeholder when a project is open with no document tab,
-    /// and removes it as soon as any document is open.
+    /// Shows the open-project Start page when the setting allows it and no
+    /// document is open, or when View > Start Page explicitly opened it.
     fn sync_empty_workspace(&mut self, ui: &mut Ui<Msg>) {
-        let want = self.open.is_some() && self.documents.is_empty();
-        if want {
-            if self.empty_panel.is_none() {
-                let panel = welcome::show_empty_workspace(ui, self.dock);
-                self.empty_panel = Some(panel);
+        let has_project = self.open.is_some();
+        let want_auto =
+            has_project && self.documents.is_empty() && self.start_allowed && !self.start_explicit;
+        let want_explicit = has_project && self.start_explicit;
+        if want_auto || want_explicit {
+            if self.start_page.is_none() {
+                self.create_start_page(ui);
             }
-        } else if let Some(panel) = self.empty_panel.take() {
-            ui.remove_panel(panel);
+        } else if self.start_page.is_some() {
+            self.remove_start_page(ui);
         }
+    }
+
+    /// Creates the open-project Start page document and refreshes it.
+    fn create_start_page(&mut self, ui: &mut Ui<Msg>) {
+        if self.open.is_none() || self.start_page.is_some() {
+            return;
+        }
+        let page = start::create(ui, self.dock, "Start Page", welcome::EMPTY_WORKSPACE_ID);
+        let panel = page.panel;
+        self.start_page = Some(page);
+        self.empty_panel = Some(panel);
+        self.start_state.layout_width = 0;
+        self.start_state.layout_height = 0;
+        ui.activate_panel(panel);
+        self.refresh_start_now(ui);
+        self.start_state.was_active = true;
+        self.start_timer(ui);
+    }
+
+    /// Removes the open-project Start page document and stops its timer.
+    fn remove_start_page(&mut self, ui: &mut Ui<Msg>) {
+        self.stop_start_timer(ui);
+        self.start_state.was_active = false;
+        if let Some(page) = self.start_page.take() {
+            ui.remove_panel(page.panel);
+        }
+        self.empty_panel = None;
+    }
+
+    /// Rebuilds the Start page snapshot and applies it to its widgets.
+    fn refresh_start_now(&mut self, ui: &mut Ui<Msg>) {
+        let Some(page) = self.start_page.clone() else {
+            return;
+        };
+        let model = start::build_model(self);
+        let mut geom = std::mem::take(&mut self.start_state.geometry);
+        let width = if self.start_state.layout_width > 40 {
+            self.start_state.layout_width
+        } else {
+            geom.width
+        };
+        let height = if self.start_state.layout_height > 40 {
+            self.start_state.layout_height
+        } else {
+            geom.height
+        };
+        start::layout_and_apply(ui, &page, &model, &mut geom, width, height);
+        self.start_state.geometry = geom;
+        self.start_state.model = model;
+        self.start_state.fingerprint = start::fingerprint(self);
+        #[cfg(test)]
+        {
+            self.start_refresh_count += 1;
+        }
+    }
+
+    /// Refreshes the Start page now if it is the active document.
+    fn refresh_start_if_active(&mut self, ui: &mut Ui<Msg>) {
+        if self.start_page.is_some()
+            && ui[self.dock].active_document_id() == Some(welcome::EMPTY_WORKSPACE_ID)
+        {
+            self.refresh_start_now(ui);
+        }
+    }
+
+    fn relayout_start(&mut self, ui: &mut Ui<Msg>, width: i32, height: i32) {
+        let Some(page) = self.start_page.clone() else {
+            return;
+        };
+        self.start_state.layout_width = width;
+        self.start_state.layout_height = height;
+        let model = self.start_state.model.clone();
+        let mut geom = std::mem::take(&mut self.start_state.geometry);
+        let page_model = if model.build_targets.is_empty() && model.quick_actions.is_empty() {
+            start::build_model(self)
+        } else {
+            model
+        };
+        start::layout_and_apply(ui, &page, &page_model, &mut geom, width, height);
+        self.start_state.geometry = geom;
+    }
+
+    fn start_timer(&mut self, ui: &mut Ui<Msg>) {
+        if self.start_state.timer.is_none() {
+            self.start_state.timer =
+                Some(ui.set_timer(start::START_TICK, Msg::Start(crate::msg::StartMsg::Tick)));
+        }
+    }
+
+    fn stop_start_timer(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(timer) = self.start_state.timer.take() {
+            ui.kill_timer(timer);
+        }
+    }
+
+    /// Shows the Start page (or Welcome without a project).
+    pub(crate) fn show_start_page(&mut self, ui: &mut Ui<Msg>, explicit: bool) {
+        if self.open.is_none() {
+            if let Some(panel) = self.welcome_panel {
+                ui.activate_panel(panel);
+            } else {
+                self.show_welcome(ui);
+            }
+            return;
+        }
+        if explicit {
+            self.start_explicit = true;
+        }
+        if self.start_page.is_none() {
+            self.create_start_page(ui);
+        } else {
+            if let Some(page) = self.start_page.clone() {
+                ui.activate_panel(page.panel);
+                self.refresh_start_now(ui);
+                self.start_state.was_active = true;
+                self.start_timer(ui);
+                start::focus_first(ui, &page);
+            }
+        }
+        self.refresh_commands(ui);
+        self.refresh_view_checks(ui);
+    }
+
+    /// Keeps the Start page timer running only while the page is visible, and
+    /// refreshes once when it becomes the active document again.
+    fn sync_start_visibility(&mut self, ui: &mut Ui<Msg>) {
+        let active = self.start_page.is_some()
+            && ui[self.dock].active_document_id() == Some(welcome::EMPTY_WORKSPACE_ID);
+        if active {
+            if !self.start_state.was_active {
+                self.refresh_start_now(ui);
+            }
+            self.start_state.was_active = true;
+            self.start_timer(ui);
+        } else {
+            self.stop_start_timer(ui);
+            self.start_state.was_active = false;
+        }
+    }
+
+    /// Remembers the active document per project in the local settings.
+    fn track_recent_document(&mut self, ui: &mut Ui<Msg>) {
+        if self.suppress_recent_record {
+            return;
+        }
+        let Some(active) = self.active_document_key(ui) else {
+            self.last_recent_document = None;
+            return;
+        };
+        if !start::is_recordable_document(&active) {
+            self.last_recent_document = None;
+            return;
+        }
+        let encoded = encode_document_key(&active);
+        if self.last_recent_document.as_deref() == Some(encoded.as_str()) {
+            return;
+        }
+        self.last_recent_document = Some(encoded.clone());
+        let Some(project_key) = self.current_project_key.clone().or_else(|| {
+            self.open
+                .as_ref()
+                .map(|open| Settings::project_key(&open.path))
+        }) else {
+            return;
+        };
+        let available = self
+            .open
+            .as_ref()
+            .is_some_and(|open| document_key_available(&open.project, &active));
+        if available && self.settings.add_recent_document(&project_key, &encoded) {
+            self.save_settings(ui);
+        }
+    }
+
+    fn handle_start(&mut self, ui: &mut Ui<Msg>, message: crate::msg::StartMsg) {
+        use crate::msg::StartMsg;
+        match message {
+            StartMsg::Resize { width, height } => self.relayout_start(ui, width, height),
+            StartMsg::Tick => {
+                if self.start_page.is_none()
+                    || ui[self.dock].active_document_id() != Some(welcome::EMPTY_WORKSPACE_ID)
+                {
+                    self.stop_start_timer(ui);
+                    self.start_state.was_active = false;
+                    return;
+                }
+                let fingerprint = start::fingerprint(self);
+                if fingerprint != self.start_state.fingerprint {
+                    self.refresh_start_now(ui);
+                }
+            }
+            StartMsg::OpenRecentDocument(row) => {
+                if let Some(entry) = self.start_state.model.recent_docs.get(row).cloned() {
+                    self.open_document(entry.key, ui);
+                }
+            }
+            StartMsg::OpenProblem(row) => {
+                if let Some(problem) = self.start_state.model.problems.get(row).cloned() {
+                    self.activate_problem(ui, &problem);
+                }
+            }
+            StartMsg::ShowProblemsSeverity(index) => {
+                self.open_problems_panel(ui);
+                let _ = index;
+            }
+            StartMsg::ShowProblems => self.open_problems_panel(ui),
+            StartMsg::OpenGitPanel => {
+                ui.show_panel(self.git_panel);
+                ui.activate_panel(self.git_panel);
+                self.refresh_view_checks(ui);
+                self.persist_layout(ui);
+            }
+            StartMsg::QuickCreate(index) => {
+                let Some(action) = self.start_state.model.quick_actions.get(index).cloned() else {
+                    return;
+                };
+                let node_key = match action {
+                    start::QuickAction::Table(table) => format!("table:{table}"),
+                    start::QuickAction::Map => "table:maps".to_owned(),
+                    start::QuickAction::Quest => "table:quests".to_owned(),
+                };
+                self.handle_tree_message(
+                    ui,
+                    crate::msg::TreeMsg::ContextAction {
+                        action: crate::msg::TreeAction::New,
+                        node_key,
+                    },
+                );
+            }
+            StartMsg::BuildTargetRow(row) => {
+                if let Some(target) = self.start_state.model.build_targets.get(row).cloned() {
+                    self.start_build_target(ui, &target.name);
+                }
+            }
+            StartMsg::BuildSelected => {
+                let row = self
+                    .start_page
+                    .as_ref()
+                    .and_then(|page| ui[page.build_list].selection())
+                    .unwrap_or(0);
+                if let Some(target) = self.start_state.model.build_targets.get(row).cloned() {
+                    self.start_build_target(ui, &target.name);
+                }
+            }
+        }
+    }
+
+    fn open_problems_panel(&mut self, ui: &mut Ui<Msg>) {
+        ui.show_panel(self.problems_panel);
+        ui.activate_panel(self.problems_panel);
+        self.restore_problems_height(ui);
+        self.refresh_view_checks(ui);
+        self.persist_layout(ui);
     }
 
     fn close_active_document(&mut self, ui: &mut Ui<Msg>) {
@@ -2448,6 +2736,11 @@ impl App {
         }
         self.capture_workspace(ui);
         self.close_welcome(ui);
+        self.remove_start_page(ui);
+        self.start_explicit = false;
+        self.start_allowed = self.settings.show_start_page_on_open;
+        self.suppress_recent_record = true;
+        self.last_recent_document = None;
         self.watch.detach();
         self.discard_documents(ui);
         self.project_undo = UndoStack::new();
@@ -2575,6 +2868,10 @@ impl App {
         self.load_problems(ui, problems, validate_ms, linkable_numbers);
         self.restore_workspace_documents(ui, &workspace);
         self.refresh_window_menu(ui);
+        self.suppress_recent_record = false;
+        self.last_recent_document = self
+            .active_document_key(ui)
+            .map(|key| encode_document_key(&key));
         let loaded = format!("Loaded project in {load_ms} ms");
         status::set_message(ui, self.status, loaded.clone());
         self.log_output(ui, loaded);
@@ -2898,6 +3195,10 @@ impl App {
         }
         self.pending_load = None;
         self.discard_documents(ui);
+        self.remove_start_page(ui);
+        self.start_explicit = false;
+        self.suppress_recent_record = false;
+        self.last_recent_document = None;
         self.project_undo = UndoStack::new();
         self.retire_map_docks(ui);
         self.nav_history.clear();

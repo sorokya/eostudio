@@ -39,6 +39,7 @@ mod sheets;
 mod shell;
 mod shops_inns;
 mod skill_masters;
+mod start;
 mod tooltips;
 mod tour;
 mod ux_edit;

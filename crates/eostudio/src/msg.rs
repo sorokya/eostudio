@@ -55,6 +55,32 @@ pub enum Msg {
     Recovery(RecoveryMsg),
     Status(StatusMsg),
     Compare(CompareMsg),
+    Start(StartMsg),
+}
+
+/// Events from the Start page (dashboard, recent documents, quick create, builds).
+#[derive(Debug, Clone)]
+pub enum StartMsg {
+    /// The Start page document was resized.
+    Resize { width: i32, height: i32 },
+    /// Periodic refresh tick while the Start page is visible.
+    Tick,
+    /// A recent document row was activated (Enter or double-click).
+    OpenRecentDocument(usize),
+    /// A problem row was clicked.
+    OpenProblem(usize),
+    /// A severity count was clicked (0 error, 1 warning, 2 info).
+    ShowProblemsSeverity(u8),
+    /// Open the Problems panel.
+    ShowProblems,
+    /// Open the Git panel.
+    OpenGitPanel,
+    /// A quick-create button was clicked.
+    QuickCreate(usize),
+    /// A build target row was activated.
+    BuildTargetRow(usize),
+    /// The Build button was clicked (builds the selected target).
+    BuildSelected,
 }
 
 /// Events from the main status bar's link panels.
@@ -1622,6 +1648,8 @@ pub enum MenuMsg {
     AddRecord(String),
     /// Open the multi-record bulk editor for `table`.
     BulkEdit(String),
+    /// Show (or open) the Start page.
+    ShowStartPage,
     /// Open one of the built-in documents (`Formulas`, schemas, graphics, ...).
     OpenDocument(DocKey),
     /// Activate an already open document tab.

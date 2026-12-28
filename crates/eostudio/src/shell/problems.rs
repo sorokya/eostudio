@@ -1284,7 +1284,7 @@ impl App {
         self.activate_problem_mode(ui, &entry.problem, preview);
     }
 
-    fn activate_problem(&mut self, ui: &mut Ui<Msg>, problem: &Problem) {
+    pub(crate) fn activate_problem(&mut self, ui: &mut Ui<Msg>, problem: &Problem) {
         self.activate_problem_mode(ui, problem, false);
     }
 

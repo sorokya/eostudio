@@ -86,23 +86,32 @@ pub mod view {
     pub const OUTPUT: usize = 2;
     pub const FIND: usize = 3;
     pub const GIT: usize = 4;
+    // Separator at 5.
     #[allow(dead_code)]
-    pub const RESET_LAYOUT: usize = 6;
-    pub const ZOOM_IN: usize = 8;
-    pub const ZOOM_OUT: usize = 9;
-    pub const ACTUAL_SIZE: usize = 10;
-    pub const ISO_GRID: usize = 12;
-    pub const SPECS_LAYER: usize = 13;
-    pub const MINIMAP: usize = 14;
-    pub const WALKABILITY: usize = 15;
+    pub const START_PAGE: usize = 6;
+    // Separator at 7.
     #[allow(dead_code)]
-    pub const NEXT_PROBLEM: usize = 17;
+    pub const RESET_LAYOUT: usize = 8;
+    // Separator at 9.
+    pub const ZOOM_IN: usize = 10;
+    pub const ZOOM_OUT: usize = 11;
+    pub const ACTUAL_SIZE: usize = 12;
+    // Separator at 13.
+    pub const ISO_GRID: usize = 14;
+    pub const SPECS_LAYER: usize = 15;
+    pub const MINIMAP: usize = 16;
+    pub const WALKABILITY: usize = 17;
+    // Separator at 18.
     #[allow(dead_code)]
-    pub const PREVIOUS_PROBLEM: usize = 18;
+    pub const NEXT_PROBLEM: usize = 19;
     #[allow(dead_code)]
-    pub const COMMAND_PALETTE: usize = 20;
-    pub const BACK: usize = 22;
-    pub const FORWARD: usize = 23;
+    pub const PREVIOUS_PROBLEM: usize = 20;
+    // Separator at 21.
+    #[allow(dead_code)]
+    pub const COMMAND_PALETTE: usize = 22;
+    // Separator at 23.
+    pub const BACK: usize = 24;
+    pub const FORWARD: usize = 25;
 }
 
 /// Project submenu item indices.
@@ -226,6 +235,8 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(command(CommandId::ViewOutput))
                 .item(command(CommandId::ViewFind))
                 .item(command(CommandId::ViewGit))
+                .separator()
+                .item(command(CommandId::ViewStartPage))
                 .separator()
                 .item(command(CommandId::ResetLayout))
                 .separator()

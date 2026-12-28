@@ -206,6 +206,7 @@ pub enum WorkMsg {
     SettingsResetLayout,
     SettingsClearRecent,
     SettingsReopenLastProject(bool),
+    SettingsShowStartPage(bool),
     SettingsResult(ModalResult),
 
     // Shared background job progress.
