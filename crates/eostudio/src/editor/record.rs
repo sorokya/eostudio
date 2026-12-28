@@ -5456,16 +5456,8 @@ fn grid_column_widths(
             (48.max(header_width), 150)
         };
         mins[col] = min_width;
-        let capped = raw.min(cap.max(min_width)).max(min_width);
-        desired[col] = capped;
-        natural[col] = if column.reference {
-            // Duplicate-name details must not stretch the automatic column
-            // width beyond the readable cap; the cut cell shows them in its
-            // one-line tooltip instead.
-            capped
-        } else {
-            raw.max(min_width)
-        };
+        desired[col] = raw.clamp(min_width, cap.max(min_width));
+        natural[col] = raw.max(min_width);
         flexible[col] = !is_amount
             && (column.reference
                 || matches!(column.ty, FieldType::String { .. } | FieldType::Enum { .. }));
@@ -5727,13 +5719,23 @@ fn fit_record_grid_columns(
         let mut spare = usable_for_transform - sum;
         // Give spare width to columns whose text is cut, in proportion to how
         // much more each one needs.
+        // Reference columns do not grow past their capped automatic width for
+        // long duplicate-name details; the cut cell shows the full text in its
+        // one-line tooltip instead.
+        let ceiling = |col: usize| {
+            if columns[col].reference {
+                desired[col]
+            } else {
+                natural[col]
+            }
+        };
         let cut: Vec<usize> = transformable
             .iter()
             .copied()
-            .filter(|&col| natural[col] > widths[col])
+            .filter(|&col| ceiling(col) > widths[col])
             .collect();
         if spare > 0 && !cut.is_empty() {
-            let needs: Vec<i32> = cut.iter().map(|&col| natural[col] - widths[col]).collect();
+            let needs: Vec<i32> = cut.iter().map(|&col| ceiling(col) - widths[col]).collect();
             let need: i32 = needs.iter().copied().sum();
             let give = spare.min(need);
             grow_widths(&mut widths, &cut, &needs, give);
