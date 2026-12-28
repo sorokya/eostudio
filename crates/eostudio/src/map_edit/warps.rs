@@ -349,6 +349,26 @@ pub fn warp_destination_paths(
     find_warp_paths_in(&layer.fields, record, "")
 }
 
+/// Schema integer bounds for a nested record field path.
+pub fn field_bounds_for_path(fields: &[Field], path: &str) -> (i64, i64) {
+    let segments: Vec<&str> = path.split('.').collect();
+    fn find(fields: &[Field], segments: &[&str]) -> Option<(i64, i64)> {
+        let (first, rest) = segments.split_first()?;
+        let field = fields.iter().find(|field| field.name == *first)?;
+        if rest.is_empty() {
+            return match &field.ty {
+                FieldType::Int { min, max } => Some((*min, *max)),
+                _ => None,
+            };
+        }
+        match &field.ty {
+            FieldType::Struct(subfields) => find(subfields, rest),
+            _ => None,
+        }
+    }
+    find(fields, &segments).unwrap_or((0, 64008))
+}
+
 fn set_warp_destination(
     record: &mut Record,
     layer: &EntityLayerDef,

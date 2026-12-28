@@ -1647,7 +1647,7 @@ fn fb_mapdata_warp_and_chest_forms() {
     assert_eq!(h.ui()[check].caption(), "", "door checkbox caption");
     assert!(!h.ui()[check].is_checked(), "new warp is not a door");
     assert_eq!(h.ui()[combo].caption(), "(none)");
-    assert_eq!(h.ui()[pick_button].caption(), "Pick on Map\u{2026}");
+    assert_eq!(h.ui()[pick_button].caption(), "Pick Landing Tile\u{2026}");
 
     // Toggling the checkbox encodes a keyless door (1); choosing a key
     // encodes its key number (>= 2).
@@ -5877,7 +5877,7 @@ fn r2_mb_picker_last_destination_and_return_warp_option_is_one_undo() {
     )));
     let _ = h.render();
     assert!(h.app().coord_picker.is_none());
-    // A fresh picker for another map-less stamp starts on the last destination B.
+    // A fresh picker for another map-less stamp starts on this map again.
     h.click_widget(pick_button);
     let _ = h.render();
     assert_eq!(
@@ -5885,8 +5885,8 @@ fn r2_mb_picker_last_destination_and_return_warp_option_is_one_undo() {
             .coord_picker
             .as_ref()
             .map(|picker| picker.map_key.clone()),
-        Some(key_b.clone()),
-        "the picker starts on the last-used destination"
+        Some(key_a.clone()),
+        "the picker starts on this map"
     );
     // Make another map the last-used destination, then cancel the picker.
     let base_index = h
@@ -11556,6 +11556,150 @@ fn r7_warps_picker_offers_this_warp_or_the_doorway_and_keeps_arrangement() {
         "neighbouring landings keep their offset"
     );
     assert_eq!(dest((4, 1)), (10, 9));
+}
+
+#[test]
+fn r7_warps_new_destination_button_picker_from_this_map_and_brush_click() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warps-new-dest") else {
+        eprintln!("skipping r7 warps new destination test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 10, 10);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    r2_mb_activate(&mut h, &doc);
+    send_layer(&mut h, &doc, LayerId::Entity(warp_layer.key.clone()));
+    send_tool(&mut h, &doc, Tool::Brush);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: warp_layer.key.clone(),
+            path: "to.map".into(),
+            value: RefValue::None,
+        },
+    );
+    // One clear button names the landing tile picker.
+    let pick_button = h
+        .app()
+        .palette_dock
+        .as_ref()
+        .expect("palette")
+        .stamp_coord_pick
+        .expect("pick button");
+    assert_eq!(
+        h.ui()[pick_button].caption(),
+        "Pick Landing Tile\u{2026}",
+        "the warp form has the Pick Landing Tile button"
+    );
+    // The picker starts on this map even after another map was picked before.
+    h.click_widget(pick_button);
+    let _ = h.render();
+    let base_index = h
+        .app()
+        .coord_picker
+        .as_ref()
+        .expect("picker")
+        .map_entries
+        .iter()
+        .position(|entry| entry.key.as_ref() == Some(&base_map))
+        .expect("base map in picker");
+    h.send(Msg::CoordPicker(crate::msg::CoordPickerMsg::MapPicked(
+        base_index,
+    )));
+    let _ = h.render();
+    h.send(Msg::CoordPicker(crate::msg::CoordPickerMsg::Result(
+        bevel::ModalResult::Cancel,
+    )));
+    let _ = h.render();
+    h.click_widget(pick_button);
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .coord_picker
+            .as_ref()
+            .map(|picker| picker.map_key.clone()),
+        Some(key.clone()),
+        "the picker starts on this map"
+    );
+    h.send(Msg::CoordPicker(crate::msg::CoordPickerMsg::Result(
+        bevel::ModalResult::Cancel,
+    )));
+    let _ = h.render();
+    // With no destination yet, a brush click opens the picker instead of
+    // placing an invalid warp.
+    let (point, _) = center_tile(&mut h, &doc, (2, 2));
+    h.click(point);
+    let _ = h.render();
+    assert!(
+        h.app().coord_picker.is_some(),
+        "a brush click with no destination opens the picker"
+    );
+    let project_now = h.app().open.as_ref().expect("open").project.clone();
+    assert!(
+        entity_layer_records(
+            project_now.map_documents.get(&key).expect("map"),
+            &warp_layer.key
+        )
+        .iter()
+        .all(|record| entity_coord(&warp_layer.fields, record) != Some((2, 2))),
+        "no invalid warp was painted"
+    );
+    h.send(Msg::CoordPicker(crate::msg::CoordPickerMsg::CenterOn {
+        tile: Some((4, 4)),
+    }));
+    let _ = h.render();
+    let pick_point = {
+        let picker = h.app().coord_picker.as_ref().expect("picker");
+        let rect = h
+            .widget_rect(picker.map_view.viewport)
+            .expect("picker viewport");
+        let (sx, sy) = picker.map_view.tile_screen_point((4, 4));
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    h.click(pick_point);
+    let _ = h.render();
+    assert!(
+        h.app().coord_picker.is_none(),
+        "the picker closes after picking"
+    );
+    {
+        let state = map_doc_at(&h, &doc);
+        assert_eq!(state.edit.tool, Tool::Brush, "the brush stays active");
+        let stamp = state.edit.stamp(&warp_layer.key).expect("warp stamp");
+        let record = stamp.selected_record().expect("stamp record");
+        assert_eq!(
+            crate::map_edit::record_value_path(record, "to.map"),
+            Some(&Value::Ref(RefValue::Key(key.clone())))
+        );
+        assert_eq!(
+            crate::map_edit::record_value_path(record, "to.x"),
+            Some(&Value::Int(4))
+        );
+        assert_eq!(
+            crate::map_edit::record_value_path(record, "to.y"),
+            Some(&Value::Int(4))
+        );
+    }
+    // Now the brush paints the warp with that destination.
+    let (point, _) = center_tile(&mut h, &doc, (2, 2));
+    h.click(point);
+    let _ = h.render();
+    let project_now = h.app().open.as_ref().expect("open").project.clone();
+    let map = project_now.map_documents.get(&key).expect("map");
+    let painted = entity_layer_records(map, &warp_layer.key)
+        .iter()
+        .find(|record| entity_coord(&warp_layer.fields, record) == Some((2, 2)))
+        .expect("painted warp");
+    assert_eq!(
+        crate::map_edit::record_value_path(painted, "to.x"),
+        Some(&Value::Int(4))
+    );
 }
 
 #[test]

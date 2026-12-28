@@ -1532,10 +1532,10 @@ impl App {
             start_y,
             warp_group_count,
         };
-        let preferred = self.last_picked_map.clone().or_else(|| match doc {
+        let preferred = match doc {
             DocKey::Map(key) => Some(key.clone()),
-            _ => None,
-        });
+            _ => self.last_picked_map.clone(),
+        };
         let picker = open_purpose(
             ui,
             self.form,
