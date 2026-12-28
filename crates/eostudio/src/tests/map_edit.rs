@@ -10748,7 +10748,7 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
     let map = project.map_documents.get(&key).expect("map");
     let styles = crate::map_edit::warps::map_warp_styles(&project, &schema, &key, map);
     assert_eq!(styles.len(), 6);
-    assert_eq!(styles[0], styles[1], "same destination map shares a colour");
+    assert_eq!(styles[0], styles[1], "same destination map shares a color");
     assert_ne!(styles[0], styles[2], "other destination maps differ");
     assert_eq!(
         styles[2], styles[3],
@@ -10757,10 +10757,10 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
     assert_ne!(styles[2], styles[4], "distant local landings differ");
     assert!(
         !styles[5].valid,
-        "missing destination is the grey question mark"
+        "missing destination is the gray question mark"
     );
 
-    // Colours are cached per map revision: idle frames and small pointer
+    // Colors are cached per map revision: idle frames and small pointer
     // moves inside one tile never recompute them.
     let computes = map_doc_at(&h, &doc).warp_style_computes;
     assert!(computes >= 1);
@@ -10778,10 +10778,10 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
     assert_eq!(
         map_doc_at(&h, &doc).warp_style_computes,
         computes,
-        "idle frames and sub-tile pointer moves do not recompute warp colours"
+        "idle frames and sub-tile pointer moves do not recompute warp colors"
     );
 
-    // The Entity List shows each warp's colour as a small square before it.
+    // The Entity List shows each warp's color as a small square before it.
     let tree = h
         .app()
         .entity_list_dock
@@ -10806,7 +10806,7 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
         assert_eq!(
             [pixel.r, pixel.g, pixel.b],
             expected,
-            "warp row {index} swatch uses the marker colour"
+            "warp row {index} swatch uses the marker color"
         );
     }
     let first = warp_rows
@@ -10828,7 +10828,7 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
     assert_eq!(
         [pixel.r, pixel.g, pixel.b],
         styles[0].color_rgb(),
-        "the tree draws the warp colour square"
+        "the tree draws the warp color square"
     );
 }
 #[test]
@@ -10920,7 +10920,7 @@ fn r7_map_hover_warp_marks_landing_line_and_distance() {
         );
         assert!(
             scene.lines.len() >= 12,
-            "the hover line is 2 px in colour with dark edges and arrow head: {} lines",
+            "the hover line is 2 px in color with dark edges and arrow head: {} lines",
             scene.lines.len()
         );
         let fills: Vec<u8> = scene
@@ -11682,7 +11682,7 @@ fn r7_entity_list_click_loads_brush_without_editing() {
         let expected_center = map_doc::camera_for_center(state.viewport_size, (2, 2), state.zoom);
         assert_eq!(
             state.camera, expected_center,
-            "the view centres on the clicked tile"
+            "the view centers on the clicked tile"
         );
     }
     let _ = near_edge;
@@ -11851,7 +11851,7 @@ fn r7_map_review_screenshots() {
             .collect();
         assert!(
             other_maps.len() >= 2,
-            "need destination maps for warp colours"
+            "need destination maps for warp colors"
         );
         let warp_layer = entity_layer_by_role(&schema, "warp")
             .expect("warp layer")
@@ -11972,7 +11972,7 @@ fn r7_map_review_screenshots() {
                 coalesce: false,
             }));
         }
-        // Several spec tiles near the view centre for the opacity screenshots.
+        // Several spec tiles near the view center for the opacity screenshots.
         let spec_layer_key = schema
             .map
             .as_ref()
@@ -12013,7 +12013,7 @@ fn r7_map_review_screenshots() {
             Point::new(rect.x + sx, rect.y + sy)
         };
 
-        // Warp colours with several destinations.
+        // Warp colors with several destinations.
         h.pointer_move(point_for(&h, center));
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("r7-map-warps-{label}.png"));

@@ -666,7 +666,7 @@ fn r7_map_spec_icons_on_grass_stone_and_wood_sheets() {
     .expect("maps schema");
     let dir = review_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let grounds: [(&str, [u8; 3], [u8; 3], [u8; 3]); 3] = [
+    let grounds = [
         ("grass", [58, 140, 52], [88, 172, 68], [38, 106, 38]),
         ("stone", [142, 140, 134], [168, 165, 157], [112, 110, 104]),
         ("wood", [150, 96, 54], [188, 132, 78], [108, 62, 34]),

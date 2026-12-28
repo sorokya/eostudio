@@ -2095,6 +2095,7 @@ fn tile_center_view(tile: (i32, i32)) -> (i32, i32) {
 
 const WARP_HOVER_DARK: [u8; 3] = [24, 24, 34];
 
+#[allow(clippy::too_many_arguments)]
 fn push_parallel_segment(
     scene: &mut Scene,
     a: (f64, f64),

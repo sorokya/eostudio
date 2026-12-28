@@ -84,17 +84,6 @@ pub fn warp_records_with_styles(
         .collect()
 }
 
-/// Resolves every warp record of `map` in warp-layer record order.
-pub fn warp_records(
-    project: &Project,
-    schema: &Schema,
-    map_key: &Key,
-    map: &CoreMapDocument,
-) -> Vec<WarpRecordInfo> {
-    let styles = map_warp_styles(project, schema, map_key, map);
-    warp_records_with_styles(project, schema, map, &styles)
-}
-
 /// Computes the stable marker styles for every warp record of `map`, in
 /// warp-layer record order, from the project's map keys and destinations.
 pub fn map_warp_styles(

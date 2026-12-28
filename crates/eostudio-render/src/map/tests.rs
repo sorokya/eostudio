@@ -961,25 +961,23 @@ fn r7_map_warp_styles_sort_local_groups_and_repeat_patterns() {
     );
     assert_ne!(
         styles[1], styles[3],
-        "distant local landing tiles get different colours"
+        "distant local landing tiles get different colors"
     );
     assert_ne!(styles[0], styles[4], "different destination maps differ");
     assert!(
         !styles[5].valid && !styles[6].valid,
-        "invalid destinations are grey question marks"
+        "invalid destinations are gray question marks"
     );
     assert_eq!(styles[5].marker_ref(), styles[6].marker_ref());
     assert_eq!(styles[5].color_rgb(), crate::map::WARP_INVALID_COLOR);
 
     // Sorted by destination: alpha, beta, then local home groups by landing tile.
-    let mut order = vec![("alpha", 0u8), ("beta", 1u8)];
-    order.sort_by_key(|(name, _)| *name);
     assert_eq!(styles[4].color, 0, "alpha sorts first");
     assert_eq!(styles[0].color, 1, "beta sorts second");
     assert_eq!(styles[2].color, 2, "first local tile group sorts next");
     assert_eq!(styles[3].color, 3, "second local tile group sorts last");
 
-    // Input order never changes the assigned colours.
+    // Input order never changes the assigned colors.
     let mut reversed = warps.to_vec();
     reversed.reverse();
     let reversed_styles = assign_warp_styles("home", &reversed);
@@ -991,7 +989,7 @@ fn r7_map_warp_styles_sort_local_groups_and_repeat_patterns() {
         );
     }
 
-    // Thirteen valid destinations repeat colour zero with another pattern.
+    // Thirteen valid destinations repeat color zero with another pattern.
     let many: Vec<WarpDest<'_>> = (0..13)
         .map(|index| WarpDest {
             dest_map: Some(
@@ -1011,7 +1009,7 @@ fn r7_map_warp_styles_sort_local_groups_and_repeat_patterns() {
 }
 
 #[test]
-fn r7_map_warp_palette_is_distinct_and_colour_blind_readable() {
+fn r7_map_warp_palette_is_distinct_and_color_blind_readable() {
     let palette = crate::map::WARP_PALETTE;
     assert_eq!(
         palette,
@@ -1029,7 +1027,7 @@ fn r7_map_warp_palette_is_distinct_and_colour_blind_readable() {
             [180, 90, 20],
             [0, 130, 90],
         ],
-        "warp palette in destination order (brown brightened for colour blindness)"
+        "warp palette in destination order (brown brightened for color blindness)"
     );
     let luminance = |c: [u8; 3]| {
         let channel = |v: u8| {
@@ -1078,7 +1076,7 @@ fn r7_map_warp_palette_is_distinct_and_colour_blind_readable() {
                 [f64::from(a[0]), f64::from(a[1]), f64::from(a[2])],
                 [f64::from(b[0]), f64::from(b[1]), f64::from(b[2])],
             );
-            assert!(rgb > 60.0, "colours {i} and {j} differ clearly: {rgb:.1}");
+            assert!(rgb > 60.0, "colors {i} and {j} differ clearly: {rgb:.1}");
             let protan = distance(simulate(a, true), simulate(b, true));
             let deutan = distance(simulate(a, false), simulate(b, false));
             assert!(

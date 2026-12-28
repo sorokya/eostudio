@@ -9564,7 +9564,7 @@ impl App {
             .find(|entry| matches!(entry.target, map_doc::TileTarget::Map { .. }))
             .map(|entry| entry.target);
         if let Some(target) = target {
-            self.open_tile_target(ui, &target, Some(&map_key));
+            self.open_tile_target(ui, &target, Some(map_key));
         }
     }
 
@@ -9638,7 +9638,7 @@ impl App {
                 let Some(index) = self
                     .documents
                     .iter()
-                    .position(|document| &document.key == &doc)
+                    .position(|document| document.key == doc)
                 else {
                     return;
                 };
