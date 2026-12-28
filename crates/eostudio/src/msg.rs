@@ -1194,6 +1194,18 @@ pub enum GfxMsg {
     SheetMouse { doc: DocKey, event: MouseEvent },
     /// Smooth scroll or pinch over the graphics library preview.
     DocPreviewMouse { doc: DocKey, event: MouseEvent },
+    /// Events from a graphics document's Client View.
+    DocClientEvent {
+        doc: DocKey,
+        event: crate::client_view::ClientViewEvent,
+    },
+    /// Toolbar action in a graphics document's Client View.
+    DocClientAction {
+        doc: DocKey,
+        action: ClientViewAction,
+    },
+    /// Effect preview target (On Character / On NPC).
+    DocEffectTarget { doc: DocKey, on_npc: bool },
     /// Smooth scroll or pinch over the sheet preview.
     SheetPreviewMouse { doc: DocKey, event: MouseEvent },
     /// The frame grid area was resized.
@@ -1244,6 +1256,9 @@ impl GfxMsg {
             | Self::SheetZoomWheel { doc, .. }
             | Self::SheetMouse { doc, .. }
             | Self::DocPreviewMouse { doc, .. }
+            | Self::DocClientEvent { doc, .. }
+            | Self::DocClientAction { doc, .. }
+            | Self::DocEffectTarget { doc, .. }
             | Self::SheetPreviewMouse { doc, .. }
             | Self::SheetResize { doc, .. }
             | Self::SheetFrame { doc, .. }

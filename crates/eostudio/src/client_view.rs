@@ -12,21 +12,25 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bevel::{
-    Handle, KeyEvent, MouseButton, MouseEvent, MouseKind, Panel, ScrollZoom, ScrollZoomAction, Ui,
-    Viewport,
+    Button, Handle, KeyEvent, MouseButton, MouseEvent, MouseKind, Panel, ScrollZoom,
+    ScrollZoomAction, Ui, Viewport,
 };
+use eostudio_core::client_tables::{PoseAction, PoseGender, PoseSide};
 use eostudio_core::gfx_lib::{self, SheetKind};
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::map_tile_size;
 use eostudio_core::project::Project;
 use eostudio_core::schema::{Anchor, DrawPass, GraphicLayerDef};
-use eostudio_render::effects::{EffectAnchor, EffectLayer, effect_sprites, ground_item_sprites};
+use eostudio_render::effects::swing_effect_sprites;
+use eostudio_render::effects::{
+    EffectAnchor, EffectLayer, effect_sprites_with_clock, ground_item_sprites,
+};
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{MapHooks, MapRenderOptions, MapSceneCache};
 use eostudio_render::{
     Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Clock, Direction,
-    DollGraphic, EquipSlot, Equipment, Gender, IRect, NpcAction, Scene, Sprite, character_sprites,
-    npc_sprites,
+    DollGraphic, EquipSlot, Equipment, Gender, IRect, Line, NpcAction, Scene, Sprite,
+    character_sprites, npc_sprites,
 };
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +68,13 @@ impl ClientPlace {
     }
 }
 
+/// Which actor an effect preview sits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EffectTarget {
+    Character,
+    Npc,
+}
+
 /// What the Client View is showing, independent of Paint's document state.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientSubject {
@@ -94,11 +105,21 @@ pub enum ClientSubject {
     },
     /// A ground item (`gfx023`).
     GroundItem { graphic: i64 },
-    /// A spell effect (`gfx024`) on a character.
+    /// A spell effect (`gfx024`) on a character or NPC.
     Effect {
         graphic: i64,
         frame: u32,
         direction: Direction,
+        target: EffectTarget,
+    },
+    /// A dressed character posing for one character-pose row.
+    Pose {
+        pose: PoseAction,
+        side: PoseSide,
+        gender: PoseGender,
+        direction: Direction,
+        action: CharacterAction,
+        frame: u8,
     },
     /// A map graphic library frame placed in its schema layer.
     MapGraphic {
@@ -163,6 +184,9 @@ pub struct ClientUpdate {
     pub replace: Option<ClientSpriteReplace>,
     /// Raw bitmaps whose pixels changed; their atlas entries must be re-uploaded.
     pub invalidate: Vec<BitmapRef>,
+    /// Replacement scene lines (base grid plus any offset outlines). `None`
+    /// keeps the current lines.
+    pub lines: Option<Vec<Line>>,
 }
 
 /// A full Client View scene built on a worker thread.
@@ -277,7 +301,8 @@ impl SceneSubjectKind {
             },
             ClientSubject::Paperdoll { .. }
             | ClientSubject::Body { .. }
-            | ClientSubject::Effect { .. } => Self::Character,
+            | ClientSubject::Effect { .. }
+            | ClientSubject::Pose { .. } => Self::Character,
         }
     }
 }
@@ -359,6 +384,48 @@ struct ClientDrag {
     zoom: u16,
 }
 
+/// Hover and drag state for direct offset editing (filled in point 2).
+#[derive(Debug, Clone, Default)]
+struct ClientOffsetEdit {
+    hovered: Option<OffsetHit>,
+    drag: Option<OffsetDragState>,
+}
+
+/// One editable place in the Client View.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OffsetHit {
+    pub group: eostudio_core::client_tables::ClientGroup,
+    pub key: String,
+    pub fields: Vec<String>,
+    pub label: String,
+    pub rect: (i32, i32, i32, i32),
+    pub value: (i32, i32),
+    pub default_value: (i32, i32),
+    pub x_sign: i32,
+    pub y_sign: i32,
+}
+
+#[derive(Debug, Clone)]
+struct OffsetDragState {
+    hit: OffsetHit,
+    start: (i32, i32),
+    applied: (i32, i32),
+    active: bool,
+}
+
+/// A thin 1 px rectangle outline in view-space coordinates.
+pub fn outline_lines(rect: (i32, i32, i32, i32), color: [u8; 3], alpha: u8) -> Vec<Line> {
+    let (x, y, w, h) = rect;
+    let x1 = x.saturating_add(w);
+    let y1 = y.saturating_add(h);
+    vec![
+        Line::new((x, y), (x1, y), color, alpha),
+        Line::new((x1, y), (x1, y1), color, alpha),
+        Line::new((x1, y1), (x, y1), color, alpha),
+        Line::new((x, y1), (x, y), color, alpha),
+    ]
+}
+
 /// What one pointer event did in the Client View.
 #[derive(Debug, Clone, Default)]
 pub struct ClientMouseOutcome {
@@ -386,6 +453,8 @@ pub struct ClientView {
     pub random_seed: u64,
     /// Test hook: force the background map-load path even for small maps.
     pub(crate) force_async_map_load: bool,
+    /// Offset editing drag state (hover outline and active drag).
+    edit: ClientOffsetEdit,
     drag: Option<ClientDrag>,
     cache: Mutex<ClientRenderCache>,
 }
@@ -407,6 +476,7 @@ impl Default for ClientView {
             clock: Clock::default(),
             random_seed: 1,
             force_async_map_load: false,
+            edit: ClientOffsetEdit::default(),
             drag: None,
             cache: Mutex::new(ClientRenderCache::default()),
         }
@@ -471,6 +541,7 @@ impl ClientView {
             clock: self.clock,
             random_seed: self.random_seed,
             force_async_map_load: false,
+            edit: ClientOffsetEdit::default(),
             drag: None,
             cache: Mutex::new(ClientRenderCache::default()),
         }
@@ -571,6 +642,7 @@ impl ClientView {
             full: Some((result.scene, result.camera)),
             replace: None,
             invalidate: result.invalidate,
+            lines: None,
         })
     }
 
@@ -681,7 +753,7 @@ impl ClientView {
             max_x: f64::from(anchor.0 + 64),
             max_y: f64::from(anchor.1 + 32),
         };
-        let mut sprites = subject_sprites_at(project, source, outfit, subject, anchor);
+        let mut sprites = subject_sprites_at(project, source, outfit, subject, anchor, self.clock);
         if sprites.is_empty()
             && let ClientSubject::MapGraphic {
                 file,
@@ -1010,6 +1082,7 @@ impl ClientView {
                 full: Some((built.scene, built.camera)),
                 replace: None,
                 invalidate,
+                lines: None,
             };
         }
         let mut invalidate = Vec::new();
@@ -1017,7 +1090,7 @@ impl ClientView {
         match &key.subject {
             SceneSubjectKind::Character | SceneSubjectKind::Npc | SceneSubjectKind::GroundItem => {
                 let new_sprites =
-                    subject_sprites_at(project, source, outfit, subject, cache.anchor);
+                    subject_sprites_at(project, source, outfit, subject, cache.anchor, self.clock);
                 if let Some((start, count)) = cache.subject_slot {
                     let same = cache
                         .scene
@@ -1060,6 +1133,7 @@ impl ClientView {
             full: None,
             replace,
             invalidate,
+            lines: None,
         }
     }
 
@@ -1116,6 +1190,7 @@ impl ClientView {
             source,
             outfit,
             subject,
+            self.clock,
             place.tile(),
             self.layer.as_deref(),
         );
@@ -1184,7 +1259,8 @@ impl ClientView {
             ClientSubject::Picture { .. } => {}
             _ => {
                 let start = scene.sprites.len();
-                let sprites = subject_sprites_at(project, source, outfit, subject, anchor);
+                let sprites =
+                    subject_sprites_at(project, source, outfit, subject, anchor, self.clock);
                 scene.sprites.extend(sprites);
                 subject_slot = Some((start, scene.sprites.len() - start));
             }
@@ -1475,6 +1551,17 @@ fn subject_character(
             appearance.skin = clamp_skin(appearance.skin);
             Some((appearance, outfit.equipment(project, None)))
         }
+        ClientSubject::Pose { gender, .. } => {
+            let gender = match gender {
+                PoseGender::Male => Gender::Male,
+                PoseGender::Female => Gender::Female,
+            };
+            let dressed = dressed_outfit(project, outfit);
+            let mut appearance = dressed.appearance(gender);
+            appearance.gender = gender;
+            appearance.skin = clamp_skin(appearance.skin);
+            Some((appearance, dressed.equipment(project, None)))
+        }
         _ => None,
     }
 }
@@ -1485,6 +1572,7 @@ fn subject_sprites_at(
     outfit: &OutfitSettings,
     subject: &ClientSubject,
     anchor: (i32, i32),
+    clock: Clock,
 ) -> Vec<Sprite> {
     match subject {
         ClientSubject::Npc {
@@ -1504,43 +1592,90 @@ fn subject_sprites_at(
             action,
             frame,
             ..
+        }
+        | ClientSubject::Pose {
+            direction,
+            action,
+            frame,
+            ..
         } => match subject_character(project, source, outfit, subject) {
-            Some((appearance, equipment)) => character_sprites(
-                appearance, equipment, *direction, *action, *frame, anchor, source,
-            ),
+            Some((appearance, equipment)) => {
+                let mut sprites = character_sprites(
+                    appearance, equipment, *direction, *action, *frame, anchor, source,
+                );
+                // `K/TMainForm.cpp:1850-1879`: melee swing on attack frames 2+.
+                if *action == CharacterAction::Attack
+                    && *frame >= 2
+                    && let Some(weapon) = equipment.weapon
+                {
+                    sprites.extend(swing_effect_sprites(
+                        source,
+                        weapon.value,
+                        *direction,
+                        anchor,
+                    ));
+                }
+                sprites
+            }
             None => Vec::new(),
         },
         ClientSubject::GroundItem { graphic } => {
             ground_item_sprites(source, *graphic, 1, false, anchor)
         }
-        ClientSubject::Effect { graphic, frame, .. } => {
-            let Some((appearance, equipment)) = subject_character(project, source, outfit, subject)
-            else {
-                return Vec::new();
+        ClientSubject::Effect {
+            graphic,
+            frame,
+            target,
+            ..
+        } => {
+            let effect_anchor = match target {
+                EffectTarget::Character => EffectAnchor::Actor(anchor),
+                EffectTarget::Npc => EffectAnchor::Npc(anchor),
             };
-            let mut sprites = effect_sprites(
+            let mut sprites = effect_sprites_with_clock(
                 *graphic,
                 *frame,
-                EffectAnchor::Actor(anchor),
+                effect_anchor,
                 EffectLayer::Behind,
                 source,
+                clock,
             );
-            sprites.extend(character_sprites(
-                appearance,
-                equipment,
-                Direction::Down,
-                CharacterAction::Stand,
-                0,
-                anchor,
-                source,
-            ));
+            match target {
+                EffectTarget::Character => {
+                    if let Some((appearance, equipment)) =
+                        subject_character(project, source, outfit, subject)
+                    {
+                        sprites.extend(character_sprites(
+                            appearance,
+                            equipment,
+                            Direction::Down,
+                            CharacterAction::Stand,
+                            0,
+                            anchor,
+                            source,
+                        ));
+                    }
+                }
+                EffectTarget::Npc => {
+                    sprites.extend(npc_sprites(
+                        1,
+                        Direction::Down,
+                        NpcAction::Stand,
+                        0,
+                        anchor,
+                        None,
+                        source,
+                    ));
+                }
+            }
             for layer in [EffectLayer::Blend, EffectLayer::Front] {
-                sprites.extend(effect_sprites(
+                sprites.extend(effect_sprites_with_clock(
                     *graphic,
                     *frame,
-                    EffectAnchor::Actor(anchor),
+                    effect_anchor,
                     layer,
                     source,
+                    clock,
                 ));
             }
             sprites
@@ -1554,6 +1689,7 @@ struct SubjectHooks<'a> {
     source: &'a AppBitmapSource,
     outfit: &'a OutfitSettings,
     subject: &'a ClientSubject,
+    clock: Clock,
     tile: (i32, i32),
     layer_index: Option<usize>,
     cells: Vec<(i32, i32)>,
@@ -1566,6 +1702,7 @@ impl<'a> SubjectHooks<'a> {
         source: &'a AppBitmapSource,
         outfit: &'a OutfitSettings,
         subject: &'a ClientSubject,
+        clock: Clock,
         tile: (i32, i32),
         chosen_layer: Option<&str>,
     ) -> Self {
@@ -1583,6 +1720,7 @@ impl<'a> SubjectHooks<'a> {
             source,
             outfit,
             subject,
+            clock,
             tile,
             layer_index,
             cells,
@@ -1592,8 +1730,14 @@ impl<'a> SubjectHooks<'a> {
 
     fn push_subject(&mut self, anchor: (i32, i32), scene: &mut Scene) {
         let start = scene.sprites.len();
-        let sprites =
-            subject_sprites_at(self.project, self.source, self.outfit, self.subject, anchor);
+        let sprites = subject_sprites_at(
+            self.project,
+            self.source,
+            self.outfit,
+            self.subject,
+            anchor,
+            self.clock,
+        );
         scene.sprites.extend(sprites);
         self.subject_slot = Some((start, scene.sprites.len() - start));
     }
@@ -1694,4 +1838,329 @@ pub fn build_viewport<M: 'static + Send>(
             })
             .on_frame(move |since| frame(ClientViewEvent::Frame { since })),
     )
+}
+
+/// The project outfit, or a dressed outfit picked from the project when none
+/// is set (point 3: the Character Poses Client View is never a naked figure).
+fn dressed_outfit(project: &Project, outfit: &OutfitSettings) -> OutfitSettings {
+    if outfit.armor.is_some()
+        || outfit.hat.is_some()
+        || outfit.boots.is_some()
+        || outfit.weapon.is_some()
+        || outfit.shield.is_some()
+    {
+        return outfit.clone();
+    }
+    let mut chosen = outfit.clone();
+    let Some(items) = project.tables.get("items") else {
+        return chosen;
+    };
+    for (key, record) in items {
+        let Some(kind) = project.item_paperdoll(record) else {
+            continue;
+        };
+        let Some(slot) = crate::outfit::OutfitSlot::from_equip_slot(
+            eostudio_render::EquipSlot::from_sheet_kind(kind)
+                .unwrap_or(eostudio_render::EquipSlot::Armor),
+        ) else {
+            continue;
+        };
+        if kind != slot.sheet_kind() || chosen.key(slot).is_some() {
+            continue;
+        }
+        if project
+            .item_doll_graphic(record)
+            .is_some_and(|value| value > 0)
+        {
+            chosen.set(slot, Some(key.clone()));
+        }
+    }
+    chosen.hair_style = chosen.hair_style.max(1);
+    chosen
+}
+
+/// Shared Client View toolbar handles.
+#[derive(Debug)]
+pub struct ClientToolbar<M: 'static + Send + Clone> {
+    pub bar: Handle<Panel>,
+    pub zoom_out: Handle<Button<M>>,
+    pub zoom: Handle<Button<M>>,
+    pub zoom_in: Handle<Button<M>>,
+    pub fit: Handle<Button<M>>,
+    pub grid: Handle<Button<M>>,
+    pub play: Handle<Button<M>>,
+    pub directions: [Handle<Button<M>>; 4],
+    pub place: Handle<Button<M>>,
+    pub random: Handle<Button<M>>,
+    pub layer: Handle<Button<M>>,
+    pub edit_offsets: Option<Handle<Button<M>>>,
+}
+
+/// Height of the one-row Client View toolbar.
+pub const CLIENT_TOOLBAR_HEIGHT: i32 = 24;
+
+/// Builds the one-row Client View toolbar inside `parent`.
+pub fn build_toolbar<M: 'static + Send + Clone>(
+    ui: &mut Ui<M>,
+    parent: Handle<Panel>,
+    action: Arc<dyn Fn(client_view_action::ClientViewAction) -> M>,
+    edit_toggle: Option<Arc<dyn Fn(bool) -> M>>,
+) -> ClientToolbar<M> {
+    let bar = ui.add(
+        parent,
+        Panel::new()
+            .bevel_outer(bevel::Bevel::None)
+            .bounds(0, 0, 320, CLIENT_TOOLBAR_HEIGHT),
+    );
+    let zoom_out = ui.add(
+        bar,
+        Button::new("")
+            .image(eostudio::icons::image(eostudio::icons::Icon::ZoomOut))
+            .accessible_name("Client Zoom Out")
+            .hint("Zoom out")
+            .bounds(0, 1, 18, 22)
+            .on_click(action(client_view_action::ClientViewAction::ZoomOut)),
+    );
+    let zoom = ui.add(
+        bar,
+        Button::new("200%")
+            .accessible_name("Client View Zoom")
+            .hint("Reset the Client View zoom to 100%")
+            .bounds(0, 1, 30, 22)
+            .on_click(action(client_view_action::ClientViewAction::ResetZoom)),
+    );
+    let zoom_in = ui.add(
+        bar,
+        Button::new("")
+            .image(eostudio::icons::image(eostudio::icons::Icon::ZoomIn))
+            .accessible_name("Client Zoom In")
+            .hint("Zoom in")
+            .bounds(0, 1, 18, 22)
+            .on_click(action(client_view_action::ClientViewAction::ZoomIn)),
+    );
+    let fit = ui.add(
+        bar,
+        Button::new("")
+            .image(eostudio::icons::image(eostudio::icons::Icon::Fit))
+            .accessible_name("Client Fit")
+            .hint("Fit the sample in the Client View")
+            .bounds(0, 1, 18, 22)
+            .on_click(action(client_view_action::ClientViewAction::Fit)),
+    );
+    let grid = ui.add(
+        bar,
+        Button::new("")
+            .image(eostudio::icons::image(eostudio::icons::Icon::Grid))
+            .toggle(true)
+            .checked(false)
+            .accessible_name("Client Grid")
+            .hint("Show or hide the tile grid")
+            .bounds(0, 1, 18, 22)
+            .on_toggle({
+                let action = action.clone();
+                move |checked| action(client_view_action::ClientViewAction::Grid(checked))
+            }),
+    );
+    let play = ui.add(
+        bar,
+        Button::new("")
+            .image(eostudio::icons::image(eostudio::icons::Icon::Animate))
+            .toggle(true)
+            .checked(false)
+            .accessible_name("Client Play")
+            .hint("Play or pause animations")
+            .bounds(0, 1, 18, 22)
+            .on_toggle({
+                let action = action.clone();
+                move |checked| action(client_view_action::ClientViewAction::Play(checked))
+            }),
+    );
+    let mut direction_vec = Vec::with_capacity(4);
+    for direction in Direction::ALL {
+        use crate::gfx_paint_doc::ClientGlyph;
+        let (name, glyph, hint) = match direction {
+            Direction::Down => ("Down", ClientGlyph::Down, "Face down"),
+            Direction::Left => ("Left", ClientGlyph::Left, "Face left"),
+            Direction::Up => ("Up", ClientGlyph::Up, "Face up"),
+            Direction::Right => ("Right", ClientGlyph::Right, "Face right"),
+        };
+        let action = action.clone();
+        let handle = ui.add(
+            bar,
+            Button::new("")
+                .image(crate::gfx_paint_doc::client_glyph_image(glyph))
+                .toggle(true)
+                .checked(direction == Direction::Down)
+                .accessible_name(format!("Client Direction {name}"))
+                .hint(hint)
+                .bounds(0, 1, 18, 22)
+                .on_toggle(move |_| {
+                    action(client_view_action::ClientViewAction::Direction(direction))
+                }),
+        );
+        direction_vec.push(handle);
+    }
+    let directions: [Handle<Button<M>>; 4] = direction_vec
+        .try_into()
+        .unwrap_or_else(|_| unreachable!("four Client View direction buttons"));
+    let place = ui.add(
+        bar,
+        Button::new("")
+            .image(eostudio::icons::image(eostudio::icons::Icon::Maps))
+            .accessible_name("Map and Coordinates")
+            .hint("Choose the sample map and tile")
+            .bounds(0, 1, 18, 22)
+            .on_click(action(client_view_action::ClientViewAction::PickPlace)),
+    );
+    let random = ui.add(
+        bar,
+        Button::new("")
+            .image(crate::gfx_paint_doc::client_glyph_image(
+                crate::gfx_paint_doc::ClientGlyph::Dice,
+            ))
+            .accessible_name("Random Place")
+            .hint("Move the sample to a random map tile")
+            .bounds(0, 1, 18, 22)
+            .on_click(action(client_view_action::ClientViewAction::RandomPlace)),
+    );
+    let layer = ui.add(
+        bar,
+        Button::new("")
+            .image(eostudio::icons::image(eostudio::icons::Icon::Overlays))
+            .visible(false)
+            .accessible_name("Map Layer")
+            .hint("Map layer: Ground")
+            .bounds(0, 1, 18, 22)
+            .on_click(action(client_view_action::ClientViewAction::NextLayer)),
+    );
+    let edit_offsets = edit_toggle.map(|toggle| {
+        ui.add(
+            bar,
+            Button::new("Edit Offsets")
+                .toggle(true)
+                .checked(false)
+                .accessible_name("Edit Offsets")
+                .hint("Drag drawing offsets in the view")
+                .bounds(0, 1, 76, 22)
+                .on_toggle(move |checked| toggle(checked)),
+        )
+    });
+    ClientToolbar {
+        bar,
+        zoom_out,
+        zoom,
+        zoom_in,
+        fit,
+        grid,
+        play,
+        directions,
+        place,
+        random,
+        layer,
+        edit_offsets,
+    }
+}
+
+/// Lays out the toolbar controls in one row of `width` pixels at `(x, y)`.
+pub fn layout_toolbar<M: 'static + Send + Clone>(
+    ui: &mut Ui<M>,
+    toolbar: &ClientToolbar<M>,
+    x: i32,
+    y: i32,
+    width: i32,
+    layer_available: bool,
+) {
+    let width = width.max(1);
+    ui[toolbar.bar].set_bounds(x, y, width, CLIENT_TOOLBAR_HEIGHT);
+    let edit_w = toolbar.edit_offsets.map_or(0, |_| 80);
+    let layer_w = if layer_available { 16 } else { 0 };
+    let icons = 11;
+    let available = (width - layer_w - edit_w - 4).max(icons * 14 + 24);
+    let icon_w = ((available - 24) / icons).clamp(14, 18);
+    let zoom_w = (available - icon_w * icons).clamp(22, 40);
+    let total = icon_w * icons + zoom_w + layer_w + edit_w;
+    let mut x = ((width - total) / 2).max(0);
+    let mut place = |ui: &mut Ui<M>, handle: Handle<Button<M>>, w: i32| {
+        ui[handle].set_bounds(x, 1, w, CLIENT_TOOLBAR_HEIGHT - 2);
+        x += w;
+    };
+    place(ui, toolbar.zoom_out, icon_w);
+    place(ui, toolbar.zoom, zoom_w);
+    place(ui, toolbar.zoom_in, icon_w);
+    place(ui, toolbar.fit, icon_w);
+    place(ui, toolbar.grid, icon_w);
+    place(ui, toolbar.play, icon_w);
+    for handle in toolbar.directions {
+        place(ui, handle, icon_w);
+    }
+    place(ui, toolbar.place, icon_w);
+    place(ui, toolbar.random, icon_w);
+    ui[toolbar.layer].set_visible(layer_available);
+    if layer_available {
+        place(ui, toolbar.layer, layer_w);
+    } else {
+        ui[toolbar.layer].set_bounds(0, 1, 0, 0);
+    }
+    if let Some(edit) = toolbar.edit_offsets {
+        ui[edit].set_bounds(x + 4, 1, 76, CLIENT_TOOLBAR_HEIGHT - 2);
+        ui[edit].set_visible(true);
+    }
+}
+
+/// Pushes the Client View state into the toolbar widgets.
+pub fn sync_toolbar<M: 'static + Send + Clone>(
+    ui: &mut Ui<M>,
+    toolbar: &ClientToolbar<M>,
+    view: &ClientView,
+) {
+    let zoom_text = format!("{}%", view.zoom);
+    if ui[toolbar.zoom].caption() != zoom_text {
+        ui[toolbar.zoom].set_caption(zoom_text);
+    }
+    if ui[toolbar.grid].is_checked() != view.grid {
+        ui[toolbar.grid].set_checked(view.grid);
+    }
+    if ui[toolbar.play].is_checked() != view.playing {
+        ui[toolbar.play].set_checked(view.playing);
+    }
+    let direction = view.direction_override.unwrap_or(view.direction);
+    for (index, item) in Direction::ALL.iter().enumerate() {
+        let checked = *item == direction;
+        if ui[toolbar.directions[index]].is_checked() != checked {
+            ui[toolbar.directions[index]].set_checked(checked);
+        }
+    }
+}
+
+/// Applies a Client View render update to a viewport.
+pub fn apply_client_update<M: 'static + Send + Clone>(
+    ui: &mut Ui<M>,
+    viewport: Handle<Viewport<M, SceneViewport>>,
+    update: ClientUpdate,
+) {
+    let renderer = ui[viewport].renderer_mut();
+    if let Some((scene, camera)) = update.full {
+        renderer.set_scene(scene, camera);
+    }
+    if let Some(replace) = update.replace {
+        renderer.edit_scene(|scene| {
+            let end = (replace.start + replace.old_count).min(scene.sprites.len());
+            let start = replace.start.min(end);
+            scene.sprites.splice(start..end, replace.sprites);
+        });
+    }
+    if let Some(lines) = update.lines {
+        renderer.edit_scene(|scene| {
+            scene.lines = lines;
+        });
+    }
+    for bitmap in update.invalidate {
+        renderer.invalidate_bitmap(bitmap);
+    }
+}
+
+/// Alias module so the toolbar builder can name the action type without
+/// clashing with its `action` closure parameter.
+mod client_view_action {
+    pub use crate::msg::ClientViewAction;
 }

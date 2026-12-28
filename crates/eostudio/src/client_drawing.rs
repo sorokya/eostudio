@@ -398,7 +398,7 @@ pub fn refresh_panel(
         0
     };
     let grid_h = if panel.grid.is_some() && target.group == ClientGroup::Effect {
-        (frames as i32 * 16 + 25).clamp(57, 170)
+        (frames as i32 * 16 + 25).clamp(116, 170)
     } else {
         0
     };

@@ -819,6 +819,150 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
 }
 
 #[test]
+fn r7_drag_point1_library_documents_show_live_client_view_and_toolbar() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r7-drag-point1-lib", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag_point1: test data is missing");
+        return;
+    };
+    if !project.graphics.files.contains_key("gfx021")
+        || !project.graphics.files.contains_key("gfx024")
+    {
+        eprintln!("skipping r7_drag_point1: graphics test data is missing");
+        return;
+    }
+    let Some((_, npc_graphic)) = find_target_for_table(&project, "npcs", Some("gfx021")) else {
+        eprintln!("skipping r7_drag_point1: no NPC graphic");
+        return;
+    };
+    let npc_id = npc_graphic.parse::<u32>().expect("npc id");
+    let doc = open_gfx_document(&mut h, "gfx021", npc_id);
+    let (preview, panel_group) = {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("graphics document");
+        (
+            gfx.preview,
+            gfx.client_drawing.as_ref().expect("panel").group,
+        )
+    };
+    // The Client View with its toolbar replaces the old small preview.
+    for name in [
+        "Client View Zoom",
+        "Client Zoom In",
+        "Client Zoom Out",
+        "Client Fit",
+        "Client Grid",
+        "Client Play",
+        "Client Direction Down",
+        "Client Direction Left",
+        "Client Direction Up",
+        "Client Direction Right",
+        "Map and Coordinates",
+        "Random Place",
+    ] {
+        let button = h
+            .find::<bevel::Button<Msg>>(name)
+            .unwrap_or_else(|| panic!("library Client View toolbar button {name}"));
+        assert!(h.widget_rect(button).is_some(), "{name} visible");
+    }
+    let scene = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+        "the Client View draws the real map background"
+    );
+    let before: Vec<(i32, i32)> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src.gfx == 21)
+        .map(|sprite| sprite.dst)
+        .collect();
+    assert!(
+        !before.is_empty(),
+        "the NPC frame is drawn in the Client View"
+    );
+    let old_x = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == npc_id as u16)
+        .unwrap()
+        .x;
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+        doc: doc.clone(),
+        row: 0,
+        value: FieldValue::Int(i64::from(old_x + 12)),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let after: Vec<(i32, i32)> = h.ui()[preview]
+        .renderer()
+        .scene()
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src.gfx == 21)
+        .map(|sprite| sprite.dst)
+        .collect();
+    assert_ne!(before, after, "changing the number moves the view at once");
+    let preview_rect = h.widget_rect(preview).expect("Client View visible");
+    let panel_rect = h
+        .widget_rect(panel_group)
+        .expect("Client Drawing panel visible");
+    assert!(
+        preview_rect.bottom() <= panel_rect.y,
+        "view above the Client Drawing fields: {preview_rect:?} / {panel_rect:?}"
+    );
+    assert!(
+        panel_rect.right() <= 1024 && panel_rect.bottom() <= 768,
+        "fields fit 1024x768: {panel_rect:?}"
+    );
+
+    // Effects get the same Client View plus the On Character / On NPC choice
+    // and a frame grid tall enough for at least six rows.
+    let effect_id = gfx_lib::group_entries("gfx024", &project.gfx_ids("gfx024"))
+        .into_iter()
+        .find(|entry| {
+            project
+                .client_tables
+                .effect(entry.id.saturating_sub(1) as u8)
+                .is_some_and(|row| row.frames >= 6)
+        })
+        .map(|entry| entry.id)
+        .unwrap_or(1);
+    let effect_doc = open_gfx_document(&mut h, "gfx024", effect_id);
+    {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == effect_doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("effect document");
+        let panel = gfx.client_drawing.as_ref().expect("effect panel");
+        let grid = panel.grid.expect("frame grid");
+        let grid_rect = h.widget_rect(grid).expect("frame grid visible");
+        assert!(
+            grid_rect.height >= 6 * 16 + 16,
+            "the effect frame grid shows at least six rows: {grid_rect:?}"
+        );
+    }
+    let target = h
+        .find::<bevel::ComboBox<Msg>>("Effect Target")
+        .expect("On Character / On NPC choice");
+    assert_eq!(h.ui()[target].len(), 2);
+}
+
+#[test]
 fn r7_client_drawing_screenshots_both_sizes() {
     for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
         let Some((mut h, _temp, _hooks, project)) =

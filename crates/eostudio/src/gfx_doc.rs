@@ -24,11 +24,14 @@ use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    BitmapRef, BitmapSource, CharacterAction, Clock, Direction, NpcAction, Scene,
+    BitmapRef, BitmapSource, CharacterAction, Clock, Direction, Gender, NpcAction, Scene,
     effect_timing_with, npc_frame_for_with,
 };
 
 use crate::bitmap_source::AppBitmapSource;
+use crate::client_view::{
+    self, ClientSubject, ClientToolbar, ClientView, ClientViewEvent, EffectTarget,
+};
 use crate::documents::{DocKey, Document};
 use crate::gfx_preview;
 use crate::iso_stage;
@@ -202,6 +205,11 @@ pub struct GfxDocument {
     pub playing: bool,
     pub looping: bool,
     pub clock: Clock,
+    pub client_state: ClientView,
+    pub client_toolbar: Option<ClientToolbar<Msg>>,
+    pub effect_target_label: Option<Handle<Label>>,
+    pub effect_target_combo: Option<Handle<ComboBox<Msg>>>,
+    pub effect_target: EffectTarget,
     synced_controls: Option<SyncedControls>,
 }
 
@@ -490,44 +498,79 @@ pub fn build_gfx_document(
                 })
             }),
     );
-    let preview = ui.add(
-        detail,
-        Viewport::new(SceneViewport::new(source.clone()))
-            .bounds(10, 10, GFX_PREVIEW_SIZE.0, GFX_PREVIEW_SIZE.1)
-            .animate(true)
-            .on_frame({
+    let editable_preview = crate::client_drawing::gfx_document_panel_spec(file).is_some();
+    let mut preview_builder = Viewport::new(SceneViewport::new(source.clone()))
+        .bounds(10, 10, GFX_PREVIEW_SIZE.0, GFX_PREVIEW_SIZE.1)
+        .animate(true)
+        .on_frame({
+            let doc = doc_key.clone();
+            move |since| {
+                Msg::Gfx(GfxMsg::DocFrame {
+                    doc: doc.clone(),
+                    since,
+                })
+            }
+        })
+        .on_resize({
+            let doc = doc_key.clone();
+            move |size| {
+                Msg::Gfx(GfxMsg::DocClientEvent {
+                    doc: doc.clone(),
+                    event: ClientViewEvent::Resize {
+                        width: size.width,
+                        height: size.height,
+                    },
+                })
+            }
+        });
+    if editable_preview {
+        preview_builder = preview_builder
+            .focusable(true)
+            .accessible_name("Client View")
+            .on_key({
                 let doc = doc_key.clone();
-                move |since| {
-                    Msg::Gfx(GfxMsg::DocFrame {
+                move |event| {
+                    Some(Msg::Gfx(GfxMsg::DocClientEvent {
                         doc: doc.clone(),
-                        since,
-                    })
+                        event: ClientViewEvent::Key(event.clone()),
+                    }))
                 }
             })
             .on_mouse({
                 let doc = doc_key.clone();
-                move |event| match event.kind {
-                    MouseKind::Wheel(_)
-                    | MouseKind::HorizontalWheel(_)
-                    | MouseKind::WheelPixels { .. }
-                    | MouseKind::Zoom { .. } => Some(Msg::Gfx(GfxMsg::DocPreviewMouse {
+                move |event| {
+                    Some(Msg::Gfx(GfxMsg::DocClientEvent {
                         doc: doc.clone(),
-                        event,
-                    })),
-                    MouseKind::Enter | MouseKind::Move | MouseKind::Down(_) => {
-                        Some(Msg::Gfx(GfxMsg::DocPreviewHover {
-                            doc: doc.clone(),
-                            hovered: true,
-                        }))
-                    }
-                    MouseKind::Leave => Some(Msg::Gfx(GfxMsg::DocPreviewHover {
-                        doc: doc.clone(),
-                        hovered: false,
-                    })),
-                    _ => None,
+                        event: ClientViewEvent::Mouse(event),
+                    }))
                 }
-            }),
-    );
+            });
+    } else {
+        preview_builder = preview_builder.on_mouse({
+            let doc = doc_key.clone();
+            move |event| match event.kind {
+                MouseKind::Wheel(_)
+                | MouseKind::HorizontalWheel(_)
+                | MouseKind::WheelPixels { .. }
+                | MouseKind::Zoom { .. } => Some(Msg::Gfx(GfxMsg::DocPreviewMouse {
+                    doc: doc.clone(),
+                    event,
+                })),
+                MouseKind::Enter | MouseKind::Move | MouseKind::Down(_) => {
+                    Some(Msg::Gfx(GfxMsg::DocPreviewHover {
+                        doc: doc.clone(),
+                        hovered: true,
+                    }))
+                }
+                MouseKind::Leave => Some(Msg::Gfx(GfxMsg::DocPreviewHover {
+                    doc: doc.clone(),
+                    hovered: false,
+                })),
+                _ => None,
+            }
+        });
+    }
+    let preview = ui.add(detail, preview_builder);
     let image_preview = ui.add(
         detail,
         ImageView::empty()
@@ -717,6 +760,48 @@ pub fn build_gfx_document(
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
             .bounds(0, 20, 420, 14),
     );
+    let editable = crate::client_drawing::gfx_document_panel_spec(file).is_some();
+    let client_toolbar = editable.then(|| {
+        let doc = doc_key.clone();
+        client_view::build_toolbar(
+            ui,
+            detail,
+            Arc::new(move |action| {
+                Msg::Gfx(GfxMsg::DocClientAction {
+                    doc: doc.clone(),
+                    action,
+                })
+            }),
+            None,
+        )
+    });
+    let (effect_target_label, effect_target_combo) = if file == "gfx024" {
+        let label = ui.add(
+            detail,
+            Label::new("Show On:")
+                .show_accel_char(false)
+                .bounds(0, 0, 70, 14),
+        );
+        let doc = doc_key.clone();
+        let combo = ui.add(
+            detail,
+            ComboBox::new()
+                .accessible_name("Effect Target")
+                .style(ComboStyle::DropDownList)
+                .items(["On Character", "On NPC"])
+                .selected(0)
+                .bounds(0, 0, 130, 21)
+                .on_change(move |row| {
+                    Msg::Gfx(GfxMsg::DocEffectTarget {
+                        doc: doc.clone(),
+                        on_npc: row == Some(1),
+                    })
+                }),
+        );
+        (Some(label), Some(combo))
+    } else {
+        (None, None)
+    };
     let client_drawing =
         crate::client_drawing::gfx_document_panel_spec(file).map(|(_, max_rows, with_grid)| {
             crate::client_drawing::build_panel(
@@ -777,6 +862,11 @@ pub fn build_gfx_document(
         playing: true,
         looping: true,
         clock: Clock::default(),
+        client_state: ClientView::new(),
+        client_toolbar,
+        effect_target_label,
+        effect_target_combo,
+        effect_target: EffectTarget::Character,
         synced_controls: None,
     };
     ui[document.list].set_images(document.images.clone());
@@ -1133,18 +1223,19 @@ fn sync_controls(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
         return;
     }
     let previous_kind = document.synced_controls.map(|state| state.kind);
+    let editable = document.client_toolbar.is_some();
     let show_player = matches!(
         kind,
         GfxDocKind::Npc | GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies
     );
     let show_effect = kind == GfxDocKind::Effect;
     let show_bodies = kind == GfxDocKind::Bodies;
-    if ui[document.direction_label].is_visible() != show_player {
-        ui[document.direction_label].set_visible(show_player);
+    if ui[document.direction_label].is_visible() != (show_player && !editable) {
+        ui[document.direction_label].set_visible(show_player && !editable);
     }
     for button in document.direction_buttons {
-        if ui[button].is_visible() != show_player {
-            ui[button].set_visible(show_player);
+        if ui[button].is_visible() != (show_player && !editable) {
+            ui[button].set_visible(show_player && !editable);
         }
     }
     if ui[document.action_label].is_visible() != show_player {
@@ -1153,14 +1244,29 @@ fn sync_controls(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
     if ui[document.action_combo].is_visible() != show_player {
         ui[document.action_combo].set_visible(show_player);
     }
-    if ui[document.animate_button].is_visible() != show_player {
-        ui[document.animate_button].set_visible(show_player);
+    if ui[document.animate_button].is_visible() != (show_player && !editable) {
+        ui[document.animate_button].set_visible(show_player && !editable);
     }
-    if ui[document.play_button].is_visible() != show_effect {
-        ui[document.play_button].set_visible(show_effect);
+    if ui[document.play_button].is_visible() != (show_effect && !editable) {
+        ui[document.play_button].set_visible(show_effect && !editable);
     }
-    if ui[document.loop_button].is_visible() != show_effect {
-        ui[document.loop_button].set_visible(show_effect);
+    if ui[document.loop_button].is_visible() != (show_effect && !editable) {
+        ui[document.loop_button].set_visible(show_effect && !editable);
+    }
+    if let (Some(label), Some(combo)) = (document.effect_target_label, document.effect_target_combo)
+    {
+        let show_target = show_effect && editable;
+        if ui[label].is_visible() != show_target {
+            ui[label].set_visible(show_target);
+            ui[combo].set_visible(show_target);
+        }
+        let selected = match document.effect_target {
+            EffectTarget::Character => 0,
+            EffectTarget::Npc => 1,
+        };
+        if ui[combo].selection() != Some(selected) {
+            ui[combo].select(Some(selected));
+        }
     }
     if ui[document.gender_label].is_visible() != show_bodies {
         ui[document.gender_label].set_visible(show_bodies);
@@ -1583,6 +1689,111 @@ pub fn refresh_document(
     }
 
     let tables = source.client_tables();
+    if let Some(toolbar) = document.client_toolbar.take() {
+        // Point 1: the editable graphic libraries show the live Client View
+        // with its toolbar and the Client Drawing fields underneath.
+        document.client_state.view_size = (
+            document.client_state.view_size.0.max(1),
+            document.client_state.view_size.1.max(1),
+        );
+        document.client_state.direction = document.direction;
+        document.client_state.direction_override = Some(document.direction);
+        document.client_state.clock = document.clock;
+        let animating = match document.kind {
+            GfxDocKind::Effect => document.playing,
+            _ => document.animate,
+        };
+        document.client_state.playing = animating;
+        let (frame, effect_frame) = match document.kind {
+            GfxDocKind::Npc => (npc_frame(document, &tables, graphic), 0),
+            GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies => (character_frame(document), 0),
+            GfxDocKind::Effect => {
+                let frame = effect_frame(document, &tables, graphic);
+                let playing = document.playing;
+                if !playing || !document.looping {
+                    let total = u8::try_from(graphic - 1)
+                        .ok()
+                        .and_then(|id| effect_timing_with(&tables, id))
+                        .map(|timing| {
+                            u64::from(timing.frames.max(1)) * u64::from(timing.loops.max(1))
+                        })
+                        .unwrap_or(0);
+                    if !document.looping && document.clock.animate_passes() >= total {
+                        document.playing = false;
+                    }
+                }
+                (0, frame)
+            }
+            _ => (0, 0),
+        };
+        let gender = if gfx_lib::paperdoll_is_male(&document.file) {
+            Gender::Male
+        } else if document.male {
+            Gender::Male
+        } else {
+            Gender::Female
+        };
+        let subject = match document.kind {
+            GfxDocKind::Npc => ClientSubject::Npc {
+                graphic,
+                direction: document.direction,
+                action: document.npc_action,
+                frame,
+            },
+            GfxDocKind::Paperdoll(kind) => ClientSubject::Paperdoll {
+                kind,
+                value: entry.id,
+                gender,
+                direction: document.direction,
+                action: document.character_action,
+                frame,
+            },
+            GfxDocKind::Bodies => ClientSubject::Body {
+                skin: entry.id,
+                gender: if document.male {
+                    Gender::Male
+                } else {
+                    Gender::Female
+                },
+                direction: document.direction,
+                action: document.character_action,
+                frame,
+            },
+            GfxDocKind::Effect => ClientSubject::Effect {
+                graphic,
+                frame: effect_frame,
+                direction: document.direction,
+                target: document.effect_target,
+            },
+            _ => ClientSubject::Picture {
+                file: document.file.clone(),
+                resource: entry.primary_resource(&document.file).unwrap_or(entry.id),
+                src_rect: None,
+            },
+        };
+        let outfit = source.project_outfit();
+        let update = document
+            .client_state
+            .render_update(project, source, &subject, &outfit, None);
+        client_view::apply_client_update(ui, document.preview, update);
+        if ui[document.preview].is_animating() != animating {
+            ui[document.preview].set_animating(animating);
+        }
+        client_view::sync_toolbar(ui, &toolbar, &document.client_state);
+        document.client_toolbar = Some(toolbar);
+        if document.kind == GfxDocKind::Effect
+            && let Some(combo) = document.effect_target_combo
+        {
+            let selected = match document.effect_target {
+                EffectTarget::Character => 0,
+                EffectTarget::Npc => 1,
+            };
+            if ui[combo].selection() != Some(selected) {
+                ui[combo].select(Some(selected));
+            }
+        }
+        return;
+    }
     let (frame, effect_frame, animating) = match document.kind {
         GfxDocKind::Npc => (npc_frame(document, &tables, graphic), 0, document.animate),
         GfxDocKind::Paperdoll(_) => (character_frame(document), 0, document.animate),
@@ -1647,9 +1858,46 @@ fn layout_details(
         return;
     }
     let content_w = (width - 20).max(200);
-    ui[document.info].set_bounds(10, 222, content_w, 14);
+    let editable = document.client_toolbar.is_some();
+    let (info_y, panel_top) = if editable {
+        let view_h = (height - 470).clamp(140, 220);
+        if let Some(ref toolbar) = document.client_toolbar {
+            client_view::layout_toolbar(ui, toolbar, 10, 8, content_w, false);
+        }
+        ui[document.preview].set_bounds(10, 34, content_w, view_h);
+        document.client_state.view_size = (content_w.max(1), view_h.max(1));
+        let controls_y = 34 + view_h + 4;
+        let show_player = matches!(
+            document.kind,
+            GfxDocKind::Npc | GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies
+        );
+        let show_bodies = document.kind == GfxDocKind::Bodies;
+        let show_effect = document.kind == GfxDocKind::Effect;
+        if show_player {
+            ui[document.action_label].set_bounds(10, controls_y + 3, 50, 14);
+            ui[document.action_combo].set_bounds(62, controls_y, 130, 21);
+        }
+        if show_bodies {
+            ui[document.gender_label].set_bounds(200, controls_y + 3, 46, 14);
+            ui[document.gender_combo].set_bounds(248, controls_y, 88, 21);
+            ui[document.resources_button].set_bounds(content_w - 82, controls_y, 82, 21);
+        }
+        if show_effect {
+            if let (Some(label), Some(combo)) =
+                (document.effect_target_label, document.effect_target_combo)
+            {
+                ui[label].set_bounds(200, controls_y + 3, 60, 14);
+                ui[combo].set_bounds(264, controls_y, 140, 21);
+            }
+        }
+        let info_y = controls_y + 28;
+        ui[document.info].set_bounds(10, info_y, content_w, 14);
+        (info_y, info_y + 18)
+    } else {
+        ui[document.info].set_bounds(10, 222, content_w, 14);
+        (222, 238)
+    };
     let target = crate::client_drawing::target_for_gfx_document(document);
-    let panel_top = 238;
     let client_h = match document.client_drawing.as_ref() {
         Some(panel) => crate::client_drawing::refresh_panel(
             ui,
@@ -1662,6 +1910,7 @@ fn layout_details(
         ),
         None => 0,
     };
+    let _ = info_y;
     let used_top = panel_top + if client_h > 0 { client_h + 8 } else { 0 };
     // Give the Used-by list all the height left below the preview and drawing
     // panel so its rows and scroll bar have room instead of squeezing.
@@ -1849,6 +2098,166 @@ pub fn handle_message(
             };
             if active {
                 document.clock.advance_elapsed(*since);
+                refresh_document(ui, document, project, source, thumbs);
+            }
+        }
+        GfxMsg::DocClientEvent { event, .. } => {
+            let mut changed = false;
+            match event {
+                ClientViewEvent::Resize { width, height } => {
+                    let size = ((*width).max(1), (*height).max(1));
+                    if document.client_state.view_size != size {
+                        document.client_state.view_size = size;
+                        changed = true;
+                    }
+                }
+                ClientViewEvent::Frame { since } => {
+                    if document.client_state.playing {
+                        document.clock.advance_elapsed(*since);
+                        changed = true;
+                    }
+                }
+                ClientViewEvent::Key(event) => {
+                    if event.pressed && !event.modifiers.ctrl {
+                        match event.key {
+                            bevel::Key::Char('+') | bevel::Key::Char('=')
+                                if document.client_state.zoom_in(project, None) =>
+                            {
+                                changed = true;
+                            }
+                            bevel::Key::Char('-')
+                                if document.client_state.zoom_out(project, None) =>
+                            {
+                                changed = true;
+                            }
+                            bevel::Key::Char('0') if document.client_state.reset_zoom(project) => {
+                                changed = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                ClientViewEvent::Mouse(event) => {
+                    let outcome = document.client_state.handle_mouse(project, event);
+                    changed = outcome.changed;
+                }
+            }
+            if changed {
+                refresh_document(ui, document, project, source, thumbs);
+            }
+        }
+        GfxMsg::DocClientAction { action, .. } => {
+            let changed = match action {
+                crate::msg::ClientViewAction::ZoomIn => {
+                    document.client_state.zoom_in(project, None)
+                }
+                crate::msg::ClientViewAction::ZoomOut => {
+                    document.client_state.zoom_out(project, None)
+                }
+                crate::msg::ClientViewAction::ResetZoom => {
+                    document.client_state.reset_zoom(project)
+                }
+                crate::msg::ClientViewAction::Grid(checked) => {
+                    if document.client_state.grid != *checked {
+                        document.client_state.grid = *checked;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                crate::msg::ClientViewAction::Play(checked) => {
+                    let changed = document.client_state.playing != *checked;
+                    document.animate = *checked;
+                    document.playing = *checked;
+                    document.client_state.playing = *checked;
+                    if *checked {
+                        document.clock = Clock::default();
+                        document.client_state.clock = document.clock;
+                    }
+                    changed
+                }
+                crate::msg::ClientViewAction::Direction(direction) => {
+                    document.direction = *direction;
+                    document.client_state.direction = *direction;
+                    document.client_state.direction_override = Some(*direction);
+                    true
+                }
+                crate::msg::ClientViewAction::RandomPlace => {
+                    document.client_state.random_next_place(project).is_some()
+                }
+                crate::msg::ClientViewAction::Fit => {
+                    let tables = source.client_tables();
+                    let Some(entry) = document.selected.and_then(|i| document.entries.get(i))
+                    else {
+                        return false;
+                    };
+                    let graphic = i64::from(entry.id);
+                    let (frame, effect_frame) = match document.kind {
+                        GfxDocKind::Npc => (npc_frame(document, &tables, graphic), 0),
+                        GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies => {
+                            (character_frame(document), 0)
+                        }
+                        GfxDocKind::Effect => (0, effect_frame(document, &tables, graphic)),
+                        _ => (0, 0),
+                    };
+                    let subject = match document.kind {
+                        GfxDocKind::Npc => ClientSubject::Npc {
+                            graphic,
+                            direction: document.direction,
+                            action: document.npc_action,
+                            frame,
+                        },
+                        GfxDocKind::Paperdoll(kind) => ClientSubject::Paperdoll {
+                            kind,
+                            value: entry.id,
+                            gender: if gfx_lib::paperdoll_is_male(&document.file) {
+                                Gender::Male
+                            } else {
+                                Gender::Female
+                            },
+                            direction: document.direction,
+                            action: document.character_action,
+                            frame,
+                        },
+                        GfxDocKind::Bodies => ClientSubject::Body {
+                            skin: entry.id,
+                            gender: if document.male {
+                                Gender::Male
+                            } else {
+                                Gender::Female
+                            },
+                            direction: document.direction,
+                            action: document.character_action,
+                            frame,
+                        },
+                        GfxDocKind::Effect => ClientSubject::Effect {
+                            graphic,
+                            frame: effect_frame,
+                            direction: document.direction,
+                            target: document.effect_target,
+                        },
+                        _ => return false,
+                    };
+                    let outfit = source.project_outfit();
+                    document
+                        .client_state
+                        .fit(project, source, &subject, &outfit)
+                }
+                crate::msg::ClientViewAction::NextLayer
+                | crate::msg::ClientViewAction::PickPlace => false,
+            };
+            if changed {
+                refresh_document(ui, document, project, source, thumbs);
+            }
+        }
+        GfxMsg::DocEffectTarget { on_npc, .. } => {
+            let target = if *on_npc {
+                EffectTarget::Npc
+            } else {
+                EffectTarget::Character
+            };
+            if document.effect_target != target {
+                document.effect_target = target;
                 refresh_document(ui, document, project, source, thumbs);
             }
         }

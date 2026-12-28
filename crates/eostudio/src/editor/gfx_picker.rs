@@ -833,6 +833,12 @@ impl App {
             self.handle_gfx_sheet_message(ui, message);
             return;
         }
+        if let GfxMsg::DocClientAction { doc, action } = &message
+            && *action == crate::msg::ClientViewAction::PickPlace
+        {
+            self.open_client_place_picker(ui, doc.clone());
+            return;
+        }
         match message {
             GfxMsg::OpenPicker { doc, path } => self.open_gfx_picker(ui, doc, path),
             GfxMsg::PickerFilter(text) => {

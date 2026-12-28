@@ -1544,8 +1544,14 @@ impl App {
             .documents
             .iter()
             .find(|document| document.key == doc)
-            .and_then(|document| document.paint.as_ref())
-            .and_then(|paint| paint.client_state.resolved_place(&open.project));
+            .and_then(|document| {
+                document
+                    .paint
+                    .as_ref()
+                    .map(|paint| &paint.client_state)
+                    .or_else(|| document.gfx.as_ref().map(|gfx| &gfx.client_state))
+            })
+            .and_then(|state| state.resolved_place(&open.project));
         let picker = self::open_client_place(
             ui,
             self.form,

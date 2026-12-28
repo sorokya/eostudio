@@ -2139,6 +2139,7 @@ fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Option<ClientSub
                 graphic,
                 frame: effect_frame,
                 direction: doc.client_state.effective_direction(Direction::Down),
+                target: crate::client_view::EffectTarget::Character,
             })
         }
         LibraryLayout::Sheets(kind) if gfx_lib::paperdoll_slot(file) == Some(kind) => {
@@ -2233,6 +2234,11 @@ fn apply_client_update(
             let end = (replace.start + replace.old_count).min(scene.sprites.len());
             let start = replace.start.min(end);
             scene.sprites.splice(start..end, replace.sprites);
+        });
+    }
+    if let Some(lines) = update.lines {
+        renderer.edit_scene(|scene| {
+            scene.lines = lines;
         });
     }
     for bitmap in update.invalidate {
@@ -3147,7 +3153,7 @@ fn draw_client_divider(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum ClientGlyph {
+pub(crate) enum ClientGlyph {
     Down,
     Left,
     Up,
@@ -3155,7 +3161,7 @@ enum ClientGlyph {
     Dice,
 }
 
-fn client_glyph_image(glyph: ClientGlyph) -> Image {
+pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
     let palette = eostudio::icons::palette;
     let mut pixels = vec![0u8; 16 * 16 * 4];
     let put = |pixels: &mut Vec<u8>, x: i32, y: i32, color: [u8; 4]| {
@@ -4911,6 +4917,18 @@ impl App {
             }
             refresh_client_view(ui, paint, &project, &source);
             update_paint_buttons(ui, paint);
+        } else if let Some(gfx) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.gfx.as_mut())
+        {
+            gfx.client_state.place = Some(place);
+            if recenter {
+                gfx.client_state.camera = None;
+            }
+            let thumbs = self.ref_ui.service();
+            crate::gfx_doc::refresh_document(ui, gfx, &project, &source, thumbs);
         }
         self.persist_paint_client_prefs(ui, doc);
     }
