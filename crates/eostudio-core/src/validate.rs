@@ -753,7 +753,7 @@ fn validate_record_target(project: &Project, target: &RecordRef, problems: &mut 
                 problems,
                 &mut missing_libraries,
             );
-            push_missing_library_warnings(project, &missing_libraries, problems);
+            let _ = &missing_libraries;
         }
         return;
     }
@@ -867,7 +867,9 @@ fn validate_record_target(project: &Project, target: &RecordRef, problems: &mut 
             }
         }
     }
-    push_missing_library_warnings(project, &missing_libraries, problems);
+    // Missing-library warnings are project-wide and not tied to one record;
+    // the full validation owns them so incremental edits do not repeat them.
+    let _ = &missing_libraries;
 }
 
 #[derive(Debug, Clone)]

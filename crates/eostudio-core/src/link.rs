@@ -73,6 +73,23 @@ impl LinkReport {
             .unwrap_or_else(|| self.linked.get(table).copied().unwrap_or(0))
     }
 
+    /// Records that a file importer linked directly while converting raw ids,
+    /// before the project-wide pass runs. Keeps the import summary in step
+    /// with what the linking pass would report for the same references.
+    pub fn mark_linked_record(&mut self, project: &Project, table: &str, record_id: &str) {
+        let inserted = self
+            .linked_records
+            .entry(table.to_owned())
+            .or_default()
+            .insert(record_id.to_owned());
+        if inserted {
+            *self.linked.entry(table.to_owned()).or_insert(0) += 1;
+        }
+        self.labels
+            .entry(table.to_owned())
+            .or_insert_with(|| table_labels(project, table));
+    }
+
     /// Add the links performed by another pass (used by selective import,
     /// which runs one pass per data set and a final pass over all of them).
     /// Dangling results are not merged: only the latest pass's dangling list

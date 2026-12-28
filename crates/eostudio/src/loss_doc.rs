@@ -679,9 +679,9 @@ pub fn build_loss_document(
                 root,
                 Panel::new()
                     .bevel_outer(Bevel::None)
-                    .align(Align::Top)
+                    .align(Align::Client)
                     .visible(false)
-                    .bounds(0, 0, 860, panel_height),
+                    .bounds(0, 0, 860, panel_height.max(160)),
             );
             let list = ui.add(
                 panel,
@@ -708,7 +708,7 @@ pub fn build_loss_document(
             root,
             Panel::new()
                 .bevel_outer(Bevel::Lowered)
-                .align(Align::Top)
+                .align(Align::Bottom)
                 .visible(false)
                 .bounds(0, 0, 860, 120),
         );

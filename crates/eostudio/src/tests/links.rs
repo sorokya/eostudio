@@ -852,6 +852,13 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
             "linked summary is plain: {}",
             summary.linked
         );
+        for label in ["shops", "quests", "inns"] {
+            assert!(
+                summary.linked.contains(label),
+                "linked summary names {label} records too: {}",
+                summary.linked
+            );
+        }
         let conflicts_lower = summary.conflicts.to_lowercase();
         assert!(
             conflicts_lower.contains("added")
@@ -904,6 +911,13 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
             .is_some_and(|loss| loss.skipped_expanded);
         assert!(skipped_expanded);
         assert!(h.ui()[skipped_panel].is_visible());
+        let skipped_rect = h
+            .widget_rect(skipped_panel)
+            .expect("expanded skipped panel visible");
+        assert!(
+            skipped_rect.height > 220,
+            "{label}: skipped list fills the page instead of four rows: {skipped_rect:?}"
+        );
         assert_eq!(
             h.ui()[skipped_link].caption().replace('&', ""),
             "Hide skipped files"
