@@ -947,7 +947,7 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
         action: crate::msg::GfxResourceAction::Add,
     }));
     let _ = h.render();
-    let (template, warnings_label, ok, blank_button) = {
+    let (template, warnings_label, ok, blank_radio) = {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog");
         };
@@ -957,13 +957,20 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
             dialog.template.clone().expect("sheet template"),
             dialog.warnings_label,
             dialog.ok,
-            dialog.blank_button.expect("blank entry button"),
+            dialog.blank_radio,
         )
     };
     let (fw, fh) = template.frame_size.expect("uniform NPC frame cells");
     let count = template.frames.len();
     assert_eq!(count, 18, "NPC sheet has 18 frames");
     assert_eq!((fw, fh), (23, 23));
+    assert!(
+        h.ui()[blank_radio].is_checked(),
+        "Add Entry starts on Blank"
+    );
+    assert!(h.ui()[ok].is_enabled(), "blank sheet can be added");
+    h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files)));
+    let _ = h.render();
     assert!(
         !h.ui()[ok].is_enabled(),
         "Add is disabled until a complete image is chosen"
@@ -978,6 +985,8 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
     // A wrong-size image is refused with a plain reason, never added silently.
     let wrong = temp.path.join("wrong.png");
     fs::write(&wrong, solid_png(40, 40, [120, 30, 200, 255])).expect("write wrong PNG");
+    h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files)));
+    let _ = h.render();
     h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
     let _ = h.render();
     h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
@@ -1009,6 +1018,8 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
         color_for((row * 6 + col) as usize)
     });
     fs::write(&grid, png).expect("write grid PNG");
+    h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files)));
+    let _ = h.render();
     h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
     let _ = h.render();
     h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
@@ -1111,13 +1122,13 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
                 .map(|(resource, _, _)| *resource)
                 .collect::<Vec<_>>(),
             (dialog.blank_width, dialog.blank_height),
-            dialog.blank_button.expect("blank button"),
+            dialog.blank_radio,
         )
     };
+    assert!(h.ui()[current_blank].is_checked());
     assert!(h.ui()[current_blank].is_enabled());
-    let _ = blank_button;
     // The template updates with the entry id on undo/redo; use its resources.
-    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Yes)));
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
     let _ = h.render();
     assert!(h.app().gfx_dialog.is_none());
     {
@@ -1759,7 +1770,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
         files: vec![DroppedFile::from_path(export_dir.clone())],
     }));
     let _ = h.render();
-    let (slot_count, assigned, view_count, views, unused_label, ok_button) = {
+    let (slot_count, assigned, view_count, views, labels, unused_label, ok_button) = {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog after dropping exported folder");
         };
@@ -1775,14 +1786,31 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
             assigned,
             dialog.sheet_slot_views.len(),
             dialog.sheet_slot_views.clone(),
+            dialog.sheet_slot_file_labels.clone(),
             dialog.sheet_unused_label.expect("unused files label"),
             dialog.ok,
         )
     };
     let unused_caption = h.ui()[unused_label].caption().to_owned();
+    let mut empty_pictures = 0usize;
+    for (view, label) in views.iter().zip(labels.iter()) {
+        let caption = h.ui()[*label].caption().to_owned();
+        if caption == "empty picture" {
+            assert!(
+                h.ui()[*view].image().is_none(),
+                "an empty slot preview stays blank"
+            );
+            empty_pictures += 1;
+        } else {
+            assert!(
+                h.ui()[*view].image().is_some(),
+                "a non-empty slot preview shows its picture: {caption:?}"
+            );
+        }
+    }
     assert!(
-        views.iter().all(|view| h.ui()[*view].image().is_some()),
-        "every slot preview shows its picture"
+        empty_pictures > 0,
+        "the exported NPC has empty idle frames shown as empty picture"
     );
     assert_eq!(slot_count, original_frames.len());
     assert_eq!(assigned, original_frames.len());

@@ -16,13 +16,16 @@ pub mod settings;
 pub mod targets;
 pub mod unsaved;
 
+use std::cell::RefCell;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bevel::{
-    Alignment, Anchors, BorderStyle, Button, ColorRole, ComboBox, ComboStyle, Edit, FileDialog,
-    FileDialogOptions, FileFilter, FileView, FolderDialog, FolderDialogOptions, FormId, Handle,
-    Image, ImageView, Label, LinkLabel, ListItem, ListView, ModalResult, ScrollBox, SpinEdit, Ui,
+    Alignment, Anchors, BorderStyle, Button, Canvas, ColorRole, ComboBox, ComboStyle, Edit,
+    FileDialog, FileDialogOptions, FileFilter, FileView, FolderDialog, FolderDialogOptions, FormId,
+    Handle, Image, ImageView, Label, LinkLabel, ListItem, ListView, ModalResult, MouseButton,
+    MouseKind, RadioButton, ScrollBox, SpinEdit, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbService, record_icon};
@@ -42,7 +45,7 @@ use eostudio_render::{BitmapRef, BitmapSource};
 use crate::bitmap_source::AppBitmapSource;
 use crate::editor::record::format_source_site;
 use crate::gfx_doc::GfxUsage;
-use crate::msg::{GfxMsg, Msg, ProjectMsg, TreeMsg};
+use crate::msg::{GfxAddSource, GfxMsg, Msg, ProjectMsg, TreeMsg};
 use crate::quest_doc::new_quest::QuestStartingPoint;
 
 /// Handles to the widgets of the Open Project dialog that the app updates.
@@ -2647,9 +2650,8 @@ fn sheet_preview_image(file: &str, image: &Rgba8Image) -> Image {
     Image::from_rgba(image.width, image.height, pixels).unwrap_or_else(|_| table_icon("graphics"))
 }
 
-/// The open Add Entry dialog: entry id and a sheet/strip image or blank
-/// template for sheet libraries, or one file per frame slot for resource
-/// libraries.
+/// The open Add Entry dialog: entry id, the three "Start from" choices and the
+/// controls for the chosen one.
 #[allow(dead_code)] // handles kept for tests and focus
 pub struct GfxAddDialog {
     pub form: FormId,
@@ -2660,11 +2662,24 @@ pub struct GfxAddDialog {
     pub id_touched: bool,
     pub id_edit: Handle<Edit<Msg>>,
     pub id_warning: Handle<Label>,
+    pub source: GfxAddSource,
+    pub blank_radio: Handle<RadioButton<Msg>>,
+    pub copy_radio: Handle<RadioButton<Msg>>,
+    pub files_radio: Handle<RadioButton<Msg>>,
+    pub copy_from: Option<u32>,
+    pub copy_name: String,
+    pub copy_info_label: Handle<Label>,
+    pub width_label: Handle<Label>,
+    pub height_label: Handle<Label>,
+    pub blank_summary_label: Handle<Label>,
+    pub files_intro_label: Handle<Label>,
+    pub slot_heading_label: Handle<Label>,
     pub slot_labels: Vec<Handle<Label>>,
     pub slot_file_labels: Vec<Handle<Label>>,
     pub slot_buttons: Vec<Handle<Button<Msg>>>,
     pub warnings_label: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
+    pub cancel: Handle<Button<Msg>>,
     pub slots: Vec<GfxFrameSlot>,
     /// The entry id each slot row belongs to, aligned with `slots`.
     pub entry_ids: Vec<u32>,
@@ -2673,8 +2688,8 @@ pub struct GfxAddDialog {
     pub multi_entry: bool,
     pub files: Vec<Option<PathBuf>>,
     pub prepared: Vec<Option<GfxPreparedImage>>,
-    /// Sheet libraries add one entry from a single strip/grid PNG or from a
-    /// blank template instead of per-resource slot files.
+    /// Sheet libraries add one entry from a single strip/grid PNG, several
+    /// frame PNGs, a folder, or a blank template instead of per-resource slots.
     pub sheet_mode: bool,
     pub template: Option<gfx_sheet::SheetTemplate>,
     pub template_id: Option<u32>,
@@ -2683,9 +2698,6 @@ pub struct GfxAddDialog {
     pub sheet_prepared: Option<GfxPreparedImage>,
     pub sheet_file_label: Option<Handle<Label>>,
     pub sheet_button: Option<Handle<Button<Msg>>>,
-    pub blank_button: Option<Handle<Button<Msg>>>,
-    pub copy_button: Option<Handle<Button<Msg>>>,
-    pub copy_from: Option<u32>,
     pub width_spin: Handle<SpinEdit<Msg>>,
     pub height_spin: Handle<SpinEdit<Msg>>,
     pub blank_width: u32,
@@ -2705,10 +2717,67 @@ pub struct GfxAddDialog {
     pub sheet_slot_up: Vec<Handle<Button<Msg>>>,
     pub sheet_slot_down: Vec<Handle<Button<Msg>>>,
     pub sheet_slot_clear: Vec<Handle<Button<Msg>>>,
+    slot_scroll: Handle<ScrollBox>,
+    files_bottom: i32,
+}
+
+/// Fixed width of the Add Entry dialog's client area.
+const GFX_ADD_WIDTH: i32 = 600;
+/// First row below the three "Start from" radio buttons.
+const GFX_ADD_PANEL_Y: i32 = 126;
+/// Height of the Blank and Copy panels (their own controls or explanation).
+const GFX_ADD_BLANK_BOTTOM: i32 = 160;
+const GFX_ADD_COPY_BOTTOM: i32 = 160;
+/// Row pitch of the sheet frame-slot list.
+const GFX_ADD_SLOT_ROW_HEIGHT: i32 = 28;
+
+fn gfx_sheet_template_caption(template: Option<&gfx_sheet::SheetTemplate>) -> String {
+    match template {
+        Some(template) => {
+            let frames = template.frames.len();
+            let frame_word = if frames == 1 { "frame" } else { "frames" };
+            match template.frame_size {
+                Some((w, h)) => format!(
+                    "Template: {frames} {frame_word} of {w} \u{00d7} {h} px ({} bitmaps)",
+                    template.resources.len()
+                ),
+                None => format!("Template: {frames} {frame_word} in mixed sizes"),
+            }
+        }
+        None => "No existing sheet in this library can supply a template size.".to_owned(),
+    }
+}
+
+/// Whether an assigned slot picture has nothing visible to draw: empty, or
+/// every pixel is the library's see-through key colour (black, or a hat's key).
+fn sheet_picture_is_empty(file: &str, image: &Rgba8Image) -> bool {
+    if image.width == 0 || image.height == 0 {
+        return true;
+    }
+    if gfx_lib::is_interface_library(file) {
+        return false;
+    }
+    let hat_key =
+        if gfx_lib::library_info(file).and_then(|info| info.sheet_kind()) == Some(SheetKind::Hat) {
+            let width = image.width;
+            let at = (32usize.saturating_mul(width as usize).saturating_add(1)) * 4;
+            image
+                .pixels
+                .get(at..at + 3)
+                .map(|pixel| [pixel[0], pixel[1], pixel[2]])
+                .filter(|key| *key != [0, 0, 0])
+        } else {
+            None
+        };
+    image.pixels.as_chunks::<4>().0.iter().all(|pixel| {
+        pixel[3] == 0
+            || (pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+            || hat_key.is_some_and(|key| pixel[..3] == key)
+    })
 }
 
 /// Shows the Add dialog with the selected library entry available for
-/// "Copy of Selected".
+/// "Copy of <name>"; it starts on Blank.
 pub fn show_gfx_add_dialog_with_selection(
     ui: &mut Ui<Msg>,
     owner: FormId,
@@ -2734,7 +2803,8 @@ pub fn show_gfx_add_dialog_with_selection(
 /// Shows the Add Entry dialog prefilled from dropped files. `multi_entry`
 /// assigns one consecutive id per row (single-resource libraries); otherwise
 /// dropped files fill the entry's frame slots in order (resource libraries) or
-/// one dropped file is the sheet's strip/grid image.
+/// one dropped file is the sheet's strip/grid image. With files the dialog
+/// starts on "Picture files"; without files it starts on "Blank".
 #[allow(clippy::too_many_arguments)]
 pub fn show_gfx_add_dialog_with_drop(
     ui: &mut Ui<Msg>,
@@ -2747,7 +2817,7 @@ pub fn show_gfx_add_dialog_with_drop(
     dropped: Vec<(PathBuf, GfxPreparedImage)>,
     source_entry: Option<u32>,
 ) -> GfxAddDialog {
-    let width = 600;
+    let width = GFX_ADD_WIDTH;
     let sheet_mode = gfx_lib::library_info(file).is_some_and(|info| info.is_sheet_based());
     let ids = project.gfx_ids(file);
     let template_id = if sheet_mode {
@@ -2793,27 +2863,49 @@ pub fn show_gfx_add_dialog_with_drop(
         slots = gfx_entry_slots(file, entry_id);
     }
     let slot_count = slots.len().max(1);
-    let scroll_height = if sheet_mode {
-        0
+    let non_sheet_scroll_height = (slot_count as i32 * GFX_ADD_SLOT_ROW_HEIGHT + 8).clamp(60, 280);
+    let non_sheet_scroll_y = 180;
+    let non_sheet_warnings_y = non_sheet_scroll_y + non_sheet_scroll_height + 6;
+    let files_bottom = if sheet_mode {
+        // template 126..150, files intro 154..168, file row 172..190, slots heading 196..210,
+        // slot scroll 212..432, unused 438..464, warnings 470..510.
+        510
     } else {
-        (slot_count as i32 * 28 + 8).clamp(60, 280)
+        non_sheet_warnings_y + 40
     };
-    let height = if sheet_mode {
-        520
+    let initial_source = if dropped.is_empty() {
+        GfxAddSource::Blank
     } else {
-        56 + scroll_height + 126
+        GfxAddSource::Files
+    };
+    let panel_bottom = match initial_source {
+        GfxAddSource::Blank => GFX_ADD_BLANK_BOTTOM,
+        GfxAddSource::Copy => GFX_ADD_COPY_BOTTOM,
+        GfxAddSource::Files => files_bottom,
+    };
+    let button_y = panel_bottom + 12;
+    let client_height = button_y + 23 + 12;
+    let copy_from = source_entry;
+    let copy_name = copy_from
+        .map(|id| crate::display::gfx_subject_title(Some(project), file, id))
+        .unwrap_or_else(|| "Selected".to_owned());
+    let copy_caption = if copy_from.is_some() {
+        format!("&Copy of {copy_name}")
+    } else {
+        "&Copy of Selected".to_owned()
     };
     let display = project.gfx_display_name(file);
     let mut form = ui
         .form()
         .caption(format!("Add Entry to {display}"))
-        .client_size(width, height)
+        .client_size(width, client_height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
         .on_result(|result| Msg::Gfx(GfxMsg::DialogResult(result)));
     form.add(
         Label::new("Entry ID:")
+            .auto_size(false)
             .show_accel_char(false)
             .bounds(12, 12, 64, 14),
     );
@@ -2823,17 +2915,99 @@ pub fn show_gfx_add_dialog_with_drop(
             .bounds(78, 8, 80, 21)
             .on_change(|text| Msg::Gfx(GfxMsg::AddIdChanged(text))),
     );
-    let id_warning = form.add(Label::new("").show_accel_char(false).bounds(
-        172,
-        12,
-        width - 184,
-        14,
-    ));
+    let id_warning = form.add(
+        Label::new("")
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(172, 12, width - 184, 14),
+    );
+    form.add(
+        Label::new("Start from:")
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(12, 38, 160, 14),
+    );
+    let blank_radio = form.add(
+        RadioButton::new("&Blank")
+            .checked(initial_source == GfxAddSource::Blank)
+            .bounds(12, 58, width - 24, 17)
+            .on_select(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Blank))),
+    );
+    let copy_radio = form.add(
+        RadioButton::new(copy_caption)
+            .checked(initial_source == GfxAddSource::Copy)
+            .enabled(copy_from.is_some())
+            .bounds(12, 80, width - 24, 17)
+            .on_select(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Copy))),
+    );
+    let files_radio = form.add(
+        RadioButton::new("Picture &files")
+            .checked(initial_source == GfxAddSource::Files)
+            .bounds(12, 102, width - 24, 17)
+            .on_select(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files))),
+    );
+
+    // Blank panel.
+    let width_label = form.add(
+        Label::new("Width:")
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(28, GFX_ADD_PANEL_Y + 3, 44, 14),
+    );
+    let width_spin = form.add(
+        SpinEdit::new()
+            .range(1, 4096)
+            .value(blank_width.min(4096) as i32)
+            .accessible_name("Blank width")
+            .bounds(74, GFX_ADD_PANEL_Y, 64, 21)
+            .on_change(|value| {
+                Msg::Gfx(GfxMsg::AddSizeChanged {
+                    width: Some(value),
+                    height: None,
+                })
+            }),
+    );
+    let height_label = form.add(
+        Label::new("Height:")
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(148, GFX_ADD_PANEL_Y + 3, 46, 14),
+    );
+    let height_spin = form.add(
+        SpinEdit::new()
+            .range(1, 4096)
+            .value(blank_height.min(4096) as i32)
+            .accessible_name("Blank height")
+            .bounds(196, GFX_ADD_PANEL_Y, 64, 21)
+            .on_change(|value| {
+                Msg::Gfx(GfxMsg::AddSizeChanged {
+                    width: None,
+                    height: Some(value),
+                })
+            }),
+    );
+    let blank_summary_label = form.add(
+        Label::new("")
+            .auto_size(false)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(276, GFX_ADD_PANEL_Y + 1, width - 276 - 12, 30),
+    );
+
+    // Copy panel.
+    let copy_info_label = form.add(
+        Label::new("")
+            .auto_size(false)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(28, GFX_ADD_PANEL_Y + 2, width - 40, 30),
+    );
+
+    // Files panel and slots.
     let mut slot_labels = Vec::new();
     let mut slot_file_labels = Vec::new();
     let mut slot_buttons = Vec::new();
-    let warnings_label;
-    let mut sheet_file_label = None;
+    let sheet_file_label: Option<Handle<Label>>;
     let mut sheet_button = None;
     let mut template_label = None;
     let mut sheet_unused_label = None;
@@ -2843,75 +3017,63 @@ pub fn show_gfx_add_dialog_with_drop(
     let mut sheet_slot_up = Vec::new();
     let mut sheet_slot_down = Vec::new();
     let mut sheet_slot_clear = Vec::new();
+    let files_intro_label;
+    let slot_heading_label;
+    let slot_scroll;
+    let warnings_label;
     if sheet_mode {
-        let template_text = match &template {
-            Some(template) => {
-                let frames = template.frames.len();
-                let frame_word = if frames == 1 { "frame" } else { "frames" };
-                match template.frame_size {
-                    Some((w, h)) => format!(
-                        "Template: {frames} {frame_word} of {w} × {h} px ({} bitmaps)",
-                        template.resources.len()
-                    ),
-                    None => format!("Template: {frames} {frame_word} in mixed sizes"),
-                }
-            }
-            None => "No existing sheet in this library can supply a template size.".to_owned(),
-        };
         template_label = Some(
             form.add(
-                Label::new(template_text)
+                Label::new(gfx_sheet_template_caption(template.as_ref()))
+                    .auto_size(false)
                     .show_accel_char(false)
                     .word_wrap(true)
-                    .bounds(12, 34, width - 24, 28),
+                    .bounds(28, 126, width - 40, 24),
             ),
         );
-        form.add(
-            Label::new("Sheet Files (One Strip or Grid, Several Frame PNGs, or a Dropped Folder):")
+        files_intro_label = form.add(
+            Label::new("Sheet files (one strip or grid, several frame PNGs, or a dropped folder):")
+                .auto_size(false)
                 .show_accel_char(false)
-                .bounds(12, 64, width - 24, 14),
+                .bounds(28, 154, width - 40, 14),
         );
-        sheet_file_label = Some(form.add(Label::new("(none)").show_accel_char(false).bounds(
-            12,
-            86,
-            width - 116,
-            14,
-        )));
+        sheet_file_label = Some(
+            form.add(
+                Label::new("(none)")
+                    .auto_size(false)
+                    .show_accel_char(false)
+                    .bounds(28, 175, width - 28 - 12 - 104, 14),
+            ),
+        );
         sheet_button = Some(
             form.add(
-                Button::new("Add Files…")
+                Button::new("Add Files\u{2026}")
                     .hint("Add one strip or grid image, or several frame images")
-                    .bounds(width - 12 - 96, 80, 96, 21)
+                    .bounds(width - 12 - 96, 169, 96, 21)
                     .on_click(Msg::Gfx(GfxMsg::AddBrowseSlot(0))),
             ),
         );
-        warnings_label = form.add(
-            Label::new("")
+        slot_heading_label = form.add(
+            Label::new("Frame Slots (drag a picture to another slot, or use Up/Down):")
+                .auto_size(false)
                 .show_accel_char(false)
-                .word_wrap(true)
-                .bounds(12, 104, width - 24, 40),
+                .bounds(28, 196, width - 40, 14),
         );
-        form.add(
-            Label::new("Frame Slots (move a picture to another slot or clear it):")
-                .show_accel_char(false)
-                .bounds(12, 148, width - 24, 14),
-        );
-        let slot_scroll = form.add(ScrollBox::new().bounds(12, 164, width - 24, 220));
+        slot_scroll = form.add(ScrollBox::new().bounds(28, 212, width - 40, 220));
         let frame_count = template
             .as_ref()
             .map_or(0, |template| template.frames.len());
-        let content_w = width - 24 - 20;
-        let row_height = 44;
         for index in 0..frame_count {
             let frame = &template.as_ref().expect("template").frames[index];
-            let y = 4 + index as i32 * row_height;
+            let y = 4 + index as i32 * GFX_ADD_SLOT_ROW_HEIGHT;
             let caption = format!("Frame {}: {}", index + 1, frame.caption);
             sheet_slot_captions.push(
                 form.add_to(
                     slot_scroll,
                     Label::new(caption.clone())
+                        .auto_size(false)
                         .show_accel_char(false)
-                        .bounds(4, y + 12, 140, 16),
+                        .bounds(4, y + 6, 140, 16),
                 ),
             );
             sheet_slot_views.push(
@@ -2920,15 +3082,40 @@ pub fn show_gfx_add_dialog_with_drop(
                     ImageView::empty()
                         .center(true)
                         .proportional(true)
-                        .bounds(148, y + 2, 40, 40),
+                        .bounds(148, y + 2, 24, 24),
                 ),
+            );
+            let drag_start = Rc::new(RefCell::new(None::<i32>));
+            let down_start = drag_start.clone();
+            let up_start = drag_start;
+            form.add_to(
+                slot_scroll,
+                Canvas::new()
+                    .accessible_name(format!("Drag {} picture", frame.caption))
+                    .bounds(148, y + 2, 24, 24)
+                    .on_mouse(move |event| match event.kind {
+                        MouseKind::Down(MouseButton::Left) => {
+                            *down_start.borrow_mut() = Some(event.position.y);
+                            None
+                        }
+                        MouseKind::Up(MouseButton::Left) => {
+                            let start = up_start.borrow_mut().take()?;
+                            let delta = ((event.position.y - start) as f64
+                                / f64::from(GFX_ADD_SLOT_ROW_HEIGHT))
+                            .round() as i32;
+                            (delta != 0)
+                                .then_some(Msg::Gfx(GfxMsg::AddSlotMove { slot: index, delta }))
+                        }
+                        _ => None,
+                    }),
             );
             sheet_slot_file_labels.push(
                 form.add_to(
                     slot_scroll,
                     Label::new("(empty)")
+                        .auto_size(false)
                         .show_accel_char(false)
-                        .bounds(192, y + 12, 156, 16),
+                        .bounds(178, y + 6, 150, 16),
                 ),
             );
             sheet_slot_up.push(
@@ -2937,7 +3124,7 @@ pub fn show_gfx_add_dialog_with_drop(
                     Button::new("Up")
                         .accessible_name(format!("Move {} earlier", frame.caption))
                         .hint("Move this picture to the previous slot")
-                        .bounds(350, y + 8, 44, 23)
+                        .bounds(334, y + 3, 36, 21)
                         .on_click(Msg::Gfx(GfxMsg::AddSlotMove {
                             slot: index,
                             delta: -1,
@@ -2950,7 +3137,7 @@ pub fn show_gfx_add_dialog_with_drop(
                     Button::new("Down")
                         .accessible_name(format!("Move {} later", frame.caption))
                         .hint("Move this picture to the next slot")
-                        .bounds(396, y + 8, 50, 23)
+                        .bounds(372, y + 3, 42, 21)
                         .on_click(Msg::Gfx(GfxMsg::AddSlotMove {
                             slot: index,
                             delta: 1,
@@ -2963,141 +3150,104 @@ pub fn show_gfx_add_dialog_with_drop(
                     Button::new("Clear")
                         .accessible_name(format!("Clear {}", frame.caption))
                         .hint("Leave this slot empty")
-                        .bounds(448, y + 8, 48, 23)
+                        .bounds(416, y + 3, 44, 21)
                         .on_click(Msg::Gfx(GfxMsg::AddSlotClear { slot: index })),
                 ),
             );
-            let _ = content_w;
         }
         sheet_unused_label = Some(
             form.add(
                 Label::new("")
+                    .auto_size(false)
                     .show_accel_char(false)
                     .word_wrap(true)
-                    .bounds(12, 390, width - 24, 28),
+                    .bounds(28, 438, width - 40, 26),
             ),
         );
-    } else {
-        form.add(
-            Label::new("Frame Slots (Choose a PNG or BMP File for Each Slot to Add):")
+        warnings_label = form.add(
+            Label::new("")
+                .auto_size(false)
                 .show_accel_char(false)
-                .bounds(12, 38, width - 24, 14),
+                .word_wrap(true)
+                .bounds(28, 470, width - 40, 40),
         );
-        let scroll = form.add(ScrollBox::new().bounds(12, 56, width - 24, scroll_height));
+    } else {
+        files_intro_label = form.add(
+            Label::new("Picture files (choose one for each slot, or drop image files):")
+                .auto_size(false)
+                .show_accel_char(false)
+                .bounds(28, 126, width - 40, 14),
+        );
+        sheet_file_label = Some(
+            form.add(
+                Label::new("(none)")
+                    .auto_size(false)
+                    .show_accel_char(false)
+                    .bounds(28, 144, width - 40, 14),
+            ),
+        );
+        slot_heading_label = form.add(
+            Label::new("Frame Slots:")
+                .auto_size(false)
+                .show_accel_char(false)
+                .bounds(28, 162, width - 40, 14),
+        );
+        slot_scroll = form.add(ScrollBox::new().bounds(
+            28,
+            non_sheet_scroll_y,
+            width - 40,
+            non_sheet_scroll_height,
+        ));
         slot_labels = Vec::with_capacity(slots.len());
         slot_file_labels = Vec::with_capacity(slots.len());
         slot_buttons = Vec::with_capacity(slots.len());
         for slot in &slots {
-            let y = 4 + slot.slot as i32 * 28;
+            let y = 4 + slot.slot as i32 * GFX_ADD_SLOT_ROW_HEIGHT;
             slot_labels.push(
                 form.add_to(
-                    scroll,
+                    slot_scroll,
                     Label::new(format!("{} (#{})", slot.name, slot.resource))
+                        .auto_size(false)
                         .show_accel_char(false)
-                        .bounds(4, y, 220, 18),
+                        .bounds(4, y + 6, 220, 16),
                 ),
             );
             slot_file_labels.push(
                 form.add_to(
-                    scroll,
+                    slot_scroll,
                     Label::new("(none)")
+                        .auto_size(false)
                         .show_accel_char(false)
-                        .bounds(228, y, 240, 18),
+                        .bounds(228, y + 6, 220, 16),
                 ),
             );
             let slot_index = slot.slot;
             slot_buttons.push(
                 form.add_to(
-                    scroll,
+                    slot_scroll,
                     Button::new("Browse\u{2026}")
-                        .bounds(480, y - 2, 80, 21)
+                        .bounds(456, y + 2, 76, 21)
                         .on_click(Msg::Gfx(GfxMsg::AddBrowseSlot(slot_index))),
                 ),
             );
         }
         warnings_label = form.add(
             Label::new("")
+                .auto_size(false)
                 .show_accel_char(false)
                 .word_wrap(true)
-                .bounds(12, 56 + scroll_height + 6, width - 24, 40),
+                .bounds(28, non_sheet_warnings_y, width - 40, 40),
         );
     }
-    let size_y = if sheet_mode {
-        424
-    } else {
-        56 + scroll_height + 50
-    };
-    form.add(
-        Label::new("Width:")
-            .show_accel_char(false)
-            .bounds(12, size_y + 3, 44, 14),
-    );
-    let width_spin = form.add(
-        SpinEdit::new()
-            .range(1, 4096)
-            .value(blank_width.min(4096) as i32)
-            .accessible_name("Blank width")
-            .bounds(54, size_y, 64, 21)
-            .on_change(|value| {
-                Msg::Gfx(GfxMsg::AddSizeChanged {
-                    width: Some(value),
-                    height: None,
-                })
-            }),
-    );
-    form.add(
-        Label::new("Height:")
-            .show_accel_char(false)
-            .bounds(130, size_y + 3, 46, 14),
-    );
-    let height_spin = form.add(
-        SpinEdit::new()
-            .range(1, 4096)
-            .value(blank_height.min(4096) as i32)
-            .accessible_name("Blank height")
-            .bounds(178, size_y, 64, 21)
-            .on_change(|value| {
-                Msg::Gfx(GfxMsg::AddSizeChanged {
-                    width: None,
-                    height: Some(value),
-                })
-            }),
-    );
-    form.add(
-        Label::new("Frame size in pixels")
-            .show_accel_char(false)
-            .text_color(ColorRole::GrayText)
-            .bounds(252, size_y + 3, 200, 14),
-    );
-    let button_y = height - 12 - 23 - 8;
     let cancel_x = width - 12 - 78;
     let add_x = cancel_x - 8 - 75;
-    let blank_x = add_x - 8 - 78;
-    let copy_x = blank_x - 8 - 140;
     let ok = form.add(
-        Button::new("&Add Entry")
+        Button::new("&Add")
             .default(true)
             .modal_result(ModalResult::Ok)
             .bounds(add_x, button_y, 75, 23),
     );
-    let blank_button = Some(
-        form.add(
-            Button::new("&Blank")
-                .hint("Create a blank entry at this width and height")
-                .modal_result(ModalResult::Yes)
-                .bounds(blank_x, button_y, 78, 23),
-        ),
-    );
-    let copy_button = Some(
-        form.add(
-            Button::new("Copy of Selected")
-                .hint("Create a copy of the selected entry")
-                .enabled(source_entry.is_some())
-                .bounds(copy_x, button_y, 140, 23)
-                .on_click(Msg::Gfx(GfxMsg::AddCopySelected)),
-        ),
-    );
-    form.add(
+    let cancel = form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
@@ -3137,11 +3287,24 @@ pub fn show_gfx_add_dialog_with_drop(
         id_touched: false,
         id_edit,
         id_warning,
+        source: initial_source,
+        blank_radio,
+        copy_radio,
+        files_radio,
+        copy_from,
+        copy_name,
+        copy_info_label,
+        width_label,
+        height_label,
+        blank_summary_label,
+        files_intro_label,
+        slot_heading_label,
         slot_labels,
         slot_file_labels,
         slot_buttons,
         warnings_label,
         ok,
+        cancel,
         slots,
         entry_ids,
         multi_entry,
@@ -3155,9 +3318,6 @@ pub fn show_gfx_add_dialog_with_drop(
         sheet_prepared,
         sheet_file_label,
         sheet_button,
-        blank_button,
-        copy_button,
-        copy_from: source_entry,
         width_spin,
         height_spin,
         blank_width,
@@ -3183,6 +3343,8 @@ pub fn show_gfx_add_dialog_with_drop(
         sheet_slot_up,
         sheet_slot_down,
         sheet_slot_clear,
+        slot_scroll,
+        files_bottom,
     };
     if dialog.sheet_mode {
         reassign_gfx_sheet_slots(&mut dialog);
@@ -3408,8 +3570,10 @@ pub fn effective_sheet_template(dialog: &GfxAddDialog) -> Option<gfx_sheet::Shee
     Some(template)
 }
 
-/// Revalidates the Add Entry dialog's id and updates its slots, warnings and OK.
+/// Revalidates the Add Entry dialog's id and updates the active "Start from"
+/// section, slots, warnings and Add button.
 pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, project: &Project) {
+    let width = GFX_ADD_WIDTH;
     let trimmed = dialog.id_text.trim();
     let parsed = trimmed.parse::<u32>();
     if dialog.sheet_mode
@@ -3510,23 +3674,31 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
         warning
     };
     ui[dialog.id_warning].set_caption(&warning);
+
+    if dialog.copy_from.is_none() && dialog.source == GfxAddSource::Copy {
+        dialog.source = GfxAddSource::Blank;
+    }
+    let copy_caption = if dialog.copy_from.is_some() {
+        format!("&Copy of {}", dialog.copy_name)
+    } else {
+        "&Copy of Selected".to_owned()
+    };
+    if ui[dialog.copy_radio].caption() != copy_caption {
+        ui[dialog.copy_radio].set_caption(copy_caption);
+    }
+    ui[dialog.copy_radio].set_enabled(dialog.copy_from.is_some());
+
+    let files_ready;
+    let files_caption;
     if dialog.sheet_mode {
         if let Some(label) = dialog.template_label {
-            let template_text = match dialog.template.as_ref() {
-                Some(template) => {
-                    let frames = template.frames.len();
-                    let frame_word = if frames == 1 { "frame" } else { "frames" };
-                    match template.frame_size {
-                        Some((w, h)) => format!(
-                            "Template: {frames} {frame_word} of {w} × {h} px ({} bitmaps)",
-                            template.resources.len()
-                        ),
-                        None => format!("Template: {frames} {frame_word} in mixed sizes"),
-                    }
-                }
-                None => "No existing sheet in this library can supply a template size.".to_owned(),
+            let assigned = dialog.sheet_slot_assignments.iter().any(Option::is_some);
+            let shown = if assigned {
+                effective_sheet_template(dialog).or_else(|| dialog.template.clone())
+            } else {
+                dialog.template.clone()
             };
-            ui[label].set_caption(template_text);
+            ui[label].set_caption(gfx_sheet_template_caption(shown.as_ref()));
         }
         let has_template = dialog.template.is_some();
         let slot_count = dialog
@@ -3569,7 +3741,7 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
                     unique.dedup();
                     unique
                         .into_iter()
-                        .map(|(w, h)| format!("{w} × {h}"))
+                        .map(|(w, h)| format!("{w} \u{00d7} {h}"))
                         .collect()
                 };
                 errors.push(format!(
@@ -3592,13 +3764,8 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
             }
         }
         if dialog.sheet_files.is_empty() && has_template && errors.is_empty() {
-            let frames = dialog
-                .template
-                .as_ref()
-                .map_or(0, |template| template.frames.len());
-            let frame_word = if frames == 1 { "frame" } else { "frames" };
             errors.push(format!(
-                "Choose one strip or grid image for all {frames} {frame_word}, choose several frame PNGs or a folder, or create a blank entry from the template."
+                "Choose one strip or grid image for all {sheet_frames} frames, choose several frame PNGs or a folder, or choose Blank above to create a blank entry from the template."
             ));
         } else if !dialog.sheet_files.is_empty() && !any_assigned && errors.is_empty() {
             errors.push("None of the chosen files matched a frame slot.".to_owned());
@@ -3621,17 +3788,26 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
                 .and_then(Option::as_ref);
             let file =
                 assignment.and_then(|assignment| dialog.sheet_files.get(assignment.file_index));
+            let empty = assignment
+                .is_some_and(|assignment| sheet_picture_is_empty(&dialog.file, &assignment.image));
             if let Some(view) = dialog.sheet_slot_views.get(index).copied() {
-                ui[view].set_image(
+                ui[view].set_image(if empty {
+                    None
+                } else {
                     assignment
-                        .map(|assignment| sheet_preview_image(&dialog.file, &assignment.image)),
-                );
+                        .map(|assignment| sheet_preview_image(&dialog.file, &assignment.image))
+                });
             }
             if let Some(label) = dialog.sheet_slot_file_labels.get(index).copied() {
-                let caption = file
-                    .and_then(|file| file.path.file_name())
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "(empty)".to_owned());
+                let caption = if assignment.is_none() {
+                    "(empty)".to_owned()
+                } else if empty {
+                    "empty picture".to_owned()
+                } else {
+                    file.and_then(|file| file.path.file_name())
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "(empty)".to_owned())
+                };
                 ui[label].set_caption(caption);
             }
             if let Some(button) = dialog.sheet_slot_up.get(index).copied() {
@@ -3694,114 +3870,197 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
         if !valid {
             caption.push_str("\nChoose an available entry id.");
         }
-        ui[dialog.warnings_label].set_caption(caption);
-        let can_add = valid && has_template && image_ok;
-        ui[dialog.ok].set_enabled(can_add);
-        let size_ok = dialog.blank_width > 0 && dialog.blank_height > 0;
-        if let Some(blank) = dialog.blank_button {
-            ui[blank].set_enabled(valid && has_template && size_ok);
-        }
-        if let Some(copy) = dialog.copy_button {
-            ui[copy].set_enabled(valid && dialog.copy_from.is_some());
-        }
-        return;
-    }
-    if let Ok(id) = parsed
-        && id > 0
-    {
-        if dialog.multi_entry {
-            let new_slots: Vec<GfxFrameSlot> = (0..dialog.slots.len())
-                .filter_map(|row| {
-                    let entry_id = id.checked_add(row as u32)?;
-                    let mut slot = gfx_entry_slots(&dialog.file, entry_id).into_iter().next()?;
-                    slot.slot = row;
-                    slot.name = format!("Entry #{entry_id}");
-                    Some(slot)
-                })
-                .collect();
-            if new_slots.len() == dialog.slots.len() {
-                for (index, slot) in new_slots.iter().enumerate() {
-                    ui[dialog.slot_labels[index]]
-                        .set_caption(format!("{} (#{})", slot.name, slot.resource));
-                }
-                dialog.entry_ids = (0..new_slots.len())
-                    .filter_map(|row| id.checked_add(row as u32))
-                    .collect();
-                dialog.slots = new_slots;
-            }
-        } else {
-            let slots = gfx_entry_slots(&dialog.file, id);
-            if slots.len() == dialog.slots.len() {
-                for (index, slot) in slots.iter().enumerate() {
-                    ui[dialog.slot_labels[index]]
-                        .set_caption(format!("{} (#{})", slot.name, slot.resource));
-                }
-                dialog.entry_ids = vec![id; slots.len()];
-                dialog.slots = slots;
-            }
-        }
-    }
-    let mut chosen = 0usize;
-    for (index, path) in dialog.files.iter().enumerate() {
-        let caption = path
-            .as_ref()
-            .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "(none)".to_owned());
-        if path.is_some() {
-            chosen += 1;
-        }
-        if let Some(label) = dialog.slot_file_labels.get(index) {
-            ui[*label].set_caption(caption);
-        }
-    }
-    let all_prepared = !dialog.slots.is_empty()
-        && dialog
-            .prepared
-            .iter()
-            .take(dialog.slots.len())
-            .all(Option::is_some);
-    ui[dialog.ok].set_enabled(valid && all_prepared);
-    let mut lines = Vec::new();
-    for (index, prepared) in dialog.prepared.iter().enumerate() {
-        let Some(prepared) = prepared else {
-            continue;
-        };
-        for warning in prepared.warnings(None) {
-            if dialog.slots.len() > 1 || dialog.multi_entry {
-                let name = dialog
-                    .slots
-                    .get(index)
-                    .map(|slot| slot.name.as_str())
-                    .unwrap_or("Slot");
-                lines.push(format!("{name}: {warning}"));
-            } else {
-                lines.push(warning);
-            }
-        }
-    }
-    let caption = if !lines.is_empty() {
-        lines.join("\n")
-    } else if valid && all_prepared {
-        "No problems found.".to_owned()
-    } else if !valid {
-        "Choose an available entry id.".to_owned()
+        files_ready = has_template && image_ok;
+        files_caption = caption;
     } else {
-        let total = dialog.slots.len();
-        if total > 1 {
-            let noun = if total == 1 { "slot" } else { "slots" };
-            format!("Choose a file for every slot ({chosen} of {total} {noun} chosen).")
-        } else {
-            "Choose a file for the entry.".to_owned()
+        if let Ok(id) = parsed
+            && id > 0
+        {
+            if dialog.multi_entry {
+                let new_slots: Vec<GfxFrameSlot> = (0..dialog.slots.len())
+                    .filter_map(|row| {
+                        let entry_id = id.checked_add(row as u32)?;
+                        let mut slot =
+                            gfx_entry_slots(&dialog.file, entry_id).into_iter().next()?;
+                        slot.slot = row;
+                        slot.name = format!("Entry #{entry_id}");
+                        Some(slot)
+                    })
+                    .collect();
+                if new_slots.len() == dialog.slots.len() {
+                    for (index, slot) in new_slots.iter().enumerate() {
+                        ui[dialog.slot_labels[index]]
+                            .set_caption(format!("{} (#{})", slot.name, slot.resource));
+                    }
+                    dialog.entry_ids = (0..new_slots.len())
+                        .filter_map(|row| id.checked_add(row as u32))
+                        .collect();
+                    dialog.slots = new_slots;
+                }
+            } else {
+                let slots = gfx_entry_slots(&dialog.file, id);
+                if slots.len() == dialog.slots.len() {
+                    for (index, slot) in slots.iter().enumerate() {
+                        ui[dialog.slot_labels[index]]
+                            .set_caption(format!("{} (#{})", slot.name, slot.resource));
+                    }
+                    dialog.entry_ids = vec![id; slots.len()];
+                    dialog.slots = slots;
+                }
+            }
         }
-    };
-    ui[dialog.warnings_label].set_caption(caption);
-    let size_ok = dialog.blank_width > 0 && dialog.blank_height > 0;
-    if let Some(blank) = dialog.blank_button {
-        ui[blank].set_enabled(valid && size_ok);
+        let mut chosen = 0usize;
+        for (index, path) in dialog.files.iter().enumerate() {
+            let caption = path
+                .as_ref()
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "(none)".to_owned());
+            if path.is_some() {
+                chosen += 1;
+            }
+            if let Some(label) = dialog.slot_file_labels.get(index) {
+                ui[*label].set_caption(caption);
+            }
+        }
+        if let Some(label) = dialog.sheet_file_label {
+            let caption = match chosen {
+                0 => "(none)".to_owned(),
+                1 => "1 file chosen".to_owned(),
+                count => format!("{count} files chosen"),
+            };
+            ui[label].set_caption(caption);
+        }
+        let all_prepared = !dialog.slots.is_empty()
+            && dialog
+                .prepared
+                .iter()
+                .take(dialog.slots.len())
+                .all(Option::is_some);
+        let mut lines = Vec::new();
+        for (index, prepared) in dialog.prepared.iter().enumerate() {
+            let Some(prepared) = prepared else {
+                continue;
+            };
+            for warning in prepared.warnings(None) {
+                if dialog.slots.len() > 1 || dialog.multi_entry {
+                    let name = dialog
+                        .slots
+                        .get(index)
+                        .map(|slot| slot.name.as_str())
+                        .unwrap_or("Slot");
+                    lines.push(format!("{name}: {warning}"));
+                } else {
+                    lines.push(warning);
+                }
+            }
+        }
+        let caption = if !lines.is_empty() {
+            lines.join("\n")
+        } else if valid && all_prepared {
+            "No problems found.".to_owned()
+        } else if !valid {
+            "Choose an available entry id.".to_owned()
+        } else {
+            let total = dialog.slots.len();
+            if total > 1 {
+                format!("Choose a file for every slot ({chosen} of {total} slots chosen).")
+            } else {
+                "Choose a file for the entry.".to_owned()
+            }
+        };
+        files_ready = all_prepared;
+        files_caption = caption;
     }
-    if let Some(copy) = dialog.copy_button {
-        ui[copy].set_enabled(valid && dialog.copy_from.is_some());
+
+    let (panel_bottom, show_blank, show_copy, show_files) = match dialog.source {
+        GfxAddSource::Blank => (GFX_ADD_BLANK_BOTTOM, true, false, false),
+        GfxAddSource::Copy => (GFX_ADD_COPY_BOTTOM, false, true, false),
+        GfxAddSource::Files => (dialog.files_bottom, false, false, true),
+    };
+    ui[dialog.blank_radio].set_checked(show_blank);
+    ui[dialog.copy_radio].set_checked(show_copy);
+    ui[dialog.files_radio].set_checked(show_files);
+
+    for handle in [
+        dialog.width_label,
+        dialog.height_label,
+        dialog.blank_summary_label,
+    ] {
+        ui[handle].set_visible(show_blank);
+    }
+    ui[dialog.width_spin].set_visible(show_blank);
+    ui[dialog.height_spin].set_visible(show_blank);
+    ui[dialog.copy_info_label].set_visible(show_copy);
+
+    ui[dialog.files_intro_label].set_visible(show_files);
+    ui[dialog.slot_heading_label].set_visible(show_files);
+    ui[dialog.slot_scroll].set_visible(show_files);
+    if let Some(label) = dialog.template_label {
+        ui[label].set_visible(show_files);
+    }
+    if let Some(label) = dialog.sheet_file_label {
+        ui[label].set_visible(show_files);
+    }
+    if let Some(button) = dialog.sheet_button {
+        ui[button].set_visible(show_files);
+    }
+    if let Some(label) = dialog.sheet_unused_label {
+        ui[label].set_visible(show_files);
+    }
+    ui[dialog.warnings_label].set_visible(show_files);
+
+    let button_y = panel_bottom + 12;
+    let cancel_x = width - 12 - 78;
+    let add_x = cancel_x - 8 - 75;
+    ui[dialog.ok].set_bounds(add_x, button_y, 75, 23);
+    ui[dialog.cancel].set_bounds(cancel_x, button_y, 78, 23);
+    ui.set_form_client_size(dialog.form, width, button_y + 23 + 12);
+
+    match dialog.source {
+        GfxAddSource::Blank => {
+            let size_ok = dialog.blank_width > 0 && dialog.blank_height > 0;
+            let has_shape = if dialog.sheet_mode {
+                dialog.template.is_some()
+            } else {
+                !gfx_entry_slots(&dialog.file, dialog.entry_id).is_empty()
+            };
+            ui[dialog.ok].set_enabled(valid && size_ok && has_shape);
+            let w = dialog.blank_width;
+            let h = dialog.blank_height;
+            let summary = if dialog.sheet_mode {
+                match dialog.template.as_ref() {
+                    Some(template) => {
+                        let frames = template.frames.len();
+                        let word = if frames == 1 { "frame" } else { "frames" };
+                        format!(
+                            "Creates {frames} {word} of {w} \u{00d7} {h} px ({} bitmaps)",
+                            template.resources.len()
+                        )
+                    }
+                    None => {
+                        "No existing sheet in this library can supply a template size.".to_owned()
+                    }
+                }
+            } else {
+                let count = gfx_entry_slots(&dialog.file, dialog.entry_id).len();
+                let word = if count == 1 { "bitmap" } else { "bitmaps" };
+                format!("Creates {count} {word} of {w} \u{00d7} {h} px")
+            };
+            ui[dialog.blank_summary_label].set_caption(summary);
+            ui[dialog.copy_info_label].set_caption("");
+            ui[dialog.warnings_label].set_caption("");
+        }
+        GfxAddSource::Copy => {
+            ui[dialog.ok].set_enabled(valid && dialog.copy_from.is_some());
+            ui[dialog.copy_info_label]
+                .set_caption(format!("Copies {} into the new entry.", dialog.copy_name));
+            ui[dialog.warnings_label].set_caption("");
+        }
+        GfxAddSource::Files => {
+            ui[dialog.ok].set_enabled(valid && files_ready);
+            ui[dialog.warnings_label].set_caption(&files_caption);
+        }
     }
 }
 

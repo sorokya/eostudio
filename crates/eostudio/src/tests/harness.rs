@@ -52,8 +52,8 @@ pub(super) use crate::editor::record::FieldBinding;
 pub(super) use crate::editor::ref_field::RefField;
 pub(super) use crate::map_doc;
 pub(super) use crate::msg::{
-    CommandMsg, DocumentMsg, EditorMsg, FormulaMsg, GfxMsg, HelpMsg, MapMsg, MenuMsg, Msg,
-    PanelKind, PreviewMsg, ProblemAction, ProblemsMsg, RefMsg, TreeAction, TreeMsg, ViewMsg,
+    CommandMsg, DocumentMsg, EditorMsg, FormulaMsg, GfxAddSource, GfxMsg, HelpMsg, MapMsg, MenuMsg,
+    Msg, PanelKind, PreviewMsg, ProblemAction, ProblemsMsg, RefMsg, TreeAction, TreeMsg, ViewMsg,
 };
 pub(super) use crate::settings::{self, RECENT_LIMIT, Settings};
 

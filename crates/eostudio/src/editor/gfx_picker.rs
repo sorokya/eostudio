@@ -35,7 +35,7 @@ use crate::dialogs::{
 use crate::documents::DocKey;
 use crate::gfx_doc::{self, GfxUsage};
 use crate::gfx_preview;
-use crate::msg::{GfxMsg, GfxResourceAction, Msg};
+use crate::msg::{GfxAddSource, GfxMsg, GfxResourceAction, Msg};
 use crate::shell::status;
 
 pub const PICKER_WIDTH: i32 = 560;
@@ -837,7 +837,7 @@ impl App {
             GfxMsg::AddSizeChanged { width, height } => {
                 self.gfx_add_size_changed(ui, width, height)
             }
-            GfxMsg::AddCopySelected => self.gfx_add_copy_selected(ui),
+            GfxMsg::AddSource(source) => self.gfx_add_source(ui, source),
             GfxMsg::AddSlotMove { slot, delta } => self.gfx_add_slot_move(ui, slot, delta),
             GfxMsg::AddSlotClear { slot } => self.gfx_add_slot_clear(ui, slot),
             GfxMsg::ReplaceFrame(row) => self.gfx_replace_frame(ui, row),
@@ -1446,11 +1446,20 @@ impl App {
         }
     }
 
-    fn gfx_add_copy_selected(&mut self, ui: &mut Ui<Msg>) {
-        let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.take() else {
+    fn gfx_add_source(&mut self, ui: &mut Ui<Msg>, source: GfxAddSource) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
-        ui.close(dialog.form);
+        if let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_mut() {
+            if source == GfxAddSource::Copy && dialog.copy_from.is_none() {
+                return;
+            }
+            dialog.source = source;
+            dialogs::refresh_gfx_add_dialog(ui, dialog, &project);
+        }
+    }
+
+    fn apply_add_copy_dialog(&mut self, ui: &mut Ui<Msg>, dialog: dialogs::GfxAddDialog) {
         if !dialog.id_valid {
             return;
         }
@@ -1493,7 +1502,14 @@ impl App {
         if let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_mut() {
             let len = dialog.sheet_slot_assignments.len();
             let target = slot as i64 + i64::from(delta);
-            if target >= 0 && (target as usize) < len {
+            if target >= 0
+                && (target as usize) < len
+                && target as usize != slot
+                && dialog
+                    .sheet_slot_assignments
+                    .get(slot)
+                    .is_some_and(Option::is_some)
+            {
                 let target = target as usize;
                 dialog.sheet_slot_assignments.swap(slot, target);
                 dialogs::refresh_gfx_add_dialog(ui, dialog, &project);
@@ -1780,12 +1796,11 @@ impl App {
             return;
         }
         match dialog {
-            GfxDialog::Add(dialog) if result == ModalResult::Yes => {
-                self.apply_add_blank_dialog(ui, dialog)
-            }
-            GfxDialog::Add(dialog) if result == ModalResult::Ok => {
-                self.apply_add_dialog(ui, dialog)
-            }
+            GfxDialog::Add(dialog) if result == ModalResult::Ok => match dialog.source {
+                GfxAddSource::Blank => self.apply_add_blank_dialog(ui, dialog),
+                GfxAddSource::Copy => self.apply_add_copy_dialog(ui, dialog),
+                GfxAddSource::Files => self.apply_add_dialog(ui, dialog),
+            },
             GfxDialog::Replace(dialog) if result == ModalResult::Ok => {
                 self.apply_replace_dialog(ui, dialog)
             }
@@ -1997,6 +2012,9 @@ impl App {
         }
         let multi_entry = !sheet_library && prepared.len() > 1;
         let source = self.bitmaps.clone();
+        let selected = self
+            .selected_gfx_entry(&DocKey::Gfx(file.to_owned()))
+            .map(|(_, entry)| entry.id);
         let dialog = dialogs::show_gfx_add_dialog_with_drop(
             ui,
             self.form,
@@ -2006,7 +2024,7 @@ impl App {
             entry_id,
             multi_entry,
             prepared,
-            None,
+            selected,
         );
         self.gfx_dialog = Some(GfxDialog::Add(dialog));
     }

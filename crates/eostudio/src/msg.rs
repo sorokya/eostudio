@@ -827,6 +827,17 @@ pub enum PaintMsg {
     },
 }
 
+/// How the Add Entry dialog will create the new graphics entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GfxAddSource {
+    /// A new blank entry at the chosen size.
+    Blank,
+    /// A copy of the selected entry in the library.
+    Copy,
+    /// One or more picture files, with one file per slot for resource libraries.
+    Files,
+}
+
 /// Events from graphics documents and the smart graphic picker (M4.5 F4).
 #[derive(Debug, Clone)]
 pub enum GfxMsg {
@@ -903,9 +914,9 @@ pub enum GfxMsg {
         width: Option<i32>,
         height: Option<i32>,
     },
-    /// The Add Entry dialog's Copy of Selected button was pressed.
-    AddCopySelected,
-    /// The Add Entry dialog moved a sheet slot's picture by `delta` slots.
+    /// The Add Entry dialog chose Blank, Copy or Picture files.
+    AddSource(GfxAddSource),
+    /// The Add Entry dialog moved or dragged a sheet slot's picture by `delta` slots.
     AddSlotMove { slot: usize, delta: i32 },
     /// The Add Entry dialog cleared a sheet slot's picture.
     AddSlotClear { slot: usize },
@@ -1012,7 +1023,7 @@ impl GfxMsg {
             | Self::AddIdChanged(_)
             | Self::AddBrowseSlot(_)
             | Self::AddSizeChanged { .. }
-            | Self::AddCopySelected
+            | Self::AddSource(_)
             | Self::AddSlotMove { .. }
             | Self::AddSlotClear { .. }
             | Self::ReplaceFrame(_)
