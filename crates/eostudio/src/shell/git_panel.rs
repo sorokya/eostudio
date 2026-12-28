@@ -1658,7 +1658,7 @@ fn save_discard_prompt(app: &App, kind: &GitConfirmKind, replaced: &[String]) ->
 
 /// The one gate that asks before any Git action reloads the project. Every
 /// action that reloads from disk is requested through here.
-fn request_reloading_action(
+pub(crate) fn request_reloading_action(
     app: &mut App,
     ui: &mut Ui<Msg>,
     kind: GitConfirmKind,
@@ -1667,6 +1667,12 @@ fn request_reloading_action(
     // A value still being typed counts as an unsaved edit; invalid text does too
     // (`has_unsaved_changes`), so the prompt below covers both.
     let _ = app.commit_focused_edit(ui);
+    if app.defer_after_active_save(crate::app::PendingAfterSave::GitRequest {
+        kind: kind.clone(),
+        extra_protected: extra_protected.clone(),
+    }) {
+        return;
+    }
     let protected = protected_for_kind(app, &kind, extra_protected);
     if !app.has_unsaved_changes() {
         run_reloading_action(app, ui, &kind);

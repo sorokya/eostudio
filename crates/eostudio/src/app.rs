@@ -256,6 +256,12 @@ pub(crate) enum PendingAfterSave {
     GitAction {
         kind: crate::msg::GitConfirmKind,
     },
+    /// A Git action waiting for an active background save before it even asks
+    /// about unsaved changes.
+    GitRequest {
+        kind: crate::msg::GitConfirmKind,
+        extra_protected: Vec<String>,
+    },
 }
 
 /// A project switch waiting for the Save / Don't Save / Cancel prompt.
@@ -279,6 +285,7 @@ struct ActiveSave {
     ops: Vec<eostudio_core::project::SaveOp>,
     snapshots: Vec<DocumentSaveSnapshot>,
     excluded: BTreeSet<String>,
+    generation: u64,
     revision_at_start: u64,
     after: Option<PendingAfterSave>,
 }
@@ -3057,6 +3064,10 @@ impl App {
             PendingAfterSave::GitAction { kind } => {
                 crate::shell::git_panel::run_git_action_after_save(self, ui, &kind)
             }
+            PendingAfterSave::GitRequest {
+                kind,
+                extra_protected,
+            } => crate::shell::git_panel::request_reloading_action(self, ui, kind, extra_protected),
         }
     }
 
@@ -3184,6 +3195,7 @@ impl App {
             ops: ops.clone(),
             snapshots,
             excluded: excluded.clone(),
+            generation: self.open_generation,
             revision_at_start: revision,
             after: action,
         });
@@ -3307,6 +3319,21 @@ impl App {
             return false;
         }
         let mut active = active;
+        let current_root = self
+            .open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned());
+        if active.generation != self.open_generation
+            || current_root.as_deref() != Some(active.root.as_str())
+        {
+            self.log_output(ui, "Finished saving the previous project".to_owned());
+            status::set_message(ui, self.status, "Finished saving the previous project");
+            self.save_state.again = false;
+            self.save_state.queued_action = None;
+            self.pending_after_save = None;
+            self.pending_after_save_excluded.clear();
+            return false;
+        }
         let result =
             self.edit_project(|project, _| project.finish_save(&active.root, &active.ops, report));
         let success = match result {
@@ -3366,6 +3393,11 @@ impl App {
     }
 
     #[cfg(test)]
+    pub(crate) fn save_in_progress_for_test(&self) -> bool {
+        self.save_state.active.is_some()
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_async_save_for_test(
         &mut self,
         enabled: bool,
@@ -3375,6 +3407,20 @@ impl App {
         self.save_state.async_in_tests = enabled;
         self.save_state.hold = hold;
         self.save_state.hold_after = hold_after;
+    }
+
+    /// Queues an action to run after the active background save completes.
+    /// Returns false when no save is running so the caller runs at once.
+    pub(crate) fn defer_after_active_save(&mut self, action: PendingAfterSave) -> bool {
+        let Some(active) = self.save_state.active.as_mut() else {
+            return false;
+        };
+        if active.after.is_none() {
+            active.after = Some(action);
+        } else {
+            self.save_state.queued_action = Some(action);
+        }
+        true
     }
 
     /// While a background save is still flushing exactly the current state,

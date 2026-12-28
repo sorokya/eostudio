@@ -2113,6 +2113,112 @@ fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
     );
 }
 
+fn r5_write_small_project(dir: &Path, title: &str, item_key: &str) {
+    use eostudio_core::project::{Project, blank_record};
+    let mut project = Project::from_preset("0.3.x", title).expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+    let mut item = blank_record(&schema);
+    item.insert("name".into(), Value::Str(format!("{item_key} name")));
+    let key = Key::new(item_key).expect("item key");
+    project.insert_record("items", key.clone(), item);
+    project
+        .lock
+        .insert_if_missing("items", key, 1)
+        .expect("lock id");
+    project.mark_lock_dirty();
+    let root = dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save small project");
+}
+
+#[test]
+fn r5_project_replaced_during_save_is_not_touched_by_finish_save() {
+    use crate::dialogs::messages::WorkMsg;
+    let temp = TempDir::new("r5-replace-during-save");
+    let config = temp.path.join("config");
+    let project_a = temp.path.join("project-a");
+    let project_b = temp.path.join("project-b");
+    fs::create_dir_all(&config).expect("config dir");
+    r5_write_small_project(&project_a, "Project A", "item_a");
+    r5_write_small_project(&project_b, "Project B", "item_b");
+    let _hooks = TestHooks::set(Some(config), Some(project_a.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project A load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let item_a = Key::new("item_a").unwrap();
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_a.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "A edited before save".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let hold_after = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: Some(hold_after.clone()),
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    // Wait until A's file was written while the save completion is still held.
+    let a_path = project_a.join("items/item_a.toml");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(&a_path)
+        .unwrap_or_default()
+        .contains("A edited before save")
+    {
+        assert!(Instant::now() < deadline, "A file was not written");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Switch to Project B, discarding the still-unsaved edit in the old window.
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
+    let _ = h.render();
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("switch prompt Don't Save");
+    h.click_widget(dont);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !h
+        .app()
+        .open
+        .as_ref()
+        .is_some_and(|open| open.path == project_b)
+    {
+        assert!(Instant::now() < deadline, "Project B did not open");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let _ = h.render();
+    }
+    hold_after.store(false, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app().save_in_progress_for_test() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    assert!(
+        !h.app().save_in_progress_for_test(),
+        "the old save finished"
+    );
+    let open = h.app().open.as_ref().expect("Project B stays open");
+    assert_eq!(open.path, project_b);
+    assert!(!open.project.is_dirty(), "Project B stays clean");
+    assert_eq!(
+        open.project.disk_baseline_hash("items/item_a.toml"),
+        None,
+        "the old save did not record its paths in the new project"
+    );
+}
+
 #[test]
 fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
     use crate::dialogs::messages::WorkMsg;
