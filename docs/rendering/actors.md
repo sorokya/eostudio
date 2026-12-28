@@ -43,7 +43,7 @@ All bitmap layers are transparent on **pure black** (`clBlack` = 0,0,0) unless e
 
 **The finished player cell uses black as its colour key, not the hat's `(1,32)` colour.** The client never blits the hat straight to the map: it clears `front_sheet` and `back_sheet` to black and sets black as their colour key (`K/Gfx_player.cpp:53-83`), then draws every layer onto the hidden 68×84 sheet cell. Hat layers are copied pixel-keyed: pixels equal to their `(1,32)` colour are skipped, while every other pixel — including pure black — is copied opaque and **overwrites** hair, skin and armour already on the sheet (`K/Gfx_player.cpp:123-159`). The finished cell is then blitted to the map with the source colour key (`BlitFrame`, `K/Gfx_global_sprites.cpp:1226-1300,1295-1296`): black in the cell is skipped so the map shows through. A black hat pixel therefore **cuts away** what is underneath (that is how a hat hides hair); it is never a visible black box. A pixel in the hat's `(1,32)` colour leaves the layers underneath intact. The final cell blit also applies the mirror flag and the translucent `Alpha` or `Half` blend to the whole composed cell (`K/Gfx_global_sprites.cpp:417-445,1226-1339`). EO Studio composes the cell on the CPU in `BitmapSource::compose_cell` and blits that one cell with black keyed (`docs/rendering/actors.md` §2.2).
 
-The game view clip rectangle used by the 0.3.29K sprite blitter is `(left, top, right, bottom) = (9, 8, 629, 308)` in the 640x480 client (`K/Gfx_global_sprites.cpp:29-32,1246-1300`). For mirrored sprites the left/right source clip amounts swap (`K/Gfx_global_sprites.cpp:1431-1488`).
+The game view clip rectangle used by the 0.3.29K sprite blitter is `(left, top, right, bottom) = (9, 8, 629, 308)` in the 640x480 client (`K/Gfx_global_sprites.cpp:29-32,1246-1300`). For mirrored sprites the left/right source clip amounts swap (`K/Gfx_global_sprites.cpp:1431-1488`). Both clients blit the ground, items, effects and HUD through `BlitClipped`, which adds the view corner `(9, 8)` to the caller's coordinates (`K/Gfx_game.cpp:132-133,410-424`; `V/Gfx_game.cpp:106-109,346-375`). Actor sprites are blitted straight to the full-screen offscreen surface, so their offset relative to a clipped ground tile loses `(9, 8)`; the per-place values are in §3.6.
 
 ### 0.2 Field names and which fields drive rendering
 
@@ -153,7 +153,7 @@ npc_y = 16*x + 16*y + scroll_y + 174
 DrawNpc(npc_x, npc_y, npc, shake_offset, npc_alpha)
 ```
 
-The viewport uses the same tile basis: ground tile origin is `(32*j - 32*i + scroll_x + 278, 16*j + 16*i + scroll_y + 134)` (`K/TMainForm.cpp:1589-1594`). Thus the NPC anchor is `(+31, +40)` from that ground tile origin. In 0.0.28 the NPC anchor was `+319/+182` (`V/Gfx_npcs.cpp:66-67`), i.e. `(+41, +48)` from the same ground origin; the ground origin formula is identical (`V/TMainForm.cpp:1063-1064`).
+The ground tile origin formula is the same in both clients: `(32*j - 32*i + scroll_x + 278, 16*j + 16*i + scroll_y + 134)` (`K/TMainForm.cpp:1589-1594`; `V/TMainForm.cpp:1063-1064`), and both clients blit ground tiles through `BlitClipped`, which adds the game view corner `(9, 8)` on screen (`K/Gfx_game.cpp:132-133,410-424`; `V/Gfx_game.cpp:106-109,346-375`). In 0.3.29K `DrawNpc` also goes through `BlitClipped` (`K/Gfx_global_npcs.cpp:203-210`), so relative to the blitted ground tile the NPC anchor is `(+31, +40)` (`309-278`, `174-134`). In 0.0.28 the NPC frame is blitted straight to `OffscreenSurface` (`V/Gfx_npcs.cpp:66-67,452-503`), so it does not receive the view corner: the anchor formula is `(32*x - 32*y + scroll_x + 319, 16*x + 16*y + scroll_y + 182)`, i.e. `(+32, +40)` relative to the ground on screen (`319-9-278`, `182-8-134`), not `(+41, +48)`.
 
 `DrawNpc` takes the anchor and draws a `frame_width x frame_height` rectangle **bottom-centred on the anchor**, then applies the per-graphic offsets (`K/Gfx_global_npcs.cpp:23-49`):
 
@@ -689,7 +689,7 @@ Note row 21 is `(21,6)` and resource `S+1` in 0.3.29K; 0.0.28 used `(18,6)` and 
 
 ### 2.4 Final player blit: destination rect, mirror, clipping, depth
 
-`SpriteGlobalGraphics::DrawPlayer` computes the screen anchor (`K/Gfx_global_sprites.cpp:464-477`):
+`SpriteGlobalGraphics::DrawPlayer` computes the full-screen anchor (`K/Gfx_global_sprites.cpp:464-477`; the same formula is in 0.0.28 at `V/Gfx_sprites.cpp:495-498`):
 
 ```
 screen_x = 32*x - 32*y + scroll_x + 310 + shake_offset
@@ -697,6 +697,8 @@ screen_y = 16*x + 16*y + scroll_y + 102
 if direction >= Up:  blt_fx->FX = 2; is_mirrored = true
 else:                blt_fx->FX = 0; is_mirrored = false
 ```
+
+`BlitFrame` clips against `(9, 8)-(629, 308)` but blits directly at these full-screen coordinates (`K/Gfx_global_sprites.cpp:1226-1300`). Because the ground tile is blitted through `BlitClipped` and gains `(9, 8)`, the character anchor relative to the ground tile origin formula is `(310-9-278, 102-8-134) = (+23, -40)`, not `(+32, -32)` (`docs/rendering/actors.md` §3.6).
 
 `blt_fx->FX = 2` is a horizontal mirror of the source frame within the destination rectangle (`DDBLT_DDFX`, `K/Gfx_global_sprites.cpp:1229-1235,1294-1299`); `is_mirrored` swaps left/right source clipping (`K/Gfx_global_sprites.cpp:1465-1488`).
 
@@ -837,7 +839,7 @@ Rectangles on the HUD sheet (verified in `K/Gfx_interface.cpp`):
 - `label_x/label_y` start at anchor and `anchor_y - head_height`, then receive the same attack/walk offsets as the sprite (but not base `frame_offsets`; see §1.2/§1.3) (`K/Gfx_global_npcs.cpp:33-34,58-81,113-150`).
 - Damage number (`K/Gfx_global_npcs.cpp:256-275`): if `damage_amount <= 0 && !damage_heal`, miss rect at `(label_x-13, 2*damage_timer + label_y - 81)`; otherwise per digit `i=1..damage_digits`, digit rect at `(label_x - 4 - 8*damage_digits/2 + 8*i, 2*damage_timer + label_y - 82)` using style `damage_heal`. Timer is 8 passes from `ShowDamage` (`K/Sys_npcs.cpp:719-739`).
 
-**Player damage numbers:** miss at `(x-13, 2*timer + y -52 -2*gender)`; digits at `(x -5 -8*digits/2 +8*i, same y)` (`K/Gfx_global_sprites.cpp:658-675,713-722,850-865,964-979,1031-1046,1097-1112,1155-1170`); timer 8 (`K/Sys_players.cpp:2508-2526`).
+**Player damage numbers:** miss at `(x-13, 2*timer + y -52 -2*gender)`; digits at `(x -5 -8*digits/2 +8*i, same y)` (`K/Gfx_global_sprites.cpp:658-675,713-722,850-865,964-979,1031-1046,1097-1112,1155-1170`); timer 8 (`K/Sys_players.cpp:2508-2526`). Both bars and damage numbers use `BlitClipped`, so relative to the straight-blitted player anchor they gain `(9, 8)`; their `ClientTables` places are in §3.6.
 
 ### 3.4 Chat balloons (brief)
 
@@ -855,6 +857,80 @@ Rectangles on the HUD sheet (verified in `K/Gfx_interface.cpp`):
 ### 3.5 Actor emotes (brief)
 
 Player emote faces are a 143x14 strip of 11 faces (`13*index`, 13x14) composed from gfx008 resource 108 face sheet crop `GetFaceStripRect(gender,skin)` (`K/Gfx_player.cpp:227-235`, `K/Gfx_global_sprites.cpp:250-258`, `K/Sys_players.cpp:1564-1572`). In 0.3.29K the face strip is overlaid with armour (offset 10,14-gender), hair top (8,14-gender), hat pixel-keyed (8,17-gender), or late hair (8,14-gender) drawn into a 13x14 emote buffer; the buffer is copied at 13*i for 11 faces (`K/Sys_players.cpp:1550-1572`). On-map emote bubbles are the interface emote sheet (gfx002 resource 138) frames 50x50 (`K/Gfx_interface.cpp:1057-1065`, `K/Gfxprotection.h:52`), drawn at alphas 170/150/130 depending on `emote_step` and at position `(32x-32y+scroll_x+306-22, 16x+16y+scroll_y+90-48)` plus `GetAnimatedPosition` (`K/Sys_player.cpp:275-292`). Emote face overlay on standing/sitting sprites is drawn only for front-facing directions (Down/Right) at `emote_rect` positions: stand `(scr_x+direction/3+2, scr_y+3-gender)-(x+15, y+17-gender)` (`K/Gfx_global_sprites.cpp:1135-1148`); chair `(same x, scr_y+17-gender)-(scr_y+31-gender)` (`K/Gfx_global_sprites.cpp:1076-1090`); floor `(same x, scr_y+22-gender)-(scr_y+36-gender)` (`K/Gfx_global_sprites.cpp:1009-1024`). The emote selection maps `emote_id` to `emote_first_frame`: 1->1, 3->5, 6->9, 5->13, 8->17, 4->21, 7->25, 2->29, 10->33, 9->37, 11->41, 12->45, 13->49, 14->53, 15->57; `emote_id==14` is changed to 11 earlier (`K/Sys_players.cpp:2618-2664`).
+
+### 3.6 Fixed places and screen offsets in `ClientTables`
+
+All `ClientTables` places are relative to the ground tile origin formula
+`G = (32*x - 32*y + scroll_x + 278, 16*x + 16*y + scroll_y + 134)`, which is
+also the tile anchor the renderer is given (`crates/eostudio-render/src/map/projection.rs:40-49`).
+The original clients draw ground, items, effects and HUD through
+`BlitClipped`/`BlitClippedAlpha`/`BlitClippedHalfBlend`, adding the view corner
+`(9, 8)` to both the ground and those pictures, so their relative offsets are
+unchanged. Pictures blitted straight to `OffscreenSurface` at full-screen
+coordinates (players, and NPCs in 0.0.28) lose `(9, 8)` relative to the ground.
+Overlays drawn with `BlitClipped` from the straight player anchor gain `(9, 8)`
+relative to that anchor.
+
+| Place | Function and source coordinates | Draw path | 0.3.x | 0.0.28 |
+|---|---|---|---:|---:|
+| `NpcAnchor` | `TMainForm.cpp:2084` `npc_x=...+309`, `npc_y=...+174` (`V/Gfx_npcs.cpp:66-67` `+319,+182`) | K clipped; V straight | (31, 40) | (32, 40) |
+| `CharacterAnchor` | `DrawPlayer` `Gfx_global_sprites.cpp:464-465` (`V/Gfx_sprites.cpp:495-498`): `screen_x=...+310`, `screen_y=...+102` | straight | (23, -40) | (23, -40) |
+| `EffectAnchor` | player/NPC/map effects `TMainForm.cpp:1768-1773,1889-1894,2012-2014,2115-2117,1669-1671`: `+309,+120` (same in V) | clipped | (31, -14) | (31, -14) |
+| `ItemAnchor` | ground item `TMainForm.cpp:1679-1684`: `item_x=screen_x+32-w/2`, `item_y=screen_y+16-h/2` (same in V) | clipped | (32, 16) | (32, 16) |
+| `SwingAnchor` | weapon effect `TMainForm.cpp:1852-1857` (`V/TMainForm.cpp:1342-1345`): `weapon_effect_x=...+267`, `weapon_effect_y=...+100` | clipped half-blend | (-11, -34) | (-11, -34) |
+| `SwingDown` | same block, Down: `(0, 0)` | clipped half-blend | (0, 0) | (0, 0) |
+| `SwingLeft` | same block, Left: `(-4, -15)` | clipped half-blend | (-4, -15) | (-4, -15) |
+| `SwingUp` | same block, Up: `(+32, -15)` | clipped half-blend | (32, -15) | (32, -15) |
+| `SwingRight` | same block, Right: `(+28, 0)` | clipped half-blend | (28, 0) | (28, 0) |
+| `EmoteAnchor` | `Player::DrawEmote` `Sys_player.cpp:275-291`: `+306-22`, `+90-48` (same in V `Sys_player.cpp:292-310`) | clipped alpha | (6, -92) | (6, -92) |
+| `NpcName` | `DrawNameLabel` `Gfx_global_sprites.cpp:1389-1404`: `...+306-(width-4)/2`, `...+135-height-head` (same in V `Gfx_sprites.cpp:1634-1642`) | clipped | (28, 1) | (28, 1) |
+| `ItemName` | `DrawNameLabel` `Gfx_global_sprites.cpp:1410-1424`: `...+306-(width-4)/2`, `...+135-height` (same in V `Gfx_sprites.cpp:1650-1662`) | clipped | (28, 1) | (28, 1) |
+| `PlayerName` | `Player::DrawHoverLabel` `Sys_player.cpp:338-346`: `...+306-(width-4)/2`, `...+90-height-2g` (same in V) | clipped | (28, -44) | (28, -44) |
+| `PlayerText` | `Player::DrawTextLabel` `Sys_player.cpp:352-364`: `...+308-(right-4)/2`, `...+84-bottom-2g` (same in V) | clipped | (30, -50) | (30, -50) |
+| `NpcBalloon` | `Npc::DrawBalloon` `Sys_npc.cpp:194-208`: `...+302-width/2`, `...+112-height-head` (same in V `Sys_npc.cpp:183-194`) | clipped alpha + clipped | (24, -22) | (24, -22) |
+| `PlayerBalloon` | `Player::DrawBalloon` `Sys_player.cpp:315-326`: `...+302-width/2`, `...+76-height-2g` (same in V `Sys_player.cpp:316-326`) | clipped alpha + clipped | (24, -58) | (24, -58) |
+| `NpcHealth` | K `Gfx_global_npcs.cpp:214-221` `label_x-17,label_y-52`; V `Gfx_npcs.cpp:385-408` `screen_x-26,screen_y-head-60` | clipped half-blend + clipped | (-17, -52) | (-17, -52) |
+| `NpcHealthFill` | fill offset from the frame in the same functions: `(x+2, y+2)` | clipped | (2, 2) | (2, 2) |
+| `PlayerHealth` | `DrawPlayer`/`DrawHealthBar` `Gfx_global_sprites.cpp:625,706,1151,1534-1578` (`V/Gfx_sprites.cpp:758,1345, etc.`): `screen_x-18, screen_y-25` | clipped, relative to player | (-9, -17) | (-9, -17) |
+| `PlayerHealthFloor` | floor sit `Gfx_global_sprites.cpp:1027` (`V/Gfx_sprites.cpp:1164-1167`): `screen_x-18, screen_y-7` | clipped, relative to player | (-9, 1) | (-9, 1) |
+| `PlayerHealthChair` | chair sit `Gfx_global_sprites.cpp:1093` (`V/Gfx_sprites.cpp:1258-1261`): `screen_x-18, screen_y-12` | clipped, relative to player | (-9, -4) | (-9, -4) |
+| `PlayerHealthFill` | fill offset from the frame in `DrawHealthBar`: `(x+2, y+2)` | clipped | (2, 2) | (2, 2) |
+| `NpcDamageMiss` | K `Gfx_global_npcs.cpp:256-261` `label_x-13, 2*timer+label_y-81`; V `Gfx_npcs.cpp:416,193` `screen_x-21, 2*timer+screen_y-head-87` | clipped | (-13, -81) | (-12, -79) |
+| `NpcDamageDigits` | K `Gfx_global_npcs.cpp:262-275` `label_x-4-8*digits/2+8*i, ...-82`; V `Gfx_npcs.cpp:425,203` `screen_x-13-..., ...-87` | clipped | (-4, -82) | (-4, -79) |
+| `PlayerDamageMiss` | `DrawPlayer` normal `Gfx_global_sprites.cpp:658-675`: `screen_x-13, 2*timer+screen_y-52-2g` (floor `-35`, chair `-39`; V same) | clipped, relative to player | (-4, -44) | (-4, -44) |
+| `PlayerDamageDigits` | normal `screen_x-5-8*digits/2+8*i, ...-52-2g` (floor `-35`, chair `-39`) | clipped, relative to player | (4, -44) | (4, -44) |
+| `PlayerDamageFloorMiss` | floor miss `Gfx_global_sprites.cpp:1031-1036` (`V/Gfx_sprites.cpp:1191-1194`): `screen_x-13, 2*timer+screen_y-35-2g` | clipped, relative to player | (-4, -27) | (-4, -27) |
+| `PlayerDamageFloorDigits` | floor digits `Gfx_global_sprites.cpp:1038-1046` (`V/Gfx_sprites.cpp:1198-1207`): `screen_x-5-8*digits/2+8*i, ...-35-2g` | clipped, relative to player | (4, -27) | (4, -27) |
+| `PlayerDamageChairMiss` | chair miss `Gfx_global_sprites.cpp:1097-1101` (`V/Gfx_sprites.cpp:1285-1288`): `screen_x-13, 2*timer+screen_y-39-2g` | clipped, relative to player | (-4, -31) | (-4, -31) |
+| `PlayerDamageChairDigits` | chair digits `Gfx_global_sprites.cpp:1103-1112` (`V/Gfx_sprites.cpp:1292-1301`): `screen_x-5-8*digits/2+8*i, ...-39-2g` | clipped, relative to player | (4, -31) | (4, -31) |
+
+For `PlayerHealth`/`PlayerDamage*` the renderer adds the place to the player's
+screen anchor (tile origin plus `CharacterAnchor`). Player labels and balloons
+above are already relative to the ground tile origin because their source
+formula uses the `+306/+308/+302` constants against the same ground origin.
+
+Character screen positions (`ClientTables::screen`, the D4 rows) are offsets
+from the straight-blitted player `screen_x/screen_y` anchor, so they do not
+change with `CharacterAnchor`; `character_sprites` adds both. Both presets use
+the same values (`K/Gfx_global_sprites.cpp:464-1175`; `V/Gfx_sprites.cpp:495-1335`):
+
+| Action | Down | Left | Up | Right |
+|---|---:|---:|---:|---:|
+| Stand / attack 0 / cast | (-34, -18) | (-34, -18) | (-16, -18) | (-16, -18) |
+| Melee attack 1-3 | (-40, -17) | (-40, -19) | (-10, -19) | (-10, -17) |
+| Ranged attack 1-2 | (-40, -17) | (-38, -18) | (-12, -18) | (-10, -17) |
+| Walk start | (-10, -31) | (-10, -7) | (-40, -7) | (-40, -31) |
+| Walk step | (-8, 4) | (-8, -4) | (8, -4) | (8, 4) |
+| Sit on floor | (-34, -5) | (-34, -2) | (-16, -2) | (-16, -5) |
+| Sit on chair | (-34, -10) | (-34, -8) | (-16, -8) | (-16, -10) |
+
+**Translucent paths:** `DrawTranslucentBuffer` clips the destination rect to
+the view and calls `BlitClippedAlpha(clip.left - 9, clip.top - 8, ...)`; the
+alpha blit adds `(9, 8)` back (`K/Gfx_global_sprites.cpp:1305-1339`;
+`V/Gfx_sprites.cpp:1536-1570`; `V/Gfx_npcs.cpp:506-537`). Translucent players
+and 0.0.28 NPCs therefore land on the same full-screen rect as their opaque
+straight blits (and the clipped 0.3.x NPCs likewise keep `(31, 40)`); alpha
+only changes blending.
 
 ---
 
@@ -877,12 +953,13 @@ All entries below are verified in both source trees; visual-output equivalence c
 | Area | 0.0.28 (`V/`) | 0.3.29K (`K/`) |
 |---|---|---|
 | Source layout | combined `Gfx_npcs.cpp`/`Gfx_sprites.cpp`/`Gfx_npc.cpp` | split `Gfx_mapnpc(s).cpp`, `Gfx_global_npcs.cpp`, `Gfx_npc.cpp`, `Gfx_global_sprites.cpp`, `Gfx_player.cpp` (`K/Gfx_mapnpcs.cpp`, `K/Gfx_global_npcs.cpp`, `K/Gfx_npc.cpp`, `K/Gfx_global_sprites.cpp`) |
-| NPC anchor | `+319, +182` (`V/Gfx_npcs.cpp:66-67`) | `+309, +174` (`K/TMainForm.cpp:2084-2085`) |
+| NPC anchor | Full-screen `+319, +182`, blitted straight (`V/Gfx_npcs.cpp:66-67,452-503`), so `(+32, +40)` relative to the clipped ground tile (`319-9-278`, `182-8-134`) | Full-screen `+309, +174`, both ground and NPC clipped (`K/TMainForm.cpp:2084-2085`, `K/Gfx_global_npcs.cpp:203-210`), so `(+31, +40)` relative to the ground tile |
+| Player anchor and clipped overlays | Full-screen `screen_x=...+310, screen_y=...+102` blitted straight like 0.3.29K (`V/Gfx_sprites.cpp:495-498`), so `(+23,-40)` relative to the clipped ground tile; labels, health and damage still blit through `BlitClipped`, gaining `(9,8)` relative to that anchor (`V/Sys_player.cpp:292-356`, `V/Gfx_sprites.cpp:1164-1207`) | Full-screen `+310,+102` blitted straight (`K/Gfx_global_sprites.cpp:464-465`), so `(+23,-40)` relative to the clipped ground tile; clipped overlays gain `(9,8)` relative to it (`K/Sys_player.cpp:275-364`, `K/Gfx_global_sprites.cpp:625,1031-1046,1097-1112,1154-1170`) |
 | NPC frame offsets | index 10 = `(0,5)` (`V/Sys_npcs.cpp:42`); table identical otherwise (diff of assignment lists) | index 10 = `(-15,9)` after duplicate assignment (`K/Sys_npcs.cpp:36-44`); table otherwise identical up to index 169; 170..239 zero/default |
 | NPC attack offset lookup | explicit `attack_frame_offsets[g-1]` (`V/Gfx_npcs.cpp:111-129`) | `frame_offsets[g + 239]` (`K/Gfx_global_npcs.cpp:60-80`), effective alias of `attack_frame_offsets[g-1]` given struct layout (inferred) |
 | NPC idle counter type / wrap | `int idle_frame`, sets `-1` (`V/Sys_npc.h:15`, `V/Sys_npcs.cpp:339-345`); `255` vs `-1` does not exceed 1, so frame 1 is shown on 2 of 5 passes | `unsigned char idle_frame`, sets `255` (`K/Sys_npc.h:17`, `K/Sys_npcs.cpp:346-352`); `255 > 1`, so frame 1 is shown on 3 of 5 passes |
 | NPC alpha | dying `30*countdown - 60` if countdown>2; wraith `random(20)+44`, attack 90; opaque `255`; `draw_alpha < 250` uses a 250x250 translucent buffer (`V/TMainForm.cpp:1560-1574`, `V/Gfx_npcs.cpp:10-30,48-60`) | dying `25*countdown` for `1<countdown<10` else 10; wraith `random(40)+24`, attack `'Z'=90`; default `-1` -> 255; direct alpha blit `alpha < 255` (`K/TMainForm.cpp:2086-2101`, `K/Gfx_global_npcs.cpp:203-211`) |
-| NPC draw state/health positions | per-state health/damage blocks; standing bar uses `screen_x - 26`, `screen_y - head - 60` (`V/Gfx_npcs.cpp:385-408`); alt attack draws no bar/damage (`V/Gfx_npcs.cpp:171-185`) | shared `label_x/label_y`, bar at `label_x-17,label_y-52`; alt attack sets `label_x=-1` and health test `label_x != 1` (`K/Gfx_global_npcs.cpp:189-199,216-221`); attack/walk label positions include base offsets per code |
+| NPC draw state/health positions | per-state health/damage blocks; standing bar uses `screen_x - 26`, `screen_y - head - 60`, which is `(-17,-52)` relative to the label point after `BlitClipped` adds `(9,8)` (`V/Gfx_npcs.cpp:155-157,385-408,416,425`); miss `(screen_x-21, -87)` -> `(-12,-79)`, digits `(screen_x-13..., -87)` -> `(-4,-79)`; alt attack draws no bar/damage (`V/Gfx_npcs.cpp:171-185`) | shared `label_x/label_y`, bar at `label_x-17,label_y-52`, miss `label_x-13,...-81`, digits `label_x-4...,...-82` (all clipped, so relative to the label point unchanged); alt attack sets `label_x=-1` and health test `label_x != 1` (`K/Gfx_global_npcs.cpp:189-199,216-221,256-275`); attack/walk label positions include base offsets per code |
 | NPC frame 8 sheet allocation | `frame_count = 8`, writes frame slot 8 at `8*frame_width` (`V/Gfx_npc.cpp:45-67,82-145`) | same `frame_count = 8`, frame slot 8 load (`K/Gfx_npc.cpp:59-90`, `K/Gfx_mapnpcs.cpp:143-152`) — both have the same Open Question |
 | Player body sheets | 72x406, 416x427, 192x406, 72x434, 96x364, 96x301, 100x406, face 143x196; 7 skin rows, **no skin clamp** (`V/Gfx_sprites.cpp:47-78,115-131,250-258`) | 72x696, 416x732, 192x696, 72x744, 96x624, 96x516, 100x696, face 143x336; 12 skin rows, clamp `skin>11 -> 11` (`K/Gfx_global_sprites.cpp:41-80,125-126,255`) |
 | Kind skin sheet | `BodyBitmap_KindSheet = 109` exists in enum (`V/Gfxprotection.h:44`) but not loaded (`V/Gfxprotection.cpp:827-838`) or drawn (`V/Sys_players.cpp`, no kind references) | loaded (`K/Gfxprotection.cpp:923-937`) and drawn for skin 8, 9, 11 (`K/Sys_players.cpp:587-588`, kind tables in §2.3) |

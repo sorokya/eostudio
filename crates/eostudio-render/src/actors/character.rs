@@ -305,10 +305,13 @@ pub(super) struct Destination {
 /// §2).
 ///
 /// `anchor` is the tile's top-left origin in view space (`docs/rendering/map.md`
-/// §2.2). The player blit anchor is `(+32, -32)` from the ground tile origin:
-/// `screen_x = 32*x - 32*y + scroll_x + 310`, `screen_y = 16*x + 16*y +
-/// scroll_y + 102` (`K/Gfx_global_sprites.cpp:464-477`,
-/// `K/TMainForm.cpp:1589-1594`, `docs/rendering/actors.md` §2.4).
+/// §2.2). Players blit straight at `screen_x = 32*x - 32*y + scroll_x + 310`,
+/// `screen_y = 16*x + 16*y + scroll_y + 102`, while the ground goes through
+/// `BlitClipped`, which adds the view corner `(9, 8)` to the ground formula
+/// `(278, 134)`. Relative to the ground tile the player anchor is therefore
+/// `(23, -40)` (`K/Gfx_global_sprites.cpp:464-477`,
+/// `K/Gfx_game.cpp:132-133,410-424`, `K/TMainForm.cpp:1589-1594`,
+/// `docs/rendering/actors.md` §2.4, §3.6).
 ///
 /// `action` and `frame` are the state and step from
 /// [`super::character_frame_for`] / [`crate::Clock`]. Direction drives the

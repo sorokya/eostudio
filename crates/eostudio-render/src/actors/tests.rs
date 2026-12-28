@@ -502,8 +502,9 @@ fn character_worked_example_sheet_layers_match_act6() {
 fn character_worked_example_final_draw_calls() {
     // `docs/rendering/actors.md` §6 final map draw call: Right is the
     // front_sheet slot 3, composed into one 68x84 cell and blitted mirrored
-    // with black as the transparent key. With tile anchor (0,0), screen
-    // anchor is (32,-32), so the frame left/top is (8,-55).
+    // with black as the transparent key. With tile anchor (0,0), the player
+    // anchor relative to the ground tile is (23,-40), so the frame left/top
+    // is (-1,-63).
     let appearance = Appearance {
         gender: Gender::Female,
         skin: 0,
@@ -535,7 +536,7 @@ fn character_worked_example_final_draw_calls() {
     let sprite = sprites[0];
     assert_eq!(sprite.src.gfx, crate::types::CHARACTER_CELL_GFX);
     assert_eq!(sprite.src_rect, None);
-    assert_eq!(sprite.dst, (8, -55));
+    assert_eq!(sprite.dst, (-1, -63));
     assert!(sprite.flip_x);
     assert_eq!(sprite.blend, Blend::Keyed);
     assert_eq!(source.size(sprite.src), Some((68, 84)));
