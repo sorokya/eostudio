@@ -5245,8 +5245,10 @@ fn ux_audit_tour() {
                         .and_then(|index| paint.frame_cell_center(index))
                 });
             if let Some(cell) = frame_cell {
-                let mut buttons = MouseButtons::default();
-                buttons.left = true;
+                let buttons = MouseButtons {
+                    left: true,
+                    ..Default::default()
+                };
                 h.send(Msg::Paint(PaintMsg::FrameMouse {
                     doc: paint_doc.clone(),
                     event: MouseEvent {

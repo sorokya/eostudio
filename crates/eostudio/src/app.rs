@@ -879,10 +879,10 @@ impl App {
                 crate::shell::status::set_message(ui, self.status, full.clone());
                 self.map_context_status_shown = Some(full);
             }
-        } else if let Some(previous) = self.map_context_status_shown.take() {
-            if ui[self.status].text(crate::shell::status::MESSAGE) == Some(previous.as_str()) {
-                crate::shell::status::set_message(ui, self.status, "");
-            }
+        } else if let Some(previous) = self.map_context_status_shown.take()
+            && ui[self.status].text(crate::shell::status::MESSAGE) == Some(previous.as_str())
+        {
+            crate::shell::status::set_message(ui, self.status, "");
         }
     }
 
