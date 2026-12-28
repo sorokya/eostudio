@@ -29,7 +29,9 @@ use eostudio_core::project::{NativeFs, Project};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
-use eostudio_render::{BitmapRef, BitmapSource, Camera, CharacterAction, Direction, NpcAction};
+use eostudio_render::{
+    BitmapRef, BitmapSource, Camera, CharacterAction, Direction, NpcAction, Scene, Sprite,
+};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
@@ -1659,17 +1661,98 @@ fn refresh_preview_with_project(
         .unwrap_or_default()
     };
     let (view_w, view_h) = doc.preview_size;
-    let scale = (f64::from(view_w) / 220.0)
-        .min(f64::from(view_h) / 200.0)
-        .clamp(0.25, 4.0);
-    let zoom_percent = ((scale * 100.0).round() as u16).clamp(25, 400);
-    let applied = f64::from(zoom_percent) / 100.0;
-    let camera = Camera::at(
-        -(f64::from(view_w) - 220.0 * applied) / (2.0 * applied),
-        -(f64::from(view_h) - 200.0 * applied) / (2.0 * applied),
-        zoom_percent,
-    );
+    let camera = paint_preview_camera(&scene, doc, kind, project, source, view_w, view_h);
     ui[doc.preview].renderer_mut().set_scene(scene, camera);
+}
+
+/// Bounds of what a Paint preview must show: the frame's drawn sprites and
+/// the centre ground tile for an isometric stage.
+pub(crate) fn paint_preview_bounds(
+    scene: &Scene,
+    doc: &GfxPaintDocument,
+    kind: GfxDocKind,
+    project: &Project,
+    source: &AppBitmapSource,
+) -> Option<crate::editor::preview::SpriteBounds> {
+    let stage_scene = matches!(
+        kind,
+        GfxDocKind::Npc
+            | GfxDocKind::Paperdoll(_)
+            | GfxDocKind::Bodies
+            | GfxDocKind::Effect
+            | GfxDocKind::MapItem
+    ) || eostudio_core::gfx_usage::is_map_library(project, &doc.file);
+    let sprites: Vec<Sprite> = if stage_scene {
+        scene
+            .sprites
+            .iter()
+            .filter(|sprite| Some(sprite.src) != doc.iso_ground)
+            .cloned()
+            .collect()
+    } else {
+        scene.sprites.clone()
+    };
+    let mut bounds = crate::editor::preview::sprite_bounds(&sprites, source);
+    if stage_scene {
+        let anchor = crate::iso_stage::stage_anchor(220, 200);
+        let tile = crate::editor::preview::SpriteBounds {
+            min_x: f64::from(anchor.0),
+            min_y: f64::from(anchor.1),
+            max_x: f64::from(anchor.0 + 64),
+            max_y: f64::from(anchor.1 + 32),
+        };
+        bounds = Some(match bounds {
+            Some(bounds) => crate::editor::preview::SpriteBounds {
+                min_x: bounds.min_x.min(tile.min_x),
+                min_y: bounds.min_y.min(tile.min_y),
+                max_x: bounds.max_x.max(tile.max_x),
+                max_y: bounds.max_y.max(tile.max_y),
+            },
+            None => tile,
+        });
+    }
+    bounds
+}
+
+/// Chooses the largest whole-number zoom (100%, 200%, 300% ...) at which the
+/// frame and tile fit the preview viewport, centred on them.
+pub(crate) fn paint_preview_camera(
+    scene: &Scene,
+    doc: &GfxPaintDocument,
+    kind: GfxDocKind,
+    project: &Project,
+    source: &AppBitmapSource,
+    view_w: i32,
+    view_h: i32,
+) -> Camera {
+    let view_w = view_w.max(1);
+    let view_h = view_h.max(1);
+    let Some(bounds) = paint_preview_bounds(scene, doc, kind, project, source) else {
+        let scale = (f64::from(view_w) / 220.0)
+            .min(f64::from(view_h) / 200.0)
+            .clamp(0.25, 4.0);
+        let zoom_percent = ((scale * 100.0).round() as u16).clamp(25, 400);
+        let applied = f64::from(zoom_percent) / 100.0;
+        return Camera::at(
+            -(f64::from(view_w) - 220.0 * applied) / (2.0 * applied),
+            -(f64::from(view_h) - 200.0 * applied) / (2.0 * applied),
+            zoom_percent,
+        );
+    };
+    let factor = ((f64::from(view_w) / bounds.width().max(1.0))
+        .min(f64::from(view_h) / bounds.height().max(1.0))
+        + 1e-6)
+        .floor()
+        .clamp(1.0, 8.0);
+    let zoom_percent = (factor * 100.0) as u16;
+    let scale = f64::from(zoom_percent) / 100.0;
+    let centre_x = (bounds.min_x + bounds.max_x) / 2.0;
+    let centre_y = (bounds.min_y + bounds.max_y) / 2.0;
+    Camera::at(
+        centre_x - f64::from(view_w) / (2.0 * scale),
+        centre_y - f64::from(view_h) / (2.0 * scale),
+        zoom_percent,
+    )
 }
 
 /// Refreshes only the in-game preview panel of a Paint document, so outfit

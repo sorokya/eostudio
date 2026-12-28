@@ -1409,8 +1409,6 @@ fn layout_item_preview(ui: &mut Ui<Msg>, preview: &ItemPreview, host_width: i32)
         } else {
             if row_h > 0 {
                 y += row_h + ITEM_PREVIEW_ROW_GAP;
-                x = left;
-                row_h = 0;
             }
             if right - left >= 256 {
                 ui[preview.direction_label].set_bounds(left, y + 3, 56, 14);
@@ -1427,7 +1425,6 @@ fn layout_item_preview(ui: &mut Ui<Msg>, preview: &ItemPreview, host_width: i32)
                 }
                 row_h = 58;
             }
-            x = left;
         }
     }
     let content_bottom = if show_inventory || show_ground || show_character {
@@ -1442,11 +1439,10 @@ fn layout_item_preview(ui: &mut Ui<Msg>, preview: &ItemPreview, host_width: i32)
     let mut panel_height = 0;
     if show_character {
         let panel_width = group_width;
-        let mut cx = 0;
         let mut cy = ITEM_POSE_ROW_Y;
         let mut prow = 0;
         ui[preview.pose_label].set_bounds(0, cy + 3, 34, 14);
-        cx = 38;
+        let mut cx = 38;
         for button in &preview.pose_buttons {
             if cx > 0 && cx + ITEM_POSE_BUTTON_WIDTH > panel_width {
                 cy += prow + 4;

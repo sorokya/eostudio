@@ -3764,3 +3764,57 @@ fn r6_paint_preview_shows_project_outfit_and_paints_live() {
     );
     let _ = h.render();
 }
+
+#[test]
+fn r5_paint_preview_uses_largest_whole_zoom_for_frame_and_tile() {
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r5-paint-preview-zoom-{label}"), width, height)
+        else {
+            eprintln!("skipping r5_paint_preview_uses_largest_whole_zoom: test data is missing");
+            return;
+        };
+        let id = if project.gfx_ids("gfx021").contains(&7) {
+            7
+        } else {
+            project.gfx_ids("gfx021").into_iter().next().unwrap_or(1)
+        };
+        let key = open_paint(&mut h, "gfx021", id);
+        let _ = h.render();
+        let preview = paint_doc(&h, &key).preview;
+        let preview_rect = h.widget_rect(preview).expect("paint preview visible");
+        let source = h.app().bitmaps.clone().expect("bitmap source");
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let camera = h.ui()[preview].renderer().camera();
+        let scene = h.ui()[preview].renderer().scene().clone();
+        let bounds = {
+            let paint = paint_doc(&h, &key);
+            let kind = crate::gfx_doc::GfxDocKind::for_library(&paint.file);
+            crate::gfx_paint_doc::paint_preview_bounds(&scene, paint, kind, &project, &source)
+        }
+        .expect("preview frame and tile bounds");
+        let view = (preview_rect.width, preview_rect.height);
+        let zoom = camera.zoom_percent();
+        assert_eq!(
+            zoom % 100,
+            0,
+            "{label}: preview uses a whole zoom, not {zoom}%"
+        );
+        let factor = f64::from(zoom) / 100.0;
+        assert!(
+            factor >= 2.0,
+            "{label}: the Crow preview is zoomed in to fit the frame and tile instead of staying tiny: {zoom}% in {view:?}, bounds {bounds:?}"
+        );
+        assert!(
+            bounds.width() * factor <= f64::from(view.0) + 0.01
+                && bounds.height() * factor <= f64::from(view.1) + 0.01,
+            "{label}: frame and tile fit at {zoom}%: bounds {bounds:?}, view {view:?}"
+        );
+        let next = f64::from(zoom + 100) / 100.0;
+        assert!(
+            bounds.width() * next > f64::from(view.0) + 0.01
+                || bounds.height() * next > f64::from(view.1) + 0.01,
+            "{label}: {zoom}% is the largest whole zoom that fits, not {next}x: bounds {bounds:?}, view {view:?}"
+        );
+    }
+}
