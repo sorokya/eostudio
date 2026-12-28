@@ -1784,6 +1784,162 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
 }
 
 #[test]
+fn r7_drag_point4_swing_effect_and_deterministic_character_flicker() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag-point4", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag_point4: test data is missing");
+        return;
+    };
+    if !project.graphics.files.contains_key("gfx017")
+        || !project.graphics.files.contains_key("gfx024")
+    {
+        eprintln!("skipping r7_drag_point4: graphics test data is missing");
+        return;
+    }
+    // Weapon library preview: the Attack action shows the weapon's swing.
+    let weapon = gfx_lib::group_entries("gfx017", &project.gfx_ids("gfx017"))
+        .into_iter()
+        .find(|entry| {
+            project
+                .client_tables
+                .weapon(i64::from(entry.id))
+                .is_some_and(|row| !row.ranged && row.swing_effect > 0)
+        });
+    if let Some(entry) = weapon {
+        let doc = open_gfx_document(&mut h, "gfx017", entry.id);
+        h.send(Msg::Gfx(GfxMsg::DocAction {
+            doc: doc.clone(),
+            row: 2,
+        }));
+        h.send(Msg::Gfx(GfxMsg::DocDirection {
+            doc: doc.clone(),
+            direction: eostudio_render::Direction::Left,
+        }));
+        let view = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.gfx.as_ref())
+            .unwrap()
+            .preview;
+        let mut saw_swing = false;
+        for _ in 0..24 {
+            h.send(Msg::Gfx(GfxMsg::DocFrame {
+                doc: doc.clone(),
+                since: Duration::from_millis(120),
+            }));
+            let _ = h.render();
+            if h.ui()[view]
+                .renderer()
+                .scene()
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(2, 140))
+            {
+                saw_swing = true;
+                break;
+            }
+        }
+        assert!(
+            saw_swing,
+            "the weapon Attack preview draws the swing effect"
+        );
+    }
+
+    // Item equipment preview: Attack shows the weapon swing too.
+    let weapon_item = project.tables.get("items").and_then(|items| {
+        items.iter().find_map(|(key, record)| {
+            let kind = project.item_paperdoll(record)?;
+            if kind != gfx_lib::SheetKind::Weapon {
+                return None;
+            }
+            let value = project.item_doll_graphic(record)?;
+            project
+                .client_tables
+                .weapon(value)
+                .is_some_and(|row| !row.ranged && row.swing_effect > 0)
+                .then(|| key.clone())
+        })
+    });
+    if let Some(key) = weapon_item {
+        let doc = DocKey::Record {
+            table: "items".to_owned(),
+            key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        h.send(Msg::Preview(PreviewMsg::ItemDirection {
+            doc: doc.clone(),
+            direction: eostudio_render::Direction::Left,
+        }));
+        h.send(Msg::Preview(PreviewMsg::ItemAction {
+            doc: doc.clone(),
+            action: eostudio_render::CharacterAction::Attack,
+        }));
+        let _ = h.render();
+        let view = {
+            let editor = w2_editor(&h, &doc);
+            let RecordPreview::Item(item) = editor.preview.as_ref().expect("item preview") else {
+                panic!("item preview");
+            };
+            item.character_viewport
+        };
+        assert!(
+            h.ui()[view]
+                .renderer()
+                .scene()
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(2, 140)),
+            "the item Attack preview draws the weapon swing"
+        );
+    }
+
+    // Flicker of the three player-only effects uses the clock passed from
+    // outside: same clock, same picture; a later pass changes it on a
+    // character but not on an NPC.
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let outfit = source.project_outfit();
+    for graphic in [20i64, 22, 24] {
+        let subject = crate::client_view::ClientSubject::Effect {
+            graphic,
+            frame: 0,
+            direction: eostudio_render::Direction::Down,
+            target: crate::client_view::EffectTarget::Character,
+        };
+        let mut view = crate::client_view::ClientView::new();
+        let place = view.resolved_place(&project);
+        view.place = place;
+        view.clock = eostudio_render::Clock::from_ticks(0);
+        let even_a = view.build_scene(&project, &source, &subject, &outfit);
+        let even_b = view.build_scene(&project, &source, &subject, &outfit);
+        assert_eq!(even_a.scene.sprites, even_b.scene.sprites);
+        view.clock = eostudio_render::Clock::from_ticks(20);
+        let odd = view.build_scene(&project, &source, &subject, &outfit);
+        assert_ne!(
+            even_a.scene.sprites, odd.scene.sprites,
+            "effect graphic {graphic} flickers on a character with the outside clock"
+        );
+        let npc_subject = crate::client_view::ClientSubject::Effect {
+            graphic,
+            frame: 0,
+            direction: eostudio_render::Direction::Down,
+            target: crate::client_view::EffectTarget::Npc,
+        };
+        view.clock = eostudio_render::Clock::from_ticks(0);
+        let npc_even = view.build_scene(&project, &source, &npc_subject, &outfit);
+        view.clock = eostudio_render::Clock::from_ticks(20);
+        let npc_odd = view.build_scene(&project, &source, &npc_subject, &outfit);
+        assert_eq!(
+            npc_even.scene.sprites, npc_odd.scene.sprites,
+            "effect graphic {graphic} does not flicker on an NPC"
+        );
+    }
+}
+
+#[test]
 fn r7_client_drawing_screenshots_both_sizes() {
     for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
         let Some((mut h, _temp, _hooks, project)) =

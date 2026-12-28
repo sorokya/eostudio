@@ -1189,7 +1189,7 @@ pub(crate) fn client_subject_for(
                 PoseAction::Stand => (CharacterAction::Stand, 0),
                 PoseAction::Walk => (CharacterAction::Walk, 2),
                 PoseAction::Attack1 => (CharacterAction::Attack, 0),
-                PoseAction::Attack2 => (CharacterAction::Attack, 1),
+                PoseAction::Attack2 => (CharacterAction::Attack, 2),
                 PoseAction::Ranged => (CharacterAction::Ranged, 1),
                 PoseAction::Cast => (CharacterAction::Cast, 0),
                 PoseAction::Chair => (CharacterAction::SitChair, 0),

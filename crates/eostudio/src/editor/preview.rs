@@ -20,6 +20,7 @@ use eostudio_core::schema::{FieldType, PreviewPane, Role};
 use eostudio_core::{gfx_ids, gfx_lib};
 use eostudio_render::effects::{
     EffectAnchor, EffectLayer, effect_sprites, ground_item_sprites, inventory_icon,
+    swing_effect_sprites,
 };
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
@@ -636,15 +637,22 @@ pub(crate) fn item_character_preview_frame_equipment(
         ITEM_CHARACTER_VIEWPORT.0,
         ITEM_CHARACTER_VIEWPORT.1,
     );
-    let sprites = character_sprites(
-        appearance,
-        equipment,
-        direction,
-        action,
-        frame,
-        crate::gfx_preview::character_stage_anchor(stage.anchor),
-        source,
+    let anchor = crate::gfx_preview::character_stage_anchor(stage.anchor);
+    let mut sprites = character_sprites(
+        appearance, equipment, direction, action, frame, anchor, source,
     );
+    // `K/TMainForm.cpp:1850-1879`: the swing effect appears on attack frames 2+.
+    if action == CharacterAction::Attack
+        && frame >= 2
+        && let Some(weapon) = equipment.weapon
+    {
+        sprites.extend(swing_effect_sprites(
+            source,
+            weapon.value,
+            direction,
+            anchor,
+        ));
+    }
     let subject = sprite_bounds(&sprites, source);
     let view = display_character_viewport();
     let camera = fit_camera_to_sprites(&sprites, source, view, character_camera());
@@ -822,6 +830,7 @@ const ITEM_OUTFIT_BUTTON_BOUNDS: (i32, i32, i32, i32) = (342, ITEM_POSE_ROW_Y, 7
 fn item_pose_frame(action: CharacterAction) -> u8 {
     match action {
         CharacterAction::Ranged => 1,
+        CharacterAction::Attack => 2,
         _ => 0,
     }
 }
