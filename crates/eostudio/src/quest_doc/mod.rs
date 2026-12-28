@@ -93,6 +93,9 @@ struct LastEdit {
 }
 
 const MONO_FONT: &[u8] = include_bytes!("../../../../../bevel/assets/fonts/bevel-mono.bvf");
+/// WGL4 sans face for the graph hint: the Classic UI face is Windows-1252 only and lacks
+/// U+2212 MINUS SIGN, which the hint must show as a real character.
+const HINT_FONT: &[u8] = include_bytes!("../../../../../bevel/assets/fonts/bevel-xp-sans.bvf");
 
 /// The completion item that opens the M5 coordinate picker for a coordinate argument.
 pub const PICK_ON_MAP_LABEL: &str = "Pick on Map\u{2026}";
@@ -500,9 +503,8 @@ fn dialect_detail(dialect: Dialect) -> &'static str {
 }
 
 fn sync_header(ui: &mut Ui<Msg>, doc: &mut QuestDoc, project: &Project) {
-    let title = crate::tooltips::quest_header_name(project, &doc.key);
-    if ui[doc.title_label].caption() != title {
-        ui[doc.title_label].set_caption(title);
+    if ui[doc.title_label].caption() != "Title:" {
+        ui[doc.title_label].set_caption("Title:");
     }
     let detail = dialect_detail(doc.dialect);
     if ui[doc.dialect_label].caption() != detail {
@@ -528,6 +530,36 @@ fn sync_header(ui: &mut Ui<Msg>, doc: &mut QuestDoc, project: &Project) {
     if ui[doc.title_edit].text() != title {
         ui[doc.title_edit].set_text(title);
     }
+}
+
+/// Arranges the slim header row for the editor width: `Title:` label, a title edit about
+/// 40 characters wide that shrinks when narrow, the format in grey, and the buttons at the
+/// right end.
+fn layout_header(ui: &mut Ui<Msg>, doc: &QuestDoc, width: i32) {
+    let width = width.max(360);
+    let margin = 12;
+    let label_w = 34;
+    let title_x = margin + label_w + 6;
+    let translate_caption = ui[doc.translate_button].caption().to_owned();
+    let side_caption = ui[doc.side_button].caption().to_owned();
+    let translate_w = (ui.text_size(&translate_caption, false).width + 26).max(130);
+    let side_w = (ui.text_size(&side_caption, false).width + 26).max(118);
+    let gap = 8;
+    let translate_x = width - margin - translate_w;
+    let side_x = (translate_x - gap - side_w).max(title_x + 100);
+    let format = dialect_detail(doc.dialect);
+    let format_w = ui.text_size(format, false).width.max(40);
+    let sample = "The quick brown fox jumps over the lazy dog";
+    let avg = (ui.text_size(sample, false).width / sample.chars().count().max(1) as i32).max(1);
+    let desired_edit = avg * 40 + 12;
+    let available = (side_x - 8 - format_w - 12 - title_x).max(60);
+    let edit_w = desired_edit.min(available).max(60);
+    let format_x = title_x + edit_w + 12;
+    ui[doc.title_label].set_bounds(margin, 7, label_w, 15);
+    ui[doc.title_edit].set_bounds(title_x, 4, edit_w, 21);
+    ui[doc.dialect_label].set_bounds(format_x, 8, format_w, 15);
+    ui[doc.side_button].set_bounds(side_x, 4, side_w, 22);
+    ui[doc.translate_button].set_bounds(translate_x, 4, translate_w, 22);
 }
 
 fn is_dirty(doc: &QuestDoc) -> bool {
@@ -561,7 +593,7 @@ fn call_template(
     Some(format!("{}({})", entry.name, rendered.join(", ")))
 }
 
-fn completion_source(
+pub(crate) fn completion_source(
     _doc: Key,
     dialect: Dialect,
     data: Arc<Mutex<Arc<QuestEnvData>>>,
@@ -610,7 +642,8 @@ fn completion_source(
                     .cmp(&right_name)
                     .then_with(|| left.key.cmp(&right.key))
             });
-            let detail = refs::kind_singular(kind);
+            let project = snapshot.project_arc();
+            let table = env::table_for_kind(kind);
             for candidate in candidates {
                 let display = candidate
                     .display
@@ -619,15 +652,23 @@ fn completion_source(
                 if !reference_matches(stripped, &candidate.key, &display) {
                     continue;
                 }
+                // All candidates here are one kind, so the kind word is not repeated on
+                // every row. Equal display names carry what differs instead.
+                let duplicate = project.as_deref().and_then(|project| {
+                    Key::new(candidate.key.clone())
+                        .ok()
+                        .and_then(|key| crate::display::duplicate_detail_for(project, table, &key))
+                });
                 let text = format!("@{}:{}", kind.name(), candidate.key);
-                items.push(
-                    BevelCompletionItem::new(display.clone(), CompletionKind::Field)
-                        .detail(detail.clone())
-                        .insert(text.clone())
-                        .match_text(format!("{text} {display}"))
-                        .image(env.icon(kind, &candidate.key))
-                        .replace_range(replace_start, replace_end),
-                );
+                let mut entry = BevelCompletionItem::new(display.clone(), CompletionKind::Field)
+                    .insert(text.clone())
+                    .match_text(format!("{text} {display}"))
+                    .image(env.icon(kind, &candidate.key))
+                    .replace_range(replace_start, replace_end);
+                if let Some(detail) = duplicate {
+                    entry = entry.detail(detail);
+                }
+                items.push(entry);
             }
         } else {
             for item in result.items {
@@ -891,13 +932,21 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         content,
     );
 
-    // Slim one-row editor header: title, format and the document's buttons.
-    let header = crate::shell::doc_header::build(ui, root, "", dialect_detail(dialect), 30);
-    let header_panel = header.panel;
-    let title_label_handle = header.title;
-    let dialect_label_handle = header.detail;
-    ui[title_label_handle].set_bounds(12, 7, 140, 17);
-    ui[dialect_label_handle].set_bounds(156, 8, 178, 15);
+    // Slim one-row editor header: one title (label + edit), format in grey, buttons right.
+    let header_panel = ui.add(
+        root,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Top)
+            .bounds(0, 0, 0, 30),
+    );
+    let title_label_handle = ui.add(
+        header_panel,
+        Label::new("Title:")
+            .show_accel_char(false)
+            .auto_size(false)
+            .bounds(12, 7, 34, 15),
+    );
     let title_edit = ui.add(
         header_panel,
         Edit::new(meta.title)
@@ -905,7 +954,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
             .accessible_name("Title")
             .hint("Display title; defaults to the questname in the source")
             .max_length(120)
-            .bounds(338, 4, 116, 21)
+            .bounds(52, 4, 240, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |text| {
@@ -916,18 +965,26 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
                 }
             }),
     );
+    let dialect_label_handle = ui.add(
+        header_panel,
+        Label::new(dialect_detail(dialect))
+            .show_accel_char(false)
+            .auto_size(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(304, 8, 170, 15),
+    );
     let translate_caption = match dialect {
         Dialect::Original => "Translate to EO+\u{2026}",
         Dialect::EoPlus => "Translate to Original\u{2026}",
     };
     let side_button = ui.add(
         header_panel,
-        Button::new("References")
+        Button::new("Used in This Quest")
             .toggle(true)
             .checked(prefs.visible.unwrap_or(false))
-            .accessible_name("Show or hide references panel")
-            .hint("Show or hide the states and references panel")
-            .bounds(458, 4, 86, 22)
+            .accessible_name("Show or hide the Used in This Quest panel")
+            .hint("Show or hide the states and Used in This Quest panel")
+            .bounds(494, 4, 126, 22)
             .on_click(Msg::Quest(QuestMsg::ToggleSide {
                 doc: doc_key.clone(),
             })),
@@ -935,7 +992,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let translate_button = ui.add(
         header_panel,
         Button::new(translate_caption)
-            .bounds(548, 4, 146, 22)
+            .bounds(628, 4, 122, 22)
             .on_click(Msg::Quest(QuestMsg::TranslateRequest {
                 doc: doc_key.clone(),
             })),
@@ -992,8 +1049,11 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     );
     ui.add(
         graph_toolbar,
-        Button::new("Zoom Out")
-            .bounds(6, 3, 76, 22)
+        Button::new("")
+            .image(eostudio::icons::image(eostudio::icons::Icon::ZoomOut))
+            .accessible_name("Zoom out")
+            .hint("Zoom out")
+            .bounds(6, 3, 24, 22)
             .on_click(Msg::Quest(QuestMsg::GraphZoom {
                 doc: doc_key.clone(),
                 factor: 1.0 / 1.25,
@@ -1001,8 +1061,11 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     );
     ui.add(
         graph_toolbar,
-        Button::new("Zoom In")
-            .bounds(86, 3, 70, 22)
+        Button::new("")
+            .image(eostudio::icons::image(eostudio::icons::Icon::ZoomIn))
+            .accessible_name("Zoom in")
+            .hint("Zoom in")
+            .bounds(34, 3, 24, 22)
             .on_click(Msg::Quest(QuestMsg::GraphZoom {
                 doc: doc_key.clone(),
                 factor: 1.25,
@@ -1010,8 +1073,11 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     );
     ui.add(
         graph_toolbar,
-        Button::new("Fit to Window")
-            .bounds(160, 3, 100, 22)
+        Button::new("")
+            .image(eostudio::icons::image(eostudio::icons::Icon::ZoomActual))
+            .accessible_name("Fit to Window")
+            .hint("Fit the state graph to the window (F)")
+            .bounds(62, 3, 24, 22)
             .on_click(Msg::Quest(QuestMsg::GraphFit {
                 doc: doc_key.clone(),
             })),
@@ -1021,16 +1087,18 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         Label::new("100%")
             .auto_size(false)
             .show_accel_char(false)
-            .bounds(268, 7, 64, 14),
+            .bounds(94, 7, 48, 14),
     );
-    ui.add(
-        graph_toolbar,
-        Label::new("Read-only overview \u{00b7} Drag to move, + and - to zoom")
+    let mut graph_hint =
+        Label::new("Read-only overview \u{00b7} Drag to move, + and \u{2212} to zoom")
             .auto_size(false)
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .bounds(340, 7, 380, 14),
-    );
+            .bounds(150, 7, 380, 14);
+    if let Ok(font) = bevel::Font::from_bytes(HINT_FONT) {
+        graph_hint = graph_hint.font(font).font_size(8);
+    }
+    ui.add(graph_toolbar, graph_hint);
     let graph_host = ui.add(
         graph_sheet,
         Panel::new().align(Align::Client).bounds(0, 0, 640, 200),
@@ -1231,8 +1299,10 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     };
     refresh_presentation(ui, &mut doc);
     sync_header(ui, &mut doc, &project);
+    layout_header(ui, &doc, 760);
     rebuild_graph(ui, &mut doc);
     apply_side_visibility(ui, &mut doc);
+    side::refresh_layout(ui, &mut doc.side);
     let mut document = Document::new(key.clone(), panel, None, None, None);
     document.quest = Some(doc);
     app.documents.push(document);
@@ -1316,15 +1386,9 @@ fn context_menu_items_for(
             .get(index)
             .cloned()
     {
+        let name = chip.display.clone();
         items.push(
-            MenuItem::new("&Open").on_click(Msg::Quest(QuestMsg::OpenReference {
-                doc: doc.clone(),
-                kind: chip.kind,
-                key: chip.key.clone(),
-            })),
-        );
-        items.push(
-            MenuItem::new("Go to &Definition")
+            MenuItem::new(format!("&Open {name}"))
                 .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
                 .on_click(Msg::Quest(QuestMsg::OpenReference {
                     doc: doc.clone(),
@@ -1332,17 +1396,22 @@ fn context_menu_items_for(
                     key: chip.key.clone(),
                 })),
         );
-        items.push(MenuItem::new("C&hange\u{2026}").on_click(Msg::Quest(
-            QuestMsg::ChangeReference {
-                doc: doc.clone(),
-                span_start: chip.span.start,
-                span_end: chip.span.end,
-                kind: chip.kind,
-                param: chip.param,
-            },
-        )));
         items.push(
-            MenuItem::new("Find &All Uses in This Quest").on_click(Msg::Quest(
+            MenuItem::new("C&hange\u{2026}")
+                .shortcut(bevel::Shortcut::new(
+                    bevel::Key::Enter,
+                    bevel::Modifiers::CTRL,
+                ))
+                .on_click(Msg::Quest(QuestMsg::ChangeReference {
+                    doc: doc.clone(),
+                    span_start: chip.span.start,
+                    span_end: chip.span.end,
+                    kind: chip.kind,
+                    param: chip.param,
+                })),
+        );
+        items.push(
+            MenuItem::new(format!("Find &All Uses of {name} in This Quest")).on_click(Msg::Quest(
                 QuestMsg::FindUses {
                     doc: doc.clone(),
                     kind: chip.kind,
@@ -1350,13 +1419,15 @@ fn context_menu_items_for(
                 },
             )),
         );
-        items.push(MenuItem::new("Show in Project &Tree").on_click(Msg::Quest(
-            QuestMsg::ShowInProjectTree {
-                doc: doc.clone(),
-                kind: chip.kind,
-                key: chip.key.clone(),
-            },
-        )));
+        items.push(
+            MenuItem::new(format!("Show {name} in Project &Tree")).on_click(Msg::Quest(
+                QuestMsg::ShowInProjectTree {
+                    doc: doc.clone(),
+                    kind: chip.kind,
+                    key: chip.key.clone(),
+                },
+            )),
+        );
     }
     let fixes: Vec<issues::QuestFix> = {
         let guard = issues.lock().unwrap_or_else(|error| error.into_inner());
@@ -2771,9 +2842,10 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                     let rect = ui
                         .widget_rect(quest.graph_canvas)
                         .unwrap_or_else(|| Rect::new(100, 100, 1, 1));
+                    let offset = client_offset(ui, app.form);
                     Rect::new(
-                        rect.x + event.position.x,
-                        rect.y + event.position.y + 12,
+                        rect.x + offset.x + event.position.x,
+                        rect.y + offset.y + event.position.y + 12,
                         1,
                         1,
                     )
@@ -2997,8 +3069,19 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
     }
 }
 
-pub(crate) fn reference_anchor(ui: &Ui<Msg>, quest: &QuestDoc, byte: usize) -> Rect {
-    pick::anchor_from_memo(ui, quest, byte)
+/// Translates a [`Ui::widget_rect`] (window-outer coordinates) by the offset that makes it
+/// relative to `form`'s client area, which popup and picker anchors expect.
+pub(crate) fn client_offset(ui: &Ui<Msg>, form: FormId) -> Point {
+    let client = ui.form_client_origin(form).unwrap_or_default();
+    let outer = ui
+        .form_rect(form)
+        .map(|rect| rect.origin())
+        .unwrap_or_default();
+    Point::new(outer.x - client.x, outer.y - client.y)
+}
+
+pub(crate) fn reference_anchor(ui: &Ui<Msg>, form: FormId, quest: &QuestDoc, byte: usize) -> Rect {
+    pick::anchor_from_memo(ui, form, quest, byte)
 }
 
 fn record_table_kind(kind: eostudio_quest::RefKind) -> &'static str {
@@ -3086,7 +3169,7 @@ fn change_at_caret(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         status::set_message(ui, app.status, "Place the caret on a reference");
         return;
     };
-    let anchor = reference_anchor(ui, quest, chip.span.start);
+    let anchor = reference_anchor(ui, app.form, quest, chip.span.start);
     pick::open_change(
         app,
         ui,
@@ -3204,6 +3287,7 @@ fn sync_side_width(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         };
         if measured != quest.side.width {
             quest.side.width = measured;
+            side::refresh_layout(ui, &mut quest.side);
             true
         } else {
             false
@@ -3384,10 +3468,11 @@ fn handle_used_action(
                 return;
             };
             let tree = quest.side.used_tree;
+            let offset = client_offset(ui, app.form);
             let anchor = ui
                 .widget_rect(tree)
                 .map_or(Rect::new(100, 100, 1, 1), |rect| {
-                    Rect::new(rect.x + 24, rect.y + 24, 1, 1)
+                    Rect::new(rect.x + offset.x + 24, rect.y + offset.y + 24, 1, 1)
                 });
             pick::open_replace_all(app, ui, key, kind, &target, anchor);
         }
@@ -3425,7 +3510,7 @@ fn choice_fix_anchor(app: &App, ui: &Ui<Msg>, key: &DocKey, start: usize) -> Rec
         .iter()
         .find(|document| &document.key == key)
         .and_then(|document| document.quest.as_ref())
-        .map(|quest| reference_anchor(ui, quest, start))
+        .map(|quest| reference_anchor(ui, app.form, quest, start))
         .unwrap_or(Rect::new(100, 100, 1, 1))
 }
 
@@ -3462,15 +3547,21 @@ fn quick_fix_at_caret(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         apply_fix(app, ui, key, fixes.into_iter().next().expect("one fix"));
         return;
     }
-    // Show the fixes at the caret like Visual Studio's light-bulb menu.
+    // Show the fixes directly under the caret's line (flipping above when there is no room).
     let char_index = ui[quest.memo].caret();
     let widget = ui
         .widget_rect(quest.memo)
         .unwrap_or_else(|| Rect::new(100, 100, 1, 1));
+    let offset = client_offset(ui, app.form);
     let caret = ui[quest.memo]
         .caret_rect_at(char_index)
         .unwrap_or_else(|| Rect::new(0, 0, 1, 16));
-    let point = Point::new(widget.x + caret.x, widget.y + caret.y + caret.height + 2);
+    let anchor = Rect::new(
+        widget.x + offset.x + caret.x,
+        widget.y + offset.y + caret.y,
+        1,
+        caret.height,
+    );
     let mut menu = bevel::Menu::new();
     let doc = key.clone();
     for fix in fixes {
@@ -3489,7 +3580,7 @@ fn quick_fix_at_caret(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         };
         menu = menu.item(bevel::MenuItem::new(fix.title).on_click(message));
     }
-    ui.popup_menu(app.form, menu, point);
+    ui.popup_menu_below(app.form, menu, anchor);
 }
 
 fn apply_fix(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, fix: issues::QuestFix) {
@@ -3539,6 +3630,9 @@ fn toggle_side(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     {
         quest.side.width = measured;
     }
+    if let Some(quest) = app.documents[index].quest.as_mut() {
+        side::refresh_layout(ui, &mut quest.side);
+    }
     let prefs = app.documents[index]
         .quest
         .as_ref()
@@ -3581,6 +3675,8 @@ fn handle_resize(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, width: i32, _hei
     if quest.side.visible != before {
         ui.relayout(app.form);
     }
+    layout_header(ui, quest, width);
+    side::refresh_layout(ui, &mut quest.side);
     if changed {
         let current = quest.side.width;
         let measured = ui
@@ -3590,6 +3686,7 @@ fn handle_resize(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, width: i32, _hei
             .unwrap_or(current);
         if quest.side.visible && measured != current {
             quest.side.width = measured;
+            side::refresh_layout(ui, &mut quest.side);
         }
     }
 }

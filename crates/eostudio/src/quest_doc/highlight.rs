@@ -250,6 +250,8 @@ pub struct ChipRef {
     pub kind: RefKind,
     pub key: String,
     pub param: ParamType,
+    /// The record's display name shown in the chip and named in its menu.
+    pub display: String,
 }
 
 /// Builds the chips for resolved symbolic references and the metadata the app maps back to
@@ -292,6 +294,7 @@ pub fn chips(
             kind: occurrence.kind,
             key: occurrence.key.clone(),
             param: occurrence.param,
+            display: label,
         });
     }
     (chips, refs)

@@ -101,6 +101,7 @@ pub struct UsedRecordSummary {
 pub struct QuestSide {
     pub panel: Handle<Panel>,
     pub splitter: Handle<Splitter>,
+    pub states_group: Handle<GroupBox>,
     pub states_list: Handle<ListView<Msg>>,
     pub used_tree: Handle<TreeView<Msg>>,
     pub visible: bool,
@@ -211,10 +212,11 @@ pub fn build(
             .min_size(120)
             .visible(false),
     );
-    let _ = (states_group, used_group);
+    let _ = used_group;
     QuestSide {
         panel,
         splitter,
+        states_group,
         states_list,
         used_tree,
         visible: false,
@@ -289,6 +291,42 @@ fn sync_states(
     if ui[side.states_list].selection() != selected {
         ui[side.states_list].select(selected);
     }
+    refresh_layout(ui, side);
+}
+
+/// Sizes the states group to its rows (up to a third of the panel) and fills the list width.
+/// The rest of the panel is left to "Used in This Quest".
+pub fn refresh_layout(ui: &mut Ui<Msg>, side: &mut QuestSide) {
+    let Some(panel_rect) = ui.widget_rect(side.panel) else {
+        return;
+    };
+    if panel_rect.height <= 0 || !ui[side.panel].is_visible() {
+        return;
+    }
+    let metrics = ui.theme_metrics();
+    let border = metrics.field_border.max(0);
+    let text_height = ui.text_size("0", false).height.max(1);
+    let row_height = crate::list_style::TEXT_ROW_HEIGHT;
+    let rows = side.states.len().max(1) as i32;
+    let chrome = text_height + 4;
+    let desired_list = rows * row_height + 2 * border;
+    let desired = chrome + desired_list;
+    let max_height = (panel_rect.height / 3).max(chrome + row_height + 2 * border);
+    let height = desired.min(max_height);
+    let list_height = (height - chrome).max(0);
+    let scrolls = desired_list > list_height;
+    let width = panel_rect.width.max(120);
+    ui[side.states_group].set_bounds(0, 0, width, height);
+    let list_width = (width - 4).max(0);
+    let usable = (list_width
+        - 2 * border
+        - if scrolls {
+            metrics.scrollbar_size.max(0)
+        } else {
+            0
+        })
+    .max(120);
+    ui[side.states_list].set_column_width(0, usable);
 }
 
 fn sync_used(
@@ -305,11 +343,13 @@ fn sync_used(
     side.nodes.clear();
     side.records.clear();
 
-    // Group occurrences by kind and key, preserving the kind order.
-    let mut by_kind: BTreeMap<usize, BTreeMap<String, Vec<&RefOccurrence>>> = BTreeMap::new();
+    // Group occurrences by kind and key, preserving the kind order. The kind name keeps
+    // kinds that share an order bucket apart.
+    let mut by_kind: BTreeMap<(usize, &'static str), BTreeMap<String, Vec<&RefOccurrence>>> =
+        BTreeMap::new();
     for occurrence in occurrences {
         by_kind
-            .entry(refs::kind_order(occurrence.kind))
+            .entry((refs::kind_order(occurrence.kind), occurrence.kind.name()))
             .or_default()
             .entry(occurrence.key.clone())
             .or_default()
@@ -319,7 +359,7 @@ fn sync_used(
     let tree = side.used_tree;
     ui[tree].clear();
     let mut images = ImageList::new(16, 16);
-    let mut generic_images: HashMap<usize, usize> = HashMap::new();
+    let mut generic_images: HashMap<&'static str, usize> = HashMap::new();
 
     if by_kind.is_empty() {
         let node = ui[tree].add_root(TreeNode::new("No references in this quest").dimmed(true));
@@ -329,8 +369,7 @@ fn sync_used(
     }
 
     let mut group_nodes: Vec<(usize, String, RefKind)> = Vec::new();
-    for (kind_order, keys) in &by_kind {
-        let _ = kind_order;
+    for ((order, _), keys) in &by_kind {
         let kind = keys
             .values()
             .next()
@@ -339,19 +378,19 @@ fn sync_used(
         let Some(kind) = kind else {
             continue;
         };
-        let order = refs::kind_order(kind);
+        let order = *order;
         group_nodes.push((order, refs::kind_plural(kind), kind));
     }
     group_nodes.sort_by_key(|(order, _, _)| *order);
 
     let mut tree_nodes: Vec<(String, NodeId, bool)> = Vec::new();
     for (order, group_caption, kind) in group_nodes {
-        let generic = match generic_images.get(&order) {
+        let generic = match generic_images.get(kind.name()) {
             Some(index) => *index,
             None => {
                 let image = env.icon(kind, "");
                 let index = images.push(image);
-                generic_images.insert(order, index);
+                generic_images.insert(kind.name(), index);
                 index
             }
         };
@@ -365,7 +404,7 @@ fn sync_used(
         side.nodes.insert(group_node, UsedNode::Group(kind));
         tree_nodes.push((group_key.clone(), group_node, true));
 
-        let Some(keys) = by_kind.get(&order) else {
+        let Some(keys) = by_kind.get(&(order, kind.name())) else {
             continue;
         };
         let mut records: Vec<(bool, String, String, Vec<&RefOccurrence>)> = keys
@@ -402,8 +441,24 @@ fn sync_used(
             });
             let icon = images.push(env.icon(kind, &key));
             let count = places.len();
+            let duplicate = if known {
+                eostudio_core::keys::Key::new(key.clone())
+                    .ok()
+                    .and_then(|key| {
+                        crate::display::duplicate_detail_for(
+                            env.project(),
+                            super::env::table_for_kind(kind),
+                            &key,
+                        )
+                    })
+            } else {
+                None
+            };
             let caption = if known {
-                display.clone()
+                match duplicate {
+                    Some(detail) => format!("{display} \u{2014} {detail}"),
+                    None => display.clone(),
+                }
             } else {
                 format!("{key} (missing)")
             };
@@ -411,7 +466,7 @@ fn sync_used(
             let record_key = format!("record:{}:{key}", kind.name());
             let record_node = ui[tree].add_child(
                 group_node,
-                TreeNode::new(caption)
+                TreeNode::new(caption.clone())
                     .key(&record_key)
                     .detail(detail)
                     .image(icon)
@@ -420,7 +475,7 @@ fn sync_used(
                     .hint(if known {
                         format!(
                             "{} · {} {}",
-                            display,
+                            caption,
                             count,
                             if count == 1 { "use" } else { "uses" }
                         )

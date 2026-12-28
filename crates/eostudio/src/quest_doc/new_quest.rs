@@ -94,6 +94,26 @@ fn state_name(dialect: Dialect, name: &str) -> String {
 }
 
 /// Builds the quest source for `point` in `dialect`.
+///
+/// The flows follow how the servers execute quests:
+/// - Talking to a quest NPC shows the current state's `AddNpcText`/`AddNpcInput`
+///   pages (`eo-verity/server/src/game/Packets.cpp:5486-5526`;
+///   `etheos/src/handlers/Quest.cpp:41-48,62-75`; `etheos/src/quest.cpp:416-434`).
+/// - A dialog OK triggers `TalkedToNpc` and a link triggers `InputNpc`
+///   (`eo-verity/client/game-0.3.29k/Packetoperations.cpp:646-667`,
+///   `eo-verity/server/src/game/Packets.cpp:5383-5393`;
+///   `etheos/src/handlers/Quest.cpp:157-181`, `etheos/src/quest.cpp:1049-1063`).
+/// - Entering a state runs its actions (`ShowHint`, `RemoveItem`, `GiveItem`, `End`, ...)
+///   immediately (`eo-verity/server/src/game/Packets.cpp:6951-7041,7060-7085`;
+///   `etheos/src/eoplus/context.cpp:40-128`, `etheos/src/quest.cpp:439-550`).
+/// - `GotItems` and `KilledNpcs` are checked on inventory changes and kills
+///   (`eo-verity/server/src/game/Packets.cpp:6849-6908`;
+///   `etheos/src/quest.cpp:1095-1107`, `etheos/src/character.cpp:880-930`).
+///
+/// So text is only seen when the player talks to the NPC in that state, and a state whose
+/// action is `End()` closes the quest before any text in it can be read. The Deliver
+/// template therefore talks to one NPC to accept, waits for the items, talks to the same
+/// NPC again to hear thanks, and only then removes the items and ends.
 pub fn template(dialect: Dialect, point: QuestStartingPoint, input: &TemplateInput) -> String {
     let title = if input.title.trim().is_empty() {
         "New Quest"
@@ -123,6 +143,7 @@ pub fn template(dialect: Dialect, point: QuestStartingPoint, input: &TemplateInp
     };
     let amount = input.amount.max(1);
     let begin = state_name(dialect, "Begin");
+    let collect = state_name(dialect, "Collect");
     let deliver = state_name(dialect, "Deliver");
     let done = state_name(dialect, "Done");
 
@@ -134,7 +155,7 @@ pub fn template(dialect: Dialect, point: QuestStartingPoint, input: &TemplateInp
         }
         QuestStartingPoint::Talk => {
             out.push_str(&format!(
-                "state {begin}\n{{\n\tdesc \"Talk to {npc_label}\"\n\taction AddNpcText(@npc:{npc_key}, \"Hello. I have a task for you.\")\n\taction AddNpcInput(@npc:{npc_key}, 1, \"What do you need?\")\n\trule InputNpc(1) goto {done}\n}}\n\nstate {done}\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
+                "state {begin}\n{{\n\tdesc \"Talk to {npc_label}\"\n\taction AddNpcText(@npc:{npc_key}, \"Hello. I have a task for you.\")\n\taction AddNpcInput(@npc:{npc_key}, 1, \"I can help.\")\n\trule TalkedToNpc(@npc:{npc_key}) goto {done}\n\trule InputNpc(1) goto {done}\n}}\n\nstate {done}\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
             ));
         }
         QuestStartingPoint::Kill => {
@@ -149,7 +170,10 @@ pub fn template(dialect: Dialect, point: QuestStartingPoint, input: &TemplateInp
         }
         QuestStartingPoint::Deliver => {
             out.push_str(&format!(
-                "state {begin}\n{{\n\tdesc \"Talk to {npc_label}\"\n\taction AddNpcText(@npc:{npc_key}, \"Please bring me {amount} \u{00d7} {item_label}.\")\n\taction AddNpcInput(@npc:{npc_key}, 1, \"I will bring them.\")\n\trule InputNpc(1) goto {deliver}\n}}\n\nstate {deliver}\n{{\n\tdesc \"Deliver {amount} \u{00d7} {item_label} to {npc_label}\"\n\trule GotItems(@item:{item_key}, {amount}) goto {done}\n}}\n\nstate {done}\n{{\n\tdesc \"Delivery complete\"\n\taction RemoveItem(@item:{item_key}, {amount})\n\taction AddNpcText(@npc:{npc_key}, \"Thank you!\")\n\taction End()\n}}\n"
+                "state {begin}\n{{\n\tdesc \"Talk to {npc_label}\"\n\taction AddNpcText(@npc:{npc_key}, \"Please bring me {amount} \u{00d7} {item_label}.\")\n\taction AddNpcInput(@npc:{npc_key}, 1, \"I will bring them.\")\n\trule TalkedToNpc(@npc:{npc_key}) goto {collect}\n\trule InputNpc(1) goto {collect}\n}}\n\n\
+state {collect}\n{{\n\tdesc \"Collect {amount} \u{00d7} {item_label}\"\n\taction ShowHint(\"Bring {amount} \u{00d7} {item_label} to {npc_label}.\")\n\trule GotItems(@item:{item_key}, {amount}) goto {deliver}\n}}\n\n\
+state {deliver}\n{{\n\tdesc \"Return to {npc_label}\"\n\taction AddNpcText(@npc:{npc_key}, \"Thank you for bringing me {amount} \u{00d7} {item_label}!\")\n\trule TalkedToNpc(@npc:{npc_key}) goto {done}\n}}\n\n\
+state {done}\n{{\n\tdesc \"Delivery complete\"\n\taction RemoveItem(@item:{item_key}, {amount})\n\taction End()\n}}\n"
             ));
         }
     }

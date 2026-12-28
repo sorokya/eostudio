@@ -163,8 +163,8 @@ pub fn kind_singular(kind: RefKind) -> String {
     }
 }
 
-/// A stable sort order for the panel's groups: NPCs, Items, Maps, Classes, Spells, then
-/// any new kind the language core adds.
+/// A stable sort order for the panel's groups: NPCs, Items, Maps, Classes, Spells,
+/// Quests, then any new kind the language core adds.
 pub fn kind_order(kind: RefKind) -> usize {
     match kind.name() {
         "npc" => 0,
@@ -172,6 +172,7 @@ pub fn kind_order(kind: RefKind) -> usize {
         "map" => 2,
         "class" => 3,
         "spell" => 4,
-        _ => 5,
+        "quest" => 5,
+        _ => 6,
     }
 }

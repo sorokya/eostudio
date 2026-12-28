@@ -178,11 +178,17 @@ impl QuestEnvData {
         let project = self.project_arc()?;
         let key = core_key(key)?;
         let table = table_for_kind(kind);
-        let text = if kind.name() == "map" {
+        let mut text = if kind.name() == "map" {
             crate::tooltips::map_tooltip(&project, &key)
         } else {
             crate::tooltips::record_tooltip(&project, None, table, &key)
         };
+        if let Some(detail) = crate::display::duplicate_detail_for(&project, table, &key) {
+            text = match text.split_once('\n') {
+                Some((first, rest)) => format!("{first} \u{2014} {detail}\n{rest}"),
+                None => format!("{text} \u{2014} {detail}"),
+            };
+        }
         let tooltip = bevel::Tooltip::new(text);
         let Some(source) = self.bitmaps.as_ref() else {
             return Some(tooltip);
@@ -247,6 +253,11 @@ pub struct QuestEnvView<'a> {
 }
 
 impl QuestEnvView<'_> {
+    /// The live project behind this lookup data, for display details.
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
     /// The icon for a reference: the decoded record icon when available, otherwise
     /// the generic table icon for its kind.
     pub fn icon(&self, kind: RefKind, key: &str) -> Image {
