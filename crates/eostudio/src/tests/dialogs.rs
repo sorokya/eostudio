@@ -814,6 +814,34 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
     settle(&mut h);
     assert!(h.app().coord_picker.is_none());
 
+    // Preview Outfit dialog beside the item preview.
+    h.send(Msg::Preview(crate::msg::PreviewMsg::ItemOutfitOpen {
+        doc: item_doc.clone(),
+    }));
+    settle(&mut h);
+    let form = h
+        .app()
+        .outfit_dialog
+        .as_ref()
+        .map(|dialog| dialog.form)
+        .expect("Preview Outfit dialog opens");
+    check_dialog(&mut h, "Preview Outfit", form);
+    check_and_escape(&mut h, "Preview Outfit");
+    assert!(h.app().outfit_dialog.is_none());
+
+    // Compare With record picker for the open record.
+    h.send(Msg::Compare(crate::msg::CompareMsg::PickFromActive));
+    settle(&mut h);
+    let form = h
+        .app()
+        .compare_pick
+        .as_ref()
+        .map(|picker| picker.form)
+        .expect("Compare With dialog opens");
+    check_dialog(&mut h, "Compare With", form);
+    check_and_escape(&mut h, "Compare With");
+    assert!(h.app().compare_pick.is_none());
+
     // Smart graphic picker from an item's graphic field.
     let graphic_item = m47_v1_sorted_keys(&project, "items")
         .into_iter()
