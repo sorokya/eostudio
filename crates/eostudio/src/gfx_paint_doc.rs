@@ -2379,6 +2379,30 @@ fn sync_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, project: &Proje
             ui[toolbar.layer].set_hint(hint);
         }
     }
+    let width = doc.client_size.0;
+    if width > 0 {
+        layout_client_toolbar(ui, doc, width);
+    }
+}
+
+fn client_place_caption(doc: &GfxPaintDocument) -> String {
+    let project = &doc.project_arc;
+    let Some(place) = doc.client_state.resolved_place(project) else {
+        return String::new();
+    };
+    let Some(schema) = project.map_schema() else {
+        return String::new();
+    };
+    let name = project
+        .map_documents
+        .get(&place.map)
+        .map(|map| eostudio_core::map_model::map_display_name(&place.map, map, schema))
+        .unwrap_or_default();
+    if name.is_empty() {
+        format!("({}, {})", place.x, place.y)
+    } else {
+        format!("{name} ({}, {})", place.x, place.y)
+    }
 }
 
 fn apply_client_update(
@@ -2404,13 +2428,24 @@ fn apply_client_update(
 
 fn refresh_client_view(
     ui: &mut Ui<Msg>,
-    doc: &GfxPaintDocument,
+    doc: &mut GfxPaintDocument,
     project: &Project,
     source: &AppBitmapSource,
 ) {
     let outfit = source.project_outfit();
     let viewport = doc.client_view;
-    if let Some(subject) = client_subject(doc, project) {
+    let subject = client_subject(doc, project);
+    let subject_layer = match &subject {
+        Some(ClientSubject::MapGraphic { file, .. }) => {
+            client_view::resolved_layer(project, file, doc.client_state.layer.as_deref())
+                .map(|(_, layer)| layer.key.clone())
+        }
+        _ => None,
+    };
+    if doc.client_state.subject_layer != subject_layer {
+        doc.client_state.subject_layer = subject_layer;
+    }
+    if let Some(subject) = subject {
         let painted = client_painted_bitmap(doc);
         if let Some(job) = doc
             .client_state
@@ -2448,7 +2483,7 @@ fn refresh_client_view(
 /// Refreshes the live Client View (outfit changes, frame switches and edits).
 pub(crate) fn refresh_paint_preview(
     ui: &mut Ui<Msg>,
-    doc: &GfxPaintDocument,
+    doc: &mut GfxPaintDocument,
     project: &Project,
     source: &AppBitmapSource,
 ) {
@@ -3261,10 +3296,58 @@ fn layout_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, width: i32) {
     let shared = doc.client_layer_available;
     let layer_w = if shared { 16 } else { 0 };
     let icon_count = 11;
-    let icon_w = ((width - layer_w - 24) / icon_count).clamp(14, 18);
-    let zoom_w = (width - layer_w - icon_w * icon_count).clamp(24, 40);
-    let total = icon_w * icon_count + zoom_w + layer_w;
-    let mut x = ((width - total) / 2).max(0);
+    let default_icon_w = ((width - layer_w - 24) / icon_count).clamp(14, 18);
+    let default_zoom_w = (width - layer_w - default_icon_w * icon_count).clamp(24, 40);
+    // The map button names the map and coordinates when there is room; in a
+    // narrow view it keeps only the map icon. Try the normal size first, then
+    // tighten icon spacing and finally the zoom field to keep the text.
+    let caption = client_place_caption(doc);
+    let gap = 4;
+    let padding = 4;
+    let icon = 16;
+    let text_w = if caption.is_empty() {
+        0
+    } else {
+        ui.text_size(&caption, false).width
+    };
+    let mut icon_w = default_icon_w;
+    let mut zoom_w = default_zoom_w;
+    let mut place_w = default_icon_w;
+    let mut shown = String::new();
+    if text_w > 0 {
+        let mut fitted = false;
+        for candidate_icon in [
+            default_icon_w,
+            16.clamp(default_icon_w.min(14), default_icon_w),
+            14,
+        ] {
+            if candidate_icon > default_icon_w || candidate_icon < 14 {
+                continue;
+            }
+            let candidate_place = (icon + gap + text_w + padding).max(candidate_icon);
+            let spare = width - layer_w - candidate_icon * icon_count - zoom_w;
+            if candidate_place - candidate_icon <= spare {
+                icon_w = candidate_icon;
+                place_w = candidate_place;
+                shown = caption.clone();
+                fitted = true;
+                break;
+            }
+            let min_zoom = 24;
+            let spare = width - layer_w - candidate_icon * icon_count - min_zoom;
+            if candidate_place - candidate_icon <= spare {
+                icon_w = candidate_icon;
+                zoom_w = min_zoom;
+                place_w = candidate_place;
+                shown = caption.clone();
+                fitted = true;
+                break;
+            }
+        }
+        let _ = fitted;
+    }
+    // The toolbar starts at the left, above the picture.
+    let mut x = 0;
     let mut place = |ui: &mut Ui<Msg>, handle: Handle<Button<Msg>>, w: i32| {
         ui[handle].set_bounds(x, 1, w, CLIENT_TOOLBAR_HEIGHT - 2);
         x += w;
@@ -3278,7 +3361,11 @@ fn layout_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, width: i32) {
     for handle in doc.client_toolbar.directions {
         place(ui, handle, icon_w);
     }
-    place(ui, doc.client_toolbar.place, icon_w);
+    let map_button = doc.client_toolbar.place;
+    if ui[map_button].caption() != shown {
+        ui[map_button].set_caption(shown);
+    }
+    place(ui, map_button, place_w);
     place(ui, doc.client_toolbar.random, icon_w);
     let layer = doc.client_toolbar.layer;
     ui[layer].set_visible(shared);

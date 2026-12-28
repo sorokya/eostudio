@@ -87,6 +87,12 @@ fn spec_kind(spec: Option<i32>) -> CellKind {
     CellKind::Open
 }
 
+/// Whether a player can stand on a tile with the stored `spec` (warp source
+/// tiles are handled by the caller and are always open).
+pub(crate) fn player_standable(spec: Option<i32>) -> bool {
+    matches!(spec_kind(spec), CellKind::Open | CellKind::NpcsBlocked)
+}
+
 fn warp_source_tiles(map: &CoreMapDocument, schema: &Schema) -> HashSet<(i32, i32)> {
     let Some(layer) = entity_layer_by_role(schema, "warp") else {
         return HashSet::new();

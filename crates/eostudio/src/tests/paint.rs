@@ -5977,3 +5977,312 @@ fn gender_for_file(file: &str) -> eostudio_render::Gender {
         eostudio_render::Gender::Female
     }
 }
+
+#[test]
+fn r7_client_view_draws_only_graphic_layers_and_the_subject() {
+    use eostudio_core::map_model::{
+        entity_layer_by_role, entity_layer_records, graphic_cell, layer_fill_tile,
+    };
+    use std::collections::BTreeSet;
+
+    let Some((h, _temp, _hooks, project)) = g1_import_project("r7-client-view-only-graphics")
+    else {
+        eprintln!(
+            "skipping r7_client_view_draws_only_graphic_layers_and_the_subject: test data is missing"
+        );
+        return;
+    };
+    let schema = project.map_schema().expect("map schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let spawn_def = entity_layer_by_role(&schema, "npc_spawn").expect("npc spawn layer");
+    // A map with real NPC spawns, viewed on one of its spawn tiles.
+    let (map_key, spawn_tile) = project
+        .map_documents
+        .iter()
+        .find_map(|(key, map)| {
+            entity_layer_records(map, &spawn_def.key)
+                .iter()
+                .find_map(|record| entity_coord(&spawn_def.fields, record))
+                .map(|tile| (key.clone(), tile))
+        })
+        .expect("a map with an NPC spawn");
+    let map = project.map_documents.get(&map_key).expect("spawn map");
+    assert!(
+        map_schema.graphic_layers.iter().any(|layer| {
+            let value = graphic_cell(map, &layer.key, spawn_tile.0, spawn_tile.1)
+                .unwrap_or_else(|| layer_fill_tile(map, layer));
+            value >= 1
+        }),
+        "the spawn tile has at least one drawn graphic layer"
+    );
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let mut view = crate::client_view::ClientView::new();
+    view.place = Some(crate::client_view::ClientPlace {
+        map: map_key.clone(),
+        x: spawn_tile.0,
+        y: spawn_tile.1,
+    });
+    let subject = crate::client_view::ClientSubject::Body {
+        skin: 0,
+        gender: eostudio_render::Gender::Female,
+        direction: eostudio_render::Direction::Down,
+        action: eostudio_render::CharacterAction::Stand,
+        frame: 0,
+    };
+    let outfit = source.project_outfit();
+    let scene = view.build_scene(&project, &source, &subject, &outfit).scene;
+    let mut allowed: BTreeSet<u16> = map_schema
+        .graphic_layers
+        .iter()
+        .filter_map(|layer| gfx_lib::library_number(&layer.gfx).and_then(|n| u16::try_from(n).ok()))
+        .collect();
+    allowed.insert(eostudio_render::CHARACTER_CELL_GFX);
+    let unexpected: Vec<_> = scene
+        .sprites
+        .iter()
+        .map(|sprite| (sprite.src.gfx, sprite.src.id))
+        .filter(|(gfx, _)| !allowed.contains(gfx))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "only schema graphic layers and the subject may draw; unexpected sprites: {unexpected:?}"
+    );
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
+        "the subject character is drawn"
+    );
+}
+
+#[test]
+fn r7_client_view_places_are_good_tiles_on_best_warp_map() {
+    use eostudio_core::map_model::{
+        entity_layer_by_role, entity_layer_records, graphic_cell, layer_fill_tile, map_tile_size,
+    };
+    use eostudio_core::schema::DrawPass;
+
+    let Some((_h, _temp, _hooks, project)) = g1_import_project("r7-client-view-good-places") else {
+        eprintln!(
+            "skipping r7_client_view_places_are_good_tiles_on_best_warp_map: test data is missing"
+        );
+        return;
+    };
+    let schema = project.map_schema().expect("map schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let ground = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.pass == DrawPass::Ground)
+        .expect("ground layer");
+    let hiding: Vec<_> = map_schema
+        .graphic_layers
+        .iter()
+        .filter(|layer| matches!(layer.gfx.as_str(), "gfx004" | "gfx006" | "gfx007"))
+        .collect();
+    let ground_at = |map: &eostudio_core::map_model::MapDocument, x: i32, y: i32| -> i32 {
+        graphic_cell(map, &ground.key, x, y).unwrap_or_else(|| layer_fill_tile(map, ground))
+    };
+    let good_tile = |place: &crate::client_view::ClientPlace| -> bool {
+        let Some(map) = project.map_documents.get(&place.map) else {
+            return false;
+        };
+        let (w, h) = map_tile_size(map, &schema);
+        if place.x < 0 || place.y < 0 || place.x >= w || place.y >= h {
+            return false;
+        }
+        if ground_at(map, place.x, place.y) <= 0 {
+            return false;
+        }
+        let drawn = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|(x, y)| ground_at(map, *x, *y) > 0)
+            .count();
+        if drawn < 200 {
+            return false;
+        }
+        if w >= 17 {
+            for dx in 1..=8 {
+                if ground_at(map, place.x - dx, place.y) <= 0
+                    || ground_at(map, place.x + dx, place.y) <= 0
+                {
+                    return false;
+                }
+            }
+        }
+        if h >= 17 {
+            for dy in 1..=8 {
+                if ground_at(map, place.x, place.y - dy) <= 0
+                    || ground_at(map, place.x, place.y + dy) <= 0
+                {
+                    return false;
+                }
+            }
+        }
+        for (fx, fy) in [(1, 0), (0, 1), (1, 1)] {
+            let (tx, ty) = (place.x + fx, place.y + fy);
+            if tx < 0 || ty < 0 || tx >= w || ty >= h {
+                continue;
+            }
+            if hiding
+                .iter()
+                .any(|layer| graphic_cell(map, &layer.key, tx, ty).unwrap_or(0) >= 1)
+            {
+                return false;
+            }
+        }
+        let overlay = crate::map_edit::walkability::compute(&project, &place.map, &schema);
+        !overlay.cells.iter().any(|(tile, kind)| {
+            *tile == (place.x, place.y) && *kind == eostudio_render::map::WalkabilityKind::Blocked
+        })
+    };
+    let default = crate::client_view::default_place(&project).expect("a default place");
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        let _ = crate::client_view::default_place(&project);
+    }
+    let per_call_ms = started.elapsed().as_secs_f64() * 1000.0 / 10.0;
+    eprintln!("default_place per call: {per_call_ms:.3} ms");
+    assert!(
+        per_call_ms < 20.0,
+        "default_place stays fast after the first call: {per_call_ms:.3} ms"
+    );
+    let warp_def = entity_layer_by_role(&schema, "warp").expect("warp layer");
+    let warp_counts: Vec<usize> = project
+        .map_documents
+        .values()
+        .map(|map| entity_layer_records(map, &warp_def.key).len())
+        .collect();
+    if warp_counts.iter().any(|count| *count > 0) {
+        let best = *warp_counts.iter().max().unwrap_or(&0);
+        let default_wars = project
+            .map_documents
+            .get(&default.map)
+            .map(|map| entity_layer_records(map, &warp_def.key).len())
+            .unwrap_or(0);
+        assert_eq!(
+            default_wars, best,
+            "default place comes from the map with the most warp connections"
+        );
+    }
+    assert!(
+        good_tile(&default),
+        "default place is a good sample tile: {default:?}"
+    );
+    for seed in 0..10u64 {
+        let place = crate::client_view::random_place(&project, Some(&default), seed)
+            .expect("a random place");
+        assert_ne!(place, default, "random never repeats the current tile");
+        assert!(
+            good_tile(&place),
+            "random place {place:?} for seed {seed} is a good sample tile"
+        );
+    }
+}
+
+#[test]
+fn r7_client_view_wall_roof_object_places_fit_their_layer() {
+    use eostudio_core::map_model::graphic_cell;
+
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-layer-place")
+    else {
+        eprintln!(
+            "skipping r7_client_view_wall_roof_object_places_fit_their_layer: test data is missing"
+        );
+        return;
+    };
+    for file in ["gfx004", "gfx006", "gfx007"] {
+        let Some(entry) = gfx_lib::group_entries(file, &project.gfx_ids(file))
+            .into_iter()
+            .find(|entry| entry.id >= 101)
+        else {
+            continue;
+        };
+        let key = open_paint(&mut h, file, entry.id);
+        let _ = h.render();
+        let place = paint_doc(&h, &key)
+            .client_state
+            .resolved_place(&project)
+            .unwrap_or_else(|| panic!("{file}: a sample place"));
+        let chosen = paint_doc(&h, &key).client_state.layer.clone();
+        let (_, layer) = crate::client_view::resolved_layer(&project, file, chosen.as_deref())
+            .unwrap_or_else(|| panic!("{file}: a map layer"));
+        let map = project
+            .map_documents
+            .get(&place.map)
+            .expect("place map exists");
+        assert!(
+            graphic_cell(map, &layer.key, place.x, place.y).unwrap_or(0) >= 1,
+            "{file} places on {} ({}, {}) where its layer {} is already used",
+            place.map,
+            place.x,
+            place.y,
+            layer.key
+        );
+    }
+}
+
+#[test]
+fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
+    let Some((mut h, _temp, _hooks, project)) =
+        g1_import_project("r7-client-view-toolbar-place-text")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_toolbar_shows_place_text_and_starts_left: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1920, 1080);
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let _ = h.render();
+    let place = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("default place");
+    let schema = project.map_schema().expect("map schema");
+    let map = project.map_documents.get(&place.map).expect("sample map");
+    let name = eostudio_core::map_model::map_display_name(&place.map, map, schema);
+    let expected = format!("{name} ({}, {})", place.x, place.y);
+    let button = h
+        .find::<Button<Msg>>("Map and Coordinates")
+        .expect("map button");
+    assert_eq!(
+        h.ui()[button].caption(),
+        expected,
+        "the map button shows the map name and coordinates when there is room"
+    );
+    let rect = h.widget_rect(button).expect("map button visible");
+    let panel = h
+        .widget_rect(paint_doc(&h, &key).client_view)
+        .expect("client view");
+    assert!(
+        rect.x < panel.x + panel.width / 3,
+        "the Client View toolbar starts at the left, above the picture: {rect:?} in {panel:?}"
+    );
+    // In a narrow view only the icon remains.
+    h.ui().set_form_size(form, 760, 600);
+    let _ = h.render();
+    let _ = h.render();
+    let button = h
+        .find::<Button<Msg>>("Map and Coordinates")
+        .expect("map button after resize");
+    assert_eq!(
+        h.ui()[button].caption(),
+        "",
+        "a narrow toolbar keeps only the map icon"
+    );
+    let rect = h
+        .widget_rect(button)
+        .expect("map button visible after resize");
+    assert!(
+        rect.width <= 18,
+        "narrow map button is just the icon: {rect:?}"
+    );
+}
