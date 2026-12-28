@@ -5432,10 +5432,27 @@ impl UndoStack {
     /// With `coalesce` set, consecutive scalar [`Command::SetValue`] edits to
     /// the same field (where the new edit starts from the previous value) merge
     /// into one undo step, as a typing burst should.
-    pub fn push(&mut self, command: Command, coalesce: bool) {
+    pub fn push(&mut self, mut command: Command, coalesce: bool) {
         // A new edit discards the redo branch.
         self.entries.retain(|entry| entry.applied);
         if coalesce {
+            let schema_merged = if let Some(last) = self.entries.last_mut()
+                && last.applied
+                && last.coalesce
+                && let (Command::Schema(last_schema), Command::Schema(next_schema)) =
+                    (&mut last.command, &mut command)
+            {
+                next_schema.try_merge_text_edit(last_schema)
+            } else {
+                false
+            };
+            if schema_merged {
+                if let Some(last) = self.entries.last_mut() {
+                    last.command = command;
+                    bump_entry(last, &mut self.next_id);
+                }
+                return;
+            }
             let labeled = match self
                 .entries
                 .last_mut()

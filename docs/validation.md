@@ -40,6 +40,8 @@ schema roles and references, never by hard-coded field names.
 | `help-encoding` | error | A help page line contains a character that cannot be exported as Windows-1252. | Replace the character with one in the client's code page. |
 | `string-encoding` | error | An EDF string table line contains a character that cannot be exported as Windows-1252, or an embedded line break. The client reads EDF files as ANSI text (`eo-verity client/game-0.3.29k/Ctrl_credits.cpp:70-100`, `Stringunit.cpp:46-120`), and the scramblers only reorder bytes. | Replace the character with one in the client's code page and keep each entry on one line. |
 | `word-filter-delimiter` | error | A Word Filter data line has an empty entry (a stray `:` separator) or is missing its trailing `:` terminator (`eo-verity client/game-0.3.29k/Packetcontrols.cpp:52-83`). | Edit the Word Filter as one word per row; each entry must be one word without `:`. |
+| `formula-unreadable` | error | A formula in `formulas.toml` does not parse. | Fix the expression syntax shown in the Problems message; the Formulas editor marks the error with a squiggle while typing. |
+| `formula-unknown-name` | error | A formula in `formulas.toml` uses a variable or function the formula engine does not know. | Use one of the names in the Formulas editor's Variables and Functions list or completion list. |
 
 Map bounds follow the EMF header: the project map stores the EO char values
 (`width`, `height`), and the original server adds one when loading

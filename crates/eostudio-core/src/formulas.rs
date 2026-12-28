@@ -124,6 +124,85 @@ impl fmt::Display for FormulaField {
     }
 }
 
+impl FormulaField {
+    /// Parses the stable field key written in `formulas.toml` and problem paths.
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Some(rest) = text.strip_prefix("class.") {
+            let (id, stat) = rest.split_once('.')?;
+            let id = id.parse::<u32>().ok()?;
+            let stat = match stat {
+                "damage" => StatField::Damage,
+                "accuracy" => StatField::Accuracy,
+                "evade" => StatField::Evade,
+                "armor" => StatField::Armor,
+                _ => return None,
+            };
+            return Some(Self::group(id, stat));
+        }
+        (!text.is_empty()).then(|| Self::Named(text.to_owned()))
+    }
+}
+
+/// One expression problem found by [`check_expression`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormulaDiagnostic {
+    /// Byte offset in the source expression.
+    pub pos: usize,
+    /// Byte length of the marked text.
+    pub len: usize,
+    pub kind: FormulaDiagnosticKind,
+    /// Plain description without backticks or internal wording.
+    pub message: String,
+}
+
+/// What kind of formula problem a diagnostic describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormulaDiagnosticKind {
+    Syntax,
+    UnknownVariable,
+    UnknownFunction,
+}
+
+/// Checks that an expression parses and only names known variables and functions.
+pub fn check_expression(source: &str) -> Vec<FormulaDiagnostic> {
+    let parsed = match Expr::parse(source) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return vec![FormulaDiagnostic {
+                pos: error.pos,
+                len: source[error.pos.min(source.len())..]
+                    .chars()
+                    .next()
+                    .map_or(1, char::len_utf8)
+                    .max(1),
+                kind: FormulaDiagnosticKind::Syntax,
+                message: error.message,
+            }];
+        }
+    };
+    let mut out = Vec::new();
+    for reference in parsed.references() {
+        if reference.function {
+            if !crate::formula::is_known_function(&reference.name) {
+                out.push(FormulaDiagnostic {
+                    pos: reference.pos,
+                    len: reference.len,
+                    kind: FormulaDiagnosticKind::UnknownFunction,
+                    message: format!("unknown function {}", reference.name),
+                });
+            }
+        } else if !is_known_variable(&reference.name) {
+            out.push(FormulaDiagnostic {
+                pos: reference.pos,
+                len: reference.len,
+                kind: FormulaDiagnosticKind::UnknownVariable,
+                message: format!("unknown variable {}", reference.name),
+            });
+        }
+    }
+    out
+}
+
 /// Errors loading or saving `formulas.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum FormulasError {
@@ -646,6 +725,103 @@ impl Formulas {
         }
         items
     }
+}
+
+/// Every named formula variable and what it means, for completion and the
+/// clickable variable list. Equipment `_min_damage` slots are accepted by the
+/// suffix rule in [`is_known_variable`].
+pub const VARIABLES: &[(&str, &str)] = &[
+    ("accuracy", "Player hit accuracy before target evasion."),
+    ("adj_agi", "Adjusted AGI (base, class and equipment)."),
+    ("adj_cha", "Adjusted CHA (base, class and equipment)."),
+    ("adj_con", "Adjusted CON (base, class and equipment)."),
+    ("adj_int", "Adjusted INT (base, class and equipment)."),
+    ("adj_str", "Adjusted STR (base, class and equipment)."),
+    ("adj_wis", "Adjusted WIS (base, class and equipment)."),
+    ("armor", "Player armor value."),
+    (
+        "armor_pen",
+        "Armor penetration: portion of target armor ignored.",
+    ),
+    ("atk_power", "Total element attack power."),
+    ("avg_damage", "Average attack damage."),
+    ("base_agi", "Base AGI before class and equipment."),
+    ("base_cha", "Base CHA before class and equipment."),
+    ("base_con", "Base CON before class and equipment."),
+    ("base_hp", "Stored base maximum HP."),
+    ("base_int", "Base INT before class and equipment."),
+    ("base_sp", "Stored base maximum SP."),
+    ("base_str", "Base STR before class and equipment."),
+    ("base_tp", "Stored base maximum TP."),
+    ("base_wis", "Base WIS before class and equipment."),
+    ("class_agi", "AGI added by the character class."),
+    ("class_cha", "CHA added by the character class."),
+    ("class_con", "CON added by the character class."),
+    ("class_int", "INT added by the character class."),
+    ("class_str", "STR added by the character class."),
+    ("class_wis", "WIS added by the character class."),
+    ("damage", "Rolled base damage."),
+    ("element", "Element kind of the attack."),
+    ("element_power", "Element power of the attack."),
+    ("element_score", "Element score before the multiplier."),
+    ("equip_agi", "AGI added by equipped items."),
+    ("equip_bonus_hp", "HP bonus from equipped items."),
+    ("equip_bonus_tp", "TP bonus from equipped items."),
+    ("equip_cha", "CHA added by equipped items."),
+    ("equip_con", "CON added by equipped items."),
+    ("equip_int", "INT added by equipped items."),
+    ("equip_str", "STR added by equipped items."),
+    ("equip_wis", "WIS added by equipped items."),
+    ("evasion", "Player evasion value."),
+    ("experience", "Total experience of the character."),
+    ("factor", "Hit or armor factor used by the formula."),
+    ("hit", "Whether the attack hit."),
+    ("hp", "Current hit points."),
+    ("level", "Character level."),
+    ("max_damage", "Maximum player attack damage."),
+    ("max_hp", "Maximum hit points."),
+    ("max_sp", "Maximum skill points."),
+    ("max_tp", "Maximum technique points."),
+    ("max_weight", "Maximum carried weight."),
+    ("members", "Number of party members."),
+    ("min_damage", "Minimum player attack damage."),
+    ("npc_armor", "NPC armor value."),
+    ("npc_evade", "NPC evasion value."),
+    ("npc_max_damage", "Maximum NPC attack damage."),
+    ("npc_max_hp", "Maximum NPC hit points."),
+    ("npc_min_damage", "Minimum NPC attack damage."),
+    ("npc_accuracy", "NPC hit accuracy."),
+    ("parent_type", "Parent class id of the character class."),
+    ("player_on_chair", "Whether the player sits on a chair."),
+    ("player_sitting", "Whether the player is sitting."),
+    (
+        "request_client_tick",
+        "Client tick count sent with the cast.",
+    ),
+    ("sitting", "Whether the target is sitting."),
+    ("skill_points", "Available skill points."),
+    ("spell_cast_time", "Cast time of the spell."),
+    ("spell_hp_heal", "Flat HP healed by the spell."),
+    ("stat_group", "Class stat group number."),
+    ("stat_points", "Available stat points."),
+    ("target_armor", "Target armor value."),
+    ("target_evade", "Target evasion value."),
+    ("target_hp", "Target current hit points."),
+    ("target_max_hp", "Target maximum hit points."),
+    ("target_value", "Target value from the element calculation."),
+    ("tp", "Current technique points."),
+    (
+        "weapon_min_damage",
+        "Minimum damage of the equipped weapon.",
+    ),
+    ("weight_current", "Weight currently carried."),
+    ("weight_max", "Maximum carried weight."),
+];
+
+/// Whether a variable name is part of the formula vocabulary.
+pub fn is_known_variable(name: &str) -> bool {
+    VARIABLES.iter().any(|(known, _)| *known == name)
+        || (name.ends_with("_min_damage") && name.len() > "_min_damage".len())
 }
 
 /// Sensible sample values for the live preview in the Formulas document.
