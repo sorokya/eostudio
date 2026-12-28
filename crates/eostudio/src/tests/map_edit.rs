@@ -10698,11 +10698,7 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
     let warp_layer = entity_layer_by_role(&schema, "warp")
         .expect("warp layer")
         .clone();
-    let make_warp = |x: i32,
-                     y: i32,
-                     dest: Option<&Key>,
-                     dx: i32,
-                     dy: i32| {
+    let make_warp = |x: i32, y: i32, dest: Option<&Key>, dx: i32, dy: i32| {
         let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
         map_model::set_entity_coord(&warp_layer, &mut record, x, y);
         if let Some(dest) = dest {
@@ -10754,9 +10750,15 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
     assert_eq!(styles.len(), 6);
     assert_eq!(styles[0], styles[1], "same destination map shares a colour");
     assert_ne!(styles[0], styles[2], "other destination maps differ");
-    assert_eq!(styles[2], styles[3], "adjacent local landings group together");
+    assert_eq!(
+        styles[2], styles[3],
+        "adjacent local landings group together"
+    );
     assert_ne!(styles[2], styles[4], "distant local landings differ");
-    assert!(!styles[5].valid, "missing destination is the grey question mark");
+    assert!(
+        !styles[5].valid,
+        "missing destination is the grey question mark"
+    );
 
     // Colours are cached per map revision: idle frames and small pointer
     // moves inside one tile never recompute them.
@@ -10764,7 +10766,9 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
     assert!(computes >= 1);
     let _ = h.render();
     let _ = h.render();
-    let rect = h.widget_rect(map_doc_at(&h, &doc).viewport).expect("viewport");
+    let rect = h
+        .widget_rect(map_doc_at(&h, &doc).viewport)
+        .expect("viewport");
     let tile = (2, 2);
     let (sx, sy) = map_doc_at(&h, &doc).tile_screen_point(tile);
     for delta in [0, 1, 2] {
@@ -10826,4 +10830,151 @@ fn r7_map_warp_colors_cache_and_entity_list_swatches() {
         styles[0].color_rgb(),
         "the tree draws the warp colour square"
     );
+}
+#[test]
+fn r7_map_hover_warp_marks_landing_line_and_distance() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-hover-warp") else {
+        eprintln!("skipping r7 hover warp test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 30, 30);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let make_warp = |x: i32, y: i32, dest: Option<&Key>, to_map: Option<&Key>, dx: i32, dy: i32| {
+        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+        if let Some(dest) = dest {
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.map",
+                Value::Ref(RefValue::Key(dest.clone())),
+            );
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.x",
+                Value::Int(i64::from(dx)),
+            );
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.y",
+                Value::Int(i64::from(dy)),
+            );
+        }
+        let _ = to_map;
+        record
+    };
+    let records = vec![
+        // A local warp whose landing tile is comfortably inside the view.
+        make_warp(2, 2, Some(&key), None, 4, 4),
+        // Another warp leading to the same landing tile (reverse highlight).
+        make_warp(1, 2, Some(&key), None, 4, 4),
+        // A local warp landing far outside the view.
+        make_warp(3, 2, Some(&key), None, 28, 28),
+        // A warp to another map: hovering it marks nothing.
+        make_warp(4, 2, Some(&base_map), None, 5, 5),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let (origin, rect) = center_tile(&mut h, &doc, (2, 2));
+    let point_for = |h: &Harness<App>, tile: (i32, i32)| {
+        let map = map_doc_at(h, &doc);
+        let (sx, sy) = map.tile_screen_point(tile);
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    let _ = origin;
+
+    // Hover a local warp with a visible landing tile: a connector line and a
+    // highlighted landing tile appear.
+    h.pointer_move(point_for(&h, (2, 2)));
+    let _ = h.render();
+    {
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(
+            !scene.lines.is_empty(),
+            "hovering a local warp draws a connector line and landing outline"
+        );
+    }
+    let builds_before = map_doc_at(&h, &doc).build_count;
+    // A tiny move inside the same tile must not rebuild.
+    let (sx, sy) = map_doc_at(&h, &doc).tile_screen_point((2, 2));
+    h.pointer_move(Point::new(rect.x + sx + 2, rect.y + sy + 1));
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).build_count,
+        builds_before,
+        "moving inside the same hovered tile does not repaint"
+    );
+
+    // Hover a warp whose landing tile is outside the view: distance text in
+    // the status bar and an arrow at the view border.
+    h.pointer_move(point_for(&h, (3, 2)));
+    let _ = h.render();
+    let status = map_doc_at(&h, &doc).status_full_context.clone();
+    assert!(
+        status.contains("tiles"),
+        "offscreen local warp shows the distance in the status bar: {status:?}"
+    );
+    {
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(
+            scene.lines.len() >= 2,
+            "offscreen local warp draws an arrow at the border"
+        );
+    }
+
+    // Hover the landing tile: the warps leading to it are highlighted.
+    h.pointer_move(point_for(&h, (4, 4)));
+    let _ = h.render();
+    {
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(
+            !scene.lines.is_empty(),
+            "hovering a local warp landing tile highlights the warps leading to it"
+        );
+    }
+
+    // Hover a warp to another map: no marking appears.
+    h.pointer_move(point_for(&h, (4, 2)));
+    let _ = h.render();
+    {
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(
+            scene.lines.is_empty(),
+            "warps to another map draw no hover marking"
+        );
+    }
+
+    // Hovering works with every tool.
+    for tool in Tool::ALL {
+        send_tool(&mut h, &doc, tool);
+        h.pointer_move(point_for(&h, (2, 2)));
+        let _ = h.render();
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(
+            !scene.lines.is_empty(),
+            "hover warp marking works with {tool:?}"
+        );
+    }
 }

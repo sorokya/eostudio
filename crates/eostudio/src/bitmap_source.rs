@@ -25,7 +25,7 @@ use eostudio_render::map::{
     BLANK_PREVIEW_MARKER, EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE,
     STACK_BADGE_BASE, WALKABILITY_BLOCKED_MARKER, WALKABILITY_NPCS_BLOCKED_MARKER,
     WALKABILITY_UNREACHABLE_MARKER, WARP_INVALID_COLOR, WARP_INVALID_MARKER, WARP_PALETTE,
-    warp_marker_parts,
+    warp_fill_marker_color, warp_marker_parts,
 };
 use eostudio_render::types::{CHARACTER_CELL_GFX, ComposeCache, ComposeLayer};
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
@@ -85,6 +85,9 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
     if r.id == WARP_INVALID_MARKER {
         return Some(Arc::new(warp_invalid_art()));
     }
+    if let Some(color) = warp_fill_marker_color(r.id) {
+        return Some(Arc::new(warp_fill_art(color)));
+    }
     if let Some((color, pattern)) = warp_marker_parts(r.id) {
         return Some(Arc::new(warp_marker_art(color, pattern)));
     }
@@ -95,28 +98,36 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
     None
 }
 
+/// 64x32 isometric tile diamond filled with one warp palette colour for the
+/// landing-tile hover highlight (drawn with an alpha blend).
+fn warp_fill_art(color_index: u8) -> Rgba8 {
+    let color = WARP_PALETTE[usize::from(color_index) % WARP_PALETTE.len()];
+    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            let dx = ((2 * x + 1) - 64).abs();
+            let dy = ((2 * y + 1) - 32).abs();
+            if dx + 2 * dy <= 64 {
+                image.set_pixel(x as u32, y as u32, [color[0], color[1], color[2], 255]);
+            }
+        }
+    }
+    image
+}
 
 /// Draws one coloured warp marker (32x16 diamond with a right chevron).
 /// Pattern 0 is solid, 1 outline, 2 a contrasting inner ring, 3 striped.
 fn warp_marker_art(color_index: u8, pattern: u8) -> Rgba8 {
     const CLEAR: [u8; 4] = [0, 0, 0, 255];
     let fill = WARP_PALETTE[usize::from(color_index) % WARP_PALETTE.len()];
-    let edge = [
-        fill[0] / 3,
-        fill[1] / 3,
-        fill[2] / 3,
-    ];
+    let edge = [fill[0] / 3, fill[1] / 3, fill[2] / 3];
     let luminance = 299 * u32::from(fill[0]) + 587 * u32::from(fill[1]) + 114 * u32::from(fill[2]);
     let detail = if luminance > 120_000 {
         [24, 24, 34]
     } else {
         [250, 250, 240]
     };
-    let shade = [
-        fill[0] / 2 + 24,
-        fill[1] / 2 + 24,
-        fill[2] / 2 + 24,
-    ];
+    let shade = [fill[0] / 2 + 24, fill[1] / 2 + 24, fill[2] / 2 + 24];
     let mut image = Rgba8::filled(32, 16, CLEAR);
     for y in 0..16i32 {
         for x in 0..32i32 {
@@ -172,8 +183,16 @@ fn warp_marker_art(color_index: u8, pattern: u8) -> Rgba8 {
     for i in 0..4 {
         for j in 0..=i {
             let x = 14 + i;
-            image.set_pixel(x as u32, (7 - j) as u32, [detail[0], detail[1], detail[2], 255]);
-            image.set_pixel(x as u32, (8 + j) as u32, [detail[0], detail[1], detail[2], 255]);
+            image.set_pixel(
+                x as u32,
+                (7 - j) as u32,
+                [detail[0], detail[1], detail[2], 255],
+            );
+            image.set_pixel(
+                x as u32,
+                (8 + j) as u32,
+                [detail[0], detail[1], detail[2], 255],
+            );
         }
     }
     image
@@ -194,11 +213,7 @@ fn warp_invalid_art() -> Rgba8 {
                 continue;
             }
             let pixel = if metric > 512 - 96 { edge } else { fill };
-            image.set_pixel(
-                x as u32,
-                y as u32,
-                [pixel[0], pixel[1], pixel[2], 255],
-            );
+            image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
         }
     }
     draw_glyph(&mut image, '?', 16, 8, [255, 255, 255, 255]);

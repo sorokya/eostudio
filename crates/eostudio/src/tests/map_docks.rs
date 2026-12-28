@@ -303,8 +303,12 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     };
     let stack_doc = m47_v1_open_map(&mut h, &stack_key);
     let _ = h.render();
-    let rows =
-        entity_list::collect_entities(&imported, &stack_key, &imported.map_documents[&stack_key], &schema);
+    let rows = entity_list::collect_entities(
+        &imported,
+        &stack_key,
+        &imported.map_documents[&stack_key],
+        &schema,
+    );
     let stack_row = rows
         .iter()
         .find(|row| row.coord == Some(stack_tile) && row.members.len() == stack_count)
@@ -1457,7 +1461,12 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
     let imported = import_test_project_with_client(&server, &client_dir, &project_dir);
     let map_key = find_town_map(&imported).expect("a town map");
     let schema = imported.map_schema().expect("maps schema").clone();
-    let rows = entity_list::collect_entities(&imported, &map_key, &imported.map_documents[&map_key], &schema);
+    let rows = entity_list::collect_entities(
+        &imported,
+        &map_key,
+        &imported.map_documents[&map_key],
+        &schema,
+    );
     let first_row = rows
         .iter()
         .find(|row| row.coord.is_some())

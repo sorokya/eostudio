@@ -902,9 +902,7 @@ fn r7_map_warps_to_same_destination_share_a_marker_color() {
         scene
             .sprites
             .iter()
-            .find(|sprite| {
-                sprite.src.gfx == crate::map::EDITOR_MARKER_GFX && sprite.dst == center
-            })
+            .find(|sprite| sprite.src.gfx == crate::map::EDITOR_MARKER_GFX && sprite.dst == center)
             .map(|sprite| sprite.src)
             .unwrap_or_else(|| panic!("warp marker at {tile:?}"))
     };
@@ -957,10 +955,19 @@ fn r7_map_warp_styles_sort_local_groups_and_repeat_patterns() {
         },
     ];
     let styles = assign_warp_styles("home", &warps);
-    assert_eq!(styles[1], styles[2], "adjacent local landing tiles group together");
-    assert_ne!(styles[1], styles[3], "distant local landing tiles get different colours");
+    assert_eq!(
+        styles[1], styles[2],
+        "adjacent local landing tiles group together"
+    );
+    assert_ne!(
+        styles[1], styles[3],
+        "distant local landing tiles get different colours"
+    );
     assert_ne!(styles[0], styles[4], "different destination maps differ");
-    assert!(!styles[5].valid && !styles[6].valid, "invalid destinations are grey question marks");
+    assert!(
+        !styles[5].valid && !styles[6].valid,
+        "invalid destinations are grey question marks"
+    );
     assert_eq!(styles[5].marker_ref(), styles[6].marker_ref());
     assert_eq!(styles[5].color_rgb(), crate::map::WARP_INVALID_COLOR);
 
@@ -1037,7 +1044,11 @@ fn r7_map_warp_palette_is_distinct_and_colour_blind_readable() {
                 -0.011820 * r + 0.042940 * g + 0.968881 * b,
             )
         };
-        [rr.clamp(0.0, 1.0) * 255.0, gg.clamp(0.0, 1.0) * 255.0, bb.clamp(0.0, 1.0) * 255.0]
+        [
+            rr.clamp(0.0, 1.0) * 255.0,
+            gg.clamp(0.0, 1.0) * 255.0,
+            bb.clamp(0.0, 1.0) * 255.0,
+        ]
     };
     let distance = |a: [f64; 3], b: [f64; 3]| {
         ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
@@ -1070,8 +1081,14 @@ fn r7_map_warp_palette_is_distinct_and_colour_blind_readable() {
         lums.last().unwrap() - lums.first().unwrap() > 0.7,
         "brightness range"
     );
-    let steps = lums.windows(2).filter(|pair| pair[1] - pair[0] > 0.02).count();
-    assert!(steps >= 8, "the palette spans several brightness steps: {steps}");
+    let steps = lums
+        .windows(2)
+        .filter(|pair| pair[1] - pair[0] > 0.02)
+        .count();
+    assert!(
+        steps >= 8,
+        "the palette spans several brightness steps: {steps}"
+    );
 }
 
 #[test]

@@ -158,10 +158,8 @@ pub fn assign_warp_styles(current_map: &str, warps: &[WarpDest<'_>]) -> Vec<Warp
             local_tiles.insert(warp.dest_tile);
         }
     }
-    let mut parent: BTreeMap<(i32, i32), (i32, i32)> = local_tiles
-        .iter()
-        .map(|tile| (*tile, *tile))
-        .collect();
+    let mut parent: BTreeMap<(i32, i32), (i32, i32)> =
+        local_tiles.iter().map(|tile| (*tile, *tile)).collect();
     fn find(parent: &mut BTreeMap<(i32, i32), (i32, i32)>, tile: (i32, i32)) -> (i32, i32) {
         let root = *parent.get(&tile).unwrap_or(&tile);
         if root == tile {
