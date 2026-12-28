@@ -1910,10 +1910,6 @@ impl App {
     }
 
     /// Human-readable list of what would be lost on close or exit.
-    fn unsaved_items(&self) -> Vec<String> {
-        self.unsaved_items_excluding(&BTreeSet::new())
-    }
-
     fn unsaved_items_excluding(&self, excluded: &BTreeSet<String>) -> Vec<String> {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
         let mut items: Vec<String> = Vec::new();

@@ -2439,9 +2439,9 @@ fn r2_records_graphic_picker_filter_focus_no_preselection_and_unused_only() {
     }
 }
 
-fn open_r5_typing_pause_project(
-    label: &str,
-) -> Option<(Harness<App>, TempDir, TestHooks, Key, Key, Key, Key)> {
+type R5TypingPauseFixture = (Harness<App>, TempDir, TestHooks, Key, Key, Key, Key);
+
+fn open_r5_typing_pause_project(label: &str) -> Option<R5TypingPauseFixture> {
     use eostudio_core::project::{QuestDialect, QuestSource};
     let server = eostudio_testdata::server()?;
     let client_dir = eostudio_testdata::client()?;

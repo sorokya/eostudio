@@ -1356,10 +1356,9 @@ fn changes_made_while_a_background_save_is_held_stay_dirty_for_every_kind() {
         |p| {
             edit_formulas(
                 p,
-                &Formulas::defaults()
+                Formulas::defaults()
                     .get(&FormulaField::named("hit_rate"))
-                    .unwrap()
-                    .to_owned(),
+                    .unwrap(),
             )
         },
     );

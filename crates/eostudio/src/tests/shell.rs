@@ -1821,16 +1821,16 @@ fn r5_wait_visible_button(h: &mut Harness<App>, caption: &str) -> bool {
     }
 }
 
-/// Starts a held asynchronous save from an Exit prompt after one edit.
-fn r5_start_exit_save(
-    label: &str,
-) -> Option<(
+type R5ExitSaveFixture = (
     Harness<App>,
     TempDir,
     TestHooks,
     DocKey,
     std::sync::Arc<std::sync::atomic::AtomicBool>,
-)> {
+);
+
+/// Starts a held asynchronous save from an Exit prompt after one edit.
+fn r5_start_exit_save(label: &str) -> Option<R5ExitSaveFixture> {
     use crate::dialogs::messages::WorkMsg;
     let (mut h, temp, hooks, project) = g1_import_project(label)?;
     let key = npc_with_drops(&project).expect("an NPC with drops");
