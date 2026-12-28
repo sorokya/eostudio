@@ -32,6 +32,26 @@ pub const WARP_HIGHLIGHT_FILL_ALPHA: u8 = 128;
 pub const WARP_HIGHLIGHT_POINTED_ALPHA: u8 = 196;
 /// Alpha of non-group markers and landing outlines (about a fifth).
 pub const WARP_HIGHLIGHT_FADED_ALPHA: u8 = 51;
+/// Alpha of the weaker landing-tile fill and outline in a highlighted group.
+pub const WARP_HIGHLIGHT_WEAK_ALPHA: u8 = 72;
+
+/// Which part of a highlighted warp the pointer is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WarpPointKind {
+    Warp,
+    Landing,
+}
+
+/// The groups to highlight and where the pointer is, for the map scene.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WarpHighlight {
+    /// Highlighted group ids.
+    pub groups: Vec<usize>,
+    /// Pointer tile when pointing at a warp or local landing tile.
+    pub pointed_tile: Option<(i32, i32)>,
+    /// Whether the pointed tile is a warp source or a local landing tile.
+    pub pointed_kind: Option<WarpPointKind>,
+}
 
 /// Synthetic resource id of the small pale local warp diamond (16x8).
 pub const WARP_LOCAL_MARKER: u32 = 100;

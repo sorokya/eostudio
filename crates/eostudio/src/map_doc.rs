@@ -32,8 +32,9 @@ use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
     EDITOR_MARKER_GFX, GROUP_VISIBLE_LIMIT, MARKER_OPACITY_DEFAULT, MapHooks, MapPreview,
     MapRenderOptions, MapSceneCache, MapSpatialIndex, OPACITY_MAX, OPACITY_MIN, PreviewEntityKind,
-    SPEC_OPACITY_DEFAULT, WalkabilityKind, WalkabilityOverlay, WarpGroups, effective_spec_opacity,
-    group_marker_sprite, stack_badge_ref, tile_to_view, view_to_tile,
+    SPEC_OPACITY_DEFAULT, WalkabilityKind, WalkabilityOverlay, WarpGroups, WarpHighlight,
+    WarpPointKind, effective_spec_opacity, group_marker_sprite, stack_badge_ref, tile_to_view,
+    view_to_tile,
 };
 use eostudio_render::{
     BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite,
@@ -768,6 +769,7 @@ impl MapDocument {
             walkability: None,
             warp_groups: None,
             warp_visible: true,
+            warp_highlight: None,
             spec_opacity: effective_spec_opacity(self.spec_opacity, specs_active),
             marker_opacity: self.marker_opacity,
         }
@@ -1771,6 +1773,9 @@ fn rebuild_scene(
         .is_some_and(|key| hidden_entity_layers.iter().any(|hidden| hidden == &key));
     options.hidden_entity_layers = hidden_entity_layers;
     options.warp_visible = !warp_hidden;
+    if doc.editable {
+        options.warp_highlight = warp_highlight_for_doc(doc, &warp_groups);
+    }
     if doc.show_walkability
         && let Some(schema) = schema_for_preview
     {
@@ -1960,6 +1965,85 @@ fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     }
 }
 
+fn warp_highlight_for_doc(doc: &MapDocument, groups: &WarpGroups) -> Option<WarpHighlight> {
+    let tile = doc.hover_tile?;
+    let sources = groups.groups_at_source(tile);
+    let landings = groups.groups_at_landing(tile);
+    let mut ids = sources.clone();
+    ids.extend(landings);
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return None;
+    }
+    Some(WarpHighlight {
+        groups: ids,
+        pointed_tile: Some(tile),
+        pointed_kind: Some(if !sources.is_empty() {
+            WarpPointKind::Warp
+        } else {
+            WarpPointKind::Landing
+        }),
+    })
+}
+
+fn warp_hover_status_text(
+    project: &Project,
+    doc: &MapDocument,
+    groups: &WarpGroups,
+) -> Option<String> {
+    let tile = doc.hover_tile?;
+    let sources = groups.groups_at_source(tile);
+    if let Some(&group_id) = sources.first()
+        && let Some(group) = groups.group(group_id)
+        && let Some(dest_map) = group.dest_map.as_deref()
+        && let Ok(dest_key) = Key::new(dest_map)
+    {
+        let record = group
+            .warps
+            .iter()
+            .filter_map(|&index| groups.records().get(index))
+            .find(|record| record.source_tile == Some(tile))
+            .or_else(|| {
+                group
+                    .warps
+                    .first()
+                    .and_then(|&index| groups.records().get(index))
+            });
+        if let Some(record) = record {
+            let name = crate::display::map_name(project, &dest_key);
+            let count = group.warps.len();
+            let (noun, verb) = if count == 1 {
+                ("warp", "leads")
+            } else {
+                ("warps", "lead")
+            };
+            return Some(format!(
+                "Warp to {name} ({}, {}), {count} {noun} {verb} there",
+                record.dest_tile.0, record.dest_tile.1
+            ));
+        }
+    }
+    let landings = groups.groups_at_landing(tile);
+    if !landings.is_empty() {
+        let count = landings
+            .iter()
+            .filter_map(|&group_id| groups.group(group_id))
+            .flat_map(|group| group.warps.iter())
+            .filter_map(|&index| groups.records().get(index))
+            .filter(|record| record.local && record.dest_tile == tile)
+            .count();
+        if count > 0 {
+            return Some(if count == 1 {
+                "1 warp lands here".to_owned()
+            } else {
+                format!("{count} warps land here")
+            });
+        }
+    }
+    None
+}
+
 fn update_status(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,
@@ -1972,7 +2056,8 @@ fn update_status(
     };
     let layer_text = active_layer_status(project, map, doc);
     let tool_text = tool_status_text(doc);
-    let (context_full, context_variants) = context_status_variants(project, map, doc);
+    let warp_groups = doc.warp_groups_cached(project, project.map_schema(), map);
+    let (context_full, context_variants) = context_status_variants(project, map, doc, &warp_groups);
     let available = status_specials_text_width(ui, doc);
     let context = context_variants
         .iter()
@@ -2108,6 +2193,7 @@ fn context_status_variants(
     project: &Project,
     map: &CoreMapDocument,
     doc: &MapDocument,
+    warp_groups: &WarpGroups,
 ) -> (String, Vec<String>) {
     let select = doc.edit.tool == tools::Tool::Select;
     let scope_note = if select {
@@ -2152,6 +2238,9 @@ fn context_status_variants(
                 (full, variants)
             }
         };
+    }
+    if let Some(status) = warp_hover_status_text(project, doc, warp_groups) {
+        return (status.clone(), vec![status]);
     }
     if let Some(selection) = doc.edit.selection {
         let full = format!(

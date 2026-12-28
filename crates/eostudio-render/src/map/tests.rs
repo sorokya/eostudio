@@ -1803,3 +1803,207 @@ fn warp_rest_draws_calm_markers_landing_outlines_and_stack_badge() {
         "the Warps layer eye hides rest markers and landing outlines"
     );
 }
+
+#[test]
+fn warp_highlight_fills_groups_marks_landings_fades_others_and_lines_warp_to_landing() {
+    use crate::map::{
+        WARP_FILL_LOCAL_MARKER, WARP_FILL_OTHER_MARKER, WARP_HIGHLIGHT_OUTLINE_MARKER,
+        WARP_INVALID_MARKER, WARP_LANDING_OUTLINE_MARKER, WARP_LOCAL_MARKER, WARP_OTHER_MARKER,
+        WarpEntry, WarpGroups, WarpHighlight, WarpPointKind,
+    };
+    let map = empty_map(10, 0, 0);
+    let source = MemoryBitmapSource::new();
+    let entries = [
+        WarpEntry {
+            source_tile: Some((0, 0)),
+            dest_map: Some("home"),
+            dest_tile: (3, 3),
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some((1, 0)),
+            dest_map: Some("home"),
+            dest_tile: (4, 3),
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some((2, 2)),
+            dest_map: Some("home"),
+            dest_tile: (6, 6),
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some((5, 0)),
+            dest_map: Some("cave"),
+            dest_tile: (1, 1),
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some((7, 0)),
+            dest_map: None,
+            dest_tile: (0, 0),
+            valid_destination: false,
+        },
+    ];
+    let groups = Arc::new(WarpGroups::compute("home", &entries));
+    let group_id = groups.group_of(0).expect("local doorway group");
+    let highlight = WarpHighlight {
+        groups: vec![group_id],
+        pointed_tile: Some((0, 0)),
+        pointed_kind: Some(WarpPointKind::Warp),
+    };
+    let options = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_editor_overlays(true)
+        .with_warp_groups(Some(groups.clone()))
+        .with_warp_highlight(Some(highlight.clone()));
+    let mut hooks = RecordingHook::default();
+    let scene = render_scene(
+        &map,
+        IRect::new(0, -400, 2400, 1600),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    let origin = |tile: (i32, i32)| tile_to_view((0, 0), tile);
+    let fill_at = |id: u32, tile: (i32, i32)| -> Option<u8> {
+        scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.id == id && sprite.dst == origin(tile))
+            .and_then(|sprite| match sprite.blend {
+                Blend::Alpha(alpha) => Some(alpha),
+                _ => None,
+            })
+    };
+    let pointed_source = fill_at(WARP_FILL_LOCAL_MARKER, (0, 0)).expect("pointed source fill");
+    let other_source = fill_at(WARP_FILL_LOCAL_MARKER, (1, 0)).expect("group source fill");
+    assert!(
+        (100..=150).contains(&other_source),
+        "group floor fill is about half opaque: {other_source}"
+    );
+    assert!(
+        pointed_source > other_source + 20,
+        "the pointed tile fill is stronger: {pointed_source} vs {other_source}"
+    );
+    assert!(
+        fill_at(WARP_FILL_LOCAL_MARKER, (2, 2)).is_none(),
+        "another group is not filled"
+    );
+    assert!(
+        fill_at(WARP_FILL_OTHER_MARKER, (5, 0)).is_none(),
+        "an other-map warp in another group is not filled"
+    );
+    // Pointing at a warp: its landing tile is bright with an outline and the
+    // doorway's other landing tile is weaker.
+    let bright_landing = fill_at(WARP_FILL_LOCAL_MARKER, (3, 3)).expect("bright landing fill");
+    let weak_landing = fill_at(WARP_FILL_LOCAL_MARKER, (4, 3)).expect("weak landing fill");
+    assert!(bright_landing > weak_landing, "pointed landing is stronger");
+    let outline_alpha = |tile: (i32, i32)| -> Option<u8> {
+        scene
+            .sprites
+            .iter()
+            .find(|sprite| {
+                sprite.src.id == WARP_HIGHLIGHT_OUTLINE_MARKER && sprite.dst == origin(tile)
+            })
+            .map(|sprite| match sprite.blend {
+                Blend::Keyed => 255,
+                Blend::Alpha(alpha) => alpha,
+                _ => 0,
+            })
+    };
+    assert!(
+        outline_alpha((3, 3)).is_some(),
+        "bright landing has an outline"
+    );
+    assert!(
+        outline_alpha((3, 3)).unwrap_or(0) > outline_alpha((4, 3)).unwrap_or(0),
+        "the pointed landing outline is stronger"
+    );
+    // Other markers and rest outlines fade to about a fifth.
+    let alpha_of = |id: u32, tile: (i32, i32), size: (i32, i32)| -> Option<u8> {
+        let expected = (
+            origin(tile).0 + (64 - size.0) / 2,
+            origin(tile).1 + (32 - size.1) / 2,
+        );
+        scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.id == id && sprite.dst == expected)
+            .map(|sprite| match sprite.blend {
+                Blend::Alpha(alpha) => alpha,
+                Blend::Keyed => 255,
+                _ => 0,
+            })
+    };
+    let faded_other = alpha_of(WARP_OTHER_MARKER, (5, 0), (22, 10)).expect("other marker");
+    assert!(faded_other < 80, "other warp markers fade: {faded_other}");
+    let faded_invalid = alpha_of(WARP_INVALID_MARKER, (7, 0), (32, 16)).expect("invalid marker");
+    assert!(faded_invalid < 80, "invalid marker fades: {faded_invalid}");
+    let faded_outline = scene
+        .sprites
+        .iter()
+        .filter(|sprite| {
+            sprite.src.id == WARP_LANDING_OUTLINE_MARKER && sprite.dst == origin((6, 6))
+        })
+        .map(|sprite| match sprite.blend {
+            Blend::Alpha(alpha) => alpha,
+            Blend::Keyed => 255,
+            _ => 0,
+        })
+        .next()
+        .expect("other local landing outline");
+    assert!(
+        faded_outline < 80,
+        "other landing outlines fade: {faded_outline}"
+    );
+    // One thin line from the pointed warp to its landing tile, but none from
+    // a pointed landing tile.
+    assert!(
+        !scene.lines.is_empty(),
+        "a pointed warp draws one line to its landing"
+    );
+    let landing_highlight = WarpHighlight {
+        groups: vec![group_id],
+        pointed_tile: Some((3, 3)),
+        pointed_kind: Some(WarpPointKind::Landing),
+    };
+    let landing_options = options.clone().with_warp_highlight(Some(landing_highlight));
+    let mut hooks = RecordingHook::default();
+    let scene = render_scene(
+        &map,
+        IRect::new(0, -400, 2400, 1600),
+        &Clock::from_ticks(0),
+        &source,
+        &landing_options,
+        &mut hooks,
+    );
+    assert!(
+        scene.lines.is_empty(),
+        "no lines from a pointed landing tile"
+    );
+    let pointed_landing = scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.id == WARP_FILL_LOCAL_MARKER && sprite.dst == origin((3, 3)))
+        .and_then(|sprite| match sprite.blend {
+            Blend::Alpha(alpha) => Some(alpha),
+            _ => None,
+        })
+        .expect("pointed landing fill");
+    let other_landing = scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.id == WARP_FILL_LOCAL_MARKER && sprite.dst == origin((4, 3)))
+        .and_then(|sprite| match sprite.blend {
+            Blend::Alpha(alpha) => Some(alpha),
+            _ => None,
+        })
+        .expect("other landing fill");
+    assert!(
+        pointed_landing > other_landing,
+        "the pointed landing tile is brighter: {pointed_landing} vs {other_landing}"
+    );
+    let _ = WARP_LOCAL_MARKER;
+}

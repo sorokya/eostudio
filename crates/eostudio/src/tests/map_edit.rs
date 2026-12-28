@@ -10823,6 +10823,114 @@ fn r7_warps_rest_groups_cache_and_entity_list_has_no_color_swatches() {
 }
 
 #[test]
+fn r7_warps_pointing_shows_group_status_fills_and_restores_rest() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warps-hover") else {
+        eprintln!("skipping r7 warps hover test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 10, 10);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let make_warp = |x: i32, y: i32, dest: &Key, dx: i32, dy: i32| {
+        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.map",
+            Value::Ref(RefValue::Key(dest.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.x",
+            Value::Int(i64::from(dx)),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.y",
+            Value::Int(i64::from(dy)),
+        );
+        record
+    };
+    let records = vec![
+        make_warp(0, 0, &key, 5, 5),
+        make_warp(1, 0, &key, 5, 5),
+        make_warp(2, 0, &base_map, 2, 2),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let (origin, rect) = center_tile(&mut h, &doc, (4, 4));
+    let _ = origin;
+    let point_for = |h: &Harness<App>, tile: (i32, i32)| {
+        let map = map_doc_at(h, &doc);
+        let (sx, sy) = map.tile_screen_point(tile);
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    let fill_count = |h: &mut Harness<App>| {
+        let viewport = map_doc_at(h, &doc).viewport;
+        h.ui()[viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .filter(|sprite| {
+                (eostudio_render::map::WARP_FILL_LOCAL_MARKER
+                    ..=eostudio_render::map::WARP_FILL_OTHER_MARKER)
+                    .contains(&sprite.src.id)
+            })
+            .count()
+    };
+    // Pointing at a warp names the destination and how many warps lead there.
+    h.pointer_move(point_for(&h, (0, 0)));
+    let _ = h.render();
+    let status = map_doc_at(&h, &doc).status_full_context.clone();
+    assert!(
+        status.contains("Warp to ") && status.contains("(5, 5), 2 warps lead there"),
+        "warp hover status is plain words: {status:?}"
+    );
+    assert!(fill_count(&mut h) > 0, "pointing at a warp fills its group");
+    // Pointing at its local landing tile counts the warps landing here.
+    h.pointer_move(point_for(&h, (5, 5)));
+    let _ = h.render();
+    let status = map_doc_at(&h, &doc).status_full_context.clone();
+    assert_eq!(status, "2 warps land here");
+    let viewport = map_doc_at(&h, &doc).viewport;
+    assert!(
+        h.ui()[viewport].renderer().scene().lines.is_empty(),
+        "a pointed landing tile draws no lines"
+    );
+    // Leaving the warp restores the resting view and no fills remain.
+    h.pointer_move(point_for(&h, (8, 8)));
+    let _ = h.render();
+    assert_eq!(
+        fill_count(&mut h),
+        0,
+        "leaving restores the resting warp view"
+    );
+    let status = map_doc_at(&h, &doc).status_full_context.clone();
+    assert!(
+        !status.contains("warps lead there") && !status.contains("warps land here"),
+        "no warp status off a warp or landing tile: {status:?}"
+    );
+}
+
+#[test]
 fn r7_map_overlay_opacity_defaults_are_lower() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-opacity") else {
         eprintln!("skipping r7 opacity test: test data missing");
