@@ -977,6 +977,9 @@ impl Application for App {
         self.sync_active_map_edit(ui);
         self.sync_preview_promotions(ui);
         let revision_changed = revision != self.open.as_ref().map(|open| open.project.revision());
+        if revision_changed {
+            self.sync_link_prompt_after_edit(ui);
+        }
         let live_stroke = self.has_live_map_stroke();
         if revision_changed || self.deferred_paint_refresh || targeted.is_some() {
             if live_stroke {

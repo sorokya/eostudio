@@ -1,6 +1,7 @@
 //! The "Link Records" confirm box shown after a project opens when unresolved
 //! plain numbers match existing records. Enter is Yes, Esc is No.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use bevel::{BorderStyle, Button, FormId, ImageView, Label, MessageIcon, ModalResult, TimerId, Ui};
@@ -235,6 +236,35 @@ impl App {
         if self.link_prompt.pending.is_some() && self.link_prompt.form.is_none() {
             self.link_prompt.user_started_working = true;
             self.schedule_link_prompt_timer(ui);
+        }
+    }
+
+    /// Re-checks a waiting question after a project edit: if the user linked
+    /// or removed linkable items by hand, the question is dropped; if new
+    /// items appeared, its summary is refreshed.
+    pub(crate) fn sync_link_prompt_after_edit(&mut self, ui: &mut Ui<Msg>) {
+        if self.link_prompt.pending.is_none() || self.link_prompt.form.is_some() {
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let current = eostudio_core::link::linkable_summary(&open.project);
+        let Some(pending) = self.link_prompt.pending.as_ref() else {
+            return;
+        };
+        if current.items == pending.summary.items {
+            return;
+        }
+        let current_items: BTreeSet<&str> = current.items.iter().map(String::as_str).collect();
+        let pending_items: BTreeSet<&str> =
+            pending.summary.items.iter().map(String::as_str).collect();
+        if current_items.is_subset(&pending_items) {
+            self.clear_link_prompt(ui);
+            return;
+        }
+        if let Some(pending) = self.link_prompt.pending.as_mut() {
+            pending.summary = current;
         }
     }
 

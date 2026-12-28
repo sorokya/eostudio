@@ -1633,3 +1633,233 @@ fn r7_link_declined_set_asks_for_a_new_number_with_total_count() {
     );
     drop(hooks);
 }
+
+#[test]
+fn r7_link_prompt_pending_is_cleared_on_every_way_out() {
+    // 1. Yes clears pending and the box cannot appear a second time.
+    {
+        let temp = TempDir::new("r7-link2-yes-pending");
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        write_link_undo_fixture(&config, &project_dir);
+        let hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_some());
+        h.press_key(InputKey::Enter, Modifiers::NONE);
+        settle(&mut h);
+        assert!(
+            h.app().link_prompt.pending.is_none(),
+            "Yes clears link_prompt.pending"
+        );
+        assert!(h.app().link_prompt.form.is_none());
+        h.run_timers();
+        settle(&mut h);
+        assert!(
+            r7_link_prompt_form(&mut h).is_none(),
+            "the box cannot appear a second time after Yes"
+        );
+        assert!(h.app().link_prompt.pending.is_none());
+        drop(h);
+        drop(hooks);
+    }
+
+    // 2. Closing the box (Esc / No) clears pending too.
+    {
+        let temp = TempDir::new("r7-link2-close-pending");
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        write_link_undo_fixture(&config, &project_dir);
+        let hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_some());
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+        assert!(
+            h.app().link_prompt.pending.is_none(),
+            "closing the box clears link_prompt.pending"
+        );
+        assert!(h.app().link_prompt.form.is_none());
+        h.run_timers();
+        settle(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_none());
+        drop(h);
+        drop(hooks);
+    }
+
+    // 3. Switching to another project clears pending and closes the box.
+    {
+        let temp = TempDir::new("r7-link2-switch-pending");
+        let config = temp.path.join("config");
+        let first_dir = temp.path.join("first");
+        let second_dir = temp.path.join("second");
+        write_link_undo_fixture(&config, &first_dir);
+        {
+            let root = second_dir.to_string_lossy().into_owned();
+            let mut project = Project::from_preset("0.3.x", "Second").expect("preset");
+            let items = project.schema("items").expect("items schema").clone();
+            let mut item = eostudio_core::project::blank_record(&items);
+            item.insert("name".into(), Value::Str("Plain Item".to_owned()));
+            project.insert_record("items", Key::new("plain_item").unwrap(), item);
+            project.save(&NativeFs, &root).expect("save second project");
+        }
+        let hooks = TestHooks::set(Some(config), Some(first_dir));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_some());
+        h.send(Msg::Menu(MenuMsg::OpenRecent(second_dir)));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while h
+            .app()
+            .open
+            .as_ref()
+            .is_none_or(|open| open.project.manifest.name != "Second")
+        {
+            assert!(Instant::now() < deadline, "project switch timed out");
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        settle(&mut h);
+        assert!(
+            h.app().link_prompt.pending.is_none(),
+            "project switch clears link_prompt.pending"
+        );
+        assert!(h.app().link_prompt.form.is_none());
+        assert!(r7_link_prompt_form(&mut h).is_none());
+        h.run_timers();
+        settle(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_none());
+        drop(h);
+        drop(hooks);
+    }
+
+    // 4. Linking by hand while the question waits behind another question
+    //    clears pending, and the box never appears afterwards.
+    {
+        let temp = TempDir::new("r7-link2-manual-pending");
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        write_link_undo_fixture(&config, &project_dir);
+        {
+            let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+            let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+            r7_wait_for_open(&mut h);
+            let item_doc = DocKey::Record {
+                table: "items".to_owned(),
+                key: Key::new("sword").unwrap(),
+            };
+            h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+            h.send(Msg::Editor(EditorMsg::Str {
+                doc: item_doc,
+                path: FieldPath::new("name"),
+                value: "Recovered Sword".to_owned(),
+                coalesce: false,
+            }));
+            let _ = h.render();
+            crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
+            h.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
+            let _ = h.render();
+            drop(h);
+            drop(hooks);
+        }
+        let hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        assert!(h.app().recovery_has_offer(), "recovery question is on top");
+        assert!(
+            h.app().link_prompt.pending.is_some(),
+            "the link question is waiting behind recovery"
+        );
+        assert!(h.app().link_prompt.form.is_none());
+        let row = h
+            .app()
+            .problem_state
+            .view
+            .iter()
+            .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
+            .expect("linkable numbers hint");
+        h.send(Msg::Problems(ProblemsMsg::Activate(row)));
+        settle(&mut h);
+        assert!(
+            h.app().link_prompt.pending.is_none(),
+            "linking through Problems clears the waiting link prompt"
+        );
+        assert!(h.app().link_prompt.form.is_none());
+        // Decide later on recovery: the waiting link box must not appear now.
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+        h.run_timers();
+        settle(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_none());
+        assert!(h.app().link_prompt.pending.is_none());
+        drop(h);
+        drop(hooks);
+    }
+}
+
+#[test]
+fn r7_link_prompt_manual_link_while_waiting_clears_pending() {
+    let temp = TempDir::new("r7-link2-manual-edit-pending");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    {
+        let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        let item_doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: Key::new("sword").unwrap(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: item_doc,
+            path: FieldPath::new("name"),
+            value: "Recovered Sword".to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+        crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
+        h.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
+        let _ = h.render();
+        drop(h);
+        drop(hooks);
+    }
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(h.app().recovery_has_offer());
+    assert!(
+        h.app().link_prompt.pending.is_some(),
+        "the link question waits behind recovery"
+    );
+    assert!(h.app().link_prompt.form.is_none());
+
+    // The user links one number by hand while the question is waiting.
+    let sword = Key::new("sword").unwrap();
+    let old =
+        h.app().open.as_ref().unwrap().project.tables["items"][&sword]["class_requirement"].clone();
+    h.send(Msg::Command(CommandMsg::ApplyProjectForTest {
+        command: Command::SetValue {
+            target: RecordRef::new("items".to_owned(), sword),
+            path: FieldPath::new("class_requirement"),
+            old,
+            new: Value::Ref(RefValue::Key(Key::new("priest").unwrap())),
+        },
+        coalesce: false,
+    }));
+    settle(&mut h);
+    assert!(
+        h.app().link_prompt.pending.is_none(),
+        "linking by hand while the question waits clears link_prompt.pending"
+    );
+    // Answer recovery Decide Later: no link box appears afterwards.
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    h.run_timers();
+    settle(&mut h);
+    assert!(r7_link_prompt_form(&mut h).is_none());
+    assert!(h.app().link_prompt.pending.is_none());
+    drop(h);
+    drop(hooks);
+}
