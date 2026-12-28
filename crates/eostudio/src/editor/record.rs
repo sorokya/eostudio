@@ -73,6 +73,9 @@ const INPUT_MAX_WIDTH: i32 = 300;
 /// Text fields keep growing with the available column width (M4.7 finding 9);
 /// pickers and combos grow more modestly.
 const STRING_INPUT_MAX_WIDTH: i32 = 600;
+/// A string field in the packed header row grows up to this width when there
+/// is room (names go up to about 25 letters).
+const HEADER_STRING_INPUT_MAX_WIDTH: i32 = 220;
 const CHOICE_INPUT_MAX_WIDTH: i32 = 420;
 const MIN_INPUT_WIDTH: i32 = 120;
 const UNIT_WIDTH: i32 = 42;
@@ -5165,7 +5168,20 @@ pub fn layout_editor_in(
     let mut placements: Vec<(usize, i32, usize, i32, i32)> = Vec::new();
     let mut header_row_count = 1usize;
     if !header_cells.is_empty() && all_in_one_required <= header_available {
-        for (index, width) in cell_required_widths.iter().copied().enumerate() {
+        let mut widths = cell_required_widths.clone();
+        let mut leftover = header_available - all_in_one_required;
+        for (index, cell) in header_cells.iter().enumerate() {
+            if !is_wide_header(cell) || leftover <= 0 {
+                continue;
+            }
+            let natural = cell_natural_input_width(editor, cell);
+            let grow = (HEADER_STRING_INPUT_MAX_WIDTH - natural)
+                .max(0)
+                .min(leftover);
+            widths[index] += grow;
+            leftover -= grow;
+        }
+        for (index, width) in widths.into_iter().enumerate() {
             placements.push((index, index as i32, 0, 1, width));
         }
     } else if !header_cells.is_empty() {
@@ -6148,6 +6164,9 @@ fn layout_list_sections_page(
             ui[section.collapsed_label].set_visible(false);
             continue;
         }
+        // A list section in the tab strip has no visible group caption, so lay
+        // its contents out as a frameless container before measuring its top.
+        ui[section.group].set_framed(false);
         let section_height = layout_section_with(
             ui,
             editor,
@@ -6159,7 +6178,6 @@ fn layout_list_sections_page(
             Some(80),
         );
         let section_height = section_height.min(group_h);
-        ui[section.group].set_framed(false);
         ui[section.group].set_bounds(group_x, group_y, group_w, section_height);
         ui[section.group].set_visible(!section.collapsed.get());
         place_collapsed_label(ui, section, group_x, group_y, group_w, section_height);

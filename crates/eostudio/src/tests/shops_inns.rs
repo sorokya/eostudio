@@ -460,6 +460,82 @@ fn check_editor_wide(h: &mut Harness<App>, doc: &DocKey, label: &str) {
 }
 
 #[test]
+fn r5_shop_list_tab_has_no_empty_strip_below_tabs() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r5-shop-tab-strip", 1024, 768)
+    else {
+        eprintln!("skipping r5_shop_list_tab_has_no_empty_strip_below_tabs: test data missing");
+        return;
+    };
+    let (shop_key, _) =
+        u1_find_shop_with_trades_and_crafts(&project).expect("a shop with trades and crafts");
+    let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    // Switching the tab strip re-lays both lists out as frameless pages.
+    h.send(Msg::Editor(EditorMsg::SectionTab {
+        doc: doc.clone(),
+        tab: 0,
+        section: 1,
+    }));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::SectionTab {
+        doc: doc.clone(),
+        tab: 0,
+        section: 0,
+    }));
+    let _ = h.render();
+    let editor = w2_editor(&h, &doc);
+    let tabs = editor.tab_layouts[0]
+        .section_tabs
+        .expect("narrow shop page has section tabs");
+    let grid = editor
+        .grids
+        .get(&FieldPath::new("trades"))
+        .expect("trades grid")
+        .grid;
+    let tabs_rect = h.widget_rect(tabs).expect("section tabs visible");
+    let grid_rect = h.widget_rect(grid).expect("trades grid visible");
+    let scroll_rect = h.widget_rect(editor.scroll).expect("shop page visible");
+    let metrics = h.ui().theme_metrics();
+    let inset = metrics.tab_page_inset.max(0);
+    let page_top = (metrics.tab_top + metrics.tab_height + inset + 1).max(0);
+    let tab_strip_bottom = scroll_rect.y + page_top;
+    assert!(tabs_rect.height > 0, "section tabs visible in the page");
+    assert!(
+        grid_rect.y - tab_strip_bottom <= 4,
+        "the list starts directly under its tab strip, with no empty caption strip: tab strip bottom {tab_strip_bottom}, grid {grid_rect:?}, page {scroll_rect:?}"
+    );
+}
+
+#[test]
+fn r5_packed_record_header_grows_the_name_field() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-header-name-width", 1920, 1080)
+    else {
+        eprintln!("skipping r5_packed_record_header_grows_the_name_field: test data missing");
+        return;
+    };
+    let shop_key = project
+        .tables
+        .get("shops")
+        .and_then(|shops| shops.keys().next().cloned())
+        .expect("a shop");
+    let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let editor = w2_editor(&h, &doc);
+    let name = match editor.fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("name binding: {other:?}"),
+    };
+    let rect = h.widget_rect(name).expect("name field visible");
+    assert!(
+        (196..=240).contains(&rect.width),
+        "the packed header row lets Name grow to about 220 px at 1920: {rect:?}"
+    );
+}
+
+#[test]
 fn r5_inn_map_and_coordinate_rows_are_even() {
     for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
         let Some((mut h, _temp, _hooks, project)) =
